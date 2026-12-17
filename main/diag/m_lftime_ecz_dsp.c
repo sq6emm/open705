@@ -1,6 +1,6 @@
-/* open705 module m_lftime (diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/dsp.c of
+/* open705 module m_lftime (main/diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/dsp.c of
  * sq6emm/eCzasPL-TimeReceiver225kHz (commit cf12b5d, 2026-10-08): MIT License, Copyright (c) 2024 e-CzasPL
- * (licence text: diag/M_LFTIME.md section 11). Changes for open705: 8 kHz samples, 16 per block (m_lftime_ecz_cfg.h): the constants in
+ * (licence text: main/diag/M_LFTIME.md section 11). Changes for open705: 8 kHz samples, 16 per block (m_lftime_ecz_cfg.h): the constants in
  * NCO units per SAMPLE (frequency ranges, FLL settle limit, integral gains) are rescaled by 10000 / 8000, everything
  * counted in 500 Hz blocks is unchanged; the correlator's normalisation uses an integer square root instead of
  * float / sqrtf (soft-float image without libm). Mixer, PLL states, level learning, detector are unchanged. */

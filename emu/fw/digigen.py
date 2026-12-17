@@ -4,8 +4,8 @@
     docker run --rm --user $(id -u):$(id -g) -v "$PWD":/w -w /w gcc:13 python3 emu/fw/digigen.py [name ...]
 
 Runs in gcc:13 (host compiler): builds the host digi library (out/m3c/host), generates one capture per fixture with
-digi/test/gen_capture.c (8 kS/s real s16, one capture window as the period decoder takes it), decodes it with
-digi/test/cap_dec.c (the host reference = what test_ft8 & co. see) and writes
+main/digi/test/gen_capture.c (8 kS/s real s16, one capture window as the period decoder takes it), decodes it with
+main/digi/test/cap_dec.c (the host reference = what test_ft8 & co. see) and writes
     emu/fw/fixtures/<name>.s16.gz          the capture (gzip, little-endian s16)
     emu/fw/fixtures/fixtures.json          per fixture: mode, sub, period / capture / pre ms, the host decodes
 The suite turns a capture into the IF-DSP's stream mode-2 words at 12 kS/s itself (stream(), below; pure Python, the same
@@ -28,7 +28,7 @@ FIXTURES = {
     "q65_15a": ("q65_15a", -14, 1, 1, "q65", 0, 6, 0x10, 15000, 14900, 0),
     "cw":      ("cw2", 3, 2, 1, "cw", 0, 7, 0, 60000, 60000, 0),      # gen_capture2 cw: 20 wpm at 700 Hz, 30 wpm at 1500 Hz
 }
-# Q65-15A, one fixture per 77-bit message type (i3.n3) of the q65 test set (digi/test/test_q65.c V77, payloads from WSJT-X
+# Q65-15A, one fixture per 77-bit message type (i3.n3) of the q65 test set (main/digi/test/test_q65.c V77, payloads from WSJT-X
 # packjt77): the 77 bits are modulated directly (the library's encoder packs standard messages only); the suite plays them
 # in consecutive periods
 Q65_MSGS = ["hex:0000002675F629114448", "hex:09BDE3506149DC1FAA08", "hex:02B42AC06149DC1FAA08", "hex:B79DF02BE86CA9713590",
@@ -108,7 +108,7 @@ int main(int argc, char **argv)
     return 0;
 }
 '''
-CW_DEC = r'''/* written by emu/fw/digigen.py: the CW stream decoder over a capture (defaults, as fw/dg): text|snr|freq|wpm per result */
+CW_DEC = r'''/* written by emu/fw/digigen.py: the CW stream decoder over a capture (defaults, as main/firmware/dg): text|snr|freq|wpm per result */
 #include "th.h"
 #include "digi_cw.h"
 static th_results_t res;
@@ -162,10 +162,10 @@ def sh(cmd, **kw):
 
 def main(names):
     O = os.path.join(ROOT, "out", "m3c", "host"); os.makedirs(O, exist_ok=True); os.makedirs(FIX, exist_ok=True)
-    sh("make -s -j16 -C %s O=%s %s/libdigi.a" % (os.path.join(ROOT, "digi"), O, O))
+    sh("make -s -j16 -C %s O=%s %s/libdigi.a" % (os.path.join(ROOT, "main", "digi"), O, O))
     open(os.path.join(O, "q65_dec.c"), "w").write(Q65_DEC); open(os.path.join(O, "q65_gen.c"), "w").write(Q65_GEN); open(os.path.join(O, "cw_dec.c"), "w").write(CW_DEC)
-    for t, src in (("gen_capture", "digi/test/gen_capture.c"), ("cap_dec", "digi/test/cap_dec.c"), ("q65_dec", os.path.join(O, "q65_dec.c")), ("q65_gen", os.path.join(O, "q65_gen.c")), ("cw_dec", os.path.join(O, "cw_dec.c")), ("gen_capture2", "digi/test/gen_capture2.c")):
-        sh("gcc -O2 -std=gnu11 -fno-math-errno -ffp-contract=off -I digi/include -I digi/src/core -I digi/src/modes -I digi/test %s digi/test/th.c %s/libdigi.a -lm -o %s/%s"
+    for t, src in (("gen_capture", "main/digi/test/gen_capture.c"), ("cap_dec", "main/digi/test/cap_dec.c"), ("q65_dec", os.path.join(O, "q65_dec.c")), ("q65_gen", os.path.join(O, "q65_gen.c")), ("cw_dec", os.path.join(O, "cw_dec.c")), ("gen_capture2", "main/digi/test/gen_capture2.c")):
+        sh("gcc -O2 -std=gnu11 -fno-math-errno -ffp-contract=off -I main/digi/include -I main/digi/src/core -I main/digi/src/modes -I main/digi/test %s main/digi/test/th.c %s/libdigi.a -lm -o %s/%s"
            % (src, O, O, t), cwd=ROOT)
     m = {}
     p = os.path.join(FIX, "fixtures.json")

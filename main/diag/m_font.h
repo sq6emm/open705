@@ -1,5 +1,5 @@
 /* open705 - bitmap text at any pixel position and scale for the operator UI (docs/UI_DESIGN.md, the owner's "01 Main" design
- * at 1x): the classic 5x7 glyphs (the same set as probes/common/lcd.c) drawn with sx x sy pixels a dot. sx 1 sy 2 = a tall
+ * at 1x): the classic 5x7 glyphs (the same set as main/probes/common/lcd.c) drawn with sx x sy pixels a dot. sx 1 sy 2 = a tall
  * condensed face (6 x 14 cell, the design's labels), 1 x 1 = small scale labels, 2 x 2 = the 12 x 16 face of lcd_text. */
 #ifndef M_FONT_H
 #define M_FONT_H

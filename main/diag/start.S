@@ -1,5 +1,5 @@
 /* open705 diagnostic firmware - entry, vectors, exception entry, setjmp/longjmp, cycle counter.
- * Exception code is a copy of svc/start.S (the svc/fault mechanism), relinked for this image.
+ * Exception code is a copy of main/bootloader/core/start.S (the main/bootloader/core/fault mechanism), relinked for this image.
  *
  * Entry (hand-over contract of the open bootloader, also valid for `go 0x20100000` from the
  * service monitor, which enters in SYS mode with its own USB break-in interrupt possibly armed):
@@ -133,7 +133,7 @@ read_ifsr: mrc p15, #0, r0, c5, c0, #1
 read_ifar: mrc p15, #0, r0, c6, c0, #2
     bx lr
 
-/* ---------------- exceptions (svc/start.S) ---------------- */
+/* ---------------- exceptions (main/bootloader/core/start.S) ---------------- */
     .macro EXC name, kind, adj_arm, adj_thumb, stack
 \name:
     ldr   sp, =\stack

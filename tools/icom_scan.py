@@ -32,7 +32,7 @@ So the threshold stays at 16 bytes and every run is CLASSIFIED; ALLOWED classes:
                updater requires; extracted from the user's .dat at build time)
   public       a published constant table (symbol listed in PUBLIC_TABLES: MD5 sine table, SHA-256
                round constants, CRC-32 tables, hex-digit strings)
-  fatfs        inside the object code of ChaN FatFs (svc/fatfs, BSD-style licence; ICOM ships it too)
+  fatfs        inside the object code of ChaN FatFs (main/bootloader/core/fatfs, BSD-style licence; ICOM ships it too)
   text         printable ASCII / NUL only: string literals (generic English, the radio's key labels = RE data)
   idiom        every whole instruction word of the run is one of the trivial forms any compiler emits:
                push / pop, ldm / stm on sp, bx lr, mov / mvn #imm, mov rd, rm, cmp / cmn / tst #imm,

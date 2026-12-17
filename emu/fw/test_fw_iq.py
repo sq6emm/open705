@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Emulation tests of the IQ stream and UTC of the product firmware (fw/rtcore/iq.c, fw/rtcore/utc.c; docs/M3_PLAN.md WP2):
+"""Emulation tests of the IQ stream and UTC of the product firmware (main/firmware/rtcore/iq.c, main/firmware/rtcore/utc.c; docs/M3_PLAN.md WP2):
 group `fw`, suite `fw-iq`. Owner: agent M3-B (WP0 skeleton by M3-LEAD). Rigs: rxrig (receiver, our IF-DSP images) + iqrig (our
 program's 7E words and its stream mode 2 on SSIF3), the TX rig of test_fw_tx for the transmit test.
 
-    ./dk.sh test python3 emu/fw/test_fw_iq.py [test ...]      (FW_FWM / FW_BUILD: another image; IQ_SECS: virtual seconds of `stream`,
+    scripts/dk.sh test python3 emu/fw/test_fw_iq.py [test ...]      (FW_FWM / FW_BUILD: another image; IQ_SECS: virtual seconds of `stream`,
                                                                  default 120; IQ_TX_ALL=1: every fw-tx test with the stream running)"""
 import json, math, os, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)

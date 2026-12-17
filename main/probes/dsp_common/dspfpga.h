@@ -1,5 +1,5 @@
 /* open705 probes - FPGA (IC521, Cyclone 10 LP, Passive Serial) + DSP (SHARC IC202, C5517 IC602) side
- * of the IC-705 main CPU, shared by probes/fpga_cfg and probes/dsp_boot (header-only: static code).
+ * of the IC-705 main CPU, shared by main/probes/fpga_cfg and main/probes/dsp_boot (header-only: static code).
  *
  * Every sequence below is the stock firmware's own (705E 1.40, function addresses in comments,
  * full description + service-manual pages in docs/DSP_FPGA_BOOT.md), only polled instead of

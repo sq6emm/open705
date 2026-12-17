@@ -1,6 +1,6 @@
-/* open705 diagnostic firmware - the probe runtime interface (probes/common/probe.h) on top of this
+/* open705 diagnostic firmware - the probe runtime interface (main/probes/common/probe.h) on top of this
  * image, so that the verified probe sources (lcd.c, rails.c, touch.c, DSP/FPGA/audio headers)
- * compile unchanged. Differences to probes/common/probe.c: no service image underneath; the
+ * compile unchanged. Differences to main/probes/common/probe.c: no service image underneath; the
  * watchdog runs only while PWRS is on (started in pr_rails(1), i.e. before rails.c raises PWRS). */
 #include "probe.h"
 void dprintf(const char *fmt, ...);

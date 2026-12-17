@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the diagnostic firmware's group `dsp` (diag/t_dsp.c): IC553 id, FPGA configuration,
+"""Emulation tests of the diagnostic firmware's group `dsp` (main/diag/t_dsp.c): IC553 id, FPGA configuration,
 IF-DSP boot + identity, DV-DSP version, beep.
 
-    ./dk.sh test python3 emu/diag/test_dsp.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_dsp.py [test ...]
 
 Same rig and style as test_diag.py, with the DSP / FPGA / audio models of dsprig.py attached. Every test
 checks the firmware's result line with the device present, absent or faulty, that nothing hangs, the

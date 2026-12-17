@@ -1,5 +1,5 @@
-/* open705 product firmware (firmware-main, fw/) - entry, vectors, exception entry, setjmp/longjmp, time base.
- * Started from diag/start.S (itself the svc/start.S exception mechanism); differences: magic "O705MAIN",
+/* open705 product firmware (firmware-main, main/firmware/) - entry, vectors, exception entry, setjmp/longjmp, time base.
+ * Started from main/diag/start.S (itself the main/bootloader/core/start.S exception mechanism); differences: magic "O705MAIN",
  * entry function fw_entry(r0). Same register sequence otherwise (I-cache + branch prediction on, PMU counter on).
  * Boot sequence step 1 of docs/PRODUCT_FW_PLAN.md 4.1: stacks, vectors, bss, IRQ/FIQ off. The MMU flat map with
  * the image cached comes with M1/M3 (MEMORY_PLAN 4); in M0 the MMU and the D-cache stay off, as in diag.
@@ -68,7 +68,7 @@ reset_h:
 2:  cmp   r0, r1
     strlo r2, [r0], #4
     blo   2b
-    ldr   r0, =__arena_bss_start        /* M3: the digi library's .bss lives in the arena (fw/link.ld) */
+    ldr   r0, =__arena_bss_start        /* M3: the digi library's .bss lives in the arena (main/firmware/link.ld) */
     ldr   r1, =__arena_bss_end
 3:  cmp   r0, r1
     strlo r2, [r0], #4
@@ -88,8 +88,8 @@ reset_h:
     mov   r0, #0x80000000
     mcr   p15, #0, r0, c9, c12, #1
     isb
-    /* M3: VFPv3-D32 + NEON on (digi/INTEGRATION.md 2): CPACR cp10/cp11 full access, FPEXC.EN, FPSCR FZ + DN ("RunFast").
-     * Only fw/dg + digi/ are built softfp+NEON; tick.o / tx.o / the IRQ path stay VFP-free (fw/Makefile vfpcheck), so the
+    /* M3: VFPv3-D32 + NEON on (main/digi/INTEGRATION.md 2): CPACR cp10/cp11 full access, FPEXC.EN, FPSCR FZ + DN ("RunFast").
+     * Only main/firmware/dg + main/digi/ are built softfp+NEON; tick.o / tx.o / the IRQ path stay VFP-free (main/firmware/Makefile vfpcheck), so the
      * 1 kHz IRQ entry saves no VFP state. */
     mrc   p15, #0, r0, c1, c0, #2
     orr   r0, r0, #0x00f00000
@@ -170,7 +170,7 @@ irq_entry:
     msr   spsr_cxsf, r0
     ldm   sp!, {r0-r3, r12, pc}^
 
-/* ---------------- exceptions (svc/start.S) ---------------- */
+/* ---------------- exceptions (main/bootloader/core/start.S) ---------------- */
     .macro EXC name, kind, adj_arm, adj_thumb, stack
 \name:
     ldr   sp, =\stack

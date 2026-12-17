@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the GPS/GNSS module (diag/m_gps*.c, console `gps ...`, LCD page GPS, test group m_gps).
+"""Emulation tests of the GPS/GNSS module (main/diag/m_gps*.c, console `gps ...`, LCD page GPS, test group m_gps).
 
-    ./dk.sh test python3 emu/diag/test_m_gps.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_m_gps.py [test ...]
 
 The receiver is the model emu/diag/models/gps.py (port of the shared QEMU model: GP talker, standing still).
 What that model cannot produce (other talkers, movement, broken lines) comes from `gps feed <sentence>`

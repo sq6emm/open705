@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the Bluetooth module driver (diag/m_bt.c, console prefix `bt`, test group m_bt).
+"""Emulation tests of the Bluetooth module driver (main/diag/m_bt.c, console prefix `bt`, test group m_bt).
 
-    ./dk.sh test python3 emu/diag/test_m_bt.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_m_bt.py [test ...]
 
 The module is models/m_bt_model.py: the QEMU model bt_hrm1016.c with its emulated peers (headset
 "ICOM BT-VS3", phone "QEMU-PHONE"), plus options for the parts of the stock protocol QEMU does not

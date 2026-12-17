@@ -4,7 +4,7 @@
  *
  * What runs in the interrupt (start.S irq_entry -> irq_c): a millisecond counter and tx_irq() - the transmitter's interlocks and (v12)
  * the mic PTT line's debounce (one PPR5 read); v13: the panel encoders (one PPR8 read, panel.c input_irq)
- * (fw/rtcore/tx.c). Nothing else: no ring, no log line, no ccnt_read()/ms_now() (they update shared state), no bus transfer -
+ * (main/firmware/rtcore/tx.c). Nothing else: no ring, no log line, no ccnt_read()/ms_now() (they update shared state), no bus transfer -
  * except (20261216v07) the Bluetooth module's receive FIFO copied into its RAM ring (bt_inc.c bti_irq: a few register reads; the main
  * loop reads it with interrupts off) and (v21) the CW key word of a keyed CW transmission when its edge is due (tx.c cw_pump): one IF-DSP link word, only while
  * the main loop is not inside a link transfer (tx_link_main) and no reply waits (HSK0 low), so the element timing no longer

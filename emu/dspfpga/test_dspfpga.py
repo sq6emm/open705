@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Emulation tests of the FPGA/DSP probes (probes/fpga_cfg, probes/dsp_boot) and of the stock
+"""Emulation tests of the FPGA/DSP probes (main/probes/fpga_cfg, main/probes/dsp_boot) and of the stock
 firmware's own FPGA/DSP start-up in the same board model (emu/dspfpga), incl. the trace comparison.
-    python3 emu/dspfpga/test_dspfpga.py [test ...]        (in the tools container, after ./build.sh)"""
+    python3 emu/dspfpga/test_dspfpga.py [test ...]        (in the tools container, after scripts/build.sh)"""
 import json, os, re, struct, sys, time, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
-sys.path.insert(0, EMU); sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "probes", "dsp_common"))
+sys.path.insert(0, EMU); sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "main", "probes", "dsp_common"))
 import rig, stock, dspfpga, dspprobe
 from dspfpga import Board, REV
 
@@ -297,7 +297,7 @@ def t_console_upload():
 
 
 def t_idle_set():
-    """S5: ONE stock idle pin set. (1) the table compiled into the probes (probes/common/rails.c) equals the
+    """S5: ONE stock idle pin set. (1) the table compiled into the probes (main/probes/common/rails.c) equals the
     model's AT_POWER_ON; (2) the stock port set-up FUN_2011c458(0), executed here, leaves every one of those
     pins as an output at exactly that level; (3) a probe run has them all in place at the instant PWRS rises
     (the model checks that on the PWRS edge) and SCTXS is read on the pin: a line stuck high refuses PWRS"""

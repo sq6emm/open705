@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * digi_deframe.c - receiver for the IF-DSP's IQ stream (ifdsp/CONTRACT.md section 6, format version 1): finds the
+ * digi_deframe.c - receiver for the IF-DSP's IQ stream (dsp/CONTRACT.md section 6, format version 1): finds the
  * format and the phase of the 32-bit words, follows the sequence numbers / frame counters and delivers int32 pairs
  * I, Q for digi_fe_run32().  Written new for open705 (the contract's rx12() / tools/iqcheck.py were the model).
  *

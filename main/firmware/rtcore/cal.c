@@ -1,9 +1,9 @@
 /* open705 product firmware - the radio's calibration block, READ ONLY (EEPROM logical 0x3FD00..0x3FE93, 0x194 bytes: ICOM's
  * adjust block, never written by anything of ours - docs/EEPROM_PRODUCT_SETTINGS.md). The receive path takes the tuned-filter
- * voltages VUT1V / VUT2V / TRAPV from it (rfpath.c, as diag/rf_path.c with diag/m_tx.c mtx_cal_get()): this radio's block when it
+ * voltages VUT1V / VUT2V / TRAPV from it (rfpath.c, as main/diag/rf_path.c with main/diag/m_tx.c mtx_cal_get()): this radio's block when it
  * reads plausible, else the stock defaults below (found on the radio 2026-12-07: with the defaults the UHF tuned filter sat
- * about 15 dB off). The block is read once, through i2c_read() of drv/i2c.c (reads only: i2c_write() refuses channel 0).
- * The default table is data re-derived from the stock image (owner decision D2), as diag/m_tx_tab.c generates it. */
+ * about 15 dB off). The block is read once, through i2c_read() of main/drivers/i2c.c (reads only: i2c_write() refuses channel 0).
+ * The default table is data re-derived from the stock image (owner decision D2), as main/diag/m_tx_tab.c generates it. */
 #include "rt.h"
 #include "i2c.h"
 #include "rfpath.h"
@@ -43,7 +43,7 @@ static const uint8_t *C = cal_default;
 static uint8_t cal_read, cal_eeprom;
 
 static unsigned c16(const uint8_t *c, unsigned o) { return c[o] | (unsigned)c[o + 1] << 8; }
-static int plausible(const uint8_t *c)             /* diag/m_tx.c cal_plausible() */
+static int plausible(const uint8_t *c)             /* main/diag/m_tx.c cal_plausible() */
 {
     for (int g = 0; g < 5; g++) {
         unsigned prev = 0, c0 = c16(c, 0xA5 + 8 * g);
@@ -54,7 +54,7 @@ static int plausible(const uint8_t *c)             /* diag/m_tx.c cal_plausible(
     return 1;
 }
 /* 20261216v04: the touch panel's calibration as ICOM reads it (main firmware FUN_2008d034): 16 bytes at logical 0x3FF30, used
- * only when 0x3FF40 holds "SX4075 V0.10-000" and every value is in its range (probes/panel/touch.c touch_cal_parse), else the
+ * only when 0x3FF40 holds "SX4075 V0.10-000" and every value is in its range (main/probes/panel/touch.c touch_cal_parse), else the
  * stock defaults. Read once, in the same bus session as the block above (before any settings commit: eepcfg calls cal_get()). */
 static const char touch_sig[16] = { 'S', 'X', '4', '0', '7', '5', ' ', 'V', '0', '.', '1', '0', '-', '0', '0', '0' };
 static uint16_t touch_t[8];

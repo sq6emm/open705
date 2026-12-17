@@ -7,7 +7,7 @@
  * has no undefined symbol and no data section).
  *
  * What it does: clears ONE bit in the bootloader's state block (flash 0x0F8000 + attempt/32*4, bit
- * attempt%32) with one 4-byte page program - the same SPIBSC0 register sequences as svc/flash.c.
+ * attempt%32) with one 4-byte page program - the same SPIBSC0 register sequences as main/bootloader/core/flash.c.
  * IRQ + FIQ are masked while it runs and the SPI flash is back in quad XIP read mode when it returns.
  * The caller must not execute from the flash window while it runs (firmware-main runs from RAM) and
  * must have the SPIBSC0 registers (0x3FEFA000) and the flash window (0x18000000) reachable.

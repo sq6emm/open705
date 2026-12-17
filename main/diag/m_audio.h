@@ -1,4 +1,4 @@
-/* open705 diagnostic firmware - module AUDIO: the audio path as the main CPU sees it (diag/M_AUDIO.md).
+/* open705 diagnostic firmware - module AUDIO: the audio path as the main CPU sees it (main/diag/M_AUDIO.md).
  *
  *   m_audio.c       session (rails + IF-DSP + SSIF0 stream), the DMA ping-pong pump, playback source,
  *                   capture sink, level meters, tone generator
@@ -11,7 +11,7 @@
  *   m_audio_page.c  LCD page AUDIO
  *
  * Nothing here can transmit: the DSP words go through dl_send() (receive-only guard of
- * probes/audio_common/dsplink.c), the transmit-modulation slot of DCR_PLAY is never written (it stays
+ * main/probes/audio_common/dsplink.c), the transmit-modulation slot of DCR_PLAY is never written (it stays
  * zero in every frame), MICBS / the RF DACs, SCTXS, TRAS and the sub-CPU's transmit frames are not touched.
  * And nothing here runs beside the transmit module: no session while m_tx is on (audio_open: AUD_E_TX), `tx on`
  * closes an open one first, and an `audio ...` line that arrives while transmit is on is refused (M_AUDIO.md 10). */

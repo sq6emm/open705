@@ -1,6 +1,6 @@
-/* open705 product firmware - display and backlight (PRODUCT_FW_PLAN 4.1 step 4). The RT-core owns VDC5 (probes/common/
- * lcd.c, unchanged) and the backlight, which the sub-CPU drives (drv/subcpu.c: wake = FB A4 A4 FE, level = FC 00 00 n FE).
- * The order is the one of diag/ui.c ui_init(). */
+/* open705 product firmware - display and backlight (PRODUCT_FW_PLAN 4.1 step 4). The RT-core owns VDC5 (main/probes/common/
+ * lcd.c, unchanged) and the backlight, which the sub-CPU drives (main/drivers/subcpu.c: wake = FB A4 A4 FE, level = FC 00 00 n FE).
+ * The order is the one of main/diag/ui.c ui_init(). */
 #include "rt.h"
 #include "lcd.h"
 #include "subcpu.h"
@@ -9,10 +9,10 @@
 #define BL_LEVEL 60
 int hmi_lcd_ok, hmi_sub_ok;
 
-/* drv/subcpu.c asks its owner about frames beyond its own allow-list (diag: armed transmit tests). The product
+/* main/drivers/subcpu.c asks its owner about frames beyond its own allow-list (diag: armed transmit tests). The product
  * allows none: the allow-list of subcpu.c is all there is. */
 /* v09: the RX / TX LED next to the main dial is the sub-CPU's (command struct byte 02 bit 0 = RX LED PA11, bit 1 = TX LED PA12; docs/HW_INVENTORY.md,
- * subcpu/subfw/main.c outputs_apply): the product may send exactly FC 02 00 FE (off) and FC 02 01 FE (RX, green). Never bit 1 (TX).
+ * sub/subfw/main.c outputs_apply): the product may send exactly FC 02 00 FE (off) and FC 02 01 FE (RX, green). Never bit 1 (TX).
  * 20261216 (charge manager, power.c): bit 2 = TEMP_PWS (PB2 -> Q921 feeds the battery NTC divider, SM p86; stock command byte 02 bit 2):
  * once the manager asked for it, every byte-02 frame of the product keeps it - FC 02 04 FE / FC 02 05 FE as well. Still never bit 1. */
 int diag_tx_frame_ok(const uint8_t *f, int n) { return (n == 4 && f[0] == 0xFC && f[1] == 0x02 && (f[2] & ~0x05u) == 0 && f[3] == 0xFE) || tx_frame_ok(f, n); }   /* M2: + the frames of a running transmission (tx.c) */

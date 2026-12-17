@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the product firmware's start (fw/, out/open705_fw.fwm): group `fw`, suite `fw-boot`
+"""Emulation tests of the product firmware's start (main/firmware/, out/open705_fw.fwm): group `fw`, suite `fw-boot`
 (docs/PRODUCT_FW_PLAN.md 5.1).
 
-    ./dk.sh test python3 emu/fw/test_fw_boot.py [test ...]
+    scripts/dk.sh test python3 emu/fw/test_fw_boot.py [test ...]
 
 The image is handed over exactly as the open bootloader does (emu/diag/rig.py: payload at its load address, SVC mode,
 IRQ/FIQ masked, MMU off, r0 = 0, r1 = 0x20004000 with a service block whose confirm() is a stub that counts its calls).
@@ -131,7 +131,7 @@ def png(s, name):
 
 
 def app_log(s):
-    """the application's own log ring (fw/app/fmt.c: 16 lines of 96 bytes), oldest first"""
+    """the application's own log ring (main/firmware/app/fmt.c: 16 lines of 96 bytes), oldest first"""
     n = s.u32("app_log_n")
     return [s.m.mem(s.syms["app_log"] + 96 * (i % 16), 96).split(b"\0")[0].decode(errors="replace") for i in range(max(0, n - 16), n)]
 

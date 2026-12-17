@@ -1,16 +1,16 @@
 /* open705 module DV-DSP - the host side of the link to IC602 (TMS320C5517, ICOM's D-STAR program from IC553
  * region 0): bring-up, the framed RSPI0 link, every request stock sends and every frame stock takes.
  * The vocoder, the GMSK modem, header FEC and slow-data scrambling on the air stay inside ICOM's DSP image;
- * nothing of it is reimplemented here. Protocol table, sources and confidence: diag/M_DVDSP.md.
+ * nothing of it is reimplemented here. Protocol table, sources and confidence: main/diag/M_DVDSP.md.
  *
  * Stock functions this follows:
  *   FUN_2011d328  C5517 start: boot select 3 (RSPI3 word 02 00 00 30), P4_8 to input (R631 releases RESET),
  *                 DSP_PD low, then FUN_201fb8e8: wait for the version frame, else request 00 and wait again
- *   FUN_20200368  RSPI0 set-up (probes/dsp_boot/main.c rspi0_setup, repeated here: that file is a probe main)
+ *   FUN_20200368  RSPI0 set-up (main/probes/dsp_boot/main.c rspi0_setup, repeated here: that file is a probe main)
  *   FUN_20201f4c  request scheduler: one frame [LEN][type][payload][FF], LEN = payload + 2
  *   FUN_201ffa44  while DSP_REQ is high: single FF bytes until a byte that is not FF (= LEN), then the rest
  *   FUN_201ffc0c  frame classifier, FUN_201ffe0c length check, FUN_20202128 dispatcher
- * Bring-up and shut-down around the rail are those of diag/t_dsp.c (dsp_begin / dsp_quiet / dsp_end), repeated
+ * Bring-up and shut-down around the rail are those of main/diag/t_dsp.c (dsp_begin / dsp_quiet / dsp_end), repeated
  * because they are static there. The IF-DSP stays in reset: nothing here needs it (see M_DVDSP.md, open questions).
  *
  * Never: a control block with a transmit bit outside terminal mode unless `tx-arm` was typed (dv_ctl_allowed);
@@ -247,7 +247,7 @@ int dv_ident(void)
     return dv_wait(&dv.n_ver, (uint16_t)(n + 1), 2000);
 }
 
-/* ---- bring-up / shut-down (as diag/t_dsp.c) ---- */
+/* ---- bring-up / shut-down (as main/diag/t_dsp.c) ---- */
 static void quiet(void)
 {
     df_rspi_off(RSPI4); df_rspi_off(RSPI3); df_rspi_off(RSPI0);

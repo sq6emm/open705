@@ -7,7 +7,7 @@
  *   waits for BUSY high, one clock, waits for BUSY low, then 12 x (clock high, sample TWDRX, clock low)
  * IC41 is powered from LCD3R3V: LCD_PWS must be on. Calibration: ICOM's conversion (touch.c touch_to_screen_cal: calibration
  * points 25 px inside the edges, the edge raws interpolated by the other axis). touch_to_screen() uses the stock DEFAULT table
- * (0x20380474); the product firmware passes this radio's table from the EEPROM (fw/rtcore/cal.c, touch_cal_parse); the probes,
+ * (0x20380474); the product firmware passes this radio's table from the EEPROM (main/firmware/rtcore/cal.c, touch_cal_parse); the probes,
  * diag and svc never touch the EEPROMs. */
 #ifndef TOUCH_H
 #define TOUCH_H

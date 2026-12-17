@@ -1,10 +1,10 @@
 /* open705 module m_boot - IC553 backup, FPGA / IF-DSP boot sources from the SD card, discovery read-out (M_BOOT.md).
- * m_boot.c: console commands, files, guards, allow-lists. drv/dspfpga.c (M1.2; was m_boot_glue.h inside t_dsp.c): everything
- * that touches the pins, declared in drv/dspfpga.h. */
+ * m_boot.c: console commands, files, guards, allow-lists. main/drivers/dspfpga.c (M1.2; was m_boot_glue.h inside t_dsp.c): everything
+ * that touches the pins, declared in main/drivers/dspfpga.h. */
 #ifndef M_BOOT_H
 #define M_BOOT_H
 #include "diag.h"
-#include "dspfpga.h"                                /* drv/dspfpga.h: mb_* of the hardware side */
+#include "dspfpga.h"                                /* main/drivers/dspfpga.h: mb_* of the hardware side */
 
 /* m_boot.c */
 void m_boot_ic553_cmd(char *arg), m_boot_fpga_cmd(char *arg), m_boot_dsp_cmd(char *arg);

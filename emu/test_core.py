@@ -2,7 +2,7 @@
 """Core emulation tests of the bootloader body: boot steps, SD log, CMD.TXT, flash self-test, interlocks.
 (firmware-main: test_fwm.py; POWER key + menu: test_menu.py; Restore ICOM / recovery.dat: test_restore.py;
 blupdate: test_blupdate.py; the start code in block 0: test_bootloader.py)
-    python3 emu/test_core.py [test ...]        (tools container, after ./build.sh)"""
+    python3 emu/test_core.py [test ...]        (tools container, after scripts/build.sh)"""
 import json, os, struct, sys, time
 from testlib import *
 import svcemu

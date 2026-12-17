@@ -1,5 +1,5 @@
-/* open705 product firmware - the image side of the shared drivers in ../drv (rtcore/drvenv/diag.h): results with a message,
- * PWRS references, the lock detector, the hooks drv/dspfpga.c asks its image for. */
+/* open705 product firmware - the image side of the shared drivers in ../drivers (rtcore/drvenv/diag.h): results with a message,
+ * PWRS references, the lock detector, the hooks main/drivers/dspfpga.c asks its image for. */
 #include "rt.h"
 #include "rails.h"
 #include "drvenv/diag.h"
@@ -54,10 +54,10 @@ int pll_locked(void)
     return v;
 }
 
-/* power_charger_write_allowed() (the gate drv/i2c.c i2c_write() asks for every charger write) is the charge manager's: rtcore/power.c
+/* power_charger_write_allowed() (the gate main/drivers/i2c.c i2c_write() asks for every charger write) is the charge manager's: rtcore/power.c
  * (20261216; until then a stub here that refused everything) */
 
-/* hooks of drv/dspfpga.c (diag: m_boot.c). The product never keeps a failed program running (`dsp load ... keep` is the
+/* hooks of main/drivers/dspfpga.c (diag: m_boot.c). The product never keeps a failed program running (`dsp load ... keep` is the
  * service image's) and has no transmit pair. */
 void m_boot_keep_end(const char *why) { log_printf("rx: kept program ended: %s", why); }
 int mb_tx_pair(char *what, int cap) { if (what && cap > 0) what[0] = 0; return 0; }

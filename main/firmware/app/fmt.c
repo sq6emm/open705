@@ -1,5 +1,5 @@
 /* open705 product firmware - the application's small C library: text formatting (the same %s %c %u %d %x subset and the same
- * output as svc/util.c vsnprintf_, which the diag UI was written against), string helpers, the application's log ring. The
+ * output as main/bootloader/core/util.c vsnprintf_, which the diag UI was written against), string helpers, the application's log ring. The
  * application has its own copy so that it needs nothing of the RT-core's side but the API (and builds for the host tests). */
 #include "ui.h"
 

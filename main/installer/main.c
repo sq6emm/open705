@@ -1,4 +1,4 @@
-/* open705 release installer (inst/): one program that brings a radio to a complete open705 release.
+/* open705 release installer (main/installer/): one program that brings a radio to a complete open705 release.
  *
  * It is an ordinary firmware-main package for the open bootloader (docs/BOOTLOADER.md): the bootloader installs it
  * at flash 0x100000 like any .fwm, copies it to RAM 0x20100000 and starts it. Two ways get it there:
@@ -6,7 +6,7 @@
  *                                     (0x000000-0x0FFFFF) and this installer (0x100000..) - tools/mkrelease.py
  *   package B  OPEN705_<ver>_UPD.dat  the open bootloader installs it (\recovery.dat, menu item 2, `fwinstall`)
  * Then it does, in this order (docs/RELEASE_PACKAGES.md "What the installer does"):
- *   1 checks the bundle (inst/policy.c pkg_check: header CRC, every part inside the bundle, CRC-32 + SHA-256 of every
+ *   1 checks the bundle (main/installer/policy.c pkg_check: header CRC, every part inside the bundle, CRC-32 + SHA-256 of every
  *     part; firmware-main / sub-CPU parts stored LZSS-compressed (PKG_T_LZSS) are decoded into the free RAM after
  *     the image; then the .fwm header, the bootloader image as `blupdate` checks it, the sub-CPU image as subprog
  *     checks it) - nothing is written before all of it passed;
@@ -16,7 +16,7 @@
  *     \OPEN705\ALLOW_BL.TXT with exactly the package's bootloader build id AND the full build ids differ; any other
  *     difference refuses the whole install here, before anything is written;
  *   3 puts a copy of itself on the card as \recovery.dat (so that a power cut in step 6 heals itself);
- *   4 sub-CPU: installs the open sub-CPU firmware through the stock updater path (drv/subprog.c, open stub) unless
+ *   4 sub-CPU: installs the open sub-CPU firmware through the stock updater path (main/drivers/subprog.c, open stub) unless
  *     the same image already runs;
  *   5 bootloader (only when step 2 allowed it): keeps a RAM copy of the old region, rewrites 0x000000-0x0FFFFF (body
  *     first, block 0 last, as `blupdate`), ALLOW_BL.TXT deleted afterwards;
@@ -139,7 +139,7 @@ static void screen_on(void)
     backlight();
 }
 
-/* ------------------------------------------------------------------ platform: time, LED, reset (fw/rtcore/plat.c) */
+/* ------------------------------------------------------------------ platform: time, LED, reset (main/firmware/rtcore/plat.c) */
 uint32_t ccnt_state[3];
 static int timebase_init(void)
 {
@@ -185,13 +185,13 @@ void led_init(void)
     REG16(GPIO_PIBC(PWRK_PORT)) = REG16(GPIO_PIBC(PWRK_PORT)) | PWRK_BIT;
 }
 int pwrk_pressed(void) { return (REG16(GPIO_PPR(PWRK_PORT)) & PWRK_BIT) == 0; }
-int key_tick(void) { bg_poll(); return 0; }     /* svc/flash.c: called from its long waits */
+int key_tick(void) { bg_poll(); return 0; }     /* main/bootloader/core/flash.c: called from its long waits */
 void bg_poll(void)                          /* LED 5 Hz while working (the bootloader's "keep the power on" pattern) */
 {
     uint32_t t = ms_now();
     if (busy_led && t - led_t >= 100u) { led_t = t; led_set(!(REG16(GPIO_P(LED_PORT)) & LED_BIT)); }
 }
-void plat_reset(void)                       /* watchdog reset, the order proven on the radio (fw/rtcore/plat.c) */
+void plat_reset(void)                       /* watchdog reset, the order proven on the radio (main/firmware/rtcore/plat.c) */
 {
     delay_ms(50);
     (void)REG8(WDT_WRCSR);
@@ -394,7 +394,7 @@ static const char *fwm_bad(const uint8_t *f, uint32_t flen)
     return 0;
 }
 struct blhdr { char magic[8]; uint32_t fmt, body_off, body_len, body_crc, load, body_csz; char version[32]; uint32_t hdr_crc; };
-static const char *bl_bad(const uint8_t *img)       /* svc/blupd.c image_bad(), the model key compared by the caller */
+static const char *bl_bad(const uint8_t *img)       /* main/bootloader/core/blupd.c image_bad(), the model key compared by the caller */
 {
     const struct blhdr *h = (const struct blhdr *)(img + 0x400);
     static const uint8_t ff[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
@@ -631,8 +631,8 @@ static int relink(uint32_t ms)
 void subprog_plat_delay_us(uint32_t us) { delay_us(us); bg_poll(); }
 uint32_t subprog_plat_ms(void) { return ms_now(); }
 void subprog_plat_log(const char *fmt, ...) { char b[160]; va_list ap; va_start(ap, fmt); vsnprintf_(b, (int)sizeof b, fmt, ap); va_end(ap); log_printf("%s", b); }
-int diag_tx_frame_ok(const uint8_t *f, int n) { (void)f; (void)n; return 0; }   /* drv/subcpu.c: nothing beyond its allow-list */
-void irq_c(void) { }                        /* fw/start.S irq_entry: interrupts stay masked in the installer */
+int diag_tx_frame_ok(const uint8_t *f, int n) { (void)f; (void)n; return 0; }   /* main/drivers/subcpu.c: nothing beyond its allow-list */
+void irq_c(void) { }                        /* main/firmware/start.S irq_entry: interrupts stay masked in the installer */
 static void do_sub(void)
 {
     const struct pkg_part *q = &P->part[i_sub];

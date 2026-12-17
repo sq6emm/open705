@@ -2,11 +2,11 @@
  * (SHARC) boot + identity, DV-DSP (C5517) version frame, beep through the IF-DSP.
  *
  * The tests only. Since M1.2 (docs/M1_SPLIT_PLAN.md 1) the bring-up they run - the verified probe code (IC553 read,
- * FPGA passive serial, SHARC boot loop, C5517 start), dsp_begin / dsp_end and the link helpers - is drv/dspfpga.c
- * (one unit, unchanged), reached through drv/dspfpga.h; the command link itself is drv/dsp_link_inc.c, aud_clock_check()
- * drv/dsp_aud_inc.c. Description, service-manual pages and what is an assumption: docs/DSP_FPGA_BOOT.md, docs/RX_CONTROL.md.
+ * FPGA passive serial, SHARC boot loop, C5517 start), dsp_begin / dsp_end and the link helpers - is main/drivers/dspfpga.c
+ * (one unit, unchanged), reached through main/drivers/dspfpga.h; the command link itself is main/drivers/dsp_link_inc.c, aud_clock_check()
+ * main/drivers/dsp_aud_inc.c. Description, service-manual pages and what is an assumption: docs/DSP_FPGA_BOOT.md, docs/RX_CONTROL.md.
  *
- * Rails: every test has TF_PWRS, so the runner raises PWRS with the stock idle pin set (probes/common/rails.c:
+ * Rails: every test has TF_PWRS, so the runner raises PWRS with the stock idle pin set (main/probes/common/rails.c:
  * nCONFIG, DRESD, DRESDD, DSP_PD, SCTXS, TRAS, RESL low; DMSTB / DPSTB inputs) and the watchdog guard;
  * dsp_begin() / dsp_end() frame each test: at the end - on every path - RSPI0/3/4 off, FPGA and both DSPs back in reset,
  * the pins back at the idle set. Each test brings up what it needs itself (FPGA, then the one DSP it is about), so any
@@ -18,7 +18,7 @@
 #include "diag.h"
 #include "dsplink.h"
 #include "aud.h"
-#include "dspfpga.h"                /* drv/dspfpga.h */
+#include "dspfpga.h"                /* main/drivers/dspfpga.h */
 
 #define IC553_ID     0x9D6015u      /* IS25LP016D */
 #define BEEP_TONE    0x32u          /* word 44 byte 2: the tone of the stock power-on beep (trace 44320000) */

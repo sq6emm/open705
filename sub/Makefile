@@ -1,4 +1,4 @@
-# open705 sub-CPU firmware (subcpu/ of the open705 tree). Run inside the tools container:  ./dk.sh sub-build make all
+# open705 sub-CPU firmware (sub/ of the open705 tree). Run inside the tools container:  ./dk.sh sub-build make all
 CC      = arm-none-eabi-gcc
 OBJCOPY = arm-none-eabi-objcopy
 OBJDUMP = arm-none-eabi-objdump

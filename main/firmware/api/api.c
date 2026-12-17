@@ -1,4 +1,4 @@
-/* open705 product firmware - the in-chip rings (api.h). They sit in their own area 0x20500000.. (fw/link.ld section .rings,
+/* open705 product firmware - the in-chip rings (api.h). They sit in their own area 0x20500000.. (main/firmware/link.ld section .rings,
  * PRODUCT_FW_PLAN 1.5; uncached once the MMU is on), outside .bss: api_rings_init() sets them up before the main loop. */
 #include "api.h"
 

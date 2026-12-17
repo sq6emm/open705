@@ -1,7 +1,7 @@
 /* open705 diagnostic firmware - group sub: the link to the stock sub-CPU firmware in mode 2
  * (identity, backlight ramp, analog values, EXTSPK) and, with PWRS, the front panel (group panel:
  * rail read-back, raw key ladders + key bitmap, encoders, main dial). Allow-listed frames only
- * (diag/subcpu.c); FB A1 / TX bits exist only in t_tx.c. */
+ * (main/drivers/subcpu.c); FB A1 / TX bits exist only in t_tx.c. */
 #include "diag.h"
 #include "subcpu.h"
 #include "rails.h"
@@ -95,7 +95,7 @@ int sub_keys(unsigned *word)
  * PWRS additionally two measured effects of the switched 3R3V (IC41), independent of each other:
  *  a  FPGA nSTATUS (P2_3; R581 10k to 3R3V, SM p83): low with PWRS off (no supply behind the pull-up),
  *     and high within the FPGA's power-on time once nCONFIG (P2_2) is released with PWRS on. This is
- *     the first step of the stock configuration routine FUN_2011d1d4 and of probes/dsp_common
+ *     the first step of the stock configuration routine FUN_2011d1d4 and of main/probes/dsp_common
  *     df_fpga_arm() (nCONFIG high, wait nSTATUS high; nCONFIG low, wait nSTATUS low); no clock is sent,
  *     so the FPGA stays unconfigured with its I/O released and is back in reset 1..500 ms later.
  *  b  the key ladders: their pull-ups R901..R904 are on the switched 3R3V (SM p78/p86), so the four

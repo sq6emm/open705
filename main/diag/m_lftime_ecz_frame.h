@@ -1,6 +1,6 @@
-/* open705 module m_lftime (diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/frame.h of
+/* open705 module m_lftime (main/diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/frame.h of
  * sq6emm/eCzasPL-TimeReceiver225kHz (commit cf12b5d, 2026-10-08): MIT License, Copyright (c) 2024 e-CzasPL
- * (licence text: diag/M_LFTIME.md section 11). Changes for open705: the include line only. */
+ * (licence text: main/diag/M_LFTIME.md section 11). Changes for open705: the include line only. */
 /*
  * e-CzasPL time frame decoding.
  *

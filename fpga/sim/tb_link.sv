@@ -6,11 +6,11 @@
 //    SPCMD0 0xE70C = 8-bit frames, BRDV /8 (2 Mbit/s, 500 ns per bit), CPOL 0 / CPHA 0, delays
 //    SPCKD / SSLND / SPND enabled with value 0 (1 RSPCK each, SPND + 2 P1 cycles), and
 //    SSLKP = 0: DSPCS (SSL30) is NEGATED BETWEEN THE FOUR BYTES of a word
-//    (docs/DSP_FPGA_BOOT.md 3.5, probes/dsp_common/dspfpga.h "32-bit words as four 8-bit frames").
+//    (docs/DSP_FPGA_BOOT.md 3.5, main/probes/dsp_common/dspfpga.h "32-bit words as four 8-bit frames").
 //    +framing=1 sends the word in one 32-bit CS frame instead (what tb_top / the M2 read-out do).
 //  * IC553 SPI NOR on the resolved flash bus; the CPU's RSPI4 boot stream of t_dsp.c
 //    ifdsp_stream() (03 04 00 08, words while HSK0 high, ends on HSK1 low or a byte limit).
-//  * IF-DSP (behavioural, from ifdsp/ICOM_FINDINGS.md 0b / 10 / 12.3 and CONVERTERS.md 2.3):
+//  * IF-DSP (behavioural, from dsp/ICOM_FINDINGS.md 0b / 10 / 12.3 and CONVERTERS.md 2.3):
 //    HSK0 / HSK1 are FLAG outputs only once the program runs, else R331 / R332 pull them high;
 //    SPI-slave boot on RBT_*_IF (the first NKERN bytes must be flash 0x040008..); program init
 //    drives HSK1 / HSK0 high, then HSK0 low, then HSK1 low; SPIB receives the CPU's bytes on
@@ -19,9 +19,9 @@
 //    (first time) reads the three flash tags through the FPGA (SHARC = SPI master on RBT_*_IF) and
 //    raises HSK1; E0 sets the identity reply, 80 a poll: reply on DSPX, HSK0 high, HSK0 low once
 //    the CPU has clocked it out. Identity replies are built from the flash tags (as ICOM's are).
-//  * the CPU side of t_ifdsp (diag/t_dsp.c): boot select 1 (02000090), stream, boot select 2
+//  * the CPU side of t_ifdsp (main/diag/t_dsp.c): boot select 1 (02000090), stream, boot select 2
 //    (020000a0), HSK1 high, then six identity words with dl_settle / dl_send / dl_poll
-//    (probes/audio_common/dsplink.c). Prints the same result line as the radio.
+//    (main/probes/audio_common/dsplink.c). Prints the same result line as the radio.
 //  * afterwards: the receive word set's 22 word with AM and word 00 with bit 23 (TX): the
 //    synthesised design must keep the DAC at mid-scale and AMS low (transmit ban).
 `timescale 1ns/1ps
@@ -80,7 +80,7 @@ module tb_link;
 
     // ---------------- IC553 (SPI mode 0) on the resolved flash bus
     // region 1 (0x040000 ..) from +img=<hex bytes>: 8 tag bytes, then an ADI loader stream stored as
-    // big-endian bit-reversed u32 (ifdsp/tools/sharc/r1ldr.py); erased (ff) behind it; elsewhere a pattern
+    // big-endian bit-reversed u32 (dsp/tools/sharc/r1ldr.py); erased (ff) behind it; elsewhere a pattern
     localparam IMGMAX = 262144;              // room for ICOM's whole region 1 (0x233f0 + 8 bytes)
     reg [7:0] img [0:IMGMAX-1];
     integer nimg = 0, nstream = 0;
@@ -150,7 +150,7 @@ module tb_link;
         end
     end
     // a reply loaded inside a DSPCS frame starts with the next frame (miso_k 33 = pending), as the
-    // SPIB TX DMA does (ifdsp/docs/ref/sharc_core.md 2)
+    // SPIB TX DMA does (dsp/docs/ref/sharc_core.md 2)
     always @(negedge dspcs) if (miso_k == 33) miso_k = 0;
     always @(negedge dspck) if (!dspcs && miso_k < 32) begin
         miso_k = miso_k + 1;
@@ -232,7 +232,7 @@ module tb_link;
         #(gap_ns);
     endtask
 
-    // ---------------- t_ifdsp (diag/t_dsp.c, probes/audio_common/dsplink.c), times scaled
+    // ---------------- t_ifdsp (main/diag/t_dsp.c, main/probes/audio_common/dsplink.c), times scaled
     integer SHARC_BYTES = 32'h8000, ckh = 31;   // +limit= (stock 0x40000), +ckh= RSPI4 half period ns (16 MHz)
     integer count, paused, ms0, n, r, i, tries;
     reg hsk1_low, done, ok, rok;
@@ -284,7 +284,7 @@ module tb_link;
     endtask
 
     integer m1_mode, m2_mode, junk, t_rst = 500000, r1opt = -1;
-    // ---------------- debug read-out (dbg_port.v): the disc_frame() framing of diag/m_boot_glue.h,
+    // ---------------- debug read-out (dbg_port.v): the disc_frame() framing of main/diag/m_boot_glue.h,
     // bit-banged slowly (1 us per bit), answer on FRM sampled while DSPCK is low before each rise
     reg [31:0] dbgw [0:15];
     task dbg_read(input [6:0] a, input integer n);

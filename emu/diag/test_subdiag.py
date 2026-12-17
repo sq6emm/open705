@@ -3,10 +3,10 @@
 sub-CPU diagnostic firmware / restore ICOM's application from the official .dat), the test group
 `subdiag`, the armed test `txgate`, the LCD page SUB-CPU.
 
-    DK_PREFIX=svc705diagsub ./dk.sh test python3 emu/diag/test_subdiag.py [test ...]
+    DK_PREFIX=svc705diagsub scripts/dk.sh test python3 emu/diag/test_subdiag.py [test ...]
 
 The main diagnostic firmware (Unicorn, rig.Session) runs against the REAL sub side: emu/diag/subemu
-(stm32l0.py of subcpu/: Thumb model executing ICOM's boot block + application; couple.py:
+(stm32l0.py of sub/: Thumb model executing ICOM's boot block + application; couple.py:
 pin-level coupling to the board model). ICOM's sub image and RAM stub are taken at test time from the
 official inputs/705E140.dat (tools/dat_aux.py); nothing of ICOM's is stored in the tree.
 Output format as emu/diag/test_diag.py."""

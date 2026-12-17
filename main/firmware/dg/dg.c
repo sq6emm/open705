@@ -1,11 +1,11 @@
 /* open705 product firmware - decoder glue (docs/M3_PLAN.md WP3, owner: agent M3-C).
  *
- * Chain (digi/INTEGRATION.md 4-6): api_iq_ring() sets (IF-DSP stream mode 2, 4800 words = 50 ms each) -> digi_dfr_feed
+ * Chain (main/digi/INTEGRATION.md 4-6): api_iq_ring() sets (IF-DSP stream mode 2, 4800 words = 50 ms each) -> digi_dfr_feed
  * (deframer: int32 I, Q pairs, losses, restarts) -> digi_fe_run32 (DIGI_IN_IQ32_12K, centre 0 = the USB dial, automatic gain)
  * -> 8 kS/s audio -> digi_pdec feed (FT8 / FT4 / WSPR / JT4 / PI4 / Q65) or digi_cw feed, digi_wf feed -> step(budget) once a
  * pass -> results through digi_queue -> the line ring (dg_lines) + one `=DIGI ...` log line each.
  * Time: dg_time.c (UTC of the next sample from api_utc_get and the ring's arrival stamps; the decode-dt servo).
- * Memory: the cached arena __dg_arena_start .. __dg_arena_end (fw/link.ld): struct dg_work, then the digi_mem region
+ * Memory: the cached arena __dg_arena_start .. __dg_arena_end (main/firmware/link.ld): struct dg_work, then the digi_mem region
  * (fixed block + the one decoder's arena). Nothing here is reachable from an interrupt; everything runs from dg_poll().
  * Faults: dg_fault() (fault path, or a library error such as DIGI_ERR_STACK / DIGI_ERR_CORRUPT) forgets every instance
  * without a library call; dg_poll re-initialises the same mode 0.5 s later. The radio keeps running either way. */

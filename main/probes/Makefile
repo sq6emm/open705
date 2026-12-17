@@ -1,14 +1,14 @@
 # open705 probes - RAM blobs for the SVC monitor (`go 0x20100000 ...`). Built in Docker on the
-# build host: ./build.sh (or ./dk.sh probes make -C probes). Needs build/svc.sym + build/svc.bin
+# build host: scripts/build.sh (or scripts/dk.sh probes make -C main/probes). Needs build/svc.sym + build/svc.bin
 # (the probes bind to the SVC image they were built with and refuse to run on any other build).
 #
-# A probe = a directory probes/<name>/ with a file `probe.mk` (may be empty; it can add to
-# EXTRA_CFLAGS - all probe.mk files are included here, so the additions are global) and C sources; it is linked with everything in probes/common/ (unused parts are
+# A probe = a directory main/probes/<name>/ with a file `probe.mk` (may be empty; it can add to
+# EXTRA_CFLAGS - all probe.mk files are included here, so the additions are global) and C sources; it is linked with everything in main/probes/common/ (unused parts are
 # garbage-collected) to $(B)/<name>.bin, load + entry address 0x20100000. Directories without
 # probe.mk are ignored by this Makefile (other build conventions are welcome there).
 CROSS ?= arm-none-eabi-
-B     ?= ../build/probes
-SVCB  ?= ../build
+B     ?= ../../build/probes
+SVCB  ?= ../../build
 NAMES := $(if $(ONLY),$(ONLY),$(patsubst %/probe.mk,%,$(wildcard */probe.mk)))   # make ONLY="a b" builds a subset
 EXTRA_CFLAGS :=
 include $(wildcard */probe.mk)

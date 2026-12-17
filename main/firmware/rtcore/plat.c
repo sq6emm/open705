@@ -1,5 +1,5 @@
 /* open705 product firmware - time base, watchdog, LED, POWER key, reset (PRODUCT_FW_PLAN 4.1 step 2).
- * Time base and reset sequence as diag/plat.c (OSTM1 free-running behind ccnt_read() in start.S, PMU fallback; the
+ * Time base and reset sequence as main/diag/plat.c (OSTM1 free-running behind ccnt_read() in start.S, PMU fallback; the
  * Linux r7s72100 restart order seen working on the radio 2026-12-07). Difference: the watchdog runs for the whole
  * RUN state, not only while PWRS is on - a stalled main loop before the 2 s confirm() is a failed start that the
  * bootloader counts (3 in a row -> its menu). */
@@ -94,14 +94,14 @@ void led_init(void)
 }
 int pwrk_pressed(void) { return (REG16(GPIO_PPR(PWRK_PORT)) & PWRK_BIT) == 0; }
 
-/* every long wait of the shared sources (svc/diskio.c, the pr_* shim) comes through here */
+/* every long wait of the shared sources (main/bootloader/core/diskio.c, the pr_* shim) comes through here */
 extern volatile uint32_t api_clock_ms;
 void bg_poll(void) { wdt_feed(); api_clock_ms = ms_now(); input_sample(); cw_sample(); }   /* (M1.5: no encoder edge, no key sample lost in a wait) */
 
 void safe_state(void)
 {
     /* the single exit of every fault (PRODUCT_FW_PLAN 1.2): the receive path's pins idle, FPGA / DSPs in reset, PWRS off with
-     * the pins of the idle set released (probes/common/rails.c), LED off. The transmitter joins here in M2. */
+     * the pins of the idle set released (main/probes/common/rails.c), LED off. The transmitter joins here in M2. */
     tx_safe();                              /* M2: SCTXS low first */
     cw_safe();
     iq_safe();                              /* M3: the IQ DMA off before the receive path goes idle */
@@ -110,7 +110,7 @@ void safe_state(void)
     led_set(0);
 }
 
-/* Watchdog reset = the way back to the bootloader (diag/plat.c plat_reset, same order) */
+/* Watchdog reset = the way back to the bootloader (main/diag/plat.c plat_reset, same order) */
 void plat_reset(void)
 {
     delay_ms(50);

@@ -1,5 +1,5 @@
 #!/bin/sh
-# C step of build.sh (runs INSIDE the container):  sh cc/ccbuild.sh <ifdsp dir> <out dir>
+# C step of build.sh (runs INSIDE the container):  sh cc/ccbuild.sh <dsp dir> <out dir>
 # src/c/*.c and cc/rt/libcc.c -> cpp | cc1 -O2 | g21k2sasm.py -> $OUT/rx/c/c_body.inc; with the glue
 # src/c/cc_glue.asm -> $OUT/rx/c_code.inc (included by every variant, after src/dsp_rx.asm).
 # Without cc1: $OUT/rx/c_code.inc is the stub src/c/cc_stub.asm, no c_present marker (build.sh then

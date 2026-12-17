@@ -1,13 +1,13 @@
 /* open705 driver - the IF-DSP (SHARC IC202) command link in receive: word sender with the frame-announce / word-resend
  * insurance, the block of words the DSP has, status poll (S-meter reply), scope frame reader, 7E 00 capability query,
- * the PLL-lock wait and lock watch around the receiver hold (drv/ifdsp.c; milestone M1.2, docs/M1_SPLIT_PLAN.md 3).
+ * the PLL-lock wait and lock watch around the receiver hold (main/drivers/ifdsp.c; milestone M1.2, docs/M1_SPLIT_PLAN.md 3).
  * What to send (the words of a mode / filter / AGC setting, squelch, the word-01 decision) and the word guard are the
- * owner's: diag/m_ifdsp.c. The boot is drv/dspfpga.c (mif_bringup), the link's RSPI3 set-up drv/dsp_link_inc.c (dl_init). */
+ * owner's: main/diag/m_ifdsp.c. The boot is main/drivers/dspfpga.c (mif_bringup), the link's RSPI3 set-up main/drivers/dsp_link_inc.c (dl_init). */
 #ifndef DRV_IFDSP_H
 #define DRV_IFDSP_H
 #include <stdint.h>
 
-/* return codes: the values of MIF_OK / MIF_E_LINK / MIF_E_REFUSED (diag/m_ifdsp.h) */
+/* return codes: the values of MIF_OK / MIF_E_LINK / MIF_E_REFUSED (main/diag/m_ifdsp.h) */
 enum { IFD_OK = 0, IFD_E_LINK = -3, IFD_E_REFUSED = -4 };
 #define IFD_NWORDS     27                   /* the stock parameter block (= MIF_NWORDS) */
 #define IFD_SCOPE_BINS 240                  /* bins of one scope frame of OUR IF-DSP program (= MIF_SCOPE_BINS) */

@@ -35,7 +35,7 @@ int  tx_setting(const char *kv, int put, char *out, int cap);  /* txenable / txt
 int  tx_frame_ok(const uint8_t *f, int n);  /* hmi.c diag_tx_frame_ok: the sub-CPU frames of a running transmission */
 int  tx_sub_txbit(void);                    /* v14: 1 = the sub-CPU's command byte 0B bit 0 (TX bit) is set by the transmitter: any frame
                                              * writing byte 0B must keep it (panel.c key request = FC 0B 0D FE then), else the open sub
-                                             * firmware closes the hold for good (subcpu/subfw/diag.c:109, reason 5) */
+                                             * firmware closes the hold for good (sub/subfw/diag.c:109, reason 5) */
 int  tx_describe(char *o, int cap);         /* console `tx` */
 int  tx_console(const char *arg, char *o, int cap);
 void tx_ka_hook(void);                      /* v25: FD 31 keep-alive if due (the UI's api_sample() during long draws) */
@@ -54,7 +54,7 @@ uint32_t rt_prof_begin(int p);              /* the cycle counter; rt_prof_cur = 
 void rt_prof_end(int p, uint32_t c0);       /* rt_prof_ms[p] (while tx_rx_busy), rt_prof_cur = RT_P_LOOP */
 int  rt_prof_describe(char *o, int cap);
 
-/* rx.c (v21): the equalizer payload of 7E 08 (TX, tx.c) / 7E 09 (RX), IF-DSP 23W, ifdsp/CONTRACT.md 7 */
+/* rx.c (v21): the equalizer payload of 7E 08 (TX, tx.c) / 7E 09 (RX), IF-DSP 23W, dsp/CONTRACT.md 7 */
 uint32_t eq_word(int on, const int8_t g[3]);    /* bit 15 on, 14..10 low, 9..5 mid, 4..0 high; index = dB + 10 */
 int  eq_parse(const char *s, uint8_t *on, int8_t g[3]);    /* "on,L,M,H" (0|1, -10..+10 dB): 0 = taken */
 int  eq_args(const char *p, uint8_t *on, int8_t g[3]);     /* console: "L M H" (sets, on) / "on" / "off": 0 = taken */

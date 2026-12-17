@@ -6,6 +6,6 @@
 #      tools/perf_arm.sh arm_fw_perf fw                the firmware's soft-float flags (build check)
 # Instruction counts of such a build: VARIANT=<dir without the arm_ prefix> tools/icount.sh <job> <capture>
 D=$(cd "$(dirname "$0")/.." && pwd)
-OUT=$(cd "$D/../out/digi" && pwd)
+OUT=$(cd "$D/../../out/digi" && pwd)
 exec docker run --rm --network none --name "o705-digi-perf-arm${NAME:-}" --label owner=claude --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$D:/w:ro" -v "$OUT:/o" -w /w svc705-tools:1 sh tools/perf_arm_build.sh "$@"

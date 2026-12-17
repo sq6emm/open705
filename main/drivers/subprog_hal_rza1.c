@@ -5,7 +5,7 @@
  *   rx_byte  FUN_2006b4e8 (wait SCRXD low 20 x 10 us; SCTXD GPIO low; 50 us; RE; wait RDF; SCR 0;
  *            read; clear flags; wait SCRXD high; SCTXD high)
  *   reset    FUN_2006c2bc (P10_7 = 0 as output for 10 ms, back to input, 10 ms)
- *   pin mux  FUN_2006b220, link set-up FUN_20120ec4 / FUN_20121d5c (as open705 probes/common/subcpu.c)
+ *   pin mux  FUN_2006b220, link set-up FUN_20120ec4 / FUN_20121d5c (as open705 main/probes/common/subcpu.c)
  * Differences from stock, all on the safe side: SCACK low is awaited up to 20 ms instead of
  * 200 us (a late answer after giving up would be taken as a byte by the boot block), flag waits
  * are bounded, and the receive FIFO is reset after each byte. */

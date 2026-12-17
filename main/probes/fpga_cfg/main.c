@@ -8,7 +8,7 @@
  *           Passive Serial configuration from IC553 (0x180008); reports nSTATUS / CONF_DONE; holds
  *           the configured FPGA until a key or the time limit; FPGA back to reset, rails off.
  *   step 3  as step 2, bitstream taken from a RAM image at <a3> (default 0x20800000) and bit-banged
- *           (tools: probes/dsp_common/dspprobe.py mkimg; upload with svc705.py put).
+ *           (tools: main/probes/dsp_common/dspprobe.py mkimg; upload with svc705.py put).
  *   step 9  clean-up only: FPGA/DSP resets asserted, PWRS off, all pins of this probe back to inputs.
  *   options bit 0 (no watchdog): REFUSED by steps 1-3 (bad00002) - PWRS is never on without the
  *           watchdog; bit 1: skip the hold phase; bits 8..23: time limit in seconds counted from the

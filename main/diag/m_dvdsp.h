@@ -1,5 +1,5 @@
 /* open705 module DV-DSP (IC602, TMS320C5517 running ICOM's D-STAR program): host-side interface.
- * Protocol table, sequences, sources and confidence: diag/M_DVDSP.md. */
+ * Protocol table, sequences, sources and confidence: main/diag/M_DVDSP.md. */
 #ifndef M_DVDSP_H
 #define M_DVDSP_H
 #include <stdint.h>

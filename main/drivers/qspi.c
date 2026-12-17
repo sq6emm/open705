@@ -1,5 +1,5 @@
 /* open705 diagnostic firmware - SPIBSC0 / IS25LP128F, READ-ONLY. The mode switch and the two frame
- * helpers are copies from svc/flash.c (enter_manual, leave_manual, rd_bytes); the programming half
+ * helpers are copies from main/bootloader/core/flash.c (enter_manual, leave_manual, rd_bytes); the programming half
  * of that file is deliberately NOT part of this image: the only flash commands that exist here are
  * 9F (RDID) and 05 (RDSR). */
 #include "diag.h"

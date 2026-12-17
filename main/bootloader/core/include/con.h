@@ -25,5 +25,5 @@ int  addr_write_allowed(uint32_t a, uint32_t n, int unlocked); /* deny-list: fla
  * log_printf(): timestamped line to the RAM ring and \OPEN705\LOG.TXT (synced per line). Not mirrored to
  *   the console unless the core is executing a console command.
  * sec_token_ok(tok): true when tok equals this session's token (8 hex digits, printed by the core
- *   command `token`). addr_write_allowed(): 1 = allowed, 0 = refused (see svc/sec.c for the list). */
+ *   command `token`). addr_write_allowed(): 1 = allowed, 0 = refused (see main/bootloader/core/sec.c for the list). */
 #endif

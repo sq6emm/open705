@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Screenshot of the IC-705's LCD through the console of the open705 diagnostic firmware (diag/m_shot.c, diag/SHOT.md).
+"""Screenshot of the IC-705's LCD through the console of the open705 diagnostic firmware (main/diag/m_shot.c, main/diag/SHOT.md).
 
     screenshot705.py [-p PORT] [-o NAME] [--info] [--retries N]
 

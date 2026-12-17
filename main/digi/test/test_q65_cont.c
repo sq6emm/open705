@@ -1,8 +1,8 @@
 /* test_q65_cont.c - Q65 through the firmware's continuous path vs the one-shot capture decode (emu/fw/digigen.py q65_dec).
  *
- * The firmware (fw/dg) turns the IF-DSP's 12 kS/s int32 IQ into 8 kS/s audio with digi_fe_run32 (DIGI_IN_IQ32_12K,
+ * The firmware (main/firmware/dg) turns the IF-DSP's 12 kS/s int32 IQ into 8 kS/s audio with digi_fe_run32 (DIGI_IN_IQ32_12K,
  * centre 0, AGC auto), feeds digi_pdec continuously and calls digi_pdec_set_time after every block with the UTC of the
- * newest pair minus the front end's group delay (fw/dg/dg_time.c).  This test builds the same stream as the emulator suite
+ * newest pair minus the front end's group delay (main/firmware/dg/dg_time.c).  This test builds the same stream as the emulator suite
  * (emu/fw/test_fw_digi.py: digigen.py period_audio + iq12 - capture at the period boundary, 127-tap Hilbert, IQ at 4 kS/s
  * zero-stuffed x 3), starting 3 s before a boundary, and checks per period: same text, dt within 0.05 s of the one-shot
  * decode of the same capture and of the true start (signal placed at nominal + offset), frequency within 0.5 Hz.

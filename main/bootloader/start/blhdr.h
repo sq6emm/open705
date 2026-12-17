@@ -2,14 +2,14 @@
  *
  * Flash map (16 MiB IS25LP128 at XIP 0x18000000):
  *   0x000000-0x0FFFFF  bootloader (1 MiB)
- *       0x000000  vectors + start code executed in place          (boot/start.S)
+ *       0x000000  vectors + start code executed in place          (main/bootloader/start/start.S)
  *       0x000400  struct blhdr                                    (written by tools/mkbl.py)
  *       0x000444  u32 CRC-32 of block 0 with this word = FFFFFFFF (tools/mkbl.py; checked by `blupdate`,
- *                 svc/blupd.c - not by the start code)
- *       0x000800  part of the start code that runs from RAM 0x20004000 (boot/stage.c, cpu.S)
+ *                 main/bootloader/core/blupd.c - not by the start code)
+ *       0x000800  part of the start code that runs from RAM 0x20004000 (main/bootloader/start/stage.c, cpu.S)
  *       0x010000  body: u32 csz, u32 osz, LZSS stream - the format of an ICOM main image, so
  *                 that ICOM's SD updater accepts and writes the file (docs/BOOTLOADER.md)
- *       0x0F0000  state block: boot-attempt bits of firmware-main (svc/fwm.c)
+ *       0x0F0000  state block: boot-attempt bits of firmware-main (main/bootloader/core/fwm.c)
  *   0x100000-0xFFFFFF  firmware-main (15 MiB, to the end of the flash)
  */
 #ifndef BLHDR_H
@@ -25,7 +25,7 @@
 #define BL_STAGE_RAM    0x20004000u     /* where it runs (same address as ICOM's loader) */
 #define BL_STAGE_MAX    0x00000F00u     /* 0x20004F20 = IOKEEP flag byte, as in ICOM's loader */
 #define BL_BODY_OFF     0x00010000u     /* csz word; stream at +8 */
-#define BL_STATE_OFF    0x000F0000u     /* last block of the region: boot-attempt bits (svc/fwm.c); never part of the body */
+#define BL_STATE_OFF    0x000F0000u     /* last block of the region: boot-attempt bits (main/bootloader/core/fwm.c); never part of the body */
 #define BL_BODY_CSZ_MAX (BL_STATE_OFF - BL_BODY_OFF - 8u)
 #define BL_BODY_OSZ_MAX 0x0037B000u     /* image must end at/below 0x20380000 (same bound as the A/B stage) */
 #define BL_LOAD         0x20005000u

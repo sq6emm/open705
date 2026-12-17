@@ -154,7 +154,7 @@ F145 = bcd(145000000)
 
 
 class StockParity(unittest.TestCase):
-    """command bytes ICOM's application acts on in mode 0 beyond the frequency (subcpu/PARITY.md items 1..4):
+    """command bytes ICOM's application acts on in mode 0 beyond the frequency (sub/PARITY.md items 1..4):
     the open firmware must send the same PLL and FPGA words (ICOM's extra zero word after a start is filtered)"""
     maxDiff = None
 

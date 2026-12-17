@@ -1,6 +1,6 @@
-/* open705 module m_lftime (diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/dsp.h of
+/* open705 module m_lftime (main/diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/dsp.h of
  * sq6emm/eCzasPL-TimeReceiver225kHz (commit cf12b5d, 2026-10-08): MIT License, Copyright (c) 2024 e-CzasPL
- * (licence text: diag/M_LFTIME.md section 11). Changes for open705: the include line only (the sample rate is in m_lftime_ecz_cfg.h). */
+ * (licence text: main/diag/M_LFTIME.md section 11). Changes for open705: the include line only (the sample rate is in m_lftime_ecz_cfg.h). */
 /*
  * Demodulator: ~1 kHz audio from the SI4735 -> carrier phase -> frame candidates.
  *

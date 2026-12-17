@@ -4,9 +4,9 @@
  * Everything the main CPU sends is one 32-bit command word on RSPI3 (opcode in the top byte). The stock firmware
  * keeps a block of 27 words (table 0x204987C0), rebuilds the whole block from its settings (builder FUN_2011b120)
  * and sends the words that changed (FUN_2011977c). This file does the same: struct rxset = the settings,
- * build() = the builder, sync() = the sender. Layouts, sources and confidence of every word: diag/M_IFDSP.md.
+ * build() = the builder, sync() = the sender. Layouts, sources and confidence of every word: main/diag/M_IFDSP.md.
  *
- * Bring-up (FPGA configuration from IC553, SHARC boot stream) is drv/dspfpga.c (mif_bringup / mif_teardown; until M1.2 t_dsp.c through m_ifdsp_glue.h).
+ * Bring-up (FPGA configuration from IC553, SHARC boot stream) is main/drivers/dspfpga.c (mif_bringup / mif_teardown; until M1.2 t_dsp.c through m_ifdsp_glue.h).
  * The FPGA's tuning word is not on RSPI3: the sub-CPU clocks it into the FPGA; here it is asked for with the open
  * sub-CPU firmware's command FD 14 (stock rule), see tune().
  *
@@ -19,14 +19,14 @@
 #include "subcpu.h"
 #include "sub_diag.h"
 #include "m_ifdsp.h"
-#include "ifdsp.h"                          /* drv/ifdsp.h: the command link (M1.2) */
+#include "ifdsp.h"                          /* main/drivers/ifdsp.h: the command link (M1.2) */
 #include "m_tx.h"                           /* mtx_cal_default[]: the stock default calibration block (S-meter rows per band) */
-int  mb_dcdc_restore(void);                 /* drv/dspfpga.c: `fpga dcdc` word back to the image default before the stop */
+int  mb_dcdc_restore(void);                 /* main/drivers/dspfpga.c: `fpga dcdc` word back to the image default before the stop */
 uint32_t mb_dcdc_default(void);
 int  mb_dsp_src(void);                      /* m_boot: 1 = the IF-DSP program is ours, from the card */
 int  mif_stone_ok(void);
 
-int  mif_bringup(struct tctx *c, int *st, uint32_t *boot_bytes);       /* drv/dspfpga.c */
+int  mif_bringup(struct tctx *c, int *st, uint32_t *boot_bytes);       /* main/drivers/dspfpga.c */
 void mif_teardown(void);
 
 /* ---- the settings (what the stock firmware keeps in its state struct 0x203E1B30) */
@@ -77,8 +77,8 @@ static uint8_t usb_af;                      /* `audio usb on|off`: 0 after every
 #define G_HOLD     (G_BASE | 1u)            /* bit 0: receiver HOLD. Stock sets it around every change and while the synthesizer is
                                              * unlocked, and clears it once tuned and locked - on every band. While it is set ICOM's DSP
                                              * program reports level 0 / noise 0 and gives no audio (it is NOT a "V/UHF path" bit). */
-#define F_LOCK     IFD_F_LOCK               /* from here up stock looks at UNLK (P0_4, the LMX2571's lock detector; drv/ifdsp.c waits / watches) */
-#define UNLK_MS    3u                       /* stock: UNLK low for about 3 ms = unlocked (drv/ifdsp.c ifd_lock_watch) */
+#define F_LOCK     IFD_F_LOCK               /* from here up stock looks at UNLK (P0_4, the LMX2571's lock detector; main/drivers/ifdsp.c waits / watches) */
+#define UNLK_MS    3u                       /* stock: UNLK low for about 3 ms = unlocked (main/drivers/ifdsp.c ifd_lock_watch) */
 
 static const uint32_t DEFAULTS[MIF_NWORDS] = {      /* the block the stock firmware sends once after the DSP started (trace) */
     0x00000000, 0x01000200, 0x020000A0, 0x11000000, 0x13000000, 0x20000000, 0x22000000, 0x2300FF00, 0x24000000,
@@ -91,7 +91,7 @@ static struct {
     int lent;                               /* the session is with the transmit module (mif_lend .. mif_return): nothing is sent from here */
     int aud_closed;                         /* module AUDIO's mute (mif_audio_gate): the AF gate stays closed whatever the squelch decides */
     /* (M1.2: the block the DSP has, words sent / refused, the console's word log, the meter and the UNLK timer are the link's:
-     * drv/ifdsp.h struct ifd_link ifd) */
+     * main/drivers/ifdsp.h struct ifd_link ifd) */
     uint32_t ident[6], boot_bytes;
     int tune_ok; uint32_t tune_word; char tune_why[72];     /* tune_ok 2 = by ICOM's sub firmware in its operate mode (word computed, not read back) */
     int sub0;                                               /* ICOM's sub firmware was put into its operate mode by tune() */
@@ -233,7 +233,7 @@ int mif_allowed(uint32_t w)
     /* word 00: 23 transmit, 21 keyer, 20 / 19 TX tone, 16 CW key, 15 FSK key, 10 modulation routing, 4 TX modulation, 3 tone key.
      * 08M: bit 21 ALONE (23 and every other bit of the set clear) passes only with mif_stone_ok(): `ifdsp stone on` (OFF at every
      * start, not stored - the owner's decision is pending) AND our program running AND its 7E 00 reply has cc bit 7 (side tone in
-     * receive; ifdsp/RADIO_TEST.md: dsp_rx FE4F01E5, dsp_trx FE4F01E7). Our 23E / 23F key the tone with it in receive, no transmit. */
+     * receive; dsp/RADIO_TEST.md: dsp_rx FE4F01E5, dsp_trx FE4F01E7). Our 23E / 23F key the tone with it in receive, no transmit. */
     if (op == 0x00 && (w & 0x00B98418u) && !((w & 0x00B98418u) == 0x00200000u && mif_stone_ok())) return 0;
     if (op == 0x02 && (w & 0xB0u) != 0xA0u) return 0;                   /* the FPGA's boot-select field must stay at "run" */
     if (op == 0x22) {                                                   /* byte 2 = TRANSMIT mode: only "the receive mode" */
@@ -247,7 +247,7 @@ int mif_allowed(uint32_t w)
     if (op == 0x6C && (((w >> 16) & 0xFFu) > 3u || ((w >> 8) & 0xFFu) > 8u || (w & 0xFFu) > 8u)) return 0;   /* own IF-DSP scope: rate, span, average */
     return 1;
 }
-/* the word sender, the reply handler (meter, scope frames), identity and the 7E 00 query are the link's: drv/ifdsp.c (M1.2).
+/* the word sender, the reply handler (meter, scope frames), identity and the 7E 00 query are the link's: main/drivers/ifdsp.c (M1.2).
  * put(): every word through the guard above (ifd_open(mif_allowed, ...) at mif_start); a refused word is said here. */
 static void refused_say(uint32_t w) { dprintf("ifdsp: word %08x refused by the receive guard: not sent", w); }
 static int put(uint32_t w) { return ifd_put(w); }
@@ -264,7 +264,7 @@ static int diff(void)                               /* words of the block that t
     for (int i = 0; i < MIF_NWORDS; i++) if (i != 1 && t[i] != ifd.w[i]) n++;
     return n;
 }
-static int sync(void)                               /* stock FUN_2011977c: the changed words, in table order (drv/ifdsp.c ifd_sync) */
+static int sync(void)                               /* stock FUN_2011977c: the changed words, in table order (main/drivers/ifdsp.c ifd_sync) */
 {
     uint32_t t[MIF_NWORDS];
     build(&S, t, ifd.w);
@@ -280,7 +280,7 @@ static uint32_t gate_word(void)                     /* the one place that compos
     if (S.muted) return G_HOLD;
     return G_BASE | ((R.sq_open && !R.aud_closed) ? G_OPEN : 0) | (R.held ? 1u : 0);
 }
-/* After tuning, at F_LOCK and above: the hold stays until the lock detector reads locked (drv/ifdsp.c ifd_lock_wait; stock at
+/* After tuning, at F_LOCK and above: the hold stays until the lock detector reads locked (main/drivers/ifdsp.c ifd_lock_wait; stock at
  * 145 MHz: 01845e51, LMX2571 writes, FPGA word, RF / PA frames, D/A, relay pulse, 01845e50 about 4.7 ms after the hold). */
 static int lock_wait(void) { return ifd_lock_wait(S.hz); }
 static int release(void)                            /* after a hold: stock sends ..51, [lock], ..50, then the gate decision */
@@ -293,7 +293,7 @@ static int release(void)                            /* after a hold: stock sends
     return gate(gate_word());
 }
 /* Lock supervision while receiving at F_LOCK and above, as stock: UNLK low for UNLK_MS -> word 01 with bit 0, once; locked
- * again -> the gate word without it, once (the timer: drv/ifdsp.c ifd_lock_watch). Called from the main loop (m_ifdsp_poll)
+ * again -> the gate word without it, once (the timer: main/drivers/ifdsp.c ifd_lock_watch). Called from the main loop (m_ifdsp_poll)
  * and from every status poll. */
 static void lock_watch(void)
 {

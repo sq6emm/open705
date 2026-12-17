@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Regenerate probes/common/lcd_seq.h from the stock application in inputs/705E140.dat.
-Run in the tools container:  python3 emu/uimodel/gen_lcd_seq.py > probes/common/lcd_seq.h
+"""Regenerate main/probes/common/lcd_seq.h from the stock application in inputs/705E140.dat.
+Run in the tools container:  python3 emu/uimodel/gen_lcd_seq.py > main/probes/common/lcd_seq.h
 (the committed header holds register addresses and values only; emu/uimodel/test_ui.py re-derives
 the sequence from the user's .dat and fails if the header differs)."""
 import sys, os

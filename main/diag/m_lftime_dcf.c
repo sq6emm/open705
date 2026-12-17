@@ -1,4 +1,4 @@
-/* open705 module m_lftime - DCF77 decoder, see m_lftime_dcf.h and diag/M_LFTIME.md section 5.
+/* open705 module m_lftime - DCF77 decoder, see m_lftime_dcf.h and main/diag/M_LFTIME.md section 5.
  * Integer arithmetic only (the image is soft-float, no libm). Portable: no firmware headers. */
 #include <string.h>
 #include "m_lftime_dcf.h"

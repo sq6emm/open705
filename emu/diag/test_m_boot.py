@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of module m_boot (diag/m_boot.c, m_boot_glue.h): `ic553 backup|extract`, `fpga load`, `dsp load`,
+"""Emulation tests of module m_boot (main/diag/m_boot.c, m_boot_glue.h): `ic553 backup|extract`, `fpga load`, `dsp load`,
 `fpga disc`.
 
-    ./dk.sh test python3 emu/diag/test_m_boot.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_m_boot.py [test ...]
 
 Rig and style of test_dsp.py; the bit-banged RBT bus, the FPGA model that knows several bitstreams and the discovery
 read-out are in bootrig.py. Every test ends with the board checks of test_dsp.py (rails off, pins released, FPGA and
@@ -505,7 +505,7 @@ def t_tx_boot_refuses_ram():
 
 @test
 def t_dsp_keep():
-    """radio 2026-12-08 (ifdsp/RADIO_TEST.md, proposal at the end): own programs 05A / 06A are taken by the SHARC (HSK1 low)
+    """radio 2026-12-08 (dsp/RADIO_TEST.md, proposal at the end): own programs 05A / 06A are taken by the SHARC (HSK1 low)
     but HSK1 never rises after boot select 2. `dsp load <file> LOAD-OWN-IMAGE keep` leaves such a program RUNNING (DRESD
     high, FPGA in boot select 2, PWRS on); `dsp pins <ms>` lists HSK0 / HSK1 edges (read only); `dsp word <hex>` sends one
     receive / boot-select word on RSPI3 and lists the edges of the next 5 ms, reading a reply when HSK0 is high; `dsp

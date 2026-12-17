@@ -1,8 +1,8 @@
 /* open705 product firmware - the IQ stream from the IF-DSP (docs/M3_PLAN.md WP2, owner: agent M3-B). GPL-3.
  *
- * What it does: the IF-DSP program (ours: ifdsp/src/iqout.inc, CONTRACT.md 6.2 / 6.3.2) sends stream mode 2 (decimated complex
+ * What it does: the IF-DSP program (ours: dsp/src/iqout.inc, CONTRACT.md 6.2 / 6.3.2) sends stream mode 2 (decimated complex
  * baseband, 12 kS/s, groups of 8 32-bit words: HDR A5 seq16 00, INFO 5A v mode flags 00, Q, I, 0 x 4) on DCX_FMT (DAI_P10 -> R228
- * -> CPU ball L3 = P7_10, ifdsp/SCHEMATIC_AUDIT.md 106 / 269) when it got `7E 01 02 00`. P7_10's 2nd alternative function is
+ * -> CPU ball L3 = P7_10, dsp/SCHEMATIC_AUDIT.md 106 / 269) when it got `7E 01 02 00`. P7_10's 2nd alternative function is
  * SSIRxD3 (RZ/A1H HW manual table 54.25 "Pin Function (P7)", q705-rzp/ref/rza1h/man.txt 153399; P2_6 = DCX_LAN is SSIRxD5, 4th
  * alternative, man.txt 5536), so the stream is SSIF THREE (radio 2026-12-15, image b1f46b28: SSIF5 received a clocked stream of
  * zeros; aud.h's comments have 3 and 5 swapped). This file receives it: SSIF3 as a slave (BCLK / FRM from the SSIF0 pins,
@@ -32,7 +32,7 @@
 #include "api.h"
 #include "tx.h"
 
-/* ---- registers (RZ/A1H; probes/audio_common/aud.h has the same values, not included: its probe.h is the probes' environment) */
+/* ---- registers (RZ/A1H; main/probes/audio_common/aud.h has the same values, not included: its probe.h is the probes' environment) */
 #define STBCR8      0xFCFE0434u                     /* bit 1: SCUX */
 #define STBCR11     0xFCFE0440u                     /* bit 5: SSIF0, bit 2: SSIF3 */
 /* the two receive paths (`iq src fmt|lan`): DCX_FMT = P7_10 = SSIRxD3 (2nd alt.) -> SSIF3, DMA ch 8 (DMARS EE); DCX_LAN = P2_6 =

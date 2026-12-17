@@ -1,4 +1,4 @@
-"""Unicorn rig for the diagnostic firmware (diag/): the image is put where the open bootloader would
+"""Unicorn rig for the diagnostic firmware (main/diag/): the image is put where the open bootloader would
 put it (payload of out/open705_diag.fwm copied to load_addr, entry in ARM / SVC mode, IRQ+FIQ masked,
 MMU and caches off, r0 = flags) with the .fwm also sitting in the flash model at 0x100000, the USB
 console host attached, and one board model that holds every device the firmware touches.

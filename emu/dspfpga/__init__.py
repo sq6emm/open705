@@ -44,7 +44,7 @@ PINS = {    # net: (port, bit)   SM p85
 }
 WATCH = ("PWRS", "RBT_CFG", "DRESD", "DRESDD", "DSP_PD", "SCTXS", "PSVS", "RXS", "VRXS", "URXS", "RESL")
 # what must be true at the instant PWRS goes high: the stock power-on port state of these pins = the
-# shared idle set of probes/common/rails.c. Test `idle_set` runs the stock port set-up FUN_2011c458 and
+# shared idle set of main/probes/common/rails.c. Test `idle_set` runs the stock port set-up FUN_2011c458 and
 # compares every entry, and compares the table compiled into the probes with this one.
 AT_POWER_ON = dict(P1_2=1, P1_3=1, P1_4=1, P1_5=1,
                    WI_PWS=0, WI_NHIB=0, RBT_CFG=0, WI_NRESET=0, DCR_PLAY=0, DSP_CK=1, DSP_STB=1, DSP_SO=1,
@@ -53,7 +53,7 @@ AT_POWER_ON = dict(P1_2=1, P1_3=1, P1_4=1, P1_5=1,
                    TRAS=0, MDAT=0, MCK=0, RFSTB=0, PASTB=0, DRESD=0, DSP_PD=0, RESL=0, PSC=1)
 # pins a probe may change, per port (anything else in a port register is a violation).
 # PROBE_MASK: every pin of the FPGA / DSP / audio side (default policy, also used by emu/audiomodel);
-# OWN_MASK: exactly the pins probes/fpga_cfg and probes/dsp_boot use (policy of emu/dspfpga/rig.py).
+# OWN_MASK: exactly the pins main/probes/fpga_cfg and main/probes/dsp_boot use (policy of emu/dspfpga/rig.py).
 PROBE_MASK = {1: 0x00BC, 2: 0xFFFF, 3: 0xFDFF, 4: 0x3F8F, 5: 0x0001, 6: 0x0027, 7: 0xC0E8, 10: 0x0040, 11: 0x0001}
 OWN_MASK = {1: 0x00BC, 2: 0xF89F, 3: 0xE10F, 4: 0x1F0F, 5: 0x0001, 6: 0x0027, 7: 0xC0E8, 10: 0x0040, 11: 0x0001}
 
@@ -231,7 +231,7 @@ class Sharc:
             self.state = "running"; self.b.ev("sharc", "running (HSK1 high)")
         return 1
 
-    # 08P, as the DSP does it (ifdsp/src/board.inc f_id / f_req; ICOM's program the same, [I 1259fd, 125c85]): an identity request
+    # 08P, as the DSP does it (dsp/src/board.inc f_id / f_req; ICOM's program the same, [I 1259fd, 125c85]): an identity request
     # (and our program's 7E query) only QUEUES its class-F answer, with no HSK0 of its own; the answer is the first word of the
     # reply block of the next poll 80000000. Before 08P the model raised HSK0 at once, which hid a CPU that never polled.
     def queue_id(self, v):

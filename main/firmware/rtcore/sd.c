@@ -1,4 +1,4 @@
-/* open705 product firmware - SD card (PRODUCT_FW_PLAN 4.1 step 5). svc/sdhi.c + svc/diskio.c + FatFs, unchanged.
+/* open705 product firmware - SD card (PRODUCT_FW_PLAN 4.1 step 5). main/bootloader/core/sdhi.c + main/bootloader/core/diskio.c + FatFs, unchanged.
  * M0 only mounts and looks: nothing is written to the card. Settings do not live on the card (owner decision D3,
  * docs/API.md 6): \OPEN705\RADIO.CFG is an optional export / import file and is only noted here when present. */
 #include "rt.h"

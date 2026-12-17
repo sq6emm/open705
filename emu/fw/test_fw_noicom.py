@@ -2,13 +2,13 @@
 """Emulation tests of the owner's rule "no ICOM code is run" (2026-12-09) in the product firmware: group `fw`, suite `fw-noicom`
 (docs/PRODUCT_FW_PLAN.md 5.1).
 
-    ./dk.sh test python3 emu/fw/test_fw_noicom.py [test ...]
+    scripts/dk.sh test python3 emu/fw/test_fw_noicom.py [test ...]
 
 Cases: a whole receiver start reads nothing from IC553 (not one opcode); the firmware's allow-lists hold OUR images only and no
 ICOM CRC appears anywhere in the image except the refuse list; an image that IS ICOM's (the refuse list made to match the
 built-in one, in RAM) is refused before PWRS rises; a built-in image with one byte changed is refused (CRC); with the RAM
 sources cleared the driver still never reads IC553 for a program (this build has no -DICOM_CODE); the built-in images are
-byte-identical to fw/images/MANIFEST and to what the drivers were given."""
+byte-identical to main/firmware/images/MANIFEST and to what the drivers were given."""
 import hashlib, json, os, struct, sys, time, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
@@ -44,7 +44,7 @@ def t_no_ic553():
 @test
 def t_lists():
     """the allow-lists of the image (fw_allow_fpga / fw_allow_dsp) hold OWN18 and 24D only; ICOM's CRCs are nowhere in the image
-    except in the refuse list fw_icom; the built-in images in the image = fw/images/* = MANIFEST"""
+    except in the refuse list fw_icom; the built-in images in the image = main/firmware/images/* = MANIFEST"""
     s = tb.session(); bad = []; res = {}
     img = bytes(s.m.mem(0x20100000, s.hdr["length"]))
     def entries(sym, n):
@@ -60,13 +60,13 @@ def t_lists():
         ok(not where, "ICOM CRC %08x in the image at %s" % (crc, ["%08x" % (0x20100000 + w) for w in where[:4]]), bad)
     for sym, end, f in (("img_fpga", "img_fpga_end", "OWN18T.RBF" if rxrig.TXB else "OWN18.RBF"), ("img_dsp", "img_dsp_end", "O705RX25Q.LDR" if rxrig.TXB else "O705RX24D.LDR")):
         a, e = s.syms[sym] - 0x20100000, s.syms[end] - 0x20100000
-        data = open(os.path.join(ROOT, "fw", "images", f), "rb").read()
-        ok(img[a:e] == data and zlib.crc32(data) in OWN and OWN[zlib.crc32(data)] == len(data), "%s in the image differs from fw/images" % f, bad)
+        data = open(os.path.join(ROOT, "main", "firmware", "images", f), "rb").read()
+        ok(img[a:e] == data and zlib.crc32(data) in OWN and OWN[zlib.crc32(data)] == len(data), "%s in the image differs from main/firmware/images" % f, bad)
         res[f] = "%08x %s" % (zlib.crc32(data), hashlib.md5(data).hexdigest())
-    for l in open(os.path.join(ROOT, "fw", "images", "MANIFEST")):
+    for l in open(os.path.join(ROOT, "main", "firmware", "images", "MANIFEST")):
         if l.startswith("#") or not l.strip(): continue
         f, n, c, m = l.split()[:4]
-        d = open(os.path.join(ROOT, "fw", "images", f), "rb").read()
+        d = open(os.path.join(ROOT, "main", "firmware", "images", f), "rb").read()
         ok(len(d) == int(n) and "%08x" % zlib.crc32(d) == c and hashlib.md5(d).hexdigest() == m, "MANIFEST line of %s" % f, bad)
     return dict(passed=not bad, bad=bad, res=res)
 
@@ -110,7 +110,7 @@ def t_crc_bad():
 @test
 def t_no_ic553_path():
     """this build has no -DICOM_CODE: with the drivers' RAM sources cleared (mb_fpga_set / mb_dsp_set 0), a DSP session start
-    (drv/dspfpga.c mif_bringup) is skipped with "not run by this image" - it never turns to IC553 for an image - and IC553 sees no
+    (main/drivers/dspfpga.c mif_bringup) is skipped with "not run by this image" - it never turns to IC553 for an image - and IC553 sees no
     READ of a program region"""
     s = rxrig.session(run=False); bad = []; b = s.board
     s.run_for(0.3)

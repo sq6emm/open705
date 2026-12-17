@@ -6,7 +6,7 @@ IC901 behind it (frames, handshake lines, backlight, keys), the touch controller
 port-3 pins, the three small encoders and the main dial on MTU2 channel 1.
 
 Sources: IC-705_SM.pdf (p78 DISPLAY UNIT, p80 power, p85 CPU pins, p86 sub-CPU) and the stock
-application E 1.40 (functions named in probes/common/*.h). The models are written from those
+application E 1.40 (functions named in main/probes/common/*.h). The models are written from those
 sources, not from the probes: the same classes are also driven by the STOCK code in
 stockfw.Stock (test_ui.py "stock replay"), so a probe and the stock routines must agree on them.
 What the models assume and no document confirms is listed in docs/PROBES.md ("unknowns").
@@ -41,7 +41,7 @@ NEVER = {(1, 0): "ECK (EEPROM I2C)", (1, 1): "EDT (EEPROM I2C)",
          (8, 3): "WI_FL_SCK", (8, 4): "WI_FL_SS", (8, 5): "WI_FL_MOSI", (8, 6): "WI_FL_MISO", (8, 12): "BAT_TX", (8, 13): "BAT_RX",
          (11, 1): "GPSPWS", (11, 2): "GPS_RST",
          (7, 1): "BT_TXD"}
-# The shared stock idle set of probes/common/rails.c = what stock FUN_2011c458(0) writes to these pins:
+# The shared stock idle set of main/probes/common/rails.c = what stock FUN_2011c458(0) writes to these pins:
 # port: (outputs, of which high). Test `stockreplay` runs the stock function and compares every pin, and
 # compares the table compiled into the panel probe with this one.
 IDLE_SET = {1: (0x003C, 0x003C), 2: (0x7817, 0x7000), 3: (0xE007, 0x0002), 4: (0x1F00, 0x1000), 5: (0x0001, 0), 6: (0x0027, 0),
@@ -292,7 +292,7 @@ class Touch:
         self.clk = clk
 
     # ICOM's touch calibration (main firmware FUN_2008d034 / FUN_2008d4f8 / FUN_2008d5b0 / FUN_20126ec0): the table t[0..7] at
-    # 0x20380474, the STOCK defaults or this radio's (EEPROM 0x3FF30, see probes/panel/touch.c touch_to_screen_cal). The four
+    # 0x20380474, the STOCK defaults or this radio's (EEPROM 0x3FF30, see main/probes/panel/touch.c touch_to_screen_cal). The four
     # calibration points are 25 px inside the edges: x 25 / 454 (table 0x202e557a), y 25 / 246 (0x202e557e).
     STOCK_T = (0xE76, 0xE79, 0x19D, 0x1A2, 0xD09, 0xD17, 0x28B, 0x28F)
     cal = STOCK_T                           # the table the emulated panel is "made with" (a test may set this radio's)
@@ -312,7 +312,7 @@ class Touch:
 
     @classmethod
     def screen(cls, rx, ry, t=None):
-        """raw -> screen pixel exactly as the firmware (probes/panel/touch.c touch_to_screen_cal)"""
+        """raw -> screen pixel exactly as the firmware (main/probes/panel/touch.c touch_to_screen_cal)"""
         t = t or cls.STOCK_T; f = cls.interp2
         a = f(ry, t[7], t[5], t[0], t[1], 1); b = f(ry, t[6], t[4], t[2], t[3], 1)     # left / right edge raw (x 25 / 454)
         x = 479 - min(f(rx, b, a, 25, 454, 0), 479)
@@ -679,7 +679,7 @@ class Board:
 
     def attach_base(self, m):
         """svcemu.Machine without a probe rig (emu/test_core.py, usbmodel/rig.py, ...): the board is
-        simply there, as on the radio, so that the service image's own display step (svc/disp.c) meets
+        simply there, as on the radio, so that the service image's own display step (main/bootloader/core/disp.c) meets
         the LCD, VDC5, SCIF3 and the sub-CPU. The machine keeps its ports, CPG and watchdog (its I/O
         allow-list, reset detection and the ppr_hook chain of other rigs stay as they are); this
         board mirrors the port / module-stop writes and supplies the two sub-CPU lines to PPR5 / PPR7.

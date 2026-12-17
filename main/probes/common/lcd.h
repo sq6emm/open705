@@ -16,7 +16,7 @@
 
 #define LCD_W 480
 #define LCD_H 272
-#ifndef LCD_FB_ADDR                             /* svc/disp.c compiles lcd.c into the service image with its own buffer */
+#ifndef LCD_FB_ADDR                             /* main/bootloader/core/disp.c compiles lcd.c into the service image with its own buffer */
 #define LCD_FB_ADDR 0x20900000u                 /* 261,120 bytes of user RAM (probe.ld) */
 #endif
 #define LCD_FB ((uint16_t *)LCD_FB_ADDR)

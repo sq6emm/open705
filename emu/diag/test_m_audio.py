@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the diagnostic firmware's module AUDIO (diag/m_audio*.c, diag/M_AUDIO.md): console
+"""Emulation tests of the diagnostic firmware's module AUDIO (main/diag/m_audio*.c, main/diag/M_AUDIO.md): console
 `audio ...`, the tests of group m_audio, LCD page AUDIO.
 
-    ./dk.sh <task> python3 emu/diag/test_m_audio.py [test ...]
+    scripts/dk.sh <task> python3 emu/diag/test_m_audio.py [test ...]
 
 Rig: rig.py + dsprig.py (FPGA / IF-DSP / word bookkeeping) + m_audio_rig.py (SSIF0, DMAC, SCUX models of
 emu/audiomodel, the ones the audio probes and the stock driver are run against). What is checked is what

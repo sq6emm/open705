@@ -5,7 +5,7 @@
  *   ver                    build, API, EEPROM switch, bootloader
  *   status                 RX state, frequency / mode / filter, S-meter dBm, capabilities, confirm() result, settings, card
  *   log                    the RAM log
- *   screenshot [usb|info]  the LCD as a 24-bit BMP, base64 between SHOT-BEGIN / SHOT-END (diag/m_shot.c protocol;
+ *   screenshot [usb|info]  the LCD as a 24-bit BMP, base64 between SHOT-BEGIN / SHOT-END (main/diag/m_shot.c protocol;
  *                          tools/screenshot705.py works unchanged); alias shot
  *   bootmenu               \OPEN705\CMD.TXT = "stay-in-the-menu" (diag's `blmenu` mechanism: the bootloader runs the file once,
  *                          the line is no command it knows, so it stays in its menu with the USB console), then the
@@ -91,9 +91,9 @@ static void c_log(void)
     if (k) out(b, k);
 }
 
-/* ---- screenshot (diag/m_shot.c: the topmost shown VDC5 plane, read only) */
+/* ---- screenshot (main/diag/m_shot.c: the topmost shown VDC5 plane, read only) */
 #define VDC5 0xFCFF7400u
-static const uint32_t plane_off[4] = { 0x200, 0x900, 0x300, 0x380 };          /* GR0..GR3, bottom first (diag/m_shot.c) */
+static const uint32_t plane_off[4] = { 0x200, 0x900, 0x300, 0x380 };          /* GR0..GR3, bottom first (main/diag/m_shot.c) */
 static uint8_t row[480 * 3 + 4];
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static uint8_t b64_in[57]; static uint32_t b64_n;
@@ -339,7 +339,7 @@ static void run(char *l)
     else if (streq(l, "freq")) { char d[200]; rad_console_freq(a, d, sizeof d); say("%s", d); }   /* v23: tune as the UI does */
     else if (streq(l, "span")) { char d[240]; rad_console_span(a, d, sizeof d); say("%s", d); }   /* v24: the scope span as the SPAN key */
     else if (streq(l, "ref")) { char d[120]; rad_console_ref(a, d, sizeof d); say("%s", d); }     /* v24: the scope REF offset */
-    else if (streq(l, "digi") || streq(l, "iq") || streq(l, "utc")) {          /* M3: fw/dg dg_console, rtcore/iq.c, rtcore/utc.c */
+    else if (streq(l, "digi") || streq(l, "iq") || streq(l, "utc")) {          /* M3: main/firmware/dg dg_console, rtcore/iq.c, rtcore/utc.c */
         static char d[2048]; char *s0 = d;
         if (streq(l, "digi") && streq(a, "selftest")) dg_selftest(d, sizeof d);      /* (M3-LEAD: NEON FFT check) */
         else if (streq(l, "digi")) dg_console(a, d, sizeof d); else if (streq(l, "iq")) iq_console(a, d, sizeof d); else utc_console(a, d, sizeof d);

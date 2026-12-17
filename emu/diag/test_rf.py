@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the rf and tx groups of the diagnostic firmware (diag/t_rf.c, diag/t_tx.c).
+"""Emulation tests of the rf and tx groups of the diagnostic firmware (main/diag/t_rf.c, main/diag/t_tx.c).
 
-    ./dk.sh test python3 emu/diag/test_rf.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_rf.py [test ...]
 
 Same rig and output format as test_diag.py; the models of the RF/PA serial bus and of the sub-CPU's
 transmit side are in rfrig.py. What is checked: the result line, what the parts on the bus saw (frames,
@@ -464,10 +464,10 @@ def t_tx_fault():
     return dict(passed=not bad, bad=bad, res=r, after=[r2, r3], txs_high_s=round(off[0] - on[0], 4) if on and off else None)
 
 
-# ------------------------------------------------------------------ receive path (0.6): diag/rf_path.c
+# ------------------------------------------------------------------ receive path (0.6): main/diag/rf_path.c
 # Reference = the stock firmware's own routines, executed (stockrf.py); expected RXS / VRXS / URXS from
 # the stock band table parsed here (byte +9 bit 1 / bit 0, FUN_2012269c); decoded text = rfrig.filters(),
-# the port of the QEMU machine's decoder. Nothing below reads a table of diag/rf_path.c.
+# the port of the QEMU machine's decoder. Nothing below reads a table of main/diag/rf_path.c.
 import re, stockrf
 NROWS = stockrf.ROWS
 _tab = None

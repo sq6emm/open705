@@ -1,4 +1,4 @@
-/* open705 module m_lftime - host harness: the firmware's own decoder sources (diag/m_lftime_ecz*.c, m_lftime_dcf.c,
+/* open705 module m_lftime - host harness: the firmware's own decoder sources (main/diag/m_lftime_ecz*.c, m_lftime_dcf.c,
  * m_lftime_sintab.c) built natively, fed with 8 kHz 16-bit mono samples as the firmware gets them from the audio
  * stream (sets of 400). Used by emu/diag/test_m_lftime.py (tests host_* / ref_*).
  *   lft_host eczas file.raw      raw s16le, 8 kHz

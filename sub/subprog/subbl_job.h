@@ -1,10 +1,10 @@
 /* open705 - main-CPU side of a sub-CPU boot-region replacement (docs/SUB_BOOTLOADER.md section 5).
  *
  * subbl_job_build() makes the application image that carries out the replacement on the sub-CPU: the
- * boot-region writer code (subcpu/out/open705_subbbw.bin, 0xE000 bytes) + a job for "old region -> new region".
+ * boot-region writer code (sub/out/open705_subbbw.bin, 0xE000 bytes) + a job for "old region -> new region".
  * The result is installed like any application (subprog_run with the open stub, boot_ref = old region); after
  * the sub-CPU's next start it rewrites its boot region by itself, retires (erases its own last page) and
- * waits in the new region's updater. Same output as subcpu/tools/mkbbw.py (emu/test_subbl.py compares them).
+ * waits in the new region's updater. Same output as sub/tools/mkbbw.py (emu/test_subbl.py compares them).
  *
  * The caller then MUST NOT pulse SCRES while it waits (one page of the job is a brick window): poll with
  * subprog_run(..., SUBPROG_F_NO_RETRY) until the updater answers (up to SUBBL_JOB_WAIT_MS), then install the

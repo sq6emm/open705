@@ -1,5 +1,5 @@
 /* open705 bootloader - weak fallbacks for the console/monitor interface (include/con.h). The real
- * implementation lives in svc/usb/ and svc/mon/ and overrides these at link time. */
+ * implementation lives in main/bootloader/core/usb/ and main/bootloader/core/mon/ and overrides these at link time. */
 #include "svc.h"
 #define WEAK __attribute__((weak))
 WEAK int  con_init(void) { log_printf("con: no USB console in this build (stub)"); return -1; }

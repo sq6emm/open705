@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Signal generators for the time-signal module (diag/m_lftime*.c, diag/M_LFTIME.md section 8), written from the
+"""Signal generators for the time-signal module (main/diag/m_lftime*.c, main/diag/M_LFTIME.md section 8), written from the
 published signal descriptions - nothing here is taken from the decoder sources:
 
   DCF77      77.5 kHz, PTB: amplitude keyed second marks (carrier down to 15 % for 100 ms = 0, 200 ms = 1, no mark

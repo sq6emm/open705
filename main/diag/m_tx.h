@@ -1,4 +1,4 @@
-/* open705 diagnostic firmware - transmit module (m_tx.c, m_tx_tab.c, m_tx_dsp.c); see diag/M_TX.md */
+/* open705 diagnostic firmware - transmit module (m_tx.c, m_tx_tab.c, m_tx_dsp.c); see main/diag/M_TX.md */
 #ifndef M_TX_H
 #define M_TX_H
 #include <stdint.h>

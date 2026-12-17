@@ -23,7 +23,7 @@ def image():
 
 def build():
     """the two probes of this package, with the common probe Makefile (needs build/svc.sym + svc.bin)"""
-    subprocess.run(["make", "-s", "-C", os.path.join(ROOT, "probes"), "ONLY=fpga_cfg dsp_boot"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["make", "-s", "-C", os.path.join(ROOT, "main", "probes"), "ONLY=fpga_cfg dsp_boot"], check=True, stdout=subprocess.DEVNULL)
 
 
 class Session:

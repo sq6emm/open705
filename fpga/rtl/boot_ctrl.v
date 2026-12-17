@@ -61,10 +61,10 @@ module boot_ctrl (
     // IF-DSP side: driven only while the CPU streams the boot image to the SHARC's SPI slave, and
     // RELEASED at the end of that stream (2026-12-08). ICOM's program 3.06 makes RBT_DO_IF / CK_IF /
     // CS_IF its own SPI-master outputs early in its init (12cde1, before HSK1 low at 128bbe:
-    // ifdsp/CONVERTERS.md 2.3) while the CPU is still clocking in route 1 until it sees HSK1 low and
+    // dsp/CONVERTERS.md 2.3) while the CPU is still clocking in route 1 until it sees HSK1 low and
     // sends 020000a0 (stock: about 10 000 words = 20 ms later). Neither HSK1 (not on this FPGA) nor
     // RBT_CS (raised only after HSK1 low) comes early enough, so the router follows the boot stream
-    // itself (ADI loader format, ifdsp/tools/sharc/r1ldr.py, ifdsp/docs/ref/sharc.md 2): first 32
+    // itself (ADI loader format, dsp/tools/sharc/r1ldr.py, dsp/docs/ref/sharc.md 2): first 32
     // clocks = the CPU's READ command (or the RAM boot's opcode-00 phase), then the 384-word kernel,
     // then blocks TAG / COUNT / ADDRESS + payload (tag & ff: 0 = FINAL_INIT, 384 words, last; 1, 2 no
     // payload; 3 ceil(COUNT / 2); 4 COUNT; 5 3 x ceil(COUNT / 2)). The IF side is let go at the first

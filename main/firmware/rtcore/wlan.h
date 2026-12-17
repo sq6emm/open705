@@ -3,10 +3,10 @@
  *               wlanptt, 20261216v04 also wlanapssid / wlanappass / wlanapsec / wlanapch; owner decision D1: no file on the card):
  *               loaded after eepcfg_init and again after every SETTINGS_PUT of one of them (applied at once by wlansvc_apply). The
  *               passphrases stay in the store (re-join after a loss); SETTINGS_GET shows them as "***", never logged or printed
- *   wlan_inc.c  the CC3120 driver (diag/m_wlan.c by inclusion, no rt.h) + its non-blocking layer (wli_*)
+ *   wlan_inc.c  the CC3120 driver (main/diag/m_wlan.c by inclusion, no rt.h) + its non-blocking layer (wli_*)
  *   wlansvc.c   the state machine (power, join with back-off 10/30/60 s, DHCP, listen, one TCP client = one ext.h session;
  *               20261216v04: mode off / station / access point, the network scan)
- * Only <stdint.h> here: wlan_inc.c includes it next to diag/m_wlan.c, whose static power_off() clashes with rt.h. */
+ * Only <stdint.h> here: wlan_inc.c includes it next to main/diag/m_wlan.c, whose static power_off() clashes with rt.h. */
 #ifndef WLAN_H
 #define WLAN_H
 #include <stdint.h>
@@ -24,7 +24,7 @@ struct wlan_cfg {
     uint8_t  mode;              /* WLAN_OFF / WLAN_STA / WLAN_AP */
     uint8_t  usable;            /* 1 = net_on and the profile of the mode is complete (station: an SSID, a passphrase unless open;
                                  * access point: open, or a WPA2 password of 8..63) */
-    uint8_t  sec;               /* 0 open, 1 WEP, 2 WPA/WPA2 (diag/m_wlan.h WL_SEC_*) - wlansec=open|wep|wpa2, default wpa2 */
+    uint8_t  sec;               /* 0 open, 1 WEP, 2 WPA/WPA2 (main/diag/m_wlan.h WL_SEC_*) - wlansec=open|wep|wpa2, default wpa2 */
     uint8_t  tcp_ctrl;          /* wlanctrl=1: the TCP session may take the control lease (default 0: read only) */
     uint8_t  civ_ptt;           /* wlanptt=1: CI-V 1C 00 01 may key (needs wlanctrl=1; default 0) */
     uint8_t  has_pass;          /* 1 = a passphrase is set */
@@ -91,7 +91,7 @@ int  wli_send(int sd, const void *buf, int n);              /* n or error (call 
 int  wli_close(int sd);
 const char *wli_errstr(int e);
 uint32_t wli_counts(uint32_t *msgs, uint32_t *unknown);     /* commands sent; messages read; messages nobody waited for */
-#define WLI_E_TIMEOUT (-30001)          /* (diag/m_wlan.h WL_E_*) */
+#define WLI_E_TIMEOUT (-30001)          /* (main/diag/m_wlan.h WL_E_*) */
 #define WLI_E_DEVICE (-30007)
 #define WLI_E_AGAIN (-30008)
 #define WLI_E_TXPOOL (-30010)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the transmit module of the diagnostic firmware (diag/m_tx*.c, console `tx ...`, LCD page TX).
+"""Emulation tests of the transmit module of the diagnostic firmware (main/diag/m_tx*.c, console `tx ...`, LCD page TX).
 
-    DK_PREFIX=o705tx ./dk.sh test python3 emu/diag/test_m_tx.py [test ...]
+    DK_PREFIX=o705tx scripts/dk.sh test python3 emu/diag/test_m_tx.py [test ...]
 
 Rig as test_rf.py (rig.Session + rfrig + dsprig) with the transmit side added here:
   TxBus   RF/PA serial bus as the parts see it, WITHOUT the receive-only policy of rfrig.RfBus (non-zero D/A
@@ -11,9 +11,9 @@ Rig as test_rf.py (rig.Session + rfrig + dsprig) with the transmit side added he
           emu/diag/subemu (build/subprobe.py, repeated here in test `icomsub`): mode 0, command byte 0D bit 0,
           a frequency, byte 0B bit 0 and SCTXS high; VTXS / UTXS by the frequency. NO frame for offset 1A.
   Pa      the conditions the shared QEMU machine's PA model asks for before it gives RF (rz_a1h.c pa_update /
-          pa_path_gain, written down in diag/M_TX.md section 9) and its FORL / REFL / IDL values, so that the
+          pa_path_gain, written down in main/diag/M_TX.md section 9) and its FORL / REFL / IDL values, so that the
           meters, the cut-offs and "is there RF at all" are checked against the same rules.
-INDEPENDENT expectations: nothing is taken from diag/m_tx_tab.c. The stock band table, the stock default
+INDEPENDENT expectations: nothing is taken from main/diag/m_tx_tab.c. The stock band table, the stock default
 calibration block and the stock frequency axes are read here from the official inputs/705E140.dat; the stock
 interpolation routine FUN_20126ec0 is RUN (emu/uimodel/stockfw.Stock) to check the Python port used for the
 expected D/A values; and the frames / D/A values of the stock firmware's own transmit traces (QEMU logs of the
@@ -1003,7 +1003,7 @@ def t_icomsub():
 
 # ------------------------------------------------------------------ open sub-CPU firmware 2.00 (the continuous gate)
 def new_open(arm=True):
-    """the image against the REAL open sub firmware (diag/sub_diag_image.bin on ICOM's boot block, Thumb model, pin-level
+    """the image against the REAL open sub firmware (main/diag/sub_diag_image.bin on ICOM's boot block, Thumb model, pin-level
     link: emu/diag/subemu). UNLK (P0_4) follows what the sub-CPU wrote to the LMX2571; the PA model reads the gate pins
     PC6..8 of the sub model."""
     sys.path.insert(0, os.path.join(HERE, "subemu"))

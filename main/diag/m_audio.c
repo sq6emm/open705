@@ -1,6 +1,6 @@
 /* open705 diagnostic firmware - module AUDIO: session, SSIF0 / DMA stream, playback, capture, meters.
  *
- * The link is the stock one (docs/RX_CONTROL.md 2, probes/audio_common/aud.c): SSIF0 slave, 48 kHz, two
+ * The link is the stock one (docs/RX_CONTROL.md 2, main/probes/audio_common/aud.c): SSIF0 slave, 48 kHz, two
  * 32-bit slots, DMAC channel 3 receives DCX_REC, channel 4 sends DCR_PLAY, each in the stock ping-pong
  * configuration (two register sets, CHCFG 0x61122263 / 0x6122226C, re-armed with CHCFG |= 0x41000000 and
  * CHCTRL = CLREND | CLRTC after every set, as the stock tick FUN_20005c48 does). The pins, the SSIF

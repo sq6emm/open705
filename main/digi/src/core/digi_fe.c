@@ -140,7 +140,7 @@ uint32_t digi_fe_run(digi_fe_t *fe, const int16_t *in, uint32_t nframes, int16_t
 }
 
 /* ===================================================================================== 32-bit IQ of the IF-DSP
- * (ifdsp/CONTRACT.md 6.3).  Structure, per input pair:
+ * (dsp/CONTRACT.md 6.3).  Structure, per input pair:
  *   x = (I + jQ) / 2^16                       float; 2^31 -> 32768 = s16 full scale
  *   x *= exp(j 2 pi (center - 2000) t)        input-rate mixer: puts audio 2000 Hz on 0 Hz (center 1500, 12 kS/s:
  *                                             a table of 24; other centres: a table up to 96 entries or a phasor)

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Emulation tests of the transition RECEIVE -> TRANSMIT -> RECEIVE of the diagnostic firmware: `tx on` while the
-IF-DSP module's receiver (`ifdsp on ...`, diag/m_ifdsp.c) and / or the receive RF path (`band ...`, diag/rf_path.c)
-are active, and every way off returning to the receive state that was active before (diag/M_TX.md section 14).
+IF-DSP module's receiver (`ifdsp on ...`, main/diag/m_ifdsp.c) and / or the receive RF path (`band ...`, main/diag/rf_path.c)
+are active, and every way off returning to the receive state that was active before (main/diag/M_TX.md section 14).
 
-    DK_PREFIX=o705rxtx ./dk.sh test python3 emu/diag/test_m_rxtx.py [test ...]
+    DK_PREFIX=o705rxtx scripts/dk.sh test python3 emu/diag/test_m_rxtx.py [test ...]
 
 Rig: the three model sets of the existing suites on ONE board:
   receiver    test_m_ifdsp: dsprig in its QEMU-like configuration (the real programs' handshakes) + RxModel (what a
@@ -11,7 +11,7 @@ Rig: the three model sets of the existing suites on ONE board:
   transmit    test_m_tx: TxBus (RF/PA bus as the parts see it, relays coil by coil), Pa (the conditions of the QEMU
               machine's PA model), expected frames / D/A values from the stock tables and the stock traces
   sub-CPU     either test_m_tx.TxSub = the model of ICOM's sub firmware (TXS rule measured on ICOM's real image),
-              or the REAL open sub firmware 2.00 in co-simulation (emu/diag/subemu, diag/sub_diag_image.bin)
+              or the REAL open sub firmware 2.00 in co-simulation (emu/diag/subemu, main/diag/sub_diag_image.bin)
 With the model of ICOM's sub firmware nothing gives the FPGA its tuning word in receive (m_ifdsp does not enter ICOM's
 operate mode), so RxModel is told to hear the dial frequency all the same (`need_word = False`); with the open
 firmware the receiver hears a station only if the sub-CPU clocked the matching tuning word to the FPGA and, from

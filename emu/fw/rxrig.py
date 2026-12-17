@@ -1,11 +1,11 @@
 """Receiver rig of the product-firmware suites (fw-rx, fw-noicom): the boards of emu/diag (dsprig, bootrig, rfrig, the receiver
 model of test_m_ifdsp), set up for an image that runs NO ICOM code:
 
-  FPGA   dsprig's pin-level FPGA (bootrig.BFpga) with OUR bitstream (fw/images/OWN18.RBF, the real bytes) as the design that
+  FPGA   dsprig's pin-level FPGA (bootrig.BFpga) with OUR bitstream (main/firmware/images/OWN18.RBF, the real bytes) as the design that
          has the stock link functions (RSPI3 words, boot router, user mode): OWN18 re-implements them. ICOM's bitstream is not
          one of the streams the model accepts at all: a byte of it would fail the configuration.
   SHARC  test_m_ifdsp.MSharc (QSharc timing: boot ROM, kernel pacing, identity, status replies from the receiver model) taking
-         the real 24D stream (fw/images/O705RX24D.LDR; 24B until v07: need = its length); RSPI3 polls reach it (dsprig.QFpgaCmd).
+         the real 24D stream (main/firmware/images/O705RX24D.LDR; 24B until v07: need = its length); RSPI3 polls reach it (dsprig.QFpgaCmd).
   RX     test_m_ifdsp.RxModel: stations (Hz, dBm), the dial from word 13, the pass band from words 20 / 21 / 11, tuned only when
          the sub-CPU clocked the matching FPGA word; status word = ICOM's DSP scale (raw 253 at -73 dBm on HF).
   sub    the open sub-CPU firmware 2.x (test_m_ifdsp.OpenSub2: FD 01 version 2.00, FD 15 = tuning word + first LO, locks the
@@ -19,8 +19,8 @@ import dsprig
 import test_m_ifdsp as ti
 
 TXB = os.environ.get("FW_TX_BUILD", "1") == "1"             # M2: a TX_BUILD=1 image has the transmit pair OWN18T + 23U built in (23S until v19, 23Q until v18)
-OWN18 = open(os.path.join(ROOT, "fw", "images", "OWN18T.RBF" if TXB else "OWN18.RBF"), "rb").read()
-LDR24B = open(os.path.join(ROOT, "fw", "images", "O705RX25Q.LDR" if TXB else "O705RX24D.LDR"), "rb").read()
+OWN18 = open(os.path.join(ROOT, "main", "firmware", "images", "OWN18T.RBF" if TXB else "OWN18.RBF"), "rb").read()
+LDR24B = open(os.path.join(ROOT, "main", "firmware", "images", "O705RX25Q.LDR" if TXB else "O705RX24D.LDR"), "rb").read()
 
 
 def setup_rx(stations=((7075000, -73.0),), sub="open2", after=None):

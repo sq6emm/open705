@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of `blupdate` (svc/blupd.c): the bootloader replaces itself (flash 0x000000-0x0FFFFF).
+"""Emulation tests of `blupdate` (main/bootloader/core/blupd.c): the bootloader replaces itself (flash 0x000000-0x0FFFFF).
 
-    python3 emu/test_blupdate.py [test ...]      (tools container, after ./build.sh)
+    python3 emu/test_blupdate.py [test ...]      (tools container, after scripts/build.sh)
 
   verify     `blupdate <file>` without token: file checked, token printed, NOTHING written
   update     with the token: region == the new image, firmware-main untouched, block 0 written last,

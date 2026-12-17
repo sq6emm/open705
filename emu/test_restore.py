@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Restore ICOM (original ICOM .dat -> the flash state ICOM's own updater leaves) and \\recovery.dat.
-    python3 emu/test_restore.py [test ...]        (tools container, after ./build.sh)
+    python3 emu/test_restore.py [test ...]        (tools container, after scripts/build.sh)
 Power cuts: one complete restore is recorded command by command (every block erase / page program);
 the flash content at any cut point is rebuilt from that list (the cut command itself half done) and
   - classified by what is in the flash (which code would start, and is what it starts complete),

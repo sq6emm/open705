@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the diagnostic firmware's module m_lftime (diag/m_lftime*.c, diag/M_LFTIME.md): the
+"""Emulation tests of the diagnostic firmware's module m_lftime (main/diag/m_lftime*.c, main/diag/M_LFTIME.md): the
 long-wave time signals DCF77 (77.5 kHz) and e-CzasPL (225 kHz) as time sources, console `lftime ...`.
 
-    ./dk.sh <task> python3 emu/diag/test_m_lftime.py [test ...]
+    scripts/dk.sh <task> python3 emu/diag/test_m_lftime.py [test ...]
 
 Three kinds of tests:
   fw_*    the firmware image on the Unicorn rig (rig.py + dsprig QEMU-like board + test_m_ifdsp's receiver model +

@@ -4,7 +4,7 @@ rasterization) plus "big_b", the list font (big, 19 px) in a bold weight (wght 8
 every text font, code 0x7F = U+2264 "less than or equal" (the S-meter at or below its floor: "\\x7f" in C strings). Kept apart from
 tools/fontgen.py so that diag's font header (build/fonts/ui_fonts.h) stays byte-identical; output build/fonts_fw/."""
 import os, sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools"))
 import fontgen
 LE = "\x7f"
 fontgen.FONTS = [(n, w, s, c + LE if c == fontgen.ASCII else c) for n, w, s, c in fontgen.FONTS] + [("big_b", 800, 19, fontgen.ASCII + LE)]

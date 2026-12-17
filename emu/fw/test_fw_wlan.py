@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the product firmware's WLAN station + TCP port (milestone M4 WP-C, docs/M4_PLAN.md: fw/rtcore/wlancfg.c,
-wlan_inc.c = diag/m_wlan.c by inclusion, wlansvc.c; MENU > WLAN in fw/app/menu.c): group `fw`, suite `fw-wlan`.
+"""Emulation tests of the product firmware's WLAN station + TCP port (milestone M4 WP-C, docs/M4_PLAN.md: main/firmware/rtcore/wlancfg.c,
+wlan_inc.c = main/diag/m_wlan.c by inclusion, wlansvc.c; MENU > WLAN in main/firmware/app/menu.c): group `fw`, suite `fw-wlan`.
 
-    ./dk.sh test python3 emu/fw/test_fw_wlan.py [test ...]
+    scripts/dk.sh test python3 emu/fw/test_fw_wlan.py [test ...]
 
 Rig: emu/fw/rxrig (receiver) or the transmit rig of test_fw_tx, with the CC3120 replaced by emu/diag/models/cc3120_net (the
 socket / WLAN part of the QEMU device; the network simulated inside the harness: net_connect() = a LAN host opening TCP to the
@@ -833,7 +833,7 @@ def t_scan():
 
 @test
 def t_budget():
-    """the settings store's payload with EVERY key at its longest (the application's managed keys - fw/app/menu.c - plus the WLAN and
+    """the settings store's payload with EVERY key at its longest (the application's managed keys - main/firmware/app/menu.c - plus the WLAN and
     Bluetooth keys: SSID 32, password 63, AP SSID 32, AP password 63, BT name 16, PIN 16, port 65535): all taken (no ENOSPC), the text <=
     2032 bytes (20261216v04: block S 2 KiB); measured
     in the EEP_WRITE_ENABLE=1 image (FW_FWM_EEPW / out/open705_fw_eepw.fwm) on test_fw_settings' EEPROM pair, from the committed copy"""

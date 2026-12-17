@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Emulation tests of the bootloader's screen (svc/disp.c, svc/menu.c, `display` step of svc/main.c).
+"""Emulation tests of the bootloader's screen (main/bootloader/core/disp.c, main/bootloader/core/menu.c, `display` step of main/bootloader/core/main.c).
 
-    python3 emu/uimodel/test_display.py [test ...]      (tools container, after ./build.sh)
+    python3 emu/uimodel/test_display.py [test ...]      (tools container, after scripts/build.sh)
 
-The image brings the LCD up with the stock VDC5 sequence (the code of probes/common/lcd.c), switches
-the backlight on through the sub-CPU (probes/common/subcpu.c with its frame allow-list) and draws
+The image brings the LCD up with the stock VDC5 sequence (the code of main/probes/common/lcd.c), switches
+the backlight on through the sub-CPU (main/probes/common/subcpu.c with its frame allow-list) and draws
 "Open705 by Dawid SQ6EMM", its version + build id and a status line. Checked here on the same board
 models as the UI probes (board.py):
   boot     the picture (pixel-exact against a host-side render of the same font), VDC5 = stock,
@@ -17,7 +17,7 @@ models as the UI probes (board.py):
   fault    the VDC5 register page aborts: step skipped, LCD power off again, image runs
   go       uploaded code (`go`): the display side is put back to its off state first
   sdflags  \\OPEN705\\NODISPLAY, the \\OPEN705\\DISPLAY.TRY guard, `display off` in CMD.TXT, the boot screen
-  budget   image / bss / frame buffer inside the RAM map of svc/link.ld
+  budget   image / bss / frame buffer inside the RAM map of main/bootloader/core/link.ld
 In every test: no forbidden pin (PWRS, SCRES, SCTXS, ...), only allow-listed frames, no violation of
 the machine's I/O allow-list. Evidence: out/display_evidence.txt; exit code 0 = all pass.
 """
@@ -59,7 +59,7 @@ _font = []
 
 def font():
     if not _font:
-        src = open(os.path.join(ROOT, "probes", "common", "lcd.c")).read()
+        src = open(os.path.join(ROOT, "main", "probes", "common", "lcd.c")).read()
         body = re.search(r"font\[95\]\[5\] = \{(.*?)\n\};", src, re.S).group(1)
         v = [int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]{2})", body)]
         assert len(v) == 95 * 5
@@ -113,7 +113,7 @@ def check_screen(pix, lines, bg=(0, 0, 0)):
 
 
 def expected_lines(build, status, nxt):
-    """the boot screen (svc/disp.c disp_boot_screen)"""
+    """the boot screen (main/bootloader/core/disp.c disp_boot_screen)"""
     return [(TITLE, Y_TITLE), ("%s build %s" % (VERSION, build), Y_VER), (status, Y_STATUS), (nxt, Y_NEXT), (HINT, Y_HINT)]
 
 
@@ -123,7 +123,7 @@ YES, NO = (350, 165), (130, 165)
 
 
 def check_menu(pix, bg=(0, 0, 0)):
-    """the menu screen (svc/menu.c): title and hint lines exact, six buttons drawn, the selected one differs"""
+    """the menu screen (main/bootloader/core/menu.c): title and hint lines exact, six buttons drawn, the selected one differs"""
     bad = check_text(pix, "Open705 " + VERSION, (4, 2), bg) + check_text(pix, MENU_HINT, (250, 1), bg)
     fills = []
     for i in range(6):
@@ -573,7 +573,7 @@ def t_touch():
 def t_budget():
     """RAM map: image inside its budget, bss (with the 261 KiB frame buffer) below the stacks, link.ld = the symbols"""
     sy = svcemu.load_syms(os.path.join(ROOT, "build", "svc.sym"))
-    ld = open(os.path.join(ROOT, "svc", "link.ld")).read()
+    ld = open(os.path.join(ROOT, "main", "bootloader", "core", "link.ld")).read()
     img_len = int(re.search(r"IMG\s*\(rwx\)\s*:\s*ORIGIN = 0x20005000, LENGTH = (0x[0-9A-Fa-f]+)", ld).group(1), 16)
     bss_org = int(re.search(r"BSS\s*\(rw\)\s*:\s*ORIGIN = (0x[0-9A-Fa-f]+)", ld).group(1), 16)
     size = os.path.getsize(os.path.join(ROOT, "build", "svc.bin"))

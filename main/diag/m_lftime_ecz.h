@@ -1,7 +1,7 @@
 /* open705 module m_lftime - e-CzasPL (225 kHz) receiver: the owner's decoder core (m_lftime_ecz_dsp / _frame / _tk,
  * taken over from eczas/Firmware/src/core) with the candidate handling of its firmware (src/hw/main.c
  * handle_candidate, host/sim.c confirm) and the plausibility gate of the NUCLEO receiver (firmware/nucleo-h723
- * main.c). diag/M_LFTIME.md section 4. Portable C: the same file is built for the host harness. */
+ * main.c). main/diag/M_LFTIME.md section 4. Portable C: the same file is built for the host harness. */
 #ifndef M_LFTIME_ECZ_H
 #define M_LFTIME_ECZ_H
 #include "m_lftime_ecz_dsp.h"

@@ -1,5 +1,5 @@
 /* open705 diagnostic firmware - sub-CPU link on SCIF3.
- * COPY of probes/common/subcpu.c (see probes/common/subcpu.h for sources and the frame allow-list)
+ * COPY of main/probes/common/subcpu.c (see main/probes/common/subcpu.h for sources and the frame allow-list)
  * with these changes:
  *  1 frame_allowed(): more frames can pass
  *      FC 0D 08 FE   request the raw key-ladder values (report 0x1F..0x26; command byte 0x0D bit 3,

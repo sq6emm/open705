@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the RIIC driver (diag/i2c.c) under both RIIC models of the QEMU machine.
+"""Emulation tests of the RIIC driver (main/drivers/i2c.c) under both RIIC models of the QEMU machine.
 
-    ./dk.sh test python3 emu/diag/test_i2c.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_i2c.py [test ...]
 
 Configuration A = the QEMU machine as it starts by default: RIIC0 / RIIC1 on the legacy stock-firmware-shaped
 engine (models/riic_legacy.py, its interrupt lines into models/gic_min.py at 0xE8201000), RIIC2 on the generic

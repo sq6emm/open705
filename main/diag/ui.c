@@ -1,6 +1,6 @@
 /* open705 diagnostic firmware - screen: title, paged result table, status line, two touch buttons.
- * LCD = probes/common/lcd.c (stock VDC5 sequence), backlight = stock sub-CPU firmware in mode 2
- * (FB A4 A4 FE, FC 00 00 LL FE: allow-listed frames only), touch = probes/panel/touch.c. */
+ * LCD = main/probes/common/lcd.c (stock VDC5 sequence), backlight = stock sub-CPU firmware in mode 2
+ * (FB A4 A4 FE, FC 00 00 LL FE: allow-listed frames only), touch = main/probes/panel/touch.c. */
 #include "diag.h"
 #include "lcd.h"
 #include "subcpu.h"

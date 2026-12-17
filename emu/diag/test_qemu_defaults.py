@@ -2,7 +2,7 @@
 """Emulation tests of the diagnostic tests whose result depends on what the board answers by default:
 rails (PWRS read-back), keys, knobs, supply, usb - in two worlds.
 
-    ./dk.sh test python3 emu/diag/test_qemu_defaults.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_qemu_defaults.py [test ...]
 
   "radio"  the models of rig.py / emu/uimodel/board.py: key-ladder and encoder pull-ups on the switched
            3R3V (0 without PWRS), DC + battery pack + USB, PPR by the RZ/A1H rule
@@ -154,7 +154,7 @@ def t_usb_speed():
     s = radio(); m = s.m
     r = res["plain"] = s.run_test("usb")
     ok(r[0] == "PASS" and "full speed" in r[1] and "configured" in r[1] and "speed 0" not in r[1], "usb: %s" % (r,), bad)
-    st = s.syms["st"]                                               # struct usb_stat of svc/usb/usb0.c: speed = byte 7, n_reset = word at 16
+    st = s.syms["st"]                                               # struct usb_stat of main/bootloader/core/usb/usb0.c: speed = byte 7, n_reset = word at 16
     ok(m.mem(st + 7, 1)[0] == 2, "model: latched speed %d (this host model lets the poll see the reset)" % m.mem(st + 7, 1)[0], bad)
     m.uc.mem_write(st + 7, b"\x00")                                 # the QEMU case: reset state gone before the poll (usb0.c:296-309)
     r = res["latched_0"] = s.run_test("usb")

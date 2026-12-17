@@ -1,4 +1,4 @@
-"""Audio link models for the diag rig (module AUDIO, diag/m_audio*.c): SSIF0 / 3 / 5, DMAC channels with
+"""Audio link models for the diag rig (module AUDIO, main/diag/m_audio*.c): SSIF0 / 3 / 5, DMAC channels with
 DMARS, and the two SCUX registers of emu/audiomodel/hw.py - unchanged, the same models the audio probes and
 the stock driver are run against - attached to every rig.Session (rig.py loads this file like dsprig.py).
 

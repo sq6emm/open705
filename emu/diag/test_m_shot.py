@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the screenshot command (diag/m_shot.c, tools/screenshot705.py, diag/SHOT.md).
+"""Emulation tests of the screenshot command (main/diag/m_shot.c, tools/screenshot705.py, main/diag/SHOT.md).
 
-    ./dk.sh test python3 emu/diag/test_m_shot.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_m_shot.py [test ...]
 
 The reference is the rig's own rendering of the frame buffer the modelled LCD controller scans out
 (Board.framebuffer(): VDC5 graphics plane 2, RGB565 scaled x 255 / 31 and x 255 / 63 - the scaling of the QEMU

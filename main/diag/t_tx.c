@@ -78,7 +78,7 @@ static const struct { const uint8_t *f; uint8_t n; } tx_frames[] = {
     { F_LED, sizeof F_LED }, { F_EN, sizeof F_EN }, { F_EN0, sizeof F_EN0 }, { F_ZERO, sizeof F_ZERO },
 };
 
-/* allow-list hook of diag/subcpu.c: a transmit-side frame passes only while a tx test is running
+/* allow-list hook of main/drivers/subcpu.c: a transmit-side frame passes only while a tx test is running
  * (tx_running: set at test entry, cleared at the end of tx_all_off()) AND the console armed it */
 int diag_tx_frame_ok(const uint8_t *f, int n)
 {

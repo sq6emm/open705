@@ -1,8 +1,8 @@
 /* open705 diagnostic firmware 0.8J - `touch log on|off`: the raw touch controller at 25 Hz on the console, for the owner's
- * experiment (single / second contact, pressure). IC41 = UC6528, an ADS7846-style serial part (probes/panel/touch.h, SM p78 / p85):
+ * experiment (single / second contact, pressure). IC41 = UC6528, an ADS7846-style serial part (main/probes/panel/touch.h, SM p78 / p85):
  * X = 0xD0, Y = 0x90 as stock; Z1 = 0xB0 and Z2 = 0xC0 are the ADS7846 pressure conversions, NOT used by stock: probed read-only
  * (a conversion command only, nothing is written to the part). A Z conversion counts as answered when the part raises BUSY for it
- * as for X / Y; otherwise the line says "no Z". The bit-bang is a copy of probes/panel/touch.c convert() (static there). */
+ * as for X / Y; otherwise the line says "no Z". The bit-bang is a copy of main/probes/panel/touch.c convert() (static there). */
 #include "diag.h"
 #include "touch.h"
 #include "m_ui.h"

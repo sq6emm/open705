@@ -1,6 +1,6 @@
 #!/bin/sh
 # EXPERIMENT run (in rza1h-dev: gcc + python3): link, build the host reference and our own copy of
-# the runner (same sources and flags as ifdsp/build.sh), run, compare.
+# the runner (same sources and flags as dsp/build.sh), run, compare.
 set -e
 H=$(cd "$(dirname "$0")" && pwd); IF=$H/..; OUT=/work/out/ifdsp/selache; T=$OUT/t/run
 python3 -I -B $H/sel2sht.py -o $T/prog.bin --map $T/prog.map $T/crt0.doj $T/fir.doj $T/sm.doj $T/extra.doj $T/main.doj $T/fdiv.doj $T/runtime.doj

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Emulation tests of the time module (diag/m_ntp*.c): SNTP client over the WLAN module's UDP sockets (`ntp ...`),
+"""Emulation tests of the time module (main/diag/m_ntp*.c): SNTP client over the WLAN module's UDP sockets (`ntp ...`),
 the chrony-style client (`time ...`), RTC setting and the GPS / NTP priority rule, WLAN station / access-point
 rule for time servers.
 
-    ./dk.sh test python3 emu/diag/test_m_ntp.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_m_ntp.py [test ...]
 
 The image runs in the Unicorn harness (rig.py) against models/cc3120_net.py (WLAN module, network simulated in
 the harness), models/ntp_srv.py (NTP servers behind it), the RX8130 model and the GPS receiver model. Nothing

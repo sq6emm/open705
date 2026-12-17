@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Emulation tests of the product firmware's receiver (fw/rtcore/rx.c, rfpath.c, images.c on drv/dspfpga, drv/ifdsp, drv/rf_bus,
-drv/subcpu): group `fw`, suite `fw-rx` (docs/PRODUCT_FW_PLAN.md 5.1: the relevant cases of test_m_radio / test_m_ifdsp ported
+"""Emulation tests of the product firmware's receiver (main/firmware/rtcore/rx.c, rfpath.c, images.c on main/drivers/dspfpga, main/drivers/ifdsp, main/drivers/rf_bus,
+main/drivers/subcpu): group `fw`, suite `fw-rx` (docs/PRODUCT_FW_PLAN.md 5.1: the relevant cases of test_m_radio / test_m_ifdsp ported
 to API calls).
 
-    ./dk.sh test python3 emu/fw/test_fw_rx.py [test ...]
+    scripts/dk.sh test python3 emu/fw/test_fw_rx.py [test ...]
 
 Rig: emu/fw/rxrig.py (our FPGA OWN18 and IF-DSP 24D from the image's own built-in copies, the receiver model of test_m_ifdsp,
 the open sub-CPU firmware 2.x, the RF / PA chains of rfrig). Commands go in through the image's second ring pair

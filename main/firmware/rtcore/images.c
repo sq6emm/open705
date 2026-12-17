@@ -1,10 +1,10 @@
-/* open705 product firmware - the FPGA and IF-DSP images built into this firmware (fw/images/images.S, MANIFEST).
+/* open705 product firmware - the FPGA and IF-DSP images built into this firmware (main/firmware/images/images.S, MANIFEST).
  *
  * The no-ICOM rule (owner 2026-12-09) in the product, three ways:
  *   1 this firmware's allow-list has OUR images only (OWN18, 24D; 24B until v07): an image that is not on it is not loaded;
- *   2 an image whose CRC / length is ICOM's (the list below, from diag/m_boot.c) is refused by drv/bootimg.c
+ *   2 an image whose CRC / length is ICOM's (the list below, from main/diag/m_boot.c) is refused by main/drivers/bootimg.c
  *     img_icom_refused() before anything else - this build has no -DICOM_CODE, so that function refuses;
- *   3 the boot sources are the drivers' RAM stores (mb_fpga_set / mb_dsp_set): drv/dspfpga.c never reads IC553 for an
+ *   3 the boot sources are the drivers' RAM stores (mb_fpga_set / mb_dsp_set): main/drivers/dspfpga.c never reads IC553 for an
  *     image in a build without -DICOM_CODE (dsp_source() refuses), and the product has no command that sets a source back
  *     to IC553.
  * Every RX start checks the CRC of both images in flash-copied RAM, copies them into the stores and checks the copies again. */
@@ -19,7 +19,7 @@ extern const uint8_t img_fpga[], img_fpga_end[], img_dsp[], img_dsp_end[];
 /* the only images this firmware loads */
 #if TX_BUILD                                 /* M2: the transmit pair (receives as OWN18 + 24D) */
 const struct img_allow fw_allow_fpga[] = { { 0x1B367EA5u, 385753u, "open705 FPGA OWN18T" } };
-const struct img_allow fw_allow_dsp[]  = { { 0xE6370B05u, 127392u, "open705 IF-DSP 25Q" } };   /* 20261216v07: 25Q = 25O + the BT MOD gain 7E 0A (ifdsp/CONTRACT.md 7.1); 25O (efa5ecde) 20261216v05..v06 = 25M + the Bluetooth headset audio; 25M until 20261216v04 */
+const struct img_allow fw_allow_dsp[]  = { { 0xE6370B05u, 127392u, "open705 IF-DSP 25Q" } };   /* 20261216v07: 25Q = 25O + the BT MOD gain 7E 0A (dsp/CONTRACT.md 7.1); 25O (efa5ecde) 20261216v05..v06 = 25M + the Bluetooth headset audio; 25M until 20261216v04 */
 #else
 const struct img_allow fw_allow_fpga[] = { { 0x047E888Du, 370173u, "open705 FPGA OWN18" } };
 const struct img_allow fw_allow_dsp[]  = { { 0xC56BCD3Cu, 104568u, "open705 IF-DSP 24D" } };

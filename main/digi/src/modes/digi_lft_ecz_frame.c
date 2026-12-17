@@ -1,6 +1,6 @@
-/* open705 module m_lftime (diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/frame.c of
+/* open705 module m_lftime (main/diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/frame.c of
  * sq6emm/eCzasPL-TimeReceiver225kHz (commit cf12b5d, 2026-10-08): MIT License, Copyright (c) 2024 e-CzasPL
- * (licence text: see digi/PROVENANCE-lftime note in the report: MIT, same as the original repository). Changes for open705: the include lines; no <math.h> (the image is built soft-float without libm): the
+ * (licence text: see main/digi/PROVENANCE-lftime note in the report: MIT, same as the original repository). Changes for open705: the include lines; no <math.h> (the image is built soft-float without libm): the
  * preamble SNR estimate snr_db is computed with an integer logarithm (snr_db10) instead of sqrtf / log10f; ECZ_YIELD()
  * between the Chase / GMD retries. RS, CRC, scrambling, MAP detector, Chase, GMD and timing refinement are unchanged. */
 /*

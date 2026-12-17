@@ -9,4 +9,4 @@ exec docker run --rm --name "open705-selache-$TASK" --label owner=claude --netwo
     --user "$(id -u):$(id -g)" -e HOME=/tmp --tmpfs /tmp:exec \
     -e CARGO_HOME=/work/out/ifdsp/selache/cargo-home \
     -e CARGO_TARGET_DIR=/work/out/ifdsp/selache/target \
-    -v "$(cd "$(dirname "$0")/../.." && pwd)":/work -w /work/ifdsp/selache "${IMG:-open705-selache:1}" "$@"
+    -v "$(cd "$(dirname "$0")/../.." && pwd)":/work -w /work/dsp/selache "${IMG:-open705-selache:1}" "$@"

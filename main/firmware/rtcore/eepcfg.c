@@ -16,7 +16,7 @@
  *   EEPORIG    before the first-ever write block S of both chips (2 x 2 KiB = memory 0xF400..0xFBFF, the same 4 KiB as "S + V" before v04) go to \OPEN705\EEPORIG.BIN and their CRC-32 into the
  *              key eeporig=; best effort since 2026-12-16 (no card / a write error / a different file: logged, written anyway).
  *   writer     ONE static routine, eep_blk_write(): devices 0x51 / 0x53 only, whole aligned 256-byte pages inside S only, only
- *              inside a commit step (an internal token); it has its own RIIC0 start / byte / stop (not exported). drv/i2c.c
+ *              inside a commit step (an internal token); it has its own RIIC0 start / byte / stop (not exported). main/drivers/i2c.c
  *              i2c_write() keeps refusing channel 0 and devices 0x50..0x57 for everybody else; reads go through i2c_read().
  *
  * EEP_WRITE_ENABLE (build switch, default 0 = every image that may go to the radio): the store is RAM-only with the built-in
@@ -95,7 +95,7 @@ static int valid(const uint8_t *c, uint32_t *seq, uint8_t *flags)
     return 1;
 }
 
-/* ---- the one writer. A private RIIC0 master path (the start / byte / stop of drv/i2c.c, its own copy here: not exported) */
+/* ---- the one writer. A private RIIC0 master path (the start / byte / stop of main/drivers/i2c.c, its own copy here: not exported) */
 #define RB(o)   REG8(0xFCFEE000u + (o))
 #define CR1 RB(0x00)
 #define CR2 RB(0x04)

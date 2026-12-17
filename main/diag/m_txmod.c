@@ -1,5 +1,5 @@
 /* open705 diagnostic firmware - modulated transmit: `tx mode | mic | tone | two | wav | micgain | moni | ctcss | cw | key | mod`.
- * What ICOM's firmware does per mode, where each value comes from and what is not known: diag/M_TXMOD.md (section numbers
+ * What ICOM's firmware does per mode, where each value comes from and what is not known: main/diag/M_TXMOD.md (section numbers
  * below refer to it). The sequence, the protections and every way out stay in m_tx.c; this file is called from there.
  *
  * Nothing here can transmit on its own: the only words with a transmit or key bit are returned to / sent for m_tx.c's

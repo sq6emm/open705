@@ -1,14 +1,14 @@
-# open705 bootloader - build (arm-none-eabi-gcc, bare metal, no libc). Run via ../build.sh (Docker, remote host).
+# open705 bootloader - build (arm-none-eabi-gcc, bare metal, no libc). Run via scripts/build.sh (Docker, remote host).
 CROSS ?= arm-none-eabi-
-B     ?= ../build
+B     ?= ../../../build
 SRCS  := $(wildcard *.c) $(wildcard usb/*.c) $(wildcard mon/*.c) fatfs/ff.c fatfs/ffunicode.c
 # probe sources compiled into the image by disp.c (LCD bring-up, sub-CPU link) and menu.c (touch controller): one copy for probes and image
-SHARED := $(addprefix ../probes/common/,lcd.c lcd.h lcd_seq.h subcpu.c subcpu.h probe.h) ../probes/panel/touch.c ../probes/panel/touch.h
+SHARED := $(addprefix ../../probes/common/,lcd.c lcd.h lcd_seq.h subcpu.c subcpu.h probe.h) ../../probes/panel/touch.c ../../probes/panel/touch.h
 ASMS  := $(wildcard *.S) $(wildcard usb/*.S) $(wildcard mon/*.S)
 OBJS  := $(patsubst %.c,$(B)/%.o,$(SRCS)) $(patsubst %.S,$(B)/%.o,$(ASMS))
 CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -ffreestanding -fno-builtin \
           -ffunction-sections -fdata-sections -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
-          -Iinclude -I. -I../probes/common -DBL_VERSION_WORD=0x00000300 \
+          -Iinclude -I. -I../../probes/common -DBL_VERSION_WORD=0x00000300 \
           -Wno-builtin-macro-redefined -D__DATE__='"src"' -D__TIME__='"$(BUILD_ID)"' -DBL_BUILD_FULL='"$(BUILD_ID_FULL)"'
 # reproducible builds: the "build date" strings are replaced by a hash of the sources (set by build.sh)
 BUILD_ID ?= unknown

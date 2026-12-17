@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Emulation tests of the product firmware's TRANSMITTER (fw/rtcore/tx.c, tick.c; milestone M2): suite `fw-tx`.
+"""Emulation tests of the product firmware's TRANSMITTER (main/firmware/rtcore/tx.c, tick.c; milestone M2): suite `fw-tx`.
 
-    ./dk.sh test python3 emu/fw/test_fw_tx.py [test ...]
+    scripts/dk.sh test python3 emu/fw/test_fw_tx.py [test ...]
 
 Rig: emu/fw/rxrig (our FPGA OWN18T + IF-DSP 23K from the image's own copies, receiver model) + the transmit models of
 emu/diag/test_m_tx (TxBus: RF / PA chains and relays coil by coil, D/A words; Pa: the PA conditions; A/D FORL / REFL / IDL)
 + OpenSubTx below (open sub-CPU firmware 2.x: FD 01 / FD 15, mode 0 frames, the hold FD 30 / FD 31 / FD 22 of
-subcpu/subfw/PROTOCOL.md 7: gates only with the hold and SCTXS high, closed 250 ms after the last keep-alive) + emu/fw/gicfw
+sub/subfw/PROTOCOL.md 7: gates only with the hold and SCTXS high, closed 250 ms after the last keep-alive) + emu/fw/gicfw
 (the OSTM0 1 kHz interrupt). Commands through the image's second ring pair (fwrig.Port).
 "Main loop stalled": app_poll() is replaced by a loop that only feeds the watchdog (stall()); the interrupt still runs.
 Expectations: the IF-DSP words of the stock adjust-mode carrier (test_m_tx.DSP_RX_SET / DSP_KEY / DSP_UNKEY, DIAG08S)."""
@@ -38,9 +38,9 @@ def unesc(raw):
 def esc(bs): return b"".join(bytes([0xFF, x & 0x0F]) if x >= 0xFB else bytes([x]) for x in bs)
 
 
-R_OFF, R_ALIVE, R_SCTXS, R_MODE, R_REQ, R_THM, R_HOT, R_SUPPLY = 1, 2, 3, 4, 5, 6, 7, 8     # subcpu/subfw/diag.c:56 (gate_reason)
+R_OFF, R_ALIVE, R_SCTXS, R_MODE, R_REQ, R_THM, R_HOT, R_SUPPLY = 1, 2, 3, 4, 5, 6, 7, 8     # sub/subfw/diag.c:56 (gate_reason)
 class OpenSubTx(tt.TxSub):
-    """the hold of the open sub firmware 2.11 as subcpu/subfw/diag.c enforces it: FD 30 records the frequency bytes 06..0A (diag.c:401);
+    """the hold of the open sub firmware 2.11 as sub/subfw/diag.c enforces it: FD 30 records the frequency bytes 06..0A (diag.c:401);
     diag_tick() (diag.c:98-115, every ms) closes the gate FOR GOOD with a reason on: mode other than 0 (R_MODE), command byte 0B bit 0 (the
     TX bit) cleared or the frequency bytes changed (R_REQ, diag.c:109-110), no FD 31 for 250 ms (R_ALIVE), SCTXS low under an open gate
     (R_SCTXS); FD 31 checks the PA limits (diag.c:415-421: thermistor outside 7..982 R_THM, >= 598 R_HOT, VDL <= 259 R_SUPPLY) and, with
@@ -98,7 +98,7 @@ class ModPaFw(tt.Pa):
     mic = 0.0
     def drive(self):
         d = self.b.ifdsp; w00 = d.p.get(0x00, 0); w58 = d.p.get(0x58, 0); code = d.p.get(0x22, 0) >> 16 & 0xFF
-        mm = getattr(self, "txmm", 0)                                      # v15: 7E 02 mm xx (ifdsp/src/tx.inc tc_ext; 0 at the DSP's start)
+        mm = getattr(self, "txmm", 0)                                      # v15: 7E 02 mm xx (dsp/src/tx.inc tc_ext; 0 at the DSP's start)
         if code == 0x04 and w00 & 0x800000: return 1.0                     # (the adjust-mode carrier of step 1: 00800912)
         if not w00 & 0x800000 or not w00 & 0x10: return 0.0
         if code in (0x02, 0x03): return 1.0 if (w00 & 0x210000) == 0x210000 else 0.0
@@ -183,7 +183,7 @@ def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None):
         elif w == 0xE0000063: s.e0ans = getattr(s, "w7e07", 0x7E073201) & 0xFFFF                                       # v21: 7E 07 in effect
     tr.hook_words(fb, word)                         # (after the start: the boot sets up a new word list)
     p0 = sh.poll
-    def poll():                                     # (ifdsp/CONTRACT.md 7: a queued answer is the FIRST word of the next block)
+    def poll():                                     # (dsp/CONTRACT.md 7: a queued answer is the FIRST word of the next block)
         if s.cl0_model:                             # v15 (opt-in): a class-0 word when the flags changed, first in the block (board.inc f_req)
             f = s.board.pa.cl0()
             if f != s.cl0_sent: s.cl0_sent = f; sh.replies.append(f)
@@ -328,7 +328,7 @@ def want_words(rx00, voice):
 
 @test
 def t_modes():
-    """USB / LSB / AM / FM / CW from receive (diag/M_TXMOD.md 2 / 4, m_txmod.c `auto`): the receiver's block stays, word 22 = the mode's
+    """USB / LSB / AM / FM / CW from receive (main/diag/M_TXMOD.md 2 / 4, m_txmod.c `auto`): the receiver's block stays, word 22 = the mode's
     code, word 01 with the AF gate closed, word 00 state 2 = 00800000 | (receive word 00 & 79E1) | 02 (voice) / 06 (CW), word 58 = 58000080
     (voice: mic gain 128) after state 2, state 3 = state 2 | 410 4 ms later; the stock table (AGC on): USB 00800102 / 00800512, CW
     00800106 / 00800516; MICBS (DM channel 4) 255 in a voice mode, 0 in CW; SSB power only with the microphone, AM / FM a carrier; PTT off:
@@ -1305,7 +1305,7 @@ def t_micbs_hold():
 class TxScopeSharc(ti.MSharc):
     """v22: the panorama frames of our program (as test_m_radio.ScopeSharc) and, while word 00 has bit 23 (23Y), the TRANSMIT monitor:
     frame flag bit 3, the transmit output on the receiver's bin axis - the 7E 02 03 test tone at +1 kHz (USB) / -1 kHz (LSB) = bin 125 /
-    115 at (20 log10(0.175 / 32) + 160) x 2 = 229 (ifdsp/tools/cosim.py txscope measures the real program)"""
+    115 at (20 log10(0.175 / 32) + 160) x 2 = 229 (dsp/tools/cosim.py txscope measures the real program)"""
     def _tick(self):
         ti.MSharc._tick(self)
         if self.state != "running": return

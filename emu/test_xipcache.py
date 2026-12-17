@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Bootloader 0.3: the XIP-after-write fix (svc/flash.c fl_xip_refresh) and `flash xipcheck` (svc/xipchk.c).
+"""Bootloader 0.3: the XIP-after-write fix (main/bootloader/core/flash.c fl_xip_refresh) and `flash xipcheck` (main/bootloader/core/xipchk.c).
 
-    python3 emu/test_xipcache.py [test ...]      (tools container, after ./build.sh and the 0.2 probe build below)
+    python3 emu/test_xipcache.py [test ...]      (tools container, after scripts/build.sh and the 0.2 probe build below)
 
 The emulator's flash has no read cache, so 0.2's defect never showed here. svcemu.Machine.enable_xip_sticky()
 adds the hypothesis of docs/REVIEW_RELEASE_FABLE.md B5 as a model: the XIP line read by enter_manual()'s
@@ -14,15 +14,15 @@ lines have been read through XIP. With the model:
   bl03_blupdate_stale   bootloader 0.3 updating itself under the same model: written, verified, starts
   xipcheck_stale        `flash xipcheck YES-SCRATCH` on 0.3: VERDICT CONFIRMED, round 4 (0.3 order) clean,
                         scratch block restored, nothing else written
-  probe02_stale         the same experiment as the probe probes/xipcheck on bootloader 0.2 through `go`
+  probe02_stale         the same experiment as the probe main/probes/xipcheck on bootloader 0.2 through `go`
                         (built against the kept 0.2 build): VERDICT CONFIRMED
 and without it (the emulator as before):
   bl02_to_03            0.2 -> blupdate -> 0.3 -> starts firmware-main (the update path of the radio)
   xipcheck_plain        VERDICT NOT REPRODUCED, restored          probe02_plain   the same through the probe
   xipcheck_refused      no token / firmware-main in the scratch block: nothing written
 
-0.2 probe build:  ./dk.sh probe02 make -C probes SVCB=../build/stale_bl02_70f2a8882957 \\
-                      B=../build/stale_bl02_70f2a8882957/probes ONLY=xipcheck"""
+0.2 probe build:  scripts/dk.sh probe02 make -C main/probes SVCB=../../build/stale_bl02_70f2a8882957 \\
+                      B=../../build/stale_bl02_70f2a8882957/probes ONLY=xipcheck"""
 import os, struct, sys, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))

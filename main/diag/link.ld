@@ -6,7 +6,7 @@
  *                         which is never returned to)
  *  0x20100000-0x202FFFFF  IMAGE (<= 2 MiB)       0x20300000-0x204FFFFF  BSS
  *  0x20500000-0x208FFFFF  free (RAM test region 1; capture buffers of the audio test)
- *  0x20900000-0x2093FFFF  LCD frame buffer (probes/common/lcd.h)
+ *  0x20900000-0x2093FFFF  LCD frame buffer (main/probes/common/lcd.h)
  *  0x20940000-0x209DFFFF  free (RAM test region 2)
  *  0x209E0000-0x209EFFFF  no-init area (breadcrumb of the running test at its end)
  *  0x209F0000-0x209FFFFF  stacks: SVC 44 KiB, SYS/ABT/UND/IRQ/FIQ 4 KiB each

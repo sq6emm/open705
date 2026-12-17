@@ -20,7 +20,7 @@ import dsprig
 import test_m_ifdsp as ti
 import test_m_radio as tr
 
-# screens (fw/app/ui.h enum order)
+# screens (main/firmware/app/ui.h enum order)
 SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15)   # (v24: FUNC, MPOP; M3 DIGI; v04 KBD)
 SC_NAME = {v: k for k, v in SC.items()}
 K_PBT, K_MULTI, K_RIT, K_MENU, K_AFPUSH, K_CALL, K_VOX, K_FUNCTION, K_MSCOPE, K_QUICK, K_EXIT, K_SPEECH, K_AUTOTUNE, K_SCAN, K_MPAD, K_XFC = range(16)
@@ -103,7 +103,7 @@ def power_key(s, secs, after=0.5):
     s.m.pwrk = old
 
 
-# ---------------------------------------------------------------- touch targets (fw/ui/*.LAY: the centre of a widget)
+# ---------------------------------------------------------------- touch targets (main/firmware/ui/*.LAY: the centre of a widget)
 def centre(x, y, w, h): return x + w // 2, y + h // 2
 KEYS6 = [centre(4, 238, 75, 32), centre(83, 238, 75, 32), centre(162, 238, 75, 32), centre(241, 238, 75, 32), centre(320, 238, 75, 32), centre(399, 238, 77, 32)]
 # 20261216v04 (owner: no MENU / SCOPE soft keys on the home screens - the physical MENU and M.SCOPE keys are just below them): the
@@ -200,7 +200,7 @@ CHOICE_OK = centre(326, 238, 150, 32)                                           
 GROUP_NEXT = centre(162, 238, 75, 32); GROUP_PREV = centre(83, 238, 75, 32)                                            # GROUP.LAY
 
 
-# ---------------------------------------------------------------- 20261216v04: the on-screen keyboard of the MENU text fields (fw/ui/KBD.LAY)
+# ---------------------------------------------------------------- 20261216v04: the on-screen keyboard of the MENU text fields (main/firmware/ui/KBD.LAY)
 KBD_PAGES = ("qwertyuiopasdfghjklzxcvbnm", "1234567890-/:;()$&@.,?!'\"_", "[]{}#%^*+=\\|~<>`$&@.,?!'\"_")   # the 26 slots per page (menu.c kbd_pages)
 assert set(KBD_PAGES[1] + KBD_PAGES[2]) | set(" ") | {chr(c) for c in range(0x41, 0x5B)} | set(KBD_PAGES[0]) == {chr(c) for c in range(0x20, 0x7F)}
 KBD_SLOT = ([centre(2 + 48 * i, 66, 44, 46) for i in range(10)] + [centre(26 + 48 * i, 117, 44, 46) for i in range(9)]

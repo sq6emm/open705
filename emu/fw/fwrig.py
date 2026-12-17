@@ -1,6 +1,6 @@
 """Helpers of the product-firmware suites (emu/fw): the in-chip API rings seen from outside the image.
 
-The rig talks to the RT-core through the image's SECOND ring pair (fw/api/api.c api_aux_cmd / api_aux_ev: same checks, ACKs
+The rig talks to the RT-core through the image's SECOND ring pair (main/firmware/api/api.c api_aux_cmd / api_aux_ev: same checks, ACKs
 come back there, no broadcast events), so the application keeps its own pair to itself. Ring layout (o705api.h struct
 o705_ring): magic, n_slots, slot_size, flags, head, tail, drops, rsv, then n_slots slots of slot_size bytes; head / tail count
 messages for ever, slot = counter % n_slots."""
@@ -9,7 +9,7 @@ import struct
 HDR = struct.Struct("<HHI")
 MAGIC = 0x474E5252
 
-# message IDs / status codes (fw/api/o705api.h)
+# message IDs / status codes (main/firmware/api/o705api.h)
 HELLO, CAPS_GET, LEASE, PING = 0x0001, 0x0002, 0x0003, 0x0004
 SET_FREQ, SET_MODE, SET_PBT, SET_AGC, SET_NB, SET_NR, SET_ATT, SET_PREAMP, SET_SQL, SET_AF, SET_RF, SET_MUTE = \
     0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109, 0x010A, 0x010B, 0x010C
@@ -108,6 +108,6 @@ METER = struct.Struct("<HhHHHHHHHh")
 
 
 def app_model(s):
-    """fw/app/home.c app_m: the application's view (its own ring pair)"""
+    """main/firmware/app/home.c app_m: the application's view (its own ring pair)"""
     a = s.syms["app_m"]
     return a

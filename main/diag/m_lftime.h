@@ -1,5 +1,5 @@
 /* open705 - module m_lftime: long-wave time signals DCF77 (77.5 kHz) and e-CzasPL (225 kHz) as time sources.
- * Design, signal path, timing, tests: diag/M_LFTIME.md. Console: `lftime ...`.
+ * Design, signal path, timing, tests: main/diag/M_LFTIME.md. Console: `lftime ...`.
  * The receiver is tuned 1000 Hz below the carrier in USB, the carrier is a 1 kHz tone in the audio stream of the
  * IF-DSP (module AUDIO's SSIF0 stream, 8 kHz tap), decoded on the main CPU with integer arithmetic. */
 #ifndef M_LFTIME_H

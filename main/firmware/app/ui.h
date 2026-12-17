@@ -1,7 +1,7 @@
-/* open705 product firmware - the operator UI of fw/app (milestone M1.5): the layout-file screens, themes, Nunito anti-aliased
+/* open705 product firmware - the operator UI of main/firmware/app (milestone M1.5): the layout-file screens, themes, Nunito anti-aliased
  * fonts, anti-aliased graphics, meters with needle physics, the knob popup, the menu editors. Ported from diag (copy-adapt; diag
  * keeps its own): m_ui.h, m_radio_int.h, m_meter.h, m_aa.h, m_font.h, m_gfx.h are gathered below unchanged in what they declare.
- * The UI reaches the radio ONLY through fw/api (api.h): the diag names it used for the receiver (mif_* / rfp_* / power_*) are the
+ * The UI reaches the radio ONLY through main/firmware/api (api.h): the diag names it used for the receiver (mif_* / rfp_* / power_*) are the
  * application's own functions here (radio.c), each a command to the RT-core or a value from its events. No driver header, no
  * register, no file system: `make boundary` checks it. */
 #ifndef APP_UI_H
@@ -60,9 +60,9 @@ void m_radio_sample(void);                  /* api_sample(): the RT-core samples
 extern int ui_lcd_ok, ui_hold;
 extern uint32_t ui_sheet_t;
 const char *app_dsp_name(void);             /* "24B" (built in) */
-/* ==== from diag/m_ui.h ==== */
+/* ==== from main/diag/m_ui.h ==== */
 /* open705 - RADIO's data-driven screens (0.8I, docs/UI_LAYOUT_FORMAT.md): widgets drawn in C, placed by layout files
- * (\OPEN705\UI\<SCREEN>.LAY, built-in copies in diag/ui/), coloured by theme files (THEME_<NAME>.PAL). A layout line is one widget:
+ * (\OPEN705\UI\<SCREEN>.LAY, built-in copies in main/diag/ui/), coloured by theme files (THEME_<NAME>.PAL). A layout line is one widget:
  *   <type> <id> <x> <y> <w> <h> [key=value ...]
  * The engine (m_ui_lay.c) parses once and caches; the renderer (m_radio_view.c) redraws a widget only when what it shows changed. */
 #ifndef M_UI_H
@@ -179,7 +179,7 @@ void m_touch_cmd(char *arg);
 void m_touch_log_poll(void);
 extern int touch_log_on;
 #endif
-/* ==== from diag/m_radio_int.h ==== */
+/* ==== from main/diag/m_radio_int.h ==== */
 /* open705 - module RADIO, the interface between its control part (m_radio.c: receiver actions, start / stop, priming, RADIO.CFG,
  * console) and its operator UI (m_radio_ui.c: page, touch, knobs, keys, band grid, menu). Design: docs/UI_DESIGN.md.
  * v12 (M2): transmit only through the RT-core API (TX_ARM / PTT / TX_HEARTBEAT, radio.c rad_tx_*): the TX / TUNE key, the mic PTT, CW break-in. */
@@ -295,7 +295,7 @@ int  rad_own_dsp(void);                     /* 1 = our IF-DSP program is the boo
 extern int rad_scopeauto;                   /* 1 = the home strip starts the panorama with our IF-DSP (scopeauto=) */
 extern int rad_txboot;                     /* 1 = TX enabled at power-on (owner 2026-12-16; MENU > TX enable turns it off until power-off) */
 extern int rad_bootmute;                    /* 1 = after power-on AF 0 + MUTE (the night rule; bootmute=); 0 = af= / mute= (default since 20261215v06) */
-#define RAD_START_AF 51                     /* af= default (0..255): 0x33, the stock receiver's start-up AF (probes/audio_common/dsplink.h; 10 until 20261215v05) */
+#define RAD_START_AF 51                     /* af= default (0..255): 0x33, the stock receiver's start-up AF (main/probes/audio_common/dsplink.h; 10 until 20261215v05) */
 int  rad_scope_strip(void);                 /* the panorama on, staying on the home screen; 0 ok */
 extern int rad_wf_speed, rad_3d_speed, rad_scope_acc, rad_scope_smooth;   /* history speeds (index 20 .. 0.5 lines/s), avg / peak, smoothing */
 extern uint32_t rad_hist_lines;
@@ -306,7 +306,7 @@ const char *rad_speed_text(int i);
 #define RAD_NSPAN 9                         /* span codes 0..3 = 48 / 24 / 12 / 6 kHz, 4..8 = 100 / 250 / 500 kHz / 1 / 2 MHz */
 int  rad_span_hz(int span), rad_span_ok(int span), rad_zoom_level(int span), rad_span_of_level(int lvl);
 #endif
-/* ==== from diag/m_meter.h ==== */
+/* ==== from main/diag/m_meter.h ==== */
 /* open705 - mechanical meter movement (needle inertia) for every meter of the operator UI: S, Po, SWR, ALC, COMP, Id, Vd.
  * One model for all of them, as one moving-coil movement in a real rig: a mass-spring-damper
  *     th'' = w0^2 (target - th) - 2 zeta w0 th'
@@ -350,7 +350,7 @@ int  smeter_dbm10(uint32_t hz, unsigned raw, int pre, int att, int *floor);   /*
 void smeter_text(uint32_t hz, int dbm10, char *o, int cap);    /* "S7", "S9", "S9+20" (IARU R1) */
 int  smeter_scale(uint32_t hz, int dbm10);                      /* the meter scale 0..255 (S1 13, S9 120, S9+60 241) for the needle */
 #endif
-/* ==== from diag/m_aa.h ==== */
+/* ==== from main/diag/m_aa.h ==== */
 /* open705 - anti-aliased drawing primitives (m_aa.c): Wu lines at 1/16 px, rounded rectangles, 16-level blends */
 #ifndef M_AA_H
 #define M_AA_H
@@ -362,9 +362,9 @@ void aa_px(int x, int y, uint16_t c, int a);
 void aa_line(int x0q, int y0q, int x1q, int y1q, uint16_t c);   /* coordinates in 1/16 px */
 void aa_rrect(int x, int y, int w, int h, int r, uint16_t fill, int32_t bd, uint16_t out);
 #endif
-/* ==== from diag/m_font.h ==== */
+/* ==== from main/diag/m_font.h ==== */
 /* open705 - bitmap text at any pixel position and scale for the operator UI (docs/UI_DESIGN.md, the owner's "01 Main" design
- * at 1x): the classic 5x7 glyphs (the same set as probes/common/lcd.c) drawn with sx x sy pixels a dot. sx 1 sy 2 = a tall
+ * at 1x): the classic 5x7 glyphs (the same set as main/probes/common/lcd.c) drawn with sx x sy pixels a dot. sx 1 sy 2 = a tall
  * condensed face (6 x 14 cell, the design's labels), 1 x 1 = small scale labels, 2 x 2 = the 12 x 16 face of lcd_text. */
 #ifndef M_FONT_H
 #define M_FONT_H
@@ -386,7 +386,7 @@ const char *uf_name(int f);
 void uf_clip(int x0, int y0, int x1, int y1);   /* the drawing area (x1 / y1 exclusive); uf_clip(0, 0, LCD_W, LCD_H) = all */
 int  uf_char_x(int f, const char *s, int i);    /* the x offset of character i of s */
 #endif
-/* ==== from diag/m_gfx.h ==== */
+/* ==== from main/diag/m_gfx.h ==== */
 /* open705 - the RADIO screens' off-screen buffer (m_gfx.c): draw into gfx_fb, show with gfx_present */
 #ifndef M_GFX_H
 #define M_GFX_H
@@ -435,7 +435,7 @@ struct app_cw { uint8_t mode, wpm, weight, ratio, reverse, practice, level; uint
 extern struct app_cw app_cwset;
 void cw_send(void);
 extern int cw_key_down, cw_tone_kind; extern char cw_text[24];
-/* ==== M3: the decoder screen SC_DIGI (dgview.c, fw/dg/dg.h behind it) ==== */
+/* ==== M3: the decoder screen SC_DIGI (dgview.c, main/firmware/dg/dg.h behind it) ==== */
 void dgv_widget(struct uiw *w, int full);  /* W_DECO / W_WFALL */
 int  dgv_bind(int b, int arg, char *o, int cap);   /* B_DG_*: the text, returns the state (on=) */
 int  dgv_action(int a, int arg);            /* A_DG_*: 1 = done */

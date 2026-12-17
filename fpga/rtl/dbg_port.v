@@ -1,5 +1,5 @@
 // Debug read-out of the full design (2026-12-08), on the pins the M2 discovery read-out used and with
-// its framing (fpga/M2_DISCOVERY.md 5; diag/m_boot_glue.h disc_frame / disc_word_in work unchanged
+// its framing (fpga/M2_DISCOVERY.md 5; main/diag/m_boot_glue.h disc_frame / disc_word_in work unchanged
 // with a different magic): SPI mode 0, MSB first, DSPCK / DSPCS / DSPR from the CPU (bit-banged port
 // pins, never RSPI3), the answer on FRM (CPU P2_9 as a port input) only inside a read frame.
 //   frame: DSPCS low, byte P_DBG_MAGIC (0xA9), byte {0, addr[6:0]}, then 32 x n clocks: words addr,

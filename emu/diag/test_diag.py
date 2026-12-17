@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the diagnostic firmware (diag/, out/open705_diag.fwm).
+"""Emulation tests of the diagnostic firmware (main/diag/, out/open705_diag.fwm).
 
-    ./dk.sh test python3 emu/diag/test_diag.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_diag.py [test ...]
 
 Every test boots the image the way the open bootloader hands over (see rig.py), talks to it over the
 emulated USB console and checks: the result line of each firmware test with the device present,

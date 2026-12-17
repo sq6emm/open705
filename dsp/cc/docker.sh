@@ -9,4 +9,4 @@ TASK=$1; shift
 exec docker run --rm --name "open705-g21k-$TASK" --label owner=claude --network none \
     --user "$(id -u):$(id -g)" -e HOME=/tmp --tmpfs /tmp:exec \
     -v "$(cd "$(dirname "$0")/../.." && pwd)":/work -v "${G21K_SRC:?set G21K_SRC to the g21k checkout}":/g21k:ro \
-    -w /work/ifdsp/cc "${IMG:-open705-g21k:1}" "$@"
+    -w /work/dsp/cc "${IMG:-open705-g21k:1}" "$@"

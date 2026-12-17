@@ -246,7 +246,7 @@
 .equ PSZP, 0xB336B             # (25D) PSZ2 10 ms ago
 .equ PSCN, 0xB336C             # (25D) frames into the 10 ms block
 .equ PSAR, 0xB336D             # (25D) 1: armed (after the blank, once the raw low pass has settled)
-# (25I, product 20261215v06) the word-00 refresh (fw/rtcore/tx.c, every dsp_ms; radio v05: a ~5 ms click at every refresh) is a keep-alive
+# (25I, product 20261215v06) the word-00 refresh (main/firmware/rtcore/tx.c, every dsp_ms; radio v05: a ~5 ms click at every refresh) is a keep-alive
 #   only when it repeats the last word 00 exactly and nothing has latched the key off (TXTO / TXERR): TXTO / TXAGE restart, nothing else
 #   (no tx_raise FLAGS write, no tx_recalc). Any other word 00 takes the full path as before.
 .equ TXW00L, 0xB336E            # (25I) the last word 00 tc_w00 saw (0xFFFFFFFF from tx_init: no word 00 has an opcode FF)

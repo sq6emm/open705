@@ -5,7 +5,7 @@
 
   out/open705_bootloader.bin   flash 0x000000-0x0FFFFF (1 MiB):
         0x000000  start code (build/boot.bin: vectors, XIP part, RAM part at 0x800)
-        0x000400  header: magic, version text, body length, CRC-32, ... (struct blhdr, boot/blhdr.h)
+        0x000400  header: magic, version text, body length, CRC-32, ... (struct blhdr, main/bootloader/start/blhdr.h)
         0x010000  body in the format of an ICOM main image: u32 csz, u32 osz, LZSS stream
         0x0F0000  state block (boot-attempt bits of firmware-main): 0xFF in the image
         rest      0xFF
@@ -28,7 +28,7 @@ from ic_rza1_repack import repack, lzss_compress, autokey_encode, _find_md5_regi
 REGION_OFF, REGION_LEN = 0x000000, 0x100000
 MAIN_OFF, MAIN_LEN = 0x100000, 0xF00000
 FLASH_LEN = 0x1000000
-# ---- layout inside the bootloader region (boot/blhdr.h) ----
+# ---- layout inside the bootloader region (main/bootloader/start/blhdr.h) ----
 HDR_OFF, HDR_LEN = 0x400, 0x44
 B0CRC_OFF = 0x444                   # u32 CRC-32 of block 0 (this word taken as FFFFFFFF): start code + header, for `blupdate`
 STAGE_OFF = 0x800

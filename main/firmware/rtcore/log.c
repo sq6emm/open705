@@ -1,4 +1,4 @@
-/* open705 product firmware - RAM log ring. Same layout and symbol names as diag/out.c (ring, ring_w, ring_n),
+/* open705 product firmware - RAM log ring. Same layout and symbol names as main/diag/out.c (ring, ring_w, ring_n),
  * so that the emulation rig (emu/diag/rig.py Session.ram_log) reads it unchanged. M0 has no console and writes
  * nothing to the SD card; a log export joins the hidden service menu (PRODUCT_FW_PLAN 3, S3). */
 #include "rt.h"

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Emulation tests of the external API ports (milestone M4 WP-B: fw/rtcore/extport.c, usbcdc.c / usbcon.c; docs/API.md 14): suite `fw-ext`.
+"""Emulation tests of the external API ports (milestone M4 WP-B: main/firmware/rtcore/extport.c, usbcdc.c / usbcon.c; docs/API.md 14): suite `fw-ext`.
 
-    ./dk.sh test python3 emu/fw/test_fw_ext.py [test ...]        (FW_FWM / FW_BUILD: another image)
+    scripts/dk.sh test python3 emu/fw/test_fw_ext.py [test ...]        (FW_FWM / FW_BUILD: another image)
 
 Rig: the transmit rig of fw-tx (emu/fw/test_fw_tx.session: receiver + transmit models, the 1 kHz interrupt) + the USB host model
 (emu/usbmodel) enumerating the composite device and talking framed API (tools/o705client.py) on ACM1 (interface 2, EP4 / EP5).
 Cases: the composite descriptors; the framed session rules (HELLO / CAPS / PING free, ENOLEASE, EDENIED list, bad CRC dropped,
 length mismatch EINVAL, events after HELLO); one lease holder (the console fallback `civ on` as a second session gets EBUSY); ttl
-expiry; DTR drop ends the session; TX ownership (the application's heartbeat of fw/app/radio.c:442 and the aux port's PTT /
+expiry; DTR drop ends the session; TX ownership (the application's heartbeat of main/firmware/app/radio.c:442 and the aux port's PTT /
 heartbeat get ESTATE while an external session owns TX; PTT off from anyone stops it); TX_ABORT at DTR drop / USB unconfigure /
 lease expiry; the PTT heartbeat drop in the timer interrupt with the main loop stalled. No EEPROM write in any case."""
 import os, struct, sys, time
@@ -159,7 +159,7 @@ def ext_key(s, p, c, bad, hb=500):
 @test
 def t_tx_owner():
     """TX ownership: keyed from ACM1, the aux port's PTT on / TX_HEARTBEAT / TX_ARM get ESTATE; the client stops its heartbeat ->
-    the application's own heartbeat (fw/app/radio.c:442, sent because the application did not key) is refused and the timer
+    the application's own heartbeat (main/firmware/app/radio.c:442, sent because the application did not key) is refused and the timer
     interrupt drops TX within ~0.6 s (NOLEASE); keyed again, PTT off from the aux port (an operator stop) un-keys at once"""
     s, p, c, a1 = usb_session(); bad = []
     ext_key(s, p, c, bad)

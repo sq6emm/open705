@@ -1,10 +1,10 @@
 /* open705 diagnostic firmware - the serial bus of the RF unit and PA unit shift registers.
  *
- * NOTHING could be compiled in from a probe: probes/rx_tune (and audio_common/dsplink.c behind it)
+ * NOTHING could be compiled in from a probe: main/probes/rx_tune (and audio_common/dsplink.c behind it)
  * drives only the IF-DSP command link and says so ("sends nothing to the RF unit, the PA unit or the
  * sub-CPU"); docs/RX_CONTROL.md section 5 is headed "NOT driven by any probe yet". This file is
  * therefore new code written from that section (one static pass, confidence [M]) and from the pin
- * set of probes/common/rails.c, which is used unchanged.
+ * set of main/probes/common/rails.c, which is used unchanged.
  *
  * Bus (RX_CONTROL.md 5.1): MDAT P6_0, MCK P6_1; RFSTB P6_2 latches 40 bits into IC152..IC156 (RF
  * unit), PASTB P6_5 latches 24 bits into IC601..IC603 (PA-A unit: latching relays). Byte 0 first, LSB

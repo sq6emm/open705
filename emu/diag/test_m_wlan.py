@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the WLAN module (diag/m_wlan*.c): CC3120 SimpleLink host driver, `wlan ...` console
+"""Emulation tests of the WLAN module (main/diag/m_wlan*.c): CC3120 SimpleLink host driver, `wlan ...` console
 commands, firmware test group m_wlan.
 
-    ./dk.sh test python3 emu/diag/test_m_wlan.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_m_wlan.py [test ...]
 
 The image runs in the Unicorn harness (rig.py) against models/cc3120_net.py, a port of the socket / WLAN part
 of the QEMU device (qemu-machine/src/cc3120.c) with the network simulated inside the harness. Every test also

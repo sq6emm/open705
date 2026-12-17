@@ -9,14 +9,14 @@
  *                                                    LCD buffers, stacks, peripherals, the SPI flash window
  * Strongly ordered is mapped WITHOUT XN (0xC02): nothing executes there on the radio, but the emulator's call stubs live at
  * 0x209E0000. Nothing DMA-reads or -writes the two cached ranges (fw has no DMA into IMAGE; the IQ DMA writes the RING range).
- * Build switch MMU=0 (fw/Makefile -DMMU_ENABLE=0): never enabled - the M2 behaviour. Console / tests: mmu_on(), mmu_sctlr. */
+ * Build switch MMU=0 (main/firmware/Makefile -DMMU_ENABLE=0): never enabled - the M2 behaviour. Console / tests: mmu_on(), mmu_sctlr. */
 #include "rt.h"
 
 #ifndef MMU_ENABLE
 #define MMU_ENABLE 1
 #endif
 #define SEC_SO 0x00000C02u                  /* section, AP = 11, TEX 000 C 0 B 0 = strongly ordered */
-#define SEC_WB 0x00085C06u                  /* section, AP = 11, TEX 101 C 0 B 1 = normal WB-WA inner + outer (boot/stage.c secs[]) */
+#define SEC_WB 0x00085C06u                  /* section, AP = 11, TEX 101 C 0 B 1 = normal WB-WA inner + outer (main/bootloader/start/stage.c secs[]) */
 
 static uint32_t mmu_tt[4096] __attribute__((aligned(16384)));       /* in .bss (strongly ordered: non-cacheable table walks) */
 static int mmu_enabled;
@@ -28,7 +28,7 @@ uint32_t mmu_sctlr, mmu_enable_us;          /* SCTLR after the switch, cycles of
 #define ISB() __asm__ volatile("isb" ::: "memory")
 
 /* invalidate every data / unified cache level up to the Level of Coherency by set / way (ARM ARM B4.2.1; the same procedure
- * as boot/stage.c, written again here): the A9's L1 D-cache content is UNKNOWN until invalidated */
+ * as main/bootloader/start/stage.c, written again here): the A9's L1 D-cache content is UNKNOWN until invalidated */
 static void dcache_invalidate_all(void)
 {
     uint32_t clidr, loc;

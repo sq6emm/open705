@@ -1,7 +1,7 @@
-/* open705 module DV-DSP - tests (group m_dvdsp) and the console command `dv ...` on top of diag/m_dvdsp.c.
+/* open705 module DV-DSP - tests (group m_dvdsp) and the console command `dv ...` on top of main/diag/m_dvdsp.c.
  * Every test brings the DSP up by itself (FPGA, boot select 3, reset release) and leaves it in reset.
  * `dv <sub>` runs the same test through the runner (rails, time limit, fault path) with every frame printed.
- * What each sequence replicates from stock and what is this module's own: diag/M_DVDSP.md. */
+ * What each sequence replicates from stock and what is this module's own: main/diag/M_DVDSP.md. */
 #include "diag.h"
 #include "m_dvdsp.h"
 

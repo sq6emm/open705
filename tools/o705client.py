@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""open705 framed-API reference client (milestone M4, docs/API.md 14; firmware side fw/rtcore/extport.c).
+"""open705 framed-API reference client (milestone M4, docs/API.md 14; firmware side main/firmware/rtcore/extport.c).
 
 Framing: 0x7E | o705_hdr (u16 len, u16 type, u32 seq) + payload | CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, not reflected,
 no xor-out) over header + payload, little-endian | 0x7E; inside a frame 0x7E and 0x7D are sent as 0x7D, byte ^ 0x20.

@@ -1,4 +1,4 @@
-/* digi_deframe.h - receiver for the IF-DSP's IQ stream (ifdsp/CONTRACT.md section 6, format version 1).
+/* digi_deframe.h - receiver for the IF-DSP's IQ stream (dsp/CONTRACT.md section 6, format version 1).
  *
  * Input: the 32-bit slots of the serial stream in the order received, one uint32_t per slot in CPU byte order with the
  * first bit received in bit 31 (what a 32-bit read of the SSIF receive register gives; the DMA buffer of such reads).

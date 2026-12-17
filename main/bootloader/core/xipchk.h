@@ -1,5 +1,5 @@
-/* open705 - XIP-after-write experiment on the scratch block 0xFF0000 (svc/xipchk.c).
- * Built into the bootloader (`flash xipcheck`, svc/cmd.c) and into the probe probes/xipcheck, which
+/* open705 - XIP-after-write experiment on the scratch block 0xFF0000 (main/bootloader/core/xipchk.c).
+ * Built into the bootloader (`flash xipcheck`, main/bootloader/core/cmd.c) and into the probe main/probes/xipcheck, which
  * runs the same code on bootloader 0.2 (the one on the radio) through the monitor's `go`. */
 #ifndef XIPCHK_H
 #define XIPCHK_H
@@ -9,7 +9,7 @@
 
 struct xc_env {
     void (*out)(const char *fmt, ...);     /* one console line */
-    /* the running bootloader's low-level primitives (svc/flash.c, identical in 0.2 and 0.3): manual mode
+    /* the running bootloader's low-level primitives (main/bootloader/core/flash.c, identical in 0.2 and 0.3): manual mode
      * must be on; they refuse every address outside [*win_lo, *win_hi) and everything below 0x100000 */
     int  (*erase)(uint32_t addr);
     int  (*program)(uint32_t addr, const uint8_t *page);

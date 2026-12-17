@@ -1,5 +1,5 @@
 /* open705 product firmware - the USB links of the external sessions (M4 WP-A, docs/M4_PLAN.md). The driver is usbcdc.c (composite:
- * function 0 = the service console through con_*, function 1 = the data port); until M4 this file included diag/lib/usb0.c.
+ * function 0 = the service console through con_*, function 1 = the data port); until M4 this file included main/diag/lib/usb0.c.
  *
  *   usb1  function 1: a session while the host holds DTR (cdc_acm: the tty is open), USB configured (VBUS / unconfigure end it);
  *         policy EXT_POL_USB (control lease and CI-V PTT allowed: the cable is the operator's own)

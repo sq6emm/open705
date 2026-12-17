@@ -1,7 +1,7 @@
 # src/board.inc: board set-up and CPU link of OUR programs (dsp_rx). Started 2026-12-07 as a copy of
 # tools/sharc/examples/ic705_dsp.inc (which stays as copied; dsp_min / dsp_radio still use it and are
 # NOT to be put on a radio). Changes against the copy, with the evidence, are listed in
-# ifdsp/CONVERTERS.md section 5 and marked "[own]" below:
+# dsp/CONVERTERS.md section 5 and marked "[own]" below:
 #   - no DPI pin of the primary SPI (P01..P04) is ever driven; SRU2_PIN2 sources are LOW (TWI open drain)
 #   - RBT_CS_IF (FLAG8 on ADDR0) is an input until the main CPU has sent word 02 with boot select 2
 #   - both codecs are brought up in ICOM's order, AFOS (TPA0211 SHUTDOWN, low = off) is raised last
@@ -406,7 +406,7 @@ twx1:
 # HSK0 is low; to read, it sends 0x80000000 and waits for HSK0 high, then clocks the word out with
 # a 0xFFFFFFFF frame. A queued identity reply raises HSK0 by itself.
 # 8-bit words (2026-12-08 night, radio: 05A with WL = 32 never took 020000A0): the CPU's RSPI3 sends a word as four 8-bit frames
-# and negates SSL = DSPCS after each (SPCMD0 0xE70C, SSLKP = 0: docs/DSP_FPGA_BOOT.md 3.5, diag probes/dsp_common/dspfpga.h:412);
+# and negates SSL = DSPCS after each (SPCMD0 0xE70C, SSLKP = 0: docs/DSP_FPGA_BOOT.md 3.5, diag main/probes/dsp_common/dspfpga.h:412);
 # DSPCS = DPI_P06 ball L4, DSPCK = DPI_P05 K3, DSPR = DPI_P08 L3, DSPX = DPI_P07 [C SM p81 crop 390 600 110 170; port symbols crop
 # 900 560 200 50]; a slave select resets the SPI logic [D HWR rev 1.1 p.A-225], so only WL = 8 works. ICOM [I r1_306.lst]:
 #   receive  12cd1c: SPICTLB &= ~SPIEN, SPIFLGB = 0, SPICTLB = 0x80206 (TIMOD DMA, SENDZ, WL 8, MSBF, RXFLSH), SPIDMACB = 0x82,
@@ -898,7 +898,7 @@ fr_hs:
 # changed classes, DM b2c9a; then 126f8a.. receive again and 126fa0 BIT CLR FLAGS 0x10]. CSPIB counts DMA moves, which run
 # 5 bytes ahead of the wire (SPIB_TX_PREFETCH of the runner's SPIB model [G]: 4-deep DMA FIFO + the shift register), so the
 # test is true after n + 1 words on the wire: the changed words and ONE main word.
-# RBT_CS_IF hand-over [own] (reasoning: ifdsp/CONVERTERS.md section 5). The net (balls B1 ADDR0 and K2
+# RBT_CS_IF hand-over [own] (reasoning: dsp/CONVERTERS.md section 5). The net (balls B1 ADDR0 and K2
 # DPI_P04 [C p81 365 252 140 100, 370 640 110 130] and a bidirectional FPGA port [C p81 790 676 310 70])
 # is driven by us only while the CPU's last word 02 selects FPGA boot route 2 (bits 5..4 = 10), the
 # state in which ICOM's program owns the line as the flash select [I 126414: its first SPI use waits

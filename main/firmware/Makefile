@@ -1,10 +1,10 @@
-# open705 product firmware (firmware-main at 0x20100000). Run via ../build_fw.sh (Docker).
-# Shared sources, compiled unchanged: ../drv (drivers moved out of diag/ in M0), svc/{util,sdhi,diskio}.c + svc/fatfs
-# (the bootloader's own files: svc/ is never edited - its build id), probes/common/lcd.c.
+# open705 product firmware (firmware-main at 0x20100000). Run via scripts/build_fw.sh (Docker).
+# Shared sources, compiled unchanged: ../drivers (drivers moved out of main/diag/ in M0), main/bootloader/core/{util,sdhi,diskio}.c + main/bootloader/core/fatfs
+# (the bootloader's own files: main/bootloader/core/ is never edited - its build id), main/probes/common/lcd.c.
 # Layers (docs/PRODUCT_FW_PLAN.md 1.1): rtcore/ = the only code that touches hardware, app/ = operator application,
 # api/ = o705api.h + the in-chip rings (ring.c, api.c). `boundary` fails the build when app/ reaches past api/.
 CROSS ?= arm-none-eabi-
-B     ?= ../build/fw
+B     ?= ../../build/fw
 BUILD_ID ?= unknown
 FW_VERSION ?= 20261213v18
 # EEP_WRITE_ENABLE = 1: the settings store writes block S of the EEPROM (only when the coordinator enables it; emulator builds)
@@ -15,33 +15,33 @@ TOP   := main.c
 RT    := rtcore/plat.c rtcore/log.c rtcore/boot.c rtcore/fault.c rtcore/power.c rtcore/hmi.c rtcore/sd.c rtcore/prshim.c rtcore/rtcore.c rtcore/rx.c rtcore/rfpath.c rtcore/cal.c rtcore/images.c rtcore/drvglue.c rtcore/eepcfg.c rtcore/console.c rtcore/usbcon.c rtcore/panel.c rtcore/cw.c rtcore/cw_keyer.c rtcore/tx.c rtcore/tx_tab.c rtcore/tick.c
 APP   := app/home.c app/gfx.c app/fmt.c app/aa.c app/font.c app/meter.c app/lay.c app/view.c app/input.c app/menu.c app/radio.c
 API   := api/ring.c api/api.c
-DRV   := ../drv/subcpu.c ../drv/dspfpga.c ../drv/ifdsp.c ../drv/bootimg.c ../drv/rf_bus.c ../drv/i2c.c ../drv/dsp_link_inc.c ../drv/dsp_aud_inc.c
-SVC   := ../svc/util.c ../svc/sdhi.c ../svc/diskio.c ../svc/fatfs/ff.c ../svc/fatfs/ffunicode.c
+DRV   := ../drivers/subcpu.c ../drivers/dspfpga.c ../drivers/ifdsp.c ../drivers/bootimg.c ../drivers/rf_bus.c ../drivers/i2c.c ../drivers/dsp_link_inc.c ../drivers/dsp_aud_inc.c
+SVC   := ../bootloader/core/util.c ../bootloader/core/sdhi.c ../bootloader/core/diskio.c ../bootloader/core/fatfs/ff.c ../bootloader/core/fatfs/ffunicode.c
 PRB   := ../probes/common/lcd.c ../probes/common/rails.c ../probes/panel/touch.c
-# M3 (docs/M3_PLAN.md WP0): IQ stream, UTC, MMU (soft-float rtcore); fw/dg glue + digi/ library built softfp + NEON (rules at the end)
+# M3 (docs/M3_PLAN.md WP0): IQ stream, UTC, MMU (soft-float rtcore); main/firmware/dg glue + main/digi/ library built softfp + NEON (rules at the end)
 RT    += rtcore/iq.c rtcore/utc.c rtcore/mmu.c
 APP   += app/dgview.c
 # M4 (docs/M4_PLAN.md, rtcore/ext.h): external API sessions + lease + TX ownership, CI-V engine (the USB composite: usbcon.c / usbcdc.c)
 RT    += rtcore/extport.c rtcore/civ.c rtcore/usbcdc.c
-# M4 WP-C: WLAN station + TCP port (rtcore/wlan.h; wlan_inc.c includes diag/m_wlan.c), settings MENU > WLAN (wlancfg.c, settings store)
+# M4 WP-C: WLAN station + TCP port (rtcore/wlan.h; wlan_inc.c includes main/diag/m_wlan.c), settings MENU > WLAN (wlancfg.c, settings store)
 RT    += rtcore/wlan_inc.c rtcore/wlansvc.c rtcore/wlancfg.c
-# M4 BT: Bluetooth SPP data link = one CI-V session (rtcore/bt.h; bt_inc.c includes diag/m_bt.c), settings MENU > Bluetooth (btcfg.c, settings store)
+# M4 BT: Bluetooth SPP data link = one CI-V session (rtcore/bt.h; bt_inc.c includes main/diag/m_bt.c), settings MENU > Bluetooth (btcfg.c, settings store)
 RT    += rtcore/bt_inc.c rtcore/btsvc.c rtcore/btcfg.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
-VPATH := . rtcore app api ../drv ../svc ../svc/fatfs ../probes/common ../probes/panel
+VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel
 CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns \
           -ffunction-sections -fdata-sections -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
-          -I. -Irtcore -Irtcore/drvenv -Iapp -Iapi -I../drv -I../probes/dsp_common -I../probes/audio_common -I../svc/include -I../svc -I../svc/usb -I../probes/common -I../probes/panel -I$(B) -I../build/fonts_fw \
+          -I. -Irtcore -Irtcore/drvenv -Iapp -Iapi -I../drivers -I../probes/dsp_common -I../probes/audio_common -I../bootloader/core/include -I../bootloader/core -I../bootloader/core/usb -I../probes/common -I../probes/panel -I$(B) -I../../build/fonts_fw \
           -DFW_VERSION='"$(FW_VERSION)"' -DFW_BUILD_ID='"$(BUILD_ID)"' -DEEP_WRITE_ENABLE=$(EEP_WRITE_ENABLE) -DTX_BUILD=$(TX_BUILD)
 all: boundary imgcheck $(B)/fw.bin vfpcheck sizecheck
 # static layer check (PRODUCT_FW_PLAN 2.4): app/ includes only api/ headers and its own, and uses no register macros
 boundary:
 	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' app/*.c app/*.h | grep -vE '"(app\.h|ui\.h|api\.h|o705api\.h|ui_fonts\.h|ui_builtin\.h|dg\.h)"|<std(int|arg)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' app/*.c app/*.h); \
-	 if [ -n "$$bad" ]; then echo "boundary: app/ reaches past fw/api:"; echo "$$bad"; exit 1; fi
-$(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drv/*.h)
+	 if [ -n "$$bad" ]; then echo "boundary: app/ reaches past main/firmware/api:"; echo "$$bad"; exit 1; fi
+$(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h)
 	@mkdir -p $(B)
 	@echo CC $<; $(CROSS)gcc $(CFLAGS) $(if $(findstring fatfs,$<),-Wno-unused-parameter) -c $< -o $@
 $(B)/start.o: start.S
@@ -56,21 +56,21 @@ $(B)/fw.bin: $(B)/fw.elf
 clean:
 	rm -rf $(B)
 .PHONY: all boundary clean
-# the built-in images (fw/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
+# the built-in images (main/firmware/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
 imgcheck:
 	@python3 images/imgcheck.py
 $(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN18T.RBF images/O705RX25Q.LDR
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
 .PHONY: imgcheck
-# M1.5: the built-in layouts / themes (fw/ui/*.LAY, *.PAL -> ui_builtin.h, tools/lay2c.py) and the Nunito fonts (build/fonts/ui_fonts.h,
+# M1.5: the built-in layouts / themes (main/firmware/ui/*.LAY, *.PAL -> ui_builtin.h, tools/lay2c.py) and the Nunito fonts (build/fonts/ui_fonts.h,
 # made by build_fw.sh in the o705-fonttool container with tools/fontgen.py, as build_diag.sh does)
-$(B)/ui_builtin.h: $(wildcard ui/*.LAY ui/*.PAL) ../tools/lay2c.py
+$(B)/ui_builtin.h: $(wildcard ui/*.LAY ui/*.PAL) ../../tools/lay2c.py
 	@mkdir -p $(B)
-	@echo GEN $@; python3 ../tools/lay2c.py $(sort $(wildcard ui/*.LAY ui/*.PAL)) > $@
+	@echo GEN $@; python3 ../../tools/lay2c.py $(sort $(wildcard ui/*.LAY ui/*.PAL)) > $@
 $(B)/lay.o: $(B)/ui_builtin.h
-$(B)/font.o: ../build/fonts_fw/ui_fonts.h
-# ---- M3 (docs/M3_PLAN.md WP0): the digi/ library and the fw/dg glue, softfp + NEON (digi/INTEGRATION.md 1: VFPv3-D32 + NEON of the
+$(B)/font.o: ../../build/fonts_fw/ui_fonts.h
+# ---- M3 (docs/M3_PLAN.md WP0): the main/digi/ library and the main/firmware/dg glue, softfp + NEON (main/digi/INTEGRATION.md 1: VFPv3-D32 + NEON of the
 # A9, never vfpv4 / fma; softfp = the same calling convention as the soft-float objects; the link line keeps the nofp libgcc).
 # Nothing reachable from the 1 kHz IRQ (tick.o) or tx.o may contain a VFP / NEON instruction: `vfpcheck` fails the build.
 # MMU = 0: the MMU / D-cache stay off (rtcore/mmu.c never switches them on) - the fallback build
@@ -101,11 +101,11 @@ $(B)/libdigi.a: $(DIGI_OBJS)
 	@rm -f $@; $(CROSS)ar rcs $@ $^
 $(DGOBJS): $(B)/dg/%.o: dg/%.c $(wildcard dg/*.h api/*.h ../digi/include/*.h)
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DGFLAGS) -c $< -o $@
-# fw/dg includes only api/ + digi/ headers and its own (dg.h, dg_priv.h); app/ may include dg.h (boundary rule above)
+# main/firmware/dg includes only api/ + main/digi/ headers and its own (dg.h, dg_priv.h); app/ may include dg.h (boundary rule above)
 dgboundary:
 	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h)"|<(stdint|stdarg|stddef|string)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' dg/*.c dg/*.h); \
-	 if [ -n "$$bad" ]; then echo "boundary: fw/dg reaches past api/ + digi/:"; echo "$$bad"; exit 1; fi
+	 if [ -n "$$bad" ]; then echo "boundary: main/firmware/dg reaches past api/ + main/digi/:"; echo "$$bad"; exit 1; fi
 boundary: dgboundary
 # no VFP / NEON instruction in the objects reachable from the 1 kHz IRQ and the transmitter (they are -mfloat-abi=soft; this
 # catches a softfp object or inline asm slipping in), and none at all in the linked IRQ entry irq_c

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the module DV-DSP (diag/m_dvdsp.c, m_dvdsp_t.c; group m_dvdsp, console `dv ...`).
+"""Emulation tests of the module DV-DSP (main/diag/m_dvdsp.c, m_dvdsp_t.c; group m_dvdsp, console `dv ...`).
 
-    ./dk.sh test python3 emu/diag/test_m_dvdsp.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_m_dvdsp.py [test ...]
 
 Two peers on RSPI0 (emu/diag/m_dvdsp_model.py):
   tests without prefix   MDv, a behavioural model written from transcripts of ICOM's own DV program

@@ -18,7 +18,7 @@ its stream mode 2 on DCX_FMT, on top of the receiver rig (rxrig) or any rig that
   IqDsp(..., burst25k=True): the stream as 25K put it on the wire (radio 2026-12-15, CPU 20261216v01f, iq_diag3 / 4): two DSP frames
                       handled back to back, 4 words into SPORT6 B's 2-word buffer with BHD -> per frame pair (2k, 2k + 1) the wire carries
                       [L(2k), R(2k + 1)] and then a junk frame (underrun: c0000000 00000000 / 01ffffff ffffffff as read on the radio).
-                      25M queues the words (ifdsp/src/iqout.inc iq_put / iq_flush): the default model is the clean stream.
+                      25M queues the words (dsp/src/iqout.inc iq_put / iq_flush): the default model is the clean stream.
   stall(s, secs)      the firmware's re-enable of the DMA's next register set (CHCFG write of ch 8) is dropped for `secs` of virtual
                       time: the channel stops after the queued set = a forced overrun (as a main loop away for longer than a set)
   consume(s)          the consumer: tail_set = head_set (what the application does after reading)

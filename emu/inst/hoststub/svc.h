@@ -1,4 +1,4 @@
-/* host stand-in for svc/svc.h: only what inst/policy.c and svc/sha256.c use (emu/inst/test_policy.c) */
+/* host stand-in for main/bootloader/core/svc.h: only what main/installer/policy.c and main/bootloader/core/sha256.c use (emu/inst/test_policy.c) */
 #ifndef SVC_H
 #define SVC_H
 #include <stdint.h>

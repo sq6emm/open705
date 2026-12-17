@@ -12,7 +12,7 @@
  * not drift with it, only the edges move by up to one gap. The product samples on the 1 kHz OSTM tick (docs/CW_KEYER.md 2).
  *
  * Side tone: the keyer's key -> IF-DSP word 44 (beep oscillator: 44 tt 00 00 = on at tt x 10 Hz, 44 00 00 00 = fade out
- * 1.25 ms; [I ifdsp/ICOM_FINDINGS.md 4.2]) through the receiver's own link (mif_raw, receive guard), sent from the MAIN
+ * 1.25 ms; [I dsp/ICOM_FINDINGS.md 4.2]) through the receiver's own link (mif_raw, receive guard), sent from the MAIN
  * LOOP only (bg_poll can run inside a link transfer). Works on ICOM's program and on ours (22B: c_beep). The proper side
  * tone (word 00 bit 21 + word 43 pitch + word 50 byte 1 level, shaped 2..8 ms) is refused by the receive guard and our
  * 22B has no side-tone generator in receive: docs/CW_KEYER.md 4 (DSP change for the IF-DSP agent). Level: words 50 / 52

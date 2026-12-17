@@ -1,6 +1,6 @@
-/* open705 product firmware - CW keyer practice in the RT-core (M1.5; docs/CW_KEYER.md; diag/m_cw.c's sampling and side tone).
+/* open705 product firmware - CW keyer practice in the RT-core (M1.5; docs/CW_KEYER.md; main/diag/m_cw.c's sampling and side tone).
  * KEY jack (SM p88 / p80 / p85): tip = dot / straight key on AN4 (P1_12, SKYS), ring = dash on AN5 (P1_13, DSHK); the stock
- * reader's levels (cw_line_class). The keyer core is diag's cw_keyer.c, unchanged (fw/rtcore/cw_keyer.c). The application sets the
+ * reader's levels (cw_line_class). The keyer core is diag's cw_keyer.c, unchanged (main/firmware/rtcore/cw_keyer.c). The application sets the
  * keyer and switches practice with SET_CW; the RT-core samples the jack at most once a millisecond (every pass and every bounded
  * wait: bg_poll), keys the side tone from the main loop only (never inside a link transfer) and reports the key and the decoded
  * characters with EV_CW.
@@ -19,7 +19,7 @@
 #define STBCR3 0xFCFE0420u
 #define STBCR6 0xFCFE042Cu
 static void rmw16(uint32_t a, uint16_t clr, uint16_t set) { REG16(a) = (uint16_t)((REG16(a) & (uint16_t)~clr) | set); }
-static void adc_open(void)                  /* diag/t_adc.c */
+static void adc_open(void)                  /* main/diag/t_adc.c */
 {
     REG8(STBCR3) = REG8(STBCR3) & (uint8_t)~0x02u; (void)REG8(STBCR3);
     REG8(STBCR6) = REG8(STBCR6) & (uint8_t)~0x80u; (void)REG8(STBCR6);

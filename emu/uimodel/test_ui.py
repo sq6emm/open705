@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the UI probes (probes/display_id, probes/display_lcd, probes/panel).
+"""Emulation tests of the UI probes (main/probes/display_id, main/probes/display_lcd, main/probes/panel).
 
-    python3 emu/uimodel/test_ui.py [test ...]      (tools container, after ./build.sh built the probes)
+    python3 emu/uimodel/test_ui.py [test ...]      (tools container, after scripts/build.sh built the probes)
 
 Each test starts the service image, opens the USB console and does what docs/PROBES.md tells the
 user to do: upload the probe, `go`, type keys. The board models (board.py) judge every register
@@ -64,12 +64,12 @@ def px(rows, x, y): return rows[y][x]
 def t_stockref():
     """the committed register table is what the stock application in the user's .dat does"""
     steps, info = ref()
-    committed = open(os.path.join(ROOT, "probes", "common", "lcd_seq.h")).read()
+    committed = open(os.path.join(ROOT, "main", "probes", "common", "lcd_seq.h")).read()
     same = committed == gen_lcd_seq.render()
     n = {ph: sum(1 for s in steps if s[0] == ph) for ph in ("init", "layer", "start")}
     ev("stock LCD sequence (from inputs/705E140.dat, stockref.py)",
        ["stock layer: format %(fmt)d (RGB565), frame buffer %(fb)08x, stride %(stride)d" % info, "steps: %s" % n,
-        "probes/common/lcd_seq.h identical to a fresh extraction: %s" % same] +
+        "main/probes/common/lcd_seq.h identical to a fresh extraction: %s" % same] +
        ["%-5s %-5s %-8s size %d mask %08x value %08x" % (ph, kind, regname(a), sz, mask, val) for ph, kind, a, sz, mask, val in steps])
     return dict(passed=same and info["fb"] == 0x208AE000 and info["stride"] == 960 and n["init"] > 100, steps=n)
 
@@ -433,7 +433,7 @@ def t_stockreplay():
           and tx_gpio in wins and tx_scif in sw and comp_ok and thr_ok and dial_ok and touch_ok
           and probe_frames == {"fba4a4fe", "fc000028fe", "fc0d02fe", "fc0c3ffe", "fc000000fe", "fba3a3fe"})
     ev("stock replay", ["stock port set-up FUN_2011c458 leaves: %s" % ports,
-                        "shared idle set (probes/common/rails.c), table compiled into panel.bin: %s" % {k: "out %04x high %04x" % v for k, v in sorted(c_table.items())},
+                        "shared idle set (main/probes/common/rails.c), table compiled into panel.bin: %s" % {k: "out %04x high %04x" % v for k, v in sorted(c_table.items())},
                         "  = the model's table: %s; stock FUN_2011c458 on every pin of it: %s" % (c_table == IDLE_SET, "identical" if not idle_diff else "DIFFERS %s" % idle_diff),
                         "  stock leaves as inputs (never driven by a probe either): %s" % not_driven,
                         "stock asks for the identity with command byte 0x0D = %s in its whole-struct frame; the probe sends FC 0D 02 FE (identity bit only, no PLL-init bit 0)" % ("%02x" % stock_0d if stock_0d is not None else "?"),

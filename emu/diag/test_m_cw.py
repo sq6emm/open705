@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of module m_cw (diag/m_cw.c, diag/cw_keyer.c): KEY jack keyer in PRACTICE mode (side tone only).
+"""Emulation tests of module m_cw (main/diag/m_cw.c, main/diag/cw_keyer.c): KEY jack keyer in PRACTICE mode (side tone only).
 
-    DK_PREFIX=o705-cw ./dk.sh t-cw python3 -u emu/diag/test_m_cw.py [test ...]
+    DK_PREFIX=o705-cw scripts/dk.sh t-cw python3 -u emu/diag/test_m_cw.py [test ...]
     CW_FWM=out/cw/open705_diag_cw.fwm CW_BUILD=build/cw_diag ...   (an image built elsewhere than build/diag)
 
 Key lines: the board's ADC model (emu/diag/models/adc.py) - AN4 = SKYS (tip, dot), AN5 = DSHK (ring, dash); 1023 = open

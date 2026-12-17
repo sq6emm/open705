@@ -50,7 +50,7 @@ module adc_capture #(
     reg [15:0] w;
     reg        w_or;
     // pair_mode (A8 bits 9..8, 2026-12-08). ICOM's DSP leaves the AD9266 DCO delay at 0 (register
-    // 0x17 = 00, ifdsp/CONVERTERS.md 8.3), so the DCO edges sit on the data transitions and which
+    // 0x17 = 00, dsp/CONVERTERS.md 8.3), so the DCO edges sit on the data transitions and which
     // edge sees which half is a matter of board / clock-tree delay. With R(k) / F(k) the pin values
     // at the k-th rising / following falling edge, a sample is (odd bits, even bits) =
     //   0: (R(k), F(k))      the design value: odd half at the rising edge

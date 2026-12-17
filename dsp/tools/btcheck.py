@@ -48,7 +48,7 @@ CONVIMAGE = os.path.join(OUT, "rx", "dsp_trxconv_ic553.bin")
 COUNT = T.COUNT
 check, db, camp, mono, iq, rms = T.check, T.db, T.camp, T.mono, T.iq, T.rms
 
-W01_STOCK = 0x01841650           # the product's word 01 base (fw/rtcore/rx.c): bit 10 set (BT MOD muted), bits 21 / 22 clear, gate bit 11 clear
+W01_STOCK = 0x01841650           # the product's word 01 base (main/firmware/rtcore/rx.c): bit 10 set (BT MOD muted), bits 21 / 22 clear, gate bit 11 clear
 B21, B22, B10, B11, B14 = 1 << 21, 1 << 22, 1 << 10, 1 << 11, 1 << 14
 RXW = 0x00400106                 # receive word 00 (AGC on)
 BT = 0xB3390                     # src/tx.inc BTD block

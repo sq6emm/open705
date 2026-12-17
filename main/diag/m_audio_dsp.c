@@ -7,10 +7,10 @@
  *           voice words through mif_raw(). The receive state (mode, filter, frequency, squelch, hold bit, mode
  *           class bits of word 02) is never touched; closing the audio session leaves the receiver as it was.
  *   OWN     no receiver: the verified bring-up of t_dsp.c through m_audio_glue.h (FPGA configuration, SHARC boot,
- *           identity, idle pin set on every path), the receive default block of probes/audio_common/dsplink.c
+ *           identity, idle pin set on every path), the receive default block of main/probes/audio_common/dsplink.c
  *           (rx_start: USB, 7.074 MHz), then the words below, composed from the stock receive values.
  *
- * Words this module composes in an OWN session (docs/RX_CONTROL.md 4.2, diag/M_AUDIO.md 5), all sent through
+ * Words this module composes in an OWN session (docs/RX_CONTROL.md 4.2, main/diag/M_AUDIO.md 5), all sent through
  * dl_send() and therefore through the receive-only guard dl_allowed():
  *   50 / 52   byte 2 beep level, byte 1 side-tone level (always 0 here), byte 0 AF volume 0..255
  *   01        bit 11 = AF gate (1 = audio on); the other bits are the stock receive value 01841650

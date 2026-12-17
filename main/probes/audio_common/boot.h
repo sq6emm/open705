@@ -1,8 +1,8 @@
 /* open705 probes - getting the FPGA and the DSPs running for an audio / rx probe.
  *
- * probes/dsp_boot switches everything off again when it returns (its rule: rails never stay on
+ * main/probes/dsp_boot switches everything off again when it returns (its rule: rails never stay on
  * without a probe polling the keys and the watchdog). An audio probe that needs the IF-DSP therefore
- * runs the same boot itself, in the same `go`: this header compiles probes/dsp_boot/main.c into the
+ * runs the same boot itself, in the same `go`: this header compiles main/probes/dsp_boot/main.c into the
  * probe (its probe_main / probe_name renamed and unused) and calls its steps in its order:
  *   rails on (pins at stock power-on levels first) -> IC553 check -> FPGA configuration from IC553
  *   -> RSPI3 -> C5517 boot -> SHARC boot (boot select 1, stream, boot select 2, HSK1)
@@ -10,7 +10,7 @@
  * As there: refused without the hardware watchdog; while PWRS is on nothing goes to the SD card
  * (lines are written after the rails are off) and every wait is bounded.
  * Everything about those steps (pins, rails, safety) is documented with that probe
- * (docs/DSP_FPGA_BOOT.md, probes/dsp_common/dspfpga.h); nothing is added to them here.
+ * (docs/DSP_FPGA_BOOT.md, main/probes/dsp_common/dspfpga.h); nothing is added to them here.
  * Include this file in exactly one C file of the probe (main.c). */
 #ifndef AUD_BOOT_H
 #define AUD_BOOT_H

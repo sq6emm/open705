@@ -11,7 +11,7 @@
  *   tools/svcfile.py put file.wav /SVC/REC.WAV stores a copy on the SD card).
  *
  * Needs the DSP / FPGA running. If they are not (no word clock), modes 1-3 offer to run the boot of
- * probes/dsp_boot first (typed confirmations PWRS and DSP, see audio_common/boot.h) and switch the
+ * main/probes/dsp_boot first (typed confirmations PWRS and DSP, see audio_common/boot.h) and switch the
  * rails off again at the end; options bit 4 = never boot (fail instead); with options bit 0 (no
  * watchdog) the boot is refused (bad00002). Mode 0 never switches anything. The time limit (default
  * 60 s) is counted from the last typed word.

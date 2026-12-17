@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fw/Makefile `imgcheck`: every built-in image (fw/images/MANIFEST) must have its listed length, CRC-32 and md5."""
+"""main/firmware/Makefile `imgcheck`: every built-in image (main/firmware/images/MANIFEST) must have its listed length, CRC-32 and md5."""
 import hashlib, os, sys, zlib
 here = os.path.dirname(os.path.abspath(__file__)); bad = 0
 for l in open(os.path.join(here, "MANIFEST")):

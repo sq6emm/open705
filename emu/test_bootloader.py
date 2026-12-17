@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the bootloader's start code at flash offset 0 (boot/) and of the packed images.
+"""Emulation tests of the bootloader's start code at flash offset 0 (main/bootloader/start/) and of the packed images.
 
-    python3 emu/test_bootloader.py [test ...]     (tools container, after ./build.sh)
+    python3 emu/test_bootloader.py [test ...]     (tools container, after scripts/build.sh)
 
 Flash under test = the user's dump with flash[0:0x100000] replaced by out/open705_bootloader.bin
 (nothing of ICOM's in block 0). The CPU starts at the reset vector 0x18000000.

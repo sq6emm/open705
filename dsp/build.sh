@@ -198,7 +198,7 @@ done
 # frame's DFX_TXIF words (radio v22: -42 dBc floor with it on); the slack watch E0000067; the transmit monitor on the wide spans too (its
 # 48 kHz spectrum placed on the wide axis); the wide spans' 240 bins over the usable span (100 / 250 / 500 / 1000 / 2000 kHz, was fs);
 # the RF ramp-down 8 ms S-shaped, the mic-release mute 8 ms S-shaped; a two-tone test source (7E 02 03 04: 700 + 1900 Hz). 23Y / 23Z
-# stay as delivered (radio-tested, v22; out/ifdsp/radio/O705RX23Y.LDR restored from fw/images after a rebuild of the v23 sources).
+# stay as delivered (radio-tested, v22; out/ifdsp/radio/O705RX23Y.LDR restored from main/firmware/images after a rebuild of the v23 sources).
 # 25C (dsp_trxconv, product 20261215v02) / 25D (dsp_trx) = 25A / 25B + a 20 ms delay line on the mic term in front of the mic-release mute
 # (radio v01: a release thump of ~0.1 W PEP, the click modulated before the mute word arrived; the fw now sends that word from its 1 kHz
 # interrupt). 25A / 25B stay as delivered (radio-tested, v23 .. 20261215v01).
@@ -224,17 +224,17 @@ done
 # wrote 4 words into SPORT6 B's 2-word buffer (BHD: the last entry overwritten, [L(n), R(n+1)] sent, then an empty buffer). Now
 # iq_put / iq_flush (buffer filled only while DXS says not full; iq_flush beside spk_flush in the main loop and after the panorama
 # slice) and IQ_PRE = 3 zero frames of slack at every stream start. 25K stays as delivered (radio-tested, 20261216v01; restored from
-# fw/images after this build had rewritten it); the delivered 25L was overwritten by this build (rebuilt copy in out/ifdsp/radio/stale).
+# main/firmware/images after this build had rewritten it); the delivered 25L was overwritten by this build (rebuilt copy in out/ifdsp/radio/stale).
 # 25O (dsp_trxconv, the product image) / 25P (dsp_trx) = 25M / 25N + the Bluetooth headset audio (docs/BT_HEADSET_PLAN.md 8 step 1, CONTRACT.md 7.1):
 # DAX_DET2 slot 0 = ICOM's word-52 mixer (word 01 bit 21 gate, bit 22 tones, word 52 law B x 4.11; board.inc bt_out), BT MOD (SPORT0 A L)
 # in the mic mix x (word 01 bit 10 ? 0 : 1), word 00 bit 5 = BT MOD replaces MIC1 (mix and VOX), SPORT0 A on in
 # receive while word 00 bit 5 is set, readbacks E000006E..70; with the stock bits (21 / 22 / 5 clear, 10 set) the outputs are those of 25M / 25N (tools/btcheck.py
-# group same). 25M / 25N stay as delivered (this loop no longer writes them; 25M = fw/images/O705RX25M.LDR).
+# group same). 25M / 25N stay as delivered (this loop no longer writes them; 25M = main/firmware/images/O705RX25M.LDR).
 # 25Q (dsp_trxconv, the product image, product 20261216v07) / 25R (dsp_trx) = 25O / 25P + the BT MOD gain (radio 20261216v06: the Shokz headset
 # at IC301 LIN1 only ~ -41 dBFS RMS, no usable modulation even at word 58 = FF): 7E 0A 00 gg = gg dB (0..30, default 20) on BT MOD after its
 # DC block, before the mix and on the VOX detector's BT input, never MIC1; readbacks E0000071 (80000000 | gg), E0000072 (the BT term's
 # mean square at the mix = E6F x gain^2) (CONTRACT.md 7.1, tools/btcheck.py group gain). 25O / 25P stay as delivered (radio-tested,
-# 20261216v05 / v06; 25O = fw/images/O705RX25O.LDR).
+# 20261216v05 / v06; 25O = main/firmware/images/O705RX25O.LDR).
 for v in 25Q:dsp_trxconv 25R:dsp_trx; do
     n=O705RX${v%%:*}
     # (no pipe: a pipe's status is that of its last command, a failing mkradio.py would leave the old file and exit 0)

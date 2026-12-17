@@ -135,17 +135,17 @@ static int pcmd_due(uint64_t cycles, uint32_t *w)
 
 /* ---- --cosim SCRIPT: the main CPU's link as firmware-main's C code drives it (tools/cosim.py) ----------------
  * The script is a list of operations (one per line, '#' comments); the model runs them in order against the DSP
- * program, counts time in core cycles (245.76 per us; the CPU's 384 MHz timer values of diag/ and probes/ are
+ * program, counts time in core cycles (245.76 per us; the CPU's 384 MHz timer values of main/diag/ and main/probes/ are
  * converted: US(n) = n us) and prints one result line per operation:
  *     CS <index> <cycle> <operation as written> : <status> [t=<us after the start of the operation>] [rd=<hex> ...]
  *     FR <cycle> <mosi> <miso> hsk0=<before>/<after>        one line per 32-bit frame (not with 'quiet')
  *     CSEND <cycle>
  * Status: OK | BUSY (HSK0 stayed high for 2 ms) | NOREPLY (HSK0 not high 500 us after a poll word) | TIMEOUT | FAIL.
  * The operations are the CPU's routines, copied in their order and timing:
- *   send W     probes/audio_common/dsplink.c dl_send: wait HSK0 low (<= 2 ms), 5 us, frame, 30 us
+ *   send W     main/probes/audio_common/dsplink.c dl_send: wait HSK0 low (<= 2 ms), 5 us, frame, 30 us
  *   poll       dl_poll: [HSK0 low: 5 us, 80000000, wait HSK0 high <= 500 us], 5 us, FFFFFFFF, then 160 us if HSK0 is
  *              still high else 5 us. rd = the word read
- *   drain      diag/m_ifdsp.c drain() (= t_dsp.c dl_drain): up to 16 polls while HSK0 is high
+ *   drain      main/diag/m_ifdsp.c drain() (= t_dsp.c dl_drain): up to 16 polls while HSK0 is high
  *   put W      m_ifdsp.c put(): up to 3 x (drain; wait HSK0 low <= 2 ms; 5 us; frame; 30 us)
  *   dlword W   t_dsp.c dl_word(): up to 3 x (drain; dl_send) while the status is BUSY
  *   txword W   m_tx_dsp.c mtx_dsp_word(): drain (<= 16 polls); wait <= 2 ms; 5 us; frame; 30 us
@@ -166,7 +166,7 @@ static int pcmd_due(uint64_t cycles, uint32_t *w)
  *   quiet / loud  FR lines off / on
  * Pin levels: HSK0 = FLAG2 output when driven, else HIGH [G, the boot ROM phase needs the stream to go on]; HSK1 =
  * FLAG1 output when driven, else HIGH (R332 pull-up, SM p81 960 470 150 110). One frame = 18 us on the wire (16 us at
- * 2 Mbit/s [probes/audio_common/dsplink.c dl_init comment] + inter-byte time [G]). */
+ * 2 Mbit/s [main/probes/audio_common/dsplink.c dl_init comment] + inter-byte time [G]). */
 static const char *cosim_file;
 static SharcCore *cs_c;
 static SharcIop *cs_iop;

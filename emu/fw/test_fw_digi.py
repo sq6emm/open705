@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the decoder glue of the product firmware (fw/dg/; docs/M3_PLAN.md WP3): group `fw`, suite `fw-digi`.
+"""Emulation tests of the decoder glue of the product firmware (main/firmware/dg/; docs/M3_PLAN.md WP3): group `fw`, suite `fw-digi`.
 Owner: agent M3-C.
 
-    ./dk.sh test python3 emu/fw/test_fw_digi.py [test ...]      (FW_FWM / FW_BUILD: another image)
+    scripts/dk.sh test python3 emu/fw/test_fw_digi.py [test ...]      (FW_FWM / FW_BUILD: another image)
 
 The rig runs the image at CYC_PER_INSN = 2 (192 MIPS: the decoders get the CPU they get on the radio) and plays the IF-DSP's
 side of the IQ stream itself: it writes stream mode-2 words (emu/fw/digigen.py stream(): fixtures emu/fw/fixtures/*.s16.gz ->

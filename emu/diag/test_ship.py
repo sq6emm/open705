@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Emulation tests of the RADIO-SHIPPED diagnostics image (08M; owner 2026-12-09: no ICOM code is run): the build without
--DICOM_CODE (DIAG_SHIP=1 ./build_diag.sh -> build/diag_ship, out/open705_diag_ship.fwm). Every other suite runs the
+-DICOM_CODE (DIAG_SHIP=1 scripts/build_diag.sh -> build/diag_ship, out/open705_diag_ship.fwm). Every other suite runs the
 emulation build (with -DICOM_CODE), whose rigs model ICOM's images. Checked here, on the shipped image itself:
   - `ver` names the build;
   - nothing is booted from IC553: `ifdsp on`, `run fpga`, `radio prime` read none of its program regions;
@@ -8,7 +8,7 @@ emulation build (with -DICOM_CODE), whose rigs model ICOM's images. Checked here
   - our images from the card still load, and RADIO.CFG fpga= / dsp= boot them without any IC553 read;
   - `tx chain icom` does not exist; `tx on` without an allow-listed TX pair is refused.
 
-    DK_PREFIX=o705-ship ./dk.sh t-ship python3 -u emu/diag/test_ship.py [test ...]"""
+    DK_PREFIX=o705-ship scripts/dk.sh t-ship python3 -u emu/diag/test_ship.py [test ...]"""
 import json, os, sys, time, zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -106,7 +106,7 @@ def t_tx_own_only():
 
 
 if __name__ == "__main__":
-    if not os.path.exists(rig.FWM): print("FAIL ship: %s missing - DIAG_SHIP=1 ./build_diag.sh first" % rig.FWM); sys.exit(1)
+    if not os.path.exists(rig.FWM): print("FAIL ship: %s missing - DIAG_SHIP=1 scripts/build_diag.sh first" % rig.FWM); sys.exit(1)
     names = sys.argv[1:] or list(TESTS)
     res = {}
     for n in names:

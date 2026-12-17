@@ -1,9 +1,9 @@
 /* open705 product firmware - the front panel as events (M1.5; PRODUCT_FW_PLAN 1.2 "rtcore/input.c"): the POWER key, the panel keys
  * of the sub-CPU's key bitmap, the four knobs and the touch panel -> EV_KEY / EV_KNOB / EV_TOUCH (docs/API.md 4.2, o705api.h).
- * The hardware parts are diag's, carried over: the encoders and the main dial (diag/t_sub.c knobs_*: DIAL-A/B/C on port 8 by GPIO
+ * The hardware parts are diag's, carried over: the encoders and the main dial (main/diag/t_sub.c knobs_*: DIAL-A/B/C on port 8 by GPIO
  * quadrature, the main dial on MTU2 channel 1 in phase counting mode; SM p85), the key bitmap request (FC 0B 0C FE -> report
- * 0x33..0x34; diag/t_sub.c sub_keys, thresholds FC 0E), the touch controller (probes/panel/touch.c, 25 samples a second as
- * diag/ui.c), the POWER key gestures (diag/plat.c). Rules:
+ * 0x33..0x34; main/diag/t_sub.c sub_keys, thresholds FC 0E), the touch controller (main/probes/panel/touch.c, 25 samples a second as
+ * main/diag/ui.c), the POWER key gestures (main/diag/plat.c). Rules:
  *   - the encoders' and the key ladders' pull-ups are on the switched 3R3V (SM p78 / p86): knobs and panel keys are read only while
  *     PWRS is held (the receiver holds it); with PWRS off the ladders read ~0, which the sub-CPU would decode as keys;
  *   - the encoders are sampled every pass, from every bounded wait (bg_poll) and when the application calls api_sample() inside a
@@ -29,7 +29,7 @@ static volatile uint8_t enc_prev;
 static volatile int enc[3], in_sample;     /* (v13: also from the timer interrupt, input_irq) */
 static int dial_last, dial_acc, multi_acc;
 
-/* ---- encoders (diag/t_sub.c) */
+/* ---- encoders (main/diag/t_sub.c) */
 static void knobs_open(void)
 {
     REG16(GPIO_PIBC(8)) = REG16(GPIO_PIBC(8)) | 0x0F03u;
@@ -60,7 +60,7 @@ void input_sample(void)                     /* every pass, bg_poll, api_sample()
     in_sample = 0;
 }
 
-/* ---- POWER key: short press (30 ms .. 1.5 s, sent on release) and hold (2 s, sent while held) - diag/plat.c's gestures */
+/* ---- POWER key: short press (30 ms .. 1.5 s, sent on release) and hold (2 s, sent while held) - main/diag/plat.c's gestures */
 static uint32_t pk_since; static uint8_t pk_long_done;
 uint16_t input_t_raw[2]; int input_t_xy[2]; uint32_t input_t_ms, input_t_downs;   /* the last touch sample (console `touch`) */
 uint16_t input_kh_code[8]; uint8_t input_kh_act[8]; uint32_t input_kh_ms[8], input_kh_n;     /* the last key events (console `touch`) */
@@ -91,7 +91,7 @@ static int sub_keys(unsigned *word)
     static const uint8_t keys_tx[4] = { 0xFC, 0x0B, 0x0D, 0xFE };  /* v14: the same request with the TX bit kept (tx.c, tx_frame_ok) */
     for (int i = 0; i < 6; i++) { int n0 = sub_rx(rep, 3000, 0, 0, 0); if (n0 == 0) break; power_sub_seen(rep, n0); }   /* (20261216: an analog report the power module asked for goes to it) */
     /* v14: FC 0B 0C FE writes the whole command byte 0B, bit 0 (the TX bit) = 0: while transmitting that ended the open sub
-     * firmware's hold within 1 ms (subcpu/subfw/link.c:91-94, diag.c:109 reason 5) - v13 on the radio: OFF ~100 ms after the key */
+     * firmware's hold within 1 ms (sub/subfw/link.c:91-94, diag.c:109 reason 5) - v13 on the radio: OFF ~100 ms after the key */
     if ((r = tx_sub_txbit() ? sub_tx(keys_tx, 4) : sub_request_keys()) != SUB_OK) return r;
     t0 = ms_now();
     while (ms_now() - t0 < 300u) {

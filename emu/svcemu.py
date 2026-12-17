@@ -415,9 +415,9 @@ class Machine:
         0xFCFE702C: 0x0FF0, 0xFCFE712C: 0x0FF0, 0xFCFE332C: 0x0FF8, 0xFCFE342C: 0x0FF8,   # port 11: SD pins 4..11 (+ SDPWS 3)
         0xFCFE722C: 0x0FF0, 0xFCFE352C: 0x0FF0, 0xFCFE362C: 0x0FF0, 0xFCFE3A2C: 0x0FF0,
         0xFCFE0444: 0x0F,                                           # STBCR12: SDHI
-        # console side (svc/usb): USB3R3V switch UPWS = P7_13, VBUS sense P3_9 input buffer, USB0 module clock
+        # console side (main/bootloader/core/usb): USB3R3V switch UPWS = P7_13, VBUS sense P3_9 input buffer, USB0 module clock
         0xFCFE331C: 0x2000, 0xFCFE341C: 0x2000, 0xFCFE700C: 0x0200, 0xFCFE0430: 0x02,
-        # display step (svc/disp.c = probes/common/lcd.c + subcpu.c): exactly the bits those two files own
+        # display step (main/bootloader/core/disp.c = main/probes/common/lcd.c + subcpu.c): exactly the bits those two files own
         0xFCFE3320: 0x8000,                                         # PM8: LCD_PWS (P8_15)
         0xFCFE3318: 0xFF80,                                         # PM6: LCD_ON (P6_7) + pixel bus P6_8..15
         0xFCFE7118: 0xFF00, 0xFCFE3518: 0xFF00, 0xFCFE3618: 0xFF00, 0xFCFE3A18: 0xFF00, 0xFCFE7218: 0xFF00, 0xFCFE3418: 0xFF00,   # port 6 functions
@@ -428,7 +428,7 @@ class Machine:
         0xFCFE0424: 0x10, 0xFCFE0438: 0x02, 0xFCFE0034: 0x20,       # STBCR4 (SCIF3), STBCR9 (VDC5), STBREQ1 (VDC5)
     }
     SVC_RW[0xFCFE3328] |= 0xFF00                                    # PM10: pixel bus back to inputs
-    SVC_RW[0xFCFE330C] = 0x0430                                     # PM3: touch controller TWDCLC, TWDTX, TWCS (menu.c = probes/panel/touch.c)
+    SVC_RW[0xFCFE330C] = 0x0430                                     # PM3: touch controller TWDCLC, TWDTX, TWCS (menu.c = main/probes/panel/touch.c)
     SVC_RW[0xFCFE700C] |= 0x1840                                    # PIBC3: TWDRX, TWBUSY, TWPIRQ
     for _a in (0xFCFE712C, 0xFCFE332C, 0xFCFE342C, 0xFCFE722C, 0xFCFE352C, 0xFCFE362C, 0xFCFE3A2C): SVC_RW[_a] |= 0xF000   # port 11: P11_12..15
     SVC_RW[0xFCFE331C] |= 0x0A00; SVC_RW[0xFCFE341C] |= 0x0A00

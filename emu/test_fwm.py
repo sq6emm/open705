@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """firmware-main: install (`fwinstall`), validation, hand-over, boot-attempt counter, confirmation.
 Test images: emu/fwmdummy (built by build.sh into out/fwm/).
-    python3 emu/test_fwm.py [test ...]        (tools container, after ./build.sh)"""
+    python3 emu/test_fwm.py [test ...]        (tools container, after scripts/build.sh)"""
 import os, struct, sys, zlib
 from testlib import *
 sys.path.insert(0, os.path.join(ROOT, "tools"))

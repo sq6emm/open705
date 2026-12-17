@@ -1,10 +1,10 @@
 /*
  * e-CzasPL 225 kHz time receiver - compile-time configuration of the decoder core as used in open705
- * (module m_lftime, diag/M_LFTIME.md).
+ * (module m_lftime, main/diag/M_LFTIME.md).
  *
  * Taken over from eczas/Firmware/src/core/eczas_cfg.h of sq6emm/eCzasPL-TimeReceiver225kHz
  * (commit cf12b5d, 2026-10-08; MIT License, Copyright (c) 2024 e-CzasPL - full text in
- * diag/M_LFTIME.md section 11). Changed for open705:
+ * main/diag/M_LFTIME.md section 11). Changed for open705:
  *   - sample rate 8 kHz (the main CPU's reduction of the IF-DSP's 48 kHz DCX_REC stream) instead of the
  *     10 kHz ADC of the dsPIC: DSP_BLOCK 16 instead of 20, so the DSP block rate stays 500 Hz and every
  *     constant counted in blocks (bit length, ramp, loop gains per block, detector) is unchanged;

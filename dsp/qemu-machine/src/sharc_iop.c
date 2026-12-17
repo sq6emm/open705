@@ -1076,7 +1076,7 @@ static uint8_t spib_byte(SharcIop *s, uint8_t mosi, bool cs_start);
 /* one byte from the host; cs_start/cs_end mark the host frame (SPIDS low .. high) */
 SH_FAST uint8_t sharc_iop_spib_byte(SharcIop *s, uint8_t mosi, bool cs_start, bool cs_end)
 {
-    /* open705 2026-12-08: the main CPU's RSPI3 runs SPCMD0 = 0xE70C (ICOM fw FUN_20119304, diag probes/dsp_common/dspfpga.h:412,
+    /* open705 2026-12-08: the main CPU's RSPI3 runs SPCMD0 = 0xE70C (ICOM fw FUN_20119304, diag main/probes/dsp_common/dspfpga.h:412,
      * docs/DSP_FPGA_BOOT.md 3.5): 8-bit frames, SSLKP = 0 = SSL negated at the end of every frame, so DSPCS (SHARC DPI_P06,
      * ball L4, SM p81 crop 390 600 110 170) goes high after every byte; a SHARC SPI slave treats its slave select as a reset of
      * the internal SPI logic ([D] HWR rev 1.1 p.A-225, SPIEN). A word longer than 8 bits never completes (radio: 05A, WL 32,

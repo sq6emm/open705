@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Emulation tests of the audio / rx probes (probes/audio_capture, audio_tone, rx_tune) and of the
+"""Emulation tests of the audio / rx probes (main/probes/audio_capture, audio_tone, rx_tune) and of the
 models they run against. Each probe runs as on the radio (SVC image, console `go`), against register
 models that the STOCK firmware's own drivers are run against first (stockrun.py), so every register
 value a probe writes is compared with what the stock code writes into the same model.

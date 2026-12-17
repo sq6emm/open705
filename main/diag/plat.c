@@ -1,5 +1,5 @@
 /* open705 diagnostic firmware - time base, LEDs, POWER key, watchdog guard, background poll, reset.
- * Time base and LED / key register use are those of svc/plat.c (PMU cycle counter, P10_3, P8_7). */
+ * Time base and LED / key register use are those of main/bootloader/core/plat.c (PMU cycle counter, P10_3, P8_7). */
 #include "diag.h"
 #include "m_wlan.h"                     /* module WLAN: background service + network console input */
 #include "m_gps.h"
@@ -24,7 +24,7 @@ int timebase_init(void)                     /* 0 = OSTM1, 1 = fallback */
     return (int)ccnt_state[2];
 }
 
-/* ---- time (svc/plat.c) ---- */
+/* ---- time (main/bootloader/core/plat.c) ---- */
 static uint32_t last_cyc, frac_cyc, ms_acc;
 #define CYC_PER_MS (CPU_HZ / 1000u)
 uint32_t ms_now(void)
@@ -39,7 +39,7 @@ uint32_t ms_now(void)
 }
 
 /* ---- watchdog guard: runs whenever PWRS is on (stock reset values, full 131 ms period as in
- * probes/common/probe.c). A stall or an unrecovered fault with the rails on ends in a chip reset =
+ * main/probes/common/probe.c). A stall or an unrecovered fault with the rails on ends in a chip reset =
  * every pin an input = rails off. Fed from every bounded wait. ---- */
 static uint8_t wdt_on;
 int wdt_guard_on(void) { return wdt_on; }
@@ -185,7 +185,7 @@ int pll_locked(void)
     return v;
 }
 
-/* Watchdog reset = the only way back to the bootloader (stock routine FUN_200780b4, svc/plat.c) */
+/* Watchdog reset = the only way back to the bootloader (stock routine FUN_200780b4, main/bootloader/core/plat.c) */
 void plat_reset(void)
 {
     delay_ms(50);

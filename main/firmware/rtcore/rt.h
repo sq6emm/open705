@@ -1,12 +1,12 @@
 /* open705 product firmware - RT-core declarations (the only layer that touches hardware; PRODUCT_FW_PLAN 1).
- * The shared sources come unchanged: svc/{util,sdhi,diskio}.c + svc/fatfs (through svc/svc.h, the bootloader's own
- * header), probes/common/lcd.c (through the pr_* shim in prshim.c) and drv/subcpu.c (sub-CPU link, backlight). */
+ * The shared sources come unchanged: main/bootloader/core/{util,sdhi,diskio}.c + main/bootloader/core/fatfs (through main/bootloader/core/svc.h, the bootloader's own
+ * header), main/probes/common/lcd.c (through the pr_* shim in prshim.c) and main/drivers/subcpu.c (sub-CPU link, backlight). */
 #ifndef RT_H
 #define RT_H
 #include "svc.h"
 #include "o705api.h"
 
-/* ---- version (fw/Makefile: FW_VERSION = YYYYMMDDvNN, BUILD_ID = 12-hex source id) ---- */
+/* ---- version (main/firmware/Makefile: FW_VERSION = YYYYMMDDvNN, BUILD_ID = 12-hex source id) ---- */
 #ifndef FW_VERSION
 #define FW_VERSION "unversioned"
 #endif
@@ -108,7 +108,7 @@ int  cw_describe(char *o, int cap);
 void cw_practice(int on);
 int  rx_restart(int why);
 
-/* ---- power.c: Vin / Vd (M1.5) + the gated charge manager (20261216, from diag/m_power.c) */
+/* ---- power.c: Vin / Vd (M1.5) + the gated charge manager (20261216, from main/diag/m_power.c) */
 void power_poll(void);                      /* main loop: sub-CPU analog report in steps; after confirm() the charge manager (one I2C transaction a pass) */
 void power_off(const char *why);           /* v08: deep standby, wake by the POWER key; the charger left inhibited first; never returns */
 int  pw_describe(char *o, int cap);         /* the console's `charger` lines ('\n' separated) */

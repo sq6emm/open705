@@ -1,4 +1,4 @@
-# CW decoder sweep (digi/test/sweep_cw.c), generated 2026-12-07 with out/digi/cw_sweep.sh host_cw 12 11
+# CW decoder sweep (main/digi/test/sweep_cw.c), generated 2026-12-07 with out/digi/cw_sweep.sh host_cw 12 11
 # Random text (words, numbers, callsign-like groups), preamble 'VVV VVV DE SP6ABC' not scored, spaces not scored,
 # character accuracy by Levenshtein distance, tone 400..2700 Hz random, white noise, SNR = key-down tone in 2500 Hz.
 # >= 2400 scored characters per point (12 trials x ~200 characters).

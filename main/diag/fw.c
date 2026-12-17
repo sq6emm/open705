@@ -1,4 +1,4 @@
-/* open705 diagnostic firmware - test runner: time bound, fault capture (svc/fault mechanism),
+/* open705 diagnostic firmware - test runner: time bound, fault capture (main/bootloader/core/fault mechanism),
  * rail hold, breadcrumb of the running test, result table and report. */
 #include "diag.h"
 #include "rails.h"

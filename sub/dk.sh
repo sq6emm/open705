@@ -1,6 +1,6 @@
 #!/bin/sh
-# Run a command in the tools container for the sub-CPU firmware. Usage: subcpu/dk.sh <task> <command...>
-# Mounts the open705 tree (rw, work directory = subcpu/). The build needs nothing else. Some TESTS also compare against
+# Run a command in the tools container for the sub-CPU firmware. Usage: sub/dk.sh <task> <command...>
+# Mounts the open705 tree (rw, work directory = sub/). The build needs nothing else. Some TESTS also compare against
 # reference data that is not part of this repository; each is mounted only when given (tests that need it are skipped):
 #   /in/705E140.dat   the official ICOM firmware file           <- ../inputs/705E140.dat (if present)
 #   /in/sub_stock.bin a dump of the stock sub-CPU flash          <- $SUB_STOCK_BIN
@@ -14,4 +14,4 @@ MNT=""
 exec docker run --rm --network none --name "${DK_PREFIX:-open705sub}-$T" --label owner=claude \
   --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
   -v "$ROOT:/work" $MNT \
-  -w /work/subcpu "${DK_IMAGE:-svc705-tools:1}" "$@"
+  -w /work/sub "${DK_IMAGE:-svc705-tools:1}" "$@"

@@ -4,7 +4,7 @@
  * micro-USB J -> MAX14656 IC1251 (data switch) -> TUSB2046 IC1221 hub (USB 1.1, port 2) -> CPU
  * DP0/DM0 (SM PDF p87, MAIN UNIT 8/8), so HSE is left clear exactly as the stock driver does.
  *
- * Hardware facts used (see docs in svc/usb/README.md):
+ * Hardware facts used (see docs in main/bootloader/core/usb/README.md):
  *  - UPWS = P7_13 high switches USB3R3V (hub IC1221 + codec). Without it the hub is dead and the PC
  *    sees nothing. Bit 15 of the same port is PWRS: only bit 13 is touched (PSR7 masked write).
  *  - VBUS0 at the CPU = drain of Q1221 (N-FET, gate = hub PWRON2, active low) with pull-up R1225:

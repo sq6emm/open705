@@ -2,7 +2,7 @@
  *
  * State machine OFF -> ARMED -> ON (o705_tx_state.state 0 / 1 / 2). ARMED is logical (checks passed, nothing driven); the
  * hardware is set up at the key (PTT on) and given back at the un-key. Sequence, values and protections are ported from
- * diag/m_tx.c (own chain: FPGA OWN18T + IF-DSP 23K (23J until v11), the receiver taken over without a reload, diag/M_TX.md 2.3 / 2.4 / 9 /
+ * main/diag/m_tx.c (own chain: FPGA OWN18T + IF-DSP 23K (23J until v11), the receiver taken over without a reload, main/diag/M_TX.md 2.3 / 2.4 / 9 /
  * 14) with the DSP words of the stock adjust-mode carrier (DIAG08S): set-up 020001A6 (A2 from 25 MHz), 13 | Hz/100,
  * 210DD20A, 22040413, 4221C222, 58000000, 01841650, 00400902; key 00800902, 00800912; refresh 00800912 every 200 ms (no
  * 22xxxx13 while keyed); un-key 00800902, 00400902. DIAG08S rules: the scope stream off (6C000000) before the take-over and
@@ -18,7 +18,7 @@
  * TX_BUILD, receiver running on the built-in TX pair (v19: NO frequency check - outside the standard bands = a warning only), open
  * sub-CPU firmware >= 2.00, analog report (thermistor, temperature, supply), 7E 00 polled with bit 1 (transmit), PLL lock.
  * Also: the sub-CPU's own hold (FD 30 / FD 31, 250 ms) and the IF-DSP's own 1 s word-00 timeout stay as second nets.
- * v14: the sub-CPU closes its hold FOR GOOD when command byte 0B bit 0 (the TX bit) is cleared (subcpu/subfw/diag.c:109); every
+ * v14: the sub-CPU closes its hold FOR GOOD when command byte 0B bit 0 (the TX bit) is cleared (sub/subfw/diag.c:109); every
  * frame writing byte 0B keeps it while we set it (tx_sub_txbit: panel.c key request FC 0B 0D FE). Its gate-drop reason is named
  * in the OFF line (FD 31 E3 <gate> <reason>), the PA limits it saw reported as ours (THML / VD), the whole text in one log line.
  * v15: voice: 7E 02 00 00 (transmit source = ICOM's mix, the IF-DSP's own default made explicit) before the mode words, word 58 byte 0
@@ -123,7 +123,7 @@ static uint32_t dsp_ms = DSP_MS;            /* v05: the word-00 refresh period (
 #define W_TX3 0x00800912u
 #define TXMODE_TUNE 0xFEu               /* o705_tx_arm.mode: the carrier (adjust-mode RTTY mark), API 0.4 */
 #define TUNE_MAX_MS 10000u              /* v04: the hard limit of a TUNE carrier */
-/* v12: the modes (diag/M_TXMOD.md 2 / 4 / 6, diag/m_txmod.c mtxm_block): from receive, the receiver's own block; word 00 state 2 =
+/* v12: the modes (main/diag/M_TXMOD.md 2 / 4 / 6, main/diag/m_txmod.c mtxm_block): from receive, the receiver's own block; word 00 state 2 =
  * 00800000 | (receive word 00 & 79E1) | mute (02 microphone in a voice mode, 06 otherwise), state 3 = state 2 | 410, CW key down
  * = state 3 | 00210000; word 58 = 58000000 | mic gain (voice, microphone) / 58000000 (CW); word 01 with the AF gate closed;
  * word 22 = 22 cc cc 13 (the mode's code, as the receive builder); MICBS (DM D/A channel 4) 255 with the microphone */
@@ -139,7 +139,7 @@ static uint32_t dsp_ms = DSP_MS;            /* v05: the word-00 refresh period (
 #define BT_KEY_WAIT 1500u               /* 20261216v05: one-touch: an ON not keyed within this (refused: TX disabled, not ready) is dropped */
 #define MICGAIN_DEF 25u                 /* v19: MENU > Mic gain in % (default 25 % = word 58 byte 0 = 0x40 = 2 x; v15..v18 50 % = 0x80 = 4 x, ICOM's default:
                                          * the owner's whistle at -7.5 dBFS (codec) drove the modulator 13 dB over the SSB PEP, docs/TX_OWN.md 6) */
-#define W7E_SRC   0x7E020000u           /* v15: IF-DSP transmit source 7E 02 00 00 = ICOM's mix (microphone x word 58 byte 0), ifdsp/CONTRACT.md 7 */
+#define W7E_SRC   0x7E020000u           /* v15: IF-DSP transmit source 7E 02 00 00 = ICOM's mix (microphone x word 58 byte 0), dsp/CONTRACT.md 7 */
 #define W7E_TONE  0x7E020300u           /* v16: source 3 = the IF-DSP's internal 1 kHz test tone (23O) */
 #define W7E_ATT   0x7E050000u           /* v25: IF-DSP 7E 05 00 LL: attenuation of every transmit output after the modulators (23G+) */
 #define TX_ATT_ALL_DB 2u                /* v25: every mode but AM: carrier 0.2645 FS -> -4.1 dBFS on the 12-bit DAC (P_DAC_SH 21) */
@@ -161,12 +161,12 @@ static unsigned att_dbg, att_last = 0xFFFFFFFFu;  /* v03: `tx att <0..30>` - deb
 #define BKIN_LEASE 1000u                /* CW semi break-in: the armed lease (TX_HEARTBEAT while ARMED renews it) */
 #define MON_EARLY_MS 300u               /* v17: the microphone monitor's "first 300 ms after the key" window */
 #define W7E_BW    0x7E060000u           /* v20: IF-DSP 23U extension word 7E 06 mm bb: start-of-key mic blank mm x 10 ms (0..20), SSB low pass after the
-                                         * limiter bb = 0x15 (21) 2100 Hz / 0x18 (24) 2400 Hz (0 = off; not sent by the product), ifdsp/CONTRACT.md 7 */
+                                         * limiter bb = 0x15 (21) 2100 Hz / 0x18 (24) 2400 Hz (0 = off; not sent by the product), dsp/CONTRACT.md 7 */
 #define TXBW_DEF    2400u               /* v20: owner decision 2026-12-14: SSB TX audio 2.1 - 2.4 kHz wide (MENU > TX bandwidth, setting txbw; stored as "ssbbw") */
 #define TXBLANK_DEF 20u                 /* v22: the MINIMUM of the IF-DSP's adaptive blank (txblank "auto", 7E 06 mm bit 7); v20 / v21: a fixed 50 ms */
 #define W7E_BW_AUTO 0x80u               /* v22: 7E 06 mm bit 7 = adaptive (IF-DSP 23Y: until the codec input settled, max 250 ms) */
 #define W7E_GATE  0x7E070000u           /* v21: IF-DSP 23W 7E 07 tt ff: mic noise gate threshold tt (-dBFS after make-up, 30..80), ff bit 0 gate on,
-                                         * bit 1 mic-release mute (ifdsp/CONTRACT.md 7) */
+                                         * bit 1 mic-release mute (dsp/CONTRACT.md 7) */
 #define W7E_TXEQ  0x7E080000u           /* v21: IF-DSP 23W 7E 08 hh ll: TX EQ, bit 15 on, 14..10 low 200 Hz, 9..5 peak 1 kHz, 4..0 high 2 kHz (index = dB + 10) */
 #define W7E_BTG   0x7E0A0000u           /* 20261216v07: IF-DSP 25Q 7E 0A 00 gg: the BT MOD (headset mic) gain gg dB 0..30 (CONTRACT.md 7.1; rx.c sends it while a headset is on) */
 #define GTHR_DEF  40u                   /* v21: gate threshold after the make-up gain (v02: -40 dBFS, was -50: radio v01 silent mic detector -45.4 dBFS = the gate stood open on hum) */
@@ -285,7 +285,7 @@ uint8_t tx_bl_level = 60;
 static const uint8_t *C;
 static uint8_t rep[SUB_REPLY];
 
-/* ------------------------------------------------------------------ stock formulas (diag/m_tx.c sections 4-8, data D2) */
+/* ------------------------------------------------------------------ stock formulas (main/diag/m_tx.c sections 4-8, data D2) */
 #define BT(i, off) (tx_band[i].b[(off) - 4])
 static int band_of(uint32_t hz) { int i = 0; for (int k = 0; k < TX_NBAND; k++) if (hz >= tx_band[k].lo) i = k; return i; }
 static unsigned c16(const uint8_t *c, int o) { return (unsigned)c[o] | (unsigned)c[o + 1] << 8; }
@@ -535,7 +535,7 @@ static int mode_code(unsigned m, uint32_t w22)
     return -1;
 }
 
-/* ------------------------------------------------------------------ RF / PA bus and D/A (diag/m_tx.c section 3) */
+/* ------------------------------------------------------------------ RF / PA bus and D/A (main/diag/m_tx.c section 3) */
 static void pause_us(uint32_t us) { while (us > 1000u) { delay_us(1000); bg_poll(); us -= 1000u; } delay_us(us); }
 static void strobe(uint16_t m) { REG32(GPIO_PSR(6)) = ((uint32_t)m << 16) | m; delay_us(2); REG32(GPIO_PSR(6)) = (uint32_t)m << 16; delay_us(2); }
 static int rf_frame(const uint8_t f[5]) { if (rfb_bits(f, 40) != RFB_OK) return -1; strobe(B_RFSTB); memcpy(X.rf, f, 5); return 0; }
@@ -558,7 +558,7 @@ static void rx_pins(int rx)
     REG32(GPIO_PSR(3)) = ((uint32_t)B_RX << 16) | v;
 }
 
-/* ------------------------------------------------------------------ sub-CPU (diag/M_TX.md 5, subcpu/subfw/PROTOCOL.md 7) */
+/* ------------------------------------------------------------------ sub-CPU (main/diag/M_TX.md 5, sub/subfw/PROTOCOL.md 7) */
 static void f_freq(uint8_t f[13], uint32_t hz, int tx)
 {
     uint32_t v = hz;
@@ -614,7 +614,7 @@ static int hold_enable(void)
     X.hold = 1;
     return 0;
 }
-/* v14: the reasons of the open sub firmware's gate drop (subcpu/subfw/diag.c:56 R_*, its own texts diag.c:128) */
+/* v14: the reasons of the open sub firmware's gate drop (sub/subfw/diag.c:56 R_*, its own texts diag.c:128) */
 static const char *const gate_why[11] = { "-", "off command", "keep-alive lost", "SCTXS low", "mode change", "TX bit / frequency changed",
                                           "thermistor", "PA temperature", "PA supply", "time limit", "test gate time" };
 static int hold_alive(int *reason)          /* 1 values taken, 0 no answer, -1 the sub-CPU closed the gate (*reason, X.dwhy) */
@@ -630,7 +630,7 @@ static int hold_alive(int *reason)          /* 1 values taken, 0 no answer, -1 t
         *reason = st == 0xE3 && (r == 6u || r == 7u) ? O705_TXR_THML : st == 0xE3 && r == 8u ? O705_TXR_VD : O705_TXR_SUBCPU;
         X.hold = 0; return -1;
     }
-    if (!(d[0] & 1u)) {                     /* (as diag/m_tx.c hold_alive: SCTXS is high here, so its gate must be open) */
+    if (!(d[0] & 1u)) {                     /* (as main/diag/m_tx.c hold_alive: SCTXS is high here, so its gate must be open) */
         snprintf_(X.dwhy, sizeof X.dwhy, "the sub-CPU holds TXS low although SCTXS is high (FD 31 gate bits %02x)", d[0]);
         *reason = O705_TXR_SUBCPU; return -1;
     }
@@ -855,7 +855,7 @@ static int key_up(void)
         X.w_rx = W_RX; X.w_tx2 = W_TX2; X.w_tx3 = W_TX3; X.w58 = 0x58000000u; X.voice = 0; X.cw = 0; X.data = 0;
         for (int k = 0; k < 8; k++) if (put(w[k])) return key_fail(O705_TXR_DSP, "a set-up word was not taken by the IF-DSP link");
     } else {
-        /* v12: a mode from receive (diag/m_txmod.c, `auto`): the receiver's own block stays; word 22 = the mode's code, word 01 with
+        /* v12: a mode from receive (main/diag/m_txmod.c, `auto`): the receiver's own block stays; word 22 = the mode's code, word 01 with
          * the AF gate closed; the transmit words 00 / 58 from the receive word 00 (M_TXMOD.md 4) */
         uint32_t keep = X.saved[0] & W00_KEEP;
         X.code = (uint8_t)mode_code(X.mode, X.saved[6]);
@@ -892,7 +892,7 @@ static int key_up(void)
     att_last = (X.mode == O705_MODE_AM ? TX_ATT_AM_DB : TX_ATT_ALL_DB) + (X.hz >= TX_ATT_HF_HZ ? TX_ATT_HF_DB : 0u) + att_dbg;   /* v03: + `tx att` */
     if (att_last > 60u) att_last = 60u;                            /* (the IF-DSP's LL range 0..60 dB) */
     if (put(W7E_ATT | att_last)) return key_fail(O705_TXR_DSP, "word 7E 05 (DAC headroom attenuation) was not taken by the IF-DSP link");
-    /* RF / PA bus from receive: D/A set-up + zeros, receive values (diag/M_TX.md 14) */
+    /* RF / PA bus from receive: D/A set-up + zeros, receive values (main/diag/M_TX.md 14) */
     rfp_lend();
     if (rfb_reopen() != RFB_OK) return key_fail(O705_TXR_FAULT, "RF / PA bus not available");
     if (!X.voice) X.micbs_rx = 0;                                  /* v22: CW / TUNE: MICBS 0 as stock (micbs_poll sets it again in receive) */

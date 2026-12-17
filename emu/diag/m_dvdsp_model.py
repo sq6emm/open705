@@ -2,7 +2,7 @@
 
   MDv     behavioural model of ICOM's DV program as seen from the main CPU. Every reaction marked [M] was
           MEASURED on ICOM's own program (IC553 region 0 of 705E140.dat) running on the C55x model of the
-          project's QEMU machine (transcripts: diag/M_DVDSP.md section 6); [G] = guess, named as such there.
+          project's QEMU machine (transcripts: main/diag/M_DVDSP.md section 6); [G] = guess, named as such there.
   RefDv   ICOM's own program itself: one process of build/m_dvdsp_ref/c55link (emu/diag/m_dvdsp_ref) per
           reset release, fed byte by byte with the harness time. Optional: tests ref_* are skipped without it.
 

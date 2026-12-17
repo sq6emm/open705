@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the sub-CPU firmware and run its tests in the tools container (no QEMU involved).
-#   subcpu/run_tests.sh            build + all suites, one after another
-#   subcpu/run_tests.sh test_boot  build + one suite
+#   sub/run_tests.sh            build + all suites, one after another
+#   sub/run_tests.sh test_boot  build + one suite
 # The top-level ../test_all.sh runs the same suites in parallel, each in its own container.
 set -e
 cd "$(dirname "$0")"

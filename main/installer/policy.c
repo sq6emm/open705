@@ -1,6 +1,6 @@
 /* open705 release installer - the decisions, without hardware (see policy.h). Host tests: emu/inst/test_policy.c.
  *
- * Copyright (C) 2026 open705 authors. GPL-3 (see inst/main.c). */
+ * Copyright (C) 2026 open705 authors. GPL-3 (see main/installer/main.c). */
 #include "svc.h"
 #include "pkg.h"
 #include "policy.h"

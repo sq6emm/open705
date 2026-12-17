@@ -2,7 +2,7 @@
 # Compile the tests with g21k, convert, assemble with sasm.py, run in sharc_run, compare with the
 # host. Runs INSIDE the project's tool container (gcc + python3; the i386 cc1/cpp are static):
 #   IMG=rza1h-dev:latest ./docker.sh run sh run.sh
-# Reads ifdsp/ (tools, core sources) without changing it; writes only /work/out/ifdsp/cc.
+# Reads dsp/ (tools, core sources) without changing it; writes only /work/out/ifdsp/cc.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 IF=$HERE/..
@@ -22,7 +22,7 @@ printf '.include "%s"\n.include "cprog.inc"\n' "$HERE/rt/crt0.asm" > "$T/prog.as
 python3 -I -B "$IF/tools/sharc/sasm.py" "$T/prog.asm" -o "$T/prog.bin" --list > "$T/prog.lst"
 python3 -I -B "$IF/tools/sharc/sdis.py" "$T/prog.bin" > "$T/prog.dis" 2>&1 || true
 echo "assembled: $(wc -l < "$T/prog.lst") instruction words"
-# our own copy of the runner (same sources and flags as ifdsp/build.sh)
+# our own copy of the runner (same sources and flags as dsp/build.sh)
 SRC=$IF/qemu-machine/src
 [ -x "$OUT/sharc_run" ] || gcc -O2 -w -DSHARC_NO_AOT -I"$SRC" -o "$OUT/sharc_run" \
     "$IF/tools/sharc/sharc_run.c" "$SRC/sharc_core.c" "$SRC/sharc_iop.c" "$SRC/ak4951.c" -lm

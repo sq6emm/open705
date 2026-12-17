@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the product firmware's USB CDC service console (fw/rtcore/console.c, transport diag/lib/usb0.c by
+"""Emulation tests of the product firmware's USB CDC service console (main/firmware/rtcore/console.c, transport main/diag/lib/usb0.c by
 inclusion): group `fw`, suite `fw-console`.
 
-    ./dk.sh test python3 emu/fw/test_fw_console.py [test ...]
+    scripts/dk.sh test python3 emu/fw/test_fw_console.py [test ...]
 
 The rig's USB host model (emu/usbmodel, as for diag) enumerates the CDC function and types lines. Cases: ver, status (receiver
 running on the receiver rig), log, screenshot usb decoded by tools/screenshot705.py and compared pixel by pixel with the frame

@@ -1,7 +1,7 @@
-/* open705 product firmware - what the shared drivers in ../drv expect of their image (they were moved out of diag/, whose
+/* open705 product firmware - what the shared drivers in ../drivers expect of their image (they were moved out of main/diag/, whose
  * diag.h they include). This is the product's own version of that header: only the declarations the drivers use, implemented
- * by the RT-core (fw/rtcore/drvglue.c, plat.c, log.c). It is on the include path of fw/ only (fw/Makefile -Irtcore/drvenv);
- * diag/ keeps its own. No console, no test runner: t_fail() and friends only keep the message for the caller. */
+ * by the RT-core (main/firmware/rtcore/drvglue.c, plat.c, log.c). It is on the include path of main/firmware/ only (main/firmware/Makefile -Irtcore/drvenv);
+ * main/diag/ keeps its own. No console, no test runner: t_fail() and friends only keep the message for the caller. */
 #ifndef DIAG_H
 #define DIAG_H
 #include "svc.h"
@@ -15,7 +15,7 @@ int  t_skip(struct tctx *c, const char *fmt, ...);
 int  t_warn(struct tctx *c, const char *fmt, ...);
 int  test_expired(void);                    /* 0 always: the product has no test time limit */
 
-/* ---- platform (fw/rtcore/plat.c, drvglue.c) */
+/* ---- platform (main/firmware/rtcore/plat.c, drvglue.c) */
 void bg_poll(void);                         /* every long wait: watchdog */
 int  pll_locked(void);                      /* UNLK P0_4: 1 = the V/UHF synthesizer (LMX2571) is locked */
 int  wait_ms(uint32_t ms);                  /* 0 = waited (the product has no abort) */

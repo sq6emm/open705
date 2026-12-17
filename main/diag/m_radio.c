@@ -1,5 +1,5 @@
 /* open705 diagnostic firmware 0.8 - module RADIO, control part: receiver actions, start / stop, ADC priming, RADIO.CFG, console
- * (diag/M_RADIO.md). Its operator UI (page, touch, knobs, band grid, menu) is m_radio_ui.c (docs/UI_DESIGN.md phase 1); the two
+ * (main/diag/M_RADIO.md). Its operator UI (page, touch, knobs, band grid, menu) is m_radio_ui.c (docs/UI_DESIGN.md phase 1); the two
  * share m_radio_int.h. Below: the description of 0.7, still valid for everything but the page layout.
  *
  * LCD page RADIO (number INPUTS + 5, outside the NEXT PAGE cycle; entered by `radio on` / `page radio`): big frequency,

@@ -1,4 +1,4 @@
-/* open705 product firmware - `digi ...` service console (docs/M3_PLAN.md WP3, owner: agent M3-C; digi/INTEGRATION.md 7).
+/* open705 product firmware - `digi ...` service console (docs/M3_PLAN.md WP3, owner: agent M3-C; main/digi/INTEGRATION.md 7).
  * Called by rtcore/console.c with the arguments after `digi`; returns lines separated by '\n' (each printed as one line).
  *   digi [stat]                 state, mode, UTC source, stream, decoder statistics, CPU
  *   digi <mode> [sub]           ft8 [profile 0..3] | ft4 | wspr | jt4 [A..G] | pi4 | q65 [15|30|60][A..E] | cw
@@ -14,7 +14,7 @@
 #include "dg_priv.h"
 #include "api.h"
 
-int vsnprintf_(char *b, int cap, const char *fmt, va_list ap);     /* svc/util.c */
+int vsnprintf_(char *b, int cap, const char *fmt, va_list ap);     /* main/bootloader/core/util.c */
 int dg_fmt(char *o, int cap, const char *fmt, ...)
 {
     va_list ap; int n;

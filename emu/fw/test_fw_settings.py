@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the product firmware's settings store (fw/rtcore/eepcfg.c; docs/EEPROM_PRODUCT_SETTINGS.md 4-5, docs/API.md
+"""Emulation tests of the product firmware's settings store (main/firmware/rtcore/eepcfg.c; docs/EEPROM_PRODUCT_SETTINGS.md 4-5, docs/API.md
 6): group `fw`, suite `fw-settings`.
 
-    ./dk.sh test python3 emu/fw/test_fw_settings.py [test ...]
+    scripts/dk.sh test python3 emu/fw/test_fw_settings.py [test ...]
 
 The EEPROM is emu/fw/eeprom_model.Gt24Pair (two GT24C1024: 256-byte pages that wrap, 5 ms write cycle with ACK polling, ICOM's
 area filled with a pseudo-random image). EVERY case ends with its check: not one byte outside block S (devices 0x51 / 0x53,
@@ -126,7 +126,7 @@ def t_model_rule():
 def t_writer_refusals():
     """the one writer refuses everything but a whole aligned page of S on 0x51 / 0x53 inside a commit (eep_blk_write called in
     the image: other devices, addresses below / above / inside-but-unaligned, lengths 255 / 257, and a right page WITHOUT the
-    commit token) - each refusal counted, nothing on the bus; drv/i2c.c i2c_write() refuses channel 0 and 0x50..0x57 on any
+    commit token) - each refusal counted, nothing on the bus; main/drivers/i2c.c i2c_write() refuses channel 0 and 0x50..0x57 on any
     channel"""
     s = new(); bad = []; c = s.m.call
     wr = local_sym(EEPW[1], "eep_blk_write")
@@ -188,7 +188,7 @@ def t_alternate_reboot():
     s2 = new(halves=pair.halves_mem, card=s.card, run=0.6); bad2 = []
     ok("copy B current (sequence 4" in s2.ram_log(), "reboot: %s" % [l for l in s2.ram_log().splitlines() if "eepcfg" in l], bad)
     ok(get(s2, "af") == "af=40" and get(s2, "agc") == "agc=3" and get(s2, "bootmute") == "bootmute=1", "values after the reboot", bad)
-    cfg = (s2.u32("rad_cfg_af"), s2.u32("rad_agc"), s2.u32("rad_bootmute"))      # M1.5: the menu's variables (fw/app)
+    cfg = (s2.u32("rad_cfg_af"), s2.u32("rad_agc"), s2.u32("rad_bootmute"))      # M1.5: the menu's variables (main/firmware/app)
     ok(cfg == (40, 3, 1), "app settings after the reboot (af, agc, bootmute): %s" % (cfg,), bad)
     am = s2.syms["app_m"]; src = s2.m.mem(am + 2, 1)[0]
     ok(src == 1, "EV_BOOT settings source %d (want 1 = EEPROM)" % src, bad)
@@ -348,7 +348,7 @@ def t_radio_build_writes():
 
 if __name__ == "__main__":
     for f, b in (EEPW, RADIO):
-        if not os.path.exists(f): print("FAIL settings: %s missing - ./build_fw.sh first" % f); sys.exit(1)
+        if not os.path.exists(f): print("FAIL settings: %s missing - scripts/build_fw.sh first" % f); sys.exit(1)
     names = sys.argv[1:] or list(TESTS)
     res = {}
     for n in names:

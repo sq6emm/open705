@@ -1,5 +1,5 @@
 /* open705 product firmware (from diag m_ui_lay.c 0.8I, M1.5) - the screens from layout files (docs/UI_LAYOUT_FORMAT.md, ui.h).
- * Screens MAIN SCOPE ANALOG DUAL BAND MENU XVTR FREQ: each the built-in copy of diag/ui/<NAME>.LAY (compiled in by tools/lay2c.py),
+ * Screens MAIN SCOPE ANALOG DUAL BAND MENU XVTR FREQ: each the built-in copy of main/diag/ui/<NAME>.LAY (compiled in by tools/lay2c.py),
  * replaced by \OPEN705\UI\<NAME>.LAY when the layout set is "SD" and that file parses without an error. A file with an error is
  * never used: the built-in stays, ui_err says which file / line / why (shown on the screen, `ui list`, `ui check`).
  * Themes DAY NIGHT PHOSPHOR AMBER the same way (THEME_<NAME>.PAL). Binds = what a widget shows, actions = what a tap / hold does;
@@ -567,7 +567,7 @@ int ui_action(int a, int arg, int is_long)
     return 1;
 }
 
-#if 0   /* the console `ui` command and the SD-card layout files are the service image's (diag): no file system in fw/app */
+#if 0   /* the console `ui` command and the SD-card layout files are the service image's (diag): no file system in main/firmware/app */
 /* ---------------------------------------------------------------- console `ui` */
 static void list(void)
 {

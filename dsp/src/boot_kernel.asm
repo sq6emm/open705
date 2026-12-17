@@ -9,7 +9,7 @@
 # first call: 8C005 CALL 8C095: BIT SET FLAGS 0x20, SYSCTL |= 0x600000 (kernel words 8C095..8C098).
 # Side effect, same as ICOM's kernel: ADDR0 (= RBT_CS_IF, also the slave select DPI_P04) stops being an
 # address output ([D] data sheet rev. E table 11 p.16: ADDR pins "High-Z / driven low (boot)") and
-# becomes the FLAG8 input; the kernel never drives it. See ifdsp/CONVERTERS.md section 5.
+# becomes the FLAG8 input; the kernel never drives it. See dsp/CONVERTERS.md section 5.
 # build.sh passes this file to mkldr.py with --kernel for every program.
 # This is our own kernel, not ADI's: tools/sharc/mkldr.py puts it at the head of every .ldr it
 # builds (the first 256 x 48-bit words of the stream).

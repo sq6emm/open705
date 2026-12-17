@@ -2,21 +2,21 @@
  * front end, tuning through the sub-CPU, mode / filter / AGC / NB / NR / PRE / ATT / AF / RF / SQL / MUTE / PBT, the calibrated
  * S-meter and the night rule. Reached only through the API (rtcore.c -> rx_command(); events EV_STATE / EV_METER).
  *
- * Where it comes from: the receiver policy of diag/m_ifdsp.c (the stock parameter block of 27 words rebuilt from the settings
+ * Where it comes from: the receiver policy of main/diag/m_ifdsp.c (the stock parameter block of 27 words rebuilt from the settings
  * and sent where it changed, the receive guard, word 01 = gate / hold, the PLL-lock wait and watch from 25 MHz up) and the
- * control part of diag/m_radio.c (band list, MUTE = AF 0 + gate closed with the S-meter going on, PBT, the calibrated S-meter
+ * control part of main/diag/m_radio.c (band list, MUTE = AF 0 + gate closed with the S-meter going on, PBT, the calibrated S-meter
  * of docs/SMETER_CAL.md), ported - diag is not changed and keeps its own copies. The driver halves are shared with diag:
- * drv/dspfpga.c (FPGA passive serial + SHARC boot from RAM), drv/ifdsp.c (word link, replies, lock), drv/rf_bus.c through
- * rfpath.c, drv/subcpu.c (FD 15 / FD 14 tuning of the open sub-CPU firmware). Words, sources and confidence: diag/M_IFDSP.md.
+ * main/drivers/dspfpga.c (FPGA passive serial + SHARC boot from RAM), main/drivers/ifdsp.c (word link, replies, lock), main/drivers/rf_bus.c through
+ * rfpath.c, main/drivers/subcpu.c (FD 15 / FD 14 tuning of the open sub-CPU firmware). Words, sources and confidence: main/diag/M_IFDSP.md.
  *
  * Rules held here:
  *   - no ICOM code: the FPGA and IF-DSP images are the ones built in (images.c: CRC-checked against this firmware's own
- *     allow-list, refused if they are ICOM's), loaded from RAM; this build has no -DICOM_CODE, so drv/dspfpga.c never boots
+ *     allow-list, refused if they are ICOM's), loaded from RAM; this build has no -DICOM_CODE, so main/drivers/dspfpga.c never boots
  *     anything from IC553. ICOM's sub-CPU firmware is not driven either: tuning needs the open sub-CPU firmware ("O705..");
  *   - receive only: every word to the IF-DSP passes rx_allowed() (v13: but the debug read E0000010 = PAVG, sent by ifd_dbg_raw as tx.c
  *     sends E0000012) (no transmit / keying / TX-audio bit, the FPGA's boot-select
  *     field stays at "run", no 7E word except v21's 7E 09 = the receive equalizer of IF-DSP 23W), every RF frame goes through
- *     drv/rf_bus.c's receive-only senders;
+ *     main/drivers/rf_bus.c's receive-only senders;
  *   - the night rule: after power-on the receiver starts with AF 0 and MUTE, whatever was asked before (SET_MUTE 0 /
  *     SET_AF afterwards are the operator's).
  * v21: the receive equalizer (IF-DSP 23W 7E 09 hh ll: low shelf 200 Hz, peak 1 kHz, high shelf 2.5 kHz, -10..+10 dB; on the speaker /
@@ -36,7 +36,7 @@
 #include "images.h"
 #include "api.h"                            /* (M1.5: the scope stream ring) */
 
-/* ---- stock mode index of the IF-DSP block (diag/m_ifdsp.h MIF_*) */
+/* ---- stock mode index of the IF-DSP block (main/diag/m_ifdsp.h MIF_*) */
 enum { M_LSB, M_USB, M_CW, M_CWR, M_RTTY, M_RTTYR, M_AM, M_FM, M_WFM, M_DV, M_N };
 enum { AGC_OFF, AGC_FAST, AGC_MID, AGC_SLOW };
 
@@ -56,7 +56,7 @@ static const struct mdef {
     uint16_t flags;
     uint8_t agc[3];
     struct fdef f[3];
-} MD[M_N] = {   /* diag/m_ifdsp.c MD[] */
+} MD[M_N] = {   /* main/diag/m_ifdsp.c MD[] */
     { "LSB",    0x01, 0, 1, 0x0179, { 2, 7, 12 },  { { 1, 0, 3000 }, { 1, 300, 2700 }, { 1, 600, 2400 } } },
     { "USB",    0x00, 0, 1, 0x0179, { 2, 7, 12 },  { { 1, 0, 3000 }, { 1, 300, 2700 }, { 1, 600, 2400 } } },
     { "CW",     0x02, 1, 0, 0x02D9, { 0, 3, 5 },   { { 1, 300, 1500 }, { 2, 0, 500 }, { 2, 0, 250 } } },
@@ -195,7 +195,7 @@ static void build(const struct rxset *s, uint32_t t[NWORDS], const uint32_t *pre
     t[22] = 0x58000000u; t[23] = 0x59000000u; t[24] = 0x61000000u; t[25] = 0x62000000u; t[26] = 0x71000000u;
 }
 
-/* ------------------------------------------------------------------ the receive guard (diag/m_ifdsp.c mif_allowed, no 7E word) */
+/* ------------------------------------------------------------------ the receive guard (main/diag/m_ifdsp.c mif_allowed, no 7E word) */
 int rx_allowed(uint32_t w)
 {
     static const uint8_t ok[] = { 0x00, 0x01, 0x02, 0x11, 0x12, 0x13, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x27, 0x30, 0x31, 0x40, 0x41, 0x42,
@@ -205,7 +205,7 @@ int rx_allowed(uint32_t w)
     for (i = 0; i < sizeof ok && ok[i] != op; i++) { }
     if (i == sizeof ok) return 0;
     /* transmit, keyer, TX tone, CW / FSK key, TX modulation; M1.5: bit 21 ALONE (the side tone in receive) only while CW practice
-     * runs on a program that reported capability bit 7 (rx_cw_stone) - never bit 23 (diag/m_ifdsp.c 08M) */
+     * runs on a program that reported capability bit 7 (rx_cw_stone) - never bit 23 (main/diag/m_ifdsp.c 08M) */
     if (op == 0x00 && (w & 0x00B98418u) && !((w & 0x00B98418u) == 0x00200000u && rx_cw_stone())) return 0;
     if (op == 0x6C && (((w >> 16) & 0xFFu) > 3u || ((w >> 8) & 0xFFu) > 8u || (w & 0xFFu) > 8u)) return 0;   /* own IF-DSP scope: rate, span, average */
     if (op == 0x02 && (w & 0xB0u) != 0xA0u) return 0;                   /* the FPGA's boot-select field stays at "run" */
@@ -217,7 +217,7 @@ int rx_allowed(uint32_t w)
     if (op == 0x40 && w != 0x4007BDEFu) return 0;
     if ((op == 0x58 || op == 0x59) && (w & 0x00FFFFFFu)) return 0;      /* TX audio level / monitor */
     if (op == 0xE0 && (w & 0x00FFFFF8u)) return 0;
-    if (op == 0x7E) {                       /* our extension words (ifdsp/CONTRACT.md 7): v21 7E 09 (the receive equalizer); M3: 7E 00 query,
+    if (op == 0x7E) {                       /* our extension words (dsp/CONTRACT.md 7): v21 7E 09 (the receive equalizer); M3: 7E 00 query,
                                              * 7E 01 mm xx (IQ stream: mm 0..3 or FF = query, xx stream 0..2), 7E 03 receive options. NEVER 7E 02
                                              * (the transmit data source) or any other 7E word from the receive side */
         uint32_t sub = (w >> 16) & 0xFFu, mm = (w >> 8) & 0xFFu;
@@ -303,7 +303,7 @@ static int rf_follow(uint32_t hz)                  /* the rfp_tune() result (v10
     return r;
 }
 
-/* ------------------------------------------------------------------ S-meter (docs/SMETER_CAL.md, diag/m_meter.c smcal) */
+/* ------------------------------------------------------------------ S-meter (docs/SMETER_CAL.md, main/diag/m_meter.c smcal) */
 static const struct { uint32_t hi; int16_t off, pre, att; } smcal[] = {
     {    100000u, -1038,  -27, 191 }, {    300000u, -1105,   66, 197 }, {   1000000u, -1121,  108, 197 }, {   2500000u, -1124,  108, 197 },
     {   5000000u, -1123,  108, 201 }, {   8500000u, -1110,  112, 201 }, {  12000000u, -1121,  106, 197 }, {  17000000u, -1114,  104, 199 },
@@ -454,7 +454,7 @@ static int start(void)
     dsp_touched = 1;
     if (!mif_bringup(&c, &st, &R.boot_bytes)) { rfp_off(); rails_put(); return fail_start(st == T_SKIP ? O705_RXW_IMAGE : (c.msg[0] == 'F' ? O705_RXW_FPGA : O705_RXW_DSP), "%s", c.msg); }
     dl_init();
-    /* 5: the settings -> the stock start-up block, identity, operate block (diag/m_ifdsp.c mif_start_with) */
+    /* 5: the settings -> the stock start-up block, identity, operate block (main/diag/m_ifdsp.c mif_start_with) */
     memset(&S, 0, sizeof S);
     S.hz = W.hz; S.mode = W.mode; S.fil = W.fil; S.af = W.muted ? 0 : W.af; S.rf = W.rf; S.agc = W.agc;
     S.nb = W.nb; S.nb_level = W.nb_level; S.nr = W.nr; S.nr_level = W.nr_level; S.route = 1; S.shape = -1; S.pitch = 600; S.tone_pct = cw_lvl;
@@ -580,7 +580,7 @@ static int api_mode_to(int m)                                           /* enum 
     static const int8_t map[] = { M_LSB, M_USB, M_AM, M_CW, M_RTTY, M_FM, M_WFM, M_CWR, M_RTTYR, -1, M_LSB, M_USB, M_AM, M_FM };
     return m >= 0 && m < (int)sizeof map ? map[m] : -1;
 }
-static int pbt(int width, int shift)                                    /* diag/m_radio.c rad_pbt: word 20 edges, SSB / AM only */
+static int pbt(int width, int shift)                                    /* main/diag/m_radio.c rad_pbt: word 20 edges, SSB / AM only */
 {
     const struct fdef *f = &MD[S.mode].f[S.fil - 1];
     int lo = f->a, hi = f->b, c, h;
@@ -719,7 +719,7 @@ int rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
 /* ------------------------------------------------------------------ main loop: meter 8 Hz, squelch, lock watch, EV_STATE */
 static int noise_mode(void) { return S.mode == M_AM || S.mode == M_FM || S.mode == M_WFM; }
 /* v05 (radio 20261215v04: the meter at full scale after every transmission): the settle window after the transmitter gives the receiver
- * back (tx.c give_back -> rx_after_tx, right after its word 01 without the hold). Our IF-DSP program (ifdsp/src/dsp_rx.asm) zeroes the
+ * back (tx.c give_back -> rx_after_tx, right after its word 01 without the hold). Our IF-DSP program (dsp/src/dsp_rx.asm) zeroes the
  * receiver input while held and after the release gives 10 ms of silence + a 10 ms fade-in; its PAVG (the S-meter's power and E0000010)
  * is a 1/256-per-sample average at 48 kHz (tau 5.3 ms: ~75 ms for a 60 dB step), the S word comes every 10 ms; the RF path's relays and
  * tuned-filter D/A settle in give_back meanwhile. So for RX_SETTLE_MS no status poll is taken: no EV_METER (the application keeps the
@@ -799,7 +799,7 @@ int rx_describe(char *o, int cap)
 }
 
 /* ------------------------------------------------------------------ M1.5: the scope stream (our IF-DSP program's panorama frames,
- * word 6C rr ss aa; drv/ifdsp.c reads the class-C replies) into the stream ring O705_RING_SCOPE */
+ * word 6C rr ss aa; main/drivers/ifdsp.c reads the class-C replies) into the stream ring O705_RING_SCOPE */
 uint32_t rx_scope_frames, rx_scope_xrun;
 static uint32_t sc_words, sc_last_word, sc_t_frame, sc_opens, sc_word_fails;
 uint8_t rx_scope_last[O705_SCOPE_BINS], rx_scope_last_span, rx_scope_last_flags; uint32_t rx_scope_last_seq;   /* the last frame (console `scope dump`) */
@@ -984,7 +984,7 @@ static void health(uint32_t t)
 }
 
 /* ------------------------------------------------------------------ v21: the equalizer payload (7E 08 TX / 7E 09 RX, IF-DSP 23W,
- * ifdsp/CONTRACT.md 7) and the receive equalizer */
+ * dsp/CONTRACT.md 7) and the receive equalizer */
 uint32_t eq_word(int on, const int8_t g[3])
 { return (on ? 0x8000u : 0u) | (uint32_t)(g[0] + 10) << 10 | (uint32_t)(g[1] + 10) << 5 | (uint32_t)(g[2] + 10); }
 static const char *num_i(const char *s, int *v)    /* [+-]digits -> the end, 0 = none */

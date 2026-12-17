@@ -1,6 +1,6 @@
 /* open705 diagnostic firmware (first firmware-main) - common declarations.
- * Reuses svc/ sources unchanged (util, sha256, sdhi, diskio, fatfs, usb0) through svc/svc.h and the
- * probe library (probes/common lcd.c, rails.c, panel/touch.c, ...) through the pr_* shim in plat.c. */
+ * Reuses main/bootloader/core/ sources unchanged (util, sha256, sdhi, diskio, fatfs, usb0) through main/bootloader/core/svc.h and the
+ * probe library (main/probes/common lcd.c, rails.c, panel/touch.c, ...) through the pr_* shim in plat.c. */
 #ifndef DIAG_H
 #define DIAG_H
 #include "svc.h"

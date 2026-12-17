@@ -1,20 +1,20 @@
 #!/bin/sh
 # Build the optional host reference tools of module m_lftime as static binaries into build/diag_lftime_ref/
 # (used by emu/diag/test_m_lftime.py; its host_* / ref_* tests are SKIPPED when they are missing):
-#   lft_host       the firmware's own decoder sources (diag/m_lftime_*.c), natively
+#   lft_host       the firmware's own decoder sources (main/diag/m_lftime_*.c), natively
 #   lft_resamp     8 kHz <-> 10 kHz for the reference simulator
 #   ecz_sim_ref    the owner's e-CzasPL host simulator, UNCHANGED sources (eczas/Firmware/host/sim.c + src/core)
 #   dcfminsim_ref  the owner's DCF77 host simulator, UNCHANGED sources (firmware/host/dcfminsim.c + common)
 #   rec/           the IC-705 recordings of the reference repository (eczas/Firmware/host/data), copied
 # The reference repository is mounted read-only; nothing is installed on the host.
-# (build/diag_lftime_ref: ./build.sh empties build/ except diag* - the name keeps these binaries.)
+# (build/diag_lftime_ref: scripts/build.sh empties build/ except diag* - the name keeps these binaries.)
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/../../.." && pwd)"
 REF="${LFT_REF:-$ROOT/../ref_eczas_dcf/repo}"
 OUT="$ROOT/build/diag_lftime_ref"
 mkdir -p "$OUT/rec"
 docker run --rm --name "${DK_PREFIX:-o705lf}-lftref" --label owner=claude --user "$(id -u):$(id -g)" \
-  -v "$ROOT/diag:/diag:ro" -v "$HERE:/src:ro" -v "$OUT:/out" -w /out python:3.12 sh -c '
+  -v "$ROOT/main/diag:/diag:ro" -v "$HERE:/src:ro" -v "$OUT:/out" -w /out python:3.12 sh -c '
   set -e
   gcc -O2 -Wall -Wextra -static -I/diag -o lft_host /src/lft_host.c /diag/m_lftime_ecz.c /diag/m_lftime_ecz_dsp.c \
       /diag/m_lftime_ecz_frame.c /diag/m_lftime_ecz_tk.c /diag/m_lftime_sintab.c /diag/m_lftime_dcf.c -lm

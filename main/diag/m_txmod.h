@@ -1,4 +1,4 @@
-/* open705 diagnostic firmware - modulated transmit (m_txmod.c); document: diag/M_TXMOD.md.
+/* open705 diagnostic firmware - modulated transmit (m_txmod.c); document: main/diag/M_TXMOD.md.
  * The transmit module (m_tx.c) keeps the whole key-up / key-down sequence, the arm word, the time-out, every protection and
  * the fail-closed sub-CPU gate. This module only supplies what differs per mode: the IF-DSP block and the three values of
  * word 00 the sequencer sends, the words 58 / 59 / 61, MICBS, the CPU's audio in the transmit-modulation slot of DCR_PLAY and

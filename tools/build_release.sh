@@ -3,13 +3,13 @@
 #
 #   tools/build_release.sh                    release = the product firmware version (default 20261213v17)
 #   REL_VERSION=20261214v01 tools/build_release.sh      another release number (YYYYMMDDvNN, owner decision D5)
-#   BL_UPDATE_ALLOWED=1 ...                   TEST / special packages only: sets "bootloader update allowed" (inst/pkg.h
+#   BL_UPDATE_ALLOWED=1 ...                   TEST / special packages only: sets "bootloader update allowed" (main/installer/pkg.h
 #                                             PKG_F_BL_UPDATE); even then the installer needs \OPEN705\ALLOW_BL.TXT = build id
 #
 # Inputs (all must exist; nothing is rebuilt here - each part is built and tested by its own script):
-#   out/fw/OPEN705_<fwver>.FWM        product firmware-main (./build_fw.sh; TX_BUILD=1, EEP_WRITE_ENABLE=0)
-#   out/open705_bootloader.bin        bootloader region image (./build.sh); BL_IMAGE=<file> for another one
-#   subcpu/out/open705_sub_diag.bin   open sub-CPU firmware (subcpu/, tools/sync_sub_image.sh), SUB_VERSION (hex, 0211)
+#   out/fw/OPEN705_<fwver>.FWM        product firmware-main (scripts/build_fw.sh; TX_BUILD=1, EEP_WRITE_ENABLE=0)
+#   out/open705_bootloader.bin        bootloader region image (scripts/build.sh); BL_IMAGE=<file> for another one
+#   sub/out/open705_sub_diag.bin   open sub-CPU firmware (sub/, tools/sync_sub_image.sh), SUB_VERSION (hex, 0211)
 #   inputs/705E140.dat  OPTIONAL: the official ICOM file; when present the packages are also checked against it and
 #                       scanned for ICOM bytes (tools/mkrelease.py check). The format bytes come from tools/icom_format.py.
 # Outputs in out/release/<ver>/:
@@ -25,7 +25,7 @@ VER="${REL_VERSION:-$FWVER}"
 case "$VER" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]v[0-9][0-9]) ;; *) echo "REL_VERSION must be YYYYMMDDvNN, got '$VER'"; exit 2 ;; esac
 FWM="${FWM:-out/fw/OPEN705_$FWVER.FWM}"
 BLI="${BL_IMAGE:-out/open705_bootloader.bin}"
-SUB="${SUB_IMAGE:-subcpu/out/open705_sub_diag.bin}"
+SUB="${SUB_IMAGE:-sub/out/open705_sub_diag.bin}"
 SUBV="${SUB_VERSION:-0211}"
 REF="${ICOM_REF:-inputs/705E140.dat}"; [ -f "$REF" ] || REF=-     # optional: without it, no ICOM match scan (tools/icom_format.py has the format bytes)
 for f in "$FWM" "$BLI" "$SUB"; do [ -f "$f" ] || { echo "missing input: $f"; exit 2; }; done
@@ -36,17 +36,17 @@ OUT="${REL_OUT:-out/release/$VER}"; B="${REL_BUILD:-build/release/$VER}"     # (
 rm -rf "$OUT" "$B"; mkdir -p "$OUT/sdcard" "$B"
 export DK_PREFIX="${DK_PREFIX:-o705-dat}"
 # source id of the installer image = hash of its sources + the bundle inputs (identical inputs = identical packages)
-ID=$( (find inst -type f | grep -v '/\.'; ls svc/util.c svc/sdhi.c svc/diskio.c svc/sha256.c svc/flash.c svc/svc.h svc/hw.h drv/subcpu.c drv/subprog.c \
-        drv/subprog_hal_rza1.c drv/subprog.h drv/subprog_stub_blob.h probes/common/lcd.c fw/start.S fw/rtcore/prshim.c \
+ID=$( (find main/installer -type f | grep -v '/\.'; ls main/bootloader/core/util.c main/bootloader/core/sdhi.c main/bootloader/core/diskio.c main/bootloader/core/sha256.c main/bootloader/core/flash.c main/bootloader/core/svc.h main/bootloader/core/hw.h main/drivers/subcpu.c main/drivers/subprog.c \
+        main/drivers/subprog_hal_rza1.c main/drivers/subprog.h main/drivers/subprog_stub_blob.h main/probes/common/lcd.c main/firmware/start.S main/firmware/rtcore/prshim.c \
         tools/mkrelease.py tools/fwmpack.py tools/mkbl.py "$FWM" "$BLI" "$SUB") | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-12)
 # BUILD_ID_OVERRIDE=<id>: build the installer with this id instead (proof that a change moved files but not code)
 ID="${BUILD_ID_OVERRIDE:-$ID}"
 echo "release $VER, installer source id $ID"
-./dk.sh rel-bundle python3 -I tools/mkrelease.py bundle "$VER" "$FWM" "$BLI" "$SUB" "$SUBV" "$B/bundle.bin" $BLA
-./dk.sh rel-inst sh -c "make -s -C inst B=../$B BUNDLE=../$B/bundle.bin INST_VERSION=$VER BUILD_ID=$ID" > "$B/inst_build.log" 2>&1 || { cat "$B/inst_build.log"; exit 1; }
-./dk.sh rel-pack python3 -I $(packcmd) "$VER" "$B/inst.bin" "$B/bundle.bin" $(packref) "$OUT" $BLA > "$B/pack.log" 2>&1 || { cat "$B/pack.log"; exit 1; }
+scripts/dk.sh rel-bundle python3 -I tools/mkrelease.py bundle "$VER" "$FWM" "$BLI" "$SUB" "$SUBV" "$B/bundle.bin" $BLA
+scripts/dk.sh rel-inst sh -c "make -s -C main/installer B=../../$B BUNDLE=../../$B/bundle.bin INST_VERSION=$VER BUILD_ID=$ID" > "$B/inst_build.log" 2>&1 || { cat "$B/inst_build.log"; exit 1; }
+scripts/dk.sh rel-pack python3 -I $(packcmd) "$VER" "$B/inst.bin" "$B/bundle.bin" $(packref) "$OUT" $BLA > "$B/pack.log" 2>&1 || { cat "$B/pack.log"; exit 1; }
 cp "$OUT/OPEN705_${VER}_UPD.dat" "$OUT/sdcard/recovery.dat"
-./dk.sh rel-lic sh -c "cp /usr/share/common-licenses/GPL-3 $OUT/LICENSE-GPL-3.txt 2>/dev/null || cp third_party/GPL-3.txt $OUT/LICENSE-GPL-3.txt"
+scripts/dk.sh rel-lic sh -c "cp /usr/share/common-licenses/GPL-3 $OUT/LICENSE-GPL-3.txt 2>/dev/null || cp third_party/GPL-3.txt $OUT/LICENSE-GPL-3.txt"
 [ "$(wc -c < "$BLI")" -eq 1048576 ] || { echo "$BLI must be the 1 MiB region image"; exit 2; }
 BLSHA=$(head -c 983040 "$BLI" | sha256sum | cut -c1-64)            # = manifest.json bootloader_check.sha256
 BLVER=$(dd if="$BLI" bs=1 skip=1056 count=32 2>/dev/null | tr -d '\000')          # "bootloader 0.3 2236e436080f"
@@ -54,14 +54,14 @@ BLID=${BLVER##* }; BLXY=$(echo "$BLVER" | cut -d' ' -f2)
 BLXX=$(echo "$BLXY" | tr -d .); [ ${#BLXX} -lt 2 ] && BLXX=0$BLXX
 BLFILE="OPEN705_BOOTLOADER_${BLXY}_${BLID}.bin"                     # the image for `blupdate` (owner order: blupdate first)
 cp "$BLI" "$OUT/$BLFILE"
-BLCRC=$(./dk.sh rel-crc python3 -I -c "import zlib; print('%08x' % (zlib.crc32(open('$BLI','rb').read()) & 0xFFFFFFFF))")
+BLCRC=$(scripts/dk.sh rel-crc python3 -I -c "import zlib; print('%08x' % (zlib.crc32(open('$BLI','rb').read()) & 0xFFFFFFFF))")
 # second package B (BL_VARIANT=1): the same parts, flag "bootloader update allowed" ON - for the installer path with the token
 VARN=""
 if [ "${BL_VARIANT:-0}" = 1 ] && [ -z "$BLA" ]; then
     VARN="OPEN705_${VER}_UPD_WITH_BL${BLXX}.dat"; V="$B/blvar"; mkdir -p "$V/out"
-    ./dk.sh rel-vbundle python3 -I tools/mkrelease.py bundle "$VER" "$FWM" "$BLI" "$SUB" "$SUBV" "$V/bundle.bin" --allow-bl-update
-    ./dk.sh rel-vinst sh -c "make -s -C inst B=../$V BUNDLE=../$V/bundle.bin INST_VERSION=$VER BUILD_ID=$ID" > "$V/inst_build.log" 2>&1 || { cat "$V/inst_build.log"; exit 1; }
-    ./dk.sh rel-vpack python3 -I $(packcmd) "$VER" "$V/inst.bin" "$V/bundle.bin" $(packref) "$V/out" --allow-bl-update > "$V/pack.log" 2>&1 || { cat "$V/pack.log"; exit 1; }
+    scripts/dk.sh rel-vbundle python3 -I tools/mkrelease.py bundle "$VER" "$FWM" "$BLI" "$SUB" "$SUBV" "$V/bundle.bin" --allow-bl-update
+    scripts/dk.sh rel-vinst sh -c "make -s -C main/installer B=../../$V BUNDLE=../../$V/bundle.bin INST_VERSION=$VER BUILD_ID=$ID" > "$V/inst_build.log" 2>&1 || { cat "$V/inst_build.log"; exit 1; }
+    scripts/dk.sh rel-vpack python3 -I $(packcmd) "$VER" "$V/inst.bin" "$V/bundle.bin" $(packref) "$V/out" --allow-bl-update > "$V/pack.log" 2>&1 || { cat "$V/pack.log"; exit 1; }
     cp "$V/out/OPEN705_${VER}_UPD.dat" "$OUT/$VARN"
 fi
 MDA=$(md5sum "$OUT/OPEN705_$VER.dat" | cut -c1-32); MDB=$(md5sum "$OUT/OPEN705_${VER}_UPD.dat" | cut -c1-32)

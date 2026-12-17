@@ -1,11 +1,11 @@
 /* open705 product firmware - the RECEIVE path of the RF and PA units (band-pass / low-pass filters, latching relays,
  * pre-amplifier, attenuator, the tuned-filter D/A words) for every row of the stock band table: the RT-core port of the receive
- * parts of diag/rf_path.c (milestone M1.2), whose description, sources and confidence hold unchanged (diag/RF_PATH.md). Left
+ * parts of main/diag/rf_path.c (milestone M1.2), whose description, sources and confidence hold unchanged (main/diag/RF_PATH.md). Left
  * out here: the console (`band` / `bpf` / `lpf` / ...), the band-pass / low-pass overrides, the loan to the transmit module
  * and the save / restore of the time-signal module. Data (band rows, relay timing) are the re-derived stock values (owner
  * decision D2); no ICOM code runs.
  *
- * Receive only: every frame goes through rfb_rx_rf() / rfb_rx_pa() of drv/rf_bus.c, which refuse TXIFS, HFTXFS and the HTX
+ * Receive only: every frame goes through rfb_rx_rf() / rfb_rx_pa() of main/drivers/rf_bus.c, which refuse TXIFS, HFTXFS and the HTX
  * set coil whatever was computed here; DMSTB is held high (MAIN DAC never selected) while RESL is high; the PA DAC IC131 gets
  * the stock receive words only (set-up, zero, VUT1V / VUT2V / TRAPV; FIDV / DIDV only ever 0). While the path is up it holds
  * one PWRS reference (rails_get). */
@@ -447,7 +447,7 @@ void rfp_decode(char *o, int size)
                   (rf[0] & 0x10) ? "on" : "off");
 }
 
-/* ---- M2: the loan to the transmitter (tx.c; diag/M_TX.md 14 rfp_lend / rfp_resume). While lent, rfp_tune() does nothing
+/* ---- M2: the loan to the transmitter (tx.c; main/diag/M_TX.md 14 rfp_lend / rfp_resume). While lent, rfp_tune() does nothing
  * (RFP_T_LENT); the transmitter uses the bus with the outputs enabled (RESL high, selects high) and the relays as the band row
  * of the receive frequency left them. rfp_resume(): pins, RF frame, PA byte 0 and the tuned-filter D/A words of the selection
  * sent again (the transmitter wrote zeros into both converters), the loan ended. */

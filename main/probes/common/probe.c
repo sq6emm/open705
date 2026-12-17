@@ -111,7 +111,7 @@ int pr_snprintf(char *b, int cap, const char *fmt, ...)
 }
 
 /* ---- output while PWRS is on: nothing that can block, the watchdog stays armed ---- */
-#define SVC_TXQ 4096u                           /* size of the bootloader's console queue (svc/usb/usb0.c; same build: CRC-bound) */
+#define SVC_TXQ 4096u                           /* size of the bootloader's console queue (main/bootloader/core/usb/usb0.c; same build: CRC-bound) */
 #define SDQ 0x3000u
 static uint8_t rails_hold;
 static char sdq[SDQ];                           /* SD-log lines waiting for the rails to go off, NUL separated */

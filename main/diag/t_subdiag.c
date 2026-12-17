@@ -1,6 +1,6 @@
 /* open705 diagnostic firmware - group subdiag: one test per diagnostic command of the open sub-CPU
- * firmware (identity "O705D1..", subcpu/subfw/diag.c): frames FD <cmd> <args> FE,
- * answered FD <cmd> <status> <data> FE, sent through sub_diag() (diag/subcpu.c: only with an "O705"
+ * firmware (identity "O705D1..", sub/subfw/diag.c): frames FD <cmd> <args> FE,
+ * answered FD <cmd> <status> <data> FE, sent through sub_diag() (main/drivers/subcpu.c: only with an "O705"
  * identity read in this session). With ICOM's firmware in the sub-CPU every test here is SKIPPED.
  * The transmit gates (FD 20/21/22) are test `txgate` of the armed group tx (t_tx.c).
  * Multi-byte values in the answers are big-endian. */

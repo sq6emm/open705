@@ -2,7 +2,7 @@
 
 The main application of 705E 1.40 is decoded from inputs/705E140.dat at test time (nothing of it is stored in
 the tree) and single stock functions are called in Unicorn (emu/audiomodel/stockrun.py StockRunner). Nothing
-here shares code or tables with diag/rf_path.c: the firmware under test carries its own table, this module
+here shares code or tables with main/diag/rf_path.c: the firmware under test carries its own table, this module
 lets the stock routines read the stock table.
 
 What runs from stock, unchanged:

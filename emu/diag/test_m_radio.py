@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Emulation tests of module m_radio (diag/m_radio.c, diag/M_RADIO.md): the OPERATOR application RADIO - LCD page with a
+"""Emulation tests of module m_radio (main/diag/m_radio.c, main/diag/M_RADIO.md): the OPERATOR application RADIO - LCD page with a
 big frequency, main dial tuning with selectable step, band up / down (630 m .. 70 cm) with a per-band memory, mode and
 filter cycle, AF on encoder B (DIAL-B) with a low default and a MUTE button, S-meter bar, PRE / ATT, a PTT / TX element that
 only says "TX disabled", console `radio on|off|status|cfg`, autostart from \\OPEN705\\RADIO.CFG (optional own FPGA by CRC).
 
-    DK_PREFIX=o705radio ./dk.sh test python3 emu/diag/test_m_radio.py [test ...]
+    DK_PREFIX=o705radio scripts/dk.sh test python3 emu/diag/test_m_radio.py [test ...]
 
 Rig: test_m_ifdsp's receiver set (dsprig in its QEMU-like configuration + RxModel + MSharc + OpenSub = FD 14 tuning word),
 the panel of rig.DBoard (touch controller, DIAL-A/B/C quadrature lines, main dial on MTU2 ch 1, key bitmap of the sub-CPU).
@@ -26,7 +26,7 @@ def ok(cond, what, bad):
 # touch buttons of the page (x, y centres in screen pixels): row A y 144..182, row B y 184..222, six buttons of 80 px
 # the operator page (docs/UI_DESIGN.md phase 1): ten keys of 92 x 58 / 62 px, row A y 144..202, row B y 208..270, x = 96 px columns;
 # a key acts on release (short) or after 0.6 s held (long: the function printed on the key). Status bar x >= 420 = the TX element.
-# 0.8I (the owner's design "01 Main", diag/m_radio_view.c): six keys y 238..269 (MENU BAND MODE FILTER <ctx> SCOPE, 79 px pitch),
+# 0.8I (the owner's design "01 Main", main/diag/m_radio_view.c): six keys y 238..269 (MENU BAND MODE FILTER <ctx> SCOPE, 79 px pitch),
 # status bar slots (MODE / FIL / AGC / P.AMP / NB-NR-MUTE / Vd / RX = the TX element), the VFO box and STEP left of the frequency
 BTN = {"M_BACK": (41, 254), "M_PREV": (120, 254), "M_NEXT": (199, 254),          # MENU.LAY keys: BACK < PAGE  PAGE >
        "MENU": (41, 254), "BAND": (120, 254), "MODE": (199, 254), "FIL": (278, 254), "MUTE": (357, 254), "SPAN": (357, 254), "SCOPE": (436, 254),
@@ -378,7 +378,7 @@ def t_tx_disabled():
     ok(not tx_fd, "transmit gate frames: %s" % tx_fd, bad)
     ok(not [w for w in b.dspfpga.words[w0:] if w >> 24 == 0 and w & 0x00F99838], "transmit bits in word 00: %s" % ti.hx(b.dspfpga.words[w0:]), bad)
     t = s.cmd("radio tx"); ok("TX disabled" in t, "radio tx: %s" % t[-200:], bad)
-    src = open(os.path.join(ROOT, "diag", "m_radio.c")).read()
+    src = open(os.path.join(ROOT, "main", "diag", "m_radio.c")).read()
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
     hits = re.findall(r"\b(m_tx\w*|mtx\w*|mif_lend|mif_return|tx_on\w*|tx_arm\w*|tx_armed|txmod\w*|mtxm\w*|sub_tx\w*|rfp_lend|rfp_resume|SCTXS|TRAS)\b", code)
     ok(not hits and '#include "m_tx.h"' not in src, "transmit identifiers in m_radio.c: %s" % sorted(set(hits)), bad)
@@ -494,7 +494,7 @@ def t_bootmute():
     ok(s.u32("rad_af") == 30 and s.u32("rad_muted") == 0 and p(s, 0x50) & 0xFF == 30, "bootmute=0: af %d muted %d %08x" % (s.u32("rad_af"), s.u32("rad_muted"), p(s, 0x50)), bad)
     ok("power-on: AF 0 and MUTE" not in s.ram_log(), "bootmute=0 logged the night rule", bad)
     s.cmd("radio off"); end(s, bad)
-    src = open(os.path.join(ROOT, "diag", "m_settings.c")).read()
+    src = open(os.path.join(ROOT, "main", "diag", "m_settings.c")).read()
     ok('"Start muted", "bootmute"' in src and '"bootmute"' in src[src.index("managed[]"):], "menu item / managed key missing", bad)
     return dict(passed=not bad, bad=bad, res=res)
 
@@ -871,7 +871,7 @@ def t_scope():
 @test
 def t_pbt():
     """WIDTH / SHIFT of the pass band on the PBT knob (DIAL-A): shift 25 Hz a count, PBT push = width 50 Hz a count; word 20 = the
-    -6 dB edges (ifdsp/RADIO_TEST.md: ((lo + 8000) / 25) << 9 | hi / 25, the stock shape bit kept); FILTER / MODE = back to the
+    -6 dB edges (dsp/RADIO_TEST.md: ((lo + 8000) / 25) << 9 | hi / 25, the stock shape bit kept); FILTER / MODE = back to the
     filter's edges; `radio width` / `radio shift`; CW: not yet (message)"""
     s = new(); bad = []; b = s.board
     radio_on(s)                                     # USB FIL2: 300..2700
@@ -1097,7 +1097,7 @@ def t_scope_zoom():
 def t_autostart_dsp21():
     """O705RX21B (panorama frames): RADIO.CFG dsp=\\\\DIAG\\\\O705RX21B.LDR (in the own allow-list: no dspcrc needed) passes every gate;
     the scope gate takes it as our program (`radio scope on` sends 6C020001); without frames the word goes again once a second
-    (ifdsp/RADIO_TEST.md 21: a word in the ~5 us before a frame is lost); `radio scope off` = 6C000000"""
+    (dsp/RADIO_TEST.md 21: a word in the ~5 us before a frame is lost); `radio scope off` = 6C000000"""
     ldr = open(os.path.join(ROOT, "out", "ifdsp", "radio", "O705RX21B.LDR"), "rb").read()
     bad = []
     s = new(flags=2, files={CFG: b"autostart=1\nrunall=0\nrestart=0\ndsp=\\DIAG\\O705RX21B.LDR\n", "DIAG/O705RX21B.LDR": ldr}, connect=False, boot_fpga=True); b = s.board

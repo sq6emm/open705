@@ -1,6 +1,6 @@
 /* open705 diagnostic firmware 0.8I - module RADIO, operator UI: inputs, gestures, the physical keys, menu items, meter physics,
  * panorama frames, and the draw loop of the screens. What is on a screen and what a touch does come from the layout files
- * (m_ui_lay.c, diag/ui/NAME.LAY, docs/UI_LAYOUT_FORMAT.md); the widgets are drawn by m_radio_view.c.
+ * (m_ui_lay.c, main/diag/ui/NAME.LAY, docs/UI_LAYOUT_FORMAT.md); the widgets are drawn by m_radio_view.c.
  *
  * Touch: a widget acts on release (short) or after LONG_MS still down (long = its hold action, else its tap action); a list row:
  * left third = -, else +; the frequency digits: that digit becomes the step; the scope widget takes strokes (tap = tune, double tap

@@ -63,7 +63,7 @@ def boot(m, max_seconds=300):
 
 
 def ram_log(m):
-    """the image's RAM log ring as text (svc/log.c: static ring[0x4000] + ring_w/ring_n)"""
+    """the image's RAM log ring as text (main/bootloader/core/log.c: static ring[0x4000] + ring_w/ring_n)"""
     s = m.syms
     if "ring" not in s: return ""
     raw = m.mem(s["ring"], 0x4000)

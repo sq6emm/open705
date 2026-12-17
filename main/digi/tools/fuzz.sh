@@ -9,7 +9,7 @@
 # Reproduce one iteration:  NAME=rob tools/host.sh /o/host_rob_asan/fuzz_all <target> <seed> 0 <iter> 1
 if [ -z "$FUZZ_INNER" ]; then
     D=$(cd "$(dirname "$0")/.." && pwd)
-    OUT=$(cd "$D/../out/digi" && pwd)
+    OUT=$(cd "$D/../../out/digi" && pwd)
     exec docker run --rm --network none --name "o705-digi-rob-fuzz${NAME:-}" --label owner=claude --user "$(id -u):$(id -g)" \
         -e FUZZ_INNER=1 -v "$D:/w:ro" -v "$OUT:/o" -w /w gcc:13 sh tools/fuzz.sh "$@"
 fi
@@ -44,7 +44,7 @@ EOF
 for t in $TG; do s=$S0; while [ $s -lt $((S0 + NP)) ]; do echo "$t $s"; s=$((s + 1)); done; done | xargs -P 8 -L 1 sh /tmp/fz_one.sh
 END=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 {
-    echo "# fuzz.txt - produced by digi/tools/fuzz.sh $SECS $NP $S0 (test/fuzz_all.c), $START .. $END UTC"
+    echo "# fuzz.txt - produced by main/digi/tools/fuzz.sh $SECS $NP $S0 (test/fuzz_all.c), $START .. $END UTC"
     echo "# gcc:13 ($(gcc -dumpfullversion)), $EXTRA"
     echo "# per target: $NP processes (seeds $S0..$((S0 + NP - 1))) x $SECS s wall each (cpu_s = their sum); 'aborts' = iterations ended by a"
     echo "# sanitizer report or a crash (the process is restarted behind that iteration); checks / findings: FZ() checks of the harness"

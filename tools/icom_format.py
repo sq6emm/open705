@@ -7,7 +7,7 @@ Nothing here is ICOM code: 90 bytes of format fields, read once from the officia
 
   ID_HDR      32 bytes at +0x40 of the main image: 16-byte model key + "SX4075 Vx.xx-Xxx" tag. ICOM's SD updater
               LZSS-decodes the first 0x80 bytes of the main image and refuses the file unless they match the radio
-              (svc/start.S `icom_id`; was build/icom_hdr.bin <- tools/extract_hdr.py <- 705E140.dat).
+              (main/bootloader/core/start.S `icom_id`; was build/icom_hdr.bin <- tools/extract_hdr.py <- 705E140.dat).
   DAT_HEAD    container header [0:0x38]: magic word + the version texts the updater compares with the radio's
               components + layout words (tools/mkrelease.py make_container; the layout words at 0x38.. are ours).
   DAT_TRAILER the 2-byte trailer after the four MD5 digests.

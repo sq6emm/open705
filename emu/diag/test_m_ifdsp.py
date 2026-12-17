@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of module m_ifdsp (diag/m_ifdsp.c): the IF-DSP + FPGA signal chain in RECEIVE - console
+"""Emulation tests of module m_ifdsp (main/diag/m_ifdsp.c): the IF-DSP + FPGA signal chain in RECEIVE - console
 `ifdsp ...` and the test group m_ifdsp.
 
-    DK_PREFIX=o705ifdsp ./dk.sh test python3 emu/diag/test_m_ifdsp.py [test ...]
+    DK_PREFIX=o705ifdsp scripts/dk.sh test python3 emu/diag/test_m_ifdsp.py [test ...]
 
 Rig: rig.Session with dsprig's board in its QEMU-like configuration (the real programs' handshakes: a poll
 80000000 is answered with a status word) plus three models of this file:
@@ -112,7 +112,7 @@ class RxModel:
 
     # ---- audio AGC (used by scenes that give the antenna level in dBm: test_m_lftime.Scene(dbm=...)).
     # FITTED to ICOM's IF-DSP program run in the stand-alone SHARC runner with the words this firmware sends (USB, FIL3, a
-    # 1 kHz beat keyed to 15 % for 100 / 200 ms once a second; diag/M_LFTIME.md 5a): the tone on DCX_REC L is -9 dBFS RMS
+    # 1 kHz beat keyed to 15 % for 100 / 200 ms once a second; main/diag/M_LFTIME.md 5a): the tone on DCX_REC L is -9 dBFS RMS
     # = -6 dBFS peak for IF inputs from -10 to -80 dBFS (0.9 dB over 70 dB), marks down to 15 % of it. The gain comes down
     # at once and comes back after a hold of 50 ms at about 33 dB per time constant of the index in word 23 (table of
     # M_IFDSP.md): AGC slow (6.0 s) leaves the marks alone (15 -> 17 % in 200 ms), mid (1.6 s) lifts them to 24 %, fast (0.1 s)

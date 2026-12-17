@@ -3,7 +3,7 @@
  * Shown whenever the bootloader does not hand over to firmware-main. Three ways to use it, all of
  * which run the SAME command through cmd_action() (and every selection is logged):
  *   touch screen   large buttons; the touch controller IC41 is read with the code of the panel probe
- *                  (probes/panel/touch.c: bit-banged on port 3, stock DEFAULT calibration - the per-radio
+ *                  (main/probes/panel/touch.c: bit-banged on port 3, stock DEFAULT calibration - the per-radio
  *                  values in the EEPROM are not read, so the buttons are large and far apart, and the
  *                  dangerous YES is not where the button that opened the question was)
  *   POWER key      short press (< 0.8 s) = next item; hold >= 1.5 s (LED goes dark) and release = select;
@@ -13,7 +13,7 @@
  * Works without the screen (sub-CPU silent = no backlight): the LED shows the selected item as
  * N flashes + pause, "confirm?" as long-on, and the result as the status code. */
 #include "svc.h"
-#include "../probes/panel/touch.c"
+#include "../../probes/panel/touch.c"
 
 struct item { const char *label, *cmd, *what; int confirm; };
 static const struct item items[] = {

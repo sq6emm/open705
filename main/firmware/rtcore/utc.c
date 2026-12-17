@@ -2,8 +2,8 @@
  *
  * The base lives in api.c (api_utc_base {unix_s, ms, source, quality, at_ms}); api_utc_get() extrapolates it with the RT-core's ms
  * clock. Sources, best last wins until the next one:
- *   RTC      the RX8130 on RIIC1 (0x32), READ ONLY through drv/i2c.c (i2c_read; i2c_write would refuse the charger anyway and is never
- *            called here). The RTC counts whole seconds and may hold local time (stock keeps local time, diag/m_gps.c cfg_tz): UTC =
+ *   RTC      the RX8130 on RIIC1 (0x32), READ ONLY through main/drivers/i2c.c (i2c_read; i2c_write would refuse the charger anyway and is never
+ *            called here). The RTC counts whole seconds and may hold local time (stock keeps local time, main/diag/m_gps.c cfg_tz): UTC =
  *            RTC - utc_off minutes (setting utc_off, RAM only, default 0). Seeded at the SECONDS EDGE: after confirm() the time
  *            registers are read every 5 ms until the seconds register changes; that instant is .000 (+-3 ms + one I2C read). Quality 10.
  *            Re-seeded every hour while the RTC is the source (the ms clock and the RTC crystal drift apart), and at a utc_off change.

@@ -1,4 +1,4 @@
-/* open705 product firmware - the DIGI screen (docs/M3_PLAN.md WP1 UI): the decoders of fw/dg (dg.h) on the operator UI.
+/* open705 product firmware - the DIGI screen (docs/M3_PLAN.md WP1 UI): the decoders of main/firmware/dg (dg.h) on the operator UI.
  *
  * Layout ui/DIGI.LAY: a header (mode, dial, decoder state, UTC + its source), the decode list (W_DECO, newest at the bottom, the
  * WSJT-X columns UTC / dB / DT / Hz / message), a waterfall strip (W_WFALL, 0..4 kHz of the audio pass band, rows from

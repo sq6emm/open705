@@ -1,5 +1,5 @@
-/* open705 product firmware - the CC3120 WLAN driver (M4 WP-C, docs/M4_PLAN.md): diag/m_wlan.c compiled into this image by
- * inclusion (not copied, not changed; as usbcon.c does with diag/lib/usb0.c), plus the non-blocking layer the main loop needs
+/* open705 product firmware - the CC3120 WLAN driver (M4 WP-C, docs/M4_PLAN.md): main/diag/m_wlan.c compiled into this image by
+ * inclusion (not copied, not changed; as usbcon.c does with main/diag/lib/usb0.c), plus the non-blocking layer the main loop needs
  * (wlan.h wli_*). diag's driver waits for the network in its public calls (wlan_start ~1.5 s for InitComplete, wlan_connect
  * until DHCP is done); here the same static steps of the driver are taken one at a time:
  *   - power-up: supply / reset / nHIB as the stock sequence (x_start), but every wait is a state the next pass looks at;
@@ -9,7 +9,7 @@
  *     transmit buffers (no tx_room() wait).
  * Every buffer that held the passphrase (the command's descriptor on the stack, txm) is wiped before wli_join() returns.
  * No rt.h here (m_wlan.c's static power_off() clashes with it): the product's driver header rtcore/drvenv/diag.h comes first and
- * its include guard (DIAG_H, the same as diag/diag.h) keeps diag's own header out. Emulator-verified only (cc3120_net); on the
+ * its include guard (DIAG_H, the same as main/diag/diag.h) keeps diag's own header out. Emulator-verified only (cc3120_net); on the
  * radio only power-up and the version read have run (docs/M4_PLAN.md facts). */
 #include "drvenv/diag.h"
 #define BF_QUICK 2u                         /* (diag.h's: r0 bit 1, only shortens the power-down wait) */

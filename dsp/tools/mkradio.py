@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make the SD-card file for firmware-main's `dsp load <file> [addr] LOAD-OWN-IMAGE` (diag/m_boot.c) from a
+"""Make the SD-card file for firmware-main's `dsp load <file> [addr] LOAD-OWN-IMAGE` (main/diag/m_boot.c) from a
 loader stream (.ldr of tools/sharc/mkldr.py: little-endian u32 words), and print the numbers that command
 will print for it. Own tool of open705/ifdsp; uses no ICOM data.
 

@@ -1,5 +1,5 @@
 /* open705 - RADIO's data-driven screens (0.8I, docs/UI_LAYOUT_FORMAT.md): widgets drawn in C, placed by layout files
- * (\OPEN705\UI\<SCREEN>.LAY, built-in copies in diag/ui/), coloured by theme files (THEME_<NAME>.PAL). A layout line is one widget:
+ * (\OPEN705\UI\<SCREEN>.LAY, built-in copies in main/diag/ui/), coloured by theme files (THEME_<NAME>.PAL). A layout line is one widget:
  *   <type> <id> <x> <y> <w> <h> [key=value ...]
  * The engine (m_ui_lay.c) parses once and caches; the renderer (m_radio_view.c) redraws a widget only when what it shows changed. */
 #ifndef M_UI_H

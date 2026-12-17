@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The operator's inputs of the product firmware (M1.5): the RT-core's panel events (fw/rtcore/panel.c: EV_KEY PRESS / HOLD at
-600 ms / RELEASE, EV_KNOB, EV_TOUCH; fw/rtcore/cw.c: SET_CW / EV_CW) and what the application makes of them (fw/app/input.c
+"""The operator's inputs of the product firmware (M1.5): the RT-core's panel events (main/firmware/rtcore/panel.c: EV_KEY PRESS / HOLD at
+600 ms / RELEASE, EV_KNOB, EV_TOUCH; main/firmware/rtcore/cw.c: SET_CW / EV_CW) and what the application makes of them (main/firmware/app/input.c
 bindings, radio.c actions, lay.c / menu.c screens): group `fw`, suite `fw-input`.
 
-    ./dk.sh t-fw-input python3 -u emu/fw/test_fw_input.py [test ...]
+    scripts/dk.sh t-fw-input python3 -u emu/fw/test_fw_input.py [test ...]
 
 Rig: emu/fw/uirig.py (rxrig's receiver rig + constant panorama frames). Every action is checked where it lands: the
 application's variables and text rows, the RT-core (the sub-CPU's tuning word fp_words, the IF-DSP words), and the receive-only
@@ -198,7 +198,7 @@ def t_keys_touch():
     f = hz(s); lg = [l for l in U.app_log(s) if "tuned from the scope" in l]
     ok(abs(f - 7080000) <= 200 and f % 100 == 0 and b.sub.fp_words[-1] == f and lg and lg[-1].endswith("to %d Hz" % f), "scope tap: %d fp %s log %s" % (f, b.sub.fp_words[-1:], lg[-1:]), bad)
     # (note, not failed: scope_tune() says "tuned from the scope ..." and then rad_set_freq() clears rad_msg, so the operator never
-    # sees that line - fw/app/input.c scope_tune, as in diag/m_radio_ui.c)
+    # sees that line - main/firmware/app/input.c scope_tune, as in main/diag/m_radio_ui.c)
     res["scope_tap_msg_shown"] = U.msg(s)
     z0 = s.u32("rad_zoom_events")
     U.tap(s, 240, 200, hold=0.08, after=0.12); U.tap(s, 240, 200, hold=0.08, after=0.6)
@@ -222,7 +222,7 @@ def t_cw_practice():
                      ("debounce 11", dict(debounce=11)), ("practice 2", dict(practice=2)), ("level 101", dict(level=101)), ("pitch 299", dict(pitch=299)),
                      ("pitch 901", dict(pitch=901)), ("reverse 2", dict(reverse=2)), ("dot_mem 2", dict(dot_mem=2)), ("dash_mem 2", dict(dash_mem=2))):
         st, d, ans = p.call(SET_CW, cw(**dict(dict(practice=0), **kw)))      # (practice off: a wrongly taken one changes nothing)
-        # FW BUG (fw/rtcore/cw.c cw_set): reverse / dot_mem / dash_mem are folded to 0 / 1 (`s->reverse ? 1 : 0`) BEFORE cw_cfg_check, so
+        # FW BUG (main/firmware/rtcore/cw.c cw_set): reverse / dot_mem / dash_mem are folded to 0 / 1 (`s->reverse ? 1 : 0`) BEFORE cw_cfg_check, so
         # 2..255 are taken as 1 (ACK OK) although docs/API.md says EINVAL outside the cw_cfg_check ranges (cw_keyer.c: > 1 = -5)
         tag = "FW BUG: " if what[:3] in ("rev", "dot", "das") else ""
         ok(st == F.EINVAL, "%sSET_CW %s: %s, want EINVAL" % (tag, what, st if st is None else F.ST_NAME[st]), bad)

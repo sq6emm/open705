@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the CI-V engine (milestone M4 WP-A: fw/rtcore/civ.c on the USB data port ACM1, docs/M4_PLAN.md): suite `fw-civ`.
+"""Emulation tests of the CI-V engine (milestone M4 WP-A: main/firmware/rtcore/civ.c on the USB data port ACM1, docs/M4_PLAN.md): suite `fw-civ`.
 
-    ./dk.sh test python3 emu/fw/test_fw_civ.py [test ...]        (FW_FWM / FW_BUILD: another image)
+    scripts/dk.sh test python3 emu/fw/test_fw_civ.py [test ...]        (FW_FWM / FW_BUILD: another image)
 
 Rig: the receiver rig (emu/fw/rxrig: 7074000 Hz USB FIL2, a station at 7075000 Hz -73 dBm) or the transmit rig of fw-tx, the USB host
 model on ACM1 (interface 2). Address A4, controller E0. Goldens are the exact reply frames. Cases: reads (03 04 1A06 25 26 15 19 0F 1C 14);

@@ -5,7 +5,7 @@ helpers as tools/rxcheck.py (one runner process per case, PASS / FAIL lines, exi
 
     rxfcheck.py --group GROUP [--image IMG] [--run RUNNER] [-v]       (run in rza1h-dev, see check.sh)
 
-Words are the ones firmware-main sends (diag/m_ifdsp.c build(): word 00 line 162, 23 line 170, 24 line 171, 25 w_notch
+Words are the ones firmware-main sends (main/diag/m_ifdsp.c build(): word 00 line 162, 23 line 170, 24 line 171, 25 w_notch
 line 140, 46 line 180) plus our extension word 7E 03 (receive feature switches, src/rxfeat.inc head).
 
 Groups (one summary line each in check.sh):

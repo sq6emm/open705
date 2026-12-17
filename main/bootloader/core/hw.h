@@ -33,7 +33,7 @@
 #define SDPWS_BIT  (1u << 3)
 #define SDCD_BIT   (1u << 4)    /* P11_4 = SD_CD, low = card present (pull-up on SD3R3V) */
 /* NEVER driven by SVC: P7_15 = PWRS (switched rails / RF / PA), SCRES (P10_7), SCTXS (P4_9).
- * Display side (svc/disp.c, pins and sources in probes/common/lcd.h + subcpu.h): LCD_PWS P8_15, LCD_ON P6_7,
+ * Display side (main/bootloader/core/disp.c, pins and sources in main/probes/common/lcd.h + subcpu.h): LCD_PWS P8_15, LCD_ON P6_7,
  * pixel bus P6_8..15 / P10_8..15 / P11_12..15, sub-CPU link SCIF3 P5_2..4 + SCTRG P7_11 / SCACK P7_9. */
 
 /* ---- CPG / WDT ---- */

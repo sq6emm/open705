@@ -47,7 +47,7 @@ void mprintf(const char *fmt, ...)
     con_write(b, n);
 }
 /* strings that do not come from this file (command names/help of the core, user input) are written
- * directly, never through a %s of the shared formatter (svc/util.c vsnprintf_ does not terminate
+ * directly, never through a %s of the shared formatter (main/bootloader/core/util.c vsnprintf_ does not terminate
  * when a %s argument overflows the buffer) */
 static void mputs(const char *s) { if (s) con_write(s, (int)strlen(s)); }
 static void prompt(void) { if (!gdb_active) con_write("svc> ", 5); }
@@ -406,7 +406,7 @@ static int c_ver(int argc, char **argv)
     (void)argc; (void)argv;
     mprintf("%s monitor (built %s %s); user RAM %08x-%08x, stack top %08x; panics %d; %s",
             BL_VERSION_STR, __DATE__, __TIME__, USER_BASE, USER_END, USER_STACK, mon_panics, mon_unlocked ? "unlocked" : "locked");
-    /* full build id = SHA-256 over the sha256sum list of every image source (./build.sh); the 12-digit id above is its prefix */
+    /* full build id = SHA-256 over the sha256sum list of every image source (scripts/build.sh); the 12-digit id above is its prefix */
     mprintf("build id %s", BL_BUILD_FULL);
     return 0;
 }

@@ -13,7 +13,7 @@
  * Never part of `run all`. The LCD page "SUB-CPU" (ui.c) has the same three functions as buttons.
  *
  * Path: the main->sub updater the stock main firmware uses (subprog.c, a copy of
- * subcpu/subprog: FB A1 / FB A2, "ICOM4075S", key, RAM stub through ICOM's boot
+ * sub/subprog: FB A1 / FB A2, "ICOM4075S", key, RAM stub through ICOM's boot
  * block, FE FE <cmd> .. FD frames, SCRES pulse). Only flash offsets 0x2000..0xFFFF are programmed; the
  * ICOM boot block 0x0000..0x1FFF is never written: subprog refuses such a job, the open stub refuses
  * such an address, and job_range_ok() below refuses it before anything is sent.
@@ -41,7 +41,7 @@
 #include "fsg.h"                            /* 0.4: every f_xxx() arms the FatFs deadline (0.3 did not: stale deadline -> error 1, SD dead) */
 #include "subprog.h"
 #include "subprog_stub_blob.h"
-#include "sub_diag_image.h"                 /* generated at build time from diag/sub_diag_image.bin (tools/bin2c.py) */
+#include "sub_diag_image.h"                 /* generated at build time from main/diag/sub_diag_image.bin (tools/bin2c.py) */
 
 extern int mtx_state;                       /* m_tx.c: 0 off (rehearse needs the transmit module idle, as m_power.c / m_txmod.c declare it) */
 #define BL_LEVEL 60                         /* the level ui.c leaves */

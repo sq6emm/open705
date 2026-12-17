@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Pixel goldens of the product firmware's operator UI (fw/app: M1.5, diag's UI ported onto the RT-core API): group `fw`, suite
+"""Pixel goldens of the product firmware's operator UI (main/firmware/app: M1.5, diag's UI ported onto the RT-core API): group `fw`, suite
 `fw-ui`.
 
-    ./dk.sh t-fw-ui python3 -u emu/fw/test_fw_ui.py [test ...]
-    GOLDEN_UPDATE=1 ./dk.sh t-fw-ui python3 -u emu/fw/test_fw_ui.py      (writes emu/fw/golden/<name>.png anew)
+    scripts/dk.sh t-fw-ui python3 -u emu/fw/test_fw_ui.py [test ...]
+    GOLDEN_UPDATE=1 scripts/dk.sh t-fw-ui python3 -u emu/fw/test_fw_ui.py      (writes emu/fw/golden/<name>.png anew)
 
 Each golden is the LCD FRONT buffer (the VDC5's, what the panel shows: uimodel/board.py framebuffer, RGB565 widened to 8 bits)
 compared EXACTLY with emu/fw/golden/<name>.png; on a mismatch out/fw_test/<name>_got.png and <name>_diff.png (red = differs, grey
@@ -100,7 +100,7 @@ def t_home():
     for which, name, keys in ((1, "ANALOG", "BAND MODE FILTER XVTR METER"), (2, "DUAL", "BAND MODE M<>S XVTR")):
         was = U.screen(s)
         go_home_screen(s, which)
-        # FW BUG (fw/app/lay.c ui_action A_BACK + ui_go's back stack): the menu was entered from the old home screen, so BACK out
+        # FW BUG (main/firmware/app/lay.c ui_action A_BACK + ui_go's back stack): the menu was entered from the old home screen, so BACK out
         # of the menu pops that screen from the stack and shows the OLD home (e.g. MAIN) although ui_home is the new one; only a
         # further EXIT reaches the new home screen. Expected: leaving the menu shows the home screen just chosen.
         ok(U.screen(s) == name, "FW BUG: home screen set to %s, but leaving the menu by BACK shows %s (the old home from the back stack)" % (name, U.screen(s)), bad)
@@ -285,7 +285,7 @@ def t_digi():
     M.SCOPE held again = home, the decoder stopped"""
     import rxrig
     s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
-    SCD = 14                                                    # fw/app/ui.h SC_DIGI
+    SCD = 14                                                    # main/firmware/app/ui.h SC_DIGI
     U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
     a = rxrig.app_state(s)
     ok(s.u32("ui_cur") == SCD and s.u32("dgv_running") == 1, "DIGI: screen %d running %d" % (s.u32("ui_cur"), s.u32("dgv_running")), bad)

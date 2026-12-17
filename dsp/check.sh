@@ -125,7 +125,7 @@ for g in ssb cw am fm data alc keying ctcss vox switch safety stone att mic limi
     $PY "$HERE/tools/txcheck.py" --group $g --run "$OUT/sharc_run_iq" --image "$RX/dsp_trx_ic553.bin" --rximage "$RX/dsp_rx_ic553.bin"; step tx_$g $?
 done
 
-echo "== 13 co-simulation of firmware-main's link (tools/cosim.py + tools/cosim_seq.py: the exact command sequences of diag/ and probes/ with the CPU's timing rules, against our program; the dsp load boot, HSK1 order, status reply blocks)"
+echo "== 13 co-simulation of firmware-main's link (tools/cosim.py + tools/cosim_seq.py: the exact command sequences of main/diag/ and main/probes/ with the CPU's timing rules, against our program; the dsp load boot, HSK1 order, status reply blocks)"
 for g in boot probe8 probe9 probe10 probe14 scope txscope txclean txpoll txw00 txslow scopew retune wedge hsk1 on smeter ctl audio tx status; do
     $PY "$HERE/tools/cosim.py" --group $g --run "$OUT/sharc_run_iq" --rx "$RX/dsp_rx_ic553.bin" --variant dsp_trx="$RX/dsp_trx_ic553.bin" \
         --variant dsp_probe="$RX/dsp_probe_ic553.bin" --variant dsp_probe8="$RX/dsp_probe8_ic553.bin" --variant dsp_probe9="$RX/dsp_probe9_ic553.bin" --variant dsp_probe10="$RX/dsp_probe10_ic553.bin" --variant dsp_probe14="$RX/dsp_probe14_ic553.bin" \

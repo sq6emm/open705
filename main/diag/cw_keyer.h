@@ -2,7 +2,7 @@
  * own, no globals. The caller samples the two jack lines (ideally on a 1 kHz tick) and calls cw_step() with the time in
  * microseconds; the return value is the key (1 = down). Element ends are absolute deadlines (no drift), so a late
  * sample shortens nothing that is already decided: a call that comes late processes every phase that has ended.
- * Used by diag/m_cw.c (practice mode, side tone only) and meant to move unchanged into fw/rtcore (docs/CW_KEYER.md).
+ * Used by main/diag/m_cw.c (practice mode, side tone only) and meant to move unchanged into main/firmware/rtcore (docs/CW_KEYER.md).
  * Timing: PARIS, dot unit u = 1 200 000 / wpm us; weight w (50 = standard): dot mark = u x w / 50, every space after an
  * element = 2u - dot mark; dash mark = u x ratio / 10 + (dot mark - u). */
 #ifndef CW_KEYER_H
@@ -62,7 +62,7 @@ uint32_t cw_mark_us(const struct cw_cfg *c, int el);
 uint32_t cw_space_us(const struct cw_cfg *c);
 const char *cw_mode_name(int mode);
 
-/* decoder of the key output itself (what is sent; the receive decoders are digi/'s): marks longer than 2 units are
+/* decoder of the key output itself (what is sent; the receive decoders are main/digi/'s): marks longer than 2 units are
  * dashes, a key-up of more than 2 units ends a character, more than 5 units a word. unit_us = the keyer's dot unit. */
 struct cw_dec { uint32_t t_edge; uint8_t key, idx, len, space_due; };
 void cw_dec_init(struct cw_dec *d, uint32_t now_us);

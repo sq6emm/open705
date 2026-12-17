@@ -1,4 +1,4 @@
-/* open705 - module m_lftime: DCF77 (77.5 kHz) and e-CzasPL (225 kHz) as time sources. diag/M_LFTIME.md.
+/* open705 - module m_lftime: DCF77 (77.5 kHz) and e-CzasPL (225 kHz) as time sources. main/diag/M_LFTIME.md.
  *
  * This file: the session (receiver tuned and given back, audio tap, sample clock -> CPU clock), the RTC, the
  * console `lftime ...` and the functions for a time-source selector (m_lftime.h). The decoders are

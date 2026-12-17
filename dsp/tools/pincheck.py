@@ -10,7 +10,7 @@ and decodes the register values with the tables of the ADSP-214xx hardware refer
   SRU2_PBENx       6-bit fields, group C (table A-114): 0 LOW (input), 1 HIGH (driven), 0x0A..0x10 SPI
                    enables, 0x24 TWI_DATA_PBEN_O, 0x25 TWI_CLK_PBEN_O
   SRU_PBENx (DAI)  6-bit fields, group F (table A-81): 0 LOW, 1 HIGH
-Net names: service manual p.81 (ifdsp/SCHEMATIC_AUDIT.md section 1).
+Net names: service manual p.81 (dsp/SCHEMATIC_AUDIT.md section 1).
 
 Groups:
   kernel    the boot kernel's first FLAGS write happens with SYSCTL EPDATA = 011 (HSK0 on ball DATA2)

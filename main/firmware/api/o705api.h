@@ -216,7 +216,7 @@ struct o705_scope_frame{ uint32_t seq; uint8_t span; uint8_t flags; uint16_t nbi
 /* bins: 8 bit, (dBFS + 160) x 2, lower frequency first, bin 120 = the dial; flags bit 0 ADC overload, bit 1 averaging (the DSP's) */
 /* CW keyer (M1.5, docs/CW_KEYER.md): the keyer core runs in the RT-core (KEY jack AN4 / AN5); practice = side tone only, NEVER a
  * transmitter (TX ban). The side tone is the IF-DSP's own (word 00 bit 21) when it reports capability bit 7 (O705_CAP_STONE), else
- * the beep oscillator (word 44). Fields as diag/cw_keyer.h struct cw_cfg; EINVAL outside its ranges. */
+ * the beep oscillator (word 44). Fields as main/diag/cw_keyer.h struct cw_cfg; EINVAL outside its ranges. */
 struct o705_cw         { uint8_t mode, wpm, weight, ratio, reverse, debounce_ms, practice, level_pct; uint16_t pitch_hz; uint8_t dot_mem, dash_mem; } __attribute__((packed));
 struct o705_cw_ev      { uint8_t key; uint8_t ch; uint8_t practice; uint8_t tone; } __attribute__((packed));    /* ch 0 = none; tone 0 none, 1 beep, 2 DSP side tone */
 struct o705_tx_arm     { uint32_t band_lo_hz, band_hi_hz; uint8_t power_max_pct; uint8_t mode; uint8_t rsv[2]; } __attribute__((packed));
@@ -270,7 +270,7 @@ struct o705_tx_state   { uint8_t state; uint8_t reason; uint8_t ban; uint8_t fla
 #define O705_TXF_NOLPF   0x02u      /* below 1.8 MHz: the radio has no transmit low-pass there (SM p.95) */
 struct o705_fault      { uint16_t code; uint16_t rsv; uint32_t pc, addr; } __attribute__((packed));
 struct o705_power      { uint8_t source; uint8_t pack; uint8_t level_pct; uint8_t charge; uint16_t vin_mv; uint16_t vd_mv;
-                         /* 0.8 (20261216, the gated charge manager of fw/rtcore/power.c): */
+                         /* 0.8 (20261216, the gated charge manager of main/firmware/rtcore/power.c): */
                          uint16_t iin_ma, ibat_ma, ichg_ma, ichg_set_ma, pack_mv, vbat_mv, temp_raw, hold, chg_min, limit_min;
                          uint8_t temp_state; uint8_t rsv[3]; } __attribute__((packed));
 /* M1.5: vin_mv = the DC jack (sub-CPU analog report VIN), vd_mv = the PA supply VDL (0.3: was rsv), both read only, O705_NA16 when
@@ -327,7 +327,7 @@ struct o705_ring {
     /* uint8_t slot[n_slots][slot_size] follows */
 };
 _Static_assert(sizeof(struct o705_ring) == 32, "o705_ring");
-/* M1 layout of the area (fw/api/api.c): the application's command ring (app -> RT-core) and event ring (RT-core -> app),
+/* M1 layout of the area (main/firmware/api/api.c): the application's command ring (app -> RT-core) and event ring (RT-core -> app),
  * then a second pair of the same kind for a second local client (the emulator tests; the M4 transports later use their
  * own). The ACK of a command goes back on the event ring of the pair it came from; the other events go to the app only. */
 #define O705_CMD_SLOTS  16u

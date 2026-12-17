@@ -1,4 +1,4 @@
-"""Models for module m_boot (diag/m_boot.c, m_boot_glue.h), attached by dsprig.make_setup() to every session:
+"""Models for module m_boot (main/diag/m_boot.c, m_boot_glue.h), attached by dsprig.make_setup() to every session:
 
   bit-banged RBT bus   RBT_CS driven low as a PORT pin selects IC553 without RSPI4. The flash model takes the 8 bits on
                        its SI (RBT_DO) as the opcode: `ic553.gpio_ops` gets it; anything but 00 is a violation, and so

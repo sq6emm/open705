@@ -1,7 +1,7 @@
 # src/rxfeat.inc: receive features of dsp_rx (hook contract: head of dsp_rx.asm). Memory 0xB4000..0xB5FFF.
 # Tables: src/gen_rxf_tables.py -> rxf_tables.inc (AGCDT AGCHT NBGT HPT DET PREFF PREFA).
 #
-# What is switched by what (firmware-main's words, diag/m_ifdsp.c build(), M_IFDSP.md section 4):
+# What is switched by what (firmware-main's words, main/diag/m_ifdsp.c build(), M_IFDSP.md section 4):
 #   word 00 bit 8   AGC on (0: AGC off = fixed base gain, state 0)   bit 9 restart (one shot)   bit 7 hold without effect
 #                   bit 14 NB     bit 13 NR     bit 12 auto notch   bit 6 manual notch
 #   word 23         bits 15..8 RF gain = ICOM's step attenuator (below), bits 3..0 AGC index 0..15
@@ -526,7 +526,7 @@ xf_ext:                         # R4 = switches
     RTS
 
 # ---- manual notch coefficients: words 25 and 22 ------------------------------------------------------
-# word 25 = sign << 23 | (2 - width) << 16 | |v|, v = frequency / 5 Hz; bit 23 is "neg xor normal side" (diag/m_ifdsp.c
+# word 25 = sign << 23 | (2 - width) << 16 | |v|, v = frequency / 5 Hz; bit 23 is "neg xor normal side" (main/diag/m_ifdsp.c
 # w_notch: step and sign invert on the normal side, LSB / CW / RTTY), so neg = bit 23 xor normal side, and a negative
 # frequency is not in the audio band: no notch. Width code 0 / 1 / 2 = 40 / 80 / 160 Hz (-3 dB) [G: dsp_mock.md 10.3].
 xf_mn:

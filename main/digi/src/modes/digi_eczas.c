@@ -5,7 +5,7 @@
  *          preamble correlator -> candidate frame -> frame_decode (descramble, RS(15,9) with Chase / erasure retries,
  *          CRC-8) -> timekeeper (three agreeing frames before the clock is declared set) -> fix / result.
  * Demodulator logic: eczas/Firmware/src/core/dsp.c of sq6emm/eCzasPL-TimeReceiver225kHz (MIT, see digi_lft_ecz_cfg.h);
- * the candidate handling follows diag/m_lftime_ecz.c.  Own code otherwise.
+ * the candidate handling follows main/diag/m_lftime_ecz.c.  Own code otherwise.
  * Instance: sizeof(struct ecz) bytes (see the static assert), stack < 3 KB (frame_decode ~1.5 KB).
  */
 #include "digi_lft_priv.h"

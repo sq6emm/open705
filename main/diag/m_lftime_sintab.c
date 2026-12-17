@@ -1,6 +1,6 @@
-/* open705 module m_lftime (diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/sintab.c of
+/* open705 module m_lftime (main/diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/sintab.c of
  * sq6emm/eCzasPL-TimeReceiver225kHz (commit cf12b5d, 2026-10-08): MIT License, Copyright (c) 2024 e-CzasPL
- * (licence text: diag/M_LFTIME.md section 11). Changes for open705: the include lines only. */
+ * (licence text: main/diag/M_LFTIME.md section 11). Changes for open705: the include lines only. */
 /* Generated: sin(2*pi*i/1024) in Q15. Cosine = SIN1024[(i + 256) & 1023]. */
 #include <stdint.h>
 #include "m_lftime_ecz_cfg.h"

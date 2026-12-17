@@ -5,7 +5,7 @@
 #   ci/build.sh release     the release defined in release.conf; fails unless the packages match its EXPECT_SHA256_*
 #   ci/build.sh nightly     today's sources as version <UTC date>v00, same pinned bootloader + sub-CPU images
 #   ci/build.sh bootloader  build the bootloader from source (a check: its id differs from the pinned one when
-#                           svc/, boot/ or the shared panel/LCD sources changed since that bootloader was released)
+#                           main/bootloader/core/, main/bootloader/start/ or the shared panel/LCD sources changed since that bootloader was released)
 #
 # Output: dist/ (zip of the release folder + SHA256SUMS). Images: DK_IMAGE (default svc705-tools:1, ci/Dockerfile).
 set -e
@@ -22,16 +22,16 @@ images() {
 case "$MODE" in
   release) ;;
   nightly) FW_VERSION="$(date -u +%Y%m%d)v00"; REL_VERSION="$FW_VERSION" ;;
-  bootloader) images; mkdir -p out build; ./build.sh; exit 0 ;;
+  bootloader) images; mkdir -p out build; scripts/build.sh; exit 0 ;;
   *) echo "unknown mode $MODE"; exit 2 ;;
 esac
 images
-mkdir -p out build subcpu/out dist
+mkdir -p out build sub/out dist
 # the pinned images go to the paths the release script hashes into the installer's build id (tools/build_release.sh):
 # the same bytes under another path would give another installer id, i.e. different packages
 cp "$BL_IMAGE" out/open705_bootloader.bin
-cp "$SUB_IMAGE" subcpu/out/open705_sub_diag.bin
-FW_VERSION="$FW_VERSION" ./build_fw.sh
+cp "$SUB_IMAGE" sub/out/open705_sub_diag.bin
+FW_VERSION="$FW_VERSION" scripts/build_fw.sh
 FW_VERSION="$FW_VERSION" REL_VERSION="$REL_VERSION" SUB_VERSION="$SUB_VERSION" BL_VARIANT=1 tools/build_release.sh
 R="out/release/$REL_VERSION"
 cp docs/TESTER_README.txt "$R/TESTER_README.txt" 2>/dev/null || true

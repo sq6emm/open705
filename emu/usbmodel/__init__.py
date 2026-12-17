@@ -3,7 +3,7 @@ used on the IC-705: device mode behind the TUSB2046 hub (full speed), with the b
 gate the link (USB3R3V switch UPWS = P7_13, USB0 module clock STBCR7.1, VBUS0 from hub PWRON2).
 
 It is written from the same sources as the driver (stock firmware usage + the USBHS register
-semantics), so it proves the LOGIC of svc/usb (sequence, control-transfer state machine, FIFO
+semantics), so it proves the LOGIC of main/bootloader/core/usb (sequence, control-transfer state machine, FIFO
 handling, CDC), not the silicon. Everything the stock firmware does not do is flagged as a
 violation (FIFO access widths/lanes other than stock, pipe reconfiguration while active, PID=BUF
 while VALID is set, access with the module clock stopped, ...).

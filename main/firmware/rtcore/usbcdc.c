@@ -1,5 +1,5 @@
 /* open705 product firmware - USB0 composite device: TWO CDC ACM functions with interface association descriptors (milestone M4
- * WP-A, docs/M4_PLAN.md "USB decision"). A fork of diag/lib/usb0.c (that file and svc/usb/usb0.c stay as they are: the service
+ * WP-A, docs/M4_PLAN.md "USB decision"). A fork of main/diag/lib/usb0.c (that file and main/bootloader/core/usb/usb0.c stay as they are: the service
  * image and the bootloader keep their single CDC function). Same hardware facts, same register sequence, same polled control
  * state machine and FIFO access widths as usb0.c (see its header); what differs:
  *

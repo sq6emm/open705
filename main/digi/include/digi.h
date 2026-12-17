@@ -113,7 +113,7 @@ uint32_t digi_fe_max_out(const digi_fe_t *fe, uint32_t nframes);
 /* group delay of the conversion, in output samples (subtract from time stamps) */
 float    digi_fe_delay(const digi_fe_t *fe);
 
-/* ---- 32-bit IQ of the IF-DSP (ifdsp/CONTRACT.md 6.3; INTEGRATION.md 5).  Full scale 1.0 = 2^31; z = I + jQ, positive
+/* ---- 32-bit IQ of the IF-DSP (dsp/CONTRACT.md 6.3; INTEGRATION.md 5).  Full scale 1.0 = 2^31; z = I + jQ, positive
  * frequency = above the IQ centre.  DIGI_IN_IQ32_12K: stream mode 2 (12 kS/s, the deframed sample pairs).
  * DIGI_IN_IQ32_48K: stream modes 1 / 3 (48 kS/s frames; bits 7..0 of every word are the stream's tag and are masked here).
  * Output: 8 kS/s real s16, audio = IQ offset + center_hz; flat (+-0.1 dB) 300 .. 3700 Hz, nothing folds into

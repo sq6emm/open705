@@ -1,4 +1,4 @@
-/* open705 - bitmap text at pixel positions (m_font.h). The glyph table is the 5x7 set of probes/common/lcd.c (static there). */
+/* open705 - bitmap text at pixel positions (m_font.h). The glyph table is the 5x7 set of main/probes/common/lcd.c (static there). */
 #include "diag.h"
 #include "lcd.h"
 #include "m_font.h"

@@ -135,7 +135,7 @@ static const uint16_t mp_home[] = { I_TXPWR, I_MICG, I_FIL, I_AGC }, mp_scope[] 
 static int k_of(int id) { for (int k = 0; k < n_it; k++) if (it[k].id == id) return k; return -1; }
 
 /* ---------------------------------------------------------------- M4: WLAN / Bluetooth (the RT-core's keys) */
-int rad_wl_on, rad_wl_sec = 2, rad_wl_port = 50705, rad_wl_ctrl, rad_wl_ptt, rad_wl_haspass;   /* (the defaults of fw/rtcore/wlancfg.c; v04: rad_wl_on = the mode 0 / 1 / 2) */
+int rad_wl_on, rad_wl_sec = 2, rad_wl_port = 50705, rad_wl_ctrl, rad_wl_ptt, rad_wl_haspass;   /* (the defaults of main/firmware/rtcore/wlancfg.c; v04: rad_wl_on = the mode 0 / 1 / 2) */
 int rad_wl_apsec = 1, rad_wl_apch = 6, rad_wl_aphaspass;            /* v04: the access point (apsec 0 open, 1 WPA2) */
 int rad_bt_on, rad_bt_ctrl, rad_bt_ptt, rad_bt_haspin;
 int rad_hs_auto = 1, rad_hs_af = 1, rad_hs_lvl = 40, rad_hs_mic = 20, rad_hs_pttm = 1, rad_hs_tot = 180, rad_hs_idle;   /* (20261216v07: rad_hs_mic) */   /* 20261216v05: the headset (defaults of btcfg.c) */
@@ -344,7 +344,7 @@ static int idx_of(const int *t, int n, int v) { for (int i = 0; i < n; i++) if (
 #define N(a) (int)(sizeof a / sizeof a[0])
 /* images on the card: [0] = ICOM's (IC553), then *.LDR / *.RBF found in \DIAG and \OPEN705 (or the configured file) */
 static char img_path[2][10][40]; static int img_n[2] = { 1, 1 };
-static void img_scan(int fpga) { img_n[fpga] = 1; }        /* (M1.5: the images are built in; no file system in fw/app) */
+static void img_scan(int fpga) { img_n[fpga] = 1; }        /* (M1.5: the images are built in; no file system in main/firmware/app) */
 static int img_cur(int fpga) { uint32_t *c; char *cur = rad_cfg_img(fpga, &c); for (int i = 0; i < img_n[fpga]; i++) if (streq(img_path[fpga][i], cur)) return i; return 0; }
 static void enum_info(int id, int *n)
 {

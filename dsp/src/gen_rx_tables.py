@@ -4,7 +4,7 @@
   COSTAB  cos(2 pi k / 256), k = 0..255 (NCOs index it with the top 8 bits of a 32-bit phase)
   LPFCLS  low-pass classes, 8th-order Butterworth, 4 biquads each (b0 b1 b2 a1 a2), cut-off (-3 dB) =
           the half width of the pass band; the classes are the half widths of every filter that
-          firmware-main asks for (diag/m_ifdsp.c table MD: SSB 3000 / 2400 / 1800 Hz wide, CW 1200 / 500 /
+          firmware-main asks for (main/diag/m_ifdsp.c table MD: SSB 3000 / 2400 / 1800 Hz wide, CW 1200 / 500 /
           250, RTTY 2400 / 500 / 250, AM 9000 / 6000 / 3000, FM 15000 / 10000 / 7000)
   CLS20   cut-off x 20 per class (integer; the program picks the first class with cut-off >= 0.95 x half width)
   LAWB    ICOM's level law B of word 50 byte 0 (0..255) -> target gain of the speaker mixer [I 12fd3f]:

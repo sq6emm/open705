@@ -65,7 +65,7 @@ struct aud_clk { uint32_t frm_edges, bclk_edges, data_edges, window_us, frm_hz; 
 /* Look at BCLK / FRM / DCX_REC as plain inputs for `ms` milliseconds (only the input buffers of
  * P2_8..P2_10 are switched on, and restored). Returns 1 when FRM toggles at 48 kHz +-2 %. */
 int  aud_clock_check(struct aud_clk *c, uint32_t ms);
-/* rails: 1 when P7_15 (PWRS) is an output driving high, i.e. somebody (probes/dsp_boot) switched the
+/* rails: 1 when P7_15 (PWRS) is an output driving high, i.e. somebody (main/probes/dsp_boot) switched the
  * DSP / FPGA / codec rails on. The audio probes never change that pin. */
 int  aud_rails_on(void);
 

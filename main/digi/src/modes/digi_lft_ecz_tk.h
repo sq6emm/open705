@@ -1,6 +1,6 @@
-/* open705 module m_lftime (diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/timekeeper.h of
+/* open705 module m_lftime (main/diag/M_LFTIME.md). TAKEN OVER from eczas/Firmware/src/core/timekeeper.h of
  * sq6emm/eCzasPL-TimeReceiver225kHz (commit cf12b5d, 2026-10-08): MIT License, Copyright (c) 2024 e-CzasPL
- * (licence text: see digi/PROVENANCE-lftime note in the report: MIT, same as the original repository). Changes for open705: the include line only. */
+ * (licence text: see main/digi/PROVENANCE-lftime note in the report: MIT, same as the original repository). Changes for open705: the include line only. */
 /*
  * Timekeeper: disciplines a local clock (FCY ticks) to decoded frames.
  *

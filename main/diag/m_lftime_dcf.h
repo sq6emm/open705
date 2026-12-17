@@ -1,4 +1,4 @@
-/* open705 module m_lftime - DCF77 (77.5 kHz) decoder on the receiver's audio (diag/M_LFTIME.md section 5).
+/* open705 module m_lftime - DCF77 (77.5 kHz) decoder on the receiver's audio (main/diag/M_LFTIME.md section 5).
  * Own integer code written after the owner's float receiver (firmware/common/dcf.c, dcfbits.c of the reference
  * repository): the same steps - envelope folded modulo one second against the "carrier drop" shape, the second
  * without a drop is the minute marker, per-second amplitude windows 10..90 / 110..190 / 300..900 ms, the checks of

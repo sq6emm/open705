@@ -2,8 +2,8 @@
  *
  * Hardware code = the UI probes' code, compiled into the image unchanged (one copy of the register
  * values and of the sub-CPU frame allow-list for probes and image):
- *   ../probes/common/lcd.c     LCD_PWS (P8_15), LCD_ON (P6_7), the stock VDC5 sequence (lcd_seq.h)
- *   ../probes/common/subcpu.c  SCIF3 link to the sub-CPU IC901 (owner of the backlight); sub_tx()
+ *   ../../probes/common/lcd.c     LCD_PWS (P8_15), LCD_ON (P6_7), the stock VDC5 sequence (lcd_seq.h)
+ *   ../../probes/common/subcpu.c  SCIF3 link to the sub-CPU IC901 (owner of the backlight); sub_tx()
  *                              sends ONLY allow-listed frames. Used here: FB A4 A4 FE (wake into its
  *                              mode 2), FC 00 00 LL FE (backlight), FB A3 A3 FE (back to standby)
  * Their documentation (docs/PROBES.md section 2, lcd.h, subcpu.h) applies word for word.
@@ -26,8 +26,8 @@
 uint16_t disp_fb[480 * 272] __attribute__((aligned(64)));
 #define LCD_FB_ADDR ((uint32_t)disp_fb)
 
-#include "../probes/common/lcd.c"
-#include "../probes/common/subcpu.c"
+#include "../../probes/common/lcd.c"
+#include "../../probes/common/subcpu.c"
 
 /* ---- the probe runtime calls used by the two files, on the bootloader's own services ---- */
 uint32_t pr_ms(void) { return ms_now(); }

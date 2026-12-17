@@ -1,7 +1,7 @@
 /* digi_lft_ecz_cfg.h - configuration of the e-CzasPL decoder core (frame.c / timekeeper.c) as used in digi.
  *
  * The core (digi_lft_ecz_frame.[ch], digi_lft_ecz_tk.[ch]) is taken over from eczas/Firmware/src/core of
- * sq6emm/eCzasPL-TimeReceiver225kHz (commit cf12b5d, 2026-10-08) through diag/m_lftime_ecz_*.c of this project; the
+ * sq6emm/eCzasPL-TimeReceiver225kHz (commit cf12b5d, 2026-10-08) through main/diag/m_lftime_ecz_*.c of this project; the
  * demodulator (dsp.c) is NOT used, digi_eczas.c has an IQ version of it.
  *   MIT License, Copyright (c) 2024 e-CzasPL
  *   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the M3 platform of the product firmware (fw/start.S FPU enable, fw/rtcore/mmu.c MMU + D-cache after
+"""Emulation tests of the M3 platform of the product firmware (main/firmware/start.S FPU enable, main/firmware/rtcore/mmu.c MMU + D-cache after
 confirm, the digi arena, us_now; docs/M3_PLAN.md WP1): group `fw`, suite `fw-platform`. Owner: M3-LEAD.
 
-    ./dk.sh test python3 emu/fw/test_fw_platform.py [test ...]      (FW_FWM / FW_BUILD: another image)"""
+    scripts/dk.sh test python3 emu/fw/test_fw_platform.py [test ...]      (FW_FWM / FW_BUILD: another image)"""
 import json, os, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "tools"))

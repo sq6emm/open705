@@ -182,7 +182,7 @@ int flash_selftest(int quiet)
     return 0;
 }
 
-/* `flash xipcheck YES-SCRATCH`: the XIP-after-write experiment on the scratch block (svc/xipchk.c). Writes
+/* `flash xipcheck YES-SCRATCH`: the XIP-after-write experiment on the scratch block (main/bootloader/core/xipchk.c). Writes
  * 0xFF0000 five times (4 patterns + the original content) through ll_erase / ll_program and their window. */
 int ll_erase(uint32_t addr);
 int ll_program(uint32_t addr, const uint8_t *p);

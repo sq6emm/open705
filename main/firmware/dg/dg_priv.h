@@ -1,4 +1,4 @@
-/* open705 product firmware - fw/dg/ internal state (owner: agent M3-C, docs/M3_PLAN.md WP3).
+/* open705 product firmware - main/firmware/dg/ internal state (owner: agent M3-C, docs/M3_PLAN.md WP3).
  * Built softfp + NEON; only the main loop reaches anything here. */
 #ifndef DG_PRIV_H
 #define DG_PRIV_H
@@ -64,7 +64,7 @@ struct dg_g {
 extern struct dg_g dg_g;
 
 #define DG_SG(v) ((v) < 0 ? "-" : "+"), (int)((v) < 0 ? -(v) : (v))    /* "%s%d" with an explicit sign (snprintf_ has no %+d) */
-int  dg_fmt(char *o, int cap, const char *fmt, ...);   /* svc/util.c snprintf_ (the only libc of the image) */
+int  dg_fmt(char *o, int cap, const char *fmt, ...);   /* main/bootloader/core/util.c snprintf_ (the only libc of the image) */
 const char *dg_mode_name(int mode);
 /* dg_time.c */
 int  dg_time_ms_of_day(uint32_t *ms_of_day);           /* 1 = UTC known: ms of day now */
@@ -74,6 +74,6 @@ void dg_time_feed_done(void);                           /* after a set's audio w
 void dg_time_result(const digi_result_t *r);            /* a decode: collect its dt for the servo */
 void dg_time_period_done(void);                         /* the decoder went idle: evaluate the servo */
 uint32_t dg_utc_day_s(uint32_t t_ms_of_day);            /* unix seconds of a period start of today (or yesterday near midnight) */
-/* the RT-core's log (rtcore/log.c; declared here: fw/dg includes no rtcore header) */
+/* the RT-core's log (rtcore/log.c; declared here: main/firmware/dg includes no rtcore header) */
 int  log_printf(const char *fmt, ...);
 #endif

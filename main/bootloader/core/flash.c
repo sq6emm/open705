@@ -100,14 +100,14 @@ void fl_force_xip(void) { if (in_manual) leave_manual(); win_lo = win_hi = 0; bl
  *   - the SPIBSC read cache (RZ/A1H HW manual, SPIBSC chapter: DRCR.RBE enables it, DRCR.RCF = 1
  *     flushes it, RCF reads 0). Suspected cause: an entry filled by enter_manual()'s dummy read at
  *     XIP 0x10000 - made with DRCR = 0 - survives the RCF flush;
- *   - the CPU's L1 D-cache: off in the bootloader (svc/start.S: MMU + D-cache off, so XIP data
+ *   - the CPU's L1 D-cache: off in the bootloader (main/bootloader/core/start.S: MMU + D-cache off, so XIP data
  *     reads are not cacheable), invalidated here anyway if someone ever runs this code with it on.
  *     The L2 controller is never enabled by the bootloader or its start code.
  * Fix: before every XIP look at a range that manual mode has just changed: RCF flush, then stream
  * 64 KiB of ANOTHER block through XIP (8 MiB away, so never the block being checked) - every entry
  * of a read cache of up to 64 KiB is replaced whatever its flush behaviour - then RCF again, then
  * the CPU lines of the range. Cost: about 8 k XIP word reads (a few ms) per block written.
- * `flash xipcheck` (svc/xipchk.c) measures on the scratch block what 0.2's order did and what this does. */
+ * `flash xipcheck` (main/bootloader/core/xipchk.c) measures on the scratch block what 0.2's order did and what this does. */
 volatile uint32_t xip_sink;
 static void dcache_inval_range(uint32_t a, uint32_t n)
 {

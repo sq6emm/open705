@@ -1,4 +1,4 @@
-/* link check / instruction-count image: same regions as diag/link.ld (image at 0x20100000, BSS at 0x20300000),
+/* link check / instruction-count image: same regions as main/diag/link.ld (image at 0x20100000, BSS at 0x20300000),
  * arenas in the free RAM at 0x20500000 */
 MEMORY
 {

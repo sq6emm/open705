@@ -2,7 +2,7 @@
 """Co-simulation of the main CPU's link (firmware-main) against OUR IF-DSP program (check.sh step 13, cosim_*).
 
 The patched runner out/ifdsp/sharc_run_iq has a model of the CPU (src/pin_hook.h, option --cosim) that executes the
-link routines of diag/ and probes/audio_common/dsplink.c with their timing rules: dl_send waits at most 2 ms for HSK0
+link routines of main/diag/ and main/probes/audio_common/dsplink.c with their timing rules: dl_send waits at most 2 ms for HSK0
 low, dl_poll expects HSK0 high within 500 us of the poll word 80000000, dl_identity reads at most 18 times for a class-F
 word, drain reads while HSK0 is high, ... and the boot stream of `dsp load` (m_boot_glue.h mb_sharc_ram: delivery
 through the modelled SPI-slave boot ROM, paced by HSK0, ended by HSK1 low, then word 020000A0 and HSK1 high within 2 s).
@@ -1162,7 +1162,7 @@ MON_WORDS = ["E000001C", "E000001E", "E0000056", "E0000057", "E000005C", "E00000
 
 
 def txpoll_seq(sd, sc, poll):
-    """(v04) txclean's key with the product firmware's link traffic while keyed (fw/rtcore/tx.c): the word-00 refresh + E0000012 every
+    """(v04) txclean's key with the product firmware's link traffic while keyed (main/firmware/rtcore/tx.c): the word-00 refresh + E0000012 every
     200 ms (DSP_MS) and the 21-word debug batch spread over the main-loop passes every 45 ms (mon_batch, ANA_MS), a word every 2 ms"""
     seq = S.boot_seq(sd, 2458) + ["ms 5", "put 22000013", "put 58000080", "put 7E020300"] + (["put " + sc] if sc else []) + ["drain", "ms 2"] * 100
     seq += ["put 00800512", "ms 30", "stall on"]               # (stalls from 30 ms into the key: the --stall cases)
@@ -1230,7 +1230,7 @@ def g_txpoll(a):
 
 def txw00_seq(sd, w00, src, refresh, e12, period=200, keyms=900, w22=0x22000013):
     """(v06) a steady key (no other link traffic), optionally with the identical word-00 refresh and / or the E0000012 read every
-    `period` ms, as fw/rtcore/tx.c does (dsp_ms)"""
+    `period` ms, as main/firmware/rtcore/tx.c does (dsp_ms)"""
     seq = S.boot_seq(sd, 2458) + ["ms 5", "put %08X" % w22, "put 58000080"] + (["put " + src] if src else []) + ["drain", "ms 2"] * 100
     seq += ["put %08X" % w00]
     for t in range(0, keyms, 2):
@@ -1255,7 +1255,7 @@ def txw00_run(a, var, tag, w00, src, refresh, e12, w22=0x22000013):
 
 def g_txw00(a):
     """(v06, IF-DSP 25I / 25J) radio 20261215v05: a ~5 ms broadband click (-37 dBc at +7 kHz) at EVERY word-00 refresh of the RT-core
-    (fw/rtcore/tx.c, every dsp_ms: the same key word again, then the debug read E0000012), in USB voice and in TUNE. A steady key
+    (main/firmware/rtcore/tx.c, every dsp_ms: the same key word again, then the debug read E0000012), in USB voice and in TUNE. A steady key
     without any link traffic is the reference; the same key with the identical word 00 every 200 ms, with only E0000012 every 200 ms,
     and with both must give DFX_TXIF (net 4) word for word the reference's output (no step, gap or phase jump at a refresh), and (25I) each
     identical refresh must be taken as a keep-alive only (TXW00K 0xB336F = 4 refreshes; 0 without them). Found: 25G gives the reference's
@@ -1265,7 +1265,7 @@ def g_txw00(a):
     for var in ("dsp_trx", "dsp_trxconv"):
         if var not in a.var:
             continue
-        # USB + the 7E 02 03 test tone; USB + the bit-21 tune carrier; the RT-core's TUNE block (fw/rtcore/tx.c: word 22 22040413, key 00800912)
+        # USB + the 7E 02 03 test tone; USB + the bit-21 tune carrier; the RT-core's TUNE block (main/firmware/rtcore/tx.c: word 22 22040413, key 00800912)
         for kind, w00, src, w22 in (("tone", 0x00800512, "7E020300", 0x22000013), ("tune", 0x00A00512, None, 0x22000013),
                                     ("tunefw", 0x00800912, None, 0x22040413)):
             ref, _, _ = txw00_run(a, var, kind + "_ref", w00, src, False, False, w22)
@@ -1289,7 +1289,7 @@ def g_txw00(a):
 
 
 def txslow_seq(sd, w00, src, w22, refresh, keyms=900, period=200):
-    """(25K) txw00's steady key on a slower chip: the link traffic of fw/rtcore/tx.c's refresh (the identical word 00 + E0000012, every
+    """(25K) txw00's steady key on a slower chip: the link traffic of main/firmware/rtcore/tx.c's refresh (the identical word 00 + E0000012, every
     `period` ms) or none; the model slows / jitters only while keyed (`stall on` .. `stall off`: the boot needs real timing)"""
     seq = S.boot_seq(sd, 2458) + ["ms 5", "put %08X" % w22, "put 58000080"] + (["put " + src] if src else []) + ["drain", "ms 2"] * 100
     seq += ["put %08X" % w00, "stall on"]

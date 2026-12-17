@@ -1,7 +1,7 @@
-/* open705 driver - the IF-DSP command link in receive (ifdsp.h). Moved from diag/m_ifdsp.c (milestone M1.2,
+/* open705 driver - the IF-DSP command link in receive (ifdsp.h). Moved from main/diag/m_ifdsp.c (milestone M1.2,
  * docs/M1_SPLIT_PLAN.md 3) unchanged: m_gap / m_xfer, put() with the 08M word-resend insurance, the reply handler (meter,
  * scope frames), identity, the 7E 00 capability query, the PLL-lock wait and lock watch, the "still running" check.
- * Protocol, sources and confidence of every word: diag/M_IFDSP.md.
+ * Protocol, sources and confidence of every word: main/diag/M_IFDSP.md.
  *
  * Receive only: ifd_put() is the one function that transmits a command word, and it sends nothing that the owner's guard
  * (ifd_open; diag: mif_allowed - no transmit bit, no keying, no TX audio, no change of the FPGA's boot-select field) does
@@ -13,7 +13,7 @@
 #include "dspfpga.h"                        /* mb_dsp_src(): the IF-DSP program is ours, from the card */
 #include "ifdsp.h"
 
-/* ---- RSPI3, as probes/audio_common/dsplink.c sets it up (dl_init); its word transfer is static there */
+/* ---- RSPI3, as main/probes/audio_common/dsplink.c sets it up (dl_init); its word transfer is static there */
 #define M_RSPI3    0xE800E000u
 #define M_SPCR     REG8(M_RSPI3 + 0x00)
 #define M_SPDR     REG8(M_RSPI3 + 0x04)
@@ -111,7 +111,7 @@ void ifd_drain(void)                                /* stock reads whenever HSK0
     uint32_t v = 0;
     for (int i = 0; i < 16 && dl_hsk0(); i++) { if (dl_poll(&v) != DL_OK) break; reply(v); }
 }
-/* 08M insurance for IF-DSP programs before 23C (ifdsp/RADIO_TEST.md 23C / 23D): a scope frame that starts in the us window
+/* 08M insurance for IF-DSP programs before 23C (dsp/RADIO_TEST.md 23C / 23D): a scope frame that starts in the us window
  * between our HSK0-low test and our word takes the word into the DSP's transmit DMA - it is lost, and a lost release word
  * 01xxxx50 latched "held" (S-meter 0, USB AF silent). A reply is never ready that fast (W = 50 us after a word), so HSK0 high
  * right after our word (the 30 us gap) means a frame started under it: the frame is read (drain), and the word sent once more.
@@ -145,7 +145,7 @@ int ifd_ident(unsigned rec, unsigned half, uint32_t *v)
     for (int i = 0; i < 3 && r == DL_E_BUSY; i++) { ifd_drain(); r = dl_identity(rec, half, v); }
     return r;
 }
-/* 08M: our program's extension queries (ifdsp/CONTRACT.md 7: ICOM's DSP ignores opcode 7E - a bare return - and ICOM's firmware never
+/* 08M: our program's extension queries (dsp/CONTRACT.md 7: ICOM's DSP ignores opcode 7E - a bare return - and ICOM's firmware never
  * sends it; asked only when the program is ours): `7E 00 00 00` capability (reply FE 4F vv cc), `7E 04 00 00` start-up status
  * (FE 43 hh cc). The fixed word goes straight to RSPI3, not through ifd_put(): 7E is no receive word of the guard.
  * 08O fix (radio, DIAG08N + 23H: "caps none"): the DSP answers 7E like an identity request - the class-F word is only QUEUED
@@ -252,7 +252,7 @@ int ifd_scope_frame(uint8_t bins[IFD_SCOPE_BINS], unsigned *span, unsigned *flag
 }
 
 /* ---- 08O read-back of OUR program's state (radio: no 7E 00 reply, no RF on the first own-code TX). What the link offers in
- * 23H / 24B (ifdsp/src/board.inc f_id, p18_dbg): the reply block of a poll (status word: class 1 receive / class 2 transmit
+ * 23H / 24B (dsp/src/board.inc f_id, p18_dbg): the reply block of a poll (status word: class 1 receive / class 2 transmit
  * COMP meter, class 0 when its flags changed), and the debug words `E00000kk`, kk = 06 + k, each answered as the first word of
  * the next reply block. There is no read-back of the last command word in these images (only the PROBE = 7 images report it,
  * on HSK1). Read only: E0 is the identity request, whose kk >= 6 our program takes as a debug read; sent to OUR program only

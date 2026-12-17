@@ -1,5 +1,5 @@
-/* open705 product firmware - the HRM1016 Bluetooth driver (M4, docs/M4_PLAN.md WP-C "BT stretch"): diag/m_bt.c compiled into
- * this image by inclusion (not copied, not changed; as wlan_inc.c does with diag/m_wlan.c), plus the non-blocking layer the main
+/* open705 product firmware - the HRM1016 Bluetooth driver (M4, docs/M4_PLAN.md WP-C "BT stretch"): main/diag/m_bt.c compiled into
+ * this image by inclusion (not copied, not changed; as wlan_inc.c does with main/diag/m_wlan.c), plus the non-blocking layer the main
  * loop needs (bt.h bti_*). diag's driver waits for its replies (bt_up ~0.5 s, bt_req 500 ms, pairing 45 s, all through bg_poll()
  * loops); here the same static parts of the driver are used one step at a time:
  *   - power-up: BTRST low, BTPWS high, 4 ms, SCIF4 (pins function 4), CPU_DEMP high, BTRST high, then the ready frame 15 and the
@@ -9,7 +9,7 @@
  *   - one module request at a time (bti_req), its reply awaited by a later pass; the data channel's bytes go to the SCIF FIFO only
  *     as far as it has room (no wait), a frame only starts while BT_DEMP is high, a module request never splits a data frame.
  * diag's console-over-Bluetooth (bt console) is not part of the product: data frames are never commands here.
- * No rt.h here (the drivers' diag.h comes from rtcore/drvenv, whose include guard DIAG_H keeps diag/diag.h out).
+ * No rt.h here (the drivers' diag.h comes from rtcore/drvenv, whose include guard DIAG_H keeps main/diag/diag.h out).
  * Emulator-verified only (emu/diag/models/m_bt_model.py = the QEMU model bt_hrm1016.c with its peers); never run on a radio. */
 #include "drvenv/diag.h"
 #define abort_clear() ((void)0)             /* (diag's console abort: m_bt_cmd only, not used by the product) */

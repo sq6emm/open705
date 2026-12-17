@@ -1,5 +1,5 @@
 /* open705 - module RADIO (m_radio.c): the operator application - LCD page RADIO, main dial tuning, bands, modes, AF, S-meter,
- * console `radio ...`, autostart from \OPEN705\RADIO.CFG. RECEIVE ONLY. Documentation: diag/M_RADIO.md. */
+ * console `radio ...`, autostart from \OPEN705\RADIO.CFG. RECEIVE ONLY. Documentation: main/diag/M_RADIO.md. */
 #ifndef M_RADIO_H
 #define M_RADIO_H
 #include <stdint.h>

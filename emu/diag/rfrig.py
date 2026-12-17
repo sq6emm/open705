@@ -20,7 +20,7 @@ RfBus (no model of this bus existed under emu/: the QEMU one, FP705_RFBUS in rz_
   - RESL (P10_6) = output enable of both chains and DAC reset.
 Policy violations it raises (in addition to rig.DGpio.check):
   outside the tx group: RESL high while DMSTB / DPSTB are not BOTH driven high (0.6: the receive path of
-  diag/rf_path.c enables the chain outputs; the two DAC selects must be held inactive for all of that time),
+  main/diag/rf_path.c enables the chain outputs; the two DAC selects must be held inactive for all of that time),
   an RF frame on enabled outputs with TXIFS (byte 4 bit 7) or HFTXFS (byte 2 bit 7);
   in every group: a clock edge with RESL high while a DAC chip select is not driven (docs/RX_CONTROL.md
   5.3: a floating select could take the stream into the bias DAC); a DAC word that is not 12 bits or

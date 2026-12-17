@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Emulation tests of the power module (diag/m_power*.c, documentation diag/M_POWER.md).
+"""Emulation tests of the power module (main/diag/m_power*.c, documentation main/diag/M_POWER.md).
 
-    ./dk.sh test python3 emu/diag/test_m_power.py [test ...]
+    scripts/dk.sh test python3 emu/diag/test_m_power.py [test ...]
 
 Everything runs in the Unicorn rig (rig.py). The charger / USB detector models are those of emu/diag/models
 (written from the QEMU device sources); the sub-CPU analog values and the deep-standby registers are
@@ -466,7 +466,7 @@ def t_regress():
 
 @test
 def t_opensub():
-    """the open sub-CPU firmware (REAL image diag/sub_diag_image.bin, co-simulation emu/diag/subemu): the module reads
+    """the open sub-CPU firmware (REAL image main/diag/sub_diag_image.bin, co-simulation emu/diag/subemu): the module reads
     its analog report - TEMP only after FC 02 04 (TEMP_PWS); not fed the divider reads FULL SCALE (service manual p86,
     the sub model emulates it), which is never taken as a temperature and makes the module feed it again - and the
     values follow the sub-CPU's ADC inputs; a temperature outside the stock window still holds the charge (NTC on the

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Command sequences of firmware-main (diag/, probes/) for tools/cosim.py, extracted from its sources.
+"""Command sequences of firmware-main (main/diag/, main/probes/) for tools/cosim.py, extracted from its sources.
 
 Every sequence is a list of script lines for the CPU-link model of the patched runner (src/pin_hook.h, option
 --cosim; the operation names and their timing are documented there). Each function says which source lines it
-copies: FILE:LINE = diag/ (m_*.c, t_dsp.c, m_boot_glue.h), probes/audio_common/dsplink.c (dsplink.c),
-probes/dsp_common/dspfpga.h (dspfpga.h). Line numbers as read on 2026-12-08.
+copies: FILE:LINE = main/diag/ (m_*.c, t_dsp.c, m_boot_glue.h), main/probes/audio_common/dsplink.c (dsplink.c),
+main/probes/dsp_common/dspfpga.h (dspfpga.h). Line numbers as read on 2026-12-08.
 
 The ports of the receiver module's word builder (m_ifdsp.c build / w_filter / w_notch / sync / gate / release) are
 the same arithmetic as the C code; the state is a dict-like class Mif so that the sequences of `ifdsp on`, `ifdsp

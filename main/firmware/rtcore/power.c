@@ -1,13 +1,13 @@
 /* open705 product firmware - power: the wake decision at start, the supply readings, the gated charge manager (BQ25703A) and the
  * power-off into deep standby.
  *
- * 1. Wake (PRODUCT_FW_PLAN 4.1 step 3; diag/M_POWER.md 6, diag/m_power.c power_init()): DSFR is read once and its flags cleared;
+ * 1. Wake (PRODUCT_FW_PLAN 4.1 step 3; main/diag/M_POWER.md 6, main/diag/m_power.c power_init()): DSFR is read once and its flags cleared;
  *    woken by DC / USB / pack and not by the POWER key = a charge-only start (main.c: the charge-only screen, nothing else started -
  *    the charge manager does NOT run there: charging while "off" is a follow-up, see docs/STATUS.md 2026-12-16 late).
  *
- * 2. The charge manager, ported from diag/m_power.c (owner 2026-12-16: "Tak, przenies menedzer ladowania!"). Same state machine
+ * 2. The charge manager, ported from main/diag/m_power.c (owner 2026-12-16: "Tak, przenies menedzer ladowania!"). Same state machine
  *    (IDLE / WAIT / PRE / FAST / FULL / TIMEOUT + the chip fault), same guards, and ONLY ICOM's register values (stock 705E 1.40,
- *    diag/M_POWER.md, the function / table addresses below) - nothing new is written to the charger:
+ *    main/diag/M_POWER.md, the function / table addresses below) - nothing new is written to the charger:
  *     - it starts by itself once confirm() has returned (boot_confirmed(), as the EEPROM commits and utc.c: no RIIC access before),
  *       when a supply (DC jack, or USB once the MAX14656 classed it) and a pack are there - not in a charge-only start;
  *       the console `charger off` stops it (charge inhibited, the charger left alone from then on, RAM only), `charger on` again;
@@ -16,7 +16,7 @@
  *       (sense), the charger not answering with id 40/78, CHG_OK low with a source; three failed writes in a row or five losses of
  *       its settings = chip fault (the manager stops writing); the time limits of ICOM's table (first phase 10 min, then the table
  *       by source / profile / start voltage); full = VBAT >= 8320 mV with ICHG <= 64 mA (charger ADC), again below count 879;
- *     - the gate: drv/i2c.c i2c_write() asks power_charger_write_allowed() for every write to 0x6B; it says yes ONLY inside the
+ *     - the gate: main/drivers/i2c.c i2c_write() asks power_charger_write_allowed() for every write to 0x6B; it says yes ONLY inside the
  *       manager's own write step (P.gate, set around that single i2c_write call) AND for one of ICOM's values (diag's table) -
  *       stricter than diag, where the console's `power poke` could write ICOM's values while the manager ran;
  *     - TEMPERATURE PATH (docs/STATUS.md 2026-12-08: "the temperature path (TEMP / TEMP_PWS) differs - check before any charging
@@ -35,7 +35,7 @@
  *       ADC, settings 00..07, 08..0F, decide, the writes one register a pass, the ADC start) or one sub-CPU step (request, report),
  *       each opened and closed in its pass: utc.c's RTC read (RIIC1, its own pass) never meets it. pw_poll_us_max = the longest pass.
  *
- * 3. Power-off = deep standby (v08, diag/m_power.c deep_standby): the wake source stays the POWER key only; with the manager on the
+ * 3. Power-off = deep standby (v08, main/diag/m_power.c deep_standby): the wake source stays the POWER key only; with the manager on the
  *    charger is first left INHIBITED (ChargeOption0 bit 0, ICOM's image for "not charging", profile off) - no charge without the
  *    temperature watch while the radio is off (diag arms DC / USB / pack as wake sources and charges while off: not ported). */
 #include "rt.h"
@@ -67,7 +67,7 @@ const char *power_wake_name(void)
     return (wake_flags & 0x0400u) ? "POWER" : (wake_flags & 0x0008u) ? "DC" : (wake_flags & 0x2000u) ? "USB" : (wake_flags & 0x0010u) ? "pack" : "cold";
 }
 
-/* ---------------------------------------------------------------- ICOM's values (stock 705E 1.40, diag/m_power.c, diag/M_POWER.md) */
+/* ---------------------------------------------------------------- ICOM's values (stock 705E 1.40, main/diag/m_power.c, main/diag/M_POWER.md) */
 #define BQ          0x6B
 #define VCHG_STOCK  0x20C0u     /* MaxChargeVoltage 8384 mV (FUN_20019e40 / FUN_2001a084) */
 #define VSYSMIN     0x1800u     /* MinSystemVoltage 6144 mV */
@@ -160,7 +160,7 @@ static void sense_pins(void)
 #define STBCR3 0xFCFE0420u
 #define STBCR6 0xFCFE042Cu
 static void rmw16(uint32_t a, uint16_t clr, uint16_t set) { REG16(a) = (uint16_t)((REG16(a) & (uint16_t)~clr) | set); }
-static int an7_read(void)                   /* BTVIN (AN7, P1_15), 10 bit; as cw.c adc_read (diag/t_adc.c): the 1 kHz interrupt samples the
+static int an7_read(void)                   /* BTVIN (AN7, P1_15), 10 bit; as cw.c adc_read (main/diag/t_adc.c): the 1 kHz interrupt samples the
                                              * converter as well (KEY jack, transmitter), so with the interrupt masked; -1 = no conversion */
 {
     uint32_t irq = irq_save(), t0 = ccnt_read(), cap = 200000; int v;
@@ -322,7 +322,7 @@ static void sub_step(uint32_t t)
 static int sub_fresh(void) { return P.sub_ok && ms_now() - P.t_sub_ok < SUB_FRESH_MS; }
 
 /* ---------------------------------------------------------------- the charger */
-/* the gate of i2c_write() (drv/i2c.c): only inside the manager's own write step, and one of ICOM's values (diag's table) */
+/* the gate of i2c_write() (main/drivers/i2c.c): only inside the manager's own write step, and one of ICOM's values (diag's table) */
 int power_charger_write_allowed(uint8_t reg, const uint8_t *buf, int n)
 {
     unsigned v;
@@ -625,7 +625,7 @@ static void inhibit_now(void)                                   /* power-off: IC
     log_printf("power: charger left inhibited (ChargeOption0 %04x) - no charge while off", P.want[0]);
 }
 
-/* ---- v08: power off = deep standby (diag/m_power.c deep_standby). Order as diag: the log line, the receiver stopped the normal way,
+/* ---- v08: power off = deep standby (main/diag/m_power.c deep_standby). Order as diag: the log line, the receiver stopped the normal way,
  * safe_state (receive path idle, PWRS off, LED off), the charger inhibited (20261216, manager on), the watchdog stopped (it would reset
  * the radio out of standby), the sub-CPU's backlight 0 + standby frame, SCIF3 / touch / LCD off, every port-mode output back to an
  * input (IOKEEP keeps the pins as they are in deep standby; the board's pull-downs hold UPWS / SDPWS / LCD_PWS / PWRS off; the CHARGE

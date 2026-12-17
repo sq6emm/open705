@@ -12,9 +12,9 @@ rd = lambda p: open(p, "rb").read()
 md5 = lambda b: hashlib.md5(b).hexdigest()
 sha = lambda b: hashlib.sha256(b).hexdigest()
 AB_MD5 = "6194af1bd0dd5d554b6526cf36b2088d"
-# the bootloader version of the tree (svc/svc.h): "bootloader X.Y" text and the service block word
+# the bootloader version of the tree (main/bootloader/core/svc.h): "bootloader X.Y" text and the service block word
 import re as _re
-_h = open(os.path.join(ROOT, "svc", "svc.h")).read()
+_h = open(os.path.join(ROOT, "main", "bootloader", "core", "svc.h")).read()
 BL_TEXT = _re.search(r"#define BL_VERSION_STR \"([^\"]+)\"", _h).group(1)
 BL_WORD = int(_re.search(r"#define BL_VERSION +(0x[0-9A-Fa-f]+)u", _h).group(1), 16)
 del _h
@@ -207,7 +207,7 @@ def fw_state(m):
 
 
 def attempts(flash):
-    """(attempts started, unconfirmed in a row) from the state block 0x0F0000, as svc/fwm.c reads it"""
+    """(attempts started, unconfirmed in a row) from the state block 0x0F0000, as main/bootloader/core/fwm.c reads it"""
     a = int.from_bytes(flash[0xF0000:0xF8000], "little"); c = int.from_bytes(flash[0xF8000:0x100000], "little")
     n = 0
     while n < 0x40000 and not (a >> n) & 1: n += 1

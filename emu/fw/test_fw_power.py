@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Emulation tests of the product firmware's power module: power-off (v08; fw/rtcore/power.c power_off, ported from diag/m_power.c
-deep_standby) and, since 20261216 (owner decision: yes, port the charge manager), the gated charge manager ported from diag/m_power.c
+"""Emulation tests of the product firmware's power module: power-off (v08; main/firmware/rtcore/power.c power_off, ported from main/diag/m_power.c
+deep_standby) and, since 20261216 (owner decision: yes, port the charge manager), the gated charge manager ported from main/diag/m_power.c
 (BQ25703A on RIIC1 0x6B with ICOM's own register values, diag's state machine IDLE / WAIT / PRE / FAST / FULL / TIMEOUT + chip fault):
 group `fw`, suite `fw-power`.
 
-    ./dk.sh test python3 emu/fw/test_fw_power.py [test ...]
+    scripts/dk.sh test python3 emu/fw/test_fw_power.py [test ...]
 
 Power-off cases: POWER held 2 s with the receiver running = orderly power-off into deep standby (the end state of diag's `power off`,
 checked as emu/diag/test_m_power.py dead_end does: every port-mode pin an input, PWRS off, watchdog stopped, sub-CPU in standby with the
@@ -153,7 +153,7 @@ def t_console_off():
     return dict(passed=not bad, bad=bad)
 
 
-# ---------------------------------------------------------------- the charge manager (20261216, ported from diag/m_power.c)
+# ---------------------------------------------------------------- the charge manager (20261216, ported from main/diag/m_power.c)
 def chg(an7=870, bts=None, temp=420, vin=612, dc=True, usb=False, usb_type=3, bat=True, vbat=8100, chg_ok=1, eep=False, run=3.0, **kw):
     """a product session with the supply situation given (diag test_m_power mk(): an7 = BTVIN count, vin / temp / bts = the sub-CPU's
     10-bit values, bts None = consistent with an7); TEMP reads 1023 while command byte 02 bit 2 (TEMP_PWS) is clear (SM p86 divider);
@@ -363,7 +363,7 @@ def t_chg_time():
 
 @test
 def t_chg_gate():
-    """the gate in drv/i2c.c i2c_write(): a charger write that does not come from the manager's own write step is refused (I2C_DENIED)
+    """the gate in main/drivers/i2c.c i2c_write(): a charger write that does not come from the manager's own write step is refused (I2C_DENIED)
     - an ICOM value too, while the manager runs; `charger off` = charge inhibited, then nothing more is written; `charger on` again"""
     bad = []; res = {}
     s = chg(an7=800); b = s.board

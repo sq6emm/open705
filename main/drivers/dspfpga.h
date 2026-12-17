@@ -1,6 +1,6 @@
 /* open705 driver - FPGA configuration, IF-DSP (SHARC) boot, IC553 read, DV-DSP start, and the hardware side of module m_boot
- * (drv/dspfpga.c; milestone M1.2, docs/M1_SPLIT_PLAN.md 1). Not to be confused with the probe library header
- * probes/dsp_common/dspfpga.h, which drv/dspfpga.c includes by its relative path (its guard is DSPFPGA_H). */
+ * (main/drivers/dspfpga.c; milestone M1.2, docs/M1_SPLIT_PLAN.md 1). Not to be confused with the probe library header
+ * main/probes/dsp_common/dspfpga.h, which main/drivers/dspfpga.c includes by its relative path (its guard is DSPFPGA_H). */
 #ifndef DRV_DSPFPGA_H
 #define DRV_DSPFPGA_H
 #include <stdint.h>
@@ -13,14 +13,14 @@ int  dsp_begin(struct tctx *c, int *st);            /* idle set again, input buf
 void dsp_end(void);                                 /* RSPI0/3/4 off, FPGA and both DSPs in reset, the pins of before */
 int  dsp_ifboot(struct tctx *c, int *st, struct shb *b);    /* FPGA + SHARC (C5517 stays in reset); 0 = not running, *st set */
 int  ic553_regions(int *blank, char *t_sharc, char *t_fpga);   /* IC553 regions with content (of 4); -1 = RSPI4 stuck */
-/* the command link around probes/audio_common/dsplink.c (dl_init / dl_off / dl_send there): a waiting reply is read first */
+/* the command link around main/probes/audio_common/dsplink.c (dl_init / dl_off / dl_send there): a waiting reply is read first */
 void dl_settle(void);
 int  dl_word(uint32_t w);                           /* dl_send (receive-only guard dl_allowed) */
 int  dl_ident(unsigned rec, unsigned half, uint32_t *v);
 const char *dl_why(int r);
 void ver3(char *o, uint32_t v);                     /* F0333036 -> "3.06" */
 
-/* ---- the tests of group dsp (diag/t_dsp.c): the probe library's static helpers ---- */
+/* ---- the tests of group dsp (main/diag/t_dsp.c): the probe library's static helpers ---- */
 struct dspf_cfg { uint32_t clocked, crc, t_ms; };
 int  dspf_fpga(struct tctx *c, int *st, struct dspf_cfg *o, int for_dsp);     /* FPGA configured from its boot source; 0 = *st set */
 int  dspf_dv_source(struct tctx *c, int *st);       /* IC553 holds the C5517 boot tables (emulation build only); 0 = *st set */
@@ -33,7 +33,7 @@ char *dspf_dv_text(void);                           /* the last "dv: " log line 
 const char *dspf_tag(void);                         /* version tag of the IC553 region read last ("sd-file": the image in RAM) */
 
 /* ---- sessions of other modules ---- */
-int  mif_bringup(struct tctx *c, int *st, uint32_t *boot_bytes);      /* receiver (diag/m_ifdsp.c): begin + FPGA + SHARC */
+int  mif_bringup(struct tctx *c, int *st, uint32_t *boot_bytes);      /* receiver (main/diag/m_ifdsp.c): begin + FPGA + SHARC */
 void mif_teardown(void);
 int  m_tx_dsp_boot(struct tctx *c);                 /* transmit module: booted, link open; 0 ok, else the test status */
 void m_tx_dsp_quit(void);

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the modulated-transmit module (diag/m_txmod.c, console `tx mode | tone | two | wav | mic | cw |
-key | ctcss | micgain | moni | mod`; document diag/M_TXMOD.md).
+"""Emulation tests of the modulated-transmit module (main/diag/m_txmod.c, console `tx mode | tone | two | wav | mic | cw |
+key | ctcss | micgain | moni | mod`; document main/diag/M_TXMOD.md).
 
-    DK_PREFIX=o705txmod ./dk.sh test python3 emu/diag/test_m_txmod.py [test ...]
+    DK_PREFIX=o705txmod scripts/dk.sh test python3 emu/diag/test_m_txmod.py [test ...]
 
 Rig: test_m_tx.new() (rig.Session + rfrig + dsprig + TxBus / TxSub / Pa) for transmit from idle, test_m_rxtx.new()
 (receiver model, QEMU-like DSP board) for transmit from receive. Added here:
@@ -13,7 +13,7 @@ Rig: test_m_tx.new() (rig.Session + rfrig + dsprig + TxBus / TxSub / Pa) for tra
           `mic` (a number set by the test) x word 58 byte 0 / 0x80 when word 00 bit 2 (MIC mute) is clear.
 INDEPENDENT expectations: the words are produced by ICOM's own routines, RUN in emu/uimodel/stockfw.Stock on the official
 inputs/705E140.dat: FUN_20060b84 (modulation source -> mute bits, levels, stream gate) and FUN_2011b120 (the 27-word
-builder), with the settings and the sequencer state written into the stock RAM. Nothing is taken from diag/m_txmod.c.
+builder), with the settings and the sequencer state written into the stock RAM. Nothing is taken from main/diag/m_txmod.c.
 The CTCSS list is read from the stock image (0x20307D54) and mapped by the stock FUN_20119b98."""
 import json, math, os, re, struct, sys, time
 sys.dont_write_bytecode = True

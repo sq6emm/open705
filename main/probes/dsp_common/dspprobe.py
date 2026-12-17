@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PC-side helper for the FPGA/DSP probes (probes/fpga_cfg, probes/dsp_boot).
+"""PC-side helper for the FPGA/DSP probes (main/probes/fpga_cfg, main/probes/dsp_boot).
 
   dspprobe.py expect <official.dat> [--clocked N]
         what the probes should print for the user's own firmware file: IC553 JEDEC ID, CRC-32 and
@@ -15,7 +15,7 @@ Running a probe on the radio (service monitor on /dev/ttyACM0, see docs/PROBES.m
   svc705.py console        ->  svc> go 0x20100000 1      (and type the words the probe asks for)
 """
 import os, struct, sys, zlib
-HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, os.path.join(ROOT, "emu")); sys.path.insert(0, os.path.join(ROOT, "tools"))
 REGIONS = ((0x000000, 0x040000, "C5517 boot tables"), (0x040000, 0x040000, "SHARC program"), (0x080000, 0x100000, "DSP data"), (0x180000, 0x080000, "FPGA bitstream"))
 MAGIC = 0x5342374F

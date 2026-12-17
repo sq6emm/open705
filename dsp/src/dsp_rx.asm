@@ -1,6 +1,6 @@
 # Receiver for the IC-705 IF-DSP (ADSP-21478), tools/sharc/sasm.py syntax: successor of
 # tools/sharc/examples/dsp_radio.asm (which stays as copied) that obeys the receive command words
-# firmware-main actually sends (diag/m_ifdsp.c, diag/M_IFDSP.md section 4). RECEIVE ONLY.
+# firmware-main actually sends (main/diag/m_ifdsp.c, main/diag/M_IFDSP.md section 4). RECEIVE ONLY.
 #   DFR_RXIF (complex baseband around the dial, 48 kHz, L = Q, R = I, 24 bit left-justified in 32-bit
 #   I2S slots) on SPORT4 A from DAI_P01, x gain of word 27
 #     -> z = x exp(-j ph1)                      ph1 step: window centre (words 20 / 21, 22, 11)
@@ -876,7 +876,7 @@ bqe3:
 
 # ---- command words -------------------------------------------------------------------------------
 # MODETAB[RX mode code]: demodulator in bits 3..0 (0 SSB, 1 AM, 2 FM, 3 muted), SSB kind in bits 7..4
-# (0 USB, 1 LSB, 2 CW, 3 CW-R). Codes of diag/m_ifdsp.c: LSB 01, USB 00, CW 02, CW-R 03, RTTY 04 (lower side
+# (0 USB, 1 LSB, 2 CW, 3 CW-R). Codes of main/diag/m_ifdsp.c: LSB 01, USB 00, CW 02, CW-R 03, RTTY 04 (lower side
 # band like LSB), RTTY-R 05 (like USB), AM 0A, FM 0C (FIL1) / 0B (FIL2, FIL3), WFM 0F, DV 10.
 # ICOM's receive set-ups [I jump table DM b2cb2, ICOM_FINDINGS 1]: 06..09, 0D, 0E and every code >= 19 are the USB set-up [I 126593]
 # (not muted; 0D is NOT FM on receive), 11, 12, 13 the AM class [I 1269b3], 14..18 the FM class [I 126abe]. 0F stays muted (package wfm).

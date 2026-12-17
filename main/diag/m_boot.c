@@ -9,7 +9,7 @@
  *   dsp load <file> [addr] [LOAD-OWN-IMAGE]   IF-DSP boot source = the stream at offset addr of the file, tried at once
  *   dsp load icom | dsp status                back to IC553 0x040008 / what the source is
  *
- * NOTHING is ever written to IC553: this file has no access to it at all, the pin side (drv/dspfpga.c, M1.2;
+ * NOTHING is ever written to IC553: this file has no access to it at all, the pin side (main/drivers/dspfpga.c, M1.2;
  * before: m_boot_glue.h inside t_dsp.c) only READs. The sources live in RAM: a restart of this image always boots ICOM's images from IC553.
  * The SD card is used only with the switched rails off (out.c: SD transfers outlast the watchdog period that guards
  * PWRS): a file is read into RAM first, results are written after the rails went off.
@@ -22,7 +22,7 @@
  *   - its CRC-32 is not in the built-in list AND the confirmation word is missing. The list holds only ICOM's own
  *     images as `ic553 extract` writes them (705E 1.40: FPGA 3.00, IF-DSP program 3.06). */
 #include "m_boot.h"
-#include "bootimg.h"                    /* drv/bootimg.h: CRC, allow-list look-up, the no-ICOM rule */
+#include "bootimg.h"                    /* main/drivers/bootimg.h: CRC, allow-list look-up, the no-ICOM rule */
 #include "m_ifdsp.h"                    /* mif_allowed(): the receive guard for `dsp word` */
 #include "rails.h"
 #include "fatfs/ff.h"
@@ -40,7 +40,7 @@ extern int mtx_state;                   /* m_tx.c: 0 = the transmit module is of
 int m_tx_active(void);                  /* m_tx.c: also 1 while a start is being set up */
 
 /* ICOM's images as `ic553 extract` writes them: recognised (and, without -DICOM_CODE, refused: img_icom_refused) by CRC + length.
- * The look-up, the CRC and the no-ICOM rule are drv/bootimg.c (M1.2); the lists are this image's own. */
+ * The look-up, the CRC and the no-ICOM rule are main/drivers/bootimg.c (M1.2); the lists are this image's own. */
 static const struct img_allow allow_fpga[] = {
     { 0x82EB6EA3u, 348812u, "ICOM's FPGA bitstream 3.00 (705E 1.40, IC553 0x180008)" },
 }, allow_dsp[] = {
@@ -157,8 +157,8 @@ static char *tok(char **p)
 }
 static uint8_t rev8(uint8_t v) { v = (uint8_t)((v >> 4) | (v << 4)); v = (uint8_t)(((v & 0xCC) >> 2) | ((v & 0x33) << 2)); return (uint8_t)(((v & 0xAA) >> 1) | ((v & 0x55) << 1)); }
 /* owner 2026-12-09: no ICOM code is run. ICOM's bitstream / program are recognised by their CRC (allow_fpga / allow_dsp) and,
- * by the rule of drv/bootimg.c img_icom_refused() (a build without -DICOM_CODE: the radio-shipped image), refused here as boot
- * sources from the card, as drv/dspfpga.c never boots them from IC553. 1 = refused (said on the console) */
+ * by the rule of main/drivers/bootimg.c img_icom_refused() (a build without -DICOM_CODE: the radio-shipped image), refused here as boot
+ * sources from the card, as main/drivers/dspfpga.c never boots them from IC553. 1 = refused (said on the console) */
 static int icom_refused(const char *cmd, const struct img_allow *a);
 /* "\DIAG\X.BIN", "/DIAG/X.BIN" or "X.BIN" (= in \DIAG) -> FatFs path; 0 = too long / empty */
 static int path_of(const char *in, char *out, int cap)
@@ -532,7 +532,7 @@ static void fpga_opt(char *arg)
     else dprintf("fpga opt: %08x NOT sent: %s", w, r == -3 ? "HSK0 stays high (a reply waits)" : r == -4 ? "RSPI3 does not shift" : "refused");
 }
 
-/* fpga dcdc <word>: the DC-DC sync word A7 of OUR design, three exact words (drv/dspfpga.c mb_dcdc_send); own bitstream and
+/* fpga dcdc <word>: the DC-DC sync word A7 of OUR design, three exact words (main/drivers/dspfpga.c mb_dcdc_send); own bitstream and
  * receiver on, as `fpga opt` */
 static void fpga_dcdc(char *arg)
 {

@@ -1,4 +1,4 @@
-/* open705 bootloader - common declarations (the directory keeps its old name svc/) */
+/* open705 bootloader - common declarations (the directory keeps its old name main/bootloader/core/) */
 #ifndef SVC_H
 #define SVC_H
 #include <stdint.h>
@@ -12,7 +12,7 @@
 #define BL_VERSION     0x00000300u
 #define BL_VERSION_STR "bootloader 0.3"
 #ifndef BL_BUILD_FULL
-#define BL_BUILD_FULL  "unknown"         /* full build id (svc/Makefile, ./build.sh) */
+#define BL_BUILD_FULL  "unknown"         /* full build id (main/bootloader/core/Makefile, scripts/build.sh) */
 #endif
 
 /* ---- util.c ---- */
@@ -76,7 +76,7 @@ void     sd_off(void);          /* sdhi.c: card rail off, pins released, module 
 void     log_close(void);       /* log.c: close \OPEN705\LOG.TXT, unmount */
 int      strcmp_nocase(const char *a, const char *b);
 
-/* ---- disp.c: screen (LCD + backlight; code shared with probes/common, see disp.c) ---- */
+/* ---- disp.c: screen (LCD + backlight; code shared with main/probes/common, see disp.c) ---- */
 #define DISP_LEVEL_DEFAULT 40   /* backlight level of 100 (the sub-CPU's scale; 100 = 24 % duty = the stock maximum) */
 int  disp_on(int level);        /* 0 = picture + backlight on; <0 = skipped, everything off again (reason in the log) */
 void disp_off(const char *why); /* backlight 0, sub-CPU standby, LCD off, pins released; bounded; safe in any state */

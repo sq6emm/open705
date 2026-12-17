@@ -19,7 +19,7 @@
  *   - TX ownership (every port; the two in-chip ports, application + aux, count as ONE local owner): the port whose PTT(on) was accepted owns the transmission while it
  *     is ON; TX_HEARTBEAT, PTT(on) and TX_ARM from any other port get ESTATE (detail O705_TXR_STATE). PTT(off) and TX_ABORT are
  *     never refused - an operator key or the mic PTT always stops TX.
- * The header includes no rt.h (wlan_inc.c includes diag/m_wlan.c, whose static power_off() clashes with rt.h). */
+ * The header includes no rt.h (wlan_inc.c includes main/diag/m_wlan.c, whose static power_off() clashes with rt.h). */
 #ifndef EXT_H
 #define EXT_H
 #include <stdint.h>

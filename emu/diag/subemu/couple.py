@@ -33,7 +33,7 @@ SCIF_LO, SCIF_HI = 0xE8008800, 0xE8008830
 IDLE_ADC = {4: 2927, 5: 3723, 6: 100, 7: 2000, 8: 1500, 9: 1200}        # VIN TEMP ALC BTSENC VDL THML (as the sub project's tests)
 THR = bytes([0xE6, 0xCC, 0xB9, 0x8D, 0x74, 0x48, 0x35, 0x19])
 DAT = os.path.join(ROOT, "inputs", "705E140.dat")
-DIAG_BIN = os.path.join(ROOT, "diag", "sub_diag_image.bin")
+DIAG_BIN = os.path.join(ROOT, "main", "diag", "sub_diag_image.bin")
 _cache = {}
 
 
@@ -53,7 +53,7 @@ def diag_image(): return boot_block() + diag_app()
 def sub_cmd_addr():
     """RAM address of the open firmware's command struct (subfw main.c `cmd`), from the sub build's map"""
     import re
-    with open(os.path.join(ROOT, "subcpu", "build", "subfw.map")) as f:
+    with open(os.path.join(ROOT, "sub", "build", "subfw.map")) as f:
         m = re.search(r"^\s+(0x2000[0-9a-f]{4})\s+cmd$", f.read(), re.M)
     return int(m.group(1), 16)
 def blank_image(): return boot_block() + bytes(0xE000)          # what an interrupted update leaves

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Emulation tests of the composite USB device (milestone M4 WP-A: fw/rtcore/usbcdc.c + usbcon.c; docs/M4_PLAN.md "USB decision"):
+"""Emulation tests of the composite USB device (milestone M4 WP-A: main/firmware/rtcore/usbcdc.c + usbcon.c; docs/M4_PLAN.md "USB decision"):
 suite `fw-usb2`.
 
-    ./dk.sh test python3 emu/fw/test_fw_usb2.py [test ...]        (FW_FWM / FW_BUILD: another image)
+    scripts/dk.sh test python3 emu/fw/test_fw_usb2.py [test ...]        (FW_FWM / FW_BUILD: another image)
 
 Rig: the receiver rig (emu/fw/rxrig) + the USB host model (emu/usbmodel, CdcPort for ACM1 = interface 2, EP4 OUT / EP5 IN). Cases:
 line coding and DTR per function (routed by wIndex); both functions at once (the console's `log` on ACM0 while ACM1 answers a burst

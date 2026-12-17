@@ -13,7 +13,7 @@
  *
  * Rules (ext.h): ENOLEASE without the lease (except HELLO, CAPS_GET, PING, SETTINGS_GET, LEASE, PTT off, TX_ABORT), EDENIED for
  * the application's own messages (no EEPROM / SD / QSPI / charger path from outside), one lease holder, TX ownership for every
- * port (ext_tx_gate / ext_tx_note from rtcore.c h_tx): this closes the hole of fw/app/radio.c:442, where the application sends
+ * port (ext_tx_gate / ext_tx_note from rtcore.c h_tx): this closes the hole of main/firmware/app/radio.c:442, where the application sends
  * TX_HEARTBEAT whenever the transmitter is ON and the application did not key it - a transmission keyed from outside would be
  * kept alive by the application's heartbeat after the external client died. Now that heartbeat gets ESTATE. */
 #include "rt.h"

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Emulation tests of the RT-core <-> application API transport of the product firmware (fw/api/ring.c, fw/api/api.c,
-fw/rtcore/rtcore.c): group `fw`, suite `fw-api` (docs/PRODUCT_FW_PLAN.md 5.1, docs/API.md 3-5).
+"""Emulation tests of the RT-core <-> application API transport of the product firmware (main/firmware/api/ring.c, main/firmware/api/api.c,
+main/firmware/rtcore/rtcore.c): group `fw`, suite `fw-api` (docs/PRODUCT_FW_PLAN.md 5.1, docs/API.md 3-5).
 
-    ./dk.sh test python3 emu/fw/test_fw_api.py [test ...]
+    scripts/dk.sh test python3 emu/fw/test_fw_api.py [test ...]
 
 Cases: the ring code itself (called in the image: init limits, full / drops, order, the 2^32 wrap of the counters); a command
 and its ACK; sequence numbers and ACK order over many ring wraps; every kind of invalid message (length, type, version,
 ranges, TX ban); a fuzz run of random messages that must never fault and must get exactly one ACK each, in order; the
 application's own pair (HELLO, EV_BOOT twice, LCD_FLIP into the front buffer, nothing dropped); the layer boundary (grep of
-fw/app, the undefined symbols of the app objects, and `make boundary` failing on a planted include). Every case also checks:
+main/firmware/app, the undefined symbols of the app objects, and `make boundary` failing on a planted include). Every case also checks:
 no violation of the board policy, no CPU exception, the watchdog never fired."""
 import json, os, random, struct, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -263,12 +263,12 @@ def t_aux_ev_full():
 
 @test
 def t_boundary():
-    """the layer boundary (PRODUCT_FW_PLAN 2.4): fw/app includes only its own headers, api.h / o705api.h / <stdint.h> / <stdarg.h>, uses no register
+    """the layer boundary (PRODUCT_FW_PLAN 2.4): main/firmware/app includes only its own headers, api.h / o705api.h / <stdint.h> / <stdarg.h>, uses no register
     macro or peripheral address; the app objects reference no symbol outside the app, the API (api_cmd / api_event / o705_ring_*)
     and libgcc; `make boundary` fails when an app file includes an RT-core header"""
     import re
     bad = []; res = {}
-    app = os.path.join(ROOT, "fw", "app")
+    app = os.path.join(ROOT, "main", "firmware", "app")
     for f in sorted(os.listdir(app)):
         if not f.endswith((".c", ".h")): continue
         t = open(os.path.join(app, f)).read()
@@ -282,15 +282,15 @@ def t_boundary():
     own = set(l.split()[-1] for l in dfn.splitlines() if len(l.split()) == 3)
     syms = sorted(set(l.split()[-1] for l in und.splitlines() if l.strip().startswith("U")) - own)
     allowed = {"api_cmd", "api_event", "api_stream_get", "api_time_ms", "api_sample", "api_lcd_back", "memcpy", "memset", "memmove",
-               "api_utc_get", "api_iq_ring", "api_time_us"} | {x for x in syms if x.startswith("dg_")}     # (M3: fw/dg/dg.h is the decoders' interface of the app)
+               "api_utc_get", "api_iq_ring", "api_time_us"} | {x for x in syms if x.startswith("dg_")}     # (M3: main/firmware/dg/dg.h is the decoders' interface of the app)
     syms_bad = [x for x in syms if x not in allowed and not x.startswith("__aeabi_")]
     res["undefined"] = syms
     ok(syms and not syms_bad, "app objects reference %s" % syms_bad, bad)
     # a planted include must fail the build's own check
-    r = subprocess.run(["sh", "-c", "rm -rf /tmp/fwb && cp -r fw /tmp/fwb && echo '#include \"rt.h\"' >> /tmp/fwb/app/home.c && make -s -C /tmp/fwb boundary"],
+    r = subprocess.run(["sh", "-c", "rm -rf /tmp/fwb && cp -r main/firmware /tmp/fwb && echo '#include \"rt.h\"' >> /tmp/fwb/app/home.c && make -s -C /tmp/fwb boundary"],
                        cwd=ROOT, capture_output=True, text=True)
-    ok(r.returncode != 0 and "boundary: app/ reaches past fw/api" in r.stdout + r.stderr, "planted include passed `make boundary`: %s" % (r.stdout + r.stderr)[-300:], bad)
-    r = subprocess.run(["make", "-s", "-C", "fw", "boundary"], cwd=ROOT, capture_output=True, text=True)
+    ok(r.returncode != 0 and "boundary: app/ reaches past main/firmware/api" in r.stdout + r.stderr, "planted include passed `make boundary`: %s" % (r.stdout + r.stderr)[-300:], bad)
+    r = subprocess.run(["make", "-s", "-C", "main/firmware", "boundary"], cwd=ROOT, capture_output=True, text=True)
     ok(r.returncode == 0, "make boundary on the tree: %s" % (r.stdout + r.stderr)[-300:], bad)
     return dict(passed=not bad, bad=bad, res=res)
 

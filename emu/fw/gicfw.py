@@ -1,5 +1,5 @@
 """GIC (PL390 on the RZ/A1H: distributor 0xE8201000, CPU interface 0xE8202000) for the PRODUCT firmware's one interrupt:
-OSTM0 TINT, GIC ID 134 (fw/rtcore/tick.c, TX_BUILD=1, milestone M2). Edge semantics: every TINT the OSTM model counts
+OSTM0 TINT, GIC ID 134 (main/firmware/rtcore/tick.c, TX_BUILD=1, milestone M2). Edge semantics: every TINT the OSTM model counts
 (models/timers.Ostm.tints) sets the pending latch once; ICCIAR read = acknowledge (active), ICCEOIR write = end.
 Any other ID enabled is a violation. Delivery: install() replaces the rig's DMachine._irq_poll for the session's machine:
 between two execution chunks, with CPSR.I clear and an interrupt pending, the core enters IRQ mode at VBAR + 0x18 exactly as

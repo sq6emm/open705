@@ -1,7 +1,7 @@
-/* open705 release installer - the bundle inside the installer image (written by tools/mkrelease.py, read by inst/main.c).
+/* open705 release installer - the bundle inside the installer image (written by tools/mkrelease.py, read by main/installer/main.c).
  *
  * The installer is an ordinary firmware-main package (.fwm, docs/BOOTLOADER.md): code first, then this bundle
- * (section .bundle, inst/bundle.S). All fields little-endian. Layout (docs/RELEASE_PACKAGES.md "Format"):
+ * (section .bundle, main/installer/bundle.S). All fields little-endian. Layout (docs/RELEASE_PACKAGES.md "Format"):
  *
  *   +0    char  magic[8]        "O705PKG1"
  *   +8    u32   hdr_len         512
@@ -17,7 +17,7 @@
  *
  * Part data follows the header, each part 16-byte aligned, inside the bundle (off >= 512, off + len <= bundle length);
  * off is counted from the start of the bundle. version[] and model[] are NUL-terminated inside their fields.
- * Checked by inst/policy.c pkg_check() (installer) and tools/mkrelease.py parse_bundle() (build). */
+ * Checked by main/installer/policy.c pkg_check() (installer) and tools/mkrelease.py parse_bundle() (build). */
 #ifndef PKG_H
 #define PKG_H
 #include <stdint.h>
@@ -34,7 +34,7 @@
 /* part type bit PKG_T_LZSS: the part is stored compressed (since 20261215v06: firmware-main and sub-CPU only, so that
  * package B stays within the 0x110000 bytes ICOM's updater writes for package A - docs/RELEASE_PACKAGES.md "Size rule").
  * Stored data = char magic[4] "LZS1", u32 osz (uncompressed length, 1..PKG_PART_MAX), then an LZSS stream of exactly
- * len - 8 bytes in the bootloader body's format (Okumura, 4 KiB window, r = 0xFEE; svc/blupd.c lzss()). CRC-32 and
+ * len - 8 bytes in the bootloader body's format (Okumura, 4 KiB window, r = 0xFEE; main/bootloader/core/blupd.c lzss()). CRC-32 and
  * SHA-256 of the part table cover the STORED bytes; the decompressed part is then checked by its own format (fwm
  * header CRC + payload CRC-32 + SHA-256, sub-CPU CRC word). The low 15 bits are the PKG_* type. */
 #define PKG_T_LZSS   0x8000u

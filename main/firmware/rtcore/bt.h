@@ -3,11 +3,11 @@
  *   btcfg.c    MENU > Bluetooth: the settings-store keys bt / btname / btpin / btctrl / btptt, loaded after eepcfg_init and
  *              after every SETTINGS_PUT of one (applied at once); the PIN is held in RAM (the module may ask for it at any
  *              pairing) and NEVER logged or printed (SETTINGS_GET: "***")
- *   bt_inc.c   diag/m_bt.c compiled in by inclusion (no rt.h: diag's header comes through drvenv/diag.h) + a non-blocking layer
+ *   bt_inc.c   main/diag/m_bt.c compiled in by inclusion (no rt.h: diag's header comes through drvenv/diag.h) + a non-blocking layer
  *              (bti_*): power-up in steps, one module request at a time, the SPP data channel (FE FE .. FD frames) as a byte pipe
  *   btsvc.c    the state machine (off unless enabled; power, radio on, pairing reception only on request, the SPP data link =
  *              one ext.h session "bt", CI-V only), console `bt status|on|off|discoverable [on|off]` (RAM only)
- * Only <stdint.h> here: bt_inc.c includes it next to diag/m_bt.c. */
+ * Only <stdint.h> here: bt_inc.c includes it next to main/diag/m_bt.c. */
 #ifndef BT_H
 #define BT_H
 #include <stdint.h>

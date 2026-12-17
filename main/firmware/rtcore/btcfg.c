@@ -14,7 +14,7 @@
  *   bthsaf=0|1|2     headset audio: off / headset only (default) / headset + speaker
  *   bthslvl=0..100   the headset's receive level in % (default 40; word 52 byte 0 with headset only)
  *   bthsmic=0..30    (20261216v07) the headset mic gain in dB (default 20): the IF-DSP's BT MOD gain, extension word 7E 0A 00 gg (25Q,
- *                    ifdsp/CONTRACT.md 7.1; radio v06: the Shokz headset at -41 dBFS RMS, far too quiet at x 1.0)
+ *                    dsp/CONTRACT.md 7.1; radio v06: the Shokz headset at -41 dBFS RMS, far too quiet at x 1.0)
  *   bthsptt=0..3     headset PTT: off / auto (default: level - the module latches BTPTT itself, radio 2026-12-16) / level / one-touch
  *   bthstot=10..600  the hard time-out of a headset key in s (default 180; the shorter of it and txtimeout applies)
  *   bthsidle=0..60   audio link (SCO) off after this many s without activity (default 0 = never)

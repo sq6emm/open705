@@ -95,7 +95,7 @@ def pmap(fn, items):
 
 
 # ---------------------------------------------------------------------------------------------
-# firmware-main's words (dsp_mock.md 9.1; the layout is that of diag/m_ifdsp.c / M_IFDSP.md)
+# firmware-main's words (dsp_mock.md 9.1; the layout is that of main/diag/m_ifdsp.c / M_IFDSP.md)
 # ---------------------------------------------------------------------------------------------
 def w22(code, tbw=0x13):
     """word 22: TX mode byte, RX mode byte, bits 5..4 = 01 and TX bandwidth (13 = WIDE 100..2900, 19 = MID 300..2700)"""

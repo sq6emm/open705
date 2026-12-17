@@ -314,7 +314,7 @@ void svc_main(void)
 }
 
 /* Core work of the main loop besides bg_poll(). Also called by the monitor's own loop after it
- * recovered from a fault (svc/mon/mon.c): the menu (POWER key, touch), the display link, the LED code.
+ * recovered from a fault (main/bootloader/core/mon/mon.c): the menu (POWER key, touch), the display link, the LED code.
  * Idle timeout: nobody has the console open, no command and no key for idle_limit_min minutes ->
  * restart, which starts firmware-main (a forgotten radio must not sit in the menu until the battery is
  * flat). Only when firmware-main is valid and confirmed its last starts; otherwise nothing happens. */

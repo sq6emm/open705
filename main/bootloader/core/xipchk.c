@@ -23,10 +23,10 @@
  * Verdict: CONFIRMED when round 1 or 2 sees stale data and rounds 3 and 4 are clean; NOT REPRODUCED
  * when every look is clean; OTHER otherwise. The summary lines carry every count.
  *
- * The same file is the probe probes/xipcheck (bootloader 0.2) and part of bootloader 0.3; nothing in
+ * The same file is the probe main/probes/xipcheck (bootloader 0.2) and part of bootloader 0.3; nothing in
  * it depends on svc.h. In 0.3 the refresh used is the bootloader's own fl_xip_refresh(). */
 #include "xipchk.h"
-#ifndef XC_PROBE                            /* probes/xipcheck/main.c defines XC_PROBE and includes this file */
+#ifndef XC_PROBE                            /* main/probes/xipcheck/main.c defines XC_PROBE and includes this file */
 #define XC_IN_BOOTLOADER
 #endif
 
@@ -53,7 +53,7 @@
 void fl_xip_refresh(uint32_t off, uint32_t len);
 #define xc_refresh fl_xip_refresh
 #else
-/* copy of bootloader 0.3's fl_xip_refresh() (svc/flash.c), for the probe on bootloader 0.2 */
+/* copy of bootloader 0.3's fl_xip_refresh() (main/bootloader/core/flash.c), for the probe on bootloader 0.2 */
 static volatile uint32_t xc_sink;
 static void xc_refresh(uint32_t off, uint32_t len)
 {
@@ -73,7 +73,7 @@ static void xc_refresh(uint32_t off, uint32_t len)
 }
 #endif
 
-/* XIP -> manual: the register sequence of svc/flash.c enter_manual() (stock loader 0x200041CC), with the
+/* XIP -> manual: the register sequence of main/bootloader/core/flash.c enter_manual() (stock loader 0x200041CC), with the
  * address of the dummy XIP read as a parameter (0.2 and 0.3 use XIP + 0x10000) */
 static void manual_on(uint32_t dummy)
 {
@@ -88,7 +88,7 @@ static void manual_on(uint32_t dummy)
     SPBCR = (SPBCR & ~0xFF03u) | 0x200u;
 }
 
-/* manual -> quad XIP: svc/flash.c leave_manual(), unchanged from 0.2 (ends with an RCF flush) */
+/* manual -> quad XIP: main/bootloader/core/flash.c leave_manual(), unchanged from 0.2 (ends with an RCF flush) */
 static void manual_off(void)
 {
     CMNCR = CMNCR & 0x7F7F7FFCu;
@@ -196,7 +196,7 @@ static int write_round(const struct xc_env *e, uint32_t dummy, int refresh)
     return r;
 }
 
-/* flash gate (as svc/cmd.c flash_gate): JEDEC id 9D 60 18 (IS25LP128), status register QE set and no
+/* flash gate (as main/bootloader/core/cmd.c flash_gate): JEDEC id 9D 60 18 (IS25LP128), status register QE set and no
  * block protection. 9F and 05 are read-only commands. 0 = ok */
 static int read_frame(uint32_t cmd, uint8_t *out, int n)
 {

@@ -1,6 +1,6 @@
 /* open705 product firmware - digital-mode decoders in the application (docs/M3_PLAN.md WP0 interface, WP3 implementation).
  *
- * fw/dg/ is the glue between the IQ stream ring (api.h api_iq_ring) and the digi/ library: ring -> digi_dfr_feed ->
+ * main/firmware/dg/ is the glue between the IQ stream ring (api.h api_iq_ring) and the main/digi/ library: ring -> digi_dfr_feed ->
  * digi_fe_run32 (DIGI_IN_IQ32_12K) -> digi_pdec feed / step(budget) -> digi_queue -> the line ring below. It is built
  * softfp + NEON (-mfpu=neon-vfpv3 -mfloat-abi=softfp, same calling convention as the soft-float rest), runs ONLY from the
  * main loop (dg_poll) and is never reachable from the 1 kHz tick or tx.c. Includes: api.h / o705api.h / digi headers only.

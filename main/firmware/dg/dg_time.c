@@ -1,4 +1,4 @@
-/* open705 product firmware - decoder time (docs/M3_PLAN.md WP3, owner: agent M3-C; digi/INTEGRATION.md 6).
+/* open705 product firmware - decoder time (docs/M3_PLAN.md WP3, owner: agent M3-C; main/digi/INTEGRATION.md 6).
  *
  * 1. UTC of the next sample handed to the period decoder (digi_pdec_set_time) = UTC at which the newest IQ set was
  *    complete - the front end's group delay - the IF-DSP's FIR. The arrival time comes from the ring's t_ms stamps filtered

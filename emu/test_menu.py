@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """POWER key at power-on, the POWER-only menu, the menu from the console, LED codes.
-    python3 emu/test_menu.py [test ...]        (tools container, after ./build.sh)"""
+    python3 emu/test_menu.py [test ...]        (tools container, after scripts/build.sh)"""
 import os, re, struct, sys
 from testlib import *
 import svcemu

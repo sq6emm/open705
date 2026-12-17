@@ -1,4 +1,4 @@
-/* open705 diagnostic firmware 0.8I - RADIO's widget renderers (m_ui.h; layouts in diag/ui/NAME.LAY, docs/UI_LAYOUT_FORMAT.md).
+/* open705 diagnostic firmware 0.8I - RADIO's widget renderers (m_ui.h; layouts in main/diag/ui/NAME.LAY, docs/UI_LAYOUT_FORMAT.md).
  * Each widget draws inside its rectangle from its bind (m_ui_lay.c ui_bind_text) and the theme's colours; it remembers a hash of what
  * it shows and redraws only when that changes (no flicker, dirty rectangles only). The meter widgets move 30 times a second; the scope
  * widget draws every panorama frame: 2D spectrum + waterfall, or the 3D waterfall (own rendering, hidden lines removed).

@@ -1,6 +1,6 @@
-/* Host unit tests of the CW keyer core (diag/cw_keyer.c): timing at several speeds, iambic A and B, memories, weight,
+/* Host unit tests of the CW keyer core (main/diag/cw_keyer.c): timing at several speeds, iambic A and B, memories, weight,
  * ratio, bug, straight key with contact bounce, paddle reverse, a line closed at start (mono plug), late sampling.
- *   diag/host/run_cw_tests.sh          (Docker, gcc:13; nothing on the host)
+ *   main/diag/host/run_cw_tests.sh          (Docker, gcc:13; nothing on the host)
  * The simulated sampler calls cw_step() every `step_us` (1000 = the 1 kHz tick of docs/CW_KEYER.md 2). Marks are
  * recorded as [start, end) in microseconds of the sample that saw the key change. */
 #include <stdio.h>

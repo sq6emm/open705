@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Flash and card images for runs of the bootloader on a QEMU IC-705 machine (tools container, after ./build.sh):
+"""Flash and card images for runs of the bootloader on a QEMU IC-705 machine (tools container, after scripts/build.sh):
 
-    ./dk.sh qemu-prep python3 emu/qemu/prep.py          -> out/qemu/
+    scripts/dk.sh qemu-prep python3 emu/qemu/prep.py          -> out/qemu/
 
   flash_menu.bin        bootloader + ICOM's firmware where firmware-main belongs (= right after the SD install):
                         no valid firmware-main -> the bootloader stays in its menu, LED code 4

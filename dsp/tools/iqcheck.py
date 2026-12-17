@@ -31,7 +31,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TREE = os.path.dirname(HERE)                       # ifdsp/
+TREE = os.path.dirname(HERE)                       # dsp/
 OUT = os.path.join(os.path.dirname(TREE), "out", "ifdsp")
 FS = 48000.0
 RUNNER = os.path.join(OUT, "sharc_run_iq")

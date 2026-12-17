@@ -10,8 +10,8 @@ DAX_DET1 L is recorded (--txdump 5) and the class-1 status replies are read from
 case is one run of 0.5 s model time; the last 0.2 s are analysed (Hann-windowed single-bin DFT).
 
 Groups (one summary line each in check.sh):
-  modes    every mode / filter code firmware-main can send (diag/m_ifdsp.c table MD, line 56-67, and
-           build() line 158; diag/M_IFDSP.md section 4, word 22 and 20/21) selects the right demodulator
+  modes    every mode / filter code firmware-main can send (main/diag/m_ifdsp.c table MD, line 56-67, and
+           build() line 158; main/diag/M_IFDSP.md section 4, word 22 and 20/21) selects the right demodulator
   demod    AM and FM: tone frequency, level law, distortion, independence of the carrier level
   gate     word 01: AF gate bit 11 and receiver hold bit 0 (audio, S-meter and noise reply)
   levels   words 50 / 51 / 52 / 44 (AF level law, beep and side-tone bytes), 23 (RF gain), 27 (RX total gain)
@@ -29,7 +29,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TREE = os.path.dirname(HERE)                       # ifdsp/
+TREE = os.path.dirname(HERE)                       # dsp/
 OUT = os.path.join(os.path.dirname(TREE), "out", "ifdsp")
 FS = 48000.0
 NRUN = int(245.76e6 * 0.5)
@@ -41,7 +41,7 @@ COUNT = {"pass": 0, "fail": 0}
 
 
 # ---------------------------------------------------------------------------------------------
-# firmware-main's words (copied from diag/m_ifdsp.c, the lines are cited)
+# firmware-main's words (copied from main/diag/m_ifdsp.c, the lines are cited)
 # ---------------------------------------------------------------------------------------------
 def w22(code):                                     # build(), line 169: 0x22000013 | code << 16 | code << 8
     return 0x22000013 | code << 16 | code << 8

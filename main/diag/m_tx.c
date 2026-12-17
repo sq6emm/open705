@@ -1,6 +1,6 @@
 /* open705 diagnostic firmware - transmit module: `tx on | off | power | freq | timeout | status | calc | cal | page`
  * and the LCD page TX. The stock RX -> TX -> RX sequence, its values and where each comes from are written
- * down in diag/M_TX.md; the section numbers in the comments below refer to it. Everything marked
+ * down in main/diag/M_TX.md; the section numbers in the comments below refer to it. Everything marked
  * "replicated from stock" is done because the stock firmware does it, without its purpose being known.
  *
  * Transmit stays behind the arm word of the console (`tx-arm ...`, main.c): every function that drives a
@@ -875,7 +875,7 @@ void m_tx_poll(void)
             if (X.vd_f != vd0 || X.level != lv0) retune_power();
         }
     }
-    /* 08M, own chain: our IF-DSP ends a transmission 1.0 s after the last word 00 (ifdsp/RADIO_TEST.md 23A refresh rule):
+    /* 08M, own chain: our IF-DSP ends a transmission 1.0 s after the last word 00 (dsp/RADIO_TEST.md 23A refresh rule):
      * the current word 00 again every 200 ms while keyed. A stalled loop (> 1 s) therefore un-keys at the DSP by itself. */
     if (mtx_state == 2 && X.own && t - X.t_w00 >= 200u) {
         uint32_t v;
@@ -1010,7 +1010,7 @@ void m_tx_cmd(char *arg)
     } else if (streq(sub, "off")) {
         if (!mtx_state && !X.active) dprintf("tx: already off");
         else stop(WHY_CMD, 0, 0);
-    } else if (streq(sub, "peek")) {                         /* 08P: our IF-DSP's state while keyed (drv/ifdsp.c ifd_report: raw polls -
+    } else if (streq(sub, "peek")) {                         /* 08P: our IF-DSP's state while keyed (main/drivers/ifdsp.c ifd_report: raw polls -
                                                               * class 2 = transmitting - and debug words, E000000d SPCTL2 030189f1 = TX SPORT on) */
         if (!X.dsp) { dprintf("tx peek: the IF-DSP is not up (tx on first; tx timeout 10 gives time)"); return; }
         dprintf("tx peek: state %d, word 00 taken last %08x, wanted %08x", mtx_state, mtx_w00, mtx_w00_want);
@@ -1027,7 +1027,7 @@ void m_tx_cmd(char *arg)
             if (ifd_dbg_raw(0xE0000012u, &dv)) dprintf("ifdsp peek: E0000012 -> %08x  TXERR %u, TX words dropped %u (23I / 23J)", dv, (unsigned)(dv >> 24) & 1u, (unsigned)(dv & 0xFFFFFFu));
             else dprintf("ifdsp peek: E0000012 -> no reply  TXERR << 24 | TX words dropped (23I / 23J)");
         }
-        {   /* 08T: 23K's key-time words E0000013..1B (ifdsp/RADIO_TEST.md 23K), sampled while keyed */
+        {   /* 08T: 23K's key-time words E0000013..1B (dsp/RADIO_TEST.md 23K), sampled while keyed */
             static const char *const kn[9] = { "SPCTL2 right after the key's enable write (want ..4189F1)", "SPCTL2 1 ms later (DXS_A in bits 31..30)",
                 "words written to TXSP2A in the first 1 ms (~96 if A shifts)", "words written since the key", "SRU_CLK0 at the key (want 06318C63)",
                 "SRU_FS0 at the key", "SRU_PIN0 at the key (want 04C61794)", "SRU_PBEN0 at the key", "largest backlog << 16 | frames without progress" };
@@ -1038,7 +1038,7 @@ void m_tx_cmd(char *arg)
                 if (mtx_state == 2 && (k & 3u) == 3u && (mtx_w00_want & 0x00800000u)) mtx_dsp_word(mtx_w00_want);   /* (the key word in between) */
             }
         }
-        {   /* 08U: 23M's microphone-path words E000001C..22 and the codec log E0000023..49 (ifdsp/RADIO_TEST.md 23M) */
+        {   /* 08U: 23M's microphone-path words E000001C..22 and the codec log E0000023..49 (dsp/RADIO_TEST.md 23M) */
             static const char *const mn[7] = { "largest |IN_MIC| since the key", "largest |IN_MIC| since power-up", "words read from RXSP3B since power-up (~96000/s)",
                 "SPCTL3 now (want ..4189F1; 28..27 DXS_B, 26 DERR_B)", "SRU_DAT1 (want 05012189)", "SRU_PBEN3 (want 0101F79B)", "codec register writes logged (39 = both complete)" };
             uint32_t mv;

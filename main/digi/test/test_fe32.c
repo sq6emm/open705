@@ -1,4 +1,4 @@
-/* test_fe32.c - front end for the IF-DSP's 32-bit IQ streams (ifdsp/CONTRACT.md 6.3): scaling, pass band, image and
+/* test_fe32.c - front end for the IF-DSP's 32-bit IQ streams (dsp/CONTRACT.md 6.3): scaling, pass band, image and
  * alias rejection, side-band sense, group delay, block-floating gain, clipping, 16 / 32-bit equivalence, the s16
  * converter for the LF time decoders, FT8 end to end at three input levels.
  * Usage: test_fe32 [unit] [ft8]   (default: both) */

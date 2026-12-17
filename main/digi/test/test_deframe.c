@@ -1,4 +1,4 @@
-/* test_deframe.c - the IF-DSP IQ-stream deframer (digi_deframe.h, ifdsp/CONTRACT.md 6): replies, lock at every start,
+/* test_deframe.c - the IF-DSP IQ-stream deframer (digi_deframe.h, dsp/CONTRACT.md 6): replies, lock at every start,
  * I / Q order and exact values, sequence loss / repeats / wrap, slipped and added words, SETTLING, TX, strict / lax
  * validation, RJ24, modes 1 / 3 (counter, tags, bad_max, TAG_ONLY), format change, the modes mask, block-size
  * invariance, lost_audio, garbage, a randomized fuzz, and end to end into digi_fe_run32 (tones, FT8).

@@ -1,5 +1,5 @@
-/* open705 release installer - the decisions, without hardware (inst/policy.c). Compiled into the installer and, on
- * the host, into the unit and fuzz tests emu/inst/test_policy.c (./test_all.sh rel-policy, ASan + UBSan). */
+/* open705 release installer - the decisions, without hardware (main/installer/policy.c). Compiled into the installer and, on
+ * the host, into the unit and fuzz tests emu/inst/test_policy.c (scripts/test_all.sh rel-policy, ASan + UBSan). */
 #ifndef INST_POLICY_H
 #define INST_POLICY_H
 #include <stdint.h>
@@ -10,7 +10,7 @@
  * PKG_T_LZSS only on FWMAIN / SUBAPP and only with the "LZS1" header and 1 <= osz <= 4 MiB, CRC-32 + SHA-256 of every part. Reads nothing outside b[0 .. blen). NULL = good, else the reason. */
 const char *pkg_check(const uint8_t *b, uint32_t blen);
 
-/* LZSS of the bootloader body format (svc/blupd.c lzss(): Okumura, 4 KiB window, r = 0xFEE): decodes at most osz bytes
+/* LZSS of the bootloader body format (main/bootloader/core/blupd.c lzss(): Okumura, 4 KiB window, r = 0xFEE): decodes at most osz bytes
  * from src[0 .. csz), never reads outside it; returns the bytes written, *used (if not NULL) = stream bytes consumed. */
 uint32_t lzss_dec(uint8_t *dst, uint32_t osz, const uint8_t *src, uint32_t csz, uint32_t *used);
 

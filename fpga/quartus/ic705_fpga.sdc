@@ -8,7 +8,7 @@ derive_pll_clocks
 derive_clock_uncertainty
 
 # ADC data: DDR, EDGE-aligned (corrected 2026-12-08). ICOM's DSP writes AD9266 register 0x17 = 00
-# (no DCO delay; ifdsp/CONVERTERS.md 8.3), so the data change on the DCO edges: tSKEW -0.53..+0.72 ns
+# (no DCO delay; dsp/CONVERTERS.md 8.3), so the data change on the DCO edges: tSKEW -0.53..+0.72 ns
 # (AD9266 Table 4) plus +-0.5 ns board. Launch = a virtual copy of the DCO at the pin. Each register
 # samples the half launched at the OPPOSITE edge before it: rise -> fall (r_neg) and fall -> rise
 # (r_pos), setup only; the hold check is against the transition at the capture edge itself

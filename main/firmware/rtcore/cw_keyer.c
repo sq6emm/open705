@@ -1,7 +1,7 @@
 /* open705 - CW keyer core: straight key, bug, iambic A / B, paddle reverse, weight, ratio, dot / dash memory.
  * See cw_keyer.h for the timing rules and docs/CW_KEYER.md section 3 for the definitions of the modes.
  *
- * Iambic, as implemented here (one definition, tested in diag/host/cw_keyer_test.c):
+ * Iambic, as implemented here (one definition, tested in main/diag/host/cw_keyer_test.c):
  *  - From idle, the first closed paddle starts its element at once (both in the same sample: dot first).
  *  - The paddles are watched during the whole element period (mark + the space after it). The OPPOSITE element is
  *    latched for "next" when its paddle

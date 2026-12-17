@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one step of an FPGA/DSP probe in the emulator and show what the console would show, the
 model's event trace and its verdict - the dry run of a hardware session.
-    python3 emu/dspfpga/run_probe.py fpga_cfg 2        (in the tools container, after ./build.sh)
+    python3 emu/dspfpga/run_probe.py fpga_cfg 2        (in the tools container, after scripts/build.sh)
     python3 emu/dspfpga/run_probe.py dsp_boot 1 [options] [skip]
 The confirmation words are typed automatically; the hold phase is ended with `q` after its first report.
 IC553_IMAGE=<2 MiB dump> uses that file instead of the content decoded from inputs/705E140.dat."""

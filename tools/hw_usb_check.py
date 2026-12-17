@@ -6,7 +6,7 @@
 Run it on the PC the radio is plugged into, after the bootloader was installed and stays in its menu.
 Without -p the port is found by USB id 1209:0705; --wait keeps looking for that long.
 
-It exercises what the emulator cannot prove about the USB console (svc/usb/README.md, "Not
+It exercises what the emulator cannot prove about the USB console (main/bootloader/core/usb/README.md, "Not
 verifiable without hardware"): enumeration and the VBUS0 sense path, 1/2/3-byte FIFO tails,
 payloads around and at multiples of the 64-byte packet size, a larger transfer checked against the
 radio's own CRC, and that the link stays up meanwhile. Every block is fresh random data, so data
@@ -201,7 +201,7 @@ def main():
         time.sleep(0.5)
     if not port:
         print("no %s:%s device. Hub (0451:2046) visible but no monitor = controller/attach problem, see the usb: lines\n"
-              "in \\OPEN705\\LOG.TXT; nothing at all = UPWS / VBUS sense (svc/usb/README.md)." % (VID, PID))
+              "in \\OPEN705\\LOG.TXT; nothing at all = UPWS / VBUS sense (main/bootloader/core/usb/README.md)." % (VID, PID))
         return 3
     print("port %s" % port)
     tr = None

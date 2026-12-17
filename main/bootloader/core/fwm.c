@@ -6,7 +6,7 @@
  *
  * Boot attempts (state block 0x0F0000, program-only, erased only when the bootloader is installed):
  *   0x0F0000-0x0F7FFF  bit i = 0: boot attempt i was started (the bootloader clears it before the hand-over)
- *   0x0F8000-0x0FFFFF  bit i = 0: attempt i was confirmed by firmware-main (svc/blsvc.c), or forgiven
+ *   0x0F8000-0x0FFFFF  bit i = 0: attempt i was confirmed by firmware-main (main/bootloader/core/blsvc.c), or forgiven
  *                      by the bootloader after a new firmware-main was installed
  * "Unconfirmed in a row" = the number of newest attempts whose confirm bit is still 1. Three of
  * them -> the bootloader stays in its menu. 262144 attempts fit; after that starts are not counted. */

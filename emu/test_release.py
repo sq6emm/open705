@@ -48,7 +48,7 @@ def sdcard_copy_identical():
     assert open(os.path.join(REL, "sdcard", "recovery.dat"), "rb").read() == B
 
 
-def b_is_fwm_for_bootloader():             # what bootloader 0.2's fwinstall / recovery check (svc/fwm.c fwm_hdr_bad + CRC + SHA)
+def b_is_fwm_for_bootloader():             # what bootloader 0.2's fwinstall / recovery check (main/bootloader/core/fwm.c fwm_hdr_bad + CRC + SHA)
     f = fwmpack.check(B)
     assert f["load"] == 0x20100000 and f["entry"] == 0x20100000 and f["length"] + 256 == len(B) and f["length"] <= 9 << 20
     assert len(f["version"]) < 32 and VER in f["version"]
@@ -68,14 +68,14 @@ def b_parts():
     assert not any(o in n for o in OLD_TEXTS) and b" ".join(ICOM_TEXT.split()) in b" ".join(n.split()), "NOTICE: the ICOM statement"
 
 
-def installer_text_accurate():             # the installer's own notice (inst/main.c inst_notice) and screen line
+def installer_text_accurate():             # the installer's own notice (main/installer/main.c inst_notice) and screen line
     k, b = bundle_of(B)
     code = B[256:256 + k]
     assert not any(o in code for o in OLD_TEXTS), "old text still in the installer"
     assert ICOM_TEXT in code, "installer notice"
 
 
-def bundle_flags_bl_update_off():          # normal release: the package does NOT allow a bootloader write (inst/pkg.h PKG_F_BL_UPDATE)
+def bundle_flags_bl_update_off():          # normal release: the package does NOT allow a bootloader write (main/installer/pkg.h PKG_F_BL_UPDATE)
     k, b = bundle_of(B)
     assert b["flags"] == 0, "flags %x" % b["flags"]
     b2 = dict(b, flags=M.PKG_F_BL_UPDATE)
@@ -135,7 +135,7 @@ def readme_order_blupdate_first():         # the owner's radio runs 0.2: (1) blu
     assert 0 <= i < j, "README: blupdate first, then package B"
 
 
-def crafted_bundles_python():              # mkrelease.parse_bundle applies the installer's bounds (inst/policy.c pkg_check)
+def crafted_bundles_python():              # mkrelease.parse_bundle applies the installer's bounds (main/installer/policy.c pkg_check)
     k, b = bundle_of(B)
     good = bytearray(B[256 + k:])
     def reseal(x):
@@ -263,7 +263,7 @@ def size_rule_check_refuses_34_blocks():   # mkrelease check: the layout v06 fir
     except AssertionError as e: assert "aux_len" in str(e) or "verified" in str(e), e
 
 
-def b_parts_compressed():                  # FWMAIN + SUBAPP stored LZSS (inst/pkg.h PKG_T_LZSS), decoded = the build inputs
+def b_parts_compressed():                  # FWMAIN + SUBAPP stored LZSS (main/installer/pkg.h PKG_T_LZSS), decoded = the build inputs
     k, b = bundle_of(B)
     for t in (M.T_FWMAIN, M.T_SUBAPP):
         p = b["parts"][t]
@@ -274,7 +274,7 @@ def b_parts_compressed():                  # FWMAIN + SUBAPP stored LZSS (inst/p
     assert not b["parts"][M.T_NOTICE]["lzss"]
     fw = os.path.join(ROOT, "out", "fw", "OPEN705_%s.FWM" % VER)
     if os.path.exists(fw): assert b["parts"][M.T_FWMAIN]["data"] == open(fw, "rb").read(), "FWMAIN decoded != " + fw
-    sub = os.path.join(ROOT, "subcpu", "out", "open705_sub_diag.bin")
+    sub = os.path.join(ROOT, "sub", "out", "open705_sub_diag.bin")
     if os.path.exists(sub): assert b["parts"][M.T_SUBAPP]["data"] == open(sub, "rb").read(), "SUBAPP decoded != " + sub
     # a damaged stream with the part re-sealed (CRC + SHA-256 of the stored bytes): refused by the decoder or the fwm check
     pay = bytearray(B[256 + k:])

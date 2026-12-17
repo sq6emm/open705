@@ -5,7 +5,7 @@
     mkrelease.py pack   <ver> <inst.bin> <bundle.bin> <icom_ref.dat> <outdir> [--allow-bl-update]
     mkrelease.py check  <outdir>/<A.dat> <outdir>/<B.dat> [<icom_ref.dat>] [--allow-bl-update]
 
-bundle  the parts the installer carries (inst/pkg.h): bootloader region image (trailing FF trimmed), product firmware-main
+bundle  the parts the installer carries (main/installer/pkg.h): bootloader region image (trailing FF trimmed), product firmware-main
         (.fwm as built), open sub-CPU application (0x2000..0xFFFF), GPL-3 notice. Firmware-main and sub-CPU are stored
         LZSS-compressed (PKG_T_LZSS, "LZS1" + osz + stream in the bootloader body format; the installer decodes them
         into RAM) so that package B fits the verified package A layout (size rule below).
@@ -38,9 +38,9 @@ STOCK_DAT_MD5 = "2c9c1d7f3fc80ef173e01d841cd1248a"            # 705E140.dat: the
 PKG_MAGIC, PKG_HDR_LEN = b"O705PKG1", 512
 T_BOOTLOADER, T_FWMAIN, T_SUBAPP, T_NOTICE = 1, 2, 3, 4
 BL_MIN = 0x200
-PKG_F_BL_UPDATE = 0x1                                         # inst/pkg.h: "bootloader update allowed" - off in a normal release
+PKG_F_BL_UPDATE = 0x1                                         # main/installer/pkg.h: "bootloader update allowed" - off in a normal release
 PKG_FLAGS_KNOWN = PKG_F_BL_UPDATE
-PKG_T_LZSS, PKG_LZ_MAGIC, PKG_PART_MAX = 0x8000, b"LZS1", 0x400000   # inst/pkg.h: part stored LZSS-compressed
+PKG_T_LZSS, PKG_LZ_MAGIC, PKG_PART_MAX = 0x8000, b"LZS1", 0x400000   # main/installer/pkg.h: part stored LZSS-compressed
 LZ_TYPES = (T_FWMAIN, T_SUBAPP, T_BOOTLOADER)                # the parts stored compressed (the installer decodes them; BOOTLDR since 20261217v01)
 # Package A layout ICOM's updater was verified with (emulator T5b v14/v15/v17, docs/RELEASE_PACKAGES.md "Size rule"):
 # main_len 0x210000 = range 1 0x000000-0x0FFFFF (bootloader region) + range 2 0x100000-0x20FFFF (package B), 33 blocks.
@@ -94,14 +94,14 @@ def pkg_header(ver, model_key, parts, flags=0):
 
 
 def lz_encode(data):
-    """a PKG_T_LZSS part: "LZS1", u32 osz, LZSS stream (inst/pkg.h); round trip checked here"""
+    """a PKG_T_LZSS part: "LZS1", u32 osz, LZSS stream (main/installer/pkg.h); round trip checked here"""
     s = PKG_LZ_MAGIC + struct.pack("<I", len(data)) + lzss_compress(data)
     assert lz_decode(s) == data, "LZSS round trip"
     return s
 
 
 def lz_decode(s):
-    """inst/policy.c pkg_part_get(): exactly osz bytes from exactly the whole stream, else ValueError"""
+    """main/installer/policy.c pkg_part_get(): exactly osz bytes from exactly the whole stream, else ValueError"""
     if len(s) < 9 or s[:4] != PKG_LZ_MAGIC: raise ValueError("compressed part header")
     osz = struct.unpack_from("<I", s, 4)[0]
     if not 0 < osz <= PKG_PART_MAX: raise ValueError("compressed part size")
@@ -112,7 +112,7 @@ def lz_decode(s):
 
 
 def parse_bundle(b):
-    """-> dict; raises ValueError (the installer's step-1 rules, inst/policy.c pkg_check)"""
+    """-> dict; raises ValueError (the installer's step-1 rules, main/installer/policy.c pkg_check)"""
     if len(b) < PKG_HDR_LEN or b[:8] != PKG_MAGIC: raise ValueError("bundle magic / length")
     hl, n = struct.unpack_from("<II", b, 8)
     h = bytearray(b[:PKG_HDR_LEN]); want = struct.unpack_from("<I", h, 88)[0]; struct.pack_into("<I", h, 88, 0)
@@ -280,12 +280,12 @@ def scan_icom(windows, data, name):
 
 
 # Known, reviewed matches (docs/RELEASE_PACKAGES.md "No ICOM code - what the scan finds"): the limit per part and where they may lie.
-#   bootloader  0 since bootloader 0.3 (0.2 had 288 bytes in the start code RAM part, boot/cpu.S 0x800..: ICOM loader sequences;
+#   bootloader  0 since bootloader 0.3 (0.2 had 288 bytes in the start code RAM part, main/bootloader/start/cpu.S 0x800..: ICOM loader sequences;
 #               a 0.2 bootloader can no longer go into a release - the statement says "no ICOM code")
-#   firmware    RE tables (fw/rtcore/tx_tab.c tx_band, hamb; since 20261217v01 also fw/rtcore/cal.c cal_default 404 B, seen by the
+#   firmware    RE tables (main/firmware/rtcore/tx_tab.c tx_band, hamb; since 20261217v01 also main/firmware/rtcore/cal.c cal_default 404 B, seen by the
 #               48-byte scan after the layout moved): stock data tables, allowed as RE data (owner rule 2026-12-09); q65_perm (digi,
 #               the public WSJT-X Q65 permutation, 60 B) matching an ICOM index table by coincidence
-#   sub-CPU     lo_tab (subcpu/subfw): PLL LO register table, RE data
+#   sub-CPU     lo_tab (sub/subfw): PLL LO register table, RE data
 #   bootloader body (decompressed)  the body is LZSS-compressed inside the region, so "bootloader" alone cannot see it
 #               (review 2026-12-13, 7): scanned decompressed; only public constant tables may match (none counted)
 ICOM_MATCH_LIMITS = {"bootloader": (0, 0, 0), "bootloader body (decompressed)": (0, 0, 0),

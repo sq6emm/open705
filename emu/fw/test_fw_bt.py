@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Emulation tests of the product firmware's Bluetooth session (milestone M4, docs/M4_PLAN.md WP-C "BT stretch", docs/API.md 17:
-fw/rtcore/btcfg.c, bt_inc.c = diag/m_bt.c by inclusion, btsvc.c; MENU > Bluetooth in fw/app/menu.c): group `fw`, suite `fw-bt`.
+main/firmware/rtcore/btcfg.c, bt_inc.c = main/diag/m_bt.c by inclusion, btsvc.c; MENU > Bluetooth in main/firmware/app/menu.c): group `fw`, suite `fw-bt`.
 
-    ./dk.sh test python3 emu/fw/test_fw_bt.py [test ...]
+    scripts/dk.sh test python3 emu/fw/test_fw_bt.py [test ...]
 
 Rig: emu/fw/rxrig (receiver) or the transmit rig of test_fw_tx, with the HRM1016 replaced by emu/diag/models/m_bt_model (the QEMU
 model bt_hrm1016.c with its emulated peers: headset "ICOM BT-VS3", data device "QEMU-PHONE"; incoming_pair() = a device pairing

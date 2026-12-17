@@ -1,5 +1,5 @@
 /* open705 bootloader - reset code, exception entry, setjmp/longjmp, cycle counter.
- * Entry state (the bootloader's start code boot/stage.c; the same as ICOM's loader 0x20004840 tail):
+ * Entry state (the bootloader's start code main/bootloader/start/stage.c; the same as ICOM's loader 0x20004840 tail):
  * ARM state, SVC mode, IRQ/FIQ masked, MMU + D/I caches + branch prediction OFF, VBAR = 0x20005000,
  * SPIBSC0 in quad XIP read mode, SP = boot loader stack (replaced here at once). */
     .syntax unified

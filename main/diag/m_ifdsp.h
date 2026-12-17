@@ -1,9 +1,9 @@
-/* open705 - module IF-DSP + FPGA signal chain in RECEIVE (m_ifdsp.c). Protocol, sources, confidence: diag/M_IFDSP.md.
+/* open705 - module IF-DSP + FPGA signal chain in RECEIVE (m_ifdsp.c). Protocol, sources, confidence: main/diag/M_IFDSP.md.
  * Console: `ifdsp <subcommand>`; tests: group m_ifdsp (m_ifdsp_rows.h). */
 #ifndef M_IFDSP_H
 #define M_IFDSP_H
 #include <stdint.h>
-#include "ifdsp.h"                          /* drv/ifdsp.h: the command link, struct mif_meter (M1.2) */
+#include "ifdsp.h"                          /* main/drivers/ifdsp.h: the command link, struct mif_meter (M1.2) */
 
 enum { MIF_LSB, MIF_USB, MIF_CW, MIF_CWR, MIF_RTTY, MIF_RTTYR, MIF_AM, MIF_FM, MIF_WFM, MIF_DV, MIF_NMODES };   /* = stock mode index */
 enum { MIF_OK = 0, MIF_E_OFF = -1, MIF_E_ARG = -2, MIF_E_LINK = -3, MIF_E_REFUSED = -4, MIF_E_BOOT = -5, MIF_E_LOST = -6, MIF_E_BUSY = -7 };
@@ -12,7 +12,7 @@ enum { MIF_AGC_OFF, MIF_AGC_FAST, MIF_AGC_MID, MIF_AGC_SLOW };
 #define MIF_F_MIN  30000u
 #define MIF_F_MAX  470000000u
 
-/* struct mif_meter (S-meter, noise, polls / replies): drv/ifdsp.h */
+/* struct mif_meter (S-meter, noise, polls / replies): main/drivers/ifdsp.h */
 
 /* receiver control API (every call: MIF_OK or MIF_E_*). All of them only change the parameter block and send the words
  * that changed, as the stock firmware does. */
@@ -50,7 +50,7 @@ int  mif_stone_key(int down);                           /* MIF_OK, MIF_E_REFUSED
 int  mif_dsp_caps(void);                                /* the low 16 bits (vv cc) of the 7E 00 reply FE 4F vv cc, -1 none (ICOM's program / receiver off) */
 int  mif_lent(void);                                    /* 08Q: 1 = the receiver is lent to another module (its link: hands off) */
 int  mif_caps_now(void);                                /* 08Q: 7E 00 asked again now (polled); vv cc, -1 = the DSP does not answer */
-#define MIF_CAP_TX            0x0002u                   /* bit 1: transmit compiled in AND enabled (ifdsp/CONTRACT.md 7) */
+#define MIF_CAP_TX            0x0002u                   /* bit 1: transmit compiled in AND enabled (dsp/CONTRACT.md 7) */
 #define MIF_CAP_STONE         0x0080u                   /* bit 7: side tone in receive (23E / 23F / 23G / 23H / 24A / 24B) */
 #define MIF_CAP_CARRIER_LEVEL 0x8000u                   /* bit 15 (top bit of vv): TX attenuation word 7E 05 00 LL, LL 0..60 dB (23G / 23H: FE4F81E7;
                                                          * 0 in the receive-only images) - `tx mindrive` 7E050020 and `fpga aa` need it */

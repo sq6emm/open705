@@ -1,4 +1,4 @@
-/* probe xipcheck - the XIP-after-write experiment of `flash xipcheck` (svc/xipchk.c) for a radio that
+/* probe xipcheck - the XIP-after-write experiment of `flash xipcheck` (main/bootloader/core/xipchk.c) for a radio that
  * still runs bootloader 0.2 (70f2a8882957): the same code, run through the monitor's `go`.
  *
  *   go 0x20100000            asks for the word SCRATCH on the console (30 s), then runs the experiment:
@@ -10,12 +10,12 @@
  *
  * The one probe that writes flash (docs/PROBES.md: "never in any probe: flash" - this is the documented
  * exception, owner's request 2026-12-13: prove the XIP hypothesis on the scratch block before blupdate).
- * Built against a given bootloader build (probes/Makefile SVCB=...): for the radio, against the kept 0.2
+ * Built against a given bootloader build (main/probes/Makefile SVCB=...): for the radio, against the kept 0.2
  * build build/stale_bl02_70f2a8882957 (see docs/BOOTLOADER.md "XIP check"). */
 #include "probe.h"
 #include "svcapi.h"
 #define XC_PROBE
-#include "../../svc/xipchk.c"
+#include "../../bootloader/core/xipchk.c"
 
 const char probe_name[] = "xipcheck";
 const uint32_t probe_default_seconds = 120;

@@ -1,6 +1,6 @@
 /* open705 diagnostic firmware 0.6 - RECEIVE path control: band-pass filter, low-pass filter relays,
  * pre-amplifier, attenuator, for every row of the stock band table. Bit map, sources and confidence:
- * diag/RF_PATH.md. Console: band, bpf, lpf, preamp, att, rfpath, rfoff; test `bands` (group rf).
+ * main/diag/RF_PATH.md. Console: band, bpf, lpf, preamp, att, rfpath, rfoff; test `bands` (group rf).
  *
  * Receive only. This file has no transmit function: it never touches SCTXS / TRAS, sends nothing to
  * the sub-CPU, never selects the MAIN unit's DAC IC111 (POCV / DRIV / ICCV: DMSTB is held high for as long as RESL

@@ -1,9 +1,9 @@
 /* open705 diagnostic firmware - transmit module: command words to the IF-DSP that the receive-only guard of
- * probes/audio_common/dsplink.c (dl_send / dl_allowed) refuses by design: word 00 with bit 23 (transmit) / bit 4
+ * main/probes/audio_common/dsplink.c (dl_send / dl_allowed) refuses by design: word 00 with bit 23 (transmit) / bit 4
  * (modulation), word 22 with a transmit mode code, ... The link itself (RSPI3 set-up, HSK0, reply polling) is the
  * probe library's, unchanged (dl_init / dl_hsk0 / dl_poll); only the 4-byte shift is repeated here because the
  * library keeps it static. Called by m_tx.c only, which is armed-only (tx-arm). A file of its own: the register
- * macros collide with those of probes/dsp_common/dspfpga.h. */
+ * macros collide with those of main/probes/dsp_common/dspfpga.h. */
 #include "dsplink.h"
 #include "m_tx.h"
 

@@ -1,6 +1,6 @@
-/* open705 product firmware - operator application (fw/app). Talks to the RT-core only through fw/api (api.h: commands, events,
+/* open705 product firmware - operator application (main/firmware/app). Talks to the RT-core only through main/firmware/api (api.h: commands, events,
  * the scope stream ring, the clock word; o705api.h: the messages). M1.5: the full operator UI of diag (layout-file screens,
- * themes, Nunito fonts, meters, scope, menu) on these interfaces - ui.h. This header is what fw/main.c sees of the application. */
+ * themes, Nunito fonts, meters, scope, menu) on these interfaces - ui.h. This header is what main/firmware/main.c sees of the application. */
 #ifndef APP_H
 #define APP_H
 #include "api.h"

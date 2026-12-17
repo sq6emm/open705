@@ -1,5 +1,5 @@
-/* open705 product firmware - the probe runtime interface (probes/common/probe.h) for the shared hardware sources
- * compiled in unchanged: probes/common/lcd.c and drv/subcpu.c. Same role as diag/prshim.c; here there is no
+/* open705 product firmware - the probe runtime interface (main/probes/common/probe.h) for the shared hardware sources
+ * compiled in unchanged: main/probes/common/lcd.c and main/drivers/subcpu.c. Same role as main/diag/prshim.c; here there is no
  * console, no test time limit and the watchdog always runs (fed by every wait). */
 #include "probe.h"
 #include <string.h>

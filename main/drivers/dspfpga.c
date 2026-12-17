@@ -1,18 +1,18 @@
 /* open705 driver - FPGA (IC521) configuration and IF-DSP (SHARC IC202) boot, the IC553 read, the DV-DSP (C5517) start, and the
  * hardware side of module m_boot (passive serial from RAM, SHARC boot from RAM, discovery / debug read-out, A7 / A8 / AA words).
- * Milestone M1.2 (docs/M1_SPLIT_PLAN.md 1): this unit = diag/t_dsp.c without its tests + diag/m_ifdsp_glue.h +
- * diag/m_audio_glue.h + diag/m_boot_glue.h, moved here unchanged (one compilation unit, as before: the bit-banged loops
+ * Milestone M1.2 (docs/M1_SPLIT_PLAN.md 1): this unit = main/diag/t_dsp.c without its tests + main/diag/m_ifdsp_glue.h +
+ * main/diag/m_audio_glue.h + main/diag/m_boot_glue.h, moved here unchanged (one compilation unit, as before: the bit-banged loops
  * mb_dclk_byte / mb_fpga_ram and the SHARC boot loops ifdsp_stream / mb_sharc_ram stay static here, so their code is what it was).
- * The tests of group dsp (fpgaid, fpga, ifdsp, dvdsp, beep) stay in diag/t_dsp.c and use what dspfpga.h exports.
+ * The tests of group dsp (fpgaid, fpga, ifdsp, dvdsp, beep) stay in main/diag/t_dsp.c and use what dspfpga.h exports.
  * Hooks the image provides (diag: m_boot.c): m_boot_keep_end(), mb_tx_pair().
  *
  * The sequences are the verified probe code, compiled in unchanged:
- *   probes/dsp_common/dspfpga.h   RSPI4 + IC553 read-only (opcodes 03 / 9F only), FPGA Passive Serial
+ *   main/probes/dsp_common/dspfpga.h   RSPI4 + IC553 read-only (opcodes 03 / 9F only), FPGA Passive Serial
  *                                 (stock FUN_2011d1d4), RSPI3 boot-select word (FUN_20119520)
- *   probes/dsp_boot/main.c        C5517 start (FUN_2011d328)                              - by inclusion
- *                                 below, its probe_main renamed and unused, as probes/audio_common/boot.h does
- *   probes/audio_common/dsplink.c IF-DSP command link + the receive-only word guard dl_allowed()  (drv/dsp_link_inc.c)
- *   probes/audio_common/aud.c     aud_clock_check(): the 48 kHz word clock of the audio link      (drv/dsp_aud_inc.c)
+ *   main/probes/dsp_boot/main.c        C5517 start (FUN_2011d328)                              - by inclusion
+ *                                 below, its probe_main renamed and unused, as main/probes/audio_common/boot.h does
+ *   main/probes/audio_common/dsplink.c IF-DSP command link + the receive-only word guard dl_allowed()  (main/drivers/dsp_link_inc.c)
+ *   main/probes/audio_common/aud.c     aud_clock_check(): the 48 kHz word clock of the audio link      (main/drivers/dsp_aud_inc.c)
  * Three things are this file's own, each where the probe code is narrower than what stock does (found when the
  * tests met the QEMU machine, whose DSP side runs Icom's programs and whose models follow the stock sequences;
  * emu/diag/dsprig.py has both boards):
@@ -27,7 +27,7 @@
  * Description, service-manual pages and what is an assumption: docs/DSP_FPGA_BOOT.md, docs/RX_CONTROL.md.
  *
  * Rails: the callers hold PWRS (diag: every test of group dsp has TF_PWRS, so the runner raises PWRS with the stock idle
- * pin set - probes/common/rails.c: nCONFIG, DRESD, DRESDD, DSP_PD, SCTXS, TRAS, RESL low; DMSTB / DPSTB inputs - and the
+ * pin set - main/probes/common/rails.c: nCONFIG, DRESD, DRESDD, DSP_PD, SCTXS, TRAS, RESL low; DMSTB / DPSTB inputs - and the
  * watchdog guard). The probes' own df_rails_on() / df_rails_off() are not used (they would switch PWRS under the runner);
  * dsp_begin() / dsp_end() do what those do around the rail: input buffers of this subsystem on, and at the
  * end - on every path - RSPI0/3/4 off, FPGA and both DSPs back in reset, the pins back at the idle set.
@@ -63,7 +63,7 @@ static void dsp_sdlog(const char *fmt, ...)
 #undef pr_sdlog
 #include "dsplink.h"
 #include "aud.h"
-#include "dspfpga.h"                    /* (drv/dspfpga.h: this unit's exported side; the probe header above is ../probes/dsp_common/dspfpga.h) */
+#include "dspfpga.h"                    /* (main/drivers/dspfpga.h: this unit's exported side; the probe header above is ../probes/dsp_common/dspfpga.h) */
 
 #define REG_DV       0x000000u      /* C5517 boot tables */
 #define REG_SHARC    0x040000u      /* SHARC program */
@@ -195,7 +195,7 @@ static int dsp_fpga(struct tctx *c, int *st, struct df_cfg *cfg, int for_dsp)
 }
 
 /* ---- SHARC boot: stock FUN_2011d3e0 with its two handlers (SPRI4 0x2011d378, HSK0 pin interrupt 0x2011d35c),
- * polled. This is sharc_boot() of probes/dsp_boot with ONE difference, which is why it is repeated here: in stock
+ * polled. This is sharc_boot() of main/probes/dsp_boot with ONE difference, which is why it is repeated here: in stock
  * the handlers only stop and resume the clocking on HSK0, while the MAIN LOOP watches HSK1 all the time and ends
  * the transfer when it goes low. The probe waits for HSK0 alone during a pause, so a program that takes HSK0 low
  * (its "no reply" level) before it takes HSK1 low would hang that wait for 2 s and be reported as a stalled boot.
@@ -274,7 +274,7 @@ int dsp_ifboot(struct tctx *c, int *st, struct shb *b)
     if (!mb_dsp_len && !dsp_source(c, st, REG_SHARC, "IF-DSP program")) return 0;
     if (!dsp_fpga(c, st, &cfg, 1)) return 0;
     df_rspi3_setup();
-    if (ifdsp_stream(b)) { pr_delay_ms(50); return 1; }             /* 50 ms: probes/audio_common/boot.h */
+    if (ifdsp_stream(b)) { pr_delay_ms(50); return 1; }             /* 50 ms: main/probes/audio_common/boot.h */
     *st = t_fail(c, "IF-DSP boot: %s, 0x%x bytes, %u pauses", b->why, b->count, b->paused);
     return 0;
 }
@@ -310,8 +310,8 @@ void ver3(char *o, uint32_t v)                               /* F0333036 -> "3.0
     o[0] = a >= 0x20 && a < 0x7F ? a : '?'; o[1] = '.'; o[2] = b >= 0x20 && b < 0x7F ? b : '?'; o[3] = d >= 0x20 && d < 0x7F ? d : '?'; o[4] = 0;
 }
 
-/* ==================================================================== receiver bring-up (was diag/m_ifdsp_glue.h) */
-/* module m_ifdsp - the two entry points the receiver (diag/m_ifdsp.c) needs from the bring-up above
+/* ==================================================================== receiver bring-up (was main/diag/m_ifdsp_glue.h) */
+/* module m_ifdsp - the two entry points the receiver (main/diag/m_ifdsp.c) needs from the bring-up above
  * (FPGA configuration + SHARC boot).
  * The receiver may stay on across console commands while other tests of group dsp run in between (they reset
  * FPGA and DSP and save / restore PIBC themselves): the port set of BEFORE the receiver is kept here. */
@@ -331,7 +331,7 @@ void mif_teardown(void)
     dsp_end();
 }
 
-/* ---- for the transmit module (diag/m_tx.c): the IF-DSP booted with the command link open / everything off again ---- */
+/* ---- for the transmit module (main/diag/m_tx.c): the IF-DSP booted with the command link open / everything off again ---- */
 int m_tx_dsp_boot(struct tctx *c)
 {
     struct shb b; uint32_t id = 0; int st = T_FAIL;
@@ -350,9 +350,9 @@ int m_tx_dsp_boot(struct tctx *c)
 }
 void m_tx_dsp_quit(void) { dl_off(); dsp_end(); }
 
-/* ==================================================================== audio session (was diag/m_audio_glue.h) */
-/* module AUDIO - what diag/m_audio_dsp.c needs from the bring-up and link helpers above for a session of its OWN, i.e.
- * when the receiver (diag/m_ifdsp.c) is not on. One copy of pibc_was[] (the saved port set) for every session. */
+/* ==================================================================== audio session (was main/diag/m_audio_glue.h) */
+/* module AUDIO - what main/diag/m_audio_dsp.c needs from the bring-up and link helpers above for a session of its OWN, i.e.
+ * when the receiver (main/diag/m_ifdsp.c) is not on. One copy of pibc_was[] (the saved port set) for every session. */
 int maud_boot(char *why, int cap, uint32_t *id)     /* 0 ok; 1 rails / idle set; 2 no DSP image (skip); 3 boot failed; 4 no identity */
 {
     static struct tctx c;
@@ -376,9 +376,9 @@ void maud_ver(char *o, uint32_t id) { ver3(o, id); }
 void maud_quit(void) { dl_off(); dsp_end(); }       /* link closed, FPGA and DSPs back in reset, idle pin set */
 void maud_quiet(void) { dl_off(); dsp_quiet(); }    /* after a CPU fault (the rails are off already) */
 
-/* ==================================================================== module m_boot hardware side (was diag/m_boot_glue.h) */
+/* ==================================================================== module m_boot hardware side (was main/diag/m_boot_glue.h) */
 /* module m_boot - the hardware side of `ic553 backup`, `fpga load`, `dsp load`, `fpga disc` (commands, files and
- * guards: diag/m_boot.c; description: diag/M_BOOT.md). It uses the verified bring-up above (dsp_begin / dsp_end, dsp_fpga, dsp_ifboot, the IC553 read of the probes).
+ * guards: main/diag/m_boot.c; description: main/diag/M_BOOT.md). It uses the verified bring-up above (dsp_begin / dsp_end, dsp_fpga, dsp_ifboot, the IC553 read of the probes).
  *
  * IC553 is only READ here, as everywhere in this image: opcodes 03 / 9F through df_flash_begin(), which refuses
  * every other one. There is no write-enable, program or erase opcode in this file, and none can be made from it:
@@ -1140,8 +1140,8 @@ int mb_aa_send(uint32_t w)
     return 1;
 }
 
-/* ==================================================================== for the tests of group dsp (diag/t_dsp.c)
- * The probe library's helpers are static (probes/dsp_common/dspfpga.h, probes/dsp_boot/main.c, not edited): reached through
+/* ==================================================================== for the tests of group dsp (main/diag/t_dsp.c)
+ * The probe library's helpers are static (main/probes/dsp_common/dspfpga.h, main/probes/dsp_boot/main.c, not edited): reached through
  * these. Nothing here is used by the bring-up above. */
 int dspf_fpga(struct tctx *c, int *st, struct dspf_cfg *o, int for_dsp)
 {

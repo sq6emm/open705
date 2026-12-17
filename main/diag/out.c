@@ -11,7 +11,7 @@ void wlan_con_tee(const char *s, uint32_t n);     /* module WLAN (m_wlan_app.c) 
 
 int con_space(void);                        /* con_inc.c */
 
-/* ---- RAM ring (same shape as svc/log.c: the harness reads `ring`) ---- */
+/* ---- RAM ring (same shape as main/bootloader/core/log.c: the harness reads `ring`) ---- */
 #define RING 0x8000
 char ring[RING];
 uint32_t ring_w, ring_n;

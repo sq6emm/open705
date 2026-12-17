@@ -1,6 +1,6 @@
-/* Host tests of the installer's decision logic (inst/policy.c): bundle bounds (crafted + random fuzz under ASan/UBSan),
+/* Host tests of the installer's decision logic (main/installer/policy.c): bundle bounds (crafted + random fuzz under ASan/UBSan),
  * the bootloader-write decision (package flag + \OPEN705\ALLOW_BL.TXT token + full build ids + bl_min), and the
- * bootloader write retry loop that replaced stay(). Run by emu/inst/run_policy.sh (./test_all.sh rel-policy).
+ * bootloader write retry loop that replaced stay(). Run by emu/inst/run_policy.sh (scripts/test_all.sh rel-policy).
  *
  *   test_policy [<bundle.bin>]      the optional real bundle (build/release/<ver>/bundle.bin) must pass pkg_check too */
 #include <stdio.h>
@@ -13,7 +13,7 @@
 static int n_ok, n_fail;
 #define CHECK(c, ...) do { if (c) n_ok++; else { n_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
-uint32_t crc32_upd(uint32_t crc, const void *p, uint32_t n)         /* = svc/util.c */
+uint32_t crc32_upd(uint32_t crc, const void *p, uint32_t n)         /* = main/bootloader/core/util.c */
 {
     static uint32_t tab[256];
     const uint8_t *b = p;
@@ -291,7 +291,7 @@ static void t_lzss(void)
     v = lz_bundle(&blen, s6, 4, 7); r = lz_get(v, blen, 64, out, &n); CHECK(r != 0, "stream shorter than osz accepted"); free(v);
     { static const uint8_t s2[] = { 0x03, 'A', 'B' };                    /* two literals, osz 1: an item left over */
       v = lz_bundle(&blen, s2, 3, 1); r = lz_get(v, blen, 64, out, &n); CHECK(r != 0, "stream longer than osz (an item left over) accepted"); free(v); }
-    /* (osz ending inside the last back reference is accepted, as by svc/blupd.c: output bounded by osz, content checked by its own format) */
+    /* (osz ending inside the last back reference is accepted, as by main/bootloader/core/blupd.c: output bounded by osz, content checked by its own format) */
     { static const uint8_t s7[] = { 0x01, 'A', 0xEE, 0xF2, 0x00 };
       v = lz_bundle(&blen, s7, 5, 6); r = lz_get(v, blen, 64, out, &n); CHECK(r != 0, "trailing byte after the stream accepted"); free(v); }
     v = lz_bundle(&blen, s6, 3, 6); r = lz_get(v, blen, 64, out, &n); CHECK(r != 0, "truncated stream accepted"); free(v);

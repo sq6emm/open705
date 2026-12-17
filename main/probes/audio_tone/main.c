@@ -10,7 +10,7 @@
  *     mode 1  play: 1 kHz, `level` = peak amplitude in 16-bit units, default 328 (-40 dBFS),
  *             refused above 4096 (-18 dBFS); 2 s with 100 ms fade in / out, then silence, then stop
  *     mode 2  as mode 1, 400 Hz (a second pitch helps to tell the tone from an alert beep)
- *     mode 3  as mode 1, but first the receive word set of probes/rx_tune is sent to the IF-DSP (USB,
+ *     mode 3  as mode 1, but first the receive word set of main/probes/rx_tune is sent to the IF-DSP (USB,
  *             7.074 MHz, AF gate open, AF volume = options bits 8..15, default 0x10, at most 0x40) and
  *             the gate is closed again afterwards. A freshly booted DSP has its AF gate closed and
  *             volume 0 (stock default block), so this is the mode in which the tone can be heard.

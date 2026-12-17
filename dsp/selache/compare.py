@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run prog.bin (sel2sht.py) in sharc_run, read fir_out / sm_out / ex_out (sparse: every 4th word)
-and compare with the host run (ref.txt). Same criteria as ifdsp/cc/compare.py.
+and compare with the host run (ref.txt). Same criteria as dsp/cc/compare.py.
     compare.py DIR RUNNER"""
 import re
 import struct

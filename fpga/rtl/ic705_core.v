@@ -359,7 +359,7 @@ module ic705_core #(
 
     // ---------------- ADC control observation (2026-12-09): does the IF-DSP try to write the AD9266?
     // ICOM's program sends its ADC list with SCS_ADC (FLAG7, to C14 only) low and the data on its SPI
-    // master (RBT_CK_IF / RBT_DO_IF, SPIBAUD 10, a few MHz) [I, ifdsp/CONVERTERS.md 2]. We only listen.
+    // master (RBT_CK_IF / RBT_DO_IF, SPIBAUD 10, a few MHz) [I, dsp/CONVERTERS.md 2]. We only listen.
     reg [2:0] sa_s, sk_s, sd_s; reg [4:0] b2_lvl;
     reg [7:0] scs_n; reg [15:0] adc_spi_n; reg [23:0] adc_spi_sh, adc_spi_w;
     always @(posedge clk) begin
