@@ -39,6 +39,8 @@ export DK_PREFIX="${DK_PREFIX:-o705-dat}"
 ID=$( (find inst -type f | grep -v '/\.'; ls svc/util.c svc/sdhi.c svc/diskio.c svc/sha256.c svc/flash.c svc/svc.h svc/hw.h drv/subcpu.c drv/subprog.c \
         drv/subprog_hal_rza1.c drv/subprog.h drv/subprog_stub_blob.h probes/common/lcd.c fw/start.S fw/rtcore/prshim.c \
         tools/mkrelease.py tools/fwmpack.py tools/mkbl.py "$FWM" "$BLI" "$SUB") | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-12)
+# BUILD_ID_OVERRIDE=<id>: build the installer with this id instead (proof that a change moved files but not code)
+ID="${BUILD_ID_OVERRIDE:-$ID}"
 echo "release $VER, installer source id $ID"
 ./dk.sh rel-bundle python3 -I tools/mkrelease.py bundle "$VER" "$FWM" "$BLI" "$SUB" "$SUBV" "$B/bundle.bin" $BLA
 ./dk.sh rel-inst sh -c "make -s -C inst B=../$B BUNDLE=../$B/bundle.bin INST_VERSION=$VER BUILD_ID=$ID" > "$B/inst_build.log" 2>&1 || { cat "$B/inst_build.log"; exit 1; }

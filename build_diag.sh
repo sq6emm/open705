@@ -20,6 +20,8 @@ set -e
 cd "$(dirname "$0")"
 # build id = hash of every source that goes into the image -> identical sources = identical image
 ID=$(cat $(find diag drv svc/util.c svc/sha256.c svc/sdhi.c svc/diskio.c svc/fatfs svc/usb/usb0.h svc/include svc/hw.h svc/fsg.h probes/common probes/panel probes/dsp_common probes/audio_common probes/dsp_boot tools/bin2c.py tools/lay2c.py tools/fontgen.py tools/fonttool fonts -type f ! -path '*/__pycache__/*' | LC_ALL=C sort) | sha256sum | cut -c1-12)
+# BUILD_ID_OVERRIDE=<id>: build with this id instead (DIAG_PAYLOAD_ID / DIAG_VERSION_ID below still win)
+ID="${BUILD_ID_OVERRIDE:-$ID}"
 PID="${DIAG_PAYLOAD_ID:-$ID}"; VID="${DIAG_VERSION_ID:-$ID}"; OUT="${DIAG_OUT:-out/open705_diag.fwm}"
 B=build/diag; [ "$PID$VID$OUT" = "$ID${ID}out/open705_diag.fwm" ] || B=build/diag_ref
 DEFS="-DICOM_CODE"

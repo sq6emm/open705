@@ -10,6 +10,8 @@ ICOMDAT=inputs/705E140.dat; [ -f "$ICOMDAT" ] || ICOMDAT=-
 SHARED="probes/common/lcd.c probes/common/lcd.h probes/common/lcd_seq.h probes/common/subcpu.c probes/common/subcpu.h probes/common/probe.h probes/panel/touch.c probes/panel/touch.h"
 # full build id = SHA-256 of that list; the short id (version text, file names) is its first 12 digits; `ver` prints both
 IDFULL=$( (find svc boot -type f; ls $SHARED tools/mkbl.py tools/mkfwm.py tools/ic_rza1_repack.py tools/icom_rza1_decode.py) | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-64)
+# BUILD_ID_OVERRIDE=<id>: build with this full id instead (proof that a change moved files but not code: same id = same image bytes)
+IDFULL="${BUILD_ID_OVERRIDE:-$IDFULL}"
 ID=$(echo "$IDFULL" | cut -c1-12)
 BLVER="bootloader 0.3"
 # build/ is emptied first, except what other parts of the tree keep there: build/stale_* (kept copies),

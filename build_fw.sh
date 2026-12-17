@@ -19,6 +19,8 @@ ID=$(cat $(find fw drv digi/include digi/src diag/m_wlan.c diag/m_wlan.h diag/li
         probes/common/lcd_seq.h probes/common/probe.h probes/common/subcpu.h probes/common/rails.c probes/common/rails.h \
         probes/dsp_common probes/audio_common probes/dsp_boot probes/panel tools/fwmpack.py tools/lay2c.py tools/fontgen.py tools/fonttool fonts -type f ! -path '*/__pycache__/*' | LC_ALL=C sort) \
      | sha256sum | cut -c1-12)
+# BUILD_ID_OVERRIDE=<id>: build with this id instead (proof that a change moved files but not code: same id = same image bytes)
+ID="${BUILD_ID_OVERRIDE:-$ID}"
 B=build/fw; OUT="out/fw/OPEN705_$VER.FWM"
 BE=build/fw_eepw; OUTE="out/fw/OPEN705_${VER}_EEPW_EMU_NOT_FOR_RADIO.FWM"
 mkdir -p "$B" "$BE" out/fw build/fonts_fw
