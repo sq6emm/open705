@@ -11,7 +11,7 @@ lines have been read through XIP. With the model:
   bl02_blupdate_stale   bootloader 0.2 (the radio's, build/stale_bl02_70f2a8882957) updating itself to 0.3
                         fails at block 0x010000 with "verify (XIP) mismatch", 10 attempts, manual read-back
                         good, flash left mixed = what the radio did on 2026-12-07 (docs/STATUS.md)
-  bl03_blupdate_stale   bootloader 0.3 updating itself under the same model: written, verified, starts
+  bl03_blupdate_stale   the tree's bootloader (0.3 and later) updating itself under the same model: written, verified, starts
   xipcheck_stale        `flash xipcheck YES-SCRATCH` on 0.3: VERDICT CONFIRMED, round 4 (0.3 order) clean,
                         scratch block restored, nothing else written
   probe02_stale         the same experiment as the probe main/probes/xipcheck on bootloader 0.2 through `go`
@@ -30,6 +30,7 @@ from testlib import *
 import svcemu
 from svcemu import Machine, SDCard
 import mkbl
+BL_CUR = BL_TEXT.split()[-1]                 # the version of the tree's bootloader (svc.h BL_VERSION_STR), e.g. "0.4"
 
 CMD = "OPEN705/CMD.TXT"
 OLD = os.path.join(BUILD, "stale_bl02_70f2a8882957")         # bootloader 0.2 70f2a8882957 = the radio's (kept build)
@@ -45,8 +46,8 @@ def token(img): return "YES-BLUPDATE-%08x" % zlib.crc32(img)
 def variant_09():
     """the current build with another version text (a different bootloader to update to)"""
     body = rd(os.path.join(BUILD, "svc.bin"))
-    assert b"bootloader 0.3" in body
-    img = mkbl.pack(rd(os.path.join(BUILD, "boot.bin")), body.replace(b"bootloader 0.3", b"bootloader 0.9"), "bootloader 0.9 test")
+    assert BL_TEXT.encode() in body
+    img = mkbl.pack(rd(os.path.join(BUILD, "boot.bin")), body.replace(BL_TEXT.encode(), b"bootloader 0.9"), "bootloader 0.9 test")
     return bytes(img[0] if isinstance(img, tuple) else img)
 
 
@@ -66,7 +67,7 @@ def power_on(flash, old=False):
     m = Machine(flash, None, old_syms() if old else syms(), usb=False, boot_ccnt_ret=old_boot_ccnt() if old else new_boot_ccnt())
     r = go(m)
     log = ringlog(m)
-    ver = next((v for v in ("0.9", "0.3", "0.2") if "bootloader %s" % v in log), "?")
+    ver = next((v for v in ("0.9", BL_CUR, "0.3", "0.2") if "bootloader %s" % v in log), "?")
     return r, ver, m
 
 
@@ -113,7 +114,7 @@ def t_bl02_to_03():
     res = dict(run=r, region_equals_03=f[:0x100000] == new, firmware_main_untouched=f[0x100000:0xFF0000] == fl[0x100000:0xFF0000],
                then_power_on=(after, ver), fw=st, blv=hex(struct.unpack_from("<I", m2.mem(0x20004000, 32), 24)[0]),
                log=lines(log, "blupdate")[-3:], violations=m.violations + m2.violations)
-    res["pass"] = bool(r == "reset:wdt" and res["region_equals_03"] and res["firmware_main_untouched"] and after == "fwm" and ver == "0.3"
+    res["pass"] = bool(r == "reset:wdt" and res["region_equals_03"] and res["firmware_main_untouched"] and after == "fwm" and ver == BL_CUR
                        and st["entered"] and st["confirm_result"] == 0 and not res["violations"])
     return res
 

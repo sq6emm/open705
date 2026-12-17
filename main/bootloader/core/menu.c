@@ -18,8 +18,8 @@
 struct item { const char *label, *cmd, *what; int confirm; };
 static const struct item items[] = {
     {"Start firmware",   "boot force",                             "start firmware-main", 0},
-    {"Install Open705",  "recovery",                               "install the Open705 firmware package \\recovery.dat (the bootloader stays)", 0},
-    {"Restore ICOM",     "restoreicom /recovery.dat YES-RESTORE-ICOM", "put ICOM's firmware back from \\recovery.dat (REMOVES Open705: bootloader + firmware-main)", 1},
+    {"Install open705",  "recovery",                               "install the open705 firmware package \\recovery.dat (the bootloader stays)", 0},
+    {"Restore ICOM",     "restoreicom /recovery.dat YES-RESTORE-ICOM", "put ICOM's firmware back from \\recovery.dat (REMOVES open705: bootloader + firmware-main)", 1},
     {"Check recovery",   "recovery dryrun",                        "verify \\recovery.dat, write nothing", 0},
     {"Info",             "info",                                   "status", 0},
     {"Reboot",           "reboot",                                 "restart the radio", 0},
@@ -92,7 +92,7 @@ void menu_redraw(void)
     disp_rect(0, 0, 480, 272, COL_BG);
     if (view == V_CONFIRM && confirm >= 0) {
         disp_line(16, 3, COL_WARN, "RESTORE ICOM ?");
-        disp_line(60, 1, COL_TXT, "This REPLACES the Open705 bootloader and firmware-main");
+        disp_line(60, 1, COL_TXT, "This REPLACES the open705 bootloader and firmware-main");
         disp_line(74, 1, COL_TXT, "by ICOM's firmware from \\recovery.dat on the card.");
         disp_line(88, 1, COL_TXT, "Keep the power on until the radio restarts.");
         button(NO_X, YN_Y, YN_W, YN_H, "NO", 1, COL_BTN);
@@ -105,7 +105,7 @@ void menu_redraw(void)
         disp_line(258, 1, COL_DIM, "touch the screen = back to the menu   POWER = next item");
         return;
     }
-    disp_line(4, 2, COL_TXT, "Open705 " BL_VERSION_STR);
+    disp_line(4, 2, COL_TXT, "open705 " BL_VERSION_STR);
     snprintf_(b, sizeof b, "firmware-main: %s   recovery.dat: %s", fwm_state_text(),
               recovery_kind() == REC_FWM ? "firmware-main" : recovery_kind() == REC_ICOM ? "ICOM file" : recovery_kind() == REC_UNKNOWN ? "unknown file" : "none");
     disp_line(26, 1, fwm_state == FWM_OK ? COL_OK : 0xFFE0, b);
@@ -115,7 +115,7 @@ void menu_redraw(void)
         snprintf_(b, sizeof b, "%d %s", i + 1, items[i].label);
         button(x, y, BTN_W, BTN_H, b, i == sel, COL_BTN);
     }
-    disp_line(226, 1, COL_DIM, "2-4 use \\recovery.dat on the card:  2 = Open705 firmware  3 = ICOM firmware");
+    disp_line(226, 1, COL_DIM, "2-4 use \\recovery.dat on the card:  2 = open705 firmware  3 = ICOM firmware");
     disp_line(238, 1, last_op_failed ? COL_WARN : COL_DIM, last_op_failed ? "the last operation FAILED - see Info / the log" : "");
     disp_line(250, 1, COL_DIM, "touch a button   or POWER: short = next, hold 1.5 s = select, 6 s = reboot");
 }
@@ -182,7 +182,7 @@ void menu_enter(const char *why)
     menu_active = 1; view = V_MENU; confirm = -1;
     key_ignore = 1;                                 /* a press that is still down belongs to whatever came before */
     led_mode(LM_CODE, 0);
-    log_printf("menu: staying in the bootloader (%s). Items: 1 Start firmware-main, 2 Install Open705 firmware (recovery.dat), 3 Restore ICOM (recovery.dat, removes Open705), 4 Check recovery.dat, 5 Info, 6 Reboot", why);
+    log_printf("menu: staying in the bootloader (%s). Items: 1 Start firmware-main, 2 Install open705 firmware (recovery.dat), 3 Restore ICOM (recovery.dat, removes open705), 4 Check recovery.dat, 5 Info, 6 Reboot", why);
     log_printf("menu: POWER short press = next item, hold 1.5 s = select, hold 6 s = reboot; console: menu <n>");
     menu_redraw();
 }

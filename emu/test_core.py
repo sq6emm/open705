@@ -35,7 +35,7 @@ def t_boot_log():
                log_lines=log.splitlines(), led_code=var(m, "led_cur_code"), led_edges_in_4s=len(edges),
                sd=dict(reads=m.card.reads, writes=m.card.writes, fsck=sd_fsck(m.card.img)), files=names(m),
                flash_unchanged=m.flash_now() == fl, flash_cmds=sorted({"%02x" % fr[0] for fr in m.frames if fr[3] == "svc"}), violations=m.violations)
-    need = ["==== Open705 " + BL_TEXT + " build", "started by the start code in flash block 0: " + BL_TEXT + " ", "IS25LP128 ok", "firmware-main: missing",
+    need = ["==== open705 " + BL_TEXT + " build", "started by the start code in flash block 0: " + BL_TEXT + " ", "IS25LP128 ok", "firmware-main: missing",
             "menu: staying in the bootloader (firmware-main missing)", "main loop: menu"]
     res["missing_log_lines"] = [n for n in need if n not in log]
     res["pass"] = bool(r == "menu" and res["image_loaded_ok"] and not res["missing_log_lines"] and res["led_code"] == 4 and 15 <= res["led_edges_in_4s"] <= 18

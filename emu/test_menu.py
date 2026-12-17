@@ -107,7 +107,7 @@ def t_power_menu():
     """the menu with the POWER key alone - with the screen dark (sub-CPU silent) and with the screen on: short
     press = next, hold 1.5 s = select (LED goes dark when armed), hold 6 s = reboot; every step is logged"""
     dark = nav_sequence(Board(sub_dead=True)); lit = nav_sequence(True)
-    want = ["menu: item 2: Install Open705", "menu: item 3: Restore ICOM", "menu: item 4: Check recovery", "menu: item 5: Info",
+    want = ["menu: item 2: Install open705", "menu: item 3: Restore ICOM", "menu: item 4: Check recovery", "menu: item 5: Info",
             "menu: item 5 selected: status", "action: info", "action: info -> ok", "menu: POWER press of 1100 ms ignored",
             "menu: item 6: Reboot", "menu: item 1: Start firmware", "menu: item 1 selected: start firmware-main", "action: boot force"]
     def ok(st):
@@ -141,7 +141,7 @@ def t_console_menu():
     lst = l.command("menu")
     via_menu = l.command("menu 5"); direct = l.command("info")
     nxt = [l.command("menu next")[-1] for i in range(2)]              # 5 -> 6 -> 1
-    two = l.command("menu 2")                                         # Install Open705 (recovery.dat): no file -> ERR
+    two = l.command("menu 2")                                         # Install open705 (recovery.dat): no file -> ERR
     nxt.append(l.command("menu next")[-1])                            # -> 3
     sel = l.command("menu select")                                    # item 3 (Restore ICOM): asks
     no = l.command("menu no")

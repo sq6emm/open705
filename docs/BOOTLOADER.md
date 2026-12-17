@@ -1,4 +1,4 @@
-# open705 bootloader (version 0.3)
+# open705 bootloader (version 0.4)
 
 Status: **emulation + live QEMU :8099, never on a radio.** 0.3 (build 2236e436080f, image md5 f2d66d1c...) passed the
 bootloader suites (`scripts/test_all.sh boot`, 15 suites incl. `boot-xipcache` and `boot-icomscan`) and on :8099 (2026-12-13):
@@ -39,7 +39,7 @@ RAM while the bootloader runs: start code stage `0x20004000-0x20004FFF`, bootloa
 
 1. Start code (block 0): clocks, SPI flash in XIP, header + body CRC check, body to RAM, jump.
    A bad header / body is never started: Power LED 1 s on + N short flashes forever (1 = header, 2 = body).
-2. Bootloader: card, flash check, USB console, screen "Open705 by Dawid SQ6EMM" + version + state of
+2. Bootloader: card, flash check, USB console, screen "open705" + the project URL https://github.com/sq6emm/open705 + version + state of
    firmware-main, command file `\OPEN705\CMD.TXT` (if there is one).
 3. Decision:
    - POWER (P8_7) held at power-on: LED solid; at 3 s LED fast (10 Hz) = **menu** when released;
@@ -110,7 +110,7 @@ the POWER key, the USB console or `CMD.TXT`. Every selection is logged (`menu: .
 | # | Item | Command | Meaning |
 |---|---|---|---|
 | 1 | Start firmware | `boot force` | start firmware-main (also after 3 unconfirmed starts) |
-| 2 | Install Open705 | `recovery` | install `\recovery.dat` when it is an open705 firmware-main package (the bootloader stays) |
+| 2 | Install open705 | `recovery` | install `\recovery.dat` when it is an open705 firmware-main package (the bootloader stays) |
 | 3 | Restore ICOM | `restoreicom /recovery.dat YES-RESTORE-ICOM` | put ICOM's firmware back; asks for a confirmation first |
 | 4 | Check recovery | `recovery dryrun` | verify `\recovery.dat` completely, write nothing |
 | 5 | Info | `info` | status page |
@@ -227,6 +227,16 @@ programmer. In the emulated run that window is every one of the 300 flash comman
    2 body), forever.
 5. Good: VBAR = `0x20005000`, D-cache cleaned, MMU/caches/branch prediction off, jump with
    `r0 = 0x4F373035`, `r1 = 0x18000400` (ICOM passes `r0 = 0x20005000`; that is the only difference).
+
+## Bootloader 0.4: what changed against 0.3 (owner decision 2026-12-17)
+
+Only texts. The boot screen's title line is now `open705` (scale 3, y 28) with the project URL
+`https://github.com/sq6emm/open705` under it (scale 2, y 60; 33 characters do not fit the 480 px screen at scale 3);
+the author line is gone. The project name is written in lowercase everywhere (menu item `2 Install open705`, the
+confirmation dialog, the hint line, the log's start line `==== open705 bootloader 0.4 build ... ====`). Version word
+`0x400`. Built and emulated only; releases still carry the pinned bootloader 0.3 (`release.conf` `BL_IMAGE`,
+`prebuilt/`) until the owner decides to ship a bootloader update. Note: the installer refuses to put an OLDER
+bootloader on a radio, so a radio running 0.4 takes only packages that bundle 0.4 or later.
 
 ## Bootloader 0.3: what changed against 0.2 (owner decision 2026-12-13: no ICOM code at all)
 

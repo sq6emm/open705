@@ -93,7 +93,7 @@ stock code. Residual risks are stated in section 5 - read them before starting.
 4. **Install SVC:** on **DC with a charged battery, USB unplugged**, run the normal firmware update
    with `705_SVC_v1.dat`.
 5. **Read the LED code** (flashes per 2 s) after the update. Since image 1.1 the LCD also shows a boot
-   screen about 0.3 s after the image starts: `Open705 by Dawid SQ6EMM`, the version line
+   screen about 0.3 s after the image starts: `open705` and the project URL (`https://github.com/sq6emm/open705`; bootloader 0.4), the version line
    (`open705-svc 1.1  build <id>`, the id `ver` / `info` print) and `service image  slot B  LED code N`.
    The screen is an extra: if it stays dark the image may still be running - **the LED code decides**
    (section 3a lists why the screen can be dark). PWRS is never driven; receiver, PA, FPGA and DSPs stay off.

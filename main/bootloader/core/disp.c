@@ -75,13 +75,15 @@ void disp_line(int y, int sc, uint16_t fg, const char *s)     /* centred; the wh
 }
 
 /* Boot screen (emu/uimodel/test_display.py renders the same lines on the host and compares pixels):
- *   y  48  scale 3  title                 y 112  scale 2  bootloader version + build id
+ *   y  28  scale 3  title "open705"       y  60  scale 2  project URL (33 characters: 594 px at scale 3, too wide)
+ *   y 112  scale 2  bootloader version + build id
  *   y 148  scale 2  firmware-main status  y 180  scale 2  what happens next
  *   y 240  scale 1  POWER-key hint */
 void disp_boot_screen(const char *status, uint16_t status_colour, const char *next, const char *hint)
 {
     lcd_fill(C_BLACK);
-    disp_line(48, 3, C_WHITE, "Open705 by Dawid SQ6EMM");
+    disp_line(28, 3, C_WHITE, "open705");
+    disp_line(60, 2, C_WHITE, "https://github.com/sq6emm/open705");
     lcd_rect(33, 84, 414, 2, RGB(255, 140, 0));
     disp_line(112, 2, C_CYAN, BL_VERSION_STR " build " __TIME__);
     disp_line(148, 2, status_colour, status);

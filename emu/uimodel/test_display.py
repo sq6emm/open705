@@ -5,7 +5,7 @@
 
 The image brings the LCD up with the stock VDC5 sequence (the code of main/probes/common/lcd.c), switches
 the backlight on through the sub-CPU (main/probes/common/subcpu.c with its frame allow-list) and draws
-"Open705 by Dawid SQ6EMM", its version + build id and a status line. Checked here on the same board
+"open705" with the project URL under it, its version + build id and a status line. Checked here on the same board
 models as the UI probes (board.py):
   boot     the picture (pixel-exact against a host-side render of the same font), VDC5 = stock,
            frames = wake + backlight only, PNG written to out/svc_display.png
@@ -35,13 +35,14 @@ from svcemu import Machine, SDCard
 OUT = os.path.join(ROOT, "out")
 EV = []
 W, H = 480, 272
-TITLE = "Open705 by Dawid SQ6EMM"
+TITLE = "open705"
+URL = "https://github.com/sq6emm/open705"                  # bootloader 0.4: the project URL, no author line
 VERSION = testlib.BL_TEXT
 HINT = "hold POWER 3 s at power-on = menu, 10 s = recovery.dat"
 MENU_HINT = "touch a button   or POWER: short = next, hold 1.5 s = select, 6 s = reboot"
 LEVEL = 40                                  # default backlight level (of 100)
 # layout of the boot screen: (y, scale); every line is centred: x = (480 - 6 * scale * len) // 2
-Y_TITLE, Y_VER, Y_STATUS, Y_NEXT, Y_HINT = (48, 3), (112, 2), (148, 2), (180, 2), (240, 1)
+Y_TITLE, Y_URL, Y_VER, Y_STATUS, Y_NEXT, Y_HINT = (28, 3), (60, 2), (112, 2), (148, 2), (180, 2), (240, 1)
 RULE = (80, 92)                             # rows that may hold a decoration (rule under the title)
 ALLOWED = re.compile(r"^(fba4a4fe|fba3a3fe|fc0000[0-6][0-9a-f]fe)$")
 
@@ -114,7 +115,7 @@ def check_screen(pix, lines, bg=(0, 0, 0)):
 
 def expected_lines(build, status, nxt):
     """the boot screen (main/bootloader/core/disp.c disp_boot_screen)"""
-    return [(TITLE, Y_TITLE), ("%s build %s" % (VERSION, build), Y_VER), (status, Y_STATUS), (nxt, Y_NEXT), (HINT, Y_HINT)]
+    return [(TITLE, Y_TITLE), (URL, Y_URL), ("%s build %s" % (VERSION, build), Y_VER), (status, Y_STATUS), (nxt, Y_NEXT), (HINT, Y_HINT)]
 
 
 def btn_xy(i): return 8 + (i & 1) * 236, 44 + (i >> 1) * 62
@@ -124,7 +125,7 @@ YES, NO = (350, 165), (130, 165)
 
 def check_menu(pix, bg=(0, 0, 0)):
     """the menu screen (main/bootloader/core/menu.c): title and hint lines exact, six buttons drawn, the selected one differs"""
-    bad = check_text(pix, "Open705 " + VERSION, (4, 2), bg) + check_text(pix, MENU_HINT, (250, 1), bg)
+    bad = check_text(pix, "open705 " + VERSION, (4, 2), bg) + check_text(pix, MENU_HINT, (250, 1), bg)
     fills = []
     for i in range(6):
         x, y = btn_xy(i)
@@ -226,7 +227,7 @@ def t_boot():
     st = b.picture_state()
     geo = b.vdc5.geometry()
     pix = s.png(os.path.join(OUT, "svc_display.png"))
-    lines = [("Open705 " + VERSION, (4, 2)), (MENU_HINT, (250, 1))]
+    lines = [("open705 " + VERSION, (4, 2)), (MENU_HINT, (250, 1))]
     scr = check_menu(pix)
     vm = vdc5_matches(b, fb)
     fr = frames_hex(b.sub.frames)
@@ -239,7 +240,8 @@ def t_boot():
           and fr == ["fba4a4fe", "fc0000%02xfe" % LEVEL] and b.sub.mode == 2 and not b.sub.txq and b.sub.cur is None
           and -1 not in order and order == sorted(order) and not saf and not b.wdt.running() and b.wdt.starts == 0
           and VERSION in info and "display on" in disp and "backlight %d" % LEVEL in disp
-          and "Open705 by Dawid SQ6EMM" in open(os.path.join(ROOT, "build", "svc.bin"), "rb").read().decode("latin1") and mode == "menu")
+          and URL in open(os.path.join(ROOT, "build", "svc.bin"), "rb").read().decode("latin1")
+          and "SQ6EMM" not in open(os.path.join(ROOT, "build", "svc.bin"), "rb").read().decode("latin1") and mode == "menu")
     ev("boot screen", ["lines expected on the screen:"] + ["  y=%d scale %d: %s" % (w[0], w[1], t) for t, w in lines] +
        ["screen vs host render: %s" % (scr or "identical"), "VDC5 vs stock: %s" % (vm or "identical"), "layer: %s" % geo, "picture state: %s" % st,
         "frames to the sub-CPU: %s" % fr, "events: %s" % b.events, "safety: %s" % (saf or "ok"), "`display`: %s" % disp.strip(),

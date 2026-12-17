@@ -280,7 +280,7 @@ void svc_main(void)
     key_tick();
     if (key_boot_hold > 0) led_key_override = 1;    /* POWER down at the start: LED solid until it is released or 3 s are over */
     sec_init();
-    log_printf("==== Open705 %s build %s ====", BL_VERSION_STR, __TIME__);
+    log_printf("==== open705 %s build %s ====", BL_VERSION_STR, __TIME__);
     log_printf("entry ok: vectors/stacks/bss set, I-cache on, MMU+D-cache off, DSFR=%04x WRCSR=%02x", REG16(DSFR), REG8(WDT_WRCSR));
     if (bl_started) log_printf("started by the start code in flash block 0: %s", (const char *)(boot_arg[1] + 0x20u));
     else log_printf("NOT started by the bootloader's own start code (r0 %08x)", boot_arg[0]);
