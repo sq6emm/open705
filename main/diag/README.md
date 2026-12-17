@@ -1,4 +1,4 @@
-# Open705 diagnostic firmware (first firmware-main)
+# open705 diagnostic firmware (first firmware-main)
 
 Bare-metal image for the IC-705 main CPU (RZ/A1H). Linked and loaded at 0x20100000, packed as
 `out/open705_diag.fwm` (256-byte "O705FWM1" header + payload, `tools/fwmpack.py`). It runs every known

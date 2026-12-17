@@ -100,7 +100,7 @@ OPEN705_$VER.dat      md5 $MDA
 OPEN705_${VER}_UPD.dat  md5 $MDB   (same bytes: sdcard/recovery.dat)
    For a radio that already runs open705 with bootloader $BLXY $BLID. Copy it to the card ROOT as  recovery.dat
    (or copy the content of the folder sdcard/ to the card), then: bootloader menu (hold POWER 3 s at power-on, or
-   console 'bootmenu') -> 2 Install Open705. Or hold POWER 10 s at power-on. It updates the sub-CPU firmware and the
+   console 'bootmenu') -> 2 Install open705. Or hold POWER 10 s at power-on. It updates the sub-CPU firmware and the
    product firmware where they differ and restarts into open705. It never rewrites the bootloader.
 EOF
 if [ -n "$VARN" ]; then cat >> "$OUT/README.txt" <<EOF

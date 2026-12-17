@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack / check an Open705 firmware-main package (.fwm).
+"""Pack / check an open705 firmware-main package (.fwm).
 
     python3 tools/mkfwm.py pack <payload.bin> <out.fwm> --version "<text>" [--load 0x20100000] [--entry 0x...]
     python3 tools/mkfwm.py info <file.fwm>

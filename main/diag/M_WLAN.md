@@ -1,6 +1,6 @@
 # Module WLAN: CC3120 host driver (`main/diag/m_wlan*.c`)
 
-Host-side driver for the TI CC3120MOD network processor (IC1101, RSPI1) in the Open705 diagnostic firmware:
+Host-side driver for the TI CC3120MOD network processor (IC1101, RSPI1) in the open705 diagnostic firmware:
 scan, station connect (open / WPA2 passphrase, profile from the SD card), DHCP read-back, access-point role,
 TCP / UDP sockets, DNS lookup, HTTP GET to a file on the SD card, and a TCP console that carries the firmware
 console. The SimpleLink host protocol is implemented here from scratch; no TI source is in the tree.

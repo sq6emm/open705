@@ -133,7 +133,7 @@ static void screen_on(void)
     if (lcd_start()) { log_printf("screen: LCD start failed - continuing without the screen"); lcd_power(0); return; }
     lcd_ok = 1;
     lcd_fill(C_BLACK);
-    { char v[33]; memcpy(v, P->version, 32); v[32] = 0; lcd_printf(0, 0, C_BLACK, C_CYAN, "Open705 installer %s", v); }
+    { char v[33]; memcpy(v, P->version, 32); v[32] = 0; lcd_printf(0, 0, C_BLACK, C_CYAN, "open705 installer %s", v); }
     lcd_printf(0, 1, C_GREY, C_BLACK, "GPL-3 free software, no ICOM code");
     scr_status(C_YELLOW, "DO NOT SWITCH OFF - installing");
     backlight();

@@ -444,7 +444,7 @@ def t_call_thumb():
         ok((m.pc, uc.reg_read(UC_ARM_REG_CPSR), uc.reg_read(UC_ARM_REG_SP)) == before, "interrupted context not restored", bad)
         if r == -9:                                              # (after a call that did not return the console is not worth waiting for)
             t = cmd(s, "ver")
-            ok("Open705 diagnostics" in t and "FAULT" not in s.out, "console after the call: %s" % t[-200:], bad)
+            ok("open705 diagnostics" in t and "FAULT" not in s.out, "console after the call: %s" % t[-200:], bad)
         ok(sent(s) == n0, "frames sent: %s" % [f.hex() for f in s.couple.frames[n0:]], bad)
     bad += s.problems()
     return dict(passed=not bad, bad=bad, pc="%08x" % before[0])

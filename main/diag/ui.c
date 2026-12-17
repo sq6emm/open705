@@ -47,7 +47,7 @@ void ui_redraw(void)
     if (!ui_lcd_ok || ui_hold) return;
     if (ui_page >= pages && !ui_out_of_cycle(ui_page)) ui_page = 0; /* pages TX, POWER, AUDIO: outside the NEXT PAGE cycle, entered by their commands */
     if (ui_page != ui_radio_page())
-        lcd_printf(0, 0, C_WHITE, RGB(0, 0, 160), "Open705 diag %s p%d/%d %s%s", DIAG_VERSION, ui_page + 1, pages, bl_text[0] ? "BL " : "", bl_text);
+        lcd_printf(0, 0, C_WHITE, RGB(0, 0, 160), "open705 diag %s p%d/%d %s%s", DIAG_VERSION, ui_page + 1, pages, bl_text[0] ? "BL " : "", bl_text);
     if (ui_page == m_tx_page()) {
         for (int i = 1; i <= ROWS_PAGE; i++) lcd_printf(0, i, C_WHITE, C_BLACK, "");
         m_tx_draw();                        /* m_tx_poll (main loop) fills the rows */

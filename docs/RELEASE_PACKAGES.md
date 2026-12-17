@@ -195,7 +195,7 @@ not written by this firmware (EEP_WRITE_ENABLE=0), IC553 and the other chips are
    folder `sdcard/` to the card - it is the same file under that name). Leave the official `705E140.dat` /
    `705E141.dat` in `IC-705/...` as it is.
 2. Bootloader menu: on the radio console `bootmenu`, or hold POWER 3 s at power-on (LED from solid to fast).
-3. Menu item **2 Install Open705** (touch, or POWER short presses to item 2 and hold 1.5 s). The bootloader checks the
+3. Menu item **2 Install open705** (touch, or POWER short presses to item 2 and hold 1.5 s). The bootloader checks the
    file and writes it (about 20 blocks). Then item **1 Start firmware**.
    Shortcut instead of 2 + 3: hold POWER 10 s at power-on (LED 2.5 Hz), release - the bootloader installs
    `recovery.dat` and starts it.

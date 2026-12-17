@@ -207,7 +207,7 @@ def t_console():
         return raw.endswith(b"\xfd") and all(p.startswith(b"\xfe\xfe") and 2 < len(p) <= 2 + 64 and not any(c >= 0xFA for c in p[2:]) for p in parts[:-1])
     del m.civ_out[:]
     m.civ_in(b"ver\r"); s.run_for(1.0); wait_out(s, "=DONE")
-    ok("Open705 diagnostics" in text() and "=DONE" in text() and "diag> " in text(), "plain line: %r" % text()[-300:], bad)
+    ok("open705 diagnostics" in text() and "=DONE" in text() and "diag> " in text(), "plain line: %r" % text()[-300:], bad)
     ok(frames_ok(), "output framing: %r" % bytes(m.civ_out)[:200], bad)
     del m.civ_out[:]
     m.civ_in(b"\xfe\xfebt status\xfd"); s.run_for(1.0); wait_out(s, "=DONE")

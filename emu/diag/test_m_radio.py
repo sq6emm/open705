@@ -396,7 +396,7 @@ def t_console_and_runs():
     for line in ("ver", "version", "radio status", "ifdsp smeter", "rfpath", "help", "log", "report", "list", "power status", "fpga status",
                  "dsp status", "gps status", "time status", "tx status", "nosuchcommand"):
         t = s.cmd(line); ok(s.u32("rad_on") == 1 and "radio: ended" not in t, "%r ended RADIO: %s" % (line, t[-200:]), bad)
-    t = s.cmd("version"); ok("Open705 diagnostics" in t, "version alias: %s" % t[-200:], bad)
+    t = s.cmd("version"); ok("open705 diagnostics" in t, "version alias: %s" % t[-200:], bad)
     t = s.cmd("run sd")
     ok("radio: ended" in t and t.index("radio: ended") < t.index("[") and s.u32("rad_on") == 0, "run sd: %s" % t[:400], bad)
     ok(s.results(t).get("sd", ("?",))[0] == "PASS", "run sd result: %s" % t[-300:], bad)

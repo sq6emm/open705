@@ -66,7 +66,7 @@ Notes:
 ### 2.3 The open705 installer (by itself, 1-2 minutes)
 1. After the restart the installer screen with steps 1-7 appears, and the LED blinks fast. **Do not switch the radio off.**
 2. The installer writes the open705 bootloader, the sub-CPU firmware and the open705 firmware of the release (for 20261217v01: bootloader 0.3 and sub-CPU 2.11), then starts open705.
-3. If the installer is interrupted or shows the bootloader menu, choose **"2 Install Open705"**. It uses `recovery.dat` from the card.
+3. If the installer is interrupted or shows the bootloader menu, choose **"2 Install open705"**. It uses `recovery.dat` from the card.
 
 ### 2.4 After open705 starts
 - **The speaker plays**, because it is not muted by default. Mute it by holding AF/RF-SQL.

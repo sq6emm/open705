@@ -39,7 +39,7 @@ def t_boot():
     """hand-over, start-up steps, console, help/list/report, no auto-run with flag bit 0"""
     s = Session(flags=3); bad = []
     log = s.ram_log()
-    for needle in ("Open705 diagnostics", "sd: card ok", "con: init ok", "ui: LCD running", "ready - type help"):
+    for needle in ("open705 diagnostics", "sd: card ok", "con: init ok", "ui: LCD running", "ready - type help"):
         ok(needle in log, "log lacks %r" % needle, bad)
     t = s.cmd("help"); ok("run all" in t and "tx-arm" in t, "help text", bad)
     t = s.cmd("list"); ok("[01] " in t and "UNKNOWN - not tested" in t, "list", bad)

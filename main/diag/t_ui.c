@@ -8,7 +8,7 @@ int t_lcd(struct tctx *c)
     static const struct { int x, y; uint16_t v; } px[] = { { 30, 40, C_WHITE }, { 90, 40, C_YELLOW }, { 330, 40, C_RED }, { 390, 40, C_BLUE }, { 0, 0, C_WHITE }, { 479, 271, C_WHITE } };
     if (!ui_lcd_ok) return t_fail(c, "VDC5 / panel start failed at start-up (see log)");
     ui_hold = 1;
-    lcd_test_pattern("Open705 diagnostics: LCD test");
+    lcd_test_pattern("open705 diagnostics: LCD test");
     wait_ms((boot_flags & BF_QUICK) ? 100 : 2000);
     ui_hold = 0;
     for (unsigned i = 0; i < sizeof px / sizeof px[0]; i++)

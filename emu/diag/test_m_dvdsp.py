@@ -194,11 +194,11 @@ def t_mon():
     orig = dv.request
     def request(t, p):
         orig(t, p)
-        if t == 0x31: dv.air_call("SP6TEST", "O705", msg="Hello Open705 DV rx", data=b"$$CRC1234,TEST\r")
+        if t == 0x31: dv.air_call("SP6TEST", "O705", msg="Hello open705 DV rx", data=b"$$CRC1234,TEST\r")
     dv.request = request
     t = s.cmd("dv mon 5")
     res["call"] = r = Session.results(t).get("dvmon")
-    ok(r and r[0] == "PASS" and "MY SP6TEST/O705 CRC ok" in r[1] and "Hello Open705 DV rx" in r[1] and "15 data bytes" in r[1] and "end 1" in r[1], "dvmon: %s" % (r,), bad)
+    ok(r and r[0] == "PASS" and "MY SP6TEST/O705 CRC ok" in r[1] and "Hello open705 DV rx" in r[1] and "15 data bytes" in r[1] and "end 1" in r[1], "dvmon: %s" % (r,), bad)
     ok("dv: header MY SP6TEST/O705 UR CQCQCQ RPT1 DIRECT RPT2 DIRECT flags 00 00 00 CRC ok st 00" in t, "header line missing", bad)
     ok("dv: status 08 00 SYNC" in t and "dv: end 00 00" in t, "status / end lines missing", bad)
     ok([p.hex() for _, p in s.board.dvdsp.of(0x01)] == ["100000000000", "000000000000"], "control blocks", bad)

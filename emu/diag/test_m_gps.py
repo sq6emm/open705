@@ -496,7 +496,7 @@ def t_page():
     b.gps.present = False
     s.cmd("gps page"); s.run_for(4.0)
     ok("silent" in " ".join(rows()) or "no receiver" in " ".join(rows()), "page without a receiver: %s" % rows()[:3], bad)
-    t = s.cmd("ver"); ok("Open705" in t, "console dead on the page without a receiver", bad)
+    t = s.cmd("ver"); ok("open705" in t, "console dead on the page without a receiver", bad)
     s.cmd("page 1")
     bad += s.problems()
     return dict(passed=not bad, bad=bad, rows=[x for x in rows() if x])
@@ -563,7 +563,7 @@ def t_log():
     s.sd_remove(); s.run_for(4.0)
     st = status(s); ok("off" in st["log"] and ("card" in st["log"] or "error" in st["log"]), "log after the card was removed: %r" % st["log"], bad)
     t = s.cmd("gps log on gpx"); ok("no card" in t or "refused" in t, "log on without a card: %s" % t[-120:], bad)
-    t = s.cmd("ver"); ok("Open705" in t, "console after the card was removed", bad)
+    t = s.cmd("ver"); ok("open705" in t, "console after the card was removed", bad)
     s.cmd("gps off")
     bad += s.problems()
     return dict(passed=not bad, bad=bad, files=[name, name2])

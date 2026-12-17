@@ -70,7 +70,7 @@ int power_page_redraw(void)
 {
     if (ui_page != ui_power_page()) return 0;                  /* (the number is this page's alone: NEXT PAGE never lands here) */
     if (!ui_lcd_ok || ui_hold) return 1;
-    lcd_printf(0, 0, C_WHITE, RGB(0, 0, 160), "Open705 diag %s  POWER", DIAG_VERSION);
+    lcd_printf(0, 0, C_WHITE, RGB(0, 0, 160), "open705 diag %s  POWER", DIAG_VERSION);
     lcd_printf(0, 12, C_WHITE, C_BLACK, ""); lcd_printf(0, 13, C_WHITE, C_BLACK, "");
     lcd_printf(0, 14, C_CYAN, C_BLACK, "POWER: live. POWER key 2 s here = off");
     lcd_rect(0, 240, 238, 32, RGB(0, 0, 160)); lcd_rect(242, 240, 238, 32, RGB(0, 0, 160));

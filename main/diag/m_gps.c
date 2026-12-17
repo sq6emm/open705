@@ -295,8 +295,8 @@ static void log_open(int mode, uint32_t every)
     }
     if (!log_name[0] || (r = f_open(&lf, log_name, FA_WRITE | FA_CREATE_NEW)) != FR_OK) { dprintf("gps: refused: cannot create the file in \\GPS"); return; }
     if (mode == 1) {
-        n = snprintf_(hdr, sizeof hdr, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<gpx version=\"1.1\" creator=\"Open705\" xmlns=\"http://www.topografix.com/GPX/1/1\">\r\n"
-                      "<trk><name>Open705 %s</name><trkseg>\r\n", log_name + 5);
+        n = snprintf_(hdr, sizeof hdr, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<gpx version=\"1.1\" creator=\"open705\" xmlns=\"http://www.topografix.com/GPX/1/1\">\r\n"
+                      "<trk><name>open705 %s</name><trkseg>\r\n", log_name + 5);
         r = f_write(&lf, hdr, (UINT)n, &bw);
         if (r == FR_OK && bw != (UINT)n) r = FR_DISK_ERR;
         if (r == FR_OK) r = f_write(&lf, gpx_end, sizeof gpx_end - 1, &bw);

@@ -268,7 +268,7 @@ The product compares the sub identity/version with the manifest. Update goes thr
 
 ### 6.4 Rollback
 
-`\OPEN705\PREV.FWM` is kept by the installer (the service image or the product's MENU). The bootloader menu "Install Open705" with `recovery.dat` = PREV works without any working firmware-main.
+`\OPEN705\PREV.FWM` is kept by the installer (the service image or the product's MENU). The bootloader menu "Install open705" with `recovery.dat` = PREV works without any working firmware-main.
 
 ### 6.5 Full return to stock (R-RESTORE): what "whole radio" means and how it is met
 

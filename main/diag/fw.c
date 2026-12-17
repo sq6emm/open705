@@ -171,7 +171,7 @@ static void run_set(const char *group, int all)
     uint32_t t0 = ms_now();
     run_counter++;
     rfp_off();
-    rprintf("==== Open705 diagnostics %s: run %d (%s) ====", DIAG_VERSION, run_counter, all ? "all" : group);
+    rprintf("==== open705 diagnostics %s: run %d (%s) ====", DIAG_VERSION, run_counter, all ? "all" : group);
     for (int i = 0; i < n_tests; i++) {
         const struct test *t = &tests[i];
         int st, nxt;
@@ -197,7 +197,7 @@ void run_group(const char *group) { run_set(group, 0); }
 void report_print(void)
 {
     int np = 0, nf = 0, ns = 0, nn = 0, nw = 0;
-    rprintf("==== Open705 diagnostics %s: report ====", DIAG_VERSION);
+    rprintf("==== open705 diagnostics %s: report ====", DIAG_VERSION);
     for (int i = 0; i < n_tests; i++) {
         const struct result *r = &results[i];
         if (!r->ran) { rprintf("[%02d] %-10s -    not run%s", i + 1, tests[i].name, (tests[i].flags & TF_TX) ? " (group tx)" : ""); nn++; continue; }

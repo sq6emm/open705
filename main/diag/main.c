@@ -147,7 +147,7 @@ static void exec_line(char *line)
     else if (streq(line, "log")) log_dump();
     else if (streq(line, "logv")) { log_verbose = streq(arg, "on"); dprintf("log lines on the console: %s", log_verbose ? "on" : "off"); }
     else if (streq(line, "ver") || streq(line, "version")) {
-        dprintf("Open705 diagnostics %s, built %s, load 0x%08x, flags %x", DIAG_VERSION, __DATE__ " " __TIME__, DIAG_LOAD, boot_flags);
+        dprintf("open705 diagnostics %s, built %s, load 0x%08x, flags %x", DIAG_VERSION, __DATE__ " " __TIME__, DIAG_LOAD, boot_flags);
 #ifdef ICOM_CODE
         dprintf("build: EMULATION (ICOM code paths compiled in: -DICOM_CODE) - not for the radio");
 #else
@@ -257,7 +257,7 @@ void fw_main(uint32_t r0)
     tb = timebase_init();
     led_init();
     crumb = crumb_read();
-    log_printf("==== Open705 diagnostics %s, built %s, flags %x ====", DIAG_VERSION, __DATE__ " " __TIME__, r0);
+    log_printf("==== open705 diagnostics %s, built %s, flags %x ====", DIAG_VERSION, __DATE__ " " __TIME__, r0);
     log_printf("entry ok: FRQCR %04x FRQCR2 %04x WTCSR %02x WRCSR %02x", REG16(0xFCFE0010u), REG16(0xFCFE0014u), REG8(WDT_WTCSR), REG8(WDT_WRCSR));
 
     log_printf("time base: %s", tb ? "PMU cycle counter (OSTM1 does NOT count: delays assume 384 MHz)" : "OSTM1, 32 MHz");
@@ -269,7 +269,7 @@ void fw_main(uint32_t r0)
     if (STEP("radio cfg")) m_radio_boot_cfg(); else STEP_FAULT("radio cfg");      /* \OPEN705\RADIO.CFG (PWRS off): autostart, runall */
     main_jb_armed = 0;
 
-    rprintf("==== Open705 diagnostics %s (firmware-main at 0x%08x) ====", DIAG_VERSION, DIAG_LOAD);
+    rprintf("==== open705 diagnostics %s (firmware-main at 0x%08x) ====", DIAG_VERSION, DIAG_LOAD);
     if (crumb >= 0) {
         results[crumb].st = T_FAIL; results[crumb].ran = 1;
         snprintf_(results[crumb].msg, sizeof results[crumb].msg, "did not return: the chip was reset during this test");

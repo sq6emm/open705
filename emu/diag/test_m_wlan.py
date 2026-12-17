@@ -317,13 +317,13 @@ def t_console():
     t = s.cmd("wlan console on 2323 open"); ok("console service on tcp port 2323" in t and "no key" in t, "console on: %r" % t, bad)
     c = w.net_connect(2323); ok(c is not None, "nothing listens on 2323", bad)
     if c is None: return dict(passed=False, bad=bad)
-    b = net_read(s, c, b"diag> "); ok(b"Open705" in b and b.endswith(b"diag> "), "banner: %r" % b, bad)
+    b = net_read(s, c, b"diag> "); ok(b"open705" in b and b.endswith(b"diag> "), "banner: %r" % b, bad)
     del s.h.rxbuf[:]
     c.send(b"\xff\xfd\x03ver\r\n")                              # a telnet option request in front: ignored
     b = net_read(s, c, b"=DONE"); b += net_read(s, c, b"diag> ")
-    ok(b"Open705 diagnostics" in b and b"built" in b and b"=DONE" in b and b.endswith(b"diag> "), "ver over tcp: %r" % b, bad)
+    ok(b"open705 diagnostics" in b and b"built" in b and b"=DONE" in b and b.endswith(b"diag> "), "ver over tcp: %r" % b, bad)
     while s.h.poll_in(): pass
-    ok(b"Open705 diagnostics" in bytes(s.h.rxbuf), "the USB console did not see the output", bad)
+    ok(b"open705 diagnostics" in bytes(s.h.rxbuf), "the USB console did not see the output", bad)
     c.send(b"run pwrkey\r\n")
     b = net_read(s, c, b"=DONE", 20); ok(b"pwrkey" in b and b"PASS" in b, "test over tcp: %r" % b, bad)
     for line in (b"tx-arm I-AM-ON-A-DUMMY-LOAD-OR-EMULATOR", b"subflash diag REPLACE-SUB-FIRMWARE", b"run tx", b"run txcarrier", b"wlan off", b"reboot",
@@ -335,7 +335,7 @@ def t_console():
     usb_flush(s); c.take()
     t = s.cmd("wlan status"); ok("console on port 2323, client 192.168.1.50" in t, "status: %r" % t, bad)
     # output of a command typed on USB also reaches the network client
-    s.cmd("ver"); b = net_read(s, c, b"=DONE"); ok(b"Open705 diagnostics" in b, "USB command output not on tcp: %r" % b, bad)
+    s.cmd("ver"); b = net_read(s, c, b"=DONE"); ok(b"open705 diagnostics" in b, "USB command output not on tcp: %r" % b, bad)
     # the client goes away; the next one is served
     c.close(); s.run_for(0.5)
     t = s.cmd("wlan status"); ok("console on port 2323, no client" in t, "status after close: %r" % t, bad)
@@ -365,7 +365,7 @@ def t_console():
     s.run_for(10.5); ok(c.guest_closed, "no time limit for the key", bad)
     c = w.net_connect(2323); net_read(s, c, b"key: ")
     c.send(b"fixture-console-key\r\n"); b = net_read(s, c, b"diag> "); ok(b.endswith(b"diag> "), "right key: %r" % b, bad)
-    c.send(b"ver\r\n"); b = net_read(s, c, b"=DONE"); ok(b"Open705 diagnostics" in b, "ver after key: %r" % b, bad)
+    c.send(b"ver\r\n"); b = net_read(s, c, b"=DONE"); ok(b"open705 diagnostics" in b, "ver after key: %r" % b, bad)
     # one line at a time: lines sent while a command runs are answered "busy", nothing is spliced
     net_read(s, c, b"diag> ", 0.5)
     c.send(b"run ram\r\nrun \r\ntxreq\r\nver\r\n"); b = net_read(s, c, b"=DONE", 60) + net_read(s, c, b"diag> ", 1)
@@ -425,7 +425,7 @@ def t_hostile():
     t = s.cmd("wlan console on"); ok("FAILED" in t and not w.socks, "console with an unreadable profile: %r" % t, bad)
     w.scan_lie = 36
     t = s.cmd("wlan scan"); ok("scan: 20 networks" in t, "count beyond the request: %r" % t[:200], bad)
-    t = s.cmd("ver"); ok("Open705 diagnostics" in t, "firmware damaged after the scan", bad)
+    t = s.cmd("ver"); ok("open705 diagnostics" in t, "firmware damaged after the scan", bad)
     w.scan_lie = 0; w.extra_ssids = "bad\x1b[2Jname"
     t = s.cmd("wlan scan"); ok("'bad?[2Jname'" in t and "\x1b" not in t, "unprintable SSID: %r" % t, bad)
     w.extra_ssids = ""

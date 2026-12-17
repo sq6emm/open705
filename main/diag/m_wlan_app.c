@@ -198,7 +198,7 @@ int wlan_http_get(const char *url, const char *path, struct wl_http *res)
     res->ip = ip; res->port = (uint16_t)port;
     if ((sd = wsock_open(WL_TCP)) < 0) HFAIL(sd, "socket");
     if ((r = wsock_connect(sd, ip, (uint16_t)port, 10000)) < 0) HFAIL(r, "connect to %s:%u", host, port);
-    r = snprintf_(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Open705\r\nConnection: close\r\n\r\n", p, host);
+    r = snprintf_(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: open705\r\nConnection: close\r\n\r\n", p, host);
     if (r >= (int)sizeof req) HFAIL(WL_E_PARAM, "URL too long");
     if ((r = wsock_send(sd, req, r)) < 0) HFAIL(r, "send request");
     while (he < 0) {                                    /* status line + headers */
@@ -396,7 +396,7 @@ void wlan_con_step(void)
         if (r >= 0) {
             cs.csd = r; cs.cip = ip; cs.llen = 0; cs.iac = cs.last_cr = 0; cs.authed = !cs.need_key; tee_r = tee_w; cs.since = ms_now(); cs.pending = 0;
             log_printf("wlan: console client %u.%u.%u.%u:%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255, port);
-            cs_text("\r\nOpen705 diagnostics " DIAG_VERSION " - network console\r\n");
+            cs_text("\r\nopen705 diagnostics " DIAG_VERSION " - network console\r\n");
             cs_text(cs.need_key ? "key: " : "diag> ");
         } else if (r != WL_E_AGAIN) {
             log_printf("wlan: console service stopped: accept error %d", r);
