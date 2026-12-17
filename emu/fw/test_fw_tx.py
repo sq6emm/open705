@@ -1,0 +1,1663 @@
+#!/usr/bin/env python3
+"""Emulation tests of the product firmware's TRANSMITTER (fw/rtcore/tx.c, tick.c; milestone M2): suite `fw-tx`.
+
+    ./dk.sh test python3 emu/fw/test_fw_tx.py [test ...]
+
+Rig: emu/fw/rxrig (our FPGA OWN18T + IF-DSP 23K from the image's own copies, receiver model) + the transmit models of
+emu/diag/test_m_tx (TxBus: RF / PA chains and relays coil by coil, D/A words; Pa: the PA conditions; A/D FORL / REFL / IDL)
++ OpenSubTx below (open sub-CPU firmware 2.x: FD 01 / FD 15, mode 0 frames, the hold FD 30 / FD 31 / FD 22 of
+subcpu/subfw/PROTOCOL.md 7: gates only with the hold and SCTXS high, closed 250 ms after the last keep-alive) + emu/fw/gicfw
+(the OSTM0 1 kHz interrupt). Commands through the image's second ring pair (fwrig.Port).
+"Main loop stalled": app_poll() is replaced by a loop that only feeds the watchdog (stall()); the interrupt still runs.
+Expectations: the IF-DSP words of the stock adjust-mode carrier (test_m_tx.DSP_RX_SET / DSP_KEY / DSP_UNKEY, DIAG08S)."""
+import os, struct, sys
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import rxrig, test_fw_boot as tb
+import fwrig as F
+from fwrig import Port
+import test_m_tx as tt
+import test_m_ifdsp as ti
+import test_m_radio as tr
+import dsprig
+
+TESTS = {}
+def test(f): TESTS[f.__name__[2:]] = f; return f
+ok = tb.ok
+EV_TX_STATE = 0x8022
+TXR = dict(NONE=0, BAN=1, BAND=2, UNLOCK=3, VD=4, THML=5, SWR=6, ID=7, TIMEOUT=8, SUBCPU=9, NOLEASE=10, FAULT=11, DSP=12, STATE=13, ABORT=14)
+HZ = 14100000
+
+
+def unesc(raw):
+    a, i = bytearray(), 0
+    while i < len(raw):
+        if raw[i] == 0xFF and i + 1 < len(raw): a.append(0xF0 | raw[i + 1] & 0x0F); i += 2
+        else: a.append(raw[i]); i += 1
+    return a
+def esc(bs): return b"".join(bytes([0xFF, x & 0x0F]) if x >= 0xFB else bytes([x]) for x in bs)
+
+
+R_OFF, R_ALIVE, R_SCTXS, R_MODE, R_REQ, R_THM, R_HOT, R_SUPPLY = 1, 2, 3, 4, 5, 6, 7, 8     # subcpu/subfw/diag.c:56 (gate_reason)
+class OpenSubTx(tt.TxSub):
+    """the hold of the open sub firmware 2.11 as subcpu/subfw/diag.c enforces it: FD 30 records the frequency bytes 06..0A (diag.c:401);
+    diag_tick() (diag.c:98-115, every ms) closes the gate FOR GOOD with a reason on: mode other than 0 (R_MODE), command byte 0B bit 0 (the
+    TX bit) cleared or the frequency bytes changed (R_REQ, diag.c:109-110), no FD 31 for 250 ms (R_ALIVE), SCTXS low under an open gate
+    (R_SCTXS); FD 31 checks the PA limits (diag.c:415-421: thermistor outside 7..982 R_THM, >= 598 R_HOT, VDL <= 259 R_SUPPLY) and, with
+    the hold gone, answers E3 <gate state> <reason> (diag.c:424-426). Every FC frame writes its bytes into the command struct as link.c
+    parse() does: byte 0B bit 0 takes the frame's value (only bits 2 / 3 are OR-ed request bits, link.c:76 / 91-94), so the stock key
+    request FC 0B 0C FE CLEARS the TX bit."""
+    hold = False; t_alive = 0.0; judge = True; mute_alive = False; hold_ref = None; hold_bcd = None; reason = 0
+    def drop(self, why):
+        if self.hold: self.reason = why; self.b.event("sub hold dropped: reason %d" % why); self.drops = getattr(self, "drops", []) + [(round(self.b.t(), 4), why)]
+        self.hold = False
+    def handle(self, f):
+        if f[0] == 0xFD and f[1] in (0x01, 0x15): return ti.OpenSub2.handle(self, f)
+        if f[0] == 0xFD and f[1] in (0x30, 0x31, 0x22):
+            self.fd_frames.append(f); a = unesc(f[2:-1]); c = f[1]
+            self.tx_eval()
+            self.b.dbg = getattr(self.b, "dbg", []) + [(c, self.mode, self.hold, [bytes(q).hex() for q in self.txq], self.cur, self.announced, self.dead)]
+            if c == 0x30:
+                if self.mode != 0 or not self.cmd[0x0D] & 1 or not self.cmd[0x0B] & 1 or self.hold: self.txq.append(b"\xFD\x30\xE3\x03\xFE"); return
+                self.hold = True; self.t_alive = self.b.t(); self.hold_bcd = bytes(self.cmd[6:0x0B]); self.reason = 0
+                self.txq.append(b"\xFD\x30\x00" + esc(bytes([0, 1])) + b"\xFE")
+            elif c == 0x31:
+                if self.mute_alive: return
+                if self.hold:
+                    lim = R_THM if not 7 <= self.thml <= 982 else R_HOT if self.thml >= 598 else R_SUPPLY if self.vdl <= 259 else 0
+                    if lim: self.drop(lim)
+                    else: self.t_alive = self.b.t()
+                if not self.hold: self.txq.append(b"\xFD\x31\xE3" + esc(bytes([1 if self.txs else 0, self.reason])) + b"\xFE"); self.tx_eval(); return
+                d = bytes([1 if self.txs else 0, 0]) + b"".join(v.to_bytes(2, "big") for v in (self.alc, self.vdl, self.thml, self.btsenc, 900, 700)) + b"\x00\x01"
+                self.txq.append(b"\xFD\x31\x00" + esc(d) + b"\xFE")
+            else:
+                self.drop(R_OFF); self.txq.append(b"\xFD\x22\x00\x00\x00\x00\xFE")
+            self.tx_eval(); self.loop(); return
+        if f[0] in (0xFB, 0xFC):
+            self.b.tx_allowed = True                        # the rig's policy: transmit frames are recorded, judged below
+            r = tt.TxSub.handle(self, f)
+            if f[:2] == b"\xFB\xA4" or f[:2] == b"\xFB\xA3": self.mode = 2; self.drop(R_MODE)
+            self.tx_eval(); return r
+        return tt.TxSub.handle(self, f)
+
+    def tx_eval(self):
+        if self.hold and self.mode != 0: self.drop(R_MODE)
+        if self.hold and (not self.cmd[0x0B] & 1 or bytes(self.cmd[6:0x0B]) != self.hold_bcd): self.drop(R_REQ)
+        if self.hold and self.b.t() - self.t_alive > 0.25: self.drop(R_ALIVE)
+        if self.hold and self.txs and self.b.gpio.level(4, 9) != 1: self.drop(R_SCTXS)
+        on = bool(self.hold and self.mode == 0 and self.b.gpio.level(4, 9) == 1)
+        if on != self.txs:
+            self.txs = on; self.b.rfbus.ev.append((round(self.b.t(), 6), "TXS", self.gates() if on else ""))
+            if on: self.b.tx_seen.add("TXS")
+
+
+class ModPaFw(tt.Pa):
+    """v12: the PA conditions of test_m_tx.Pa + the carrier rule per mode of emu/diag/test_m_txmod.ModPa (without its DCR_PLAY stream):
+    transmit + modulation bits (word 00 bits 23, 4) needed outside the adjust-mode carrier; CW = the key bits 21 + 16; AM / FM / RTTY a
+    carrier; SSB = the microphone level x word 58 byte 0 / 0x80 while bit 2 (MIC muted) is clear"""
+    mic = 0.0
+    def drive(self):
+        d = self.b.ifdsp; w00 = d.p.get(0x00, 0); w58 = d.p.get(0x58, 0); code = d.p.get(0x22, 0) >> 16 & 0xFF
+        mm = getattr(self, "txmm", 0)                                      # v15: 7E 02 mm xx (ifdsp/src/tx.inc tc_ext; 0 at the DSP's start)
+        if code == 0x04 and w00 & 0x800000: return 1.0                     # (the adjust-mode carrier of step 1: 00800912)
+        if not w00 & 0x800000 or not w00 & 0x10: return 0.0
+        if code in (0x02, 0x03): return 1.0 if (w00 & 0x210000) == 0x210000 else 0.0
+        if code in (0x05, 0x0A, 0x0B, 0x0C): return 1.0
+        if code not in (0x00, 0x01) or w00 & 0x04 or mm != 0: return 0.0
+        return min(1.0, self.mic * ((w58 & 0xFF) / 128.0))
+    def cl0(self):
+        """v15: the IF-DSP's class-0 flags (tx.inc): bit 5 = voice detector (microphone, word 00 bit 2 clear), bit 15 = RF ramp above 0
+        (transmit with word 00 bit 4 in an audio mode)"""
+        d = self.b.ifdsp; w00 = d.p.get(0x00, 0)
+        f = 0
+        if self.mic > 0.05 and not w00 & 0x04: f |= 1 << 5
+        if w00 & 0x800000 and not w00 & 0x400000 and w00 & 0x10: f |= 1 << 15
+        return f
+    def why(self):
+        w = [x for x in tt.Pa.why(self) if not x.startswith("no carrier source")]
+        if not w and self.drive() <= 0: w.append("no drive (not keyed / no modulation)")
+        return w
+    def mw(self):
+        p = tt.Pa.mw(self)
+        return p * self.drive() ** 2 if p else 0.0
+
+
+def setup_tx(s):
+    b = s.board
+    tt.setup(s)
+    b.sub.__class__ = OpenSubTx; b.sub.ident = b"O705D1211D01"; b.sub.thml = 400
+    b.pins[(0, 4)] = 1
+    b.pin_hooks.append(lambda: b.sub.tx_eval())
+    if "handle" in b.sub.__dict__: del b.sub.handle
+    def handle(f):
+        b.sub.frames_all.append(bytes(f).hex())
+        try: return OpenSubTx.handle(b.sub, f)
+        except Exception as e: s.m.violation("sub model: %r on %s" % (e, bytes(f).hex())); raise
+    b.sub.handle = handle
+    s.txerr = 0
+    b.pa.__class__ = ModPaFw; b.pa.mic = 0.0                  # v12: the PA model per mode (CW key bits, SSB from the microphone level)
+    b.rx_micbs_ok = True                                      # v22: MICBS (IC111 ch 4) written in receive while armed in a voice mode (rig.py / test_m_tx.TxBus)
+    b.pins[(5, 5)] = 1 if getattr(s, "mic_at_boot", True) else 0     # MICPTT: the diag rig's default (high = pressed at power-on: ignored until released)
+
+
+def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None):
+    inner = rxrig.setup_rx(stations=stations)
+    def setup(s): inner(s); setup_tx(s)
+    setup.__module__ = "dsprig"
+    s = tb.session(extra=setup, txboot=txboot)
+    rxrig.wait_rx(s)
+    fb = s.board.dspfpga; sh = fb.sharc
+    s.wlog = []
+    s.cl0_model = False; s.cl0_sent = 0; s.board.pa.txmm = 0
+    def word(w):
+        s.wlog.append((s.m.t(), w))
+        if w == 0x7E000000: sh.queue_id(0xFE4F81AF)
+        elif w == 0xE0000012: s.e0ans = s.txerr << 24 | 3        # (23J / 23K debug word; the model's own E0 handler answers an identity)
+        elif w >> 16 == 0x7E02: s.board.pa.txmm = w >> 8 & 0xFF   # v15: the transmit source (tx.inc tc_ext)
+        elif w == 0xE000001C:                                    # v16: 23O mic peak (float); v17: s.e1c(t since the key) if set
+            v = s.e1c(s.m.t() - s.t_key) if getattr(s, "e1c", None) and getattr(s, "t_key", None) is not None else (0.25 if s.board.pa.mic > 0 else 0.0)
+            s.e0ans = struct.unpack("<I", struct.pack("<f", v))[0]
+        elif w >> 24 == 0 and w & 0x800000 and not w & 0x400000 and getattr(s, "t_key", None) is None: s.t_key = s.m.t()   # v17: the first key word
+        elif w == 0xE000001E: s.e0ans = 4800                     # v16: 23O SPORT3 B words
+        elif w == 0xE0000056: s.e0ans = struct.unpack("<I", struct.pack("<f", -0.001 if s.board.pa.mic > 0 else 0.0))[0]   # v18: 23Q mic mean
+        elif w == 0xE0000057: s.e0ans = struct.unpack("<I", struct.pack("<f", 0.01 if s.board.pa.mic > 0 else 0.0))[0]     # v18: 23Q mean square
+        elif w in (0xE0000059, 0xE000005A, 0xE000005B, 0xE000005C):                       # v19: 23S DC-block mean, modulator input MS, limiter gain now / lowest
+            s.e0ans = struct.unpack("<I", struct.pack("<f", {0xE0000059: 1e-5, 0xE000005A: 0.1, 0xE000005B: 0.5, 0xE000005C: 0.25}[w] if s.board.pa.mic > 0 else 1.0 if w in (0xE000005B, 0xE000005C) else 0.0))[0]
+        elif w >> 16 == 0x7E06: s.w7e06 = w                       # v20: 23U SSB low pass / mic blank (tx.inc tc_bw)
+        elif w == 0xE000005D: s.e0ans = struct.unpack("<I", struct.pack("<f", 0.123 if s.board.pa.mic > 0 else 0.0))[0]    # v20: 23U mic peak after the blank
+        elif w == 0xE000005E:                                    # v20: 23U BLKZ << 16 | TBHZ of the last 7E 06 (v22: 23Y default 7E 06 82 18, adaptive: the model settles at the minimum)
+            x = getattr(s, "w7e06", 0x7E068218); bb = x & 0xFF; mm = x >> 8 & 0xFF
+            s.e0ans = blkz(mm) << 16 | (2100 if bb == 0x15 else 0 if bb == 0 else 2400)
+        elif w == 0xE0000064:                                    # v22: 23Y blank used (frames, bit 30 adaptive)
+            mm = getattr(s, "w7e06", 0x7E068218) >> 8 & 0xFF; s.e0ans = blkz(mm) | (1 << 30 if mm & 0x80 else 0)
+        elif w == 0xE0000065: s.e0ans = struct.unpack("<I", struct.pack("<f", getattr(s, "e65", 0.25)))[0]               # v22: 23Y key-up transient
+        elif w == 0xE000005F: s.e0ans = struct.unpack("<I", struct.pack("<f", getattr(s, "e5f", 1.0)))[0]               # v20: 23U lowest ALC bound
+        elif w >> 16 == 0x7E07: s.w7e07 = w                       # v21: 23W mic gate / release mute (tx.inc)
+        elif w >> 16 == 0x7E08: s.w7e08 = w                       # v21: 23W TX EQ
+        elif w >> 16 == 0x7E09: s.w7e09 = w                       # v21: 23W RX EQ
+        elif w == 0xE0000060: s.e0ans = struct.unpack("<I", struct.pack("<f", 1.0 if s.board.pa.mic > 0 else 0.17783))[0]   # v21: 23W gate gain now
+        elif w == 0xE0000061: s.e0ans = struct.unpack("<I", struct.pack("<f", 0.01 if s.board.pa.mic > 0 else 0.0003))[0]   # v21: 23W gate detector
+        elif w == 0xE0000062: s.e0ans = (getattr(s, "w7e09", 0x7E09294A) & 0xFFFF) << 16 | (getattr(s, "w7e08", 0x7E08294A) & 0xFFFF)   # v21: EQ words
+        elif w == 0xE0000068: s.e0ans = getattr(s, "e68", 0x80000000 | 9 << 16)                                                    # v03: 25E PTT-step mute (peak x 1000 << 16 | trips)
+        elif 0xE0000069 <= w <= 0xE000006D: s.e0ans = {0xE0000069: 0x80000601, 0xE000006A: 1705, 0xE000006B: 2840, 0xE000006C: 0, 0xE000006D: 4}[w]   # v04: 25G slack watch (gaps 0 - phases 3 / 1, longest refill 1705, pass 2840, 0 / 0 over, ring+buffer empty 0, 4 words left)
+        elif w == 0xE0000063: s.e0ans = getattr(s, "w7e07", 0x7E073201) & 0xFFFF                                       # v21: 7E 07 in effect
+    tr.hook_words(fb, word)                         # (after the start: the boot sets up a new word list)
+    p0 = sh.poll
+    def poll():                                     # (ifdsp/CONTRACT.md 7: a queued answer is the FIRST word of the next block)
+        if s.cl0_model:                             # v15 (opt-in): a class-0 word when the flags changed, first in the block (board.inc f_req)
+            f = s.board.pa.cl0()
+            if f != s.cl0_sent: s.cl0_sent = f; sh.replies.append(f)
+        if getattr(s, "e0ans", None) is not None: sh.replies.append(s.e0ans); s.e0ans = None; sh.idq = []; return
+        if sh.state == "running" and sh.idq: sh.replies.append(sh.idq.pop(0)); return
+        return p0()
+    sh.poll = poll
+    if mon and os.environ.get("TX_MON", "1") == "1": s.m.uc.mem_write(s.syms["tx_mon_keyed"], b"\x01")       # v05: the monitor batch while keyed (radio default off: `tx mon on`)
+    p = Port(s); p.call(F.HELLO, F.hello(0x0004))
+    return s, p
+
+
+def blkz(mm):
+    """v22: the 23Y blank in frames for 7E 06 mm (adaptive, bit 7: the model input settles at once = the minimum, at least 20 ms; fixed: mm x 10 ms, max 200)"""
+    return max(mm & 0x7F, 2) * 480 if mm & 0x80 else min(mm, 20) * 480
+
+
+def words(s, m=0): return [w for w in s.board.dspfpga.words[m:] if w not in (0x80000000, 0xFFFFFFFF) and w >> 24 not in (0x6C, 0x7E, 0xE0)]
+def hx(ws): return " ".join("%08x" % w for w in ws)
+def sctxs(s): return s.board.gpio.level(4, 9) == 1
+def arm(p, lo=14000000, hi=14350000, pct=10, mode=0xFE): return p.call(F.TX_ARM, struct.pack("<IIBBBB", lo, hi, pct, mode, 0, 0))
+def ptt(p, on, hb=500): return p.call(F.PTT, struct.pack("<BBH", on, 0, hb), limit=8.0)
+def tx_states(p): return [struct.unpack("<BBBB", e[2]) for e in p.events if e[0] == EV_TX_STATE]
+def enable(p, v=1): return p.call(F.SETTINGS_PUT, F.setting("txenable=%d" % v))
+def bit23_words(s): return [w for w in s.board.dspfpga.words if w >> 24 == 0 and w & 0x00800000]
+
+
+def stall(s):
+    """the main loop stalls in the application: app_poll() = a loop that only feeds the watchdog (the interrupt keeps running)"""
+    a = s.syms["app_poll"] & ~1
+    from unicorn import UC_HOOK_CODE
+    hit = []                                        # (v13: patch at the ENTRY of app_poll - never while a callee would return into it)
+    h = s.m.uc.hook_add(UC_HOOK_CODE, lambda uc, addr, size, d: (hit.append(addr), uc.emu_stop()), begin=a, end=a)
+    s.m.run(until=lambda: bool(hit), chunk=2000, max_seconds=120)
+    s.m.uc.hook_del(h)
+    from unicorn.arm_const import UC_ARM_REG_CPSR
+    if (s.m.uc.reg_read(UC_ARM_REG_CPSR) & 0x1F) != 0x12: s.m.pc = a   # (at most its push ran; never returns. In IRQ mode: the rig just injected the tick, which returns to a)
+    code = struct.pack("<5I", 0xE59F1008, 0xE59F2008, 0xE1C120B0, 0xEAFFFFFB, 0xFCFE0002) + struct.pack("<I", 0x5A00)
+    s.m.uc.mem_write(a, code)
+    s.m.uc.ctl_remove_cache(a, a + len(code))       # v12: without this unicorn kept running the translated app_poll - the main loop never stalled
+
+
+def keyed(s, p, bad, hb=500, hz=HZ, lo=14000000, hi=14350000):
+    p.call(F.SET_FREQ, F.freq(hz))
+    tb.ok(enable(p)[0] == F.OK, "txenable", bad)
+    st, d, _ = arm(p, lo, hi); ok(st == F.OK, "TX_ARM: %s %s" % (st, d), bad)
+    m = len(s.board.dspfpga.words)
+    st, d, _ = ptt(p, 1, hb); ok(st == F.OK and sctxs(s), "PTT on: %s detail %s SCTXS %s (%s)" % (st, d, sctxs(s), s.ram_log()[-600:]), bad)
+    s.t_keyed = s.m.t()
+    return m
+
+
+@test
+def t_txboot():
+    """20261216v03 (owner decision 2026-12-16: turn off "TX disabled"): the product image enables TX at power-on (rad_txboot = 1): once the
+    receiver runs, txenable is on (app + RT-core), ARM works without a SETTINGS_PUT; nothing transmits without a key (no word 00
+    bit 23, SCTXS low); txenable=0 (MENU > TX enable off) still bans until the next power-on"""
+    s, p = session(txboot=True); bad = []
+    s.run_for(0.3); p.drain()
+    ok(i32(s, "rad_tx_en") == 1 and "TX enabled (txboot=1)" in "\n".join(tb.app_log(s)) + s.ram_log(), "rad_tx_en %d after power-on" % i32(s, "rad_tx_en"), bad)
+    st, d, _ = arm(p); ok(st == F.OK, "ARM after power-on (txboot): %s %s" % (st, d), bad)
+    p.call(F.TX_ABORT); s.run_for(0.2); p.drain()
+    ok(not bit23_words(s) and not sctxs(s), "transmit without a key: %s" % hx(bit23_words(s)), bad)
+    enable(p, 0); s.run_for(0.1); p.drain()
+    st, d, _ = arm(p); ok(st == F.EDENIED and d == TXR["BAN"], "ARM after txenable=0: %s %s" % (st, d), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_refused():
+    """TX not enabled (default after power-on) / not armed / not the TUNE mode: refused with the reason (v19: outside the standard
+    bands NOT refused - ARM OK with the warning flag O705_TXF_OUTBAND in EV_TX_STATE);
+    SCTXS never high, no IF-DSP word 00 with bit 23 at any time; the 1 kHz interrupt runs"""
+    s, p = session(); bad = []
+    st, d, _ = arm(p); ok(st == F.EDENIED and d == TXR["BAN"], "ARM without txenable: %s %s" % (st, d), bad)
+    st, d, _ = ptt(p, 1); ok(st == F.EDENIED and d == TXR["BAN"], "PTT without txenable: %s %s" % (st, d), bad)
+    enable(p)
+    st, d, _ = ptt(p, 1); ok(st == F.EDENIED and d == TXR["STATE"], "PTT not armed: %s %s" % (st, d), bad)
+    p.call(F.SET_FREQ, F.freq(14500000))            # v19 (owner 2026-12-14): outside the standard bands = a warning, not a refusal
+    st, d, _ = arm(p); ok(st == F.OK, "ARM outside the standard bands (v19: allowed): %s %s" % (st, d), bad)
+    s.run_for(0.2); p.drain()
+    ok(i32(s, "rad_tx_flags") & 1, "EV_TX_STATE flags O705_TXF_OUTBAND at 14.5 MHz (seen by the application): %d" % i32(s, "rad_tx_flags"), bad)
+    p.call(F.TX_ABORT); s.run_for(0.1); p.drain()
+    p.call(F.SET_FREQ, F.freq(HZ))
+    st, d, _ = arm(p, mode=4); ok(st == F.ERANGE, "ARM RTTY (no transmit in RTTY): %s" % st, bad)
+    st, d, _ = arm(p, mode=3); ok(st == F.EDENIED and d == TXR["STATE"], "ARM CW with the receiver in USB: %s %s" % (st, d), bad)
+    st, d, _ = ptt(p, 1, 2000); ok(st == F.EINVAL, "heartbeat 2000 ms: %s" % st, bad)
+    st, d, _ = p.call(F.PTT, struct.pack("<BBH", 1, 4, 500)); ok(st == F.EINVAL, "PTT source 4: %s" % st, bad)   # (M4: 2 = O705_PTT_SRC_EXT is valid; 20261216v06: 3 = O705_PTT_SRC_BT valid)
+    st, d, _ = p.call(F.PTT, struct.pack("<BBH", 1, 3, 500)); ok(st == F.EDENIED and d == TXR["STATE"], "PTT source BT, no headset: %s %s" % (st, d), bad)   # 20261216v06
+    st, d, _ = arm(p); ok(st == F.OK, "ARM TUNE: %s %s" % (st, d), bad)
+    st, d, _ = p.call(F.PTT, struct.pack("<BBH", 1, 1, 500)); ok(st == F.EDENIED and d == TXR["STATE"], "PTT source mic, mic not pressed: %s %s" % (st, d), bad)
+    st, d, _ = p.call(F.TX_HEARTBEAT); ok(st == F.ESTATE, "TX_HEARTBEAT while ARMED without break-in: %s" % st, bad)
+    s.run_for(0.3)
+    ok(not bit23_words(s) and not s.board.sub.txs and not [e for e in s.board.rfbus.ev if e[1] == "SCTXS"], "transmit seen: %s" % hx(bit23_words(s)), bad)
+    ok(s.board.fwgic.injected > 200, "1 kHz interrupt: %d taken" % s.board.fwgic.injected, bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_carrier():
+    """carrier (TUNE) on 14.1 MHz at 10 %: the stock adjust-mode words exactly (set-up, 00800902, 00800912), SCTXS + the hold,
+    the 20 m TX frames and PA power; 00800912 refreshed every 200 ms; PTT off = 00800902, 00400902, SCTXS low, the receiver's
+    block back, EV_TX_STATE armed -> on -> armed; scope stream off for the take-over"""
+    s, p = session(); bad = []; b = s.board
+    m = keyed(s, p, bad)
+    w = words(s, m)
+    want = tt.DSP_RX_SET(HZ) + tt.DSP_KEY
+    ok([x for x in w if x not in (0x01845651,)][:len(want)] == want, "key-up words %s, want %s" % (hx(w), hx(want)), bad)
+    ok(b.pa.mw() > 0 and b.sub.txs, "no power: %s" % b.pa.why(), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    m2 = len(b.dspfpga.words)
+    for _ in range(5): s.run_for(0.2); p.call(F.TX_HEARTBEAT)
+    r = [x for x in words(s, m2) if x >> 24 == 0]
+    ok(4 <= len(r) <= 6 and all(x == 0x00800912 for x in r), "refresh %s" % hx(r) + " drop %d" % s.m.mem(s.syms["tx_dbg_drop"], 1)[0] + " log: " + " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l)[-600:], bad)
+    keyed_w = [w for t, w in s.wlog if w == 0xE0000010 and t >= getattr(s, "t_keyed", 0)]
+    ok(not keyed_w, "v13: the PAVG read E0000010 sent while the transmitter holds the IF-DSP (%d)" % len(keyed_w), bad)
+    m3 = len(b.dspfpga.words)
+    st, d, _ = ptt(p, 0); ok(st == F.OK and not sctxs(s) and not b.sub.txs, "PTT off %s" % st, bad)
+    w = words(s, m3); w0 = [x for x in w if x >> 24 == 0]
+    ok(w0[:2] == tt.DSP_UNKEY, "un-key words %s" % hx(w), bad)
+    ok(b.ifdsp.p.get(0x22, 0) >> 16 != 0x04 and b.ifdsp.p.get(0x01) in (0x01845650, 0x01845E50), "receiver block not back: 22 %08x 01 %08x" % (b.ifdsp.p.get(0x22, 0), b.ifdsp.p.get(0x01, 0)), bad)
+    ok(s.m.mem(s.syms["tx_dbg_state"], 1)[0] == 1, "state after PTT off: %d" % s.m.mem(s.syms["tx_dbg_state"], 1)[0], bad)
+    ok(b.sub.mode == 2, "sub-CPU mode %d after TX" % b.sub.mode, bad)
+    return bad
+
+
+# ---------------------------------------------------------------- v12 (M2 step 2): modes, CW keying, break-in, mic PTT, the application
+SET_CW = 0x0120
+API_MODE = dict(LSB=0, USB=1, AM=2, CW=3, FM=5, CWR=7)
+def cwp(mode=0, wpm=20, practice=0): return struct.pack("<BBBBBBBBHBB", mode, wpm, 50, 30, 0, 2, practice, 60, 600, 1, 1)
+def w00s(ws): return [w for w in ws if w >> 24 == 0]
+def i32(s, name, k=0): return struct.unpack("<i", s.m.mem(s.syms[name] + 4 * k, 4))[0]
+def u8(s, name): return s.m.mem(s.syms[name], 1)[0]
+def dm(s, ch): return s.board.rfbus.dac["DMSTB"].get(ch, 0)
+def want_words(rx00, voice):
+    keep = rx00 & 0x79E1
+    t2 = 0x00800000 | keep | (0x02 if voice else 0x06)
+    return t2, t2 | 0x410
+
+
+@test
+def t_modes():
+    """USB / LSB / AM / FM / CW from receive (diag/M_TXMOD.md 2 / 4, m_txmod.c `auto`): the receiver's block stays, word 22 = the mode's
+    code, word 01 with the AF gate closed, word 00 state 2 = 00800000 | (receive word 00 & 79E1) | 02 (voice) / 06 (CW), word 58 = 58000080
+    (voice: mic gain 128) after state 2, state 3 = state 2 | 410 4 ms later; the stock table (AGC on): USB 00800102 / 00800512, CW
+    00800106 / 00800516; MICBS (DM channel 4) 255 in a voice mode, 0 in CW; SSB power only with the microphone, AM / FM a carrier; PTT off:
+    state 2, the receive word 00, words 58 / 01 / 22 of the receiver back; never a word 00 with bit 23 outside the transmission"""
+    s, p = session(); bad = []; b = s.board; res = {}
+    enable(p)
+    p.call(F.SETTINGS_PUT, F.setting("txmicgain=50"))     # (v19: the default is 25 % = 0x40; the stock words below are at ICOM's 50 % = 0x80)
+    for name, hz, lo, hi, fil in (("USB", HZ, 14000000, 14350000, 2), ("LSB", 7100000, 7000000, 7200000, 2), ("AM", 29000000, 28000000, 29700000, 2),
+                                  ("FM", 29600000, 28000000, 29700000, 1), ("CW", HZ, 14000000, 14350000, 2)):
+        m = API_MODE[name]; voice = name != "CW"
+        p.call(F.SET_FREQ, F.freq(hz)); p.call(F.SET_MODE, F.mode(m, fil)); s.run_for(0.3)
+        rx = dict(b.ifdsp.p)
+        code = rx.get(0x22, 0) >> 16 & 0xFF
+        st, d, _ = arm(p, lo, hi, 20, m); ok(st == F.OK, "%s: ARM %s %s" % (name, st, d), bad)
+        b.pa.mic = 0.0
+        n = len(b.dspfpga.words)
+        st, d, _ = ptt(p, 1); ok(st == F.OK and sctxs(s), "%s: PTT on %s %s (%s)" % (name, st, d, s.ram_log()[-300:]), bad)
+        s.run_for(0.05)
+        ws = words(s, n); t2, t3 = want_words(rx.get(0, 0), voice)
+        seq = [w for w in ws if w >> 24 in (0x00, 0x58)]
+        want = [t2] + ([0x58000080] if voice else []) + [t3]
+        ok(seq[:len(want)] == want, "%s: key words %s, want %s" % (name, hx(seq[:4]), hx(want)), bad)
+        if name == "USB": ok(want == [0x00800102, 0x58000080, 0x00800512], "USB: stock words 00800102 58000080 00800512, built %s" % hx(want), bad)
+        if name == "CW": ok(want == [0x00800106, 0x00800516], "CW: stock words 00800106 00800516, built %s" % hx(want), bad)
+        ok(b.ifdsp.p.get(0x22, 0) == (0x22000013 | code << 16 | code << 8) and code in (0x00, 0x01, 0x0A, 0x0B, 0x0C, 0x02), "%s: word 22 %08x" % (name, b.ifdsp.p.get(0x22, 0)), bad)
+        ok(not b.ifdsp.p.get(0x01, 0) & 0x800, "%s: AF gate open while transmitting: word 01 %08x" % (name, b.ifdsp.p.get(0x01, 0)), bad)
+        ok(dm(s, 4) == (255 if voice else 0), "%s: MICBS %d" % (name, dm(s, 4)), bad)
+        pw0 = b.pa.mw(); b.pa.mic = 1.0; pw1 = b.pa.mw()
+        if name in ("USB", "LSB"): ok(pw0 == 0 and pw1 > 0, "%s: SSB power without / with the microphone %.0f / %.0f mW (%s)" % (name, pw0, pw1, b.pa.why()), bad)
+        elif name in ("AM", "FM"): ok(pw0 > 0, "%s: no carrier (%s)" % (name, b.pa.why()), bad)
+        else: ok(pw1 == 0, "CW: power with the key up %.0f mW" % pw1, bad)
+        for _ in range(3): s.run_for(0.2); p.call(F.TX_HEARTBEAT)
+        r = w00s(words(s, n))[2:]
+        ok(r and all(x == t3 for x in r), "%s: refresh words %s" % (name, hx(r[:6])), bad)
+        n2 = len(b.dspfpga.words)
+        st, d, _ = ptt(p, 0); s.run_for(0.4)
+        u = w00s(words(s, n2))
+        rx0 = rx.get(0, 0) & ~0x200                   # (bit 9: only the first word 00 after a DSP start, M_TXMOD.md 2)
+        ok(st == F.OK and not sctxs(s) and u[:2] == [t2, rx0], "%s: un-key %s %s, want %s" % (name, st, hx(u[:3]), hx([t2, rx0])), bad)
+        for op in (0x58, 0x22):
+            ok(b.ifdsp.p.get(op, 0) == rx.get(op, 0), "%s: word %02x %08x after, receiver had %08x" % (name, op, b.ifdsp.p.get(op, 0), rx.get(op, 0)), bad)
+        ok(u8(s, "tx_dbg_state") == 1, "%s: state after PTT off %d" % (name, u8(s, "tx_dbg_state")), bad)
+        res[name] = hx(want)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+EL_TOL, EL_MEAN = 3.5, 1.0                         # v21: ms. Firmware: the key word leaves at its 1 ms tick (the interrupt sends it). Rig: the tick
+                                                   # interrupt is taken only between execution chunks and a busy wait inside one chunk moves model
+                                                   # time by up to ~3 ms (each cycle-counter read +50 us) - silicon takes it within microseconds
+
+
+def bk_over(s, p, off_ms=0.0):
+    """v21: a break-in over of the dot paddle held 0.4 s, started off_ms after the heartbeat; -> (ON seen, marks, t0, t_off)"""
+    b = s.board
+    st, d, _ = p.call(F.TX_HEARTBEAT)
+    if off_ms: s.run_for(off_ms / 1000.0)
+    t0 = s.m.t()
+    b.adc.an[4] = 100
+    for _ in range(4): s.run_for(0.1); p.call(F.TX_HEARTBEAT)
+    b.adc.an[4] = 1023
+    on = sctxs(s)
+    t_rel = s.m.t()
+    # (chunk 2000 as run_for: the rig takes the 1 kHz interrupt between chunks; 20000-instruction chunks were 2.5 ms of model time)
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t_rel > 1.5, chunk=2000, max_seconds=600)
+    return on, marks(s, t0), t0, s.m.t()
+
+
+def el_check(mk, name, bad):
+    """v21: every element 60 ms +- EL_TOL, mean +- EL_MEAN, every space 60 ms +- EL_TOL (20 wpm dots)"""
+    lens = [round((u - dn) * 1000, 1) for dn, u in mk]
+    gaps = [round((mk[i + 1][0] - mk[i][1]) * 1000, 1) for i in range(len(mk) - 1)]
+    ok(all(abs(x - 60) <= EL_TOL for x in lens) and abs(sum(lens) / max(1, len(lens)) - 60) <= EL_MEAN,
+       "%s: element lengths %s ms, want 60 (each +- %.1f, mean +- %.1f)" % (name, lens, EL_TOL, EL_MEAN), bad)
+    ok(all(abs(x - 60) <= EL_TOL for x in gaps), "%s: spaces %s ms, want 60 +- %.1f" % (name, gaps, EL_TOL), bad)
+    return lens
+
+def cw_session(bk=0):
+    s, p = session(); b = s.board
+    b.adc.an[4] = b.adc.an[5] = 1023
+    enable(p)
+    p.call(F.SET_FREQ, F.freq(14030000)); p.call(F.SET_MODE, F.mode(API_MODE["CW"], 2))
+    p.call(SET_CW, cwp(mode=3, wpm=20)); s.run_for(0.3)
+    st, d, _ = p.call(F.TX_ARM, struct.pack("<IIBBBB", 14000000, 14350000, 20, API_MODE["CW"], bk, 0))
+    return s, p, st, d
+
+
+def marks(s, t0, t1=1e9, key=0x00210000):
+    """(down, up) times of the CW key words between t0 and t1"""
+    out, down = [], None
+    for t, w in s.wlog:
+        if t < t0 or t > t1 or w >> 24 != 0 or not w & 0x00800000: continue
+        if (w & key) == key and down is None: down = t
+        elif (w & key) != key and down is not None: out.append((down, t)); down = None
+    return out
+
+
+@test
+def t_cw_keying():
+    """CW by PTT (break-in off): ON with the key up (no power); the paddle (iambic B, 20 wpm, dot paddle held 0.5 s) keys word 00 state 3 |
+    00210000 = 00A10516 / 00800516 (stock); the keyer sampled in the 1 kHz interrupt, v21: the key word sent by the same interrupt - every dot and space 60 ms within EL_TOL (3.5 ms), mean within 1 ms;
+    power only while the key is down; PTT off with the key down: the key-up word first; the paddle while ARMED (no break-in) keys nothing"""
+    s, p, st, d = cw_session(0); bad = []; b = s.board
+    ok(st == F.OK, "ARM CW: %s %s" % (st, d), bad)
+    b.adc.an[4] = 100; s.run_for(0.3); b.adc.an[4] = 1023; s.run_for(0.3)
+    ok(not sctxs(s) and not bit23_words(s), "paddle while ARMED without break-in keyed: %s" % hx(bit23_words(s)[:3]), bad)
+    st, d, _ = ptt(p, 1, 1000); ok(st == F.OK and sctxs(s), "PTT on: %s %s" % (st, d), bad)
+    s.run_for(0.1)
+    ok(b.pa.mw() == 0, "power with the key up: %.0f" % b.pa.mw(), bad)
+    t0 = s.m.t()
+    b.adc.an[4] = 100
+    pk = []
+    for _ in range(25): s.run_for(0.02); pk.append(b.pa.mw())
+    b.adc.an[4] = 1023
+    s.run_for(0.3); p.call(F.TX_HEARTBEAT)
+    mk = marks(s, t0)
+    lens = [round((u - dn) * 1000, 1) for dn, u in mk]
+    gaps = [round((mk[i + 1][0] - mk[i][1]) * 1000, 1) for i in range(len(mk) - 1)]
+    ok(len(mk) >= 4, "dots keyed: %d (%s)" % (len(mk), lens), bad)
+    el_check(mk, "CW by PTT", bad)                  # (v21: +- 2 ms, mean +- 1; was +- 10 / 3 while the main loop sent the key words)
+    t_end = s.m.t()
+    kw = sorted(set(w for t, w in s.wlog if t0 <= t <= t_end and w >> 24 == 0))
+    ok(set(kw) <= {0x00A10516, 0x00800516}, "key words %s" % hx(kw), bad)
+    ok(max(pk) > 0 and min(pk) == 0, "power follows the key: max %.0f min %.0f mW" % (max(pk), min(pk)), bad)
+    # PTT off with the key down: 00800516 (key up) first, then 00800106 and the receive word
+    b.adc.an[4] = 100; s.run_for(0.03)
+    n = len(b.dspfpga.words)
+    st, d, _ = ptt(p, 0); b.adc.an[4] = 1023; s.run_for(0.3)
+    u = w00s(words(s, n))
+    ok(not sctxs(s) and u[:2] == [0x00800516, 0x00800106], "un-key with the key down: %s" % hx(u[:4]), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_breakin():
+    """CW semi break-in (TX_ARM CW rsv[0] = 30: 300 ms): the paddle keys the transmitter from ARMED while TX_HEARTBEAT renews the armed
+    lease; the first element starts after the key-up and every element keeps its 60 ms; 300 ms (+- 30) after the last element: un-keyed
+    back to ARMED (SCTXS low, receive words); without TX_HEARTBEAT for 1 s the paddle keys nothing (lease).
+    v21: every element and space 60 ms within EL_TOL (3.5 ms), mean within 1 ms (was +- 10 / 3: the main loop sent the key words, 70.3 ms seen)"""
+    s, p, st, d = cw_session(30); bad = []; b = s.board
+    ok(st == F.OK, "ARM CW break-in: %s %s" % (st, d), bad)
+    st, d, _ = p.call(F.TX_HEARTBEAT); ok(st == F.OK, "TX_HEARTBEAT while ARMED with break-in: %s" % st, bad)
+    on, mk, t0, t_off = bk_over(s, p)
+    lens = [round((u - dn) * 1000, 1) for dn, u in mk]
+    ok(on and len(mk) >= 3, "break-in: ON %s, %d elements %s (%s)" % (on, len(mk), lens, " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l)[-500:]), bad)
+    el_check(mk, "break-in", bad)
+    hang = (t_off - mk[-1][1]) * 1000 if mk else -1
+    ok(not sctxs(s) and 270 <= hang <= 340, "un-key %.0f ms after the last element (want 300), drop %d" % (hang, u8(s, "tx_dbg_drop")), bad)
+    s.run_for(1.0)
+    ok(u8(s, "tx_dbg_state") == 1, "state after the break-in over: %d" % u8(s, "tx_dbg_state"), bad)
+    s.run_for(1.3)                                  # no heartbeat: the armed lease runs out
+    n = len(bit23_words(s))
+    b.adc.an[4] = 100; s.run_for(0.3); b.adc.an[4] = 1023; s.run_for(0.2)
+    ok(not sctxs(s) and len(bit23_words(s)) == n, "paddle after the lease ran out keyed the transmitter", bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+BK_OFFSETS = (5, 13, 29, 37, 50, 71, 97)            # v21: ms; 13 / 37 / 71 passed and 0 failed (70.3 ms) before v21
+
+
+@test
+def t_breakin_sweep():
+    """v21: break-in overs started at several offsets from the heartbeat (BK_OFFSETS, one session, back to ARMED between them): the
+    element timing must not depend on where the main loop is when the paddle closes - every over: keyed from ARMED, >= 3 elements,
+    each element and space 60 ms within EL_TOL (3.5 ms), mean within 1 ms, un-keyed 300 ms (+- 30) after its last element"""
+    s, p, st, d = cw_session(30); bad = []
+    ok(st == F.OK, "ARM CW break-in: %s %s" % (st, d), bad)
+    res = {}
+    for off in BK_OFFSETS:
+        on, mk, t0, t_off = bk_over(s, p, off)
+        ok(on and len(mk) >= 3, "offset %d ms: ON %s, %d elements" % (off, on, len(mk)), bad)
+        res[off] = el_check(mk, "offset %d ms" % off, bad)
+        hang = (t_off - mk[-1][1]) * 1000 if mk else -1
+        ok(not sctxs(s) and 270 <= hang <= 340, "offset %d ms: un-key %.0f ms after the last element (want 300); %s" % (off, hang, " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l or "cw:" in l)[-400:]), bad)
+        s.run_for(0.6)
+        ok(u8(s, "tx_dbg_state") == 1, "offset %d ms: state after the over %d" % (off, u8(s, "tx_dbg_state")), bad)
+    print("breakin_sweep element lengths: %s" % res, flush=True)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_mic():
+    """mic PTT (MICPTT P5_5, high = pressed, sampled in the 1 kHz interrupt, 20 ms press / v15: 50 ms release debounce): pressed at power-on =
+    ignored until released; released, then a 10 ms pulse = nothing; held = EV_KEY MICPTT to the application, which (txenable on) arms the
+    receiver's mode and keys PTT(source mic) - SCTXS high, MICBS 255; released = un-keyed by the RT-core (and PTT off by the application) within 100 ms; with TX not
+    enabled the application only says "TX disabled: ..." """
+    s, p = session(); bad = []; b = s.board
+    p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.2)
+    ok(u8(s, "tx_dbg_mic") == 1, "pressed at power-on: tx_dbg_mic %d, want 1 (pressed, ignored)" % u8(s, "tx_dbg_mic"), bad)
+    enable(p); s.run_for(0.3)
+    ok(not sctxs(s), "keyed by a mic PTT held at power-on", bad)
+    b.pins[(5, 5)] = 0; s.run_for(0.1)
+    ok(u8(s, "tx_dbg_mic") == 2, "released: tx_dbg_mic %d, want 2" % u8(s, "tx_dbg_mic"), bad)
+    b.pins[(5, 5)] = 1; s.run_for(0.010); b.pins[(5, 5)] = 0; s.run_for(0.3)
+    ok(not sctxs(s) and u8(s, "tx_dbg_mic") == 2, "a 10 ms pulse counted: mic %d SCTXS %s" % (u8(s, "tx_dbg_mic"), sctxs(s)), bad)
+    b.pins[(5, 5)] = 1
+    t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
+    ok(sctxs(s), "mic PTT held: not keyed after %.2f s (msg %r, log %s)" % (s.m.t() - t0, uicstr(s, "rad_msg"), " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l)[-400:]), bad)
+    s.run_for(0.2)
+    ok(dm(s, 4) == 255 and s.board.ifdsp.p.get(0, 0) == 0x00800512, "mic keyed USB: MICBS %d word 00 %08x" % (dm(s, 4), s.board.ifdsp.p.get(0, 0)), bad)
+    b.pa.mic = 1.0; s.run_for(0.3)
+    ok(b.pa.mw() > 0 and u8(s, "tx_dbg_state") == 2, "no power with the microphone (%s)" % b.pa.why(), bad)
+    b.pins[(5, 5)] = 0
+    t1 = s.m.t()
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t1 > 1.0, chunk=20000, max_seconds=600)
+    ok(not sctxs(s) and s.m.t() - t1 < 0.1, "mic released: SCTXS low after %.0f ms" % ((s.m.t() - t1) * 1000), bad)     # (v15: 50 ms release debounce)
+    s.run_for(1.5)                                  # (the receiver's block back, lock wait)
+    ok(u8(s, "tx_dbg_state") == 1, "state after the mic over %d" % u8(s, "tx_dbg_state"), bad)
+    enable(p, 0); s.run_for(0.2)
+    b.pins[(5, 5)] = 1; s.run_for(0.3)
+    ok(not sctxs(s) and uicstr(s, "rad_msg").startswith("TX disabled: not enabled"), "TX not enabled: msg %r SCTXS %s" % (uicstr(s, "rad_msg"), sctxs(s)), bad)
+    b.pins[(5, 5)] = 0; s.run_for(0.1)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+def uicstr(s, name, n=41): return s.m.mem(s.syms[name], n).split(b"\0")[0].decode(errors="replace")
+def frames_since(s, k): return s.board.sub.frames_all[k:]
+def on_lines(s): return [l for l in s.ram_log().splitlines() if "tx: ON " in l]
+
+
+@test
+def t_micgain():
+    """v15 (radio 2026-12-13: USB + mic PTT keyed, no RF): voice key-up sends 7E 02 00 00 (the IF-DSP's transmit source = ICOM's mix:
+    microphone x word 58 byte 0 / 128 unless word 00 bit 2, USB MOD muted by bit 1) and word 58 byte 0 from the RT-core key txmicgain
+    (MENU > Mic gain: 25 % = 0x40 (default since v19; 50 % = 0x80 until v18), 0 % = 0, 100 % = 0xFF); the PA model's SSB drive = mic level x byte 0 / 128 with source mm = 0:
+    keyed USB with a mic tone gives RF, gain 0 none; a change while keyed sends the new word 58 at once; the microphone monitor (class-0
+    flags of the model DSP: bit 5 voice detector, bit 15 RF ramp) in `tx status` and in one log line after the voice transmission"""
+    import test_fw_console as C
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(0.3)
+    enable(p)
+    st, d, ans = p.call(F.SETTINGS_GET, F.setting("txmicgain"))
+    ok(st == F.OK and any(b"txmicgain=25" in e[2] for e in p.events if e[0] == 0x8027), "txmicgain default (v19: 25 %%): %s" % st, bad)
+    s.cl0_model = True
+    for pct, byte in ((None, 0x40), (0, 0x00), (100, 0xFF), (30, 77)):     # (v19: default 25 % = 0x40; 50 % = 0x80 until v18)
+        if pct is not None:
+            st, d, _ = p.call(F.SETTINGS_PUT, F.setting("txmicgain=%d" % pct)); ok(st == F.OK, "txmicgain=%d: %s" % (pct, st), bad)
+        b.pa.mic = 0.0
+        st, d, _ = arm(p, 14000000, 14350000, 20, API_MODE["USB"]); ok(st == F.OK, "gain %s: ARM %s %s" % (pct, st, d), bad)
+        m = len(s.wlog)
+        st, d, _ = ptt(p, 1); ok(st == F.OK and sctxs(s), "gain %s: PTT on %s %s (%s)" % (pct, st, d, s.ram_log()[-300:]), bad)
+        s.run_for(0.05)
+        ws = [w for _, w in s.wlog[m:]]
+        seq = [w for w in ws if w >> 24 in (0x00, 0x58, 0x7E, 0x22)]
+        i7, i0 = (seq.index(0x7E020000) if 0x7E020000 in seq else -1), next((i for i, w in enumerate(seq) if w >> 24 == 0 and w & 0x800000), -1)
+        ok(0 <= i7 < i0, "gain %s: 7E 02 00 00 not before the key word: %s" % (pct, hx(seq[:8])), bad)
+        ok(b.ifdsp.p.get(0x58, 0) == 0x58000000 | byte and b.pa.txmm == 0, "gain %s: word 58 %08x, want %08x (mm %d)" % (pct, b.ifdsp.p.get(0x58, 0), 0x58000000 | byte, b.pa.txmm), bad)
+        pw0 = b.pa.mw(); b.pa.mic = 0.5; s.run_for(0.5); pw1 = b.pa.mw()
+        if byte: ok(pw0 == 0 and pw1 > 0, "gain %s: SSB power without / with the mic tone %.0f / %.0f mW (%s)" % (pct, pw0, pw1, b.pa.why()), bad)
+        else: ok(pw1 == 0, "gain 0: SSB power %.0f mW with the mic tone" % pw1, bad)
+        if pct == 100:
+            t = C.cmd(s, "tx status")
+            ok("DSP voice det. ON" in t and "RF ramp seen" in t and "gain 100 %" in t, "tx status mic monitor: %r" % t[-400:], bad)
+            st, d, _ = p.call(F.SETTINGS_PUT, F.setting("txmicgain=40")); s.run_for(0.1)
+            ok(b.ifdsp.p.get(0x58, 0) == 0x58000066, "gain 40 while keyed: word 58 %08x, want 58000066" % b.ifdsp.p.get(0x58, 0), bad)
+            p.call(F.SETTINGS_PUT, F.setting("txmicgain=100"))
+        for _ in range(2): s.run_for(0.15); p.call(F.TX_HEARTBEAT)
+        st, d, _ = ptt(p, 0); s.run_for(1.2)
+        ok(not sctxs(s) and b.ifdsp.p.get(0x58, 0) == 0x58000000, "gain %s: un-key: SCTXS %s word 58 %08x" % (pct, sctxs(s), b.ifdsp.p.get(0x58, 0)), bad)
+    mon = [l for l in s.ram_log().splitlines() if "tx: mic: gain" in l]
+    ok(len(mon) == 4 and "DSP voice det." in mon[-1] and "on 1x" in mon[-1] and "RF ramp seen" in mon[-1], "mic monitor log lines: %r" % mon[-2:], bad)
+    t = C.cmd(s, "tx micgain 101"); ok("usage" in t, "tx micgain 101: %r" % t[-100:], bad)
+    t = C.cmd(s, "tx micgain 50"); ok("mic gain 50 % (word 58 byte 0 = 128)" in t, "tx micgain 50: %r" % t[-100:], bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_tone():
+    """v16: console `tx tone on|off` - refused unless keyed in a voice mode; keyed USB: 7E 02 03 00 (the IF-DSP's 1 kHz test tone, 23O),
+    off = 7E 02 00 00; left on, the un-key sends 7E 02 00 00 before the un-key word 00; the 23O mic debug words E000001C / E000001E in
+    `tx status` and the log while keyed in a voice mode"""
+    import test_fw_console as C
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.2)
+    C.cmd(s, "tx enable on"); C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    t = C.cmd(s, "tx tone on"); ok("refused" in t and 0x7E020300 not in [w for _, w in s.wlog], "tone while not keyed: %r" % t[-120:], bad)
+    b.pa.mic = 0.5
+    t = C.cmd(s, "tx key 5"); ok(sctxs(s), "key 5: %r" % t[-160:], bad)
+    m = len(s.wlog)
+    t = C.cmd(s, "tx tone on"); ok("test tone ON" in t and 0x7E020300 in [w for _, w in s.wlog[m:]], "tone on: %r" % t[-160:], bad)
+    s.run_for(0.6)
+    t = C.cmd(s, "tx tone off"); ok("test tone off" in t and [w for _, w in s.wlog[m:]].count(0x7E020000) >= 1, "tone off: %r" % t[-160:], bad)
+    t = C.cmd(s, "tx tone on"); s.run_for(0.4)
+    t = C.cmd(s, "tx status"); ok("mic peak since the key 0.250" in t and "SPORT3 B words 4800" in t, "debug words in tx status: %r" % t[-500:], bad)
+    ok("SPORT2 A slack: refill gaps > 80 % of a frame 0 (last in after the slice), longest 1705 cycles (in frame; 5120 = 1 frame); ring+buffer empty 0, fewest words left 4 (4 = intact); longest frame pass 2840 cycles, > 80 % 0, > 100 % 0 (E69..E6D)" in t, "v04: the 25G slack line in tx status: %r" % [l for l in t.splitlines() if "slack" in l], bad)
+    m2 = len(s.wlog)
+    C.cmd(s, "tx off"); s.run_for(1.2)
+    ws = [w for _, w in s.wlog[m2:]]
+    i7 = ws.index(0x7E020000) if 0x7E020000 in ws else -1
+    i0 = next((i for i, w in enumerate(ws) if w >> 24 == 0), -1)
+    ok(not sctxs(s) and 0 <= i0 < i7, "un-key with the tone on (v23: the RF ramp-down word 00 FIRST, then 7E 02 00 00): %s" % hx(ws[:8]), bad)
+    ok("tx: mic (23Q) peak since the key 0.250, SPORT3 B words 4800" in s.ram_log(), "23Q log line missing", bad)
+    import re
+    ok(re.search(r"mic mean -0\.00100 \(E56\), RMS 0\.1000 = -(19\.9[89]|20\.0[012]) dBFS", t) and re.search(r"tx: mic mean -0\.00100 \(E56\), RMS 0\.1000 = -(19\.9[89]|20\.0[012]) dBFS", s.ram_log()), "v18 mean / RMS: %r" % t[-700:], bad)
+    lim = r"limiter: gain -6\.02 dB \(E5B\), max reduction -12\.04 dB \(E5C\); mod\. input RMS -(9\.99|10\.00|10\.01) dBFS \(E5A\); mean after DC block 0\.0000[01] \(E59\)"
+    ok(re.search(lim, t) and re.search(r"tx: " + lim, s.ram_log()), "v19 23S limiter words in tx status and the un-key log: %r" % t[-400:], bad)
+    t = C.cmd(s, "tx mode cw"); s.run_for(0.3); C.cmd(s, "tx key 2")
+    t = C.cmd(s, "tx tone on"); ok("refused" in t, "tone in CW: %r" % t[-120:], bad)
+    C.cmd(s, "tx off"); s.run_for(0.5)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_tone_key():
+    """v17: console `tx key <s> tone` (radio 2026-12-13: `tx tone on` could not be sent during `tx key 6`): the IF-DSP's 1 kHz test tone
+    7E 02 03 00 is the source from the key-up - sent in place of 7E 02 00 00 before the first key word, no 7E 02 00 00 before the key;
+    the console answer says TEST TONE; the timed un-key sends 7E 02 00 00 before the un-key word 00; the next plain `tx key` sends
+    7E 02 00 00 again (one key-up only); `tx key 1 tone` in CW and `tx key 1 foo` are refused with nothing keyed"""
+    import test_fw_console as C
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.2)
+    C.cmd(s, "tx enable on"); C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    t = C.cmd(s, "tx key 1 foo"); ok("usage" in t and not sctxs(s), "key 1 foo: %r" % t[-160:], bad)
+    m = len(s.wlog)
+    t = C.cmd(s, "tx key 2 tone"); t0 = s.m.t()
+    ok(sctxs(s) and "TEST TONE" in t and "TEST TONE" in s.ram_log(), "key 2 tone: %r (%s)" % (t[-200:], s.ram_log()[-300:]), bad)
+    ws = [w for _, w in s.wlog[m:]]
+    ik = next((i for i, w in enumerate(ws) if w >> 24 == 0 and w & 0x800000), -1)
+    ok(0 <= ik and 0x7E020300 in ws[:ik] and 0x7E020000 not in ws[:ik], "tone not the source before the key word: %s" % hx(ws[:max(ik, 0) + 2]), bad)
+    ok(b.pa.txmm == 3, "the DSP model's source %d (want 3)" % b.pa.txmm, bad)
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > 4.0, chunk=20000, max_seconds=600)
+    s.run_for(0.5)
+    ws = [w for _, w in s.wlog[m:]]
+    iu = max((i for i, w in enumerate(ws) if w >> 24 == 0 and w & 0x800000 and not w & 0x10), default=-1)   # the un-key word (state 2)
+    i7 = max((i for i, w in enumerate(ws) if w == 0x7E020000), default=-1)
+    ok(not sctxs(s) and 0 <= iu < i7 and b.pa.txmm == 0, "un-key (v23: the RF ramp-down word FIRST, then the tone off): un-key word at %d, 7E 02 00 00 at %d, source %d: %s" % (iu, i7, b.pa.txmm, hx(ws[-12:])), bad)
+    m = len(s.wlog)
+    t = C.cmd(s, "tx key 1"); s.run_for(0.2)
+    ws = [w for _, w in s.wlog[m:]]
+    ok(sctxs(s) and 0x7E020000 in ws and 0x7E020300 not in ws and "TEST TONE" not in t, "plain key after the tone key: %r %s" % (t[-120:], hx(ws[:8])), bad)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    C.cmd(s, "tx mode cw"); s.run_for(0.3)
+    m = len(s.wlog)
+    t = C.cmd(s, "tx key 1 tone"); ok("refused" in t and not sctxs(s) and 0x7E020300 not in [w for _, w in s.wlog[m:]], "tone key in CW: %r" % t[-160:], bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_txbw():
+    """v20 (IF-DSP 23U, owner decision 2026-12-14: SSB TX 2.1 - 2.4 kHz): every voice key-up sends 7E 06 mm bb after 7E 02 00 00 and before
+    the key word - default (v22) 7E 06 82 18 (adaptive blank, minimum 20 ms; v20 / v21: 7E 06 05 18 = 50 ms fixed), low pass 2400 Hz; setting txbw (GET 2400 by default, PUT 2100 | 2400 only) and console
+    `tx bw 2100|2400`, `tx blank 0..200`; a change while keyed goes out at once; the 23U monitor words E5D / E5E / E5F in `tx status` and the
+    un-key log ("codec peak after the blank"); CW sends no 7E 06"""
+    import test_fw_console as C, re
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(0.3)
+    st, d, ans = p.call(F.SETTINGS_GET, F.setting("txbw"))
+    ok(st == F.OK and any(b"txbw=2400" in e[2] for e in p.events if e[0] == 0x8027), "txbw default 2400: %s" % st, bad)
+    st, d, _ = p.call(F.SETTINGS_PUT, F.setting("txbw=2000")); ok(st != F.OK, "txbw=2000 accepted (%s)" % st, bad)
+    st, d, _ = p.call(F.SETTINGS_PUT, F.setting("txblank=300")); ok(st != F.OK, "txblank=300 accepted (%s)" % st, bad)
+    t = C.cmd(s, "tx bw"); ok("100-2400 Hz" in t and "7E 06 82 18" in t, "tx bw: %r" % t[-160:], bad)
+    t = C.cmd(s, "tx bw 2000"); ok("usage" in t, "tx bw 2000: %r" % t[-120:], bad)
+    enable(p)
+    def key_seq(tag):
+        m = len(s.wlog)
+        t = C.cmd(s, "tx key 2"); ok(sctxs(s), "%s: key %r" % (tag, t[-160:]), bad)
+        ws = [w for _, w in s.wlog[m:]]
+        ik = next((i for i, w in enumerate(ws) if w >> 24 == 0 and w & 0x800000), -1)
+        return ws, ik
+    def unkey():
+        s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    b.pa.mic = 0.5
+    C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    ws, ik = key_seq("default")
+    i7, i6 = (ws.index(0x7E020000) if 0x7E020000 in ws else -1), (ws.index(0x7E068218) if 0x7E068218 in ws else -1)
+    ok(0 <= i7 < i6 < ik, "default: 7E 02 00 00 (%d), 7E 06 82 18 (%d) before the key word (%d): %s" % (i7, i6, ik, hx(ws[:10])), bad)
+    s.run_for(1.0)
+    t = C.cmd(s, "tx status")
+    ok(re.search(r"codec peak after the blank 0\.123 \(E5D\); SSB TX filter 100-2400 Hz, blank 20 ms \(E5E\); ALC ceiling min (0\.00|-0\.00) dB \(E5F", t), "tx status 23U line: %r" % t[-900:], bad)
+    ok(re.search(r"blank used 20\.0 ms adaptive \(E64; tx blank auto, min 20 ms\), key-up transient 0\.250 FS \(E65\); MICBS held \(TX enabled, voice mode\)", t), "tx status 23Y blank line: %r" % t[-900:], bad)   # v22
+    m = len(s.wlog)
+    t = C.cmd(s, "tx bw 2100"); s.run_for(0.1)
+    ok("100-2100 Hz" in t and "applied now" in t and 0x7E068215 in [w for _, w in s.wlog[m:]], "tx bw 2100 while keyed: %r %s" % (t[-160:], hx([w for _, w in s.wlog[m:]][:6])), bad)
+    unkey()
+    ok(re.search(r"tx: codec peak after the blank 0\.123 \(E5D\); SSB TX filter 100-2100 Hz", s.ram_log()), "un-key log 23U line: %s" % s.ram_log()[-500:], bad)
+    t = C.cmd(s, "tx blank 100"); ok("mic blank 100 ms" in t and "7e060a15" in t, "tx blank 100: %r" % t[-160:], bad)
+    t = C.cmd(s, "tx blank 250"); ok("usage" in t, "tx blank 250: %r" % t[-120:], bad)
+    t = C.cmd(s, "tx blank auto"); ok("AUTO, minimum 20 ms" in t and "7e068215" in t, "tx blank auto: %r" % t[-160:], bad)     # v22: 23Y adaptive
+    st, d, _ = p.call(F.SETTINGS_GET, F.setting("txblank")); ok(any(b"txblank=auto" in e[2] for e in p.events if e[0] == 0x8027), "txblank GET auto", bad)
+    t = C.cmd(s, "tx blank"); ok("AUTO" in t and "20..250 ms" in t, "tx blank (show): %r" % t[-160:], bad)
+    t = C.cmd(s, "tx blank 100"); ok("mic blank 100 ms fixed" in t and "7e060a15" in t, "tx blank 100 again: %r" % t[-160:], bad)
+    ws, ik = key_seq("2100 / 100 ms")
+    ok(0x7E060A15 in ws[:max(ik, 0)], "2100 Hz, 100 ms: 7E 06 0A 15 before the key word: %s" % hx(ws[:10]), bad)
+    s.run_for(0.6)
+    s.e5f = 0.5
+    s.run_for(0.6)
+    t = C.cmd(s, "tx status"); ok(re.search(r"blank 100 ms \(E5E\); ALC ceiling min -6\.0[12] dB \(E5F", t), "E5F 0.5 -> -6.02 dB: %r" % t[-600:], bad)
+    s.e5f = 1.0
+    unkey()
+    p.call(F.SETTINGS_PUT, F.setting("txbw=2400")); p.call(F.SETTINGS_PUT, F.setting("txblank=50"))
+    C.cmd(s, "tx mode cw"); s.run_for(0.3)
+    ws, ik = key_seq("cw")
+    ok(not any(w >> 16 == 0x7E06 for w in ws), "CW key-up sends no 7E 06: %s" % hx(ws[:8]), bad)
+    unkey()
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_gate_eq():
+    """v21 (IF-DSP 23W): every voice key-up sends 7E 07 tt ff (mic noise gate, default 7E 07 32 01 = on, -50 dBFS) and 7E 08 hh ll (TX EQ,
+    default off: 7E 08 29 4A = off, 0 / 0 / 0 dB) after 7E 06 and before the key word; settings txgate / txgthr / txeq (GET defaults, PUT
+    ranges) and console `tx gate on|off|<30..80>`, `tx eq L M H|on|off`; a change while keyed goes out at once; `tx status` and the un-key log
+    carry the 23W words E60..E63 ("gate ... EQ ... release mute"); the receive equalizer: setting rxeq, console `rx eq`, word 7E 09 to the
+    running receiver at once; CW sends neither 7E 07 nor 7E 08"""
+    import test_fw_console as C, re
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(0.3)
+    for k, want in (("txgate", b"txgate=1"), ("txgthr", b"txgthr=40"), ("txeq", b"txeq=0,0,0,0"), ("rxeq", b"rxeq=0,0,0,0")):
+        n = len(p.events)
+        st, d, ans = p.call(F.SETTINGS_GET, F.setting(k))
+        ok(st == F.OK and any(want in e[2] for e in p.events[n:] if e[0] == 0x8027), "%s default: %s %r" % (k, st, [e[2][:24] for e in p.events[n:] if e[0] == 0x8027]), bad)
+    for kv in ("txgthr=20", "txgthr=81", "txgate=2", "txeq=1,11,0,0", "txeq=1,3,0", "txeq=2,0,0,0", "rxeq=1,0,0,-11", "rxeq=1,a,0,0"):
+        st, d, _ = p.call(F.SETTINGS_PUT, F.setting(kv)); ok(st != F.OK, "%s accepted (%s)" % (kv, st), bad)
+    t = C.cmd(s, "tx gate"); ok("mic noise gate ON, threshold -40 dBFS" in t and "7e072801" in t, "tx gate: %r" % t[-200:], bad)
+    t = C.cmd(s, "tx eq"); ok("equalizer off 0/0/0 dB" in t and "7e08294a" in t, "tx eq: %r" % t[-200:], bad)
+    t = C.cmd(s, "tx eq 3 -2 10"); ok("equalizer ON +3/-2/+10 dB" in t and "7e08b514" in t and "next voice key" in t, "tx eq 3 -2 10: %r" % t[-200:], bad)
+    t = C.cmd(s, "tx eq 11 0 0"); ok("usage" in t, "tx eq 11 0 0: %r" % t[-120:], bad)
+    t = C.cmd(s, "tx gate off"); ok("gate off" in t and "7e072800" in t, "tx gate off: %r" % t[-200:], bad)
+    t = C.cmd(s, "tx gate 60"); ok("threshold -60 dBFS" in t and "7e073c00" in t, "tx gate 60: %r" % t[-200:], bad)
+    t = C.cmd(s, "tx gate 90"); ok("usage" in t, "tx gate 90: %r" % t[-120:], bad)
+    t = C.cmd(s, "tx gate on"); ok("7e073c01" in t, "tx gate on: %r" % t[-200:], bad)
+    enable(p)
+    b.pa.mic = 0.5
+    C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    m = len(s.wlog)
+    t = C.cmd(s, "tx key 3"); ok(sctxs(s), "key %r" % t[-160:], bad)
+    ws = [w for _, w in s.wlog[m:]]
+    ik = next((i for i, w in enumerate(ws) if w >> 24 == 0 and w & 0x800000), -1)
+    ix = [ws.index(w) if w in ws else -1 for w in (0x7E020000, 0x7E068218, 0x7E073C01, 0x7E08B514)]
+    ok(0 <= ix[0] < ix[1] < ix[2] < ix[3] < ik, "key-up order 7E 02 / 7E 06 / 7E 07 / 7E 08 / key word: %s, key at %d: %s" % (ix, ik, hx(ws[:12])), bad)
+    m = len(s.wlog)
+    t = C.cmd(s, "tx gate 50"); ok("applied now" in t, "tx gate 50 keyed: %r" % t[-120:], bad)
+    t = C.cmd(s, "tx eq off"); ok("applied now" in t and "off +3/-2/+10 dB" in t, "tx eq off keyed: %r" % t[-160:], bad)
+    s.run_for(0.1)
+    ws = [w for _, w in s.wlog[m:]]
+    ok(0x7E073201 in ws and 0x7E083514 in ws, "changes while keyed not sent: %s" % hx([w for w in ws if w >> 24 == 0x7E]), bad)
+    s.run_for(1.0)
+    t = C.cmd(s, "tx status")
+    ok(re.search(r"gate ON thr -50 dBFS \(E63 3201\): gain 0\.00 dB \(E60\), detector -40\.00 dBFS \(E61\); EQ TX off \+3/-2/\+10 dB RX off 0/0/0 dB \(E62\); release mute 0", t),
+       "tx status 23W line: %r" % t[-1200:], bad)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    ok(re.search(r"tx: gate ON thr -50 dBFS \(E63 3201\): gain 0\.00 dB", s.ram_log()), "un-key log 23W line: %s" % s.ram_log()[-600:], bad)
+    # the receive equalizer: to the running receiver at once
+    t = C.cmd(s, "rx eq"); ok("rx: equalizer off 0/0/0 dB" in t and "7e09294a" in t, "rx eq: %r" % t[-200:], bad)
+    m = len(s.wlog)
+    t = C.cmd(s, "rx eq 3 0 -3"); s.run_for(0.2)
+    ok("ON +3/0/-3 dB" in t and "7e09b547" in t and 0x7E09B547 in [w for _, w in s.wlog[m:]], "rx eq 3 0 -3: %r %s" % (t[-200:], hx([w for _, w in s.wlog[m:] if w >> 24 == 0x7E])), bad)
+    m = len(s.wlog)
+    t = C.cmd(s, "rx eq off"); s.run_for(0.2)
+    ok(0x7E093547 in [w for _, w in s.wlog[m:]], "rx eq off not sent: %s" % hx([w for _, w in s.wlog[m:] if w >> 24 == 0x7E]), bad)
+    t = C.cmd(s, "rx eq 20 0 0"); ok("usage" in t, "rx eq 20 0 0: %r" % t[-120:], bad)
+    m = len(s.wlog)
+    st, d, _ = p.call(F.SETTINGS_PUT, F.setting("rxeq=1,0,0,0")); s.run_for(0.2)
+    ok(st == F.OK and 0x7E09A94A in [w for _, w in s.wlog[m:]], "SETTINGS_PUT rxeq=1,0,0,0: %s %s" % (st, hx([w for _, w in s.wlog[m:] if w >> 24 == 0x7E])), bad)
+    p.call(F.SETTINGS_PUT, F.setting("rxeq=0,0,0,0")); p.call(F.SETTINGS_PUT, F.setting("txeq=0,0,0,0"))
+    C.cmd(s, "tx mode cw"); s.run_for(0.3)
+    m = len(s.wlog)
+    t = C.cmd(s, "tx key 2"); ok(sctxs(s), "cw key %r" % t[-160:], bad)
+    ws = [w for _, w in s.wlog[m:]]
+    ok(not any(w >> 16 in (0x7E07, 0x7E08) for w in ws), "CW key-up sends 7E 07 / 7E 08: %s" % hx(ws[:8]), bad)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_mic_relmute():
+    """v21: the mic PTT is read on the MIC audio conductor (SM p81: J251 -> R263 / R265 -> Q251; C252 -> IC251 RIN1): its release is a
+    full-scale step on the audio. When the RAW line reads released while keyed by the mic (voice), the RT-core sends 7E 07 32 03 (mic-release
+    mute) within a few ms - before the 50 ms release debounce and the un-key; logged once per over. A 40 ms drop while held sends 7E 07 32 03
+    and then 7E 07 32 01 again (the mute taken back) and stays keyed; the switching window after the key-up (150 ms) is not acted on."""
+    s, p = session(); bad = []; b = s.board
+    P = (5, 5)
+    p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.2)
+    b.pins[P] = 0; enable(p); s.run_for(0.3)
+    b.pins[P] = 1; t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=2000, max_seconds=600)
+    ok(sctxs(s), "mic PTT: not keyed", bad)
+    m0 = len(s.wlog)
+    b.pins[P] = 0; s.run_for(0.035); b.pins[P] = 1                    # the switching transient right after the key: no mute
+    s.run_for(0.4)
+    ok(not any(w >> 16 == 0x7E07 for _, w in s.wlog[m0:]), "7E 07 inside the switching window: %s" % hx([w for _, w in s.wlog[m0:] if w >> 24 == 0x7E]), bad)
+    m = len(s.wlog)
+    b.pins[P] = 0; s.run_for(0.040); b.pins[P] = 1                    # a 40 ms drop while held
+    s.run_for(0.3)
+    ws = [w for _, w in s.wlog[m:] if w >> 16 == 0x7E07]
+    ok(sctxs(s) and ws[:2] == [0x7E072803, 0x7E072801], "40 ms drop: keyed %s, 7E 07 words %s (want 7e072803 7e072801)" % (sctxs(s), hx(ws)), bad)
+    # v03: contact bounce (3 ms released, 3 ms pressed, 3 ms released, then pressed): ONE mute, lifted only once the line reads pressed for
+    # 20 ms (v02 lifted it at the first pressed reading: the click, already in the delay line, went out)
+    m = len(s.wlog)
+    for v in (0, 1, 0): b.pins[P] = v; s.run_for(0.003)
+    b.pins[P] = 1; tb = s.m.t(); s.run_for(0.3)
+    wb = [(t, w) for t, w in s.wlog[m:] if w >> 16 == 0x7E07]
+    ok(sctxs(s) and [w for _, w in wb][:2] == [0x7E072803, 0x7E072801] and wb[1][0] - tb >= 0.019, "bounce: keyed %s, 7E 07 words %s (want one 7e072803, 7e072801 >= 20 ms after the last press edge)" % (
+        sctxs(s), [(round((t - tb) * 1000, 1), "%08x" % w) for t, w in wb]), bad)
+    m = len(s.wlog); b.pa.mic = 0.5
+    b.pins[P] = 0; t1 = s.m.t()
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t1 > 1.0, chunk=2000, max_seconds=600)
+    t2 = s.m.t()
+    tm = next((t for t, w in s.wlog[m:] if w == 0x7E072803), None)
+    ok(tm is not None and tm - t1 < 0.003 and tm < t2 and not sctxs(s), "release: 7E 07 28 03 at %s ms, SCTXS low at %.1f ms" % (None if tm is None else round((tm - t1) * 1000, 1), (t2 - t1) * 1000), bad)
+    ok(s.ram_log().count("mic muted in the IF-DSP (7E 07 28 03) ahead of the un-key") == 1, "release-mute log (once per over): %s" % s.ram_log()[-600:], bad)
+    s.run_for(0.5)
+    import re
+    lm = re.search(r"release mute 3: latency max (\d+) ms, (\d+) by the interrupt; PTT-step mutes 0, step peak 0\.009 \(E68\)", s.ram_log())
+    ok("(E62); release mute 3" in s.ram_log() and lm is not None and int(lm.group(1)) <= 3, "un-key log (3 mutes in this over: the 40 ms drop, the bounce, the release; v03 latency, E68): %s; 7E 07 words of the over %s" % (s.ram_log()[-300:], [(round((t - t1) * 1000, 1), "%08x" % w) for t, w in s.wlog[m0:] if w >> 16 == 0x7E07]), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_mic_split():
+    """v17: the microphone monitor splits the 23O peak word E000001C at key + 300 ms: (a) a key-up transient (0.999 from the key on,
+    never higher) -> "mic peak 0-300 ms 0.999", "after 300 ms no new max"; (b) a level that rises later (0.300, then 0.800 from
+    +0.8 s) -> "NEW MAX 0.800" with its time; the voice detector counted after 300 ms; the split also in the log at the un-key"""
+    import test_fw_console as C
+    s, p = session(); bad = []; b = s.board
+    s.cl0_model = True
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.2)
+    C.cmd(s, "tx enable on"); C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    b.pa.mic = 0.5
+    s.e1c = lambda t: 0.999; s.t_key = None
+    C.cmd(s, "tx key 2"); s.run_for(1.5)
+    t = C.cmd(s, "tx status")
+    ok("mic peak 0-300 ms 0.999" in t and "after 300 ms no new max" in t and "polls after 300 ms" in t, "transient: %r" % t[-600:], bad)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    ok("tx: mic peak 0-300 ms 0.999" in s.ram_log(), "split not in the log: %s" % s.ram_log()[-400:], bad)
+    s.e1c = lambda t: 0.3 if t < 0.8 else 0.8; s.t_key = None
+    C.cmd(s, "tx key 2"); s.run_for(1.6)
+    t = C.cmd(s, "tx status")
+    import re
+    mt = re.search(r"NEW MAX 0\.800 at \+(\d+) ms", t)
+    ok("mic peak 0-300 ms 0.300" in t and mt and 800 <= int(mt.group(1)) <= 1300, "late rise: %r" % t[-600:], bad)
+    mv = re.search(r"voice det\. ON in (\d+) of (\d+) polls", t)
+    ok(mv and int(mv.group(2)) >= 3 and int(mv.group(1)) == int(mv.group(2)), "voice detector after 300 ms: %r" % (mv.group(0) if mv else t[-300:]), bad)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_unlock():
+    """v19 (owner 2026-12-14): transmit is unlocked at ANY frequency - outside the one table of standard bands (IARU R1 + Poland) only a
+    warning. `tx tune 1` at power 100: 475 kHz (630 m, inside, below 1.8 MHz) keys with the POCV / DRIV of 100 % (the v17 25 % cap is
+    gone) and the note "no LPF"; 15.0 MHz and 1.0 MHz (outside) key with "WARNING ... OUTSIDE the standard bands (TX POZA PASMEM)"
+    (+ "no LPF" at 1.0 MHz) on the console, in the log and in `tx status` (count, last frequency), EV_TX_STATE ON with flags 1 / 3;
+    14.1 MHz (inside) keys without a warning, flags 0; the 4 m edge 70.3 MHz: 70.25 inside, 70.4 outside (flags of the ARMED / off
+    state follow SET_FREQ)"""
+    import test_fw_console as C, re
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    C.cmd(s, "tx enable on")
+    def tune(hz, pct=100):
+        p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.4)
+        C.cmd(s, "tx power %d" % pct)
+        p.drain()
+        t = C.cmd(s, "tx tune 1")
+        s.run_for(0.1); keyed = sctxs(s); fl = [i32(s, "rad_tx_flags")] if i32(s, "rad_tx_st") == 2 else []     # (EV_TX_STATE goes to the application's ring)
+        st = C.cmd(s, "tx status") if keyed else ""
+        s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+        p.drain(); lg = s.ram_log().splitlines()
+        on = [l for l in lg if "tx: ON %d Hz" % hz in l and "power %d %%" % pct in l]
+        warn = [l for l in lg if "tx: WARNING %d Hz" % hz in l]
+        mm = re.search(r"POCV (\d+) DRIV (\d+)", on[-1]) if on else None
+        return dict(t=t, keyed=keyed, st=st, on=on[-1] if on else "", warn=warn[-1] if warn else "", v=(int(mm.group(1)), int(mm.group(2))) if mm else None, fl=fl)
+    r630 = tune(475000)
+    r630q = tune(475000, 25)
+    ok(r630["keyed"] and r630["v"] and r630q["v"] and r630["v"][0] > r630q["v"][0], "475 kHz power 100 %% keyed with POCV / DRIV %s > 25 %% %s (no cap)" % (r630["v"], r630q["v"]), bad)
+    ok("capped" not in r630["t"] + r630["on"] and "no LPF" in r630["warn"] and "OUTSIDE" not in r630["warn"] and r630["fl"] and all(f == 2 for f in r630["fl"]), "475 kHz: note %r, console %r, flags %s" % (r630["warn"], r630["t"][-160:], r630["fl"]), bad)
+    r15 = tune(15000000)
+    ok(r15["keyed"] and "OUTSIDE the standard bands (TX POZA PASMEM)" in r15["warn"] and "no LPF" not in r15["warn"] and "WARNING: OUTSIDE" in r15["t"], "15.0 MHz: keyed %s, log %r, console %r" % (r15["keyed"], r15["warn"], r15["t"][-200:]), bad)
+    ok(r15["fl"] and all(f == 1 for f in r15["fl"]) and "band OUTSIDE the standard bands" in r15["st"] and re.search(r"keyed outside the standard bands 1 times \(last 15000000 Hz\)", r15["st"]), "15.0 MHz: flags %s, tx status %r" % (r15["fl"], r15["st"][:600]), bad)
+    r1 = tune(1000000)
+    ok(r1["keyed"] and "OUTSIDE the standard bands" in r1["warn"] and "no LPF" in r1["warn"] and r1["fl"] and all(f == 3 for f in r1["fl"]), "1.0 MHz: keyed %s, log %r, flags %s" % (r1["keyed"], r1["warn"], r1["fl"]), bad)
+    r14 = tune(HZ)
+    ok(r14["keyed"] and not r14["warn"] and "WARNING" not in r14["t"] and r14["fl"] and all(f == 0 for f in r14["fl"]) and "band 20m" in r14["st"], "14.1 MHz: keyed %s, warning %r, flags %s" % (r14["keyed"], r14["warn"], r14["fl"]), bad)
+    for hz, want in ((70250000, 0), (70400000, 1), (HZ, 0)):
+        p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.3)
+        got = [i32(s, "rad_tx_flags")]
+        ok((got and got[-1] == want) or (not got and want == 0 and hz == HZ), "SET_FREQ %d: EV_TX_STATE flags %s, want %d" % (hz, got, want), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_app_outband():
+    """v19: the application keys outside the standard bands too (no "outside the ham bands" refusal): the TX key at 15.0 MHz transmits,
+    rad_tx_flags = 1, rad_msg / the info line "TX POZA PASMEM", the TX label "TX!"; at 1.0 MHz "TX POZA PASMEM - brak filtra LPF";
+    at 14.1 MHz no warning"""
+    import uirig as U
+    s, p = session(); bad = []; b = s.board
+    enable(p); s.run_for(0.3)
+    for hz, flags, msg in ((15000000, 1, "TX POZA PASMEM"), (1000000, 3, "TX POZA PASMEM - brak filtra LPF"), (HZ, 0, None)):
+        p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.5)
+        U.tap(s, 454, 11, after=0.2)
+        t0 = s.m.t()
+        s.m.run(until=lambda: (sctxs(s) and i32(s, "rad_tx_st") == 2) or s.m.t() - t0 > 3.0, chunk=20000, max_seconds=600)
+        s.run_for(0.3)
+        m = uicstr(s, "rad_msg")
+        ok(sctxs(s) and i32(s, "rad_tx_st") == 2 and i32(s, "rad_tx_flags") == flags and (m == msg if msg else "POZA" not in m),
+           "%d Hz: keyed %s state %d flags %d msg %r (want %s / %r)" % (hz, sctxs(s), i32(s, "rad_tx_st"), i32(s, "rad_tx_flags"), m, flags, msg), bad)
+        U.tap(s, 454, 11, after=0.6)
+        ok(not sctxs(s), "%d Hz: TX key again did not un-key" % hz, bad)
+        s.m.uc.mem_write(s.syms["rad_msg"], b"\0")
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_mic_bounce():
+    """v15 (radio 2026-12-13: mic PTT keyed at 1182804, un-keyed at 1182859, keyed again at 1182927 = "clicks twice"): a bouncy mic PTT -
+    contact chatter at the press, the line low for 35 ms right after the key-up (the MICBS / supply switching), a 40 ms drop 0.4 s later,
+    chatter at the release and a 30 ms high pulse right after the un-key - is ONE transmission (one key-up, one un-key); a real short press
+    (100 ms) keys for the minimum key time (250 ms) and is then un-keyed; a release is acted on within 50 ms debounce + the un-key"""
+    s, p = session(); bad = []; b = s.board
+    P = (5, 5)
+    p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.2)
+    b.pins[P] = 0; enable(p); s.run_for(0.3)
+    ok(u8(s, "tx_dbg_mic") == 2, "released: tx_dbg_mic %d" % u8(s, "tx_dbg_mic"), bad)
+    n_on = len(on_lines(s))
+    for dt, v in ((0.002, 1), (0.003, 0), (0.001, 1), (0.004, 0), (0.002, 1)):   # press chatter
+        b.pins[P] = v; s.run_for(dt)
+    b.pins[P] = 1
+    t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=2000, max_seconds=600)
+    ok(sctxs(s), "bouncy press: not keyed (%s)" % " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l)[-300:], bad)
+    b.pins[P] = 0; s.run_for(0.035); b.pins[P] = 1                    # the switching transient right after the key
+    s.run_for(0.4)
+    b.pins[P] = 0; s.run_for(0.040); b.pins[P] = 1                    # a 40 ms drop while held
+    s.run_for(0.5)
+    ok(sctxs(s) and len(on_lines(s)) == n_on + 1, "held with glitches: SCTXS %s, key-ups %d (%s)" % (sctxs(s), len(on_lines(s)) - n_on, " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l)[-500:]), bad)
+    for dt, v in ((0.003, 0), (0.002, 1), (0.004, 0), (0.001, 1)):    # release chatter
+        b.pins[P] = v; s.run_for(dt)
+    b.pins[P] = 0; t1 = s.m.t()
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t1 > 1.0, chunk=2000, max_seconds=600)
+    ok(not sctxs(s) and s.m.t() - t1 < 0.1, "release: SCTXS low after %.0f ms" % ((s.m.t() - t1) * 1000), bad)
+    s.run_for(0.02); b.pins[P] = 1; s.run_for(0.030); b.pins[P] = 0   # the switching transient right after the un-key
+    s.run_for(1.5)
+    ok(not sctxs(s) and len(on_lines(s)) == n_on + 1, "after the release: SCTXS %s, key-ups %d (want 1)" % (sctxs(s), len(on_lines(s)) - n_on), bad)
+    # a real short press: keyed for the minimum key time, then un-keyed (logged)
+    b.pins[P] = 1; t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=2000, max_seconds=600)
+    tk = s.m.t()
+    s.run_for(0.03); b.pins[P] = 0
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - tk > 1.5, chunk=2000, max_seconds=600)
+    dk = s.m.t() - tk
+    ok(not sctxs(s) and 0.24 <= dk <= 0.4, "short press: keyed %.0f ms, want the minimum 250 ms (+ un-key)" % (dk * 1000), bad)
+    ok("held to the minimum key time" in s.ram_log(), "the held release not logged", bad)
+    s.run_for(1.0)
+    ok(len(on_lines(s)) == n_on + 2 and not sctxs(s), "key-ups %d, want 2" % (len(on_lines(s)) - n_on), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_app():
+    """the application: TX enable gate (RAM only: txenable=0 after power-on; the TX key then says "TX disabled: not enabled ..." and
+    nothing transmits); TX enabled: the status bar's TX key (tap) = transmit in the receiver's mode (USB), the label red ("TX", state 2),
+    the meter widget on Po with Po / SWR / ALC / Id from EV_METER, the sub-CPU's TX LED (FC 02 06 FE in mode 0) and the green RX LED
+    (FC 02 01 FE) back after; tap again = receive; held = TUNE (the adjust-mode carrier words); RF power from MENU (rad_tx_pct) in TX_ARM;
+    the lease kept by the application's TX_HEARTBEAT (keyed 2 s with PTT heartbeat 500 ms); txenable=0 while ON = un-keyed (BAN)"""
+    s, p = session(); bad = []; b = s.board
+    st, d, ans = p.call(F.SETTINGS_GET, F.setting("txenable"))
+    ok(st == F.OK and any(b"txenable=0" in e[2] for e in p.events if e[0] == 0x8027), "txenable after power-on: %s" % st, bad)
+    p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.4)
+    import uirig as U
+    U.tap(s, 454, 11)
+    ok(uicstr(s, "rad_msg").startswith("TX disabled: not enabled") and not sctxs(s), "TX key without txenable: msg %r" % uicstr(s, "rad_msg"), bad)
+    enable(p); s.run_for(0.3)
+    ok(i32(s, "rad_tx_en") == 1, "the application did not see txenable (EV_TX_STATE ban)", bad)
+    b.pa.mic = 1.0                                  # (v19: mic gain default 25 % = 0x40: drive = mic x 0x40 / 0x80 = 0.5, as 0.5 x 0x80 / 0x80 before)
+    k = len(b.sub.frames_all)
+    U.tap(s, 454, 11, after=0.2)
+    t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
+    ok(sctxs(s), "TX key: not keyed (msg %r, log %s)" % (uicstr(s, "rad_msg"), " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l)[-400:]), bad)
+    s.run_for(2.0)                                  # (2 s keyed: the application's TX_HEARTBEAT keeps the 500 ms lease)
+    ok(sctxs(s) and i32(s, "rad_tx_st") == 2, "TX key: dropped after 2 s (state %d, drop %d)" % (i32(s, "rad_tx_st"), u8(s, "tx_dbg_drop")), bad)
+    ok(b.ifdsp.p.get(0, 0) == 0x00800512, "TX key: word 00 %08x (USB state 3)" % b.ifdsp.p.get(0, 0), bad)
+    # 20261216v06 (owner, radio v04: the S-meter did not switch to the power meter): the meter SHOWN is Po while ON (rad_meter_shown()),
+    # the operator's choice rad_meter_sel stays S; the meter's scale row (6) and value text (row 8) say Po with a reading
+    s.run_for(0.3)
+    r6, r8 = U.row(s, 6), U.row(s, 8)
+    ok(i32(s, "rad_meter_sel") == 0 and r6.startswith("Po ") and r8.startswith("Meter Po ") and not r8.startswith("Meter Po 0.0W"),
+       "meter shown while ON: choice %d (want S = 0 kept), scale %r, value %r (want Po, nonzero)" % (i32(s, "rad_meter_sel"), r6, r8), bad)
+    po, swr, alc, idm = i32(s, "rad_mval", 1), i32(s, "rad_mval", 2), i32(s, "rad_mval", 3), i32(s, "rad_mval", 5)
+    ok(po > 0 and 10 <= swr <= 15 and idm > 0 and 0 <= alc <= 100, "TX meters Po %d (0.1 W) SWR %d (x10) ALC %d %% Id %d mA" % (po, swr, alc, idm), bad)
+    fr = frames_since(s, k)
+    ok("fc0206fe" in fr, "TX LED frame FC 02 06 FE not sent: %s" % fr[-12:], bad)
+    k2 = len(b.sub.frames_all)
+    U.tap(s, 454, 11, after=0.0); t0 = s.m.t()      # v25: the un-key time measured (release of the touch -> SCTXS low, state 1)
+    s.m.run(until=lambda: (not sctxs(s) and i32(s, "rad_tx_st") == 1) or s.m.t() - t0 > 2.0, chunk=5000, max_seconds=600); dt = s.m.t() - t0
+    ok(dt <= 0.35, "TX key again: un-keyed after %.3f s (want <= 0.35: the 0.5 s of before with margin; RF off ~0.03 s, the state after the receiver restore)" % dt, bad)
+    print("INFO fw-tx/app: TX key again -> un-keyed state after %.3f s" % dt)
+    s.run_for(0.5 - min(dt, 0.5))
+    ok(not sctxs(s) and i32(s, "rad_tx_st") == 1, "TX key again: still keyed (state %d)" % i32(s, "rad_tx_st"), bad)
+    s.run_for(0.2); r6 = U.row(s, 6)
+    ok(i32(s, "rad_meter_sel") == 0 and i32(s, "rad_mval", 1) == 0 and r6.startswith("S "), "meter after TX: choice %d, Po %d, scale %r (want S)" % (i32(s, "rad_meter_sel"), i32(s, "rad_mval", 1), r6), bad)
+    ok(any(f in ("fc0201fe", "fc0205fe") for f in frames_since(s, k2)), "RX LED (FC 02 01 FE; 05 = + TEMP_PWS of the charge manager, 20261216) not back after TX: %s" % frames_since(s, k2)[-8:], bad)
+    # TUNE (held), RF power 30 %
+    s.m.uc.mem_write(s.syms["rad_tx_pct"], struct.pack("<i", 30))     # (MENU > Receiver > RF power 30 %)
+    n = len(b.dspfpga.words)
+    U.tap(s, 454, 11, hold=1.3, after=0.3)            # (v04: TUNE after a 1 s hold)
+    t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
+    s.run_for(0.2)
+    w = words(s, n)
+    ok(sctxs(s) and tt.DSP_KEY[1] in w and 0x22040413 in w, "TUNE (held): carrier words not seen %s" % hx(w[:12]), bad)
+    ok("power 30 %" in s.ram_log(), "RF power 30 %% not in the key-up line", bad)
+    st, d, _ = p.call(F.SETTINGS_PUT, F.setting("txenable=0")); s.run_for(0.4)
+    ok(not sctxs(s) and u8(s, "tx_dbg_state") == 0 and i32(s, "rad_tx_en") == 0, "txenable=0 while ON: SCTXS %s state %d" % (sctxs(s), u8(s, "tx_dbg_state")), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_meter_release():
+    """v05 (radio 20261215v05: after EVERY transmission - mic PTT or CALL = MOX, even a silent SSB key with Po ~0 W - the meter slammed to
+    full scale at the release; no RF burst on the analyzer). The S-meter (needle of MT_S, integrated all the time) never goes past its
+    receive level around a transmission: the TX EV_METER (s_raw 0, dbm_x10 0) is never taken for an S reading - not the first one, sent by
+    tx_poll before the EV_TX_STATE 2 of the same pass - and after the release the receiver's meter / squelch / PAVG wait out the settle
+    window (rx.c RX_SETTLE_MS) then resume from a fresh reading; the needle goes back to the station's level"""
+    import uirig as U
+    s, p = session(mon=False); bad = []; b = s.board          # (the radio's default: no monitor batch while keyed)
+    p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.4)
+    enable(p); s.run_for(1.0)
+    MT_S = 0
+    def ndl(): return i32(s, "rad_needle_pm", MT_S)
+    def dbm(): return i32(s, "dbm10_last")
+    pre_n, pre_d = ndl(), dbm()
+    ok(i32(s, "rad_meter_sel") == MT_S and 200 <= pre_n <= 800 and -900 <= pre_d <= -500, "before TX: S needle %d pm, %d dBm x10 (want the station near S9)" % (pre_n, pre_d), bad)
+    n_set = i32(s, "rx_settles")
+    b.pa.mic = 0.0                                  # (the silent SSB key of the report: Po ~0 W)
+    U.tap(s, 454, 11, after=0.0); t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=5000, max_seconds=600)
+    ok(sctxs(s), "TX key: not keyed", bad)
+    keyed_d, keyed_n = [], []
+    for _ in range(80):                             # 0.8 s keyed: the S reading must not move (no TX meter taken for one)
+        s.run_for(0.01); keyed_d.append(dbm()); keyed_n.append(ndl())
+    ok(all(d == pre_d for d in keyed_d), "while keyed: the S reading changed %s (a TX EV_METER taken for an S one)" % sorted(set(keyed_d))[:6], bad)
+    ok(max(keyed_n) <= pre_n + 30, "while keyed: the (hidden) S needle went to %d pm, %d before TX" % (max(keyed_n), pre_n), bad)
+    U.tap(s, 454, 11, after=0.0); t0 = s.m.t()
+    rel, pl = [], []
+    while s.m.t() - t0 < 1.5:
+        s.run_for(0.01); rel.append((round((s.m.t() - t0) * 1000), i32(s, "rad_meter_sel"), ndl(), dbm()))
+        pl.append((round((s.m.t() - t0) * 1000), i32(s, "rad_tx_st"), struct.unpack("<I", s.m.mem(s.syms["rad_meter"] + 4, 4))[0]))
+    ok(not sctxs(s) and i32(s, "rad_tx_st") == 1, "not un-keyed (state %d)" % i32(s, "rad_tx_st"), bad)
+    shown = [n for t, m, n, d in rel if m == MT_S]
+    ok(shown and max(shown) <= pre_n + 30, "after the release: S needle up to %d pm (before TX %d): %s" % (max(shown or [0]), pre_n, [r for r in rel if r[2] > pre_n + 30][:4]), bad)
+    ok(all(d <= pre_d + 60 for t, m, n, d in rel), "after the release: an S reading of %d dBm x10 (before TX %d)" % (max(d for t, m, n, d in rel), pre_d), bad)
+    t_rx = next((t for t, st, n in pl if st != 2), None); p_rx = next((n for t, st, n in pl if st != 2), 0)
+    t_first = next((t for t, st, n in pl if st != 2 and n != p_rx), None)     # the first receive reading the application took after it
+    ok(t_rx is not None and t_first is not None and t_first - t_rx >= 280, "the first S reading %s ms after the state went OFF (%s ms): want >= 280 (RX_SETTLE_MS 300 from give_back; the state reaches the application ~10 ms later)" % (t_first, t_rx), bad)
+    ok(i32(s, "rx_settles") == n_set + 1, "receiver settle windows after the release: %d, want 1" % (i32(s, "rx_settles") - n_set), bad)
+    ok(abs(rel[-1][2] - pre_n) <= 30 and abs(rel[-1][3] - pre_d) <= 30, "1.5 s after the release: S needle %d pm / %d dBm x10, before TX %d / %d" % (rel[-1][2], rel[-1][3], pre_n, pre_d), bad)
+    if os.environ.get("MTR_TRACE"): print("TRACE", rel)
+    print("INFO fw-tx/meter_release: before %d pm %d dBm x10; keyed max %d pm; after max %d pm, end %d pm %d dBm x10; state OFF at %s ms, first S reading at %s ms" % (pre_n, pre_d, max(keyed_n), max(shown or [0]), rel[-1][2], rel[-1][3], t_rx, t_first))
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_tune_stop():
+    """v04 (owner, radio 20261215v03: an accidental touch on the small TX key started TUNE - a continuous carrier - and it could NOT be
+    stopped: the radio was switched off). TUNE from the touch screen needs the TX key held 1 s (0.7 s: no carrier - the tap's MOX on
+    release instead); a running TUNE stops within 0.5 s on EVERY stop action: the TX key tapped again, a touch anywhere else, the mic
+    PTT pressed, EXIT, any other panel key (MENU), the POWER key (short press: the RT-core un-keys at once); the stop press does nothing
+    else (MENU does not open the menu); TUNE is limited to 10 s whatever keyed it (the touch path: the 180 s time-out of voice before);
+    CALL = MOX: a press keys the receiver's mode (USB, word 00 00800512), another press = receive; the application keeps servicing touch
+    and keys while transmitting (the heartbeat stops with a stop: the lease cannot keep a carrier alive)"""
+    import uirig as U
+    s, p = session(); bad = []; b = s.board
+    b.pins[(5, 5)] = 0                              # (the rig starts with the mic PTT pressed: released, so its later press is an edge)
+    p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.3)
+    enable(p); s.run_for(0.3)
+    def wait(cond, secs):
+        t0 = s.m.t(); s.m.run(until=lambda: cond() or s.m.t() - t0 > secs, chunk=5000, max_seconds=600); return s.m.t() - t0
+    def tune(tag):
+        n = len(b.dspfpga.words)
+        U.tap(s, 455, 11, hold=1.3, after=0.0)
+        dt = wait(lambda: sctxs(s), 2.0); s.run_for(0.3)
+        w = words(s, n)
+        ok(sctxs(s) and tt.DSP_KEY[1] in w, "%s: TUNE (TX key held 1.3 s) not keyed: words %s msg %r" % (tag, hx(w[:8]), uicstr(s, "rad_msg")), bad)
+        return sctxs(s)
+    def stopped(tag, action, extra=None):
+        if not tune(tag): return
+        t0 = s.m.t(); action()
+        dt = wait(lambda: not sctxs(s), 1.0)
+        ok(not sctxs(s) and dt <= 0.5, "%s: TUNE still on %.2f s after the stop action (state %d, msg %r, log %s)" % (tag, dt, i32(s, "rad_tx_st"), uicstr(s, "rad_msg"), " | ".join(l for l in (s.ram_log().splitlines() + U.app_log(s)) if "radio:" in l or "app:" in l or "tx: ON" in l or "tx: OFF" in l or "ARM" in l)[-1500:]), bad)
+        s.run_for(0.6)
+        ok(not sctxs(s) and i32(s, "rad_tx_st") != 2, "%s: keyed again after the stop (state %d)" % (tag, i32(s, "rad_tx_st")), bad)
+        if extra: extra(tag)
+        print("INFO fw-tx/tune_stop: %s -> off after %.3f s" % (tag, dt))
+    # 0.7 s on the TX key: no carrier (TUNE needs 1 s); the release is the tap = MOX in USB - then a tap stops it
+    n = len(b.dspfpga.words)
+    U.tap(s, 455, 11, hold=0.7, after=0.0); wait(lambda: sctxs(s), 1.5); s.run_for(0.3)
+    w = words(s, n)
+    ok(tt.DSP_KEY[1] not in w, "TX key held 0.7 s: the TUNE carrier words %s (want TUNE only after 1 s)" % hx(w[:8]), bad)
+    if sctxs(s): U.tap(s, 455, 11, after=0.0); wait(lambda: not sctxs(s), 1.0)
+    s.run_for(0.6)
+    stopped("TX key again", lambda: U.tap(s, 455, 11, hold=0.15, after=0.0))
+    stopped("touch elsewhere", lambda: U.tap(s, 240, 180, hold=0.15, after=0.0))
+    def mic_press():
+        b.pins[(5, 5)] = 1; s.run_for(0.15); b.pins[(5, 5)] = 0
+    stopped("mic PTT pressed", mic_press)
+    stopped("EXIT", lambda: (b.sub.set_keys(1 << 10), s.run_for(0.3), b.sub.set_keys(0)))
+    def menu_not_opened(tag):
+        ok(U.screen(s) not in ("MENU",), "%s: the stop press opened %s" % (tag, U.screen(s)), bad)
+    stopped("MENU key", lambda: (b.sub.set_keys(1 << 3), s.run_for(0.3), b.sub.set_keys(0)), menu_not_opened)
+    def power():
+        t0 = s.m.t(); old = s.m.pwrk
+        s.m.pwrk = lambda t: 0 if t0 <= t < t0 + 0.2 else 1
+        s.run_for(0.25); s.m.pwrk = old
+    stopped("POWER short", power)
+    # TUNE hard limit 10 s (touch path)
+    if tune("10 s limit"):
+        dt = wait(lambda: not sctxs(s), 12.0)
+        ok(not sctxs(s) and 9.5 <= dt <= 10.6 and u8(s, "tx_dbg_drop") == TXR["TIMEOUT"], "TUNE limit: off after %.2f s more, drop %d (want ~9.7 s, TIMEOUT)" % (dt, u8(s, "tx_dbg_drop")), bad)
+        s.run_for(0.5)
+    # CALL = MOX
+    k0 = s.u32("ui_keys_seen")
+    b.sub.set_keys(1 << 5); s.run_for(0.3); b.sub.set_keys(0)
+    dt = wait(lambda: sctxs(s), 2.0); s.run_for(0.3)
+    ok(sctxs(s) and b.ifdsp.p.get(0, 0) == 0x00800512 and i32(s, "rad_tx_tune") == 0, "CALL: not keyed in USB (word 00 %08x, tune %d, msg %r)" % (b.ifdsp.p.get(0, 0), i32(s, "rad_tx_tune"), uicstr(s, "rad_msg")), bad)
+    s.run_for(1.5)
+    ok(sctxs(s), "CALL: MOX dropped while held by the heartbeat", bad)
+    b.sub.set_keys(1 << 5); s.run_for(0.3); b.sub.set_keys(0)
+    dt = wait(lambda: not sctxs(s), 1.0); s.run_for(0.8)
+    ok(not sctxs(s) and i32(s, "rad_tx_st") != 2, "CALL again: still keyed (state %d)" % i32(s, "rad_tx_st"), bad)
+    ok(s.u32("ui_keys_seen") > k0, "keys not serviced while transmitting", bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_console():
+    """v13: the service console's transmit client (`tx enable|power|tune|mode|key|off|status`) goes through the API path: refused without
+    TX enable (the reason printed, nothing keyed); `tx tune 2` at 20 %: the carrier words, keyed ~2 s, then PTT off by itself (ARMED); more
+    than 10 s refused; `tx mode cw` sets the receiver to CW and `tx key 1` holds the CW key (00A10516) for 1 s; `tx status` prints the state,
+    Po / SWR / ALC / Id and the word-00 log; a `tx tune 5` with the main loop stalled is dropped by the lease in the timer interrupt"""
+    import test_fw_console as C
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.2)
+    t = C.cmd(s, "tx tune 2")
+    ok("TX not enabled" in t and not sctxs(s), "tune without TX enable: %r" % t[-200:], bad)
+    t = C.cmd(s, "tx enable on"); ok("TX enable ON" in t and u8(s, "tx_dbg_state") == 0, "enable: %r" % t[-120:], bad)
+    t = C.cmd(s, "tx tune 11"); ok("1..10 s" in t and not sctxs(s), "tune 11 s: %r" % t[-120:], bad)
+    C.cmd(s, "tx power 20")
+    n = len(b.dspfpga.words)
+    t = C.cmd(s, "tx tune 2"); t0 = s.m.t()
+    ok("ON TUNE" in t and sctxs(s) and "power 20 %" in s.ram_log(), "tune 2: %r (%s)" % (t[-160:], s.ram_log()[-300:]), bad)
+    ok(tt.DSP_KEY[1] in words(s, n), "carrier words: %s" % hx(words(s, n)[:10]), bad)
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > 4.0, chunk=20000, max_seconds=600)
+    dt = s.m.t() - t0
+    ok(not sctxs(s) and 1.8 <= dt <= 2.4, "tune 2 s: SCTXS low after %.2f s" % dt, bad)
+    s.run_for(1.0)
+    ok(u8(s, "tx_dbg_state") == 1, "after the time: state %d" % u8(s, "tx_dbg_state"), bad)
+    t = C.cmd(s, "tx status")
+    ok("time over" in t and "word 00 log" in t and "Po " in t and "SWR" in t, "status: %r" % t[-400:], bad)
+    t = C.cmd(s, "tx mode cw"); ok("mode cw" in t, "mode cw: %r" % t[-100:], bad)
+    s.run_for(0.3)
+    m0 = len(s.wlog)
+    t = C.cmd(s, "tx key 1"); t0 = s.m.t()
+    ok("ON mode" in t and sctxs(s), "key 1: %r (%s)" % (t[-200:], s.ram_log()[-300:]), bad)
+    s.run_for(0.3)
+    ok(any(w == 0x00A10516 for _, w in s.wlog[m0:]) and b.pa.mw() > 0, "CW key held: %s, power %.0f" % (hx([w for _, w in s.wlog[m0:] if w >> 24 == 0][:6]), b.pa.mw()), bad)
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > 3.0, chunk=20000, max_seconds=600)
+    ok(not sctxs(s) and s.m.t() - t0 <= 1.5, "key 1 s: SCTXS low after %.2f s" % (s.m.t() - t0), bad)
+    s.run_for(1.0)
+    C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    t = C.cmd(s, "tx tune 5"); t0 = s.m.t()
+    ok(sctxs(s), "tune 5: not keyed %r" % t[-160:], bad)
+    stall(s)
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > 3.0, chunk=20000, max_seconds=600)
+    ok(not sctxs(s) and s.m.t() - t0 < 1.2 and u8(s, "tx_dbg_drop") in (TXR["NOLEASE"], TXR["SUBCPU"]), "stalled during tune 5: SCTXS after %.2f s, drop %d pc %x exc %s wdt %s (%s)" % (s.m.t() - t0, u8(s, "tx_dbg_drop"), s.m.pc, getattr(s.m, "exc_log", None), s.wdt_reset_at, " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l)[-700:]), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_panel_keys_tx():
+    """v14 (radio 2026-12-13, v13: `tx tune 3` at 7.074 MHz, 0 % dropped after ~125 ms, "sub-CPU closed the gate (status e3"): the panel's
+    key request every 100 ms (panel.c input_poll -> sub_keys) must not end the sub-CPU's hold. FC 0B 0C FE writes command byte 0B with bit 0
+    clear = the TX bit off = diag.c:109 R_REQ. Console `tx power 0` + `tx tune 3` at 7.074 MHz: keyed the whole 3 s (SCTXS and the sub's
+    TXS), the panel still asked for its keys while transmitting (with the TX bit kept: FC 0B 0D FE), the hold never dropped, PTT off by
+    time (no interlock); keys pressed during the transmission still reach the application"""
+    import test_fw_console as C
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(7074000)); s.run_for(0.3)
+    C.cmd(s, "tx enable on"); C.cmd(s, "tx power 0")
+    k = len(b.sub.frames_all)
+    t = C.cmd(s, "tx tune 3"); t0 = s.m.t()
+    ok("ON TUNE" in t and sctxs(s) and b.sub.txs, "tune 3 at 7.074 MHz: %r (%s)" % (t[-160:], s.ram_log()[-300:]), bad)
+    s.m.run(until=lambda: not sctxs(s) or not b.sub.txs or s.m.t() - t0 > 4.0, chunk=20000, max_seconds=600)
+    dt = s.m.t() - t0
+    txlog = " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l)[-500:]
+    ok(2.8 <= dt <= 3.4, "keyed only %.3f s (sub drops %s, drop %d): %s" % (dt, getattr(b.sub, "drops", []), u8(s, "tx_dbg_drop"), txlog), bad)
+    fr = frames_since(s, k)
+    kq = [x for x in fr if x.startswith("fc0b")]
+    ok(len(kq) >= 20 and "fc0b0dfe" in kq, "panel key requests while transmitting: %d (%s), want FC 0B 0D FE (TX bit kept)" % (len(kq), sorted(set(kq))), bad)
+    drops = [d for d in getattr(b.sub, "drops", []) if d[1] not in (R_SCTXS, R_OFF)]     # (SCTXS low / FD 22: the normal un-key)
+    ok(not drops, "the sub-CPU closed the gate: %s" % drops, bad)
+    s.run_for(1.0)
+    ok(u8(s, "tx_dbg_state") == 1 and "interlock" not in txlog, "after the time: state %d (%s)" % (u8(s, "tx_dbg_state"), txlog), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_micbs_hold():
+    """v22: MICBS (IC111 DA4 = the microphone's SUPPLY contact of J251, SM p81 - not the MIC bias, not the PTT detector, both fed from 3R3V)
+    held at 255 whenever TX is enabled with the receiver in a voice mode: written in receive (a loan of the bus, IC111 channel 4 only)
+    long before any key, never 0 across the overs (key-up and give-back write 255 to channel 4: no supply step at the key); 0 again when
+    the receiver goes to CW, when TUNE is armed and when TX is disabled; a CW key-up keeps it 0 (stock)"""
+    s, p = session(); bad = []; b = s.board
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(0.3)
+    ok(dm(s, 4) == 0, "MICBS with TX disabled: %d" % dm(s, 4), bad)
+    n0 = len(b.rfbus.dac_words)
+    enable(p); s.run_for(0.4)
+    w = b.rfbus.dac_words[n0:]
+    ok(dm(s, 4) == 255 and ("DMSTB", 4, 255) in [x[:3] for x in w] and all(x[0] == "DPSTB" or x[1] in (4, 9, 12, 15) for x in w) and not sctxs(s) and u8(s, "tx_dbg_state") == 0,
+       "TX enabled in USB (receive, not armed): MICBS %d, D/A words %s (want IC111 set-up + channel 4 = 255 only)" % (dm(s, 4), [x[:3] for x in w][:8]), bad)
+    # v24: the BH2226 set-up words reach IC111 BEFORE its channel 4 word in receive (radio v22 / v23: the first key after power-up showed
+    # the MICBS step - IC111 was set up only by the first key-up)
+    dmw = [x[1:3] for x in w if x[0] == "DMSTB"]
+    k4 = dmw.index((4, 255)) if (4, 255) in dmw else -1
+    ok(k4 >= 3 and dmw[k4 - 3:k4] == [(9, 0), (12, 255), (15, 255)],
+       "IC111 words in receive at TX enable: %s (want set-up 9=0, 12=255, 15=255, then channel 4 = 255)" % dmw[:8], bad)
+    ok("tx: MICBS 255 in receive" in s.ram_log(), "log: %s" % s.ram_log()[-300:], bad)
+    n1 = len(b.rfbus.dac_words)
+    b.pa.mic = 0.5
+    st, d, _ = arm(p, mode=API_MODE["USB"]); ok(st == F.OK, "ARM USB %s %s" % (st, d), bad)
+    for k in range(2):
+        st, d, _ = ptt(p, 1); s.run_for(0.3)
+        ok(st == F.OK and sctxs(s) and dm(s, 4) == 255, "over %d keyed: %s MICBS %d" % (k, st, dm(s, 4)), bad)
+        st, d, _ = ptt(p, 0); s.run_for(0.4)
+        ok(not sctxs(s) and dm(s, 4) == 255, "after over %d (receive): MICBS %d" % (k, dm(s, 4)), bad)
+    z = [x[2] for x in b.rfbus.dac_words[n1:] if x[0] == "DMSTB" and x[1] == 4]
+    ok(z and all(v == 255 for v in z), "MICBS words across two overs: %s (want 255 only: no 0 -> 255 step at the key)" % z[:8], bad)
+    p.call(F.TX_ABORT); p.call(F.SET_MODE, F.mode(API_MODE["CW"], 2)); s.run_for(0.5)
+    ok(dm(s, 4) == 0, "receiver in CW: MICBS %d (want 0)" % dm(s, 4), bad)
+    st, d, _ = arm(p, mode=API_MODE["CW"]); st2, d2, _ = ptt(p, 1); s.run_for(0.3)
+    ok(st == F.OK and sctxs(s) and dm(s, 4) == 0, "CW keyed: %s %s MICBS %d (want 0)" % (st, st2, dm(s, 4)), bad)
+    ptt(p, 0); s.run_for(0.4); p.call(F.TX_ABORT)
+    p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(0.5)
+    ok(dm(s, 4) == 255, "receiver back in USB: MICBS %d" % dm(s, 4), bad)
+    st, d, _ = arm(p); s.run_for(0.5)
+    ok(st == F.OK and dm(s, 4) == 0, "TUNE armed: %s MICBS %d (want 0)" % (st, dm(s, 4)), bad)
+    p.call(F.TX_ABORT); s.run_for(0.5)
+    ok(dm(s, 4) == 255, "TUNE disarmed: MICBS %d (want 255 again)" % dm(s, 4), bad)
+    enable(p, 0); s.run_for(0.5)
+    ok(dm(s, 4) == 0, "TX disabled: MICBS %d" % dm(s, 4), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+class TxScopeSharc(ti.MSharc):
+    """v22: the panorama frames of our program (as test_m_radio.ScopeSharc) and, while word 00 has bit 23 (23Y), the TRANSMIT monitor:
+    frame flag bit 3, the transmit output on the receiver's bin axis - the 7E 02 03 test tone at +1 kHz (USB) / -1 kHz (LSB) = bin 125 /
+    115 at (20 log10(0.175 / 32) + 160) x 2 = 229 (ifdsp/tools/cosim.py txscope measures the real program)"""
+    def _tick(self):
+        ti.MSharc._tick(self)
+        if self.state != "running": return
+        rb = self.b.rxm.b
+        w = rb.ifdsp.p.get(0x6C, 0); rate = (w >> 16) & 0xFF
+        if not rate: return
+        now = self.b.now()
+        if now < getattr(self, "sc_next", 0.0): return
+        self.sc_next = now + 1.0 / (10 * rate); self.sc_seq = (getattr(self, "sc_seq", 0) + 1) & 0xFF
+        span = (w >> 8) & 3
+        w00 = rb.ifdsp.p.get(0x00, 0)
+        if w00 & 0x800000 and not w00 & 0x400000:
+            bins = [0] * 240
+            if getattr(rb.pa, "txmm", 0) == 3:
+                k = 120 + (-1 if (rb.ifdsp.p.get(0x22, 0) >> 16 & 0xFF) == 0x01 else 1) * int(round(1000 / (tr.SPAN_HZ[span] / 240.0)))
+                if 0 <= k < 240: bins[k] = 229
+            words = [((0xC0 | span) << 24) | (self.sc_seq << 16) | 60 << 8 | 8]
+            for i in range(0, 240, 4): words.append(bins[i] << 24 | bins[i + 1] << 16 | bins[i + 2] << 8 | bins[i + 3])
+            rb.scope_tx_sent = getattr(rb, "scope_tx_sent", 0) + 1
+        else:
+            words, _ = tr.scope_frame(self.b.rxm, span, self.sc_seq)
+        rb.scope_sent = getattr(rb, "scope_sent", 0) + 1
+        self.pending.extend((now + dsprig.Q_W, x) for x in words + [0, 0])
+
+
+@test
+def t_txscope():
+    """v22 (owner request): the transmitted signal on the scope / waterfall. Receive: the panorama shows the station at +3 kHz (bin 135),
+    frame flag bit 3 clear. `tx key 3 tone` in USB with the application's scope open: the scope word 6C goes to the IF-DSP again after the
+    key-up and its frames (23Y: the transmit output, flag bit 3) reach the scope ring: the RT-core's last frame and the application's
+    waterfall line peak at bin 125 = the carrier (the dial, bin 120) + 1 kHz, i.e. USB to the right of the dial; the debug reads of the
+    monitor still get their answers (frames read in between). After the un-key: the receiver's frames again (flag clear, the station in
+    bin 135 at the level of before), the transmit frames stop"""
+    import test_fw_console as C
+    s, p = session(stations=((HZ + 3000, -73.0),)); bad = []; b = s.board
+    b.dspfpga.sharc.__class__ = TxScopeSharc
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(1.5)
+    last = lambda: list(s.m.mem(s.syms["rx_scope_last"], 240))
+    pk = lambda bins: max(range(240), key=lambda i: bins[i])
+    f0 = rxrig.u32(s, "rx_scope_frames")
+    b0 = last(); fl0 = u8(s, "rx_scope_last_flags")
+    ok(f0 > 3 and pk(b0) == 135 and not fl0 & 8, "receive before: %d frames, peak bin %d = %d, flags %x (want 135, flag 3 clear)" % (f0, pk(b0), b0[pk(b0)], fl0), bad)
+    enable(p)
+    C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    t = C.cmd(s, "tx key 3 tone"); ok(sctxs(s), "key %r" % t[-160:], bad)
+    s.run_for(1.5)
+    ntx = rxrig.u32(s, "rx_scope_tx_frames")
+    bt = last(); flt = u8(s, "rx_scope_last_flags"); hl = list(s.m.mem(s.syms["rad_hist_last"], 240))
+    ok(sctxs(s) and ntx >= 5 and flt & 8 and pk(bt) == 125 and bt[125] == 229 and bt[135] == 0, "keyed (USB, 1 kHz test tone): %d transmit frames, "
+       "last frame flags %x, peak bin %d = %d, bin 135 = %d (want >= 5, flag 3, bin 125 = 229: carrier + 1 kHz right of the dial)" % (ntx, flt, pk(bt), bt[pk(bt)], bt[135]), bad)
+    ok(pk(hl) == 125 and hl[125] >= 200, "application waterfall line while keyed: peak bin %d = %d (want 125)" % (pk(hl), hl[pk(hl)]), bad)
+    st = C.cmd(s, "tx status")
+    ok("gate ON thr -40 dBFS (E63 2801)" in st and "TX scope on, frames" in st, "tx status while the transmit monitor runs (debug reads answered): %r" % st[-700:], bad)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(1.5)
+    n2 = rxrig.u32(s, "rx_scope_tx_frames")
+    b1 = last(); fl1 = u8(s, "rx_scope_last_flags")
+    ok(pk(b1) == 135 and b1[135] == b0[135] and not fl1 & 8 and rxrig.u32(s, "rx_scope_frames") > f0 + ntx, "after the un-key: peak bin %d = %d (before %d), "
+       "flags %x, frames %d (want the receiver's again)" % (pk(b1), b1[pk(b1)], b0[135], fl1, rxrig.u32(s, "rx_scope_frames")), bad)
+    s.run_for(0.5)
+    ok(rxrig.u32(s, "rx_scope_tx_frames") == n2, "transmit frames after the un-key: %d -> %d" % (n2, rxrig.u32(s, "rx_scope_tx_frames")), bad)
+    # v25: the monitor's debug words spread over main-loop passes: with the TX scope on, the FD 31 keep-alive gap stays < 100 ms (v24: 213 ms
+    # against the sub-CPU's 250 ms trip) and no monitor pass lasts more than ~20 ms; 7E 05 00 02 (DAC headroom) went out with the key-up
+    kg, pm, ap = rxrig.u32(s, "tx_dbg_ka_gap_max_ms"), rxrig.u32(s, "tx_dbg_pass_max_ms"), rxrig.u32(s, "app_poll_us_max")
+    ok(0 < kg < 100 and pm <= 60, "keep-alive gap max %d ms (want < 100), longest monitor pass %d ms (want <= 60 - v03: was 50; 53..55 ms with 20261215v03 in the emulator and 78 ms with the v02 transmit scale on the same build, i.e. it moves with the application's scope drawing, not with the monitor; the radio read 14 ms on 20261215v01: one debug word with up to 2 panorama frames, the emulator's link timing; keep-alives excluded); app pass max %d us" % (kg, pm, ap), bad)
+    ok(0x7E05000E in s.board.dspfpga.words, "7E 05 00 0E (DAC headroom 2 dB + 12 dB on HF, v02; USB) not sent: %s" % hx([w for w in s.board.dspfpga.words if w >> 16 == 0x7E05]), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+
+@test
+def t_txscope3d():
+    """v03 (radio v02: in 3D, pressing PTT turned the surface yellow / red): the 3D surface keyed. The transmit scale's peak reference is at
+    least the SSB PEP ceiling's bin 237 (a 1 kHz tone at bin 229: the reference stays 237 - a silent key is no longer scaled up); each 3D
+    history row keeps the floor it was taken with (the receive rows are not redrawn on the transmit scale, nor the transmit rows later on
+    the receive one); after the un-key the receive scale again. The FD 31 keep-alive while keyed in 3D stays well under the sub-CPU's 250 ms"""
+    import test_fw_console as C
+    s, p = session(stations=((HZ + 3000, -73.0),)); bad = []; b = s.board
+    b.dspfpga.sharc.__class__ = TxScopeSharc
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(1.0)
+    s.m.uc.mem_write(s.syms["rad_scope3d"], struct.pack("<I", 1)); s.run_for(1.0)
+    i32 = lambda n: struct.unpack("<i", bytes(s.m.mem(s.syms[n], 4)))[0]
+    fl_rx = i32("rad_scope_floor"); f3 = rxrig.u32(s, "rad_3d_frames")
+    enable(p); C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    t = C.cmd(s, "tx key 3 tone"); ok(sctxs(s), "key %r" % t[-160:], bad)
+    s.run_for(1.5)
+    fl_tx = i32("rad_scope_floor"); pk16 = i32("rad_scope_txpk16")
+    h3 = struct.unpack("<96h", bytes(s.m.mem(s.syms["h3fl"], 192)))
+    ok(pk16 == 237 * 16 and fl_tx > fl_rx + 20 and rxrig.u32(s, "rad_3d_frames") > f3 + 5 and any(abs(v - fl_rx) <= 3 for v in h3) and fl_tx in h3,
+       "transmit scale: peak ref %d / 16 (want 237: the PEP ceiling; the tone is 229), floor RX %d -> TX %d, 3D frames %d, 3D history floors kept per row: %s" % (
+           pk16, fl_rx, fl_tx, rxrig.u32(s, "rad_3d_frames") - f3, sorted(set(h3))), bad)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(1.5)
+    ok(i32("rad_scope_txpk16") == -1 and abs(i32("rad_scope_floor") - fl_rx) <= 3, "after the un-key: txpk16 %d, floor %d (receive %d)" % (i32("rad_scope_txpk16"), i32("rad_scope_floor"), fl_rx), bad)
+    kg = rxrig.u32(s, "tx_dbg_ka_gap_max_ms")
+    ok(0 < kg < 200, "keep-alive gap max keyed in 3D %d ms (want < 200; the sub-CPU trips at 250)" % kg, bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+class TxScopeLoopSharc(TxScopeSharc):
+    """20261216v06 (owner, radio v04 keyed in 3D: the scope turned all red): while keyed the frames come WITHOUT flag bit 3 and
+    at a loop-back level far above the receiver's noise (every bin ~200, the tone at bin 125 = 250) - the case the transmit scale
+    did not catch (it keyed on the flag only)"""
+    def _tick(self):
+        rb = self.b.rxm.b
+        w00 = rb.ifdsp.p.get(0x00, 0)
+        if not (w00 & 0x800000 and not w00 & 0x400000): return TxScopeSharc._tick(self)
+        ti.MSharc._tick(self)
+        if self.state != "running": return
+        w = rb.ifdsp.p.get(0x6C, 0); rate = (w >> 16) & 0xFF
+        if not rate: return
+        now = self.b.now()
+        if now < getattr(self, "sc_next", 0.0): return
+        self.sc_next = now + 1.0 / (10 * rate); self.sc_seq = (getattr(self, "sc_seq", 0) + 1) & 0xFF
+        span = (w >> 8) & 3
+        bins = [200 + (i * 7) % 5 for i in range(240)]; bins[125] = 250
+        words = [((0xC0 | span) << 24) | (self.sc_seq << 16) | 60 << 8 | 0]
+        for i in range(0, 240, 4): words.append(bins[i] << 24 | bins[i + 1] << 16 | bins[i + 2] << 8 | bins[i + 3])
+        self.pending.extend((now + dsprig.Q_W, x) for x in words + [0, 0])
+
+
+@test
+def t_txscope_loop():
+    """20261216v06: frames while keyed WITHOUT the transmit flag and at a loop-back level (TxScopeLoopSharc), 3D on: every frame while
+    transmitting takes the transmit scale (peak 10 dB under the top, the floor never under 3 dB above the frame's median): fewer than
+    10 % of the bins above 90 % of the colour range (before: the receiver's floor - every bin at the top: the red surface); after the
+    un-key the receiver's floor again (within 3 units), the transmit trackers reset"""
+    import test_fw_console as C
+    s, p = session(stations=((HZ + 3000, -73.0),)); bad = []; b = s.board
+    b.dspfpga.sharc.__class__ = TxScopeLoopSharc
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(1.0)
+    s.m.uc.mem_write(s.syms["rad_scope3d"], struct.pack("<I", 1)); s.run_for(1.0)
+    fl_rx = i32(s, "rad_scope_floor")
+    rng = (30, 45, 60, 75)[i32(s, "rad_scope_range") & 3]
+    enable(p); C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    t = C.cmd(s, "tx key 3 tone"); ok(sctxs(s), "key %r" % t[-160:], bad)
+    s.run_for(1.5)
+    fl_tx = i32(s, "rad_scope_floor"); hl = list(s.m.mem(s.syms["rad_hist_last"], 240)); sb = list(s.m.mem(s.syms["rad_scope_bins"], 240))
+    lev = [max(0, min(255, (v - fl_tx) * 255 // (2 * rng))) for v in sb]
+    hot = sum(1 for v in lev if v > 230)
+    ok(sctxs(s) and max(sb) == 250 and hot < 24 and lev[125] > 60, "keyed, unflagged loop-back frames: floor RX %d -> TX %d, range %d dB, bins above 90 %%: %d of 240 (want < 24), "
+       "tone level %d (want > 60 = visible), waterfall line max %d" % (fl_rx, fl_tx, rng, hot, lev[125], max(hl)), bad)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(1.5)
+    ok(i32(s, "rad_scope_txpk16") == -1 and i32(s, "rad_scope_txmed16") == -1 and abs(i32(s, "rad_scope_floor") - fl_rx) <= 3,
+       "after the un-key: txpk16 %d txmed16 %d floor %d (receive %d)" % (i32(s, "rad_scope_txpk16"), i32(s, "rad_scope_txmed16"), i32(s, "rad_scope_floor"), fl_rx), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_txatt():
+    """v03 (coordinator: our two-tone IMD3 vs stock): `tx att <0..30>` - a debug digital transmit attenuation on top of the DAC headroom,
+    RAM only, from the next key: the key-up's 7E 05 00 LL = 2 + 12 (HF) + att; `tx att 31` / `tx att x` refused; `tx status` shows it"""
+    import test_fw_console as C
+    s, p = session(); bad = []
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(1.0)
+    enable(p); C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    t = C.cmd(s, "tx att 31"); ok("usage" in t, "tx att 31: %r" % t[-160:], bad)
+    t = C.cmd(s, "tx att x"); ok("usage" in t, "tx att x: %r" % t[-160:], bad)
+    t = C.cmd(s, "tx att 12"); ok("debug transmit attenuation 12 dB" in t, "tx att 12: %r" % t[-200:], bad)
+    for att, ll in ((12, 26), (0, 14), (30, 44)):
+        C.cmd(s, "tx att %d" % att)
+        m = len(s.wlog)
+        t = C.cmd(s, "tx key 1 twotone"); ok(sctxs(s), "key %r" % t[-160:], bad)
+        ws = [w for _, w in s.wlog[m:] if w >> 16 == 0x7E05]
+        st = C.cmd(s, "tx status")
+        ok(ws == [0x7E050000 | ll] and ("tx: debug attenuation (tx att) %d dB, 7E 05 00 LL of the last key %d dB" % (att, ll)) in st,
+           "att %d: 7E 05 words %s (want %08x), status %r" % (att, hx(ws), 0x7E050000 | ll, [l for l in st.splitlines() if "attenuation" in l]), bad)
+        s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    t = C.cmd(s, "tx help"); ok("tx att <0..30>" in t, "tx help: %r" % t[-300:], bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_v23():
+    """v23: `tx key <s> twotone` sends 7E 02 03 04 (IF-DSP 25A two-tone 700 + 1900 Hz) before the key word and says TWO-TONE; the un-key
+    sends the RF ramp-down word 00 (bit 4 off) >= 9 ms before the tone-off 7E 02 00 00 (25A falls S-shaped over 8 ms: no step at full RF);
+    `tx help` lists twotone / scope; `tx scope nodraw`: the transmit monitor's frames are read and dropped (none reach the scope ring),
+    `tx scope off`: no 6C word while keyed; console `freq`: the frequency / mode now, `freq 14074000 usb` tunes through the UI path
+    (SET_FREQ + SET_MODE: the receiver follows), `freq 10` and `freq 7074000 foo` are refused"""
+    import test_fw_console as C
+    s, p = session(); bad = []; b = s.board
+    b.dspfpga.sharc.__class__ = TxScopeSharc
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(1.0)
+    t = C.cmd(s, "tx help"); ok("twotone" in t and "tx scope on|off|nodraw" in t, "tx help: %r" % t[-400:], bad)
+    enable(p); C.cmd(s, "tx mode usb"); s.run_for(0.5)
+    m = len(s.wlog)
+    t = C.cmd(s, "tx key 2 twotone"); t0 = s.m.t()
+    ws = [w for _, w in s.wlog[m:]]
+    ik = next((i for i, w in enumerate(ws) if w >> 24 == 0 and w & 0x800000), -1)
+    ok(sctxs(s) and "TWO-TONE" in t and 0 <= ik and 0x7E020304 in ws[:ik], "key 2 twotone: %r %s" % (t[-200:], hx(ws[:max(ik, 0) + 2])), bad)
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > 4.0, chunk=20000, max_seconds=600); s.run_for(0.5)
+    wl = s.wlog[m:]
+    iu = max((i for i, (_, w) in enumerate(wl) if w >> 24 == 0 and w & 0x800000 and not w & 0x10), default=-1)
+    i7 = max((i for i, (_, w) in enumerate(wl) if w == 0x7E020000), default=-1)
+    dt = (wl[i7][0] - wl[iu][0]) if 0 <= iu < i7 else -1
+    ok(not sctxs(s) and 0 <= iu < i7 and dt >= 0.009, "un-key: ramp word at %d, tone off at %d, %.1f ms later (want >= 9)" % (iu, i7, dt * 1000), bad)
+    C.cmd(s, "tx scope nodraw"); f0 = rxrig.u32(s, "rx_scope_tx_frames")
+    t = C.cmd(s, "tx key 2 tone"); s.run_for(1.2)
+    d = rxrig.u32(s, "rx_scope_tx_dropped"); f1 = rxrig.u32(s, "rx_scope_tx_frames")
+    ok(d >= 3 and f1 == f0, "tx scope nodraw: %d dropped, forwarded %d -> %d (want >= 3 dropped, none forwarded)" % (d, f0, f1), bad)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    C.cmd(s, "tx scope off"); m = len(s.wlog)
+    t = C.cmd(s, "tx key 1 tone"); s.run_for(0.6)
+    ws = [w for _, w in s.wlog[m:]]
+    ik = next((i for i, w in enumerate(ws) if w >> 24 == 0 and w & 0x800000), len(ws))
+    ok(not [w for w in ws[ik:] if w >> 24 == 0x6C and w & 0xFF0000], "tx scope off: no 6C word with a rate while keyed: %s" % hx([w for w in ws if w >> 24 == 0x6C]), bad)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    C.cmd(s, "tx scope on")
+    t = C.cmd(s, "freq"); ok("freq: %d Hz" % HZ in t and "USB" in t, "freq: %r" % t[-120:], bad)
+    t = C.cmd(s, "freq 14074000 lsb"); s.run_for(1.5)
+    t2 = C.cmd(s, "freq")
+    ok("14074000 Hz" in t and "LSB" in t and "freq: 14074000 Hz" in t2 and "LSB" in t2 and rxrig.u32(s, "rad_hz") == 14074000,
+       "freq 14074000 lsb: %r / %r, rad_hz %d" % (t[-120:], t2[-120:], rxrig.u32(s, "rad_hz")), bad)
+    t = C.cmd(s, "freq 10"); ok("refused" in t, "freq 10: %r" % t[-120:], bad)
+    t = C.cmd(s, "freq 7074000 foo"); ok("unknown mode" in t, "freq foo: %r" % t[-120:], bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+@test
+def t_gate_reason():
+    """v14: the sub-CPU closes the gate by itself (here: the TX bit cleared in its command struct, diag.c:109 R_REQ = 5) - un-keyed with the
+    reason sub-CPU and the WHOLE text in one log line: FD 31 status e3, reason 5 named ("TX bit / frequency changed"), never cut"""
+    s, p = session(); bad = []; b = s.board
+    keyed(s, p, bad, 1000)
+    s.run_for(0.3)
+    b.sub.cmd[0x0B] &= ~1; b.sub.tx_eval()
+    t0 = s.m.t()
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > 1.0, chunk=20000, max_seconds=600)
+    s.run_for(1.5)                                  # (the OFF line comes after the give-back: receiver block + lock wait)
+    ok(not sctxs(s) and u8(s, "tx_dbg_drop") == TXR["SUBCPU"], "drop %d SCTXS %s" % (u8(s, "tx_dbg_drop"), sctxs(s)), bad)
+    off = [l for l in s.ram_log().splitlines() if "tx: OFF" in l]
+    off = off or [" | ".join(l for l in s.ram_log().splitlines() if "tx:" in l)[-700:]]
+    ok(off and "status e3" in off[-1] and "reason 5" in off[-1] and off[-1].rstrip().endswith("TX bit / frequency changed)"), "OFF line: %r" % (off[-1:] or "-"), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+def cut(name, setup_fault, reason, hb=500, stall_first=True, t=1.5, pre=None, band=(HZ, 14000000, 14350000)):
+    def f():
+        s, p = session(); bad = []; b = s.board
+        if pre: pre(p)
+        keyed(s, p, bad, hb, *band)
+        if stall_first: stall(s)
+        setup_fault(s)
+        t0 = s.m.t()
+        s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > t, chunk=20000, max_seconds=600)
+        dt = s.m.t() - t0
+        info = "tick %d inj %d state %d drop %d log %s" % (s.u32("tick_ms"), b.fwgic.injected, s.m.mem(s.syms["tx_dbg_state"], 1)[0], s.m.mem(s.syms["tx_dbg_drop"], 1)[0], " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l)[-400:])
+        ok(not sctxs(s) and not b.sub.txs, "%s: SCTXS still high after %.2f s (%s)" % (name, dt, info), bad)
+        drop = s.m.mem(s.syms["tx_dbg_drop"], 1)[0]
+        ok(s.wdt_reset_at is None, "watchdog reset (%s)" % s.wdt_reset_at, bad)
+        if not stall_first: s.run_for(0.5)
+        return bad + ([] if drop in (None, reason) else ["%s: drop reason %s, want %s" % (name, drop, reason)])
+    f.__name__ = "t_cut_" + name; f.__doc__ = "interlock %s from the timer IRQ with the main loop stalled" % name
+    return test(f)
+
+cut("heartbeat", lambda s: None, TXR["NOLEASE"], hb=200)
+cut("timeout", lambda s: None, TXR["TIMEOUT"], hb=1000, t=2.5, stall_first=False, pre=lambda p: p.call(F.SETTINGS_PUT, F.setting("txtimeout=1")))   # (v12: with the main loop really stalled the sub-CPU-silent interlock acts first, at 350 ms)
+cut("swr", lambda s: setattr(s.board.pa, "gamma", 0.6), TXR["SWR"])
+cut("id", lambda s: setattr(s.board.pa, "extra_ma", 4000), TXR["ID"])
+cut("unlock", lambda s: setattr(s.board.sub, "locked", 0), TXR["UNLOCK"], t=0.6, band=(50100000, 50000000, 52000000))
+cut("subcpu", lambda s: setattr(s.board.sub, "mute_alive", True), TXR["SUBCPU"], hb=1000, stall_first=False)
+cut("txerr", lambda s: setattr(s, "txerr", 1), TXR["DSP"], hb=1000, stall_first=False)
+cut("thml", lambda s: setattr(s.board.sub, "thml", 990), TXR["THML"], hb=1000, stall_first=False)
+
+
+
+@test
+def t_mon_default():
+    """v05 (radio v04: a ~16 ms broadband burst every 200 ms in the voice modes = the monitor batch): no monitor debug word read
+    while keyed unless `tx mon on`; `tx refresh <50..600>` moves the word-00 refresh"""
+    import test_fw_console as C
+    s, p = session(mon=False); bad = []
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(1.0)
+    enable(p); C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    t = C.cmd(s, "tx mon"); ok("monitor batch while keyed off" in t, "tx mon: %r" % t[-160:], bad)
+    mon_w = (0xE000001E, 0xE0000056, 0xE0000057, 0xE0000068)
+    for want, cmd in ((False, None), (True, "tx mon on")):
+        if cmd: t = C.cmd(s, cmd); ok("monitor batch while keyed ON" in t, "%s: %r" % (cmd, t[-160:]), bad)
+        m = len(s.wlog)
+        t = C.cmd(s, "tx key 2 tone"); ok(sctxs(s), "key %r" % t[-160:], bad)
+        s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.3)
+        got = [w for _, w in s.wlog[m:] if w in mon_w]
+        ok(bool(got) == want, "mon %s: monitor words read while keyed %s" % (want, hx(got[:6])), bad)
+    C.cmd(s, "tx mon off")
+    t = C.cmd(s, "tx refresh 30"); ok("usage" in t, "tx refresh 30: %r" % t[-160:], bad)
+    t = C.cmd(s, "tx refresh 100"); ok("refresh every 100 ms" in t, "tx refresh 100: %r" % t[-160:], bad)
+    m = len(s.wlog)
+    C.cmd(s, "tx key 2 tone"); s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600)
+    n = len([w for _, w in s.wlog[m:] if w == 0xE0000012])
+    ok(n >= 14, "refresh 100 ms: %d E0000012 reads in a 2 s key (want >= 14)" % n, bad)
+    C.cmd(s, "tx refresh 200")
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_data_mode():
+    """M4: USB-D keyed (TX_ARM / PTT in mode 11 = USBD): the key word 00 has bit 1 CLEAR (USB MOD on) and bit 2 SET (MIC muted), word 58 =
+    58 32 00 00 (byte 2 = txusbmod 50 default, byte 0 = 0), with the mic tone on: no RF from the mic; txusbmod=80 -> 58 50 00 00 at the next
+    key; txusbmod=101 refused; un-key: word 58 back to 58000000. LSB-D the same. Then USB voice keying unchanged: key word bit 1 SET, bit 2
+    clear, word 58 = 58000040 (mic gain 25 %); PTT rsv 2 (EXT) from the aux port accepted, rsv 4 EINVAL (3 = BT since 20261216v06)"""
+    s, p = session(); bad = []; b = s.board
+    USBD, LSBD = 11, 10
+    p.call(F.SET_FREQ, F.freq(HZ)); enable(p)
+    def key(mode, src=0):
+        p.call(F.SET_MODE, F.mode(mode, 1)); s.run_for(0.3)
+        st, d, _ = arm(p, 14000000, 14350000, 20, mode); ok(st == F.OK, "mode %d: ARM %s %s" % (mode, st, d), bad)
+        m = len(s.wlog)
+        st, d, _ = p.call(F.PTT, struct.pack("<BBH", 1, src, 500), limit=8.0); ok(st == F.OK and sctxs(s), "mode %d: PTT %s %s" % (mode, st, d), bad)
+        s.run_for(0.05)
+        kw = [w for _, w in s.wlog[m:] if w >> 24 == 0 and w & 0x800000 and w & 0x10]
+        return kw[0] if kw else None
+    def unkey():
+        p.call(F.PTT, struct.pack("<BBH", 0, 0, 0)); s.run_for(1.2)
+        ok(not sctxs(s) and b.ifdsp.p.get(0x58, 0) == 0x58000000, "un-key: SCTXS %s word 58 %08x" % (sctxs(s), b.ifdsp.p.get(0x58, 0)), bad)
+    for mode in (USBD, LSBD):
+        b.pa.mic = 0.5
+        kw = key(mode, 2)
+        ok(kw is not None and not kw & 0x02 and kw & 0x04, "mode %d: key word %s (want bit 1 clear, bit 2 set)" % (mode, kw and "%08x" % kw), bad)
+        ok(b.ifdsp.p.get(0x58, 0) == 0x58320000, "mode %d: word 58 %08x, want 58320000" % (mode, b.ifdsp.p.get(0x58, 0)), bad)
+        unkey()
+    ok(p.call(F.SETTINGS_PUT, F.setting("txusbmod=101"))[0] != F.OK, "txusbmod=101 taken", bad)
+    ok(p.call(F.SETTINGS_PUT, F.setting("txusbmod=80"))[0] == F.OK, "txusbmod=80", bad)
+    key(USBD); ok(b.ifdsp.p.get(0x58, 0) == 0x58500000, "txusbmod 80: word 58 %08x" % b.ifdsp.p.get(0x58, 0), bad); unkey()
+    kw = key(API_MODE["USB"])
+    ok(kw is not None and kw & 0x02 and not kw & 0x04, "USB voice: key word %s (want bit 1 set, bit 2 clear)" % (kw and "%08x" % kw), bad)
+    ok(b.ifdsp.p.get(0x58, 0) == 0x58000040, "USB voice: word 58 %08x, want 58000040" % b.ifdsp.p.get(0x58, 0), bad)
+    unkey()
+    ok(p.call(F.PTT, struct.pack("<BBH", 1, 4, 500))[0] == F.EINVAL, "PTT rsv 4 not EINVAL", bad)   # (20261216v06: 3 = O705_PTT_SRC_BT is valid)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+if __name__ == "__main__":
+    import json, time
+    names = sys.argv[1:] or list(TESTS)
+    n = 0
+    for k in names:
+        t0 = time.time()
+        try: bad = TESTS[k]()
+        except Exception as e:
+            import traceback; bad = ["exception %r" % e, traceback.format_exc()[-800:]]
+        n += not bad
+        print("%s fw-tx/%-20s %s" % ("PASS" if not bad else "FAIL", k, json.dumps({"bad": bad, "secs": round(time.time() - t0, 1)})), flush=True)
+    print("TOTAL fw-tx: %d/%d passed" % (n, len(names)))
+    sys.exit(0 if n == len(names) else 1)

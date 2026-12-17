@@ -1,0 +1,65 @@
+# Nightly build: every push to main and pull request builds the packages (artifact only);
+# the nightly schedule (and a manual run) also publishes them as the rolling pre-release "nightly".
+name: nightly
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 2 * * *"        # 02:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Skip the scheduled run when nothing changed since the last nightly
+        id: changed
+        run: |
+          last=$(git rev-parse -q --verify "refs/tags/nightly^{commit}" || true)
+          if [ "${{ github.event_name }}" = schedule ] && [ "$last" = "$(git rev-parse HEAD)" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"; echo "no new commits since the last nightly"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build packages (date-versioned, pinned bootloader + sub-CPU)
+        if: steps.changed.outputs.build == 'true'
+        run: ci/build.sh nightly
+
+      - name: Build the bootloader from source (check)
+        if: steps.changed.outputs.build == 'true'
+        run: ci/build.sh bootloader
+
+      - uses: actions/upload-artifact@v4
+        if: steps.changed.outputs.build == 'true'
+        with:
+          name: open705-nightly
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          retention-days: 30
+
+      - name: Publish the rolling "nightly" pre-release
+        if: steps.changed.outputs.build == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip=$(ls dist/*.zip); name=$(basename "$zip" .zip)
+          gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
+          git tag -f nightly HEAD && git push -f origin refs/tags/nightly
+          gh release create nightly --prerelease --title "open705 nightly $(date -u +%Y-%m-%d) ($(git rev-parse --short=12 HEAD))" \
+            --notes "Automatic build of \`main\` at $(git rev-parse HEAD). EXPERIMENTAL - for testers. Install instructions: README.md. Package A (\`OPEN705_<ver>.dat\`) installs from stock ICOM firmware 1.40/1.41 with ICOM's SD card firmware update; package B (\`_UPD.dat\`) updates a radio already running open705." \
+            "$zip" "dist/$name.sha256" dist/"$name"/OPEN705_*.dat

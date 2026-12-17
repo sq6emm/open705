@@ -1,0 +1,30 @@
+--- a/gcc/g21k/cccp.c	2026-11-22 15:07:02.969110800 +0000
++++ b/gcc/g21k/cccp.c	2026-12-07 20:35:05.719166981 +0000
+@@ -193,7 +193,8 @@
+ extern FILE *fdopen ();
+ extern char *version_string;
+ extern struct tm *localtime ();
+-extern int sys_nerr;
++/* glibc >= 2.32 has no sys_nerr / sys_errlist: use strerror */
++#define sys_nerr 0x7fffffff
+ 
+ /*EK* clashes with glibc: */
+ /* extern char *sys_errlist[]; */
+@@ -7824,7 +7825,7 @@
+     fprintf (stderr, "%s:%d: ", ip->nominal_fname, ip->lineno);
+ 
+   if (errno < sys_nerr)
+-    fprintf (stderr, "%s: %s\n", name, sys_errlist[errno]);
++    fprintf (stderr, "%s: %s\n", name, strerror (errno));
+   else
+     fprintf (stderr, "%s: undocumented I/O error\n", name);
+ 
+@@ -8729,7 +8730,7 @@
+ {
+   fprintf (stderr, "%s: ", progname);
+   if (errno < sys_nerr)
+-    fprintf (stderr, "%s: %s\n", name, sys_errlist[errno]);
++    fprintf (stderr, "%s: %s\n", name, strerror (errno));
+   else
+     fprintf (stderr, "%s: undocumented I/O error\n", name);
+   errors++;

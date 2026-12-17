@@ -1,0 +1,167 @@
+stock 705E 1.40 (FUN_2011c458, FUN_20119304, FUN_2011d1d4, FUN_2011d328, FUN_2011d3e0, FUN_201195b0 x6)   |   probe dsp_boot step 1
+== pins before PWRS DRESD 0 DRESDD 0 DSP_PD 0 PSVS 1 RBT_CFG 0 RXS 0 SCTXS 0 URXS 0 VRXS 0              | pins before PWRS DRESD 0 DRESDD 0 DSP_PD 0 PSVS 1 RBT_CFG 0 RXS 0 SCTXS 0 URXS 0 VRXS 0
+== pin PWRS 1                                                                                           | pin PWRS 1
+== pin RBT_CFG 1                                                                                        | pin RBT_CFG 1
+== fpga nSTATUS=1                                                                                       | fpga nSTATUS=1
+== pin RBT_CFG 0                                                                                        | pin RBT_CFG 0
+== fpga nSTATUS=0                                                                                       | fpga nSTATUS=0
+== rbtcmd IC553 03180008 in 8-bit frames, SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20, nCONFIG=0               | rbtcmd IC553 03180008 in 8-bit frames, SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20, nCONFIG=0
+== pin RBT_CFG 1                                                                                        | pin RBT_CFG 1
+== fpga nSTATUS=1                                                                                       | fpga nSTATUS=1
+== fpga CONF_DONE after 348812 bytes                                                                    | fpga CONF_DONE after 348812 bytes
+== fpga user mode                                                                                       | fpga user mode
+== rspi3 config SPBR=1 SPCMD0=070c SPDCR=20 SPPCR=20                                                    | rspi3 config SPBR=1 SPCMD0=070c SPDCR=20 SPPCR=20
+== rspi3 boot select word 02000030 -> select 3 flag 0                                                   | rspi3 boot select word 02000030 -> select 3 flag 0
+== pin DRESDD z                                                                                         | pin DRESDD z
+== dv reset released in boot select 3: boots from IC553                                                 | dv reset released in boot select 3: boots from IC553
+== rspi3 boot select word 02000090 -> select 1 flag 1                                                   | rspi3 boot select word 02000090 -> select 1 flag 1
+== rbtcmd IC553 03040008 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=1              | rbtcmd IC553 03040008 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=1
+== pin DRESD 1                                                                                          | pin DRESD 1
+== sharc reset released in boot select 1                                                                | sharc reset released in boot select 1
+== sharc boot stream accepted: 144348 bytes from 040008, crc32 28d03a6a                                 | sharc boot stream accepted: 144348 bytes from 040008, crc32 28d03a6a
+== rspi3 boot select word 020000a0 -> select 2 flag 1                                                   | rspi3 boot select word 020000a0 -> select 2 flag 1
+== sharc running (HSK1 high)                                                                            | sharc running (HSK1 high)
+== rspi3 identity request e0000000                                                                      | rspi3 identity request e0000000
+== rspi3 read FFFFFFFF -> f0333036                                                                      | rspi3 read FFFFFFFF -> f0333036
+== rspi3 identity request e0000001                                                                      | rspi3 identity request e0000001
+== rspi3 read FFFFFFFF -> f0333036                                                                      | rspi3 read FFFFFFFF -> f0333036
+== rspi3 identity request e0000002                                                                      | rspi3 identity request e0000002
+== rspi3 read FFFFFFFF -> f0333030                                                                      | rspi3 read FFFFFFFF -> f0333030
+== rspi3 identity request e0000003                                                                      | rspi3 identity request e0000003
+== rspi3 read FFFFFFFF -> f0333030                                                                      | rspi3 read FFFFFFFF -> f0333030
+== rspi3 identity request e0000004                                                                      | rspi3 identity request e0000004
+== rspi3 read FFFFFFFF -> f0333030                                                                      | rspi3 read FFFFFFFF -> f0333030
+== rspi3 identity request e0000005                                                                      | rspi3 identity request e0000005
+== rspi3 read FFFFFFFF -> f0333030                                                                      | rspi3 read FFFFFFFF -> f0333030
+
+raw stock trace:
+  pin RBT_CFG 0
+  pin RXS 0
+  pin VRXS 0
+  pin URXS 0
+  pin DRESDD 0
+  pin SCTXS 0
+  pin PSVS 1
+  pin DRESD 0
+  pin DSP_PD 0
+  pin PWRS 1
+  pin RESL 0
+  pin RBT_CFG 1
+  fpga nSTATUS=1
+  pin RBT_CFG 0
+  fpga nSTATUS=0
+  rspi4 config SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20
+  rbtcmd IC553 03180008 in 8-bit frames, SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20, nCONFIG=0
+  pin RBT_CFG 1
+  fpga nSTATUS=1
+  dmac ch1 start: 7fff8 bytes e800e804 -> 20380b44, DMARS 132
+  fpga CONF_DONE after 348812 bytes
+  fpga user mode
+  dmac ch1 start: 29ff8 bytes e800e804 -> 20380b44, DMARS 132
+  dmac ch1 start: 29ff8 bytes e800e804 -> 20380b44, DMARS 132
+  rbt IC553 03180008, 352264 data bytes, 8-bit frames
+  rspi3 config SPBR=1 SPCMD0=070c SPDCR=20 SPPCR=20
+  rspi3 boot select word 02000030 -> select 3 flag 0
+  pin DRESDD z
+  dv reset released in boot select 3: boots from IC553
+  rspi3 boot select word 02000090 -> select 1 flag 1
+  rspi4 config SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20
+  rbtcmd IC553 03040008 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=1
+  pin DRESD 1
+  sharc reset released in boot select 1
+  sharc boot stream accepted: 144348 bytes from 040008, crc32 28d03a6a
+  rbt IC553 03040008, 145404 data bytes, 32-bit frames
+  rspi3 boot select word 020000a0 -> select 2 flag 1
+  sharc running (HSK1 high)
+  rspi3 identity request e0000000
+  rspi3 read FFFFFFFF -> f0333036
+  rspi3 identity request e0000001
+  rspi3 read FFFFFFFF -> f0333036
+  rspi3 identity request e0000002
+  rspi3 read FFFFFFFF -> f0333030
+  rspi3 identity request e0000003
+  rspi3 read FFFFFFFF -> f0333030
+  rspi3 identity request e0000004
+  rspi3 read FFFFFFFF -> f0333030
+  rspi3 identity request e0000005
+  rspi3 read FFFFFFFF -> f0333030
+
+raw probe trace:
+  pin RBT_CFG 0
+  pin RXS 0
+  pin VRXS 0
+  pin URXS 0
+  pin DRESDD 0
+  pin SCTXS 0
+  pin RESL 0
+  pin PSVS 1
+  pin DRESD 0
+  pin DSP_PD 0
+  pin PWRS 1
+  rspi4 config SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20
+  rbtcmd IC553 9f000000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt IC553 9f000000, 3 data bytes, 32-bit frames
+  rbtcmd IC553 03000000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt IC553 03000000, 16 data bytes, 32-bit frames
+  rbtcmd IC553 03040000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt IC553 03040000, 16 data bytes, 32-bit frames
+  rbtcmd IC553 03080000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt IC553 03080000, 16 data bytes, 32-bit frames
+  rbtcmd IC553 03180000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt IC553 03180000, 16 data bytes, 32-bit frames
+  pin RBT_CFG 1
+  fpga nSTATUS=1
+  pin RBT_CFG 0
+  fpga nSTATUS=0
+  rspi4 config SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20
+  rbtcmd IC553 03180008 in 8-bit frames, SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20, nCONFIG=0
+  pin RBT_CFG 1
+  fpga nSTATUS=1
+  fpga CONF_DONE after 348812 bytes
+  fpga user mode
+  rbt IC553 03180008, 348848 data bytes, 8-bit frames
+  rspi3 config SPBR=1 SPCMD0=070c SPDCR=20 SPPCR=20
+  rspi3 boot select word 02000030 -> select 3 flag 0
+  pin DRESDD z
+  dv reset released in boot select 3: boots from IC553
+  rspi0 config SPBR=3 SPCMD0=078c SPDCR=20 SPPCR=20
+  dv version request
+  rspi3 boot select word 02000090 -> select 1 flag 1
+  rspi4 config SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20
+  rbtcmd IC553 03040008 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=1
+  pin DRESD 1
+  sharc reset released in boot select 1
+  sharc boot stream accepted: 144348 bytes from 040008, crc32 28d03a6a
+  rbt IC553 03040008, 144348 data bytes, 32-bit frames
+  rspi3 boot select word 020000a0 -> select 2 flag 1
+  sharc running (HSK1 high)
+  rspi3 identity request e0000000
+  rspi3 read FFFFFFFF -> f0333036
+  rspi3 identity request e0000001
+  rspi3 read FFFFFFFF -> f0333036
+  rspi3 identity request e0000002
+  rspi3 read FFFFFFFF -> f0333030
+  rspi3 identity request e0000003
+  rspi3 read FFFFFFFF -> f0333030
+  rspi3 identity request e0000004
+  rspi3 read FFFFFFFF -> f0333030
+  rspi3 identity request e0000005
+  rspi3 read FFFFFFFF -> f0333030
+  pin RBT_CFG 0
+  fpga reset by nCONFIG
+  fpga nSTATUS=0
+  pin DRESD 0
+  pin DRESDD 0
+  pin PSVS 0
+  pin PWRS 0
+  pin PSVS z
+  pin DRESD z
+  pin DSP_PD z
+  pin PWRS z
+  pin RBT_CFG z
+  pin RXS z
+  pin VRXS z
+  pin URXS z
+  pin DRESDD z
+  pin SCTXS z
+  pin RESL z

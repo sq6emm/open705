@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+"""The operator's inputs of the product firmware (M1.5): the RT-core's panel events (fw/rtcore/panel.c: EV_KEY PRESS / HOLD at
+600 ms / RELEASE, EV_KNOB, EV_TOUCH; fw/rtcore/cw.c: SET_CW / EV_CW) and what the application makes of them (fw/app/input.c
+bindings, radio.c actions, lay.c / menu.c screens): group `fw`, suite `fw-input`.
+
+    ./dk.sh t-fw-input python3 -u emu/fw/test_fw_input.py [test ...]
+
+Rig: emu/fw/uirig.py (rxrig's receiver rig + constant panorama frames). Every action is checked where it lands: the
+application's variables and text rows, the RT-core (the sub-CPU's tuning word fp_words, the IF-DSP words), and the receive-only
+rules (test_fw_rx.sane: no TXS / TX word; v12: the TX key with TX not enabled says "TX disabled: not enabled ..." and counts rad_tx_presses).
+Settings and the keyer are sent from outside through the image's aux ring pair (fwrig.Port), as the application sends its own."""
+import json, os, struct, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import uirig as U
+import rxrig
+import fwrig as F
+from fwrig import Port
+
+TESTS = {}
+def test(f): TESTS[f.__name__[2:]] = f; return f
+def ok(cond, what, bad):
+    if not cond: bad.append(what)
+
+SET_CW = 0x0120
+def cw(mode=3, wpm=20, weight=50, ratio=30, reverse=0, debounce=2, practice=1, level=60, pitch=600, dot_mem=1, dash_mem=1):
+    return struct.pack("<BBBBBBBBHBB", mode, wpm, weight, ratio, reverse, debounce, practice, level, pitch, dot_mem, dash_mem)
+W20_USB2 = 0x2082986C                           # word 20 of USB FIL2 without PBT (test_fw_rx MODES)
+def w(s, op): return s.board.ifdsp.p.get(op, 0)
+def hz(s): return s.u32("rad_hz")
+
+
+@test
+def t_dial_knobs():
+    """main dial: tunes by the step (the SET_FREQ reaches the RT-core: the sub-CPU's tuning word, word 13, EV_STATE); not on the
+    MENU screen; STEP tap = next step; a frequency digit tapped = that digit's step; dialdiv=2 (SETTINGS_PUT through the aux ring)
+    = 2 counts a step; AF/RF/SQL knob: AF by 1 a count, its push cycles AF -> RF -> SQL (rad_kfn) with the popup, RF / SQL by 4 a
+    count (word 23); TWIN PBT: turn = shift (SET_PBT: word 20), push = width, hold = PBT clear (word 20 back)"""
+    s = U.session(settle=1.0); bad = []; b = s.board; p = Port(s); res = {}
+    ok(hz(s) == 7074000 and s.u32("rad_step") == 100, "start: %d step %d" % (hz(s), s.u32("rad_step")), bad)
+    k0 = s.u32("input_ev_knobs")
+    U.dial(s, 3)
+    a = rxrig.app_state(s)
+    ok(hz(s) == 7074300 and b.sub.fp_words[-1] == 7074300 and w(s, 0x13) == 0x13000000 | 70743 and a["hz"] == 7074300 and U.row(s, 1) == "7.074.30",
+       "dial +3: %d fp %s 13 %08x state %d row %r" % (hz(s), b.sub.fp_words[-2:], w(s, 0x13), a["hz"], U.row(s, 1)), bad)
+    ok(s.u32("input_ev_knobs") > k0, "no EV_KNOB counted", bad)
+    U.dial(s, -5)
+    ok(hz(s) == 7073800 and b.sub.fp_words[-1] == 7073800, "dial -5: %d fp %s" % (hz(s), b.sub.fp_words[-1:]), bad)
+    U.key(s, U.K_MENU); U.dial(s, 4)
+    ok(U.screen(s) == "MENU" and hz(s) == 7073800, "dial on the MENU screen tuned: %s %d" % (U.screen(s), hz(s)), bad)
+    U.key(s, U.K_EXIT)
+    U.tap(s, *U.MAIN_STEP)
+    ok(s.u32("rad_step") == 1000 and "step 1 kHz" in U.row(s, 5), "STEP tap: %d %r" % (s.u32("rad_step"), U.row(s, 5)), bad)
+    U.dial(s, 1)
+    ok(hz(s) == 7074000, "+1 x 1 kHz from 7073800 (on the grid): %d" % hz(s), bad)
+    # a digit of the big frequency: "7.074.00" = 7 digit cells (ui_freq_x: their x as last drawn, dots not counted); 2 = 10 kHz, 5 = 10 Hz
+    n = s.u32("ui_freq_n"); xs = [U.i32(s, "ui_freq_x", 4 * i) for i in range(n)] + [476]
+    res["freq_cells"] = xs
+    if n == 6:                                                      # (v08: 10 Hz resolution, "7.074.00" = 6 digits)
+        U.tap(s, xs[2] + (xs[3] - xs[2]) // 3, U.MAIN_FREQ[1])
+        ok(s.u32("rad_step") == 10000, "10 kHz digit tapped: step %d" % s.u32("rad_step"), bad)
+        U.tap(s, xs[5] + (xs[6] - xs[5]) // 3, U.MAIN_FREQ[1])
+        ok(s.u32("rad_step") == 10, "10 Hz digit tapped: step %d" % s.u32("rad_step"), bad)
+    else: bad.append("frequency cells: %d (want 6 digits for 7.074.00)" % n)
+    ok(U.screen(s) == "MAIN", "a digit tap left MAIN: %s" % U.screen(s), bad)
+    # dialdiv 2: 2 counts a step
+    st, d, ans = p.call(F.SETTINGS_PUT, F.setting("dialdiv=2"))
+    ok(st == F.OK and s.u32("input_dialdiv") == 2, "SETTINGS_PUT dialdiv=2: %s input_dialdiv %d" % (st, s.u32("input_dialdiv")), bad)
+    f0 = hz(s); s.u32("rad_step")
+    U.dial(s, 2); f1 = hz(s); U.dial(s, 1); f2 = hz(s); U.dial(s, 1); f3 = hz(s)
+    ok((f1, f2, f3) == (f0 + 10, f0 + 10, f0 + 20) and b.sub.fp_words[-1] == f0 + 20, "dialdiv 2 (10 Hz step) from %d: +2 -> %d, +1 -> %d, +1 -> %d" % (f0, f1, f2, f3), bad)
+    st, d, ans = p.call(F.SETTINGS_PUT, F.setting("dialdiv=9"))
+    ok(st == F.ERANGE and s.u32("input_dialdiv") == 2, "dialdiv=9: %s (want ERANGE) input_dialdiv %d" % (st, s.u32("input_dialdiv")), bad)
+    st, d, ans = p.call(F.SETTINGS_PUT, F.setting("dialdiv=1"))
+    U.dial(s, 1)
+    ok(st == F.OK and s.u32("input_dialdiv") == 1 and hz(s) == f3 + 10, "dialdiv=1: %s %d" % (st, hz(s)), bad)
+    # AF/RF/SQL (DIAL-B)
+    af0 = s.u32("rad_af")                                       # (the start AF: 51 since 20261215v06, unmuted; 0 + MUTE before)
+    ok(af0 == 51 and s.u32("rad_muted") == 0, "start AF %d muted %d" % (af0, s.u32("rad_muted")), bad)
+    U.knob_af(s, 5)
+    ok(s.u32("rad_af") == af0 + 5 and s.u32("rad_kfn") == 0 and s.u32("rad_pop_kind") == 1 and U.row(s, 7).endswith("|AF %d" % (af0 + 5)), "AF +5: AF %d kfn %d pop %d row 7 %r" % (s.u32("rad_af"), s.u32("rad_kfn"), s.u32("rad_pop_kind"), U.row(s, 7)), bad)
+    ok(w(s, 0x50) == 0x50808000 | (af0 + 5), "AF +5 unmuted reaches the IF-DSP: word 50 %08x" % w(s, 0x50), bad)
+    U.key(s, U.K_AFPUSH)
+    ok(s.u32("rad_kfn") == 1 and s.u32("rad_pop_kind") == 2 and U.row(s, 7).endswith("|RF 255"), "push -> RF: kfn %d pop %d row 7 %r" % (s.u32("rad_kfn"), s.u32("rad_pop_kind"), U.row(s, 7)), bad)
+    U.knob_af(s, -2)
+    ok(s.u32("rad_rf") == 247 and w(s, 0x23) == 0x2300F707 and s.u32("rad_af") == af0 + 5, "RF -2: rf %d word 23 %08x" % (s.u32("rad_rf"), w(s, 0x23)), bad)
+    U.key(s, U.K_AFPUSH)
+    ok(s.u32("rad_kfn") == 2 and s.u32("rad_pop_kind") == 3 and U.row(s, 7).endswith("|SQL 0"), "push -> SQL: kfn %d pop %d row 7 %r" % (s.u32("rad_kfn"), s.u32("rad_pop_kind"), U.row(s, 7)), bad)
+    U.knob_af(s, 1)
+    ok(s.u32("rad_sql") == 4 and ">SQL 4" in U.row(s, 8), "SQL +1: sql %d row 8 %r" % (s.u32("rad_sql"), U.row(s, 8)), bad)
+    U.knob_af(s, -1)
+    U.key(s, U.K_AFPUSH)
+    ok(s.u32("rad_kfn") == 0 and s.u32("rad_sql") == 0 and U.row(s, 7).endswith("|AF %d" % (af0 + 5)), "push -> AF: kfn %d sql %d row 7 %r" % (s.u32("rad_kfn"), s.u32("rad_sql"), U.row(s, 7)), bad)
+    # TWIN PBT (DIAL-A) in USB FIL2
+    ok(w(s, 0x20) == W20_USB2, "word 20 before PBT: %08x" % w(s, 0x20), bad)
+    U.knob_pbt(s, 2)
+    ok(U.i32(s, "rad_shift") == 50 and U.i32(s, "rad_width") == 0 and w(s, 0x20) not in (0, W20_USB2) and s.u32("rad_pop_kind") == 4,
+       "PBT shift +2: shift %d width %d word 20 %08x pop %d" % (U.i32(s, "rad_shift"), U.i32(s, "rad_width"), w(s, 0x20), s.u32("rad_pop_kind")), bad)
+    w20_shift = w(s, 0x20)
+    U.key(s, U.K_PBT)
+    ok(s.u32("rad_pbt_fn") == 1 and "WIDTH" in U.msg(s) and s.u32("rad_pop_kind") == 5, "PBT push: fn %d msg %r pop %d" % (s.u32("rad_pbt_fn"), U.msg(s), s.u32("rad_pop_kind")), bad)
+    U.knob_pbt(s, 2)
+    ok(U.i32(s, "rad_width") == 2500 and U.i32(s, "rad_shift") == 50 and w(s, 0x20) not in (W20_USB2, w20_shift), "PBT width +2: width %d word 20 %08x" % (U.i32(s, "rad_width"), w(s, 0x20)), bad)
+    U.key(s, U.K_PBT, hold=1.0)
+    ok(U.i32(s, "rad_width") == 0 and U.i32(s, "rad_shift") == 0 and w(s, 0x20) == W20_USB2 and U.msg(s) == "PBT clear" and s.u32("rad_pbt_fn") == 1,
+       "PBT hold: width %d shift %d word 20 %08x msg %r fn %d" % (U.i32(s, "rad_width"), U.i32(s, "rad_shift"), w(s, 0x20), U.msg(s), s.u32("rad_pbt_fn")), bad)
+    ok(s.u32("power_reports") > 0, "no EV_POWER from the RT-core (power_reports 0)", bad)          # (Vin on the status bar)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad, res=res, ev_knobs=s.u32("input_ev_knobs"), ev_keys=s.u32("input_ev_keys"), ev_touch=s.u32("input_ev_touch"))
+
+
+@test
+def t_keys_touch():
+    """panel keys: MENU opens MENU, EXIT goes back, M.SCOPE toggles SCOPE, SCAN says "SCAN not available yet", VOX and RIT held say
+    "TX disabled" (rad_tx_presses) and nothing transmits; MULTI outside a list = the MULTI pop-up (v24); POWER short =
+    its message, held 2 s = "not in this build" (the radio keeps running); MULTI turns / push in BAND (band change), MENU, GROUP,
+    CHOICE (Display > Theme taken at once, push = OK; leaving the menu commits by SETTINGS_PUT); touch: BAND tile, MODE key cycles
+    the mode (word 22), scope tap = tune there, scope double tap = zoom (rad_span)"""
+    s = U.session(settle=1.0); bad = []; b = s.board; res = {}
+    k0 = s.u32("ui_keys_seen")
+    U.key(s, U.K_MENU)
+    ok(U.screen(s) == "MENU", "MENU key: %s" % U.screen(s), bad)
+    U.key(s, U.K_EXIT)
+    ok(U.screen(s) == "MAIN", "EXIT: %s" % U.screen(s), bad)
+    U.key(s, U.K_MSCOPE)
+    ok(U.screen(s) == "SCOPE" and s.u32("rad_view") == 1, "M.SCOPE: %s" % U.screen(s), bad)
+    U.key(s, U.K_MSCOPE)
+    ok(U.screen(s) == "MAIN" and s.u32("rad_scope") == 1, "M.SCOPE again: %s (scope %d)" % (U.screen(s), s.u32("rad_scope")), bad)
+    ok(s.u32("ui_keys_seen") - k0 == 8 and s.u32("input_ev_keys") >= 8, "key edges: app %d, RT-core %d" % (s.u32("ui_keys_seen") - k0, s.u32("input_ev_keys")), bad)
+    U.key(s, U.K_SCAN)
+    ok(U.msg(s) == "SCAN not available yet" and U.row(s, 5) == "SCAN not available yet", "SCAN: msg %r row 5 %r" % (U.msg(s), U.row(s, 5)), bad)
+    tx0 = s.u32("rad_tx_presses")
+    U.key(s, U.K_VOX)
+    ok(s.u32("rad_tx_presses") == tx0 and U.msg(s) == "VOX not available yet", "VOX (v12: not a TX key): presses %d msg %r" % (s.u32("rad_tx_presses"), U.msg(s)), bad)
+    U.key(s, U.K_RIT)
+    ok(U.msg(s) == "RIT not available yet" and s.u32("rad_tx_presses") == tx0, "RIT short: msg %r" % U.msg(s), bad)
+    U.key(s, U.K_RIT, hold=1.0)
+    ok(s.u32("rad_tx_presses") == tx0 and U.msg(s) == "dTX not available yet", "RIT held (dTX): presses %d msg %r" % (s.u32("rad_tx_presses"), U.msg(s)), bad)
+    U.tap(s, 454, 11)                                               # v12: the status bar's TX key, TX not enabled (power-on)
+    ok(s.u32("rad_tx_presses") == tx0 + 1 and U.msg(s).startswith("TX disabled: not enabled"), "TX key: presses %d msg %r" % (s.u32("rad_tx_presses"), U.msg(s)), bad)
+    U.key(s, U.K_MULTI)                                             # (v24: the MULTI pop-up - t_v24_keys; EXIT closes it)
+    ok(s.u32("rad_mpop") == 1, "MULTI push on MAIN: pop-up %d" % s.u32("rad_mpop"), bad)
+    U.key(s, U.K_EXIT)
+    U.key(s, U.K_SPEECH, hold=1.0)
+    ok(U.msg(s) == "LOCK not available yet" and s.u32("rad_mpop") == 0, "SPEECH held (LOCK): %r pop-up %d" % (U.msg(s), s.u32("rad_mpop")), bad)
+    f0 = hz(s); st0 = s.u32("rad_step")
+    U.multi(s, 1)                                                   # v02: a turn with the pop-up closed tunes by the MULTI step (Auto = 10 x step), never opens it
+    ok(s.u32("rad_mpop") == 0 and hz(s) == f0 - f0 % (10 * st0) + 10 * st0, "MULTI +1 on MAIN (pop-up closed: +10 x step %d): %d -> %d pop-up %d" % (st0, f0, hz(s), s.u32("rad_mpop")), bad)
+    U.multi(s, -2)
+    ok(s.u32("rad_mpop") == 0 and hz(s) == f0 - f0 % (10 * st0) - 10 * st0, "MULTI -2 on MAIN: %d pop-up %d" % (hz(s), s.u32("rad_mpop")), bad)
+    U.multi(s, 1)
+    ok(hz(s) == f0 - f0 % (10 * st0), "MULTI +1 back on the grid: %d" % hz(s), bad)
+    U.power_key(s, 0.3)
+    ok(U.msg(s) == "POWER: hold to switch off", "POWER short: %r" % U.msg(s), bad)
+    # (v08: POWER held 2 s = power off into deep standby: tested in fw-power, not here - the session goes on)
+    # MULTI in BAND: 40 m selected, +2 = 20 m, push = go
+    U.tap(s, *U.MAIN3[0])
+    ok(U.screen(s) == "BAND" and s.u32("rad_sel") == 4, "BAND key: %s sel %d" % (U.screen(s), s.u32("rad_sel")), bad)
+    U.multi(s, 2)
+    ok(s.u32("rad_sel") == 6, "MULTI +2 in BAND: sel %d" % s.u32("rad_sel"), bad)
+    U.multi(s, -1); U.multi(s, 1)
+    U.key(s, U.K_MULTI)
+    a = rxrig.app_state(s)
+    ok(U.screen(s) == "MAIN" and hz(s) == 14200000 and b.sub.fp_words[-1] == 14200000 and a["band"] == 6 and " 20m " in U.row(s, 0), "MULTI push in BAND: %s %d fp %s state %s row %r" % (U.screen(s), hz(s), b.sub.fp_words[-1:], a, U.row(s, 0)), bad)
+    # touch: BAND tile 40 m (the band's register: 7.074 USB as left)
+    U.tap(s, *U.MAIN3[0]); U.tap(s, *U.BAND_TILE[4])
+    ok(U.screen(s) == "MAIN" and hz(s) == 7074000 and b.sub.fp_words[-1] == 7074000 and s.u32("rad_mode") == 1, "40 m tile: %s %d mode %d" % (U.screen(s), hz(s), s.u32("rad_mode")), bad)
+    # MULTI in MENU / GROUP / CHOICE
+    c0 = s.u32("set_commits")
+    U.key(s, U.K_MENU); U.multi(s, 2); sel2 = s.u32("rad_sel"); U.multi(s, -2)
+    ok(U.screen(s) == "MENU" and sel2 == 2 and s.u32("rad_sel") == 0, "MULTI in MENU: +2 -> %d, -2 -> %d" % (sel2, s.u32("rad_sel")), bad)
+    U.key(s, U.K_MULTI)
+    ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 0 and U.row(s, 0) == "MENU > Display (1/1)", "MULTI push in MENU: %s grp %d %r" % (U.screen(s), s.u32("set_grp"), U.row(s, 0)), bad)
+    U.multi(s, 1)
+    ok(s.u32("rad_sel") == 1, "MULTI +1 in GROUP: sel %d" % s.u32("rad_sel"), bad)
+    U.key(s, U.K_MULTI)
+    ok(U.screen(s) == "CHOICE" and s.u32("rad_sel") == 0 and U.row(s, 0) == "CHOOSE Display > Theme (1/1)", "MULTI push in GROUP: %s sel %d %r" % (U.screen(s), s.u32("rad_sel"), U.row(s, 0)), bad)
+    U.multi(s, 1)
+    ok(s.u32("rad_sel") == 1 and s.u32("rad_theme") == 1 and U.row(s, 2) == "NIGHT *", "MULTI +1 in CHOICE: sel %d theme %d %r" % (s.u32("rad_sel"), s.u32("rad_theme"), U.row(s, 2)), bad)
+    U.key(s, U.K_MULTI)
+    ok(U.screen(s) == "GROUP" and s.u32("rad_theme") == 1 and U.row(s, 2) == "Theme NIGHT", "MULTI push in CHOICE (OK): %s theme %d %r" % (U.screen(s), s.u32("rad_theme"), U.row(s, 2)), bad)
+    U.key(s, U.K_EXIT); U.key(s, U.K_EXIT)
+    ok(U.screen(s) == "MAIN" and s.u32("set_commits") == c0 + 1 and s.u32("set_dirty") == 0 and U.msg(s) == "settings saved",
+       "leaving the menu: %s commits %d dirty %d msg %r" % (U.screen(s), s.u32("set_commits") - c0, s.u32("set_dirty"), U.msg(s)), bad)
+    s.run_for(1.5)                                  # 20261216v03: the first-ever EEPROM commit (EEPORIG.BIN), 0.5 s after leaving the menu, holds the loop ~0.5 s
+    # touch: MODE key
+    modes = []
+    for want_m, want22 in ((2, 0x22020213), (6, 0x220A0A13), (7, None), (0, 0x22010113), (1, 0x22000013)):
+        U.tap(s, *U.MAIN3[1]); s.run_for(0.2)
+        modes.append((s.u32("rad_mode"), "%08x" % w(s, 0x22)))
+        ok(s.u32("rad_mode") == want_m and (want22 is None or w(s, 0x22) == want22), "MODE tap: mode %d word 22 %08x, want %d %s" % (s.u32("rad_mode"), w(s, 0x22), want_m, want22 and "%08x" % want22), bad)
+    res["modes"] = modes
+    ok(rxrig.app_state(s)["mode"] == F.MODE["USB"] and U.row(s, 0).startswith("A 40m  USB"), "mode cycle back to USB: %s %r" % (rxrig.app_state(s), U.row(s, 0)), bad)
+    # touch: the scope strip (x 0..479 = the span 48 kHz around the dial: x 300 = +6 kHz)
+    s.run_for(0.5)
+    U.tap(s, 300, 200, hold=0.15, after=0.6)
+    # x 300 = bin 150 = +6000 Hz; the touch model's calibration may give x 299 (bin 149: +5800): one bin (200 Hz) of tolerance
+    f = hz(s); lg = [l for l in U.app_log(s) if "tuned from the scope" in l]
+    ok(abs(f - 7080000) <= 200 and f % 100 == 0 and b.sub.fp_words[-1] == f and lg and lg[-1].endswith("to %d Hz" % f), "scope tap: %d fp %s log %s" % (f, b.sub.fp_words[-1:], lg[-1:]), bad)
+    # (note, not failed: scope_tune() says "tuned from the scope ..." and then rad_set_freq() clears rad_msg, so the operator never
+    # sees that line - fw/app/input.c scope_tune, as in diag/m_radio_ui.c)
+    res["scope_tap_msg_shown"] = U.msg(s)
+    z0 = s.u32("rad_zoom_events")
+    U.tap(s, 240, 200, hold=0.08, after=0.12); U.tap(s, 240, 200, hold=0.08, after=0.6)
+    ok(s.u32("rad_span") == 1 and s.u32("rad_zoom_events") == z0 + 1 and U.row(s, 2).startswith("SPAN 24 kHz"), "scope double tap: span %d zooms %d row 2 %r" % (s.u32("rad_span"), s.u32("rad_zoom_events") - z0, U.row(s, 2)), bad)
+    ok(s.u32("input_ev_touch") > 20, "EV_TOUCH counted: %d" % s.u32("input_ev_touch"), bad)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad, res=res, tx_presses=s.u32("rad_tx_presses"), ev_keys=s.u32("input_ev_keys"), ev_touch=s.u32("input_ev_touch"))
+
+
+@test
+def t_cw_practice():
+    """SET_CW (o705_cw, 0x0120) through the aux ring: ACK OK for a valid keyer; EINVAL for every field out of range (mode 4, wpm 4 /
+    51, weight 24, ratio 46, debounce 11, practice 2, level 101, pitch 299 / 901, reverse / dot_mem / dash_mem 2); practice on: the KEY jack's tip (AN4)
+    closed -> the side tone (word 44 tt 00 00: the beep oscillator, or word 00 bit 21 when the IF-DSP has its own) on and off
+    with the keyer, EV_CW in the application (cw_key_down, "TX disabled - practice" on the message line); practice off -> no more
+    tone; never anything that transmits"""
+    s = U.session(settle=0.5); bad = []; b = s.board; p = Port(s); res = {}
+    b.adc.an[4] = b.adc.an[5] = 1023                                # KEY jack: nothing plugged (pull-ups)
+    s.run_for(0.2)
+    for what, kw in (("mode 4", dict(mode=4)), ("wpm 4", dict(wpm=4)), ("wpm 51", dict(wpm=51)), ("weight 24", dict(weight=24)), ("ratio 46", dict(ratio=46)),
+                     ("debounce 11", dict(debounce=11)), ("practice 2", dict(practice=2)), ("level 101", dict(level=101)), ("pitch 299", dict(pitch=299)),
+                     ("pitch 901", dict(pitch=901)), ("reverse 2", dict(reverse=2)), ("dot_mem 2", dict(dot_mem=2)), ("dash_mem 2", dict(dash_mem=2))):
+        st, d, ans = p.call(SET_CW, cw(**dict(dict(practice=0), **kw)))      # (practice off: a wrongly taken one changes nothing)
+        # FW BUG (fw/rtcore/cw.c cw_set): reverse / dot_mem / dash_mem are folded to 0 / 1 (`s->reverse ? 1 : 0`) BEFORE cw_cfg_check, so
+        # 2..255 are taken as 1 (ACK OK) although docs/API.md says EINVAL outside the cw_cfg_check ranges (cw_keyer.c: > 1 = -5)
+        tag = "FW BUG: " if what[:3] in ("rev", "dot", "das") else ""
+        ok(st == F.EINVAL, "%sSET_CW %s: %s, want EINVAL" % (tag, what, st if st is None else F.ST_NAME[st]), bad)
+    st, d, ans = p.call(SET_CW, b"\0" * 4)
+    ok(st == F.EINVAL, "SET_CW short payload: %s, want EINVAL" % st, bad)
+    n0 = len(b.beeps); m0 = len(b.dspfpga.words)
+    st, d, ans = p.call(SET_CW, cw(practice=1, wpm=20))
+    ok(st == F.OK and "cw: practice on" in s.ram_log(), "SET_CW practice on: %s" % st, bad)
+    s.run_for(0.3)
+    ok(not [x for x in b.dspfpga.words[m0:] if x >> 24 == 0x44 and x & 0xFF0000], "a tone before the key was closed", bad)
+    downs = []
+    b.adc.an[4] = 100                                               # tip closed: dots
+    for i in range(50):
+        s.run_for(0.01); downs.append(U.i32(s, "cw_key_down"))
+    b.adc.an[4] = 1023
+    s.run_for(0.6)
+    w44 = [x for x in b.dspfpga.words[m0:] if x >> 24 == 0x44]
+    w00 = [x for x in b.dspfpga.words[m0:] if x >> 24 == 0x00 and x & 0x200000]
+    res.update(beeps=len(b.beeps) - n0, w44=["%08x" % x for x in w44[:6]], stone_words=len(w00), key_down_samples=sum(1 for x in downs if x), cw_text=U.cstr(s, "cw_text", 24))
+    ok(w44 and (w44[0] >> 16) & 0xFF == 60 or w00, "no side tone: word 44 %s, word 00 bit 21 %d" % (res["w44"], len(w00)), bad)
+    ok(not w44 or (len(b.beeps) - n0 >= 2 and w44[-1] == 0x44000000), "beeps %d, last word 44 %s (want off at the end)" % (len(b.beeps) - n0, w44[-1:] and "%08x" % w44[-1]), bad)
+    ok(any(downs) and U.i32(s, "cw_key_down") == 0, "EV_CW: cw_key_down never 1 while the tip was closed (%s) or still 1 after (%d)" % (downs[:20], U.i32(s, "cw_key_down")), bad)
+    ok(U.msg(s).startswith("TX disabled - practice"), "message line: %r" % U.msg(s), bad)
+    st, d, ans = p.call(SET_CW, cw(practice=0))
+    m1 = len(b.dspfpga.words)
+    b.adc.an[4] = 100; s.run_for(0.4); b.adc.an[4] = 1023; s.run_for(0.2)
+    ok(st == F.OK and "cw: practice off" in s.ram_log() and not [x for x in b.dspfpga.words[m1:] if x >> 24 == 0x44 and x & 0xFF0000], "practice off: %s, words %s" % (st, ["%08x" % x for x in b.dspfpga.words[m1:] if x >> 24 == 0x44]), bad)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+FN_TILE = [U.centre(2 + 96 * (i % 5), 30 if i < 5 else 132, 92, 98) for i in range(10)]   # FUNC.LAY (v24)
+
+@test
+def t_v24_keys():
+    """v24 (owner 2026-12-14: MULTI ... context menu, FUNCTION, QUICK and M.SCOPE): FUNCTION = the FUNC tiles (MULTI turn selects,
+    MULTI push runs the selected one: NB on; a tile tap runs its function: NR on; FUNCTION again = back, the dial does not tune there);
+    QUICK = the GROUP list on the QUICK items (RF power first; QUICK again = back); MULTI push on MAIN = the pop-up (RF power, Mic gain,
+    Filter, AGC): MULTI turns change the selected row in place (RF power +3, FIL2 -> FIL3: the IF-DSP's mode word), push = the next
+    row, after the last closed and the changes kept (set_commits); drawn over the screen (rad_pop_renders); a touch closes it doing
+    nothing else; 10 s idle closes it; on SCOPE its rows are Span / REF / 2D-3D (turn = the span); M.SCOPE with the scope OFF starts
+    it AND opens SCOPE (v23: only started)"""
+    s = U.session(settle=1.0); bad = []; b = s.board; res = {}
+    # FUNCTION
+    U.key(s, U.K_FUNCTION)
+    ok(U.screen(s) == "FUNC" and s.u32("rad_sel") == 0, "FUNCTION: %s sel %d" % (U.screen(s), s.u32("rad_sel")), bad)
+    f0 = hz(s); U.dial(s, 3)
+    ok(hz(s) == f0, "the dial tuned on FUNCTION: %d -> %d" % (f0, hz(s)), bad)
+    U.multi(s, 2)
+    ok(s.u32("rad_sel") == 2, "MULTI +2 on FUNCTION: sel %d" % s.u32("rad_sel"), bad)
+    nb0 = s.u32("rad_nb"); U.key(s, U.K_MULTI)
+    ok(s.u32("rad_nb") == (not nb0) and U.screen(s) == "FUNC", "MULTI push on tile 2 (NB): %d -> %d, %s" % (nb0, s.u32("rad_nb"), U.screen(s)), bad)
+    nr0 = s.u32("rad_nr"); U.tap(s, *FN_TILE[3])
+    ok(s.u32("rad_nr") == (not nr0) and s.u32("rad_sel") == 3, "NR tile tapped: %d -> %d sel %d" % (nr0, s.u32("rad_nr"), s.u32("rad_sel")), bad)
+    U.tap(s, *FN_TILE[3]); U.tap(s, *FN_TILE[2])                    # (both off again)
+    U.key(s, U.K_FUNCTION)
+    ok(U.screen(s) == "MAIN", "FUNCTION again: %s" % U.screen(s), bad)
+    # QUICK
+    U.key(s, U.K_QUICK)
+    ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 13 and U.row(s, 0).startswith("MENU > QUICK (1/2)") and U.row(s, 1).startswith("RF power"),
+       "QUICK: %s grp %d rows %r %r" % (U.screen(s), s.u32("set_grp"), U.row(s, 0), U.row(s, 1)), bad)
+    res["quick_rows"] = U.rows(s)[:6]
+    U.key(s, U.K_QUICK)
+    ok(U.screen(s) == "MAIN", "QUICK again: %s" % U.screen(s), bad)
+    U.key(s, U.K_MENU)
+    ok(U.screen(s) == "MENU" and s.u32("rad_sel") == 0, "MENU after QUICK: %s sel %d (want 0, not the QUICK group)" % (U.screen(s), s.u32("rad_sel")), bad)
+    U.key(s, U.K_EXIT)
+    # the MULTI pop-up on MAIN
+    c0 = s.u32("set_commits"); r0 = s.u32("rad_pop_renders"); p0 = s.u32("rad_tx_pct"); fil0 = s.u32("rad_fil")
+    U.key(s, U.K_MULTI)
+    ok(s.u32("rad_mpop") == 1 and U.screen(s) == "MAIN" and s.u32("rad_pop_renders") > r0, "MULTI push: pop-up %d %s renders %d" % (s.u32("rad_mpop"), U.screen(s), s.u32("rad_pop_renders") - r0), bad)
+    U.multi(s, 3)
+    ok(s.u32("rad_tx_pct") == p0 + 3, "MULTI +3 on RF power: %d -> %d" % (p0, s.u32("rad_tx_pct")), bad)
+    U.key(s, U.K_MULTI); U.key(s, U.K_MULTI)                        # -> Mic gain -> Filter
+    w20 = w(s, 0x20)
+    U.multi(s, 1)
+    ok(fil0 == 2 and s.u32("rad_fil") == 3 and w(s, 0x20) != w20, "MULTI +1 on Filter: FIL%d -> FIL%d word 20 %08x -> %08x" % (fil0, s.u32("rad_fil"), w20, w(s, 0x20)), bad)
+    U.multi(s, 5)
+    ok(s.u32("rad_fil") == 3, "Filter stops at FIL3: FIL%d" % s.u32("rad_fil"), bad)
+    U.multi(s, -1)
+    U.key(s, U.K_MULTI); U.key(s, U.K_MULTI)                        # -> AGC -> closed
+    ok(s.u32("rad_mpop") == 0 and s.u32("set_commits") == c0 + 1 and s.u32("set_dirty") == 0, "after the last row: pop-up %d commits %d dirty %d" % (s.u32("rad_mpop"), s.u32("set_commits") - c0, s.u32("set_dirty")), bad)
+    ok(s.u32("rad_fil") == 2, "Filter back to FIL2: FIL%d" % s.u32("rad_fil"), bad)
+    U.key(s, U.K_MULTI); f0 = hz(s)                                 # (v02: only a push opens it)
+    U.tap(s, 240, 60)                                               # (the frequency: would set a step)
+    ok(s.u32("rad_mpop") == 0 and hz(s) == f0 and U.screen(s) == "MAIN" and s.u32("rad_tx_pct") == p0 + 3, "a touch: pop-up %d %d %s pct %d" % (s.u32("rad_mpop"), hz(s), U.screen(s), s.u32("rad_tx_pct")), bad)
+    U.key(s, U.K_MULTI); s.run_for(2.0)
+    ok(s.u32("rad_mpop") == 0, "1.5 s idle (v03): pop-up %d" % s.u32("rad_mpop"), bad)
+    # the pop-up on SCOPE: Span / REF / 2D-3D
+    U.key(s, U.K_MSCOPE)
+    ok(U.screen(s) == "SCOPE", "M.SCOPE: %s" % U.screen(s), bad)
+    sp0 = s.u32("rad_span")
+    U.key(s, U.K_MULTI); U.multi(s, -1)
+    ok(s.u32("rad_mpop") == 1 and s.u32("rad_span") != sp0, "SCOPE pop-up: span %d -> %d" % (sp0, s.u32("rad_span")), bad)
+    U.multi(s, 1)
+    U.key(s, U.K_EXIT)
+    ok(s.u32("rad_mpop") == 0 and U.screen(s) == "SCOPE" and s.u32("rad_span") == sp0, "EXIT: pop-up %d %s span %d" % (s.u32("rad_mpop"), U.screen(s), s.u32("rad_span")), bad)
+    # v02: the time-out (v03: 1.5 s) with realistic background (scope frames flowing on SCOPE, the RT-core's key polls, the main dial and AF
+    # knob turned): only MULTI (push / turn) is activity; the pop-up must close 10 s after the last MULTI
+    fr0 = s.u32("rad_scope_frames"); to0 = s.u32("rad_mpop_timeouts")
+    U.key(s, U.K_MULTI)
+    ok(s.u32("rad_mpop") == 1, "SCOPE: MULTI push opens: %d" % s.u32("rad_mpop"), bad)
+    U.multi(s, 1); U.multi(s, -1); tm = s.m.t()                     # (MULTI activity: span there and back; v03 1.5 s time-out)
+    U.dial(s, 2); U.knob_af(s, 1); U.knob_af(s, -1)                 # (no activity for the pop-up)
+    s.run_for(max(0.05, 1.2 - (s.m.t() - tm)))
+    ok(s.u32("rad_mpop") == 1, "SCOPE: still open 1.2 s after the last MULTI (the dial / AF turned meanwhile): %d" % s.u32("rad_mpop"), bad)
+    s.run_for(max(0.05, 1.8 - (s.m.t() - tm)))
+    ok(s.u32("rad_mpop") == 0 and s.u32("rad_mpop_timeouts") == to0 + 1 and s.u32("rad_scope_frames") > fr0 + 20,
+       "SCOPE: closed by the time-out 1.8 s after the last MULTI: pop-up %d time-outs %d frames %d" % (s.u32("rad_mpop"), s.u32("rad_mpop_timeouts") - to0, s.u32("rad_scope_frames") - fr0), bad)
+    f1 = hz(s); st = s.u32("rad_step")
+    U.multi(s, 3)                                                   # v02: closed on SCOPE: tunes 3 x the MULTI step, the pop-up stays closed
+    ok(s.u32("rad_mpop") == 0 and hz(s) == f1 - f1 % (10 * st) + 3 * 10 * st, "SCOPE: MULTI +3 tunes %d -> %d (step %d) pop-up %d" % (f1, hz(s), st, s.u32("rad_mpop")), bad)
+    U.multi(s, -3)
+    res["mpop_counters"] = [s.u32(n) for n in ("rad_mpop_opens", "rad_mpop_closes", "rad_mpop_timeouts", "rad_mpop_resets")]
+    U.key(s, U.K_MSCOPE)
+    # M.SCOPE with the scope off: MENU > Scope > Scope = off
+    U.key(s, U.K_MENU); U.multi(s, 3); U.key(s, U.K_MULTI); U.key(s, U.K_MULTI); U.multi(s, -1); U.key(s, U.K_MULTI)
+    U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); s.run_for(0.5)
+    ok(s.u32("rad_scope") == 0 and U.screen(s) == "MAIN", "scope off through the menu: scope %d %s" % (s.u32("rad_scope"), U.screen(s)), bad)
+    U.key(s, U.K_MSCOPE)
+    ok(s.u32("rad_scope") == 1 and U.screen(s) == "SCOPE", "M.SCOPE with the scope off: scope %d %s (want started + SCOPE)" % (s.u32("rad_scope"), U.screen(s)), bad)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_af_hold_mute():
+    """20261216v03 (owner decision 2026-12-16: a long hold of AF/RF/SQL should turn MUTE on/off, and MUTE
+    should be OFF by default): MUTE is off after power-on; AF/RF/SQL held = MUTE on, held again = off; a short push still steps the knob function"""
+    s = U.session(settle=1.0); bad = []
+    ok(s.u32("rad_muted") == 0, "MUTE after power-on: %d (want 0)" % s.u32("rad_muted"), bad)
+    U.key(s, U.K_AFPUSH, hold=1.0)
+    ok(s.u32("rad_muted") == 1, "AF/RF/SQL held: muted %d" % s.u32("rad_muted"), bad)
+    U.key(s, U.K_AFPUSH, hold=1.0)
+    ok(s.u32("rad_muted") == 0, "AF/RF/SQL held again: muted %d" % s.u32("rad_muted"), bad)
+    k0 = s.u32("rad_kfn"); U.key(s, U.K_AFPUSH)
+    ok(s.u32("rad_kfn") != k0 and s.u32("rad_muted") == 0, "short push: knob function %d -> %d, muted %d" % (k0, s.u32("rad_kfn"), s.u32("rad_muted")), bad)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+# ---------------------------------------------------------------- 20261216v04: the touch calibration as ICOM does it
+# (owner 2026-12-16: how exactly are screen touches mapped? the keys at the bottom of the screen are hard to press)
+RADIO_CAL = bytes.fromhex("450ea40cb601890c400efd02a8010203")     # this radio's EEPROM 0x51:FFB0 (logical 0x3FF30), out/radio2/eeprom_*.txt
+RADIO_T = (0xE40, 0xE45, 0x1A8, 0x1B6, 0xC89, 0xCA4, 0x302, 0x2FD)  # FUN_2008d034: t = b4 b0 b6 b2 b3 b1 b7 b5
+SIG = b"SX4075 V0.10-000"                                          # 0x53:FF80 (logical 0x3FF40): FUN_2008d034 reads the table only after it
+TAPS = ((25, 25), (454, 246), (240, 136), (0, 0), (479, 271), (3, 268), (476, 4), (120, 250), (240, 265), (400, 60))
+
+
+def cal_session(cal, sig=SIG):
+    """a UI session with the GT24C1024 pair: ICOM's area random, the touch table `cal` at 0x51:FFB0, `sig` at 0x53:FF80
+    (s.pair; the rig's own EEPROM list stays for test_fw_rx.sane, detached from the bus: nothing reaches it)"""
+    import eeprom_model as E
+    halves = E.default_image()
+    halves[1][0xFFB0:0xFFC0] = cal
+    halves[3][0xFF80:0xFF90] = sig
+    box = {}
+    def after(s):
+        old = s.board.eeproms
+        box["pair"] = E.Gt24Pair(s.board, halves).attach(s.board.riic[0])
+        s.board.eeproms = old
+    s = U.session(after=after); s.pair = box["pair"]
+    return s
+
+
+def pair_ok(s, bad, table=True):
+    p = s.pair.problems()
+    ok(not p, "EEPROM pair: %s" % p, bad)
+    ok(any(a == 0x53 and 0xFF80 <= m < 0xFF90 for a, m in s.pair.reads) and (not table or any(a == 0x51 and 0xFFB0 <= m < 0xFFC0 for a, m in s.pair.reads)),
+       "the signature / table not read: %s" % [("%02x" % a, "%04x" % m) for a, m in s.pair.reads[-8:]], bad)
+
+
+def taps_land(s, t, bad, what):
+    """press each of TAPS with the panel made with table t: the RT-core's screen point (input_t_xy) must be exactly the pixel"""
+    got = []
+    s.board.touch.cal = t
+    for x, y in TAPS:
+        s.board.touch.touch(x, y); s.run_for(0.12)
+        xy = (U.i32(s, "input_t_xy"), U.i32(s, "input_t_xy", 4)); got.append(xy)
+        s.board.touch.release(); s.run_for(0.1)
+    miss = [(p, g) for p, g in zip(TAPS, got) if p != g]
+    ok(not miss, "%s: taps landed elsewhere (pixel, RT-core) %s" % (what, miss), bad)
+    s.run_for(0.5)
+    return got
+
+
+@test
+def t_touch_cal():
+    """the raw -> pixel mapping is ICOM's (FUN_2008d4f8 / FUN_2008d5b0): calibration points 25 px inside the edges, the edge raws
+    interpolated by the other axis; the table from the EEPROM (0x3FF30) when "SX4075 V0.10-000" is at 0x3FF40 and every value is
+    in its range (FUN_2008d034), else the stock defaults. This radio's bytes -> its table, every tap lands on its pixel (also
+    y 265 / 268 on the bottom keys: the old edge mapping put them at y 271); an all-FF table or no signature -> the defaults"""
+    bad = []; res = {}
+    # this radio's table
+    s = cal_session(RADIO_CAL); T = s.board.touch
+    # the emulated panel's inverse (uimodel/board.py Touch.raw_for) is exact for both tables over a grid with all four edges
+    grid = [(x, y) for x in list(range(0, 480, 17)) + [479] for y in list(range(0, 272, 13)) + [271]]
+    for t in (T.STOCK_T, RADIO_T):
+        miss = [p for p in grid if T.screen(*T.raw_for(*p, t), t) != p]
+        ok(not miss, "Touch.raw_for not exact for %s: %s" % (t, miss[:5]), bad)
+    lg = [l for l in s.ram_log().splitlines() if "touch:" in l]
+    want = "touch: calibration from EEPROM (this radio's) t=" + " ".join("%03x" % v for v in RADIO_T)
+    ok(any(want in l for l in lg), "this radio's table: log %r (want %r)" % (lg, want), bad)
+    res["radio"] = taps_land(s, RADIO_T, bad, "this radio's table")
+    # (the test means something: the same raws through the defaults land elsewhere - by how many pixels)
+    res["radio_vs_default_px"] = max(abs(a - c) + abs(b - d) for (a, b), (c, d) in ((p, T.screen(*T.raw_for(*p, RADIO_T))) for p in TAPS))
+    ok(res["radio_vs_default_px"] >= 3, "this radio's table and the defaults differ by %d px only" % res["radio_vs_default_px"], bad)
+    # a bottom key pressed on its lower part (y 265): MAIN's BAND key
+    T.cal = RADIO_T
+    U.tap(s, U.MAIN3[0][0], 265)
+    ok(U.screen(s) == "BAND", "BAND key tapped at y 265 (this radio's table): %s" % U.screen(s), bad)
+    U.key(s, U.K_EXIT)
+    U.sane(s, bad); pair_ok(s, bad)
+    # an all-FF table (signature there): the defaults
+    s = cal_session(b"\xff" * 16)
+    lg = [l for l in s.ram_log().splitlines() if "touch:" in l]
+    ok(any("touch: EEPROM calibration not valid - stock defaults" in l for l in lg), "all-FF table: log %r" % lg, bad)
+    res["ff"] = taps_land(s, s.board.touch.STOCK_T, bad, "all-FF table (defaults)")
+    U.tap(s, U.MAIN3[1][0], 265)
+    ok(s.u32("rad_mode") != 1, "MODE key tapped at y 265 (defaults): mode %d" % s.u32("rad_mode"), bad)
+    U.sane(s, bad); pair_ok(s, bad)
+    # this radio's table without the signature at 0x3FF40: ICOM does not read it - the defaults
+    s = cal_session(RADIO_CAL, sig=b"\xff" * 16)
+    lg = [l for l in s.ram_log().splitlines() if "touch:" in l]
+    ok(any("touch: EEPROM calibration not valid - stock defaults" in l for l in lg), "no signature: log %r" % lg, bad)
+    res["nosig"] = taps_land(s, s.board.touch.STOCK_T, bad, "no signature (defaults)")
+    U.sane(s, bad); pair_ok(s, bad, table=False)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+
+
+@test
+def t_home_keys():
+    """20261216v04 (owner: the MENU soft key is not needed, the physical MENU key is just below; SCOPE neither, M.SCOPE is below):
+    MAIN's key row is BAND MODE FILTER over the full width, y 236..271; BAND tapped on its lower edge (y 268, the default rig) opens
+    BAND; FILTER reaches x 475; 20261216v06 (owner decision 2026-12-16: holding MENU only opens the menu): the physical MENU key held opens
+    the menu as a short press does and the receiver keeps running (v04's held = receiver off / on is reverted)"""
+    s = U.session(settle=1.0); bad = []
+    ok(U.row(s, 3) == "BAND MODE FILTER", "MAIN keys: %r" % U.row(s, 3), bad)
+    U.tap(s, U.MAIN3[0][0], 268)
+    ok(U.screen(s) == "BAND", "BAND at y 268: %s" % U.screen(s), bad)
+    U.key(s, U.K_EXIT)
+    U.tap(s, 474, 254)                                              # FILTER near its right end (x 322..475)
+    ok("FIL3" in U.row(s, 0), "FILTER at x 474: row 0 %r" % U.row(s, 0), bad)
+    U.key(s, U.K_MENU, hold=1.0, after=1.5)
+    ok(s.u32("rad_on") == 1 and U.screen(s) == "MENU", "MENU held: receiver on %d screen %s (want 1, MENU)" % (s.u32("rad_on"), U.screen(s)), bad)
+    U.key(s, U.K_EXIT); s.run_for(0.5)
+    ok(s.u32("rad_on") == 1, "the receiver stopped after the MENU hold", bad)
+    U.key(s, U.K_MENU)
+    ok(U.screen(s) == "MENU", "MENU short: %s" % U.screen(s), bad)
+    U.key(s, U.K_EXIT)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+if __name__ == "__main__":
+    names = sys.argv[1:] or list(TESTS)
+    res = {}
+    for n in names:
+        t0 = time.time()
+        try: res[n] = TESTS[n]()
+        except Exception as e:
+            import traceback
+            res[n] = dict(passed=False, error="%s: %s" % (type(e).__name__, e), tb=traceback.format_exc().splitlines()[-6:])
+        res[n]["secs"] = round(time.time() - t0, 1)
+        print("%s fw-input/%-16s %s" % ("PASS" if res[n].get("passed") else "FAIL", n, json.dumps({k: v for k, v in res[n].items() if k != "passed"}, default=str)[:2500]))
+        sys.stdout.flush()
+    print("TOTAL fw-input: %d/%d passed" % (sum(1 for r in res.values() if r.get("passed")), len(res)))
+    sys.exit(0 if all(r.get("passed") for r in res.values()) else 1)

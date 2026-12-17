@@ -1,0 +1,45 @@
+# Release: pushing a tag vX.Y builds the release defined in release.conf and publishes it as a GitHub release.
+# The build must reproduce the SHA-256 recorded in release.conf byte for byte, or nothing is published.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag must be the one release.conf defines
+        run: |
+          . ./release.conf
+          if [ "${{ github.event_name }}" = push ] && [ "$TAG" != "${GITHUB_REF_NAME}" ]; then
+            echo "tag ${GITHUB_REF_NAME} but release.conf defines TAG=$TAG - update release.conf in the tagged commit"; exit 1
+          fi
+
+      - name: Build and verify the release
+        run: ci/build.sh release
+
+      - name: Publish
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./release.conf
+          name="open705_${TAG}_${REL_VERSION}"
+          notes=docs/releases/${TAG}.md; [ -f "$notes" ] || notes=/dev/null
+          gh release create "$TAG" --title "open705 $TAG (firmware $REL_VERSION)" --notes-file "$notes" \
+            "dist/$name.zip" "dist/$name.sha256" dist/"$name"/OPEN705_*.dat dist/"$name"/OPEN705_BOOTLOADER_*.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: open705-release
+          path: |
+            dist/*.zip
+            dist/*.sha256

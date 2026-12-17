@@ -1,0 +1,59 @@
+/* open705 product firmware - digital-mode decoders in the application (docs/M3_PLAN.md WP0 interface, WP3 implementation).
+ *
+ * fw/dg/ is the glue between the IQ stream ring (api.h api_iq_ring) and the digi/ library: ring -> digi_dfr_feed ->
+ * digi_fe_run32 (DIGI_IN_IQ32_12K) -> digi_pdec feed / step(budget) -> digi_queue -> the line ring below. It is built
+ * softfp + NEON (-mfpu=neon-vfpv3 -mfloat-abi=softfp, same calling convention as the soft-float rest), runs ONLY from the
+ * main loop (dg_poll) and is never reachable from the 1 kHz tick or tx.c. Includes: api.h / o705api.h / digi headers only.
+ * The UI (app/) includes this header and nothing else of dg/. Everything here is called from the main loop only. */
+#ifndef DG_H
+#define DG_H
+#include <stdint.h>
+
+enum dg_mode { DG_OFF = 0, DG_FT8, DG_FT4, DG_WSPR, DG_JT4, DG_PI4, DG_Q65, DG_CW, DG_NMODES };
+enum dg_state { DG_ST_OFF = 0, DG_ST_WAIT_IQ, DG_ST_WAIT_TIME, DG_ST_RUN, DG_ST_FAULT };
+
+/* one decoded line (FT8 etc.: one message of a period; CW: a chunk of text) */
+struct dg_line {
+    uint32_t utc_s;             /* UTC (unix seconds) of the period start */
+    int16_t  snr;               /* dB in 2500 Hz */
+    int16_t  dt_cs;             /* time offset, centiseconds */
+    uint16_t audio_hz;          /* audio frequency in the pass band */
+    uint32_t rf_hz;             /* dial + audio_hz */
+    uint8_t  mode;              /* enum dg_mode */
+    char     text[40];          /* NUL terminated */
+    uint32_t seq;               /* +1 per line, never 0 */
+};
+
+struct dg_status {
+    uint8_t  state;             /* enum dg_state */
+    uint8_t  mode, sub;         /* running mode / submode (Q65 period etc.) */
+    uint8_t  utc_source;        /* enum o705_utc_src of the time in use */
+    uint32_t dial_hz;           /* dial the decodes are referred to */
+    uint32_t lines;             /* lines produced (= seq of the newest) */
+    uint32_t periods, skipped, aborted, damaged;    /* digi_pstats_t */
+    uint32_t iq_sets, iq_lost, iq_epoch;            /* sets taken from the ring, lost (ring + deframer), restarts seen */
+    int16_t  level_db10;        /* front-end level, dBFS x 10 */
+    int16_t  time_off_ms;       /* servo: decode-dt median offset applied (decodes source) */
+    uint32_t step_us_max;       /* longest dg_poll since the last dg_status call */
+    uint32_t arena_bytes;       /* arena in use */
+    uint32_t faults;            /* dg_fault() calls */
+};
+
+int  dg_start(int mode, int sub);       /* 0 = running (or waiting for IQ / time), <0 = refused (bad mode, no arena) */
+void dg_stop(void);
+void dg_poll(void);                     /* main loop, once per pass: pump the IQ ring, step(budget), drain results */
+int  dg_lines(struct dg_line *out, int max, uint32_t since_seq);   /* lines with seq > since_seq, oldest first: count copied */
+void dg_status(struct dg_status *st);
+int  dg_wf_take(uint8_t row[256]);      /* 1 = a new waterfall row (0..4 kHz, 0.5 dB a step), 0 = none */
+int  dg_console(const char *args, char *o, int cap);   /* `digi ...` service console: lines '\n' separated, length */
+void dg_fault(void);                    /* forget every instance (library state undefined after a fault): re-init on next start */
+uint32_t dg_band_dial(int mode, int band_row);         /* the standard dial of a mode on an o705_state.band_row, 0 = none */
+int  dg_selftest(char *o, int cap);     /* `digi selftest` (dg_selftest.c, M3-LEAD): NEON FFT check + time, one line */
+/* WP3 additions (M3-C) */
+void dg_set_dial(uint32_t hz);          /* the dial the lines' rf_hz refer to (the UI calls it on every tune while DIGI runs) */
+void dg_servo(int on);                  /* the decode-dt time servo on / off (default on) */
+extern volatile uint8_t dg_in_poll;     /* 1 while dg_poll runs: a CPU fault then belongs to the decoders (fault.c may call
+                                         * dg_fault() and longjmp back to the main loop instead of a reset) */
+/* sub of dg_start: FT8 decoder profile 0..3 (0 default); JT4 0..6 = A..G; Q65 (period << 4) | submode, period 0 = 60 s,
+ * 1 = 15 s, 2 = 30 s, submode 0..4 = A..E (Q65-60A = 0, Q65-15A = 0x10, Q65-30B = 0x21); others 0. The dial: dg_set_dial. */
+#endif

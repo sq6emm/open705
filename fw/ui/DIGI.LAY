@@ -1,0 +1,19 @@
+# M3 DIGI - the decoders (fw/dg via app/dgview.c): header, decode list (newest at the bottom), waterfall strip 0..4 kHz, keys.
+# Entry: M.SCOPE held (again = home), or tap=screen:DIGI from any layout. FT8 = the default; entering sets USB and the band's dial.
+screen DIGI
+label  dgm    4   0  52 22 bind=dg.mode fg=accent on=dg.mode tap=dg.mode font=small
+label  frq    56  0  130 22 bind=dg.freq tap=dg.band hold=dg.band:-1 font=small
+label  inf    186 0  170 22 bind=dg.info fg=dim font=small
+label  utc    356 0  120 22 bind=dg.utc align=r tap=dg.time font=small
+sep    s1     0   22 480 1
+deco   list   0   23 480 135 rows=9
+label  msg    0   158 480 15 bind=msg fg=accent font=small
+sep    s2     0   173 480 1
+wfall  wf     0   174 480 60
+sep    s3     0   234 480 1
+key    k1     4   238 75 32 text=BACK tap=back
+key    k2     83  238 75 32 text=MODE tap=dg.mode
+key    k3     162 238 75 32 text=BAND tap=dg.band hold=dg.band:-1
+key    k4     241 238 75 32 text=CLR tap=dg.clr
+key    k5     320 238 75 32 text=TIME tap=dg.time
+key    k6     399 238 77 32 text=MENU tap=menu

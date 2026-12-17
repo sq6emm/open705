@@ -1,0 +1,409 @@
+/* open705 product firmware - RT-core <-> application API: message IDs, structs, error codes, version.
+ *
+ * Specification: docs/API.md (this header is its machine-readable half; the two change together).
+ * Origin: docs/ARCH_LINUX_SPLIT.md 4 (sketch), docs/PRODUCT_FW_PLAN.md 2 (message set, M1 subset) and 11 (owner
+ * decisions of 2026-12-09, D3: settings live ONLY in the radio's EEPROM, in a free block of their own).
+ *
+ * One message set, three transports (docs/API.md 5): in-chip rings (M1), USB CDC framing (M4), WLAN TCP (M4).
+ * Every multi-byte field is little-endian. Every struct here is packed and has a fixed size (asserted below),
+ * so the same bytes travel through a ring slot, a USB frame and a TCP stream.
+ *
+ * Rules that no message can change (docs/API.md 3):
+ *   - the TX ban flag, the standard-band table (v19: a warning only, TX at any tunable frequency) and the protection thresholds are RT-core
+ *     constants / RT-core-owned settings: there is no SET_* for them;
+ *   - PTT is a lease with a heartbeat of at most 1000 ms; a missing heartbeat drops TX in the RT-core's timer IRQ;
+ *   - every command gets exactly one ACK(seq, status); an unknown or malformed message gets ACK(seq, O705_EINVAL or
+ *     O705_EUNKNOWN) and never a fault;
+ *   - there is no raw EEPROM, QSPI or charger write message. Settings reach the EEPROM only through SETTINGS_PUT, and
+ *     the RT-core's settings store writes only inside the open705 block (O705_EEP_CFG_*), never ICOM's calibration
+ *     block or chip-ID block. M0 writes nothing to the EEPROM at all.
+ */
+#ifndef O705API_H
+#define O705API_H
+#include <stdint.h>
+
+/* ---- version ------------------------------------------------------------------------------------------------- */
+/* major: incompatible change (a struct or an ID changed meaning); minor: messages added. HELLO exchanges it;
+ * a peer with another major gets ACK(O705_EVERSION) to everything but HELLO / CAPS. 0.x = draft (owner review). */
+#define O705API_VERSION_MAJOR 0
+#define O705API_VERSION_MINOR 8         /* 0.2 (M1): in-chip rings live, LCD back buffer, o705_state.flags, EV_BOOT twice;
+                                         * 0.3 (M1.5): scope stream (STREAM_OPEN scope, SCOPE_CFG, EV_SCOPE records), panel keys /
+                                         * knobs / touch events, CW keyer (SET_CW, EV_CW), Vin / Vd read-only (EV_POWER), the
+                                         * in-chip clock word and sampling hook (api.h);
+                                         * 0.4 (M2): transmit - TX_ARM / PTT / TX_HEARTBEAT / TX_ABORT live (TX_BUILD=1), EV_TX_STATE, refusal
+                                         * reasons STATE / DSP / ABORT, o705_tx_arm.mode TUNE + rsv[0] = break-in delay, key MICPTT, keys txenable / txtimeout;
+                                         * 0.5 (M2 step 2): TX_ARM modes USB / LSB / CW / CW-R / AM / FM, CW semi break-in (TX_HEARTBEAT while ARMED), EV_KEY MICPTT
+                                         * live, o705_ptt.rsv = PTT source (O705_PTT_SRC_*);
+                                         * 0.6 (v13): S-meter below the raw floor from PAVG (o705_meter.s_raw flags O705_SM_EXT / O705_SM_LE);
+                                         * 0.7 (20261216v05): the Bluetooth headset - EV_KEY BTPTT, PTT source O705_PTT_SRC_BT, keys bths* (docs/API.md 17.2);
+                                         * 0.8 (20261216, charge manager): o705_power 8 -> 32 bytes (Iin, Ibat, Icharge, pack, temperature, hold, clock),
+                                         * enum o705_charge, O705_PWH_* (docs/API.md 18) */
+#define O705API_VERSION       ((O705API_VERSION_MAJOR << 8) | O705API_VERSION_MINOR)
+
+/* ---- message header ------------------------------------------------------------------------------------------ */
+/* len  = whole message in bytes, header included (8 .. O705_MSG_MAX)
+ * type = O705_MSG_* below; bit 15 set = sent by the RT-core (ACK and events), clear = sent by the application
+ * seq  = sender's sequence number, +1 per message, wraps; an ACK carries the seq of the command it answers in its
+ *        payload and its own seq in the header */
+struct o705_hdr {
+    uint16_t len;
+    uint16_t type;
+    uint32_t seq;
+} __attribute__((packed));
+
+#define O705_MSG_MAX      256u      /* one ring slot; the largest message (header + payload) */
+#define O705_PAYLOAD_MAX  (O705_MSG_MAX - sizeof(struct o705_hdr))
+#define O705_FROM_RT      0x8000u   /* type bit: RT-core -> application */
+
+/* ---- message IDs ----------------------------------------------------------------------------------------------- */
+/* groups by the high byte; M1 = needed by milestone M1 (PRODUCT_FW_PLAN 2.2, marked *), M2 / M3 / M4 = later */
+enum o705_msg_type {
+    /* session 0x00xx */
+    O705_MSG_HELLO          = 0x0001,   /* M1  o705_hello                    -> ACK + EV_HELLO */
+    O705_MSG_CAPS_GET       = 0x0002,   /* M1  (no payload)                  -> ACK + EV_CAPS */
+    O705_MSG_LEASE          = 0x0003,   /* M4  o705_lease (in-chip: the app holds a permanent local lease) */
+    O705_MSG_PING           = 0x0004,   /* M1  (no payload)                  -> ACK (transport check) */
+
+    /* receiver 0x01xx */
+    O705_MSG_SET_FREQ       = 0x0101,   /* M1  o705_set_freq   (the band follows the frequency: the RT-core owns the band table) */
+    O705_MSG_SET_MODE       = 0x0102,   /* M1  o705_set_mode */
+    O705_MSG_SET_PBT        = 0x0103,   /* M1  o705_set_pbt */
+    O705_MSG_SET_AGC        = 0x0104,   /* M1  o705_set_u8     (enum o705_agc) */
+    O705_MSG_SET_NB         = 0x0105,   /* M1  o705_set_u8     (0 off, 1..10 level) */
+    O705_MSG_SET_NR         = 0x0106,   /* M1  o705_set_u8     (0 off, 1..15 level) */
+    O705_MSG_SET_ATT        = 0x0107,   /* M1  o705_set_u8     (0 off, 1 on) */
+    O705_MSG_SET_PREAMP     = 0x0108,   /* M1  o705_set_u8     (0 off, 1, 2) */
+    O705_MSG_SET_SQL        = 0x0109,   /* M1  o705_set_u8     (0..255, 0 = open) */
+    O705_MSG_SET_AF         = 0x010A,   /* M1  o705_set_u8     (0..255; 0 at every power-on: night rule) */
+    O705_MSG_SET_RF         = 0x010B,   /* M1  o705_set_u8     (0..255 RF gain) */
+    O705_MSG_SET_MUTE       = 0x010C,   /* M1  o705_set_u8     (0 unmuted, 1 muted) */
+    O705_MSG_RX_START       = 0x0110,   /* M1  (no payload)    RF bring-up (PRODUCT_FW_PLAN 4.1 step 8); progress in EV_STATE */
+    O705_MSG_RX_STOP        = 0x0111,   /* M1  (no payload) */
+    O705_MSG_SET_CW         = 0x0120,   /* M1.5 o705_cw: keyer settings + practice on / off (side tone only: TX ban) */
+
+    /* streams 0x02xx */
+    O705_MSG_STREAM_OPEN    = 0x0201,   /* M1.5 scope, RX audio later, M3 IQ, M2 TX audio: o705_stream_open */
+    O705_MSG_STREAM_CLOSE   = 0x0202,   /*     o705_set_u8 (ring id) */
+    O705_MSG_SCOPE_CFG      = 0x0203,   /* M1.5 o705_scope_cfg: span code, averaging (kept while closed, used at the next open) */
+
+    /* transmit 0x03xx (M2; refused with O705_EDENIED + o705_tx_reason while the ban flag is set) */
+    O705_MSG_TX_ARM         = 0x0301,   /* M2  o705_tx_arm */
+    O705_MSG_PTT            = 0x0302,   /* M2  o705_ptt */
+    O705_MSG_TX_HEARTBEAT   = 0x0303,   /* M2  (no payload) */
+    O705_MSG_TX_ABORT       = 0x0304,   /* M2  (no payload; never refused) */
+
+    /* HMI 0x04xx */
+    O705_MSG_LCD_FLIP       = 0x0401,   /* M1  o705_lcd_flip   (the app draws into its back buffer, the RT-core copies / flips) */
+    O705_MSG_BACKLIGHT      = 0x0402,   /* M1  o705_set_u8     (0..255) */
+    O705_MSG_LED            = 0x0403,   /* M1  o705_led */
+    O705_MSG_BEEP           = 0x0404,   /*     o705_beep */
+
+    /* system 0x05xx */
+    O705_MSG_POWER_OFF      = 0x0501,   /* M1  (no payload; settings / state saved first) */
+    O705_MSG_REBOOT_BL      = 0x0502,   /* M1  (no payload; watchdog reset into the bootloader) */
+    O705_MSG_TIME_SET       = 0x0503,   /*     o705_time */
+    O705_MSG_SETTINGS_GET   = 0x0504,   /* M1  o705_setting (value empty)  -> ACK + EV_SETTING */
+    O705_MSG_SETTINGS_PUT   = 0x0505,   /* M1  o705_setting                -> ACK (stored in the EEPROM block from M1) */
+    O705_MSG_SETTINGS_EXPORT= 0x0506,   /* M1  o705_path       (EEPROM block -> \OPEN705\RADIO.CFG, optional) */
+    O705_MSG_SETTINGS_IMPORT= 0x0507,   /* M1  o705_path       (\OPEN705\RADIO.CFG -> EEPROM block, optional, confirm screen) */
+    O705_MSG_SUB_UPDATE     = 0x0508,   /*     o705_sub_update */
+
+    /* RT-core -> application 0x80xx */
+    O705_MSG_ACK            = 0x8000,   /* o705_ack */
+    O705_EV_HELLO           = 0x8001,   /* o705_hello (RT-core's side) */
+    O705_EV_CAPS            = 0x8002,   /* o705_caps */
+    O705_EV_KEY             = 0x8010,   /* M1  o705_key */
+    O705_EV_KNOB            = 0x8011,   /* M1  o705_knob */
+    O705_EV_TOUCH           = 0x8012,   /* M1  o705_touch */
+    O705_EV_METER           = 0x8020,   /* M1  o705_meter, 8..20 Hz */
+    O705_EV_STATE           = 0x8021,   /* M1  o705_state, on change */
+    O705_EV_TX_STATE        = 0x8022,   /* M2  o705_tx_state */
+    O705_EV_FAULT           = 0x8023,   /* M1  o705_fault */
+    O705_EV_POWER           = 0x8024,   /* M1  o705_power */
+    O705_EV_GPS             = 0x8025,   /*     o705_gps */
+    O705_EV_STREAM_XRUN     = 0x8026,   /* M1  o705_set_u8 (ring id) */
+    O705_EV_SETTING         = 0x8027,   /* M1  o705_setting (answer to SETTINGS_GET) */
+    O705_EV_BOOT            = 0x8028,   /* M0  o705_boot (start-up facts: bootloader, confirm result, settings source) */
+    O705_EV_SCOPE           = 0x8029,   /* M1.5 o705_scope_frame: ONLY in the scope stream ring (O705_RING_SCOPE), never the event ring */
+    O705_EV_CW              = 0x802A,   /* M1.5 o705_cw_ev: key down / up, decoded character (practice only) */
+};
+
+/* ---- status codes (ACK.status) ---------------------------------------------------------------------------------- */
+enum o705_status {
+    O705_OK        = 0,
+    O705_EINVAL    = 1,     /* malformed: length, field out of its declared range */
+    O705_EUNKNOWN  = 2,     /* unknown message type */
+    O705_EVERSION  = 3,     /* peer's major version differs (only HELLO / CAPS_GET are answered normally) */
+    O705_ERANGE    = 4,     /* valid field, value outside what the radio can do (frequency not covered, ...) */
+    O705_ESTATE    = 5,     /* not possible in this state (e.g. SET_FREQ while RX not started is stored, not refused;
+                               STREAM_OPEN scope before RX runs is refused with this) */
+    O705_EBUSY     = 6,     /* an operation of the same kind is still running */
+    O705_ENOLEASE  = 7,     /* control message without the lease (external transports) */
+    O705_EDENIED   = 8,     /* refused by an RT-core rule (TX ban, write outside the settings block, ...) */
+    O705_EIO       = 9,     /* hardware / bus / card error */
+    O705_ETIMEOUT  = 10,
+    O705_ENOSPC    = 11,    /* settings block full, ring full */
+    O705_ENOTIMPL  = 12,    /* known message, not implemented in this release (M0 answers most messages so) */
+};
+
+/* TX refusal reasons (ACK.detail of TX_ARM / PTT, o705_tx_state.reason) - PRODUCT_FW_PLAN 2.2 */
+enum o705_tx_reason {
+    O705_TXR_NONE = 0, O705_TXR_BAN, O705_TXR_BAND, O705_TXR_UNLOCK, O705_TXR_VD, O705_TXR_THML, O705_TXR_SWR,
+    O705_TXR_ID, O705_TXR_TIMEOUT, O705_TXR_SUBCPU, O705_TXR_NOLEASE, O705_TXR_FAULT,
+    O705_TXR_DSP, O705_TXR_STATE, O705_TXR_ABORT,    /* 0.4: IF-DSP (no 7E 00 transmit bit, TXERR, silent, a key word not taken); not armed / receiver not running; TX_ABORT */
+};
+#define O705_TXMODE_TUNE 0xFEu      /* 0.4: o705_tx_arm.mode = the carrier (TUNE); else an enum o705_mode (0.5: USB, LSB, CW, CWR, AM, FM = the receiver's mode) */
+#define O705_KEY_MICPTT  0x30u      /* 0.4: EV_KEY code of the microphone PTT line (MICPTT P5_5, HIGH = pressed, SM p81 Q251 / R264): PRESS / RELEASE, 20 ms debounce;
+                                     * a line that reads pressed at power-on is ignored until seen released (0.5) */
+#define O705_PTT_SRC_SCREEN 0u      /* 0.5: o705_ptt.rsv - the on-screen key / the application */
+#define O705_PTT_SRC_MIC    1u      /* 0.5: the mic PTT: refused unless it is pressed, un-keyed by the RT-core when it is released */
+#define O705_PTT_SRC_EXT    2u      /* M4: an external session (USB / WLAN; rtcore/extport.c sets it on every PTT from outside) */
+#define O705_PTT_SRC_BT     3u      /* 0.7: the Bluetooth headset's PTT (BTPTT P5_6): refused unless the headset PTT is active (level held / one-touch on),
+                                     * un-keyed by the RT-core when it ends or the headset goes; hard time-out min(bthstot, txtimeout) */
+#define O705_KEY_BTPTT   0x31u      /* 0.7: EV_KEY of the headset PTT (BTPTT P5_6 = IC1131 PIO[6], HIGH = pressed, SM p85 / p87): PRESS when it asks for
+                                     * transmit (held in level mode / toggled on in one-touch mode), RELEASE when it stops asking */
+
+/* ---- enums used in payloads ------------------------------------------------------------------------------------- */
+enum o705_mode { O705_MODE_LSB = 0, O705_MODE_USB, O705_MODE_AM, O705_MODE_CW, O705_MODE_RTTY, O705_MODE_FM, O705_MODE_WFM,
+                 O705_MODE_CWR, O705_MODE_RTTYR, O705_MODE_DV, O705_MODE_LSBD, O705_MODE_USBD, O705_MODE_AMD, O705_MODE_FMD };
+enum o705_agc  { O705_AGC_OFF = 0, O705_AGC_FAST, O705_AGC_MID, O705_AGC_SLOW };
+enum o705_rx   { O705_RX_NOT_STARTED = 0, O705_RX_STARTING, O705_RX_RUNNING, O705_RX_HELD, O705_RX_UNLOCKED, O705_RX_FAILED };
+enum o705_stream_kind { O705_STREAM_SCOPE = 1, O705_STREAM_RX_AUDIO, O705_STREAM_IQ, O705_STREAM_TX_AUDIO };
+enum o705_key_action { O705_KEY_PRESS = 0, O705_KEY_HOLD, O705_KEY_RELEASE };
+/* o705_key.code: POWER = 1 (PRESS = a short press 30 ms .. 1.5 s, sent on release; HOLD = held 2 s, sent while held; no RELEASE);
+ * panel keys = O705_KEY_PANEL + bit of the sub-CPU key bitmap (docs/UI_PHYSICAL_KEYS.md: 0 TWIN PBT push, 1 MULTI push, 2 RIT,
+ * 3 MENU, 4 AF/RF/SQL push, 5 CALL, 6 VOX, 7 FUNCTION, 8 M.SCOPE, 9 QUICK, 10 EXIT, 11 SPEECH, 12 AUTOTUNE, 13 SCAN, 14 MPAD,
+ * 15 XFC): PRESS on the down edge, HOLD once after O705_KEY_HOLD_MS still down, RELEASE on the up edge (short = RELEASE without HOLD) */
+#define O705_KEY_POWER    1u
+#define O705_KEY_PANEL    0x10u
+#define O705_KEY_HOLD_MS  600u
+/* o705_knob.delta: MAIN = tuning steps (quadrature counts / dialdiv, the RT-core's setting), MULTI = detents (4 counts each),
+ * AF (DIAL-B, AF/RF/SQL) and PBT (DIAL-A, TWIN PBT) = quadrature counts; positive = clockwise. RF: not on the IC-705 (unused). */
+enum o705_knob_id { O705_KNOB_MAIN = 0, O705_KNOB_MULTI, O705_KNOB_AF, O705_KNOB_RF, O705_KNOB_PBT };
+#define O705_FAULT_RX_RESTART 0x0100u  /* v08: EV_FAULT code: the RT-core restarted the receiver (addr = reason: 1 no scope frame 2 s, 2 reply flood, 3 6C not taken, 4 console; pc = start status) */
+#define O705_NA16 0xFFFFu           /* a 16-bit reading the RT-core cannot give (o705_meter.iin_ma, o705_power.vin_mv / vd_mv) */
+enum o705_settings_src { O705_SET_DEFAULTS = 0, O705_SET_EEPROM, O705_SET_IMPORTED };
+
+/* ---- payloads --------------------------------------------------------------------------------------------------- */
+struct o705_ack        { uint32_t seq; uint16_t status; uint16_t detail; } __attribute__((packed));          /* detail: e.g. o705_tx_reason */
+struct o705_hello      { uint16_t api_version; uint16_t role; char build[32]; } __attribute__((packed));       /* role 0 = app, 1 = RT-core; build = header version text */
+struct o705_caps       { uint32_t rx_lo_hz, rx_hi_hz; uint32_t flags; uint16_t api_version; uint8_t n_streams, rsv; } __attribute__((packed));
+#define O705_CAP_RX     0x0001u     /* receiver available in this build (M0: 0) */
+#define O705_CAP_TX     0x0002u     /* transmit path exists (M2); the ban flag is in EV_TX_STATE, not here */
+#define O705_CAP_EEPCFG 0x0004u     /* settings store in the EEPROM block is active (from M1) */
+#define O705_CAP_SCOPE  0x0008u     /* scope stream (our IF-DSP program's panorama frames) - M1.5 */
+#define O705_CAP_STONE  0x0010u     /* the running IF-DSP program reported the CW side tone (7E 00 capability bit 7) - M1.5 */
+#define O705_CAP_PANEL  0x0020u     /* panel keys / knobs / touch events - M1.5 */
+#define O705_CAP_CW     0x0040u     /* CW keyer practice (SET_CW) - M1.5 */
+struct o705_lease      { uint8_t ctrl; uint8_t rsv; uint16_t rsv2; uint32_t ttl_ms; } __attribute__((packed));
+struct o705_set_u8     { uint8_t v; uint8_t rsv[3]; } __attribute__((packed));
+struct o705_set_freq   { uint8_t vfo; uint8_t rsv[3]; uint32_t hz; } __attribute__((packed));                  /* vfo 0 = A, 1 = B */
+struct o705_set_mode   { uint8_t mode; uint8_t filter; uint8_t rsv[2]; } __attribute__((packed));              /* filter 1..3 = FIL1..FIL3 */
+struct o705_set_pbt    { uint16_t width_hz; int16_t shift_hz; } __attribute__((packed));
+struct o705_stream_open{ uint8_t kind; uint8_t ring_id; uint8_t format; uint8_t rsv; uint32_t rate; } __attribute__((packed));
+/* scope (M1.5): STREAM_OPEN kind O705_STREAM_SCOPE, ring_id O705_RING_SCOPE, format O705_SCOPE_FMT_240, rate = frames a second
+ * (10 / 20 / 30); a second STREAM_OPEN while open changes the rate. ESTATE while RX is not running (the stream closes by itself
+ * when RX stops: EV_STATE flags lose O705_ST_SCOPE). Records = o705_hdr type O705_EV_SCOPE + o705_scope_frame, one a slot; a full
+ * ring drops the frame and raises EV_STREAM_XRUN(ring id) at most once a second. */
+#define O705_RING_SCOPE     1u
+#define O705_SCOPE_FMT_240  1u
+#define O705_SCOPE_BINS     240u
+#define O705_SCOPE_SLOTS    8u
+struct o705_scope_cfg  { uint8_t span; uint8_t avg; uint8_t rsv[2]; } __attribute__((packed));
+/* span: 0..3 = 48 / 24 / 12 / 6 kHz, 4..8 = the wide path (240 bins over fs: 204.8 k / 512 k / 1.024 M / 3.072 M / 6.4512 MHz);
+ * above 25 MHz the RT-core refuses codes above 5 (ERANGE: the IF window is ~1 MHz, SM p76). avg 0..8 (the DSP's averaging). */
+struct o705_scope_frame{ uint32_t seq; uint8_t span; uint8_t flags; uint16_t nbins; uint8_t bins[O705_SCOPE_BINS]; } __attribute__((packed));
+/* bins: 8 bit, (dBFS + 160) x 2, lower frequency first, bin 120 = the dial; flags bit 0 ADC overload, bit 1 averaging (the DSP's) */
+/* CW keyer (M1.5, docs/CW_KEYER.md): the keyer core runs in the RT-core (KEY jack AN4 / AN5); practice = side tone only, NEVER a
+ * transmitter (TX ban). The side tone is the IF-DSP's own (word 00 bit 21) when it reports capability bit 7 (O705_CAP_STONE), else
+ * the beep oscillator (word 44). Fields as diag/cw_keyer.h struct cw_cfg; EINVAL outside its ranges. */
+struct o705_cw         { uint8_t mode, wpm, weight, ratio, reverse, debounce_ms, practice, level_pct; uint16_t pitch_hz; uint8_t dot_mem, dash_mem; } __attribute__((packed));
+struct o705_cw_ev      { uint8_t key; uint8_t ch; uint8_t practice; uint8_t tone; } __attribute__((packed));    /* ch 0 = none; tone 0 none, 1 beep, 2 DSP side tone */
+struct o705_tx_arm     { uint32_t band_lo_hz, band_hi_hz; uint8_t power_max_pct; uint8_t mode; uint8_t rsv[2]; } __attribute__((packed));
+/* 0.4: rsv[0] = CW break-in delay in 10 ms (0 = the keyer does not key the transmitter by itself), rsv[1] = 0. 0.5: with mode CW / CWR and
+ * rsv[0] > 0 the paddle keys the transmitter from ARMED (semi break-in) while TX_HEARTBEAT renews the armed lease (1000 ms); un-keyed
+ * rsv[0] x 10 ms after the last element */
+struct o705_ptt        { uint8_t on; uint8_t rsv; uint16_t heartbeat_ms; } __attribute__((packed));            /* heartbeat_ms <= 1000 or EINVAL; rsv = O705_PTT_SRC_* (0.5; > 1 EINVAL) */
+struct o705_lcd_flip   { uint16_t x, y, w, h; } __attribute__((packed));
+struct o705_led        { uint8_t id; uint8_t on; uint8_t rsv[2]; } __attribute__((packed));
+struct o705_beep       { uint16_t hz; uint16_t ms; } __attribute__((packed));
+struct o705_time       { uint32_t unix_s; uint16_t ms; uint8_t source; uint8_t rsv; } __attribute__((packed));
+/* one setting as the RADIO.CFG text line "key=value" (NUL terminated, at most 119 characters): the same text is stored
+ * in the EEPROM block and in an export, so export / import is a copy. Keys owned by the RT-core (charger manager,
+ * dialdiv, ...) are checked there; every other key is application data the RT-core stores without looking at it. */
+#define O705_SETTING_MAX 120
+struct o705_setting    { char kv[O705_SETTING_MAX]; } __attribute__((packed));
+struct o705_path       { char path[64]; } __attribute__((packed));
+struct o705_sub_update { uint32_t confirm_token; } __attribute__((packed));
+struct o705_key        { uint16_t code; uint8_t action; uint8_t rsv; } __attribute__((packed));
+struct o705_knob       { uint8_t id; uint8_t rsv; int16_t delta; } __attribute__((packed));
+struct o705_touch      { uint16_t x, y; uint8_t down; uint8_t rsv[3]; } __attribute__((packed));    /* screen pixels; down 1 = pressed or
+                                                                                                   * moved (every 40 ms while down), 0 = released (last x, y) */
+struct o705_meter      { uint16_t s_raw; int16_t dbm_x10; uint16_t po_x10w, swr_x100, alc, id_ma, vd_mv, vin_mv, iin_ma; int16_t thml_x10c; } __attribute__((packed));
+/* o705_meter.s_raw below O705_SM_FLOOR_RAW = the receiver's noise floor: dbm_x10 is then the floor value, shown as "<" (docs/SMETER_CAL.md) */
+/* 0.6 (v13): s_raw bits 0..13 = the raw detector, bit 15 O705_SM_EXT = dbm_x10 is the level below the raw floor from the IF-DSP's PAVG
+ * (debug word E0000010, self-calibrated offset), bit 14 O705_SM_LE = at the PAVG floor + 3 dB: show "<=" that value. Without EXT the M1 rule
+ * (raw < O705_SM_FLOOR_RAW = "<=" the raw floor) stays. */
+#define O705_SM_RAW_MASK 0x3FFFu
+#define O705_SM_LE       0x4000u
+#define O705_SM_EXT      0x8000u
+#define O705_SM_FLOOR_RAW 30u
+struct o705_state      { uint8_t rx; uint8_t band_row; uint8_t mode; uint8_t vfo; uint32_t hz; uint16_t flags; uint8_t filter; uint8_t why; } __attribute__((packed));
+/* o705_state.band_row: index into the RT-core's band list (630 m = 0 .. 70 cm = 14), 0xFF = outside every amateur band;
+ * o705_state.filter 1..3; o705_state.why = why RX failed (enum o705_rx_why) while rx == O705_RX_FAILED, else 0 */
+#define O705_ST_MUTED    0x0001u    /* AF gate held closed (MUTE; also the night rule's start state) */
+#define O705_ST_PRE1     0x0002u    /* pre-amplifier 1 */
+#define O705_ST_PRE2     0x0004u    /* pre-amplifier 2 */
+#define O705_ST_ATT      0x0008u    /* HF attenuator */
+#define O705_ST_TUNED    0x0010u    /* the FPGA has its tuning word (sub-CPU answered) */
+#define O705_ST_SQL_OPEN 0x0020u    /* squelch open */
+#define O705_ST_NB       0x0040u
+#define O705_ST_NR       0x0080u
+#define O705_ST_AGC_MASK 0x0300u    /* enum o705_agc << 8 */
+#define O705_ST_SCOPE    0x0400u    /* scope frames running (M1: not yet) */
+enum o705_rx_why { O705_RXW_NONE = 0, O705_RXW_IMAGE, O705_RXW_RAILS, O705_RXW_FPGA, O705_RXW_DSP, O705_RXW_LINK, O705_RXW_RFPATH,
+                   O705_RXW_SUBCPU };
+struct o705_tx_state   { uint8_t state; uint8_t reason; uint8_t ban; uint8_t flags; } __attribute__((packed));   /* state 0 off, 1 armed, 2 on */
+/* o705_tx_state.flags (v19, was rsv = 0): warnings about the TX frequency (while ON: the keyed one, else the tuned one) - NEVER a refusal
+ * (owner 2026-12-14: transmit unlocked at any frequency the radio tunes; O705_TXR_BAND is no longer given) */
+#define O705_TXF_OUTBAND 0x01u      /* outside the RT-core's table of standard amateur bands (IARU Region 1 + Poland, rtcore/tx.c hamb) */
+#define O705_TXF_NOLPF   0x02u      /* below 1.8 MHz: the radio has no transmit low-pass there (SM p.95) */
+struct o705_fault      { uint16_t code; uint16_t rsv; uint32_t pc, addr; } __attribute__((packed));
+struct o705_power      { uint8_t source; uint8_t pack; uint8_t level_pct; uint8_t charge; uint16_t vin_mv; uint16_t vd_mv;
+                         /* 0.8 (20261216, the gated charge manager of fw/rtcore/power.c): */
+                         uint16_t iin_ma, ibat_ma, ichg_ma, ichg_set_ma, pack_mv, vbat_mv, temp_raw, hold, chg_min, limit_min;
+                         uint8_t temp_state; uint8_t rsv[3]; } __attribute__((packed));
+/* M1.5: vin_mv = the DC jack (sub-CPU analog report VIN), vd_mv = the PA supply VDL (0.3: was rsv), both read only, O705_NA16 when
+ * the sub-CPU gives no report. 0.8: source = O705_PSRC_* (0 none, 1..4 USB class of the MAX14656, 5 DC); pack = O705_PACK_* (0 none,
+ * 1 low = BTVIN below 5.85 V, 2 pack); level_pct = the pack estimate (ICOM's BP-272 level table), 0xFF = no pack / not known;
+ * charge = enum o705_charge; iin_ma = the charger's input current (BQ25703A ADC IIN, 50 mA steps, 10 mOhm shunt R10 || R11 SM p94),
+ * ibat_ma = the pack's discharge current on the pack alone (ADC IDCHG, 256 mA steps), ichg_ma = the charge current (ADC ICHG, 64 mA
+ * steps) while charging - each O705_NA16 when not valid (manager off, ADC not started, other supply situation); ichg_set_ma = the
+ * charge current programmed (ICOM's table), 0 when not charging; pack_mv = BTVIN (AN7 x 8.986 mV), vbat_mv = the charger's ADC VBAT
+ * (O705_NA16 = not known); temp_raw = the sub-CPU's TEMP (10 bit, RISES with the temperature, 1023 = divider not fed; no degrees:
+ * the NTC's curve is not verified), temp_state 0 ok / 1 cold / 2 hot / 3 not fed / 0xFF no report; hold = O705_PWH_* (what keeps the
+ * charge off now); chg_min / limit_min = the charge clock and ICOM's time limit (minutes). The RT-core sends it about once a second
+ * and at every change of the charge state. */
+enum o705_charge { O705_CHG_OFF = 0, O705_CHG_IDLE, O705_CHG_WAIT, O705_CHG_PRE, O705_CHG_FAST, O705_CHG_FULL, O705_CHG_TIMEOUT, O705_CHG_FAULT };
+/* OFF = the manager does not run (charger untouched / left inhibited); IDLE = no charge (no source / no pack / after FULL); WAIT = a guard
+ * stops it (hold); PRE = the first phase (64 mA below 5.85 V); FAST = ICOM's current of the table; FULL = 8.32 V with < 65 mA;
+ * TIMEOUT = ICOM's time limit (latched until the source or the pack goes); FAULT = the charger failed writes / lost its settings */
+#define O705_PWH_NOSRC  0x0001u     /* no usable supply */
+#define O705_PWH_NOBAT  0x0002u     /* no pack */
+#define O705_PWH_HOT    0x0004u
+#define O705_PWH_COLD   0x0008u
+#define O705_PWH_NOTEMP 0x0010u     /* no temperature (divider not fed / no sub-CPU report) */
+#define O705_PWH_VIN    0x0020u     /* DC outside ICOM's window (9.97 .. 15.86 V) */
+#define O705_PWH_SENSE  0x0040u     /* BTVIN and BTSENC disagree */
+#define O705_PWH_CHIP   0x0080u     /* charger does not answer / wrong id / fault */
+#define O705_PWH_CHGOK  0x0100u     /* CHG_OK low although a source is there */
+struct o705_gps        { uint8_t fix; uint8_t sats; uint16_t rsv; uint32_t unix_s; int32_t lat_e7, lon_e7; } __attribute__((packed));
+struct o705_boot       { int16_t confirm_result; uint8_t settings_src; uint8_t sd; uint32_t bl_version; uint32_t start_ms; char bl_text[32]; } __attribute__((packed));
+
+_Static_assert(sizeof(struct o705_hdr) == 8, "o705_hdr");
+_Static_assert(sizeof(struct o705_ack) == 8, "o705_ack");
+_Static_assert(sizeof(struct o705_hello) == 36, "o705_hello");
+_Static_assert(sizeof(struct o705_set_freq) == 8, "o705_set_freq");
+_Static_assert(sizeof(struct o705_meter) == 20, "o705_meter");
+_Static_assert(sizeof(struct o705_state) == 12, "o705_state");
+_Static_assert(sizeof(struct o705_setting) == 120, "o705_setting");
+_Static_assert(sizeof(struct o705_boot) == 44, "o705_boot");
+_Static_assert(sizeof(struct o705_scope_cfg) == 4, "o705_scope_cfg");
+_Static_assert(sizeof(struct o705_scope_frame) + sizeof(struct o705_hdr) == O705_MSG_MAX, "a scope frame fills one slot");
+_Static_assert(sizeof(struct o705_cw) == 12, "o705_cw");
+_Static_assert(sizeof(struct o705_cw_ev) == 4, "o705_cw_ev");
+_Static_assert(sizeof(struct o705_power) == 32, "o705_power");      /* 0.8: 8 -> 32 */
+_Static_assert(sizeof(struct o705_setting) + sizeof(struct o705_hdr) <= O705_MSG_MAX, "largest message fits a slot");
+
+/* ---- in-chip ring (docs/API.md 5.1) ------------------------------------------------------------------------------ */
+/* single producer, single consumer; slots of O705_MSG_MAX bytes; head written only by the producer, tail only by the
+ * consumer; empty = head == tail, full = head - tail == n_slots. Area 0x20500000.. (PRODUCT_FW_PLAN 1.5). */
+#define O705_RING_MAGIC 0x474E5252u     /* "RRNG" */
+#define O705_RING_AREA  0x20500000u
+struct o705_ring {
+    uint32_t magic, n_slots, slot_size, flags;
+    volatile uint32_t head, tail;
+    uint32_t drops, rsv;
+    /* uint8_t slot[n_slots][slot_size] follows */
+};
+_Static_assert(sizeof(struct o705_ring) == 32, "o705_ring");
+/* M1 layout of the area (fw/api/api.c): the application's command ring (app -> RT-core) and event ring (RT-core -> app),
+ * then a second pair of the same kind for a second local client (the emulator tests; the M4 transports later use their
+ * own). The ACK of a command goes back on the event ring of the pair it came from; the other events go to the app only. */
+#define O705_CMD_SLOTS  16u
+#define O705_EV_SLOTS   32u
+
+/* ---- LCD (M1): the application draws RGB565 pixels into ITS back buffer, rows of O705_LCD_W, and sends LCD_FLIP(rect);
+ * the RT-core copies that rectangle into the controller's front buffer. Nothing else of the LCD is the application's. */
+#define O705_LCD_W      480u
+#define O705_LCD_H      272u
+#define O705_LCD_BACK   0x20940000u     /* back buffer (PRODUCT_FW_PLAN 1.5: 0x20900000.. front, then the app's back buffer) */
+
+/* ---- settings store in the radio's EEPROM (owner decision D3, docs/API.md 6) -------------------------------------- */
+/* Logical EEPROM offsets (ICOM's 256 KiB logical space, 64-byte logical pages interleaved over the two GT24C1024:
+ * docs/EEPROM_PRODUCT_SETTINGS.md 1.1). Stock 1.40/1.41 never accesses logical 0x3D470..0x3FB3F (ibid. 1.5).
+ * S = settings block: copy A on device 0x51 and copy B on device 0x53, memory 0xF400..0xFBFF each (8 x 256-byte pages; 20261216v04,
+ * owner-approved: 2 KiB, it took the region of the never-used state block V, which is gone; 0xF400..0xF7FF before).
+ * The RT-core's single EEPROM writer writes whole aligned 256-byte physical pages only, on devices 0x51 / 0x53 only,
+ * and refuses every address outside S. Header: struct o705_eep_cfg_hdr. */
+#define O705_EEP_CFG_LO     0x3E800u
+#define O705_EEP_CFG_HI     0x3F7FFu            /* (20261216v04; 0x3EFFF before) */
+#define O705_EEP_DEV_A      0x51u               /* IC705 (A16 = 1 half) */
+#define O705_EEP_DEV_B      0x53u               /* IC706 */
+#define O705_EEP_MEM_CFG    0xF400u             /* S on each device: 0xF400..0xFBFF */
+#define O705_EEP_PAGE       256u                /* physical page = one write cycle (GT24C1024, tWR 5 ms) */
+#define O705_EEP_CFG_COPY   0x800u              /* one S copy: 16-byte header + up to 2032 bytes of "key=value\n" (1008 before v04) */
+#define O705_EEP_CFG_MAGIC  "O7CF"
+#define O705_EEP_STOCK_FREE_LO 0x3D470u         /* no stock 1.40/1.41 access in [LO, HI] (EEPROM_PRODUCT_SETTINGS 1.5) */
+#define O705_EEP_STOCK_FREE_HI 0x3FB3Fu
+/* never written, never part of any open705 range (ICOM's data): */
+#define O705_EEP_ICOM_CAL_LO  0x3FD00u          /* adjust / calibration block */
+#define O705_EEP_ICOM_CAL_HI  0x3FE93u
+#define O705_EEP_ICOM_ID_LO   0x3FF80u          /* chip-ID block: a mismatch makes ICOM rewrite the calibration */
+#define O705_EEP_ICOM_ID_HI   0x3FFFFu
+#define O705_EEP_TRV7_LO      0x3E000u          /* the owner's patched-TRV record: avoided too */
+#define O705_EEP_TRV7_HI      0x3E06Fu
+/* version = 1; flags bit 0 = "eeporig saved"; length = payload bytes; sequence +1 per commit (serial arithmetic);
+ * crc = CRC-32 (zlib) over header bytes 0..11 then the payload. Bytes after the payload are 0xFF. */
+struct o705_eep_cfg_hdr { char magic[4]; uint8_t version, flags; uint16_t length; uint32_t sequence; uint32_t crc; } __attribute__((packed));
+_Static_assert(sizeof(struct o705_eep_cfg_hdr) == 16, "o705_eep_cfg_hdr");
+/* the block lies inside stock's untouched range and clear of every ICOM record */
+_Static_assert(O705_EEP_CFG_LO >= O705_EEP_STOCK_FREE_LO && O705_EEP_CFG_HI <= O705_EEP_STOCK_FREE_HI, "S in the stock-free range");
+_Static_assert(O705_EEP_CFG_LO > O705_EEP_TRV7_HI && O705_EEP_CFG_HI < O705_EEP_ICOM_CAL_LO && O705_EEP_CFG_HI < O705_EEP_ICOM_ID_LO, "clear of ICOM / TRV7");
+
+/* ---- M3 (docs/M3_PLAN.md WP0): the IQ stream ring and UTC ------------------------------------------------------------ */
+/* IQ: STREAM_OPEN { kind O705_STREAM_IQ, ring_id O705_RING_IQ, format O705_IQ_FMT_MODE2, rate 12000 } (EINVAL for any other
+ * ring / format / rate; ENOTIMPL when the running IF-DSP program does not report 7E 00 capability bit 2 = IQ stream; ESTATE while
+ * RX is not running). STREAM_CLOSE(O705_RING_IQ). The ring is NOT slot based: a fixed area at O705_IQ_AREA (uncached, inside the
+ * rings region) = struct o705_iqring then n_sets x set_words 32-bit words, exactly as the SSIF5 DMA delivered them (IF-DSP
+ * CONTRACT 6.3.2 mode 2 groups of 8 words: the consumer deframes, digi_dfr_feed). Producer = RT-core (head_set, lost_sets,
+ * epoch, words_total, t_ms[]), consumer = application (tail_set only). Sets count for ever (set index = counter % n_sets);
+ * empty = head == tail; when the consumer is n_sets behind, the producer overwrites the oldest and advances tail itself
+ * (lost_sets += 1). epoch +1 at every (re)start of the stream (rx_restart re-sends 7E 01): the consumer re-locks. t_ms[i] =
+ * the RT-core's ms clock when set i % n_sets was completed. */
+#define O705_RING_IQ        2u
+#define O705_IQ_AREA        0x20600000u
+#define O705_IQ_MAGIC       0x51494F37u     /* "7OIQ" */
+#define O705_IQ_FMT_MODE2   2u              /* IF-DSP stream mode 2: decimated 12 kS/s, groups of 8 words (CONTRACT 6.3.2) */
+#define O705_IQ_RATE        12000u
+#define O705_IQ_SET_WORDS   4800u           /* one DMA set = 600 complex samples = 50 ms */
+#define O705_IQ_SETS        16u             /* 800 ms of buffer */
+#define O705_CAP_IQ         0x0080u         /* caps flag: the running IF-DSP program offers the IQ stream (7E 00 bit 2) */
+struct o705_iqring {
+    uint32_t magic, set_words, n_sets, fmt;
+    volatile uint32_t head_set, tail_set, lost_sets, epoch, words_total;
+    uint32_t rate, rsv[6];
+    volatile uint32_t t_ms[O705_IQ_SETS];
+    /* uint32_t data[n_sets][set_words] follows */
+};
+_Static_assert(sizeof(struct o705_iqring) == 128, "o705_iqring");
+#define O705_IQ_DATA(r, set) ((const uint32_t *)((const uint8_t *)(r) + sizeof(struct o705_iqring)) + ((set) % O705_IQ_SETS) * O705_IQ_SET_WORDS)
+#define O705_IQ_AREA_BYTES  (sizeof(struct o705_iqring) + O705_IQ_SETS * O705_IQ_SET_WORDS * 4u)
+/* UTC (api_utc_get, TIME_SET): source of the time; quality = 0 unknown .. 100 (RTC 1 s resolution = 10, decodes servo = its
+ * confidence, GPS = 100). TIME_SET.source: O705_UTC_MANUAL or O705_UTC_DECODES (the decode-dt servo); others EINVAL. */
+enum o705_utc_src { O705_UTC_NONE = 0, O705_UTC_RTC, O705_UTC_MANUAL, O705_UTC_DECODES, O705_UTC_GPS };
+struct o705_utc        { uint32_t unix_s; uint16_t ms; uint8_t source; uint8_t quality; } __attribute__((packed));
+_Static_assert(sizeof(struct o705_utc) == 8, "o705_utc");
+_Static_assert(sizeof(struct o705_time) == 8, "o705_time");
+
+#endif

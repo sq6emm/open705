@@ -1,0 +1,1349 @@
+PASS boot_log {
+ "run": "until",
+ "entry": {
+  "sp": "0x2084b000",
+  "cpsr": "0x600001d3"
+ },
+ "image_loaded_ok": true,
+ "log_lines": [
+  "",
+  "==== boot ====",
+  "[     0.000] ==== open705-svc 1.0, built src 231a7241f099 ====",
+  "[     0.000] entry ok: vectors/stacks/bss set, I-cache on, MMU+D-cache off, DSFR=0000 WRCSR=1f",
+  "[     0.000] step: sd",
+  "[     0.050] sd: card-detect present (SD_INFO1=0020)",
+  "[     0.057] sd: card ok, 131072 sectors (64 MiB)",
+  "[     0.068] sd: FAT mounted, log \\SVC\\LOG.TXT open",
+  "[     0.069] step: flash",
+  "[     0.071] flash: id 9d6018 IS25LP128 ok, sr 40",
+  "[     0.072] flash: loaded from slot B; A csz 1f9da8 osz 364ddc valid; B csz d6ac osz 141c4 valid",
+  "[     0.076] step: console (usb)",
+  "[     0.077] usb: UPWS(P7_13)=1 -> USB3R3V on; P7 2000 PM7 dfff PMC7 0000",
+  "[     0.078] usb: STBCR7 ff -> fd (USB0 clock on)",
+  "[     0.079] usb: SYSCFG0 0000 SUSPMODE 0000 INTSTS0 0000 before init",
+  "[     0.082] usb: controller on: SYSCFG0 0000 SUSPMODE 0000 INTSTS0 0000 SYSSTS0 0000",
+  "[     0.083] usb: SYSCFG0 did not take USBE|UPLLE - controller not clocked?",
+  "[     0.084] con: init FAILED (-2)",
+  "[     0.085] step: register commands",
+  "[     0.086] step: command file",
+  "[     0.091] cmd: no \\SVC\\CMD.TXT",
+  "[     0.092] main loop: LED code 1; hold POWER 5 s (LED flickers) then release = leave to slot A; idle limit 20 min"
+ ],
+ "led_edges_in_4_5s": 4,
+ "led_sample": [
+  [
+   2.0071,
+   1
+  ],
+  [
+   2.1271,
+   0
+  ],
+  [
+   4.0071,
+   1
+  ],
+  [
+   4.1271,
+   0
+  ]
+ ],
+ "sd": {
+  "reads": 18,
+  "writes": 50,
+  "fsck": [
+   0,
+   "/tmp/tmp4hti47th/sd.img: 3 files, 5/127006 clusters"
+  ]
+ },
+ "sd_cmds": [
+  "CMD0",
+  "CMD8",
+  "CMD55",
+  "ACMD41",
+  "CMD55",
+  "ACMD41",
+  "CMD2",
+  "CMD3",
+  "CMD9",
+  "CMD7",
+  "CMD16",
+  "CMD55",
+  "ACMD6",
+  "CMD55",
+  "ACMD42",
+  "CMD13",
+  "CMD17",
+  "CMD13",
+  "CMD13",
+  "CMD17",
+  "CMD13",
+  "CMD13",
+  "CMD17",
+  "CMD13"
+ ],
+ "boot_stage_untouched": true,
+ "slotB_untouched": true,
+ "shared_untouched": true,
+ "no_violations": true,
+ "erase_blocks_only_in": [],
+ "flash_cmds": [
+  "05",
+  "9f"
+ ],
+ "pass": true,
+ "led_edges_while_power_held_1s": 0,
+ "led_on_while_held": true,
+ "host_seconds_total": 2
+}
+PASS unknown_args {
+ "restoredat_dry": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "restoredat_typo_shared": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "restoredat_dryrun_plus_shared": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "restore_dry": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "restore_extra": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.836] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "flash_erase_extra": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "flash_write_extra": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.836] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "flash_selftest_extra": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[     0.095] cmd: done (1 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "selfupdate_typo": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "boot_extra": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "reboot_extra": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "reboot_missing": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "reset_extra": {
+  "passed": true,
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ]
+ },
+ "pass": true,
+ "host_seconds_total": 53
+}
+PASS dryrun {
+ "run": "until",
+ "flash_unchanged": true,
+ "write_or_wren_frames": 0,
+ "lines": [
+  "[     0.089] cmd[1]: restoredat /705E140.dat dryrun",
+  "[    25.786] dat: DRY RUN - slot A would get 3 of 95 blocks written; shared area differs in 0 of 60 blocks; nothing written",
+  "[    25.789]   OK dryrun: would write 3 of 95 slot-A blocks (shared area: 0 of 60 differ), decoded sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788, NOTHING written",
+  "[    25.791] cmd[2]: restore A /S.BIN 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788 dryrun",
+  "[    36.903]   OK dryrun: would write 3 of 95 slot-A blocks, NOTHING written",
+  "[     0.089] cmd[1]: restoredat /705E140.dat dryrun",
+  "[    25.786] dat: DRY RUN - slot A would get 0 of 95 blocks written; shared area differs in 0 of 60 blocks; nothing written",
+  "[    25.789]   OK dryrun: would write 0 of 95 slot-A blocks (shared area: 0 of 60 differ), decoded sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788, NOTHING written"
+ ],
+ "violations": [],
+ "files": [
+  "::/SVC/LOG.TXT",
+  "::/SVC/CMD.DONE"
+ ],
+ "pass": true,
+ "host_seconds_total": 41
+}
+PASS selftest_cut_then_again {
+ "first": "reset:power cut",
+ "picture_damaged_after_cut": true,
+ "backup_after_cut_ok": true,
+ "second": "until",
+ "picture_restored": true,
+ "backup_untouched": true,
+ "gate": 1,
+ "third": "until",
+ "new_picture_kept": true,
+ "old_backup_rotated": true,
+ "new_backup": true,
+ "violations": [],
+ "log": [
+  "[     0.093] selftest: picture region 0xfc0000+0x40000: backup, 2 pattern passes, restore",
+  "[     0.329] selftest: region holds a leftover test pattern / erased block - restoring it from the existing PICTURE.BAK first",
+  "[    17.501] selftest: restore from PICTURE.BAK: 4 blocks written: ok",
+  "[    17.503] selftest: original content sha256 82b443d26484817d3e47477c1dcbce20e82f410d5b710d889a67d58299d7ca38 (kept in RAM)",
+  "[    34.675] selftest: pattern 1: 4 blocks written, 0 identical: erase/program/read-back/XIP ok",
+  "[    51.850] selftest: pattern 2: 4 blocks written, 0 identical: erase/program/read-back/XIP ok",
+  "[    69.022] selftest: original content restored: 4 blocks written: ok",
+  "[    69.023] selftest: PASSED - slot writes unlocked for this session",
+  "[    69.025]   OK selftest passed"
+ ],
+ "pass": true,
+ "host_seconds_total": 13
+}
+PASS exit_held_during_region_write {
+ "run": "reset:wdt",
+ "picture_complete": true,
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "write_logged_before_exit": true,
+ "violations": [],
+ "log": [
+  "[     0.325] flash: writing picture (0xfc0000+0x40000) from /PIC.BIN",
+  "[    17.732]   OK picture written 4 blocks, 0 already identical, flash sha256 verified",
+  "[    17.738] main loop: LED code 1; hold POWER 5 s (LED flickers) then release = leave to slot A; idle limit 20 min",
+  "[    17.751] POWER held 5 s: selecting slot A",
+  "[    17.767] marker -> A, resetting"
+ ],
+ "pass": true,
+ "host_seconds_total": 2
+}
+PASS fault_in_selftest {
+ "run": "until",
+ "inhibit_before_fault": 2,
+ "inhibit_after": 0,
+ "busy_led_after": 0,
+ "spibsc_manual_after": false,
+ "power_exit": "reset:wdt",
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "backup_on_card": true,
+ "exceptions": [
+  [
+   "dabt",
+   "0x2000bfa4"
+  ]
+ ],
+ "violations": [],
+ "pass": true,
+ "host_seconds_total": 2
+}
+PASS selftest {
+ "run": "until",
+ "flash_identical_after": true,
+ "backup_file_ok": true,
+ "erases": 12,
+ "page_programs": 3072,
+ "all_in_picture_region": true,
+ "full_pages": true,
+ "gate": 1,
+ "violations": [],
+ "log": [
+  "[     0.089] cmd[1]: flash selftest",
+  "[     0.090] selftest: picture region 0xfc0000+0x40000: backup, 2 pattern passes, restore",
+  "[     0.345] selftest: backup to \\SVC\\PICTURE.BAK written",
+  "[     0.346] selftest: original content sha256 82b443d26484817d3e47477c1dcbce20e82f410d5b710d889a67d58299d7ca38 (kept in RAM)",
+  "[    17.519] selftest: pattern 1: 4 blocks written, 0 identical: erase/program/read-back/XIP ok",
+  "[    34.691] selftest: pattern 2: 4 blocks written, 0 identical: erase/program/read-back/XIP ok",
+  "[    51.867] selftest: original content restored: 4 blocks written: ok",
+  "[    51.869] selftest: PASSED - slot writes unlocked for this session",
+  "[    51.870]   OK selftest passed"
+ ],
+ "pass": true,
+ "host_seconds_total": 5
+}
+PASS selftest_fail {
+ "run": "until",
+ "gate": 0,
+ "slotA_untouched": true,
+ "marker": "5358343037352056302e31302d303030",
+ "boot_untouched": true,
+ "violations": [],
+ "log": [
+  "[     0.345] selftest: backup to \\SVC\\PICTURE.BAK written",
+  "[     0.346] selftest: original content sha256 3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b (kept in RAM)",
+  "[     8.940] selftest: pattern 1: 0 blocks written, 0 identical: verify (manual read) mismatch",
+  "[     8.942] selftest: original content restored: 0 blocks written: ok",
+  "[     8.943]   ERR selftest FAILED - slot writes stay locked (picture region restored)",
+  "[     8.948] cmd: done (1 commands, ERROR) -> CMD.ERR"
+ ],
+ "pass": true,
+ "host_seconds_total": 1
+}
+PASS idle_timeout {
+ "run": "reset:wdt",
+ "reset_after_s": 58.2,
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "default_minutes": 20,
+ "idle_off_run": "until",
+ "idle_off_flash_unchanged": true,
+ "violations": [],
+ "log": [
+  "[     0.387] cmd[1]: idle 1",
+  "[     0.399]   OK idle limit 1 min",
+  "[     0.456] main loop: LED code 1; hold POWER 5 s (LED flickers) then release = leave to slot A; idle limit 1 min",
+  "[    60.470] idle timeout: selecting slot A"
+ ],
+ "pass": true,
+ "host_seconds_total": 3
+}
+PASS cmd_retire_fail {
+ "unwritable_card": {
+  "run": "until",
+  "marker": "5358343037352056302e31302d303030",
+  "flash_unchanged": true,
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (9 bytes)",
+   "[     0.089] cmd[1]: reboot A",
+   "[     0.094] cmd: rename failed - deleting CMD.TXT",
+   "[     0.094] cmd: done (1 commands, ok) -> COULD NOT BE RETIRED",
+   "[     0.095] cmd: CMD.TXT can be neither renamed nor deleted: pending boot/reset NOT executed (no reboot loop)"
+  ],
+  "violations": [],
+  "pass": true
+ },
+ "nonce_already_used": {
+  "run": "until",
+  "flash_unchanged": true,
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[ 1.000] cmd: nonce 20261119a consumed",
+   "[     0.089] cmd: \\SVC\\CMD.TXT with nonce 20261119a was already executed - NOT run again"
+  ],
+  "violations": [],
+  "pass": true
+ },
+ "fresh_nonce_runs": {
+  "run": "reset:wdt",
+  "marker": "ffffffffffffffffffffffffffffffff",
+  "consumed": true,
+  "pass": true
+ },
+ "failed_file_can_be_retried": {
+  "failed_run": "until",
+  "consumed_after_failure": false,
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/CMD.ERR"
+  ],
+  "retry_same_nonce": "reset:wdt",
+  "marker": "ffffffffffffffffffffffffffffffff",
+  "pass": true
+ },
+ "pass": true,
+ "host_seconds_total": 2
+}
+PASS fs_timeout {
+ "run": "until",
+ "t_main_loop": 21.3,
+ "led_code": 2,
+ "fs_timed_out": 1,
+ "sd_reads": 70,
+ "violations": [],
+ "log": [
+  "[     0.000] step: sd",
+  "[     0.050] sd: card-detect present (SD_INFO1=0020)",
+  "[     0.057] sd: card ok, 131072 sectors (64 MiB)",
+  "[    21.085] sd: a filesystem operation exceeded 20 s (corrupt FAT / dying card?) - continuing WITHOUT SD"
+ ],
+ "pass": true,
+ "host_seconds_total": 1
+}
+PASS power_exit_during_ops {
+ "run": "reset:wdt",
+ "t_reset": 8.5,
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "main_loop_reached": false,
+ "cmds_done": 0,
+ "files": [
+  "::/SVC/CMD.TXT",
+  "::/SVC/LOG.TXT"
+ ],
+ "fsck": [
+  0,
+  "/tmp/tmpy6ur_e8p/sd.img: 5 files, 24327/127006 clusters"
+ ],
+ "violations": [],
+ "rest_unchanged": true,
+ "log": [
+  "[     8.266] POWER held 5 s: selecting slot A",
+  "[     8.424] marker -> A, resetting"
+ ],
+ "pass": true,
+ "host_seconds_total": 1
+}
+PASS power_exit_during_restore {
+ "run": "until",
+ "host_seconds": 0,
+ "slotA_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "python_decoder_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "slotA_bit_exact": true,
+ "marker": "5358343037352056302e31302d303030",
+ "blocks_erased": 33,
+ "slot_erase_order": [
+  "0x10000",
+  "0x20000",
+  "0x30000",
+  "0x40000",
+  "0x50000",
+  "0x60000"
+ ],
+ "picture_erases": 12,
+ "marker_erases": 0,
+ "pages_programmed": 10142,
+ "picture_restored": true,
+ "files": [
+  "::/SVC/LOG.TXT",
+  "::/SVC/PICTURE.BAK",
+  "::/SVC/CMD.DONE"
+ ],
+ "fsck": [
+  0,
+  "/tmp/tmpf9x103nu/sd.img: 6 files, 24504/127006 clusters"
+ ],
+ "log_tail": [
+  "[    47.824] selftest: PASSED - slot writes unlocked for this session",
+  "[    47.825]   OK selftest passed",
+  "[    47.826] cmd[2]: restoredat /705E140.dat",
+  "[    47.829] dat: /705E140.dat size 12279020 - checking MD5",
+  "[    58.781] dat: official file 705E140.dat (md5 2c9c1d7f3fc80ef173e01d841cd1248a)",
+  "[    58.904] dat: slot image csz 0x1f9da8 osz 0x364ddc",
+  "[    64.400] dat: decoded slot image sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+  "[    64.467] dat: programming slot A (0x010000..0x5FFFFF); the .dat's boot stage is NOT written",
+  "[    64.586] flash: slotA header block erased first (slot is invalid until the write completes)",
+  "[    77.584] POWER held 5 s: selecting slot A",
+  "[    77.586] exit refused: target slot is not valid",
+  "[   207.004] dat: slot A blocks written 32, already identical 63, result ok",
+  "[   210.517] dat: shared area 0xC00000.. is identical to the file",
+  "[   210.521]   OK slot A = /705E140.dat, sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788, written 32 skipped 63",
+  "[   210.526] cmd: done (2 commands, ok) -> CMD.DONE",
+  "[   210.527] main loop: LED code 1; hold POWER 5 s (LED flickers) then release = leave to slot A; idle limit 20 min"
+ ],
+ "boot_stage_untouched": true,
+ "slotB_untouched": true,
+ "shared_untouched": true,
+ "no_violations": true,
+ "erase_blocks_only_in": [
+  "0x0",
+  "0x100000",
+  "0x200000",
+  "0xf00000"
+ ],
+ "flash_cmds": [
+  "02",
+  "03",
+  "05",
+  "06",
+  "9f",
+  "d8"
+ ],
+ "exit_log": [
+  "[    77.584] POWER held 5 s: selecting slot A",
+  "[    77.586] exit refused: target slot is not valid",
+  "[   210.527] main loop: LED code 1; hold POWER 5 s (LED flickers) then release = leave to slot A; idle limit 20 min"
+ ],
+ "pass": true,
+ "host_seconds_total": 34
+}
+PASS long_line {
+ "run": "until",
+ "files": [
+  "::/SVC/LOG.TXT",
+  "::/SVC/CMD.ERR"
+ ],
+ "longest_log_line": 197,
+ "violations": [],
+ "tail": [
+  "[     0.090]   ERR unknown command xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "[     0.091] cmd[1]: FAILED - remaining commands skipped",
+  "[     0.098] cmd: done (1 commands, ERROR) -> CMD.ERR",
+  "[     0.099] main loop: LED code 1; hold POWER 5 s (LED flickers) then release = leave to "
+ ],
+ "pass": true,
+ "host_seconds_total": 0
+}
+PASS power_exit_after_fault {
+ "run": "reset:wdt",
+ "exceptions": [
+  [
+   "dabt",
+   "0x20009d58"
+  ]
+ ],
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "erased": [
+  "0xbf0000"
+ ],
+ "violations": [],
+ "rest_unchanged": true,
+ "pass": true,
+ "host_seconds_total": 1
+}
+PASS guard_direct {
+ "ll_erase(0x000000)": "refused",
+ "ll_erase(0x008000)": "refused",
+ "ll_program(0x000000)": "refused",
+ "ll_program(0x00ff00)": "refused",
+ "ll_erase(0x020000) with no armed window": "refused",
+ "fl_erase_region(RG_BOOT)": "refused",
+ "fl_erase_region(RG_MARKER)": "refused",
+ "addr_write_allowed": {
+  "18000000+4 unlocked=1": "ok",
+  "18010000+1 unlocked=0": "ok",
+  "1fffffff+1 unlocked=1": "ok",
+  "17fffffe+4 unlocked=1": "ok",
+  "3fefa000+4 unlocked=0": "ok",
+  "3fefa000+4 unlocked=1": "ok",
+  "fcfee000+1 unlocked=0": "ok",
+  "e8008800+2 unlocked=0": "ok",
+  "fcfe301c+2 unlocked=0": "ok",
+  "fcfe301c+2 unlocked=1": "ok",
+  "e8010000+2 unlocked=0": "ok",
+  "20005000+4 unlocked=0": "ok",
+  "20100000+1000 unlocked=0": "ok",
+  "209ffffc+4 unlocked=0": "ok",
+  "fffffffe+4 unlocked=1": "ok",
+  "e800e800+2 unlocked=0": "ok",
+  "e800effe+2 unlocked=0": "ok",
+  "e800e800+2 unlocked=1": "ok",
+  "e800f000+2 unlocked=0": "ok",
+  "58000000+4 unlocked=1": "ok",
+  "60100000+4 unlocked=1": "ok",
+  "7fefa000+4 unlocked=1": "ok",
+  "3ffffffe+4 unlocked=1": "ok",
+  "80000000+4 unlocked=0": "ok"
+ },
+ "spi_frames_issued": 0,
+ "flash_unchanged": true,
+ "violations": [],
+ "pass": true,
+ "host_seconds_total": 0
+}
+PASS fault_in_step {
+ "run": "until",
+ "exceptions": [
+  [
+   "dabt",
+   "0x2000b48c",
+   "0xe804e020"
+  ]
+ ],
+ "faults_recovered": 1,
+ "led_code": 2,
+ "violations": [],
+ "flash_unchanged": true,
+ "pass": true,
+ "host_seconds_total": 0
+}
+PASS wrong_slot {
+ "run": "until",
+ "led_code": 4,
+ "flash_unchanged_by_cmd": true,
+ "violations": [],
+ "power_exit": "reset:wdt",
+ "marker_after": "5358343037352056302e31302d303030",
+ "slots_untouched": true,
+ "log": [
+  "[    47.828]   ERR this image was loaded from slot A: refusing to write slot A",
+  "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR",
+  "[    47.834] NOTE: loaded from slot A. The service image belongs in slot B; see docs/INSTALL.md (wrong-slot case)",
+  "[    47.838] main loop: LED code 4; hold POWER 5 s (LED flickers) then release = leave to slot B; idle limit 20 min",
+  "[    54.402] POWER held 5 s: selecting slot B",
+  "[    54.421] marker -> B, resetting"
+ ],
+ "pass": true,
+ "host_seconds_total": 5
+}
+PASS no_sd {
+ "run": "until",
+ "led_code": 2,
+ "led_edges_4s": 10,
+ "violations": [],
+ "flash_unchanged": true,
+ "pass": true,
+ "host_seconds_total": 0
+}
+PASS power_hold_exit {
+ "run": "reset:wdt",
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "erased": [
+  "0xbf0000"
+ ],
+ "violations": [],
+ "rest_unchanged": true,
+ "pass": true,
+ "host_seconds_total": 1
+}
+PASS restoredat_corrupt {
+ "run": "reset:wdt",
+ "host_seconds": 26,
+ "slotA_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "python_decoder_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "slotA_bit_exact": true,
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "blocks_erased": 4,
+ "slot_erase_order": [
+  "0x10000",
+  "0x150000",
+  "0x5d0000",
+  "0x10000"
+ ],
+ "picture_erases": 12,
+ "marker_erases": 1,
+ "pages_programmed": 2816,
+ "picture_restored": true,
+ "files": [
+  "::/SVC/LOG.TXT",
+  "::/SVC/PICTURE.BAK",
+  "::/SVC/CMD.DONE"
+ ],
+ "fsck": [
+  0,
+  "/tmp/tmpk5l60qlr/sd.img: 6 files, 24504/127006 clusters"
+ ],
+ "log_tail": [
+  "[    47.825]   OK selftest passed",
+  "[    47.826] cmd[2]: restoredat /705E140.dat",
+  "[    47.829] dat: /705E140.dat size 12279020 - checking MD5",
+  "[    58.781] dat: official file 705E140.dat (md5 2c9c1d7f3fc80ef173e01d841cd1248a)",
+  "[    58.904] dat: slot image csz 0x1f9da8 osz 0x364ddc",
+  "[    64.400] dat: decoded slot image sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+  "[    64.467] dat: programming slot A (0x010000..0x5FFFFF); the .dat's boot stage is NOT written",
+  "[    65.696] flash: slotA header block erased first (slot is invalid until the write completes)",
+  "[    82.902] dat: slot A blocks written 3, already identical 92, result ok",
+  "[    86.416] dat: shared area 0xC00000.. is identical to the file",
+  "[    86.417]   OK slot A = /705E140.dat, sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788, written 3 skipped 92",
+  "[    86.421] cmd[3]: reboot A",
+  "[    86.423]   OK reset after the command file",
+  "[    86.427] cmd: done (3 commands, ok) -> CMD.DONE",
+  "[    86.443] boot: marker now selects slot A",
+  "[    86.444] cmd: resetting now"
+ ],
+ "boot_stage_untouched": true,
+ "slotB_untouched": true,
+ "shared_untouched": true,
+ "no_violations": true,
+ "erase_blocks_only_in": [
+  "0x0",
+  "0x100000",
+  "0x500000",
+  "0xb00000",
+  "0xf00000"
+ ],
+ "flash_cmds": [
+  "02",
+  "03",
+  "05",
+  "06",
+  "9f",
+  "d8"
+ ],
+ "reboot": {
+  "run": "stop",
+  "reached_app": true,
+  "loaded_is_stock_E140_main": true,
+  "violations": []
+ },
+ "pass": true,
+ "host_seconds_total": 28
+}
+PASS restore_raw_and_dump {
+ "run": "until",
+ "host_seconds": 19,
+ "slotA_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "python_decoder_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "slotA_bit_exact": true,
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "blocks_erased": 4,
+ "slot_erase_order": [
+  "0x10000",
+  "0x150000",
+  "0x5d0000",
+  "0x10000"
+ ],
+ "picture_erases": 12,
+ "marker_erases": 1,
+ "pages_programmed": 2816,
+ "picture_restored": true,
+ "files": [
+  "::/SVC/LOG.TXT",
+  "::/SVC/PICTURE.BAK",
+  "::/SVC/SLOTB.BIN",
+  "::/SVC/CMD.DONE"
+ ],
+ "fsck": [
+  0,
+  "/tmp/tmpwikvbgyg/sd.img: 8 files, 48824/127006 clusters"
+ ],
+ "log_tail": [
+  "[    47.823] selftest: original content restored: 4 blocks written: ok",
+  "[    47.824] selftest: PASSED - slot writes unlocked for this session",
+  "[    47.825]   OK selftest passed",
+  "[    47.826] cmd[2]: restore A /S.BIN 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+  "[    53.381] flash: writing slotA (0x010000+0x5f0000) from /S.BIN",
+  "[    54.611] flash: slotA header block erased first (slot is invalid until the write completes)",
+  "[    71.828]   OK slotA written 3 blocks, 92 already identical, flash sha256 verified",
+  "[    71.830] cmd[3]: dump slotB /SVC/SLOTB.BIN",
+  "[    77.736]   OK slotB -> /SVC/SLOTB.BIN sha256 43b3272dc2a6be722fb4a89c93ea8b2c9afbde68efdeee3ca738c4f315967823",
+  "[    77.737] cmd[4]: flash sha256 boot",
+  "[    77.739]   OK 32306e0061bc348d1694ef7b3cf8cf4eb935a090cce7416ce6639ea7312f419a 0x000000+0x10000",
+  "[    77.740] cmd[5]: boot A",
+  "[    77.741]   OK next boot: slot A (applied after the command file)",
+  "[    77.745] cmd: done (5 commands, ok) -> CMD.DONE",
+  "[    77.765] boot: marker now selects slot A",
+  "[    77.767] main loop: LED code 1; hold POWER 5 s (LED flickers) then release = leave to slot A; idle limit 20 min"
+ ],
+ "boot_stage_untouched": true,
+ "slotB_untouched": true,
+ "shared_untouched": true,
+ "no_violations": true,
+ "erase_blocks_only_in": [
+  "0x0",
+  "0x100000",
+  "0x500000",
+  "0xb00000",
+  "0xf00000"
+ ],
+ "flash_cmds": [
+  "02",
+  "03",
+  "05",
+  "06",
+  "9f",
+  "d8"
+ ],
+ "dump_matches_flash": true,
+ "pass": true,
+ "host_seconds_total": 21
+}
+PASS neg_boot_region {
+ "flash_write_boot": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (113 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[    47.826] cmd[2]: flash write boot /B.BIN 8c55e7f49477985f994e79d83b111048ace533bfacce70a62ef80a6543d732db",
+   "[    47.828]   ERR region boot is not writable (boot stage: no write path exists)",
+   "[    47.829] cmd[2]: FAILED - remaining commands skipped",
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "flash_erase_boot": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (32 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[    47.826] cmd[2]: flash erase boot",
+   "[    47.828]   ERR region boot is not writable (boot stage: no write path exists)",
+   "[    47.829] cmd[2]: FAILED - remaining commands skipped",
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "flash_erase_marker": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (34 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[    47.826] cmd[2]: flash erase marker",
+   "[    47.828]   ERR region marker is not writable",
+   "[    47.829] cmd[2]: FAILED - remaining commands skipped",
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "flash_erase_A_no_token": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (29 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[    47.826] cmd[2]: flash erase A",
+   "[    47.828]   ERR region slotA needs the confirm token YES-SLOTA-ERASE",
+   "[    47.829] cmd[2]: FAILED - remaining commands skipped",
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "flash_write_A_no_token": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (101 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[    47.826] cmd[2]: flash write A /B.BIN 8c55e7f49477985f994e79d83b111048ace533bfacce70a62ef80a6543d732db",
+   "[    47.828]   ERR region slotA needs the confirm token YES-SLOTA-8c55e7f4",
+   "[    47.829] cmd[2]: FAILED - remaining commands skipped",
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "pass": true,
+ "host_seconds_total": 22
+}
+PASS neg_dat {
+ "corrupted_dat": {
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    58.787] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "pass": true
+ },
+ "unlisted_dat": {
+  "run": "until",
+  "flash_unchanged": true,
+  "msg": [
+   "[    58.789] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "pass": true,
+ "host_seconds_total": 25
+}
+PASS neg_misc {
+ "restore_wrong_sha": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (106 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[    47.826] cmd[2]: restore A /S.BIN 0000000000000000000000000000000000000000000000000000000000000000",
+   "[    53.381]   ERR file sha256 is 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788: nothing written",
+   "[    53.382] cmd[2]: FAILED - remaining commands skipped",
+   "[    53.389] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "slotB_write_refused": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (105 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[    47.826] cmd[2]: flash write slotB /S.BIN 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+   "[    47.828]   ERR slot B is only written by selfupdate",
+   "[    47.829] cmd[2]: FAILED - remaining commands skipped",
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "selfupdate_no_token": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (103 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[    47.826] cmd[2]: selfupdate /S.BIN 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788 NOPE",
+   "[    47.828]   ERR region slotB needs the confirm token YES-SLOTB-3618d755",
+   "[    47.829] cmd[2]: FAILED - remaining commands skipped",
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "shared_no_token": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (34 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[    47.826] cmd[2]: flash erase shared",
+   "[    47.828]   ERR region shared needs the confirm token YES-SHARED-ERASE",
+   "[    47.829] cmd[2]: FAILED - remaining commands skipped",
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "wrong_flash_id": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.088] cmd: executing \\SVC\\CMD.TXT (48 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[     0.090]   ERR flash id ef4018 is not IS25LP128 (9d6018): writes refused",
+   "[     0.091] cmd[1]: FAILED - remaining commands skipped",
+   "[     0.096] cmd: done (1 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "reboot_A_invalid_slot": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/PICTURE.BAK",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (24 bytes)",
+   "[     0.089] cmd[1]: flash selftest",
+   "[    47.826] cmd[2]: reboot A",
+   "[    47.828]   ERR marker: target slot is not valid",
+   "[    47.829] cmd[2]: FAILED - remaining commands skipped",
+   "[    47.833] cmd: done (2 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "restoredat_without_selftest": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (33 bytes)",
+   "[     0.089] cmd[1]: restoredat /705E140.dat",
+   "[     0.090]   ERR run `flash selftest` first (erase/program/verify proof on the picture region; once per session)",
+   "[     0.091] cmd[1]: FAILED - remaining commands skipped",
+   "[     0.095] cmd: done (1 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "restore_without_selftest": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (82 bytes)",
+   "[     0.089] cmd[1]: restore A /S.BIN 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+   "[     0.090]   ERR run `flash selftest` first (erase/program/verify proof on the picture region; once per session)",
+   "[     0.091] cmd[1]: FAILED - remaining commands skipped",
+   "[     0.095] cmd: done (1 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "erase_A_without_selftest": {
+  "run": "until",
+  "flash_unchanged": true,
+  "frames_write": [],
+  "violations": [],
+  "files": [
+   "::/SVC/LOG.TXT",
+   "::/SVC/CMD.ERR"
+  ],
+  "log": [
+   "[     0.087] cmd: executing \\SVC\\CMD.TXT (30 bytes)",
+   "[     0.089] cmd[1]: flash erase A YES-SLOTA-ERASE",
+   "[     0.090]   ERR run `flash selftest` first (erase/program/verify proof on the picture region; once per session)",
+   "[     0.091] cmd[1]: FAILED - remaining commands skipped",
+   "[     0.095] cmd: done (1 commands, ERROR) -> CMD.ERR"
+  ],
+  "pass": true
+ },
+ "pass": true,
+ "host_seconds_total": 27
+}
+PASS selfupdate_and_tokens {
+ "run": "until",
+ "slotA_ok": true,
+ "shared_ok": true,
+ "picture_ok": true,
+ "slotB_is_new": true,
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "boot_stage_untouched": true,
+ "violations": [],
+ "files": [
+  "::/SVC/LOG.TXT",
+  "::/SVC/PICTURE.BAK",
+  "::/SVC/CMD.DONE"
+ ],
+ "log": [
+  "[    47.825]   OK selftest passed",
+  "[    47.826] cmd[2]: restoredat /705E140.dat shared=YES-SHARED-DAT",
+  "[    86.416] dat: shared area differs in 2 blocks - writing it (requested)",
+  "[   104.120] dat: shared blocks written 2, identical 58, result ok",
+  "[   104.124]   OK slot A = /705E140.dat, sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788, written 3 skipped 92",
+  "[   121.769]   OK picture written 4 blocks, 0 already identical, flash sha256 verified",
+  "[   121.770] cmd[4]: selfupdate /NEWB.BIN 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788 YES-SLOTB-3618d755",
+  "[   121.788] selfupdate: marker moved to A, rewriting slot B",
+  "[   269.887]   OK slotB written 32 blocks, 63 already identical, flash sha256 verified",
+  "[   269.888]   OK slot B updated; marker is on A - use `boot B` to select the new service image"
+ ],
+ "pass": true,
+ "host_seconds_total": 50
+}
+PASS powercut_resume {
+ "run": "reset:wdt",
+ "host_seconds": 0,
+ "slotA_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "python_decoder_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "slotA_bit_exact": true,
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "blocks_erased": 4,
+ "slot_erase_order": [
+  "0x10000",
+  "0x150000",
+  "0x5d0000",
+  "0x10000"
+ ],
+ "picture_erases": 12,
+ "marker_erases": 1,
+ "pages_programmed": 2816,
+ "picture_restored": true,
+ "files": [
+  "::/SVC/LOG.TXT",
+  "::/SVC/PICTURE.BAK",
+  "::/SVC/CMD.DONE"
+ ],
+ "fsck": [
+  0,
+  "/tmp/tmpzrbcn84k/sd.img: 6 files, 24509/127006 clusters"
+ ],
+ "log_tail": [
+  "[    47.802]   OK selftest passed",
+  "[    47.806] cmd[2]: restoredat /705E140.dat",
+  "[    47.809] dat: /705E140.dat size 12279020 - checking MD5",
+  "[    58.761] dat: official file 705E140.dat (md5 2c9c1d7f3fc80ef173e01d841cd1248a)",
+  "[    58.884] dat: slot image csz 0x1f9da8 osz 0x364ddc",
+  "[    64.380] dat: decoded slot image sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+  "[    64.445] dat: programming slot A (0x010000..0x5FFFFF); the .dat's boot stage is NOT written",
+  "[    65.674] flash: slotA header block erased first (slot is invalid until the write completes)",
+  "[    82.883] dat: slot A blocks written 3, already identical 92, result ok",
+  "[    86.396] dat: shared area 0xC00000.. is identical to the file",
+  "[    86.397]   OK slot A = /705E140.dat, sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788, written 3 skipped 92",
+  "[    86.399] cmd[3]: reboot A",
+  "[    86.400]   OK reset after the command file",
+  "[    86.404] cmd: done (3 commands, ok) -> CMD.DONE",
+  "[    86.420] boot: marker now selects slot A",
+  "[    86.423] cmd: resetting now"
+ ],
+ "boot_stage_untouched": true,
+ "slotB_untouched": true,
+ "shared_untouched": true,
+ "no_violations": true,
+ "erase_blocks_only_in": [
+  "0x0",
+  "0x100000",
+  "0x500000",
+  "0xb00000",
+  "0xf00000"
+ ],
+ "flash_cmds": [
+  "02",
+  "03",
+  "05",
+  "06",
+  "9f",
+  "d8"
+ ],
+ "first_run": {
+  "run": "reset:power cut",
+  "slot_erases": [
+   "0x10000",
+   "0x150000"
+  ],
+  "header_block_erased": true,
+  "slotA_valid_now": false,
+  "marker": "5358343037352056302e31302d303030",
+  "cmd_txt_still_there": true
+ },
+ "header_programmed_last": true,
+ "page0_of_header_programmed_last": true,
+ "pass": true,
+ "host_seconds_total": 44
+}
+PASS restoredat_erased {
+ "run": "reset:wdt",
+ "host_seconds": 50,
+ "slotA_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "python_decoder_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "slotA_bit_exact": true,
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "blocks_erased": 90,
+ "slot_erase_order": [
+  "0x10000",
+  "0x20000",
+  "0x30000",
+  "0x40000",
+  "0x50000",
+  "0x60000"
+ ],
+ "picture_erases": 12,
+ "marker_erases": 1,
+ "pages_programmed": 24632,
+ "picture_restored": true,
+ "files": [
+  "::/SVC/LOG.TXT",
+  "::/SVC/PICTURE.BAK",
+  "::/SVC/CMD.DONE"
+ ],
+ "fsck": [
+  0,
+  "/tmp/tmpoforfv2f/sd.img: 6 files, 24504/127006 clusters"
+ ],
+ "log_tail": [
+  "[    47.825]   OK selftest passed",
+  "[    47.826] cmd[2]: restoredat /705E140.dat",
+  "[    47.829] dat: /705E140.dat size 12279020 - checking MD5",
+  "[    58.781] dat: official file 705E140.dat (md5 2c9c1d7f3fc80ef173e01d841cd1248a)",
+  "[    58.904] dat: slot image csz 0x1f9da8 osz 0x364ddc",
+  "[    64.400] dat: decoded slot image sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+  "[    64.467] dat: programming slot A (0x010000..0x5FFFFF); the .dat's boot stage is NOT written",
+  "[    64.586] flash: slotA header block erased first (slot is invalid until the write completes)",
+  "[   451.277] dat: slot A blocks written 89, already identical 6, result ok",
+  "[   454.790] dat: shared area 0xC00000.. is identical to the file",
+  "[   454.792]   OK slot A = /705E140.dat, sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788, written 89 skipped 6",
+  "[   454.796] cmd[3]: reboot A",
+  "[   454.797]   OK reset after the command file",
+  "[   454.802] cmd: done (3 commands, ok) -> CMD.DONE",
+  "[   454.817] boot: marker now selects slot A",
+  "[   454.818] cmd: resetting now"
+ ],
+ "boot_stage_untouched": true,
+ "slotB_untouched": true,
+ "shared_untouched": true,
+ "no_violations": true,
+ "erase_blocks_only_in": [
+  "0x0",
+  "0x100000",
+  "0x200000",
+  "0x300000",
+  "0x400000",
+  "0x500000",
+  "0xb00000",
+  "0xf00000"
+ ],
+ "flash_cmds": [
+  "02",
+  "03",
+  "05",
+  "06",
+  "9f",
+  "d8"
+ ],
+ "reboot": {
+  "run": "stop",
+  "reached_app": true,
+  "loaded_is_stock_E140_main": true,
+  "violations": []
+ },
+ "pass": true,
+ "host_seconds_total": 51
+}
+PASS restoredat_dump {
+ "run": "reset:wdt",
+ "host_seconds": 33,
+ "slotA_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "python_decoder_sha256": "3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+ "slotA_bit_exact": true,
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "blocks_erased": 33,
+ "slot_erase_order": [
+  "0x10000",
+  "0x20000",
+  "0x30000",
+  "0x40000",
+  "0x50000",
+  "0x60000"
+ ],
+ "picture_erases": 12,
+ "marker_erases": 1,
+ "pages_programmed": 10142,
+ "picture_restored": true,
+ "files": [
+  "::/SVC/LOG.TXT",
+  "::/SVC/PICTURE.BAK",
+  "::/SVC/CMD.DONE"
+ ],
+ "fsck": [
+  0,
+  "/tmp/tmp3qsiydqv/sd.img: 6 files, 24504/127006 clusters"
+ ],
+ "log_tail": [
+  "[    47.825]   OK selftest passed",
+  "[    47.826] cmd[2]: restoredat /705E140.dat",
+  "[    47.829] dat: /705E140.dat size 12279020 - checking MD5",
+  "[    58.781] dat: official file 705E140.dat (md5 2c9c1d7f3fc80ef173e01d841cd1248a)",
+  "[    58.904] dat: slot image csz 0x1f9da8 osz 0x364ddc",
+  "[    64.400] dat: decoded slot image sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788",
+  "[    64.467] dat: programming slot A (0x010000..0x5FFFFF); the .dat's boot stage is NOT written",
+  "[    64.586] flash: slotA header block erased first (slot is invalid until the write completes)",
+  "[   207.001] dat: slot A blocks written 32, already identical 63, result ok",
+  "[   210.514] dat: shared area 0xC00000.. is identical to the file",
+  "[   210.516]   OK slot A = /705E140.dat, sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788, written 32 skipped 63",
+  "[   210.520] cmd[3]: reboot A",
+  "[   210.521]   OK reset after the command file",
+  "[   210.526] cmd: done (3 commands, ok) -> CMD.DONE",
+  "[   210.541] boot: marker now selects slot A",
+  "[   210.542] cmd: resetting now"
+ ],
+ "boot_stage_untouched": true,
+ "slotB_untouched": true,
+ "shared_untouched": true,
+ "no_violations": true,
+ "erase_blocks_only_in": [
+  "0x0",
+  "0x100000",
+  "0x200000",
+  "0xb00000",
+  "0xf00000"
+ ],
+ "flash_cmds": [
+  "02",
+  "03",
+  "05",
+  "06",
+  "9f",
+  "d8"
+ ],
+ "reboot": {
+  "run": "stop",
+  "reached_app": true,
+  "loaded_is_stock_E140_main": true,
+  "violations": []
+ },
+ "pass": true,
+ "host_seconds_total": 35
+}
+TOTAL 29/29 PASS

@@ -1,0 +1,26 @@
+# 03 Band select - docs/ui_ref/Band.dc.html halved: 15 band tiles (tap = the band; the band in use again = its next stack register)
+screen BAND
+label  title  0   0  480 24 text="BAND SELECT   (tap here: back)" fg=accent tap=back
+sep    s1     0   24 480 1
+tile   b0    2   26  92 66 bind=band.tile:0 tap=band.go
+tile   b1    98  26  92 66 bind=band.tile:1 tap=band.go
+tile   b2    194 26  92 66 bind=band.tile:2 tap=band.go
+tile   b3    290 26  92 66 bind=band.tile:3 tap=band.go
+tile   b4    386 26  92 66 bind=band.tile:4 tap=band.go
+tile   b5    2   95  92 66 bind=band.tile:5 tap=band.go
+tile   b6    98  95  92 66 bind=band.tile:6 tap=band.go
+tile   b7    194 95  92 66 bind=band.tile:7 tap=band.go
+tile   b8    290 95  92 66 bind=band.tile:8 tap=band.go
+tile   b9    386 95  92 66 bind=band.tile:9 tap=band.go
+tile   b10   2   164 92 66 bind=band.tile:10 tap=band.go
+tile   b11   98  164 92 66 bind=band.tile:11 tap=band.go
+tile   b12   194 164 92 66 bind=band.tile:12 tap=band.go
+tile   b13   290 164 92 66 bind=band.tile:13 tap=band.go
+tile   b14   386 164 92 66 bind=band.tile:14 tap=band.go
+sep    s2     0   234 480 1
+key    k1     4   238 75 32 text=BACK tap=back
+key    k2     83  238 75 32 text=NATIVE tap=na
+key    k3     162 238 75 32 text=XVTR tap=screen:XVTR
+key    k4     241 238 75 32 text=MEMORY tap=na
+key    k5     320 238 75 32 text=EDIT tap=na
+key    k6     399 238 77 32 text=F-INP tap=freq.entry

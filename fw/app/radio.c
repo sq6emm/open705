@@ -1,0 +1,804 @@
+/* open705 product firmware - the operator application's receiver model and actions (M1.5; from diag m_radio.c, the control part).
+ * Every action is a command to the RT-core (app_cmd -> the command ring); what the receiver really does comes back as events
+ * (EV_STATE: frequency, mode, filter, PRE / ATT / NB / NR / AGC / MUTE, RX state; EV_METER: the calibrated S-meter; EV_POWER:
+ * Vin / Vd; CAPS: scope, side tone). The UI (input.c, view.c, lay.c, menu.c) reads the rad_* variables as in diag; an action sets
+ * its variable at once (the screen follows the knob) and the next EV_STATE confirms or corrects it. Band stacks and VFO B are the
+ * application's (RAM, as diag). v12 (M2 step 2): transmit through TX_ARM / PTT / TX_HEARTBEAT only (the section "transmit" below). */
+#include "ui.h"
+
+/* ---- state (ui.h; read by the UI and the tests) */
+int  rad_on, rad_page_shown = 1, rad_knobs, rad_tx_presses, rad_band = -1, rad_primed;
+uint32_t rad_hz = 7074000u;
+int  rad_mode = MIF_USB, rad_fil = 2, rad_step = 100, rad_af, rad_muted = 1;   /* (rad_muted: EV_STATE; the RT-core starts muted until told) */
+int  rad_vfo, rad_agc = MIF_AGC_MID, rad_rf = 255, rad_sql, rad_nb, rad_nr, rad_kfn;
+struct rad_vfo rad_other = { 7074000u, MIF_USB, 2 };
+int  rad_scope, rad_span, rad_scope_rate = 2;
+int  rad_width, rad_shift, rad_pbt_fn;
+int  rad_night, rad_bl = 60, rad_aflimit = 255, rad_dialdiv = 1, rad_meter_hz = 8, rad_keys_on = 1;
+char rad_msg[41]; uint32_t rad_msg_t;
+struct mif_meter rad_meter; int rad_meter_r = MIF_E_OFF; uint32_t rad_t_start;
+int  rad_dbm, rad_scopeauto = 1, rad_bootmute = 0, rad_stone_cap, rad_txboot = 1;   /* (txboot: owner 2026-12-16, TX enabled at power-on) */
+/* (bootmute: 0 since 20261215v06, owner 2026-12-15 "start unmuted"; 1 = the night rule) */
+static int cap_scope, rx_pending;
+static int dbm10_last, held, pre_on, att_on, tuned;
+int rad_cfg_af = RAD_START_AF; static int cfg_mute; /* start values without a live variable (af= / mute=, used with bootmute=0) */
+struct app_pw pw;
+static int vd_mv = -1;
+int ui_lcd_ok = 1, ui_hold, touch_log_on;
+uint32_t ui_sheet_t;
+
+const struct rad_band rad_bands[RAD_NBAND] = {
+    { "630m",   472000u,    479000u,    474200u, MIF_USB }, { "160m",  1810000u,   2000000u,   1850000u, MIF_LSB },
+    { "80m",   3500000u,   3800000u,   3700000u, MIF_LSB }, { "60m",   5351500u,   5366500u,   5357000u, MIF_USB },
+    { "40m",   7000000u,   7200000u,   7100000u, MIF_LSB }, { "30m",  10100000u,  10150000u,  10136000u, MIF_USB },
+    { "20m",  14000000u,  14350000u,  14200000u, MIF_USB }, { "17m",  18068000u,  18168000u,  18130000u, MIF_USB },
+    { "15m",  21000000u,  21450000u,  21200000u, MIF_USB }, { "12m",  24890000u,  24990000u,  24940000u, MIF_USB },
+    { "10m",  28000000u,  29700000u,  28500000u, MIF_USB }, { "6m",   50000000u,  52000000u,  50150000u, MIF_USB },
+    { "4m",   70000000u,  70500000u,  70200000u, MIF_USB }, { "2m",  144000000u, 146000000u, 145500000u, MIF_FM },
+    { "70cm", 430000000u, 440000000u, 433500000u, MIF_FM },
+};
+struct rad_vfo rad_stack[RAD_NBAND][RAD_NSTACK];
+int rad_stack_pos[RAD_NBAND];
+static const uint32_t stk_data[RAD_NBAND] = { 474200u, 1840000u, 3573000u, 5357000u, 7074000u, 10136000u, 14074000u, 18100000u, 21074000u,
+                                              24915000u, 28074000u, 50313000u, 70154000u, 144174000u, 432174000u };
+static const uint32_t stk_cw[RAD_NBAND] = { 475000u, 1830000u, 3530000u, 5352000u, 7030000u, 10116000u, 14030000u, 18080000u, 21030000u,
+                                            24900000u, 28030000u, 50090000u, 70030000u, 144050000u, 432050000u };
+static void stack_init(void)
+{
+    for (int b = 0; b < RAD_NBAND; b++) {
+        rad_stack[b][0].hz = rad_bands[b].def; rad_stack[b][0].mode = rad_bands[b].mode; rad_stack[b][0].fil = 2;
+        rad_stack[b][1].hz = stk_data[b]; rad_stack[b][1].mode = MIF_USB; rad_stack[b][1].fil = 2;
+        rad_stack[b][2].hz = stk_cw[b]; rad_stack[b][2].mode = MIF_CW; rad_stack[b][2].fil = 2;
+        rad_stack_pos[b] = 0;
+    }
+}
+static const uint8_t cycle[5] = { MIF_LSB, MIF_USB, MIF_CW, MIF_AM, MIF_FM };
+const char *const rad_mname[MIF_NMODES] = { "LSB", "USB", "CW", "CW-R", "RTTY", "RTTY-R", "AM", "FM", "WFM", "DV" };
+static const uint8_t to_api[MIF_NMODES] = { O705_MODE_LSB, O705_MODE_USB, O705_MODE_CW, O705_MODE_CWR, O705_MODE_RTTY, O705_MODE_RTTYR,
+                                           O705_MODE_AM, O705_MODE_FM, O705_MODE_WFM, O705_MODE_DV };
+static int from_api(int m)
+{
+    static const int8_t t[] = { MIF_LSB, MIF_USB, MIF_AM, MIF_CW, MIF_RTTY, MIF_FM, MIF_WFM, MIF_CWR, MIF_RTTYR, MIF_DV, MIF_LSB, MIF_USB, MIF_AM, MIF_FM };
+    return m >= 0 && m < (int)sizeof t ? t[m] : MIF_USB;
+}
+
+/* ------------------------------------------------------------------ the diag names the copied UI uses */
+int  mif_held(void) { return rad_on && held; }
+int  rfp_preamp(void) { return pre_on; }
+int  rfp_att(void) { return att_on; }
+int  power_vd_mv(void) { return vd_mv; }
+static struct o705_power pwr; static int pwr_have;      /* 20261216: the last EV_POWER (the RT-core's charge manager, API 0.8) */
+int  power_iin_ma(void) { return pwr_have && pwr.iin_ma != O705_NA16 ? (int)pwr.iin_ma : -1; }      /* the charger's input current (BQ25703A ADC, 50 mA steps) */
+int  power_ibat_ma(void) { return pwr_have && pwr.ibat_ma != O705_NA16 ? (int)pwr.ibat_ma : -1; }   /* the pack's discharge current on the pack alone (256 mA steps) */
+int  m_gps_rtc_read(uint32_t *e) { (void)e; return -1; }   /* no time source in M1.5 */
+int  m_gps_rtc_write(uint32_t u, int k) { (void)u; (void)k; return -1; }
+int  m_gps_tz(void) { return 0; }
+const char *app_dsp_name(void) { return "24D (built in)"; }
+int  rad_own_dsp(void) { return cap_scope; }
+int  radio_scope_ok(void) { return cap_scope; }
+int  mif_usb_af_get(void) { return 1; }     /* (the RT-core sends receiver audio to the USB codec, as diag's default) */
+int  mif_usb_af(int on) { (void)on; return 0; }
+int  m_boot_fpga_auto(const char *p, uint32_t c, char *why, int cap) { (void)p; (void)c; snprintf_(why, cap, "images are built in"); return 0; }
+int  m_boot_dsp_auto(const char *p, uint32_t c, char *why, int cap) { (void)p; (void)c; snprintf_(why, cap, "images are built in"); return 0; }
+void m_ui_cmd(char *arg) { (void)arg; }
+int *rad_cfg_int(const char *k) { static int none; return streq(k, "af") ? &rad_cfg_af : streq(k, "mute") ? &cfg_mute : &none; }
+char *rad_cfg_img(int fpga, uint32_t **crc) { static char n[2][4]; static uint32_t c[2]; *crc = &c[fpga & 1]; return n[fpga & 1]; }
+
+/* ------------------------------------------------------------------ helpers (diag) */
+int rad_band_of(uint32_t hz) { for (int i = 0; i < RAD_NBAND; i++) if (hz >= rad_bands[i].lo && hz <= rad_bands[i].hi) return i; return -1; }
+const char *rad_step_text(int st)
+{
+    return st == 10 ? "10 Hz" : st == 100 ? "100 Hz" : st == 1000 ? "1 kHz" : st == 10000 ? "10 kHz" : st == 100000 ? "100 kHz" : "1 MHz";
+}
+void rad_freq_text(uint32_t hz, char *o, int cap) { snprintf_(o, cap, "%u.%03u.%02u", hz / 1000000u, hz / 1000u % 1000u, hz % 1000u / 10u); }   /* (v08: 10 Hz resolution, owner rule; Hz inside) */
+void rad_say(const char *fmt, ...)          /* the screen's message line (5 s) + the application's log */
+{
+    va_list ap;
+    va_start(ap, fmt); vsnprintf_(rad_msg, sizeof rad_msg, fmt, ap); va_end(ap);
+    rad_msg_t = ms_now();
+    log_printf("radio: %s", rad_msg);
+    rad_ui_mark();
+}
+
+/* ------------------------------------------------------------------ commands */
+static void u8cmd(uint16_t type, int v) { struct o705_set_u8 s = { (uint8_t)v, { 0, 0, 0 } }; app_cmd(type, &s, sizeof s, 0); }
+static void freq_cmd(uint32_t hz) { struct o705_set_freq f = { 0, { 0, 0, 0 }, hz }; app_cmd(O705_MSG_SET_FREQ, &f, sizeof f, 0); }
+static void mode_cmd(int mode, int fil) { struct o705_set_mode m = { to_api[mode % MIF_NMODES], (uint8_t)fil, { 0, 0 } }; app_cmd(O705_MSG_SET_MODE, &m, sizeof m, 0); }
+static uint8_t switching;                   /* band_go between its mode and frequency change: the band left keeps its memory */
+static void note_band(void)
+{
+    int b = rad_band_of(rad_hz);
+    rad_band = b;
+    if (b >= 0 && !switching) { struct rad_vfo *v = &rad_stack[b][rad_stack_pos[b]]; v->hz = rad_hz; v->mode = (uint8_t)rad_mode; v->fil = (uint8_t)rad_fil; }
+}
+static void span_check(void);
+int rad_set_freq(uint32_t hz)
+{
+    if (rad_tx_st == 2) return -1;                                  /* v12: no retune while transmitting (the RT-core refuses it too) */
+    if (hz < MIF_F_MIN) hz = MIF_F_MIN;
+    if (hz > MIF_F_MAX) hz = MIF_F_MAX;
+    freq_cmd(hz);
+    rad_hz = hz; note_band(); rad_msg[0] = 0;
+    span_check();
+    rad_ui_mark();
+    return 0;
+}
+static void tune_by_st(int steps, uint32_t st);
+void rad_tune_by(int steps) { tune_by_st(steps, (uint32_t)rad_step); }
+int rad_mstep;                              /* v02: MULTI step, Hz (0 = Auto: 10 x the VFO step, at most 1 MHz) */
+uint32_t rad_multi_step(void) { uint32_t s = rad_mstep > 0 ? (uint32_t)rad_mstep : (uint32_t)rad_step * 10u; return s > 1000000u ? 1000000u : s < 10u ? 10u : s; }
+void rad_multi_tune(int d)                  /* v02: MULTI with its pop-up closed: a coarse step, snapped to its grid (the dial's path) */
+{
+    if (!d || !rad_on || rad_overlay) return;
+    tune_by_st(d, rad_multi_step());
+}
+static void tune_by_st(int steps, uint32_t st)
+{
+    uint32_t f = rad_hz, base = f - f % st;
+    int64_t nf;
+    if (steps > 0) nf = (int64_t)base + (int64_t)steps * st;
+    else nf = (int64_t)(f % st ? base : f) + (int64_t)(steps + (f % st ? 1 : 0)) * st;
+    if (nf < (int64_t)MIF_F_MIN) nf = MIF_F_MIN;
+    if (nf > (int64_t)MIF_F_MAX) nf = MIF_F_MAX;
+    if ((uint32_t)nf != rad_hz) rad_set_freq((uint32_t)nf);
+}
+static int set_mode(int mode, int fil)
+{
+    if (rad_tx_st == 2) return -1;                                  /* v12 */
+    if (mode != rad_mode || fil) rad_pbt_reset();
+    rad_mode = mode; if (fil) rad_fil = fil;
+    mode_cmd(rad_mode, rad_fil);
+    note_band();
+    return 0;
+}
+void rad_mode_set(int mode) { if (mode != rad_mode) set_mode(mode, 0); }      /* M3: the DIGI screen (USB for the decoders) */
+/* v23: the service console's `freq [<Hz> [mode]]` (overnight bench work without anyone at the front panel). It tunes exactly as the UI does:
+ * set_mode (the mode words, the filter kept) and rad_set_freq (O705_MSG_SET_FREQ: the RT-core switches the band, its filters and the
+ * settings path; the band stack in RAM; the display is marked for redraw). Any frequency the receiver covers (MIF_F_MIN..MIF_F_MAX) is
+ * accepted - outside it is refused, not clamped. Nothing is written to the EEPROM here (EEP_WRITE_ENABLE=0 keeps the settings store
+ * RAM-only anyway). No argument: the frequency and mode now. */
+int rad_console_freq(const char *arg, char *o, int cap)
+{
+    uint32_t hz = 0; int nd = 0, md = -1;
+    char f[16];
+    while (*arg == ' ') arg++;
+    if (!*arg) {
+        rad_freq_text(rad_hz, f, sizeof f);
+        return snprintf_(o, cap, "freq: %u Hz (%s) %s%s", rad_hz, f, rad_mname[rad_mode % MIF_NMODES], rad_on ? "" : " (radio off)");
+    }
+    while (*arg >= '0' && *arg <= '9' && nd < 10) { hz = hz * 10u + (uint32_t)(*arg++ - '0'); nd++; }
+    if (!nd || (*arg && *arg != ' ')) return snprintf_(o, cap, "freq: usage: freq [<Hz> [lsb|usb|cw|cw-r|rtty|rtty-r|am|fm|wfm|dv]]");
+    while (*arg == ' ') arg++;
+    if (*arg) {
+        for (md = 0; md < MIF_NMODES; md++) {
+            const char *a = arg, *b = rad_mname[md];
+            while (*a && *b && (*a | 0x20) == (*b | 0x20)) { a++; b++; }
+            if (!*b && (!*a || *a == ' ')) break;
+        }
+        if (md == MIF_NMODES) return snprintf_(o, cap, "freq: unknown mode '%s' (lsb usb cw cw-r rtty rtty-r am fm wfm dv)", arg);
+    }
+    if (hz < MIF_F_MIN || hz > MIF_F_MAX) return snprintf_(o, cap, "freq: %u Hz refused: the receiver covers %u..%u Hz", hz, MIF_F_MIN, MIF_F_MAX);
+    if (!rad_on) return snprintf_(o, cap, "freq: refused: the radio is off (touch a key to start it)");
+    if (rad_tx_st == 2) return snprintf_(o, cap, "freq: refused: transmitting");
+    if (md >= 0 && set_mode(md, 0)) return snprintf_(o, cap, "freq: mode not set");
+    if (rad_set_freq(hz)) return snprintf_(o, cap, "freq: not tuned");
+    rad_freq_text(rad_hz, f, sizeof f);
+    return snprintf_(o, cap, "freq: %u Hz (%s) %s%s", rad_hz, f, rad_mname[rad_mode % MIF_NMODES], rad_band >= 0 ? "" : " (outside the band table)");
+}
+/* v24: the service console's `span [<0..8>]` and `ref [<-30..30>]`: the scope as the SPAN key / MENU > Scope sets it (wide-span checks with
+ * the transmit monitor need no front panel). Span numbers as the API: 0 48 kHz, 1 24, 2 12, 3 6, 4 100 kHz, 5 250, 6 500, 7 1 MHz, 8 2 MHz */
+int rad_console_span(const char *arg, char *o, int cap)
+{
+    int v = 0, nd = 0, neg = 0;
+    while (*arg == ' ') arg++;
+    if (!*arg) {
+        int n = snprintf_(o, cap, "span: %d = %s, REF %s%d dB, scope %s; spans:", rad_span, rad_span_text(rad_span), rad_scope_ref > 0 ? "+" : "", rad_scope_ref, rad_scope ? "on" : "off");
+        for (int k = 0; k < RAD_NSPAN && n < cap; k++) n += snprintf_(o + n, cap - n, " %d=%s%s", k, rad_span_text(k), rad_span_ok(k) ? "" : "(not here)");
+        return n;
+    }
+    while (*arg >= '0' && *arg <= '9' && nd < 3) { v = v * 10 + (*arg++ - '0'); nd++; }
+    if (!nd || *arg || v >= RAD_NSPAN) return snprintf_(o, cap, "span: usage: span [0..%d] (0 48 kHz .. 3 6 kHz, 4 100 kHz .. 8 2 MHz)", RAD_NSPAN - 1);
+    (void)neg;
+    if (!rad_span_ok(v)) return snprintf_(o, cap, "span: %s refused at %u Hz (above 25 MHz: up to 250 kHz)", rad_span_text(v), rad_hz);
+    rad_span = v;
+    if (rad_scope) mif_scope(rad_scope_rate, rad_span, 1);
+    rad_ui_mark();
+    return snprintf_(o, cap, "span: %d = %s%s", rad_span, rad_span_text(rad_span), rad_scope ? "" : " (scope off: used when it starts)");
+}
+int rad_console_ref(const char *arg, char *o, int cap)
+{
+    int v = 0, nd = 0, neg = 0;
+    while (*arg == ' ') arg++;
+    if (!*arg) return snprintf_(o, cap, "ref: %s%d dB (REF offset of the scope, -30..+30)", rad_scope_ref > 0 ? "+" : "", rad_scope_ref);
+    if (*arg == '-' || *arg == '+') neg = *arg++ == '-';
+    while (*arg >= '0' && *arg <= '9' && nd < 3) { v = v * 10 + (*arg++ - '0'); nd++; }
+    if (!nd || *arg || v > 30) return snprintf_(o, cap, "ref: usage: ref [-30..30] (dB)");
+    rad_scope_ref = neg ? -v : v;
+    rad_ui_mark();
+    return snprintf_(o, cap, "ref: %s%d dB", rad_scope_ref > 0 ? "+" : "", rad_scope_ref);
+}
+void rad_mode_next(void)
+{
+    int i = 0;
+    rad_pbt_reset();
+    while (i < 5 && cycle[i] != rad_mode) i++;
+    set_mode(cycle[i < 5 ? (i + 1) % 5 : 0], 0);
+}
+void rad_fil_next(void) { if (rad_tx_st == 2) return; rad_pbt_reset(); rad_fil = rad_fil % 3 + 1; mode_cmd(rad_mode, rad_fil); note_band(); }
+void rad_step_next(void) { rad_step = rad_step >= 10000 ? 10 : rad_step * 10; }
+static void goto_reg(int b)
+{
+    const struct rad_vfo *v = &rad_stack[b][rad_stack_pos[b]];
+    switching = 1;
+    if (v->mode != rad_mode || v->fil != rad_fil) set_mode(v->mode, v->fil);
+    switching = 0;
+    rad_set_freq(v->hz);
+}
+void rad_band_pick(int b)
+{
+    int cur = rad_band_of(rad_hz);
+    if (b < 0 || b >= RAD_NBAND || !rad_on) return;
+    if (cur >= 0) note_band();
+    if (b == cur) rad_stack_pos[b] = (rad_stack_pos[b] + 1) % RAD_NSTACK;
+    goto_reg(b);
+    rad_say("%s register %d/%d", rad_bands[b].name, rad_stack_pos[b] + 1, RAD_NSTACK);
+}
+void rad_band_go(int dir)
+{
+    int cur = rad_band_of(rad_hz), b;
+    if (cur >= 0) { note_band(); b = (cur + dir + RAD_NBAND) % RAD_NBAND; }
+    else if (dir > 0) { b = 0; while (b < RAD_NBAND && rad_bands[b].lo <= rad_hz) b++; if (b == RAD_NBAND) b = 0; }
+    else { b = RAD_NBAND - 1; while (b >= 0 && rad_bands[b].hi >= rad_hz) b--; if (b < 0) b = RAD_NBAND - 1; }
+    goto_reg(b);
+}
+void rad_set_af(int af)
+{
+    if (af < 0) af = 0;
+    if (af > rad_aflimit) af = rad_aflimit;
+    rad_af = af;
+    u8cmd(O705_MSG_SET_AF, af);             /* (muted: the RT-core keeps it for the unmute) */
+}
+void rad_set_mute(int on)
+{
+    if (!on) u8cmd(O705_MSG_SET_AF, rad_af);
+    u8cmd(O705_MSG_SET_MUTE, on != 0);      /* MUTE = AF 0 and the AF gate closed; the S-meter goes on */
+    rad_muted = on != 0;
+}
+void rad_pre_toggle(void) { pre_on = !pre_on; u8cmd(O705_MSG_SET_PREAMP, pre_on); }
+void rad_att_toggle(void)
+{
+    if (rad_hz >= 74800000u && !att_on) { rad_say("ATT: none on the V/UHF path"); return; }
+    att_on = !att_on; u8cmd(O705_MSG_SET_ATT, att_on);
+}
+/* ------------------------------------------------------------------ v12 (M2 step 2): transmit, only through the RT-core's API.
+ * The TX key (status bar, tap) keys the receiver's mode, held = TUNE (the carrier); the mic PTT (EV_KEY MICPTT) keys while it is
+ * held; CW semi break-in (MENU > CW keyer > Break-in > 0) keeps the RT-core ARMED in CW so that the paddle keys it. Every
+ * transmission is a lease: PTT(on, 500 ms) renewed by TX_HEARTBEAT every 150 ms from this loop - if the application stops, the
+ * RT-core's timer interrupt drops the transmitter. TX enable (RT-core key txenable) is RAM only and off at every power-on. */
+int rad_tx_en, rad_tx_st, rad_tx_reason, rad_tx_pct = 10, rad_tx_tune, rad_tx_src, rad_bkin, rad_tx_tmo = 180;
+int rad_tx_flags;                           /* v19: EV_TX_STATE flags (O705_TXF_OUTBAND / O705_TXF_NOLPF): the out-of-band warning, never a block */
+const char *rad_tx_warn_text(void)          /* v19: the warning while transmitting outside the standard bands ("" = none) */
+{
+    if (rad_tx_st != 2 || !(rad_tx_flags & O705_TXF_OUTBAND)) return "";
+    return rad_tx_flags & O705_TXF_NOLPF ? "TX POZA PASMEM - brak filtra LPF" : "TX POZA PASMEM";
+}
+static struct { uint32_t arm_seq, ptt_seq, t_hb, t_arm, t_stop; int arm_mode, arm_band, arm_pct, arm_bkin, armed_ok, arm_refused, ptt_req, meter_was, stop_pend; } TX = { .arm_mode = -1, .meter_was = -1 };   /* (v04: t_stop / stop_pend: a stop is repeated until the RT-core reports it) */
+#define TX_HB_MS   500u
+#define TX_HB_EVERY 150u
+const char *rad_tx_reason_text(int r)
+{
+    static const char *const t[] = { "-", "not enabled (MENU > Receiver > TX enable)", "outside the ham band", "PLL unlocked", "PA supply low",
+                                     "PA temperature", "SWR too high", "PA current", "time-out", "sub-CPU", "lease lost (no heartbeat)", "fault",
+                                     "IF-DSP (no TX / TXERR)", "not ready (receiver / mode)", "aborted" };
+    return r >= 0 && r < (int)(sizeof t / sizeof t[0]) ? t[r] : "?";
+}
+static int tx_mode_ok(int m) { return m == MIF_LSB || m == MIF_USB || m == MIF_CW || m == MIF_CWR || m == MIF_AM || m == MIF_FM; }
+static int is_cw(void) { return rad_mode == MIF_CW || rad_mode == MIF_CWR; }
+static const char *tx_why(int tune)         /* why the application does not even ask (0 = it asks; the RT-core checks again) */
+{
+    if (!rad_tx_en) return rad_tx_reason_text(O705_TXR_BAN);
+    if (!rad_on) return "the receiver is not running";
+    if (!tune && !tx_mode_ok(rad_mode)) return "no transmit in this mode";
+    return 0;
+}
+static void tx_arm(int mode)                /* mode = an O705_MODE_* or O705_TXMODE_TUNE */
+{
+    int b = rad_band_of(rad_hz);
+    struct o705_tx_arm a;
+    /* v19: TX at any frequency (owner 2026-12-14): outside the standard bands the "band" sent is the frequency itself; the RT-core warns, never refuses */
+    memset(&a, 0, sizeof a);
+    a.band_lo_hz = b >= 0 ? rad_bands[b].lo : rad_hz; a.band_hi_hz = b >= 0 ? rad_bands[b].hi : rad_hz; a.power_max_pct = (uint8_t)rad_tx_pct; a.mode = (uint8_t)mode;
+    a.rsv[0] = (uint8_t)((mode == O705_MODE_CW || mode == O705_MODE_CWR) ? rad_bkin : 0);
+    TX.arm_mode = mode; TX.arm_band = b; TX.arm_pct = rad_tx_pct; TX.arm_bkin = a.rsv[0]; TX.armed_ok = 0; TX.arm_refused = 0; TX.t_arm = ms_now();
+    app_cmd(O705_MSG_TX_ARM, &a, sizeof a, &TX.arm_seq);
+}
+static void tx_ptt(int on, int src)
+{
+    struct o705_ptt q = { (uint8_t)(on != 0), (uint8_t)src, (uint16_t)(on ? TX_HB_MS : 0) };
+    app_cmd(O705_MSG_PTT, &q, sizeof q, on ? &TX.ptt_seq : 0);
+    TX.ptt_req = on; TX.t_hb = ms_now();
+}
+static void tx_start(int tune, int src)
+{
+    const char *w = tx_why(tune);
+    if (w) { rad_say("TX disabled: %s", w); return; }
+    tx_arm(tune ? (int)O705_TXMODE_TUNE : (int)to_api[rad_mode]);
+    tx_ptt(1, src);
+    rad_tx_tune = tune; rad_tx_src = src == O705_PTT_SRC_MIC ? 2 : src == O705_PTT_SRC_BT ? 3 : 1;   /* (20261216v05: 3 = the Bluetooth headset) */
+}
+static int tx_keyed(void) { return rad_tx_st == 2 || TX.ptt_req; }
+/* v04 (owner, radio v03: a TUNE started by an accidental touch could not be stopped - the radio had to be switched off): a stop is PTT off
+ * AND TX_ABORT (the RT-core un-keys on either, whatever keyed it), and it is REPEATED from tx_poll every 200 ms while the RT-core still
+ * reports ON (as TX_ABORT: a lost command can no longer leave the carrier on); the lease heartbeat goes only while the application WANTS the
+ * transmission (TX.ptt_req) - before, it ran while the state was ON, so a stop that did not arrive kept the lease alive for ever. */
+int rad_tx_stops;                           /* v04: stops asked (tests) */
+static void tx_stop(void)
+{
+    tx_ptt(0, 0);                           /* (PTT off: back to ARMED; TX_ABORT only if it is still on 200 ms later, tx_poll) */
+    log_printf("radio: TX stop (state %d, src %d, ptt %d)", rad_tx_st, rad_tx_src, TX.ptt_req);
+    rad_tx_src = 0; TX.stop_pend = 1; TX.t_stop = ms_now(); rad_tx_stops++;
+}
+int rad_tx_stop_any(void)                   /* v04: any stop action (a key, the POWER key, a touch, the mic PTT): 1 = it stopped a transmission */
+{
+    if (!tx_keyed()) return 0;
+    tx_stop(); rad_say("TX stopped"); return 1;
+}
+void rad_tx_pressed(void)
+{
+    rad_tx_presses++;
+    if (tx_keyed()) tx_stop(); else tx_start(0, O705_PTT_SRC_SCREEN);
+}
+void rad_tune_pressed(void)
+{
+    rad_tx_presses++;
+    if (tx_keyed()) tx_stop(); else tx_start(1, O705_PTT_SRC_SCREEN);
+}
+void rad_mic_ptt(int down)                  /* v04: a mic PTT edge stops a transmission keyed by anything else (TUNE, the screen, CALL) */
+{
+    log_printf("radio: mic PTT %s (state %d, src %d, ptt %d)", down ? "pressed" : "released", rad_tx_st, rad_tx_src, TX.ptt_req);
+    if (down) { if (!tx_keyed()) tx_start(0, O705_PTT_SRC_MIC); else if (rad_tx_src != 2) tx_stop(); }
+    else if (tx_keyed()) tx_stop();
+}
+void rad_hs_ptt(int down)                   /* 20261216v05: the headset PTT as the mic PTT: a press keys (or stops a transmission keyed by something else);
+                                             * its release stops only a transmission it keyed itself. The RT-core refuses PTT(source BT) unless
+                                             * the headset asks, and un-keys by itself when it stops asking or the headset goes. */
+{
+    log_printf("radio: Bluetooth headset PTT %s (state %d, src %d, ptt %d)", down ? "ON" : "off", rad_tx_st, rad_tx_src, TX.ptt_req);
+    if (down) { if (!tx_keyed()) tx_start(0, O705_PTT_SRC_BT); else if (rad_tx_src != 3) tx_stop(); }
+    else if (tx_keyed() && rad_tx_src == 3) tx_stop();
+}
+static void setting_put(const char *fmt, int v)
+{
+    char kv[O705_SETTING_MAX];
+    memset(kv, 0, sizeof kv); snprintf_(kv, (int)sizeof kv, fmt, v);
+    app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0);
+}
+void rad_tx_enable(int on)
+{
+    setting_put("txenable=%d", on != 0);
+    rad_tx_en = on != 0;                    /* (EV_TX_STATE.ban confirms it) */
+    rad_say(on ? "TX enabled (until power-off)" : "TX disabled");
+}
+void rad_tx_timeout(int s) { rad_tx_tmo = s; setting_put("txtimeout=%d", s); }
+int rad_mic_gain = 25;                      /* v19: 25 % (word 58 byte 0 = 0x40); 50 % until v18 (the RT-core's MICGAIN_DEF too) */
+void rad_tx_micgain(int pct) { rad_mic_gain = pct < 0 ? 0 : pct > 100 ? 100 : pct; setting_put("txmicgain=%d", rad_mic_gain); }
+int rad_tx_bw = 2400;                       /* v20: SSB TX audio upper edge (owner decision 2026-12-14: 2.1 - 2.4 kHz), MENU > TX bandwidth, stored as "ssbbw" */
+void rad_tx_ssbbw(int hz) { rad_tx_bw = hz == 2100 ? 2100 : 2400; setting_put("txbw=%d", rad_tx_bw); }
+/* v21: MENU > Equalizer (IF-DSP 23W): TX EQ (7E 08), RX EQ (7E 09), mic noise gate (7E 07). Stored as eqtx / eqtxl / eqtxm / eqtxh,
+ * eqrx / eqrxl / eqrxm / eqrxh, micgate (application keys); the RT-core's RAM settings are txeq / rxeq "on,L,M,H" and txgate */
+int rad_eq_on[2], rad_eq[2][3], rad_gate = 1;
+void rad_eq_send(int rx)
+{
+    char kv[O705_SETTING_MAX]; int k = rx ? 1 : 0;
+    for (int b = 0; b < 3; b++) rad_eq[k][b] = rad_eq[k][b] < -10 ? -10 : rad_eq[k][b] > 10 ? 10 : rad_eq[k][b];
+    memset(kv, 0, sizeof kv);
+    snprintf_(kv, (int)sizeof kv, "%s=%d,%d,%d,%d", rx ? "rxeq" : "txeq", rad_eq_on[k] != 0, rad_eq[k][0], rad_eq[k][1], rad_eq[k][2]);
+    app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0);
+}
+void rad_tx_gate(int on) { rad_gate = on != 0; setting_put("txgate=%d", rad_gate); }
+void rad_tx_power_changed(void) { if (rad_tx_st == 2 && TX.arm_mode >= 0) tx_arm(TX.arm_mode); }
+void rad_tx_state_text(char *o, int cap)
+{
+    if (!rad_tx_en) { snprintf_(o, cap, "DISABLED (TX enable off)"); return; }
+    if (rad_tx_st == 2) { const char *w = rad_tx_warn_text(); snprintf_(o, cap, "ON (%s)%s%s", rad_tx_tune ? "TUNE" : rad_tx_src == 2 ? "mic PTT" : rad_tx_src == 3 ? "BT headset PTT" : rad_tx_src == 1 ? "TX key" : "CW break-in", w[0] ? " - " : "", w); return; }
+    if (rad_tx_reason) { snprintf_(o, cap, "%s - %s", rad_tx_st ? "armed" : "off", rad_tx_reason_text(rad_tx_reason)); return; }
+    snprintf_(o, cap, "%s", rad_tx_st == 1 ? "armed" : "ready");
+}
+static void tx_meters_end(void)
+{
+    rad_mval[MT_PO] = rad_mval[MT_SWR] = rad_mval[MT_ALC] = rad_mval[MT_ID] = 0;
+    rad_view_meter_reset();                 /* 20261216v05: back to the S-meter at once (rad_meter_shown(); rad_meter_sel never changed) */
+}
+void radio_tx_event(const struct o705_tx_state *s)
+{
+    int prev = rad_tx_st;
+    rad_tx_st = s->state; rad_tx_reason = s->reason; rad_tx_en = !s->ban; rad_tx_flags = s->flags;
+    if (s->state == 2 && prev != 2) {                              /* the TX meters on the meter widget while ON */
+        rad_view_meter_reset();             /* 20261216v05: the TX meter shown (rad_meter_shown(): Po for the S choice) */
+        if (!TX.ptt_req) { rad_tx_src = 0; rad_tx_tune = 0; }    /* (keyed by the paddle: CW break-in) */
+        if (s->flags & O705_TXF_OUTBAND) rad_say("%s", rad_tx_warn_text());       /* v19: warned, transmitting anyway */
+        else if (s->flags & O705_TXF_NOLPF) rad_say("TX <1.8 MHz: brak LPF, 2. harm. ok. -9 dBc");
+        log_printf("radio: TX ON%s%s", s->flags & O705_TXF_OUTBAND ? " - " : "", rad_tx_warn_text());
+    }
+    if (s->state != 2 && prev == 2) {
+        tx_meters_end(); TX.ptt_req = 0; rad_tx_src = 0;
+        if (s->reason && s->reason != O705_TXR_ABORT) rad_say("TX off: %s", rad_tx_reason_text(s->reason));
+        log_printf("radio: TX off (state %d reason %d)", s->state, s->reason);
+    }
+    if (s->state == 0) { TX.armed_ok = 0; if (!s->reason || s->reason == O705_TXR_BAN) TX.arm_mode = -1; }
+    rad_ui_mark();
+}
+static int tx_ack(uint32_t seq, int status, int detail)    /* 1 = the ACK of a TX_ARM / PTT of ours */
+{
+    static const char *const st_n[] = { "OK", "EINVAL", "EUNKNOWN", "EVERSION", "ERANGE", "ESTATE", "EBUSY", "ENOLEASE", "EDENIED", "EIO", "ETIMEOUT", "ENOSPC", "ENOTIMPL" };
+    if (seq == TX.arm_seq && TX.arm_seq) {
+        TX.arm_seq = 0;
+        if (status == O705_OK) { TX.armed_ok = 1; return 1; }
+        TX.arm_refused = 1;
+        rad_say("TX disabled: %s", status == O705_EDENIED ? rad_tx_reason_text(detail) : status == O705_ERANGE ? "no transmit in this mode" : status < 13 ? st_n[status] : "?");
+        return 1;
+    }
+    if (seq == TX.ptt_seq && TX.ptt_seq) {
+        TX.ptt_seq = 0;
+        if (status == O705_OK) return 1;
+        TX.ptt_req = 0; rad_tx_src = 0;
+        if (!(TX.arm_refused && detail == O705_TXR_STATE)) rad_say("TX disabled: %s", status == O705_EDENIED ? rad_tx_reason_text(detail) : status < 13 ? st_n[status] : "?");
+        return 1;
+    }
+    return 0;
+}
+static void tx_poll(uint32_t t)
+{
+    int bk = rad_tx_en && rad_bkin && is_cw() && rad_on;     /* (v19: at any frequency) */
+    if ((TX.ptt_req || (rad_tx_st == 2 && !TX.stop_pend && !rad_tx_src) || (bk && rad_tx_st == 1)) && t - TX.t_hb >= TX_HB_EVERY) { TX.t_hb = t; app_cmd(O705_MSG_TX_HEARTBEAT, 0, 0, 0); }   /* (v04: not after a stop; CW break-in keyed by the paddle: src 0) */
+    if (TX.stop_pend) {                     /* v04: the stop again every 200 ms until the RT-core reports the transmission off */
+        if (rad_tx_st != 2 && !TX.ptt_req) TX.stop_pend = 0;
+        else if (t - TX.t_stop >= 200u) { TX.t_stop = t; app_cmd(O705_MSG_TX_ABORT, 0, 0, 0); log_printf("radio: TX still on after a stop: TX_ABORT again"); }
+    }
+    if (bk && rad_tx_st != 2 && !TX.ptt_req && !TX.arm_seq) {    /* CW semi break-in: ARMED in the receiver's CW mode with the delay */
+        int mode = to_api[rad_mode], b = rad_band_of(rad_hz);
+        int same = TX.arm_mode == mode && TX.arm_band == b && TX.arm_pct == rad_tx_pct && TX.arm_bkin == rad_bkin;
+        if ((!same || (rad_tx_st == 0 && !TX.arm_refused)) && t - TX.t_arm >= 500u) tx_arm(mode);
+    }
+}
+void rad_agc_next(void)
+{
+    rad_agc = rad_agc == MIF_AGC_FAST ? MIF_AGC_MID : rad_agc == MIF_AGC_MID ? MIF_AGC_SLOW : rad_agc == MIF_AGC_SLOW ? MIF_AGC_OFF : MIF_AGC_FAST;
+    u8cmd(O705_MSG_SET_AGC, rad_agc);       /* (MIF_AGC_* = enum o705_agc) */
+}
+void rad_agc_set_off(void) { rad_agc = MIF_AGC_OFF; u8cmd(O705_MSG_SET_AGC, rad_agc); }
+void rad_set_rf(int rf) { rad_rf = rf < 0 ? 0 : rf > 255 ? 255 : rf; u8cmd(O705_MSG_SET_RF, rad_rf); }
+void rad_set_sql(int sql) { rad_sql = sql < 0 ? 0 : sql > 255 ? 255 : sql; u8cmd(O705_MSG_SET_SQL, rad_sql); }
+void rad_knob(int counts)                   /* DIAL-B: AF 1 per count; RF / SQL 4 per count */
+{
+    if (rad_kfn == RAD_KF_RF) rad_set_rf(rad_rf + 4 * counts);
+    else if (rad_kfn == RAD_KF_SQL) rad_set_sql(rad_sql + 4 * counts);
+    else rad_set_af(rad_af + counts);
+}
+void rad_nb_toggle(void) { rad_nb = !rad_nb; u8cmd(O705_MSG_SET_NB, rad_nb ? 5 : 0); }
+void rad_nr_toggle(void) { rad_nr = !rad_nr; u8cmd(O705_MSG_SET_NR, rad_nr ? 8 : 0); }
+static int pb_base(int *lo, int *hi)
+{
+    static const int16_t ssb[3][2] = { { 0, 3000 }, { 300, 2700 }, { 600, 2400 } }, am[3][2] = { { -4500, 4500 }, { -3000, 3000 }, { -1500, 1500 } };
+    int f = (rad_fil >= 1 && rad_fil <= 3 ? rad_fil : 2) - 1;
+    if (rad_mode == MIF_USB || rad_mode == MIF_LSB) { *lo = ssb[f][0]; *hi = ssb[f][1]; return 1; }
+    if (rad_mode == MIF_AM) { *lo = am[f][0]; *hi = am[f][1]; return 1; }
+    return 0;
+}
+int rad_pbt(int width, int shift)
+{
+    struct o705_set_pbt p;
+    int lo, hi;
+    if (!rad_on || !pb_base(&lo, &hi)) { rad_say("WIDTH / SHIFT: SSB and AM only (CW / FM later)"); return -1; }
+    if (width && width < 100) width = 100;
+    if (width > 8000) width = 8000;
+    if (shift < -2000) shift = -2000;
+    if (shift > 2000) shift = 2000;
+    p.width_hz = (uint16_t)width; p.shift_hz = (int16_t)shift;
+    app_cmd(O705_MSG_SET_PBT, &p, sizeof p, 0);
+    rad_width = width; rad_shift = shift;
+    return 0;
+}
+void rad_pbt_knob(int counts)
+{
+    int lo, hi;
+    if (!pb_base(&lo, &hi)) { rad_pbt(0, 0); return; }
+    if (rad_pbt_fn) rad_pbt((rad_width ? rad_width : hi - lo) + 50 * counts, rad_shift);
+    else rad_pbt(rad_width, rad_shift + 25 * counts);
+}
+void rad_pbt_reset(void)
+{
+    if (rad_width || rad_shift) { struct o705_set_pbt p = { 0, 0 }; app_cmd(O705_MSG_SET_PBT, &p, sizeof p, 0); }
+    rad_width = rad_shift = 0;
+}
+void rad_vfo_swap(void)
+{
+    struct rad_vfo was = { rad_hz, (uint8_t)rad_mode, (uint8_t)rad_fil }, to = rad_other;
+    if (!rad_on) return;
+    if (!to.hz) to = was;
+    note_band();
+    switching = 1;
+    if (to.mode != rad_mode || to.fil != rad_fil) set_mode(to.mode, to.fil);
+    switching = 0;
+    rad_other = was; rad_vfo ^= 1;
+    rad_set_freq(to.hz);
+}
+void rad_vfo_copy(void) { rad_other.hz = rad_hz; rad_other.mode = (uint8_t)rad_mode; rad_other.fil = (uint8_t)rad_fil; rad_say("VFO %c = VFO %c", rad_vfo ? 'A' : 'B', rad_vfo ? 'B' : 'A'); }
+void rad_backlight(int level)
+{
+    level = level < 1 ? 1 : level > 100 ? 100 : level;
+    rad_bl = level;
+    u8cmd(O705_MSG_BACKLIGHT, level);
+}
+
+/* ---- the calibrated S-meter (docs/SMETER_CAL.md): the RT-core's dBm x 10 (its calibration table); IARU R1 text and scale here */
+static int s_ext, s_le;                     /* v13: EV_METER s_raw flags: the level extended below the raw floor by PAVG, at the extension's floor */
+int rad_s_low(void) { return s_ext ? s_le : rad_meter.raw < O705_SM_FLOOR_RAW; }
+int rad_s_dbm10(int *floor) { if (floor) *floor = rad_s_low(); return dbm10_last; }
+void rad_s_text(char *o, int cap)
+{
+    int fl, d = rad_s_dbm10(&fl), n;
+    char s[12];
+    smeter_text(rad_hz, d, s, sizeof s);
+    n = snprintf_(o, cap, "%s%s", fl ? "\x7f" : "", s);
+    if (rad_dbm && n < cap) snprintf_(o + n, cap - n, " %s%d%s", fl ? "\x7f" : "", (d - (d < 0 ? 5 : -5)) / 10, "dBm");
+}
+int rad_s_scale(void)
+{
+    if (!rad_on || !rad_meter_hz || rad_meter_r != MIF_OK || mif_held()) return 0;     /* (v09: below the floor = the floor position, dimmed) */
+    return smeter_scale(rad_hz, rad_s_dbm10(0));
+}
+int rad_s_floor(void) { return rad_on && rad_meter_r == MIF_OK && !mif_held() && rad_s_low(); }   /* v09: at or below the meter's floor */
+
+/* ---- the panorama: the RT-core's scope stream (STREAM_OPEN scope, SCOPE_CFG, EV_SCOPE records in its own ring) */
+/* v23: the wide spans are the USABLE widths the IF-DSP (25A) now spreads its 240 bins over (docs/WIDE_SCOPE.md 4); v08..v22 showed the
+ * link rate fs (204.8 k .. 6.45 M) as the span: the bins covered fs, the FPGA filters pass about half of it - radio v22, "205 kHz": ~110 kHz
+ * of signal, the sides black */
+static const int32_t span_hz_t[RAD_NSPAN] = { 48000, 24000, 12000, 6000, 100000, 250000, 500000, 1000000, 2000000 };
+static const uint8_t zoom_order[RAD_NSPAN] = { 8, 7, 6, 5, 4, 0, 1, 2, 3 };
+int rad_span_hz(int span) { return span_hz_t[span < 0 || span >= RAD_NSPAN ? 0 : span]; }
+const char *rad_span_text(int span)
+{
+    static const char *const t[RAD_NSPAN] = { "48 kHz", "24 kHz", "12 kHz", "6 kHz", "100 kHz", "250 kHz", "500 kHz", "1 MHz", "2 MHz" };
+    return t[span < 0 || span >= RAD_NSPAN ? 0 : span];
+}
+int rad_widespan = 1;                       /* v24: the wide spans are ordinary choices (owner 2026-12-14: "not a separate test option"); v08..v23 only with widespan=1 */
+int rad_span_ok(int span) { return span >= 0 && span < RAD_NSPAN && (rad_hz <= 25000000u || span <= 5); }   /* (v24: no widespan gate) */
+int rad_zoom_level(int span) { for (int i = 0; i < RAD_NSPAN; i++) if (zoom_order[i] == span) return i; return 5; }
+int rad_span_of_level(int lvl)
+{
+    lvl = lvl < 0 ? 0 : lvl >= RAD_NSPAN ? RAD_NSPAN - 1 : lvl;
+    while (lvl < RAD_NSPAN - 1 && !rad_span_ok(zoom_order[lvl])) lvl++;
+    return zoom_order[lvl];
+}
+int mif_scope(int rate, int span, int avg)
+{
+    if (!rate) { struct o705_set_u8 c = { O705_RING_SCOPE, { 0, 0, 0 } }; return app_cmd(O705_MSG_STREAM_CLOSE, &c, sizeof c, 0) ? MIF_E_LINK : MIF_OK; }
+    {
+        struct o705_scope_cfg c = { (uint8_t)span, (uint8_t)avg, { 0, 0 } };
+        struct o705_stream_open o = { O705_STREAM_SCOPE, O705_RING_SCOPE, O705_SCOPE_FMT_240, 0, (uint32_t)(10 * rate) };
+        if (app_cmd(O705_MSG_SCOPE_CFG, &c, sizeof c, 0)) return MIF_E_LINK;
+        return app_cmd(O705_MSG_STREAM_OPEN, &o, sizeof o, 0) ? MIF_E_LINK : MIF_OK;
+    }
+}
+uint32_t scope_records, scope_bad;
+int mif_scope_frame(uint8_t bins[MIF_SCOPE_BINS], unsigned *span, unsigned *flags, uint32_t *frames)
+{
+    uint8_t m[O705_MSG_MAX]; int n, got = 0;
+    const struct o705_hdr *h = (const void *)m;
+    while ((n = api_stream_get(O705_RING_SCOPE, m, sizeof m)) > 0) {    /* the newest frame wins (older ones: the RT-core was faster) */
+        const struct o705_scope_frame *f = (const void *)(m + sizeof *h);
+        if (h->type != O705_EV_SCOPE || n < (int)(sizeof *h + sizeof *f) || f->nbins != MIF_SCOPE_BINS) { scope_bad++; continue; }
+        memcpy(bins, f->bins, MIF_SCOPE_BINS);
+        if (span) *span = f->span;
+        if (flags) *flags = f->flags;
+        scope_records++; got = 1;
+    }
+    if (frames) *frames = scope_records;
+    return got && rad_scope;                /* (records after a close: dropped) */
+}
+int rad_scope_strip(void)
+{
+    if (!rad_on || !cap_scope) return -1;
+    if (rad_scope) return 0;
+    if (mif_scope(rad_scope_rate, rad_span, 1) != MIF_OK) return -1;
+    rad_scope = 1; rad_ui_fresh();
+    return 0;
+}
+static void span_check(void)
+{
+    if (rad_span_ok(rad_span)) return;
+    rad_span = 5;
+    if (rad_scope) mif_scope(rad_scope_rate, rad_span, 1);
+    rad_say("span %s: above 25 MHz the IF window is about 1 MHz", rad_span_text(rad_span));
+}
+int rad_scope_set(int on)
+{
+    if (!rad_on) return -1;
+    if (on && !cap_scope) { rad_say("scope: not in this receiver (no scope stream)"); return -1; }
+    if (mif_scope(on ? rad_scope_rate : 0, rad_span, 1) != MIF_OK) { rad_say("scope: command queue full"); return -1; }
+    rad_scope = on;
+    if (on) ui_go(SC_SCOPE);
+    else if (ui_cur == SC_SCOPE) ui_go(ui_home);
+    rad_ui_fresh();
+    return 0;
+}
+void rad_span_next(void)
+{
+    int l = rad_zoom_level(rad_span);
+    rad_span = l >= RAD_NSPAN - 1 ? rad_span_of_level(0) : rad_span_of_level(l + 1);
+    if (rad_scope) mif_scope(rad_scope_rate, rad_span, 1);
+}
+void rad_rate_next(void) { rad_scope_rate = rad_scope_rate % 3 + 1; if (rad_scope) mif_scope(rad_scope_rate, rad_span, 1); }
+
+/* ------------------------------------------------------------------ on / off */
+static int start_af(void) { return rad_cfg_af < 0 ? 0 : rad_cfg_af > rad_aflimit ? rad_aflimit : rad_cfg_af; }
+static void wanted(void)                    /* what the operator has, before RX_START (the RT-core keeps it for the start) */
+{
+    freq_cmd(rad_hz); mode_cmd(rad_mode, rad_fil);
+    u8cmd(O705_MSG_SET_AGC, rad_agc);
+    if (rad_rf != 255) u8cmd(O705_MSG_SET_RF, rad_rf);
+    if (rad_sql) u8cmd(O705_MSG_SET_SQL, rad_sql);
+    if (rad_nb) u8cmd(O705_MSG_SET_NB, 5);
+    if (rad_nr) u8cmd(O705_MSG_SET_NR, 8);
+    if (pre_on) u8cmd(O705_MSG_SET_PREAMP, 1);
+    if (att_on) u8cmd(O705_MSG_SET_ATT, 1);
+    /* the start's audio (20261215v06, owner: start unmuted): in the RT-core before RX_START, so the start block has it already */
+    if (rad_bootmute) { u8cmd(O705_MSG_SET_AF, 0); u8cmd(O705_MSG_SET_MUTE, 1); }
+    else { u8cmd(O705_MSG_SET_AF, start_af()); u8cmd(O705_MSG_SET_MUTE, cfg_mute); }
+}
+void rad_ui_start(void)
+{
+    if (rad_on || rx_pending) return;
+    wanted();
+    app_m.rx_status = -1; rx_pending = 1;   /* (no ACK yet) */
+    app_cmd(O705_MSG_RX_START, 0, 0, &app_m.rx_seq);
+    rad_say("receiver starting ...");
+}
+void rad_ui_stop(void) { app_cmd(O705_MSG_RX_STOP, 0, 0, 0); rad_scope = 0; }
+void radio_rx_started(void)                 /* RX_START answered OK */
+{
+    rad_t_start = ms_now(); rad_meter_r = MIF_E_OFF;
+    if (streq(rad_msg, "receiver starting ...")) rad_msg[0] = 0;  /* (any other message said during the start stays) */
+    if (!rad_bootmute) { rad_af = start_af(); rad_muted = cfg_mute != 0; log_printf("radio: power-on: AF %d%s (bootmute=0)", rad_af, cfg_mute ? " and MUTE (mute=1)" : ""); }   /* (sent before RX_START: wanted) */
+    else { rad_af = 0; rad_muted = 1; log_printf("radio: power-on: AF 0 and MUTE (bootmute=1, the night rule)"); }
+    if (rad_width || rad_shift) rad_pbt(rad_width, rad_shift);
+    {   /* 20261216v03 (owner 2026-12-16 "wylacz tx disabled"): TX enabled at every power-on, once; MENU > TX enable still turns it off */
+        static int txboot_done;
+        if (rad_txboot && !txboot_done) { setting_put("txenable=%d", 1); rad_tx_en = 1; log_printf("radio: power-on: TX enabled (txboot=1)"); }
+        txboot_done = 1;
+    }
+    if ((rad_scope || rad_scopeauto) && cap_scope) rad_scope = mif_scope(rad_scope_rate, rad_span, 1) == MIF_OK;
+    else rad_scope = 0;
+    if (app_cwset.practice) cw_send();
+    app_cmd(O705_MSG_CAPS_GET, 0, 0, 0);    /* (the side-tone capability is known once the IF-DSP runs) */
+    rad_ui_fresh();
+}
+
+/* ------------------------------------------------------------------ events */
+void radio_state_event(const struct o705_state *s)
+{
+    int on = s->rx == O705_RX_RUNNING || s->rx == O705_RX_HELD;
+    if (on != rad_on) { rad_on = on; if (!on) rad_scope = 0; rad_ui_fresh(); }
+    held = s->rx == O705_RX_HELD;
+    tuned = (s->flags & O705_ST_TUNED) != 0;
+    if (s->hz && s->hz != rad_hz) { rad_hz = s->hz; note_band(); }
+    rad_band = rad_band_of(rad_hz);
+    if (s->mode < 14 && from_api(s->mode) != rad_mode && s->rx != O705_RX_STARTING) { rad_mode = from_api(s->mode); }
+    if (s->filter >= 1 && s->filter <= 3) rad_fil = s->filter;
+    pre_on = (s->flags & (O705_ST_PRE1 | O705_ST_PRE2)) != 0; att_on = (s->flags & O705_ST_ATT) != 0;
+    rad_nb = (s->flags & O705_ST_NB) != 0; rad_nr = (s->flags & O705_ST_NR) != 0;
+    rad_muted = (s->flags & O705_ST_MUTED) != 0;
+    if (on) rad_agc = (s->flags & O705_ST_AGC_MASK) >> 8;     /* (before RX runs the operator's value is the one: sent with RX_START) */
+    if (s->rx == O705_RX_FAILED) { static const char *const w[] = { "", "image CRC", "PWRS refused", "FPGA", "IF-DSP", "IF-DSP link", "RF path", "sub-CPU" };
+                                   rad_say("RX FAILED: %s", s->why < 8 ? w[s->why] : "?"); }
+    rad_ui_mark();
+}
+void radio_meter_event(const struct o705_meter *m)
+{
+    /* v05 (radio 20261215v04: the S-meter at full scale after every transmission): a transmitter record (vin / iin O705_NA16, s_raw 0 and
+     * dbm_x10 0) is never an S reading, whatever our state says - one that came before EV_TX_STATE 2 was taken for 0 dBm and the hidden S
+     * needle ran to full scale while transmitting. The S reading (and the needle) stays at its value of before the transmission until
+     * the receiver's first reading after it (the RT-core sends none in its settle window, rx.c RX_SETTLE_MS); a receive record is never
+     * taken for the TX meters either. */
+    int txrec = m->vin_mv == O705_NA16 || m->iin_ma == O705_NA16 || (!m->s_raw && !m->dbm_x10);
+    if (txrec) {                                                   /* v12: the TX meters while ON (s_raw 0: the S-meter keeps its last value) */
+        int alc = m->alc > 1023 ? 1023 : m->alc;
+        if (rad_tx_st != 2) return;                                /* v05: (not ON: no TX meter, no S reading) */
+        rad_mval[MT_PO] = m->po_x10w; rad_mval[MT_SWR] = (m->swr_x100 + 5) / 10; rad_mval[MT_ALC] = alc * 100 / 1023; rad_mval[MT_ID] = m->id_ma;
+    } else if (rad_tx_st != 2) {
+        rad_meter.raw = m->s_raw & O705_SM_RAW_MASK; s_ext = (m->s_raw & O705_SM_EXT) != 0; s_le = (m->s_raw & O705_SM_LE) != 0;   /* v13 */
+        rad_meter.polls++; dbm10_last = m->dbm_x10; rad_meter_r = MIF_OK;
+    }
+    if (m->vin_mv && m->vin_mv != O705_NA16) pw.vin_mv = m->vin_mv;
+    if (m->vd_mv && m->vd_mv != O705_NA16) vd_mv = m->vd_mv;
+}
+void radio_power_event(const struct o705_power *p)
+{
+    pw.vin_mv = p->vin_mv == O705_NA16 ? 0 : p->vin_mv;
+    vd_mv = p->vd_mv == O705_NA16 || !p->vd_mv ? -1 : p->vd_mv;
+    pwr = *p; pwr_have = 1;                                         /* 20261216: Iin / Ibat / the charge state */
+}
+/* 20261216: the charge state in one line (MENU > System "Charger"): "FAST 0.19A, 7.99V, temp ok" / "FULL, 8.31V" / "wait: hot" /
+ * "stopped: time limit" / "fault: charger" / "off". The current is the charger's ADC (64 mA steps) when given, else the programmed one;
+ * the pack voltage the charger's ADC VBAT when given, else BTVIN; the temperature as ok / cold / hot (no degrees: the NTC's curve is
+ * not verified). */
+int rad_charger_text(char *o, int cap)
+{
+    static const char *const hn[] = { "no supply", "no pack", "hot", "cold", "no temperature", "DC out of range", "sense", "charger", "CHG_OK low" };
+    static const char *const tn[] = { "temp ok", "cold", "hot", "temp not fed" };
+    unsigned mv, ma; const char *h = "";
+    if (!pwr_have) return snprintf_(o, cap, "?");
+    mv = pwr.vbat_mv != O705_NA16 ? pwr.vbat_mv : pwr.pack_mv != O705_NA16 ? pwr.pack_mv : 0;
+    ma = pwr.ichg_ma != O705_NA16 && pwr.ichg_ma ? pwr.ichg_ma : pwr.ichg_set_ma;
+    for (int i = 0; i < 9; i++) if (pwr.hold >> i & 1) { h = hn[i]; break; }
+    switch (pwr.charge) {
+    case O705_CHG_PRE: case O705_CHG_FAST:
+        return snprintf_(o, cap, "%s %u.%02uA, %u.%02uV, %s", pwr.charge == O705_CHG_PRE ? "PRE" : "FAST", ma / 1000u, ma % 1000u / 10u, mv / 1000u, mv % 1000u / 10u,
+                         pwr.temp_state < 4 ? tn[pwr.temp_state] : "temp ?");
+    case O705_CHG_FULL: return snprintf_(o, cap, "FULL, %u.%02uV", mv / 1000u, mv % 1000u / 10u);
+    case O705_CHG_WAIT: return snprintf_(o, cap, "wait: %s", h[0] ? h : "?");
+    case O705_CHG_IDLE: return snprintf_(o, cap, "idle%s%s", h[0] ? ": " : "", h);
+    case O705_CHG_TIMEOUT: return snprintf_(o, cap, "stopped: time limit");
+    case O705_CHG_FAULT: return snprintf_(o, cap, "fault: charger");
+    default: return snprintf_(o, cap, "off");
+    }
+}
+void radio_caps_event(const struct o705_caps *c)
+{
+    cap_scope = (c->flags & O705_CAP_SCOPE) != 0;
+    rad_stone_cap = (c->flags & O705_CAP_STONE) != 0;
+}
+static const char *const st_name[] = { "OK", "EINVAL", "EUNKNOWN", "EVERSION", "ERANGE", "ESTATE", "EBUSY", "ENOLEASE", "EDENIED", "EIO", "ETIMEOUT", "ENOSPC", "ENOTIMPL" };
+void radio_ack(uint32_t seq, int status, int detail)
+{
+    if (tx_ack(seq, status, detail)) return;                         /* v12: TX_ARM / PTT of ours */
+    if (seq == app_m.rx_seq && app_m.rx_seq) {
+        app_m.rx_status = status; rx_pending = 0;
+        if (status == O705_OK) radio_rx_started();
+        else rad_say("receiver not started (%s)", status < 13 ? st_name[status] : "?");
+        return;
+    }
+    if (status != O705_OK && status != O705_ESTATE) { app_m.nacks++; log_printf("radio: command seq %u refused: %s", seq, status < 13 ? st_name[status] : "?"); }
+}
+void radio_poll(uint32_t t)
+{
+    static uint32_t t_retune;
+    if (!rad_stack[0][0].hz) stack_init();
+    tx_poll(t);                                                     /* v12: heartbeat, CW break-in arming */
+    if (rad_on && !tuned && t - t_retune >= 2000u) { t_retune = t; freq_cmd(rad_hz); }    /* (deaf without its tuning word: once more) */
+    {   /* v04: the scope on here but not in the RT-core (EV_STATE without O705_ST_SCOPE) for 2 s: open it again */
+        static uint32_t t_sc; static int n_reopen;
+        if (!(rad_on && rad_scope && cap_scope) || (app_m.st.flags & O705_ST_SCOPE)) t_sc = t;
+        else if (t - t_sc >= 2000u) { t_sc = t; n_reopen++; log_printf("radio: scope stream not open in the RT-core: STREAM_OPEN again (%d)", n_reopen); mif_scope(rad_scope_rate, rad_span, 1); }
+    }
+}
+
+/* ------------------------------------------------------------------ CW keyer practice (the keyer runs in the RT-core) */
+struct app_cw app_cwset = { 3, 20, 50, 30, 0, 0, 60, 600 };
+int cw_key_down, cw_tone_kind; char cw_text[24];
+void cw_send(void)
+{
+    struct o705_cw c;
+    memset(&c, 0, sizeof c);
+    c.mode = app_cwset.mode; c.wpm = app_cwset.wpm; c.weight = app_cwset.weight; c.ratio = app_cwset.ratio; c.reverse = app_cwset.reverse;
+    c.debounce_ms = 2; c.practice = app_cwset.practice; c.level_pct = app_cwset.level; c.pitch_hz = app_cwset.pitch; c.dot_mem = 1; c.dash_mem = 1;
+    app_cmd(O705_MSG_SET_CW, &c, sizeof c, 0);
+}
+void ui_cw_event(const struct o705_cw_ev *e)
+{
+    static uint32_t t_note;
+    cw_key_down = e->key; cw_tone_kind = e->tone;
+    if (e->ch) { int n = ustrlen(cw_text); if (n >= (int)sizeof cw_text - 1) { memmove(cw_text, cw_text + 8, sizeof cw_text - 8); n -= 8; } cw_text[n] = (char)e->ch; cw_text[n + 1] = 0; }
+    if (e->key && e->practice && rad_tx_st != 2 && (!t_note || ms_now() - t_note >= 4000u)) { t_note = ms_now() | 1; rad_say(rad_tx_en ? "practice %s" : "TX disabled - practice %s", cw_text); }
+}
+
+/* ------------------------------------------------------------------ the page: every pass */
+void rad_ui_poll(uint32_t t)
+{
+    radio_poll(t);
+    rad_ui_enter();
+    rad_meter_physics(t);
+    rad_ui_input(t);
+    rad_ui_draw(t);
+}

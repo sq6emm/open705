@@ -1,0 +1,22 @@
+# 04 Menu - docs/ui_ref/Menu.dc.html halved: the setting groups as tiles (tap = open; MULTI = select, push = open)
+screen MENU
+label  title  0   0  140 26 text=MENU fg=accent font=big tap=back
+label  saved  140 0  336 26 bind=saved fg=dim align=r
+sep    s1     0   26 480 1
+tile   g0    2   30  116 64 bind=menu.tile:0 tap=group.open:0
+tile   g1    121 30  116 64 bind=menu.tile:1 tap=group.open:1
+tile   g2    240 30  116 64 bind=menu.tile:2 tap=group.open:2
+tile   g3    359 30  116 64 bind=menu.tile:3 tap=group.open:3
+tile   g4    2   98  116 64 bind=menu.tile:4 tap=group.open:4
+tile   g5    121 98  116 64 bind=menu.tile:5 tap=group.open:5
+tile   g6    240 98  116 64 bind=menu.tile:6 tap=group.open:6
+tile   g7    359 98  116 64 bind=menu.tile:7 tap=group.open:7
+tile   g8    2   166 116 64 bind=menu.tile:8 tap=group.open:8
+tile   g9    121 166 116 64 bind=menu.tile:9 tap=group.open:9
+sep    s2     0   234 480 1
+key    k1     4   238 75 32 text=BACK tap=back
+key    k2     83  238 75 32 text=SAVE tap=cfg.save
+key    k3     162 238 75 32 text=THEME tap=theme.next
+key    k4     241 238 75 32 text=BAND tap=screen:BAND
+key    k5     320 238 75 32 text=XVTR tap=screen:XVTR
+key    k6     399 238 77 32 text=F-INP tap=freq.entry

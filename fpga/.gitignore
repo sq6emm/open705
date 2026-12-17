@@ -1,0 +1,8 @@
+sim/build/
+sim/work/
+quartus/output_files/
+quartus/db/
+quartus/incremental_db/
+__pycache__/
+quartus/reports/*.rpt
+sim/*.log

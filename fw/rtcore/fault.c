@@ -1,0 +1,48 @@
+/* open705 product firmware - CPU faults. Every exception ends here (start.S exc_common -> fault_c): a record in the
+ * no-init area (shown on the next start's home screen), safe_state(), then a watchdog reset into the bootloader.
+ * Before confirm() that start counts as failed (3 in a row: bootloader menu); after it the radio simply restarts.
+ * No resume, no skipping of steps (diag does that for its tests; the product must not run on in an unknown state). */
+#include "rt.h"
+
+struct regs exc_regs;
+const char *volatile fw_step = "entry";
+static const char *const names[] = { "?", "undefined instruction", "svc", "prefetch abort", "data abort", "reserved", "irq", "fiq" };
+const char *exc_name(int kind) { return (kind >= 1 && kind <= 7) ? names[kind] : names[0]; }
+
+int fault_dg_recover(struct regs *r, int kind);     /* M3: below */
+void fault_c(struct regs *r, int kind)
+{
+    if (fault_dg_recover(r, kind)) return;                          /* M3: a fault of the decoders only (never returns when taken) */
+    volatile struct fw_crumb *c = FW_CRUMB;
+    c->magic = FW_CRUMB_MAGIC; c->kind = (uint32_t)kind; c->pc = r->pc; c->lr = r->lr;
+    c->addr = kind == EXC_DABT ? read_dfar() : kind == EXC_PABT ? read_ifar() : 0;
+    c->step = (uint32_t)fw_step;
+    safe_state();
+    log_printf("FAULT %s pc=%08x lr=%08x addr=%08x in step %s: watchdog reset", exc_name(kind), r->pc, r->lr, c->addr, fw_step);
+    plat_reset();
+}
+
+/* M3 (docs/M3_PLAN.md WP1, dg.h dg_in_poll): a CPU fault INSIDE the decoders (dg_poll running in SVC mode, the faulting mode SVC -
+ * not the 1 kHz IRQ) is theirs alone: the library state is forgotten (dg_fault: re-initialised 0.5 s later) and the main loop goes on
+ * from dg_poll's caller. Any other fault keeps the rule above (safe state, record, reset). Counted in dg_faults, logged. */
+#include "dg.h"
+int  svc_setjmp(uint32_t *jb);
+void svc_longjmp(uint32_t *jb, int v);
+static uint32_t dg_jb[12];
+uint32_t dg_faults, dg_fault_pc;
+void dg_poll_guarded(void)
+{
+    if (svc_setjmp(dg_jb)) { dg_in_poll = 0; return; }             /* (back from a decoder fault) */
+    dg_poll();
+}
+int fault_dg_recover(struct regs *r, int kind)
+{
+    if (!dg_in_poll || (r->cpsr & 0x1Fu) != 0x13u || (kind != EXC_DABT && kind != EXC_PABT && kind != EXC_UNDEF)) return 0;
+    dg_faults++; dg_fault_pc = r->pc;
+    dg_in_poll = 0;
+    log_printf("FAULT in the decoders (dg_poll): %s pc=%08x addr=%08x - decoder state dropped, main loop continues (%u)", exc_name(kind), r->pc,
+               kind == EXC_DABT ? read_dfar() : kind == EXC_PABT ? read_ifar() : 0u, dg_faults);
+    dg_fault();
+    svc_longjmp(dg_jb, 1);
+    return 1;                                                       /* (not reached) */
+}

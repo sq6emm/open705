@@ -1,0 +1,7 @@
+# the knob popup: over the screen while a knob turns (AF volume, RF gain, squelch, PBT shift / width), gone 1.8 s after the last
+# change; also when the AF/RF-SQL push changes the knob function. Binds: pop.name, pop.value, pop.level (a bar's per mille).
+screen POPUP
+box    win    80  142 320 84 bg=key bd=accent
+label  name   94  148 190 26 bind=pop.name font=big bg=key
+label  value  284 148 104 26 bind=pop.value font=big align=r bg=key fg=accent
+bar    level  94  182 292 30 bind=pop.level fg=cyan bg=key

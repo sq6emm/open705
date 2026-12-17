@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""Emulation tests of the product firmware's start (fw/, out/open705_fw.fwm): group `fw`, suite `fw-boot`
+(docs/PRODUCT_FW_PLAN.md 5.1).
+
+    ./dk.sh test python3 emu/fw/test_fw_boot.py [test ...]
+
+The image is handed over exactly as the open bootloader does (emu/diag/rig.py: payload at its load address, SVC mode,
+IRQ/FIQ masked, MMU off, r0 = 0, r1 = 0x20004000 with a service block whose confirm() is a stub that counts its calls).
+Cases: hand-over state and home screen; confirm() exactly once after 2 s of main-loop life; nothing in
+0x20000000-0x20004FFF touched before confirm() returns (only the service block itself is read); a crash loop (fault or
+stall before 2 s) never confirms, so three starts in a row reach the bootloader's limit of 3 unconfirmed; the charge-only
+start; no SD card -> built-in defaults. Every case also checks: no violation of the board policy, PWRS never raised, no
+SPI-flash command, no I2C (so no EEPROM) access at all."""
+import json, os, struct, sys, time, zlib
+HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
+sys.path.insert(0, os.path.join(EMU, "diag"))
+import rig, svcemu
+from rig import Session
+from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_HOOK_CODE, UC_MEM_WRITE
+from unicorn.arm_const import UC_ARM_REG_PC
+
+rig.FWM = os.environ.get("FW_FWM") or os.path.join(ROOT, "out", "open705_fw.fwm")     # (FW_FWM / FW_BUILD: another image, e.g. an agent's build)
+rig.BUILD = os.environ.get("FW_BUILD") or os.path.join(ROOT, "build", "fw")
+sys.path.insert(0, HERE)
+import gicfw                                        # M2: the 1 kHz OSTM0 interrupt of TX_BUILD=1 images
+_load_syms = svcemu.load_syms                       # the rig reads <BUILD>/diag.sym: give it the product's symbol file
+svcemu.load_syms = lambda p: _load_syms(os.path.join(rig.BUILD, "fw.sym") if p.endswith("diag.sym") else p)
+
+OUT = os.path.join(ROOT, "out", "fw_test")
+TESTS = {}
+def test(f): TESTS[f.__name__[2:]] = f; return f
+def ok(cond, what, bad):
+    if not cond: bad.append(what)
+
+IMG_LO, IMG_HI = 0x20100000, 0x20300000
+SVB, CONFIRM, COUNTER = 0x20004000, 0x20004100, 0x20004F00
+UDF, LOOP = struct.pack("<I", 0xE7F000F0), struct.pack("<I", 0xEAFFFFFE)
+
+
+def block(attempt=5, streak=0, ret=0, text=b"open705 boot 0.2"):
+    b = b"O705BLSV" + struct.pack("<IIIII", 1, attempt, streak, CONFIRM, 0x200) + text.ljust(32, b"\0")
+    b += struct.pack("<I", zlib.crc32(b))
+    # confirm(): counts its calls in the word at 0x20004F00, returns ret (same stub as emu/diag/test_diag.py t_bootconfirm)
+    code = struct.pack("<7I", 0xE59F1010, 0xE5912000, 0xE2822001, 0xE5812000, 0xE3A00000 if ret == 0 else 0xE3E00000 | (-ret - 1), 0xE12FFF1E, COUNTER)
+    return b, code
+
+
+class Watch:
+    """bookkeeping hooks: confirm() call times, accesses to the bootloader's area, I2C register writes"""
+    def __init__(self, s):
+        self.s = s; self.calls = []; self.returned = None; self.low = []; self.i2c = []
+
+    def attach(self, s, blk, code, crumb=None):
+        uc = s.m.uc
+        uc.mem_write(SVB, blk); uc.mem_write(CONFIRM, code); uc.mem_write(COUNTER, b"\0\0\0\0")
+        if crumb: uc.mem_write(0x209E0000, crumb)
+        def at_confirm(uc_, addr, size, ud): self.calls.append(s.m.t())
+        uc.hook_add(UC_HOOK_CODE, at_confirm, None, CONFIRM, CONFIRM)
+        def at_ret(uc_, addr, size, ud):            # the stub's `bx lr`: confirm() has returned after this instruction
+            if self.returned is None: self.returned = s.m.t(); self.pwrs_at_confirm = s.board.pwrs_cycles
+        uc.hook_add(UC_HOOK_CODE, at_ret, None, CONFIRM + 20, CONFIRM + 20)
+        def low(uc_, access, addr, size, value, ud):
+            pc = uc_.reg_read(UC_ARM_REG_PC)
+            if CONFIRM <= pc < CONFIRM + 0x20: return           # the stub's own counter
+            if self.returned is not None: return                # after confirm() returned: not this test's business
+            write = access == UC_MEM_WRITE
+            if write or not (SVB <= addr < SVB + 64): self.low.append(("W" if write else "R", "%08x" % addr, "%08x" % pc))
+        uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, low, None, 0x20000000, 0x20004FFF)
+        def i2c(uc_, access, addr, size, value, ud):
+            if self.returned is None: self.i2c.append("%08x" % addr)     # (M1: the receiver reads the calibration block after confirm)
+        uc.hook_add(UC_HOOK_MEM_WRITE, i2c, None, 0xFCFEE000, 0xFCFEE3FF)
+
+    def count(self): return struct.unpack("<I", self.s.m.mem(COUNTER, 4))[0]
+
+
+TXBOOT = os.environ.get("FW_TXBOOT", "0") == "1"
+
+
+def eeprom_ok(s, bad):
+    """20261216v03 (owner decision 2026-12-16, enable it: radio images write the settings store): an EEP_WRITE_ENABLE=0 image writes no
+    EEPROM at all; an =1 image only the chips of block S (0x51 / 0x53) and, with the GT24C1024 pair model, only inside block S"""
+    ee = getattr(s.board, "eeproms", [])
+    wen = "eep_write_enable" in s.syms and s.u32("eep_write_enable")
+    if not wen:
+        ok(all(not e.writes for e in ee), "EEPROM written: %s" % [(hex(e.addr), e.writes[:4]) for e in ee if e.writes], bad)
+        return
+    ok(all(not e.writes for e in ee if getattr(e, "addr", 0) not in (0x51, 0x53)), "EEPROM outside block S's chips written", bad)
+    pair = getattr(s, "pair", None)
+    if pair is not None and hasattr(pair, "outside"): ok(not pair.outside(), "EEPROM changed outside block S: %s" % pair.outside()[:4], bad)
+
+
+def session(blk=None, code=None, extra=None, crumb=None, txboot=None, **kw):
+    """txboot (20261216v03, owner decision 2026-12-16, turn off "TX disabled": the product enables TX at power-on, rad_txboot = 1): the
+    suites run receive-only as validated (rad_txboot forced 0 when the receiver starts) unless txboot=True / FW_TXBOOT=1"""
+    if blk is None: blk, code = block()
+    if txboot is None: txboot = TXBOOT
+    box = {}
+    def setup(s):
+        w = box["w"] = Watch(s); w.attach(s, blk, code, crumb)
+        gicfw.install(s)
+        if not txboot and "rad_txboot" in s.syms and "radio_rx_started" in s.syms:
+            from unicorn import UC_HOOK_CODE
+            a = s.syms["radio_rx_started"] & ~1
+            s.m.uc.hook_add(UC_HOOK_CODE, lambda uc, addr, size, u: uc.mem_write(s.syms["rad_txboot"], b"\0\0\0\0"), None, a, a)
+        if extra: extra(s)
+    if extra is not None and getattr(extra, "__module__", "") == "dsprig": setup.__module__ = "dsprig"     # (its own DSP board instead of the default one)
+    kw.setdefault("flags", 0); kw.setdefault("r1", SVB)
+    s = Session(setup=setup, connect=False, **kw)
+    s.w = box["w"]
+    return s
+
+
+def common(s, bad, confirmed=True):
+    m, b = s.m, s.board
+    ok(not m.violations, "violations: %s" % m.violations[:4], bad)
+    # M1: the RF bring-up (PWRS) starts only after confirm() returned (PRODUCT_FW_PLAN 4.1 steps 7-8)
+    ok(getattr(s.w, "pwrs_at_confirm", b.pwrs_cycles) == 0, "PWRS raised before confirm() returned", bad)
+    ok(not m.frames and not m.erased and not m.programmed, "SPI flash commands: %s" % sorted(set(c for c, a, n, ph in m.frames)), bad)
+    wen = "eep_write_enable" in s.syms and s.u32("eep_write_enable")         # 20261216v03: the settings store READS block S over RIIC0 before confirm() (writes wait for it: eepcfg.c)
+    ok(wen or not s.w.i2c, "I2C (RIIC) registers written before confirm() returned: %s" % s.w.i2c[:4], bad)
+    eeprom_ok(s, bad)
+    ok(not s.w.low, "bootloader area touched before confirm() returned: %s" % s.w.low[:4], bad)
+
+
+def loop_t0(s): return s.u32("main_loop_t0") / 1000.0          # ms of the image's own clock at main-loop start
+
+
+def png(s, name):
+    os.makedirs(OUT, exist_ok=True)
+    if s.board.framebuffer: rig.ub.write_png(os.path.join(OUT, name), *s.board.framebuffer(s.m.mem))
+
+
+def app_log(s):
+    """the application's own log ring (fw/app/fmt.c: 16 lines of 96 bytes), oldest first"""
+    n = s.u32("app_log_n")
+    return [s.m.mem(s.syms["app_log"] + 96 * (i % 16), 96).split(b"\0")[0].decode(errors="replace") for i in range(max(0, n - 16), n)]
+
+
+def splash_sig(s):
+    """the panel as the splash leaves it (owner 2026-12-15: the splash stays until the receiver runs): every pixel the background
+    colour but the "open705" title (y 85..130, x 140..400) and the progress line (y 140..164) -> dict(text, prog, other) of
+    non-background pixels; a splash = other 0 and the title there"""
+    w, h, rows = s.board.framebuffer(s.m.mem)
+    bg = rows[2][2]
+    t = p = o = 0
+    for y in range(h):
+        r = rows[y]
+        for x in range(w):
+            if r[x] == bg: continue
+            if 85 <= y < 130 and 140 <= x < 400: t += 1
+            elif 140 <= y < 164 and 140 <= x < 480: p += 1
+            else: o += 1
+    return dict(text=t, prog=p, other=o)
+def is_splash(sig): return sig["other"] == 0 and sig["text"] > 500 and sig["prog"] > 50
+
+
+def run_to_home(s, limit=30.0):
+    """run until the application has drawn its home screen (app_home_shown), at most `limit` s; -> s.m.t() - start"""
+    t0 = s.m.t()
+    s.m.run(until=lambda: s.u32("app_home_shown") == 1 or s.m.t() - t0 > limit or s.wdt_reset_at is not None, chunk=20000, max_seconds=1200)
+    return s.m.t() - t0
+
+
+def yellow_pixels(s, y0, y1, x0=0, x1=480):
+    fb = s.m.mem(0x20900000, 480 * 272 * 2)
+    want = ((255 & 0xF8) << 8) | ((200 & 0xFC) << 3)
+    return sum(1 for y in range(y0, y1) for x in range(x0, x1) if struct.unpack_from("<H", fb, (y * 480 + x) * 2)[0] == want)
+
+
+@test
+def t_handover():
+    """the bootloader's hand-over: the image starts, reads the block, mounts the card, reaches its main loop with the splash
+    still up (owner 2026-12-15: no radio screen before the receiver is initialised); RX_START after confirm fails on this board
+    (no FPGA model: nSTATUS) and only then the home screen of the layout UI comes, with the failure on it; the version text is
+    fw YYYYMMDDvNN <id>"""
+    bad = []
+    s = session()
+    log = s.ram_log()
+    ok(s.hdr["version"].startswith("fw 20261217v01 ") and len(s.hdr["version"]) == 27, "header version text %r" % s.hdr["version"], bad)
+    ok(s.hdr["load"] == 0x20100000 and s.hdr["entry"] == 0x20100000, "load/entry %x %x" % (s.hdr["load"], s.hdr["entry"]), bad)
+    ok(s.m.mem(0x20100004, 8) == b"O705MAIN", "image magic", bad)
+    ok(s.u32("boot_r1") == SVB, "r1 not kept: %08x" % s.u32("boot_r1"), bad)
+    for t in ("open705 20261217v01", "boot: bootloader open705 boot 0.2 (200), start 5, 0 unconfirmed before", "hmi: LCD running",
+              "sd: card ok", "built-in defaults", "main loop: running, splash until the receiver runs"):
+        ok(t in log, "log lacks %r" % t, bad)
+    ok(s.board.wdt.running(), "watchdog not running in RUN", bad)
+    s.run_for(0.5)
+    row0 = s.m.mem(s.syms["rad_text"], 41).split(b"\0")[0].decode(errors="replace")
+    sig = splash_sig(s)
+    ok(s.u32("app_home_shown") == 0 and row0 == "" and is_splash(sig) and s.u32("gfx_flips") > 0, "splash at main loop + 0.5 s: home shown %d, row 0 %r, pixels %s, flips %d" % (s.u32("app_home_shown"), row0, sig, s.u32("gfx_flips")), bad)
+    png(s, "fw_splash_boot.png")
+    dt = run_to_home(s); s.run_for(0.1)                     # (v07: app_home_shown is set in app_home_draw, the log line follows it)
+    row0 = s.m.mem(s.syms["rad_text"], 41).split(b"\0")[0].decode(errors="replace"); msg = s.m.mem(s.syms["rad_msg"], 41).split(b"\0")[0].decode(errors="replace")
+    alog = app_log(s); log = s.ram_log()
+    ok(s.u32("app_home_shown") == 1 and s.u32("app_home_why") == 2 and row0.startswith("RADIO off") and msg == "RX FAILED: FPGA", "home screen after the failed RX start: shown %d why %d, row 0 %r, msg %r (%.1f s)" % (s.u32("app_home_shown"), s.u32("app_home_why"), row0, msg, dt), bad)
+    ok("rx: NOT started" in log and any("app: home screen shown, receiver start failed" in l for l in alog), "log / app log: %s" % alog[-4:], bad)
+    s.run_for(0.5)
+    ok(not is_splash(splash_sig(s)), "home screen not on the panel", bad)
+    png(s, "fw_home_boot.png")
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, version=s.hdr["version"], log=[l for l in log.splitlines()][:12])
+
+
+@test
+def t_confirm_once_after_2s():
+    """confirm() is called exactly once, 2 s (+ one loop pass) after the main loop started, never before; result 0 shown"""
+    bad = []
+    s = session()
+    t_loop = s.m.t()
+    ok(s.w.count() == 0, "confirm() called before the main loop ran 2 s", bad)
+    s.run_for(1.8)
+    ok(s.w.count() == 0, "confirm() called after 1.8 s of main loop", bad)
+    s.run_for(0.5)
+    ok(s.w.count() == 1, "confirm() not called by 2.3 s of main loop (count %d)" % s.w.count(), bad)
+    s.run_for(8.0)
+    ok(s.w.count() == 1 and len(s.w.calls) == 1, "confirm() called %d times in 10 s" % s.w.count(), bad)
+    dt = s.w.calls[0] - t_loop if s.w.calls else None
+    ok(dt is not None and 1.95 <= dt <= 2.3, "confirm() %s s after the main loop started" % dt, bad)
+    log = s.ram_log()
+    ok(s.u32("bl_confirm_result") == 0 and "confirm() = 0 confirmed" in log, "result: %d" % s.u32("bl_confirm_result"), bad)
+    ok(not s.board.wdt.fired and s.wdt_reset_at is None, "watchdog fired in RUN", bad)
+    png(s, "fw_home_confirmed.png")
+    common(s, bad)
+    # a confirm() that fails (-3: flash not ready) is called once too, and the screen shows it; the radio keeps running
+    b3, c3 = block(ret=-3)
+    s3 = session(b3, c3); s3.run_for(3.0)
+    ok(s3.w.count() == 1 and "confirm() = -3 flash not ready" in s3.ram_log(), "-3 case: count %d" % s3.w.count(), bad)
+    common(s3, bad)
+    return dict(passed=not bad, bad=bad, confirm_after_s=round(dt, 3) if dt else None)
+
+
+@test
+def t_no_low_ram_access():
+    """nothing in 0x20000000-0x20004FFF is written, and nothing but the 64-byte service block is read, before confirm()
+    has returned; after it the block is unchanged; with r1 = 0 / a bad block confirm() is never called"""
+    bad = []
+    blk, code = block()
+    s = session(blk, code); s.blk = blk
+    s.run_for(3.0)
+    ok(s.w.returned is not None, "confirm() did not return", bad)
+    ok(not s.w.low, "accesses before confirm() returned: %s" % s.w.low[:6], bad)
+    ok(s.m.mem(SVB, 64) == blk, "service block changed", bad)
+    common(s, bad)
+    s0 = session(blk, code, r1=0); s0.run_for(3.0)
+    ok(s0.w.count() == 0 and "no service block (r1 = 00000000)" in s0.ram_log(), "r1 = 0: count %d" % s0.w.count(), bad)
+    ok("nothing to confirm" in s0.ram_log() and s0.u32("main_loop_running") == 1, "r1 = 0: main loop / log", bad)
+    bb = bytearray(blk); bb[30] ^= 1
+    sb = session(bytes(bb), code); sb.run_for(3.0)
+    ok(sb.w.count() == 0 and "service block invalid" in sb.ram_log(), "bad crc: count %d" % sb.w.count(), bad)
+    return dict(passed=not bad, bad=bad)
+
+
+def crash_run(patch, streak, crumb=None, limit=6.0):
+    blk, code = block(attempt=10 + streak, streak=streak)
+    s = session(blk, code, boot=False, crumb=crumb)
+    # first the start-up as usual; then the main loop's application function is replaced by a fault / a stall
+    s.m.uc.mem_write(s.syms["app_poll"], patch)
+    s.m.run(until=lambda: s.wdt_reset_at is not None or s.m.t() > limit, chunk=20000, max_seconds=600)
+    return s
+
+
+@test
+def t_crash_loop():
+    """a start that faults (undefined instruction) or stalls (endless loop) in the main loop before 2 s never calls
+    confirm(): the fault path records the fault, goes to the safe state and resets through the watchdog; a stall is reset
+    by the watchdog. Three such starts in a row = three unconfirmed starts = the bootloader's menu (its own suite boot-fwm
+    proves the menu decision). The next good start shows the previous start's fault and confirms."""
+    bad = []; res = []
+    crumb = None
+    for streak, (kind, patch) in enumerate((("fault", UDF), ("stall", LOOP), ("fault", UDF))):
+        s = crash_run(patch, streak)
+        t0 = s.u32("main_loop_t0") if s.u32("main_loop_running") else None
+        log = s.ram_log()
+        res.append(dict(kind=kind, streak=streak, confirm_calls=s.w.count(), reset_at=s.wdt_reset_at, loop=t0 is not None))
+        ok(t0 is not None, "%s %d: main loop not reached" % (kind, streak), bad)
+        ok(s.w.count() == 0, "%s %d: confirm() called" % (kind, streak), bad)
+        ok(s.wdt_reset_at is not None and s.wdt_reset_at < 2.0 + (t0 or 0) / 1000.0 + 1.0, "%s %d: no watchdog reset (%s)" % (kind, streak, s.wdt_reset_at), bad)
+        if kind == "fault":
+            ok("FAULT undefined instruction" in log and "in step main loop" in log, "%s %d: fault not logged" % (kind, streak), bad)
+            ok(s.m.mem(0x209E0000, 4) == b"TUAF", "fault record not written", bad)
+            crumb = s.m.mem(0x209E0000, 24)
+            ok(not s.board.pwrs_on, "PWRS on after the fault", bad)
+        ok(not s.w.low, "%s %d: bootloader area touched: %s" % (kind, streak, s.w.low[:3]), bad)
+    # the 4th start (the bootloader's `boot force` or after a reinstall) is good: it shows the fault of the last start
+    s = session(crumb=crumb); s.run_for(2.5)
+    log = s.ram_log()
+    ok("the previous start ended in a fault: undefined instruction" in log and s.w.count() == 1, "good start after the loop: %s" %
+       [l for l in log.splitlines() if "fault" in l.lower()], bad)
+    run_to_home(s); s.run_for(0.3)
+    ok(s.u32("app_home_shown") == 1 and any("radio: last start ended in fault" in l for l in app_log(s)), "the fault message of the start (said on the splash) not in the app log: %s" % app_log(s)[-6:], bad)
+    png(s, "fw_home_after_fault.png")
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, starts=res)
+
+
+BXLR = struct.pack("<I", 0xE12FFF1E)
+
+@test
+def t_splash_timeout():
+    """owner 2026-12-15: the splash stays until the receiver is up, but the operator is never stuck on it - a receiver start that
+    never answers (here: the application's rad_ui_start made an immediate return, so RX_START is never sent) leaves the splash
+    after 20 s of main-loop life: the home screen with "receiver not running after 20 s"; the splash before that, the confirm
+    as usual. The failed start (an answer) is t_handover's case."""
+    bad = []; res = {}
+    s = session()
+    s.m.uc.mem_write(s.syms["rad_ui_start"], BXLR)
+    s.run_for(19.5)
+    sig = splash_sig(s)
+    ok(s.w.count() == 1 and s.u32("app_home_shown") == 0 and is_splash(sig), "main loop + 19.5 s: confirm %d, home shown %d, pixels %s" % (s.w.count(), s.u32("app_home_shown"), sig), bad)
+    dt = run_to_home(s, limit=5.0) + 19.5
+    msg = s.m.mem(s.syms["rad_msg"], 41).split(b"\0")[0].decode(errors="replace")
+    res.update(home_after_s=round(dt, 2), home_ms=s.u32("app_home_ms"), msg=msg)
+    ok(s.u32("app_home_shown") == 1 and s.u32("app_home_why") == 3 and 19.9 <= dt <= 20.6 and 20000 <= s.u32("app_home_ms") <= 20100, "timeout: home shown %d why %d after %.2f s (%d ms)" % (s.u32("app_home_shown"), s.u32("app_home_why"), dt, s.u32("app_home_ms")), bad)
+    ok(msg == "receiver not running after 20 s" and any("app: home screen shown, receiver start timed out" in l for l in app_log(s)), "message %r, app log %s" % (msg, app_log(s)[-3:]), bad)
+    s.run_for(0.5)
+    row0 = s.m.mem(s.syms["rad_text"], 41).split(b"\0")[0].decode(errors="replace")
+    ok(row0.startswith("RADIO off") and not is_splash(splash_sig(s)), "home screen on the panel: row 0 %r" % row0, bad)
+    png(s, "fw_home_rx_timeout.png")
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+class Ds:
+    """deep-standby control registers 0xFCFF1800.. as plain storage (as emu/diag/test_m_power.py)"""
+    DSFR = 0xFCFF1808
+    def __init__(self, dsfr=0): self.r = {self.DSFR: dsfr}; self.log = []
+    def read(self, a, size): return self.r.get(a, 0)
+    def write(self, a, size, v): self.r[a] = v; self.log.append((a, v))
+
+
+@test
+def t_charge_only():
+    """woken by DC (DSFR 0008), not by the key: the charge-only screen; nothing else starts (no SD, no home screen, no
+    charger write - M0 has no manager); DSFR flags cleared; the start is still confirmed after 2 s; POWER held 2 s
+    restarts (watchdog reset into the bootloader). A wake by the key (0400) is a normal start."""
+    bad = []; res = {}
+    ds = Ds(0x0008)
+    hold = lambda t: 0 if 4.0 <= t <= 7.0 else 1
+    s = session(extra=lambda s_: s_.board.add(0xFCFF1800, 0xFCFF1812, ds), pwrk=hold)
+    log = s.ram_log()
+    ok("charge-only start" in log and "woken by DC" in log, "no charge-only start: %s" % log[-400:], bad)
+    ok("sd:" not in log and "home screen" not in log, "something else started: %s" % [l for l in log.splitlines() if "sd:" in l or "home" in l], bad)
+    ok((Ds.DSFR, 0) in ds.log, "DSFR flags not cleared: %s" % ds.log, bad)
+    s.run_for(2.5)
+    ok(s.w.count() == 1, "charge-only start not confirmed (count %d)" % s.w.count(), bad)
+    png(s, "fw_charge_only.png")
+    s.m.run(until=lambda: s.wdt_reset_at is not None or s.m.t() > 9.0, chunk=20000, max_seconds=600)
+    ok(s.wdt_reset_at is not None and 6.0 <= s.wdt_reset_at <= 7.5, "POWER held 2 s: reset at %s" % s.wdt_reset_at, bad)
+    ok("POWER held 2 s: restart" in s.ram_log(), "no restart line", bad)
+    res["reset_at"] = s.wdt_reset_at
+    common(s, bad)
+    dk = Ds(0x0400)
+    k = session(extra=lambda s_: s_.board.add(0xFCFF1800, 0xFCFF1812, dk))
+    ok("charge-only" not in k.ram_log() and "main loop: running, splash until the receiver runs" in k.ram_log(), "key wake is not a normal start", bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_no_sd_defaults():
+    """no card in the slot: "sd: no card", built-in defaults, confirm after 2 s, home screen (after the RX start) - the card is
+    never needed"""
+    bad = []
+    s = session(card=None)
+    log = s.ram_log()
+    ok("sd: no card in the slot" in log and "built-in defaults" in log and "main loop: running, splash until the receiver runs" in log, "log: %s" % log[-500:], bad)
+    s.run_for(2.5)
+    ok(s.w.count() == 1, "not confirmed without a card (count %d)" % s.w.count(), bad)
+    run_to_home(s); s.run_for(0.3)
+    ok(s.u32("app_home_shown") == 1, "no home screen without a card", bad)
+    png(s, "fw_home_no_sd.png")
+    common(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+if __name__ == "__main__":
+    names = sys.argv[1:] or list(TESTS)
+    res = {}
+    for n in names:
+        t0 = time.time()
+        try: res[n] = TESTS[n]()
+        except Exception as e:
+            import traceback
+            res[n] = dict(passed=False, error="%s: %s" % (type(e).__name__, e), tb=traceback.format_exc().splitlines()[-6:])
+        res[n]["secs"] = round(time.time() - t0, 1)
+        print("%s fw-boot/%-22s %s" % ("PASS" if res[n].get("passed") else "FAIL", n, json.dumps({k: v for k, v in res[n].items() if k != "passed"}, default=str)[:1500]))
+        sys.stdout.flush()
+    print("TOTAL fw-boot: %d/%d passed" % (sum(1 for r in res.values() if r.get("passed")), len(res)))
+    sys.exit(0 if all(r.get("passed") for r in res.values()) else 1)

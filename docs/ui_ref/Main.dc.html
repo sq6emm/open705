@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Main screen, single VFO with transverter</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 960px; height: 544px; box-sizing: border-box; background: #0B0F14; color: #E8EEF4; font-family: 'IBM Plex Sans Condensed', sans-serif; display: flex; flex-direction: column">
+
+<div style="height: 44px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 16px; border-bottom: 1px solid #243040; font-size: 20px; font-weight: 500">
+<span style="background: #FFB224; color: #0B0F14; padding: 2px 10px; border-radius: 4px; font-weight: 600">XVTR 10G</span>
+<span>USB</span>
+<span style="color: #93A1B2">FIL2 2.4k</span>
+<span style="color: #93A1B2">AGC-M</span>
+<span style="color: #93A1B2">P.AMP1</span>
+<span style="flex-grow: 1"></span>
+<span style="color: #5CC8F5">REF GPS LOCK</span>
+<span style="color: #93A1B2">13.6 V</span>
+<span style="font-family: 'IBM Plex Mono', monospace">11:29 UTC</span>
+</div>
+
+<div style="height: 160px; box-sizing: border-box; padding: 10px 16px 0 16px; display: flex; gap: 16px">
+<div style="width: 96px; display: flex; flex-direction: column; gap: 8px; padding-top: 10px">
+<span style="font-size: 22px; font-weight: 600; border: 2px solid #E8EEF4; border-radius: 4px; text-align: center; padding: 2px 0">VFO A</span>
+<span style="font-size: 20px; color: #93A1B2; text-align: center">STEP 100</span>
+<span style="font-size: 20px; color: #93A1B2; text-align: center">RIT OFF</span>
+</div>
+<div style="flex-grow: 1; display: flex; flex-direction: column; align-items: flex-end">
+<div style="display: flex; align-items: flex-start; font-family: 'IBM Plex Mono', monospace; font-weight: 500; font-size: 88px; line-height: 92px">
+<div style="display: flex; flex-direction: column; align-items: center">
+<span style="color: #FFB224">10</span>
+</div>
+<span style="width: 22px"></span>
+<div style="display: flex; flex-direction: column; align-items: center">
+<span>368</span>
+</div>
+<span style="color: #93A1B2">.</span>
+<div style="display: flex; flex-direction: column; align-items: center">
+<span>100</span>
+</div>
+<span style="color: #93A1B2">.</span>
+<div style="display: flex; flex-direction: column; align-items: center">
+<span style="color: #B9C4D0">00</span>
+</div>
+</div>
+<div style="display: flex; gap: 22px; font-size: 20px; color: #93A1B2; margin-top: 8px">
+<span>IF <span style="font-family: 'IBM Plex Mono', monospace; color: #E8EEF4">432.100.00</span></span>
+<span>PWR LIM <span style="font-family: 'IBM Plex Mono', monospace; color: #E8EEF4">0.5 W</span></span>
+</div>
+</div>
+</div>
+
+<div style="height: 60px; box-sizing: border-box; padding: 4px 16px 0 16px; display: flex; align-items: center; gap: 16px">
+<div style="flex-grow: 1; display: flex; flex-direction: column; gap: 4px">
+<div style="height: 18px; background: #121923; border: 1px solid #243040">
+<div style="width: 56%; height: 100%; background: repeating-linear-gradient(90deg, #5CC8F5 0 7px, transparent 7px 10px)"></div>
+</div>
+<div style="display: flex; justify-content: space-between; font-family: 'IBM Plex Mono', monospace; font-size: 16px; color: #93A1B2">
+<span>1</span><span>3</span><span>5</span><span>7</span><span>9</span><span>+20</span><span>+40</span><span>+60</span>
+</div>
+</div>
+</div>
+
+<div style="height: 204px; box-sizing: border-box; border-top: 1px solid #243040; display: flex; flex-direction: column">
+<div style="height: 28px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; font-size: 18px; color: #93A1B2">
+<span style="font-family: 'IBM Plex Mono', monospace">10 368.050</span>
+<span>SPAN 100 kHz · CENTER · REF −110 dBm</span>
+<span style="font-family: 'IBM Plex Mono', monospace">10 368.150</span>
+</div>
+<div style="height: 100px; position: relative; background: #0E141C">
+<svg role="img" aria-label="Spectrum scope with a beacon carrier at the centre" viewBox="0 0 960 100" width="960" height="100" style="display: block">
+<g stroke="#243040" stroke-width="1">
+<line x1="0" y1="25" x2="960" y2="25"></line><line x1="0" y1="50" x2="960" y2="50"></line><line x1="0" y1="75" x2="960" y2="75"></line>
+<line x1="192" y1="0" x2="192" y2="100"></line><line x1="384" y1="0" x2="384" y2="100"></line><line x1="576" y1="0" x2="576" y2="100"></line><line x1="768" y1="0" x2="768" y2="100"></line>
+</g>
+<path d="M0 100 L0 82 L24 85 L48 80 L72 84 L96 81 L120 86 L144 79 L168 83 L190 80 L200 58 L206 79 L230 84 L260 81 L290 85 L320 80 L350 83 L380 82 L410 84 L440 80 L466 78 L474 40 L480 12 L486 42 L494 78 L520 83 L550 80 L580 85 L610 81 L640 84 L668 80 L676 66 L684 81 L710 84 L740 80 L770 85 L800 82 L830 84 L860 80 L890 83 L920 81 L960 84 L960 100 Z" fill="#5CC8F5" fill-opacity="0.22" stroke="#5CC8F5" stroke-width="2"></path>
+<rect x="462" y="0" width="48" height="100" fill="#FFB224" fill-opacity="0.16"></rect>
+<line x1="480" y1="0" x2="480" y2="100" stroke="#FFB224" stroke-width="2"></line>
+</svg>
+</div>
+<div style="height: 76px; position: relative; background: #08101A; overflow: hidden">
+<div style="position: absolute; left: 478px; top: 0; width: 4px; height: 76px; background: #FFE7A8"></div>
+<div style="position: absolute; left: 199px; top: 0; width: 2px; height: 46px; background: #5CC8F5; opacity: 0.7"></div>
+<div style="position: absolute; left: 675px; top: 18px; width: 2px; height: 58px; background: #5CC8F5; opacity: 0.5"></div>
+<div style="position: absolute; left: 740px; top: 30px; width: 30px; height: 6px; background: #5CC8F5; opacity: 0.35"></div>
+<div style="position: absolute; left: 300px; top: 54px; width: 22px; height: 5px; background: #5CC8F5; opacity: 0.3"></div>
+</div>
+</div>
+
+<div style="height: 76px; box-sizing: border-box; padding: 8px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; border-top: 1px solid #243040">
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 22px 'IBM Plex Sans Condensed', sans-serif">MENU</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 22px 'IBM Plex Sans Condensed', sans-serif">BAND</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 22px 'IBM Plex Sans Condensed', sans-serif">MODE</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 22px 'IBM Plex Sans Condensed', sans-serif">FILTER</button>
+<button style="background: #121923; color: #FFB224; border: 2px solid #FFB224; border-radius: 6px; font: 600 22px 'IBM Plex Sans Condensed', sans-serif">XVTR ON</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 22px 'IBM Plex Sans Condensed', sans-serif">SCOPE</button>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":544}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

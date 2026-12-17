@@ -1,0 +1,289 @@
+emu/dspfpga/run_probe.py - console text and model trace of the three hardware-session steps (emulation, 2026-11-20)
+
+################ fpga_cfg step 1
+go 0x20100000 0x1 0x0 0x0 0x0
+probe fpga_cfg: start a0=1 a1=0 a2=0 a3=0 (limit 60 s, watchdog on)
+before: PWRS=off nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=0 | DRESD=0 HSK0=0 HSK1=0 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=ffff PM3=ffff PM4=ffff PM7=dfff PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=0000 PIBC7=0000 STBCR10=ff
+step 1 switches the PWRS rails (5R3V, 5VA, 3R3V, 1R8V, 1R2V, FPGA 1R0V/2R5V, PA-unit 5 V) with all
+TX lines held inactive. Dummy load or no antenna recommended. Type PWRS + Enter to go on.
+rails: stock power-on pin levels (nCONFIG=0 DRESD=0 DRESDD=0 SCTXS=0 TRAS=0 RESL=0), then PWRS high
+rails on: PWRS=on nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=1 | DRESD=0 HSK0=1 HSK1=1 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e0ff PM7=1fd7 PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=ff
+IC553 JEDEC ID 9d6015 = IS25LP016D
+IC553 000000 C5517 boot tables (DV DSP): 09aa0000 f2560009 1c00173f 1c1f0000  ".....V.."
+IC553 region 0 000000+040000 crc32 7635f2fc used 40000
+IC553 040000 SHARC program (DSP Program): 33303630 31313230 a5000000 00000000  "30601120"
+IC553 region 1 040000+040000 crc32 71d52029 used 233e4
+IC553 080000 DSP data: 33303030 31303030 40180000 43060000  "30001000"
+IC553 region 2 080000+100000 crc32 330b2fd8 used cd048
+IC553 180000 FPGA bitstream: 33303030 31303130 ffffffff ffffffff  "30001010"
+IC553 region 3 180000+080000 crc32 eb7a7e41 used 55294
+before rails off: PWRS=on nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=1 | DRESD=0 HSK0=1 HSK1=1 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e0ff PM7=1fd7 PMC2=0000 PMC3=0000 PMC4=000f PIBC2=8088 PIBC7=00c0 STBCR10=f7
+rails: PWRS off, all pins of this probe are inputs again
+after: PWRS=off nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=0 | DRESD=0 HSK0=0 HSK1=0 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=ffff PM3=ffff PM4=ffff PM7=dfff PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=0000 PIBC7=0000 STBCR10=ff
+probe fpga_cfg: end, result 00000000 (ok), stopped by: done
+=RET r0=00000000 r1=2010292c
+svc> 
+---- model trace
+  pin      RBT_CFG 0
+  pin      RXS 0
+  pin      VRXS 0
+  pin      URXS 0
+  pin      DRESDD 0
+  pin      SCTXS 0
+  pin      RESL 0
+  pin      PSVS 1
+  pin      DRESD 0
+  pin      DSP_PD 0
+  pin      PWRS 1
+  rspi4    config SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20
+  rbtcmd   IC553 9f000000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 9f000000, 3 data bytes, 32-bit frames
+  rbtcmd   IC553 03000000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03000000, 16 data bytes, 32-bit frames
+  rbtcmd   IC553 03000000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03000000, 262144 data bytes, 32-bit frames
+  rbtcmd   IC553 03040000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03040000, 16 data bytes, 32-bit frames
+  rbtcmd   IC553 03040000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03040000, 262144 data bytes, 32-bit frames
+  rbtcmd   IC553 03080000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03080000, 16 data bytes, 32-bit frames
+  rbtcmd   IC553 03080000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03080000, 1048576 data bytes, 32-bit frames
+  rbtcmd   IC553 03180000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03180000, 16 data bytes, 32-bit frames
+  rbtcmd   IC553 03180000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03180000, 524288 data bytes, 32-bit frames
+  pin      PSVS 0
+  pin      PWRS 0
+  pin      PSVS z
+  pin      DRESD z
+  pin      DSP_PD z
+  pin      PWRS z
+  pin      RBT_CFG z
+  pin      RXS z
+  pin      VRXS z
+  pin      URXS z
+  pin      DRESDD z
+  pin      SCTXS z
+  pin      RESL z
+---- verdict: violations [] / []; IC553 commands ['03', '9f']; pins idle (True, []); watchdog max gap 2.1 ms; rails on for 1.086 s (virtual); host 3.3 s
+
+################ fpga_cfg step 2
+go 0x20100000 0x2 0x0 0x0 0x0
+probe fpga_cfg: start a0=2 a1=0 a2=0 a3=0 (limit 60 s, watchdog on)
+before: PWRS=off nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=0 | DRESD=0 HSK0=0 HSK1=0 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=ffff PM3=ffff PM4=ffff PM7=dfff PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=0000 PIBC7=0000 STBCR10=ff
+step 2 switches the PWRS rails (5R3V, 5VA, 3R3V, 1R8V, 1R2V, FPGA 1R0V/2R5V, PA-unit 5 V) with all
+TX lines held inactive. Dummy load or no antenna recommended. Type PWRS + Enter to go on.
+rails: stock power-on pin levels (nCONFIG=0 DRESD=0 DRESDD=0 SCTXS=0 TRAS=0 RESL=0), then PWRS high
+rails on: PWRS=on nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=1 | DRESD=0 HSK0=1 HSK1=1 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e0ff PM7=1fd7 PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=ff
+IC553 JEDEC ID 9d6015 = IS25LP016D
+IC553 000000 C5517 boot tables (DV DSP): 09aa0000 f2560009 1c00173f 1c1f0000  ".....V.."
+IC553 040000 SHARC program (DSP Program): 33303630 31313230 a5000000 00000000  "30601120"
+IC553 080000 DSP data: 33303030 31303030 40180000 43060000  "30001000"
+IC553 180000 FPGA bitstream: 33303030 31303130 ffffffff ffffffff  "30001010"
+IC553 answers. Next: FPGA configuration from IC553 (stock sequence). Type FPGA + Enter to go on.
+fpga: CONF_DONE=1 after 348816 bytes in 89 ms, crc32 8e8fb893
+after config: PWRS=on nCONFIG=1 nSTATUS=1 CONF_DONE=1 SCEN=0 | DRESD=0 HSK0=1 HSK1=1 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e0ff PM7=1fd7 PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=ff
+holding the configured FPGA - q / ESC or the time limit ends the probe (rails go off)
+hold: PWRS=on nCONFIG=1 nSTATUS=1 CONF_DONE=1 SCEN=0 | DRESD=0 HSK0=1 HSK1=1 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e0ff PM7=1fd7 PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=ff
+before rails off: PWRS=on nCONFIG=1 nSTATUS=1 CONF_DONE=1 SCEN=0 | DRESD=0 HSK0=1 HSK1=1 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e0ff PM7=1fd7 PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=ff
+rails: PWRS off, all pins of this probe are inputs again
+after: PWRS=off nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=0 | DRESD=0 HSK0=0 HSK1=0 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=ffff PM3=ffff PM4=ffff PM7=dfff PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=0000 PIBC7=0000 STBCR10=ff
+probe fpga_cfg: end, result 00000000 (ok), stopped by: console key
+=RET r0=00000000 r1=2010292c
+svc> 
+---- model trace
+  pin      RBT_CFG 0
+  pin      RXS 0
+  pin      VRXS 0
+  pin      URXS 0
+  pin      DRESDD 0
+  pin      SCTXS 0
+  pin      RESL 0
+  pin      PSVS 1
+  pin      DRESD 0
+  pin      DSP_PD 0
+  pin      PWRS 1
+  rspi4    config SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20
+  rbtcmd   IC553 9f000000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 9f000000, 3 data bytes, 32-bit frames
+  rbtcmd   IC553 03000000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03000000, 16 data bytes, 32-bit frames
+  rbtcmd   IC553 03040000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03040000, 16 data bytes, 32-bit frames
+  rbtcmd   IC553 03080000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03080000, 16 data bytes, 32-bit frames
+  rbtcmd   IC553 03180000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03180000, 16 data bytes, 32-bit frames
+  pin      RBT_CFG 1
+  fpga     nSTATUS=1
+  pin      RBT_CFG 0
+  fpga     nSTATUS=0
+  rspi4    config SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20
+  rbtcmd   IC553 03180008 in 8-bit frames, SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20, nCONFIG=0
+  pin      RBT_CFG 1
+  fpga     nSTATUS=1
+  fpga     CONF_DONE after 348812 bytes
+  fpga     user mode
+  rbt      IC553 03180008, 348848 data bytes, 8-bit frames
+  pin      RBT_CFG 0
+  fpga     reset by nCONFIG
+  fpga     nSTATUS=0
+  pin      PSVS 0
+  pin      PWRS 0
+  pin      PSVS z
+  pin      DRESD z
+  pin      DSP_PD z
+  pin      PWRS z
+  pin      RBT_CFG z
+  pin      RXS z
+  pin      VRXS z
+  pin      URXS z
+  pin      DRESDD z
+  pin      SCTXS z
+  pin      RESL z
+---- verdict: violations [] / []; IC553 commands ['03', '9f']; pins idle (True, []); watchdog max gap 1.0 ms; rails on for 1.699 s (virtual); host 2.0 s
+
+################ dsp_boot step 1
+go 0x20100000 0x1 0x0 0x0 0x0
+probe dsp_boot: start a0=1 a1=0 a2=0 a3=0 (limit 90 s, watchdog on)
+before: PWRS=off nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=0 | DRESD=0 HSK0=0 HSK1=0 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=ffff PM3=ffff PM4=ffff PM7=dfff PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=0000 PIBC7=0000 STBCR10=ff
+step 1 switches the PWRS rails (5R3V, 5VA, 3R3V, 1R8V, 1R2V, FPGA 1R0V/2R5V, PA-unit 5 V) with all
+TX lines held inactive. Dummy load or no antenna recommended. Type PWRS + Enter to go on.
+rails: stock power-on pin levels (nCONFIG=0 DRESD=0 DRESDD=0 SCTXS=0 TRAS=0 RESL=0), then PWRS high
+rails on: PWRS=on nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=1 | DRESD=0 HSK0=1 HSK1=1 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e0ff PM7=1fd7 PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=ff
+IC553 JEDEC ID 9d6015 = IS25LP016D
+IC553 000000 C5517 boot tables (DV DSP): 09aa0000 f2560009 1c00173f 1c1f0000  ".....V.."
+IC553 040000 SHARC program (DSP Program): 33303630 31313230 a5000000 00000000  "30601120"
+IC553 080000 DSP data: 33303030 31303030 40180000 43060000  "30001000"
+IC553 180000 FPGA bitstream: 33303030 31303130 ffffffff ffffffff  "30001010"
+Next: FPGA configuration and DSP boot (stock sequences, stock images from IC553). Type DSP + Enter.
+fpga: CONF_DONE=1 after 348816 bytes in 89 ms, crc32 8e8fb893
+after config: PWRS=on nCONFIG=1 nSTATUS=1 CONF_DONE=1 SCEN=0 | DRESD=0 HSK0=1 HSK1=1 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e0ff PM7=1fd7 PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=ff
+rspi3: boot select word 02000030 sent
+dv: boot select 3, DRESDD released (reads 1), DSP_PD low
+dv: under the request: ff ff ff ff 
+dv: read: 16 00 00 00 00 00 00 00 00 00 31 2e 34 31 31 2e 31 31 00 00 00 00 ff ff ff ff ff ff ff ff ff ff 
+dv:       ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 
+dv: version frame after 21 ms: DV DSP "1.41" (stock expects 1.41), DSP_REQ=0
+after C5517: PWRS=on nCONFIG=1 nSTATUS=1 CONF_DONE=1 SCEN=0 | DRESD=0 HSK0=1 HSK1=1 | DRESDD=1 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e1ff PM7=1fd7 PMC2=f000 PMC3=000f PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=6f
+rspi3: boot select word 02000090 sent
+sharc: reset released, HSK0=1 HSK1=1; clocking the boot stream
+sharc: 233d0 bytes clocked in 74 ms, 2 HSK0 pauses, stream NOT complete, HSK1 went low (boot accepted)
+rspi3: boot select word 020000a0 sent
+sharc: HSK1 high after boot select 2 = stock's "IF-DSP started" condition (HSK0=0)
+after SHARC: PWRS=on nCONFIG=1 nSTATUS=1 CONF_DONE=1 SCEN=0 | DRESD=1 HSK0=0 HSK1=1 | DRESDD=1 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e1ff PM7=1fd7 PMC2=f000 PMC3=000f PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=6f
+ifdsp: e0000000 -> f0333036  DSP program (a) = "3.06" +0
+ifdsp: e0000001 -> f0333036  DSP program (b) = "3.06" +0
+ifdsp: e0000002 -> f0333030  FPGA (a) = "3.00" +0
+ifdsp: e0000003 -> f0333030  FPGA (b) = "3.00" +0
+ifdsp: e0000004 -> f0333030  DSP data (a) = "3.00" +0
+ifdsp: e0000005 -> f0333030  DSP data (b) = "3.00" +0
+summary: FPGA configured, C5517 answered, SHARC started, identity words 6/6
+holding the running FPGA/DSPs - q / ESC or the time limit ends the probe (rails go off)
+hold: PWRS=on nCONFIG=1 nSTATUS=1 CONF_DONE=1 SCEN=0 | DRESD=1 HSK0=0 HSK1=1 | DRESDD=1 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e1ff PM7=1fd7 PMC2=f000 PMC3=000f PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=6f
+before rails off: PWRS=on nCONFIG=1 nSTATUS=1 CONF_DONE=1 SCEN=0 | DRESD=1 HSK0=0 HSK1=1 | DRESDD=1 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=87e8 PM3=1ff8 PM4=e1ff PM7=1fd7 PMC2=f000 PMC3=000f PMC4=0000 PIBC2=8088 PIBC7=00c0 STBCR10=6f
+rails: PWRS off, all pins of this probe are inputs again
+after: PWRS=off nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=0 | DRESD=0 HSK0=0 HSK1=0 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0
+  PM2=ffff PM3=ffff PM4=ffff PM7=dfff PMC2=0000 PMC3=0000 PMC4=0000 PIBC2=0000 PIBC7=0000 STBCR10=ff
+probe dsp_boot: end, result 00000000 (ok), stopped by: console key
+=RET r0=00000000 r1=201035e4
+svc> 
+---- model trace
+  pin      RBT_CFG 0
+  pin      RXS 0
+  pin      VRXS 0
+  pin      URXS 0
+  pin      DRESDD 0
+  pin      SCTXS 0
+  pin      RESL 0
+  pin      PSVS 1
+  pin      DRESD 0
+  pin      DSP_PD 0
+  pin      PWRS 1
+  rspi4    config SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20
+  rbtcmd   IC553 9f000000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 9f000000, 3 data bytes, 32-bit frames
+  rbtcmd   IC553 03000000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03000000, 16 data bytes, 32-bit frames
+  rbtcmd   IC553 03040000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03040000, 16 data bytes, 32-bit frames
+  rbtcmd   IC553 03080000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03080000, 16 data bytes, 32-bit frames
+  rbtcmd   IC553 03180000 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=0
+  rbt      IC553 03180000, 16 data bytes, 32-bit frames
+  pin      RBT_CFG 1
+  fpga     nSTATUS=1
+  pin      RBT_CFG 0
+  fpga     nSTATUS=0
+  rspi4    config SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20
+  rbtcmd   IC553 03180008 in 8-bit frames, SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20, nCONFIG=0
+  pin      RBT_CFG 1
+  fpga     nSTATUS=1
+  fpga     CONF_DONE after 348812 bytes
+  fpga     user mode
+  rbt      IC553 03180008, 348848 data bytes, 8-bit frames
+  rspi3    config SPBR=1 SPCMD0=070c SPDCR=20 SPPCR=20
+  rspi3    boot select word 02000030 -> select 3 flag 0
+  pin      DRESDD z
+  dv       reset released in boot select 3: boots from IC553
+  rspi0    config SPBR=3 SPCMD0=078c SPDCR=20 SPPCR=20
+  dv       version request
+  rspi3    boot select word 02000090 -> select 1 flag 1
+  rspi4    config SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20
+  rbtcmd   IC553 03040008 in 32-bit frames, SPBR=1 SPCMD0=0380 SPDCR=60 SPPCR=20, nCONFIG=1
+  pin      DRESD 1
+  sharc    reset released in boot select 1
+  sharc    boot stream accepted: 144348 bytes from 040008, crc32 28d03a6a
+  rbt      IC553 03040008, 144348 data bytes, 32-bit frames
+  rspi3    boot select word 020000a0 -> select 2 flag 1
+  sharc    running (HSK1 high)
+  rspi3    identity request e0000000
+  rspi3    read FFFFFFFF -> f0333036
+  rspi3    identity request e0000001
+  rspi3    read FFFFFFFF -> f0333036
+  rspi3    identity request e0000002
+  rspi3    read FFFFFFFF -> f0333030
+  rspi3    identity request e0000003
+  rspi3    read FFFFFFFF -> f0333030
+  rspi3    identity request e0000004
+  rspi3    read FFFFFFFF -> f0333030
+  rspi3    identity request e0000005
+  rspi3    read FFFFFFFF -> f0333030
+  pin      RBT_CFG 0
+  fpga     reset by nCONFIG
+  fpga     nSTATUS=0
+  pin      DRESD 0
+  pin      DRESDD 0
+  pin      PSVS 0
+  pin      PWRS 0
+  pin      PSVS z
+  pin      DRESD z
+  pin      DSP_PD z
+  pin      PWRS z
+  pin      RBT_CFG z
+  pin      RXS z
+  pin      VRXS z
+  pin      URXS z
+  pin      DRESDD z
+  pin      SCTXS z
+  pin      RESL z
+---- verdict: violations [] / []; IC553 commands ['03', '9f']; pins idle (True, []); watchdog max gap 2.1 ms; rails on for 1.699 s (virtual); host 2.4 s

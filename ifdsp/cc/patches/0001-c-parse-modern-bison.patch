@@ -1,0 +1,46 @@
+--- a/gcc/g21k/c-parse.in	2026-11-22 15:07:02.968110778 +0000
++++ b/gcc/g21k/c-parse.in	2026-12-07 20:33:31.874527106 +0000
+@@ -47,6 +47,9 @@
+ end ifc
+ 
+ %{
++#ifndef YYLEX
++#define YYLEX yylex ()  /* old bison skeleton macro, used in the grammar actions */
++#endif
+ #include <stdio.h>
+ #include <errno.h>
+ #include <setjmp.h>
+@@ -1242,7 +1245,7 @@
+ 
+ structsp:
+ 	  STRUCT identifier '{'
+-		{ $$ = start_struct (RECORD_TYPE, $2);
++		{ $<ttype>$ = start_struct (RECORD_TYPE, $2);
+ 		  /* Start scope of tag before parsing components.  */
+ 		}
+ 	  component_decl_list '}'
+@@ -1255,7 +1258,7 @@
+ 	| STRUCT identifier
+ 		{ $$ = xref_tag (RECORD_TYPE, $2); }
+ 	| UNION identifier '{'
+-		{ $$ = start_struct (UNION_TYPE, $2); }
++		{ $<ttype>$ = start_struct (UNION_TYPE, $2); }
+ 	  component_decl_list '}'
+ 		{ $$ = finish_struct ($<ttype>4, $5); }
+ 	| UNION '{' component_decl_list '}'
+@@ -1265,13 +1268,13 @@
+ 		{ $$ = xref_tag (UNION_TYPE, $2); }
+ 	| ENUM identifier '{'
+ 		{ $<itype>3 = suspend_momentary ();
+-		  $$ = start_enum ($2); }
++		  $<ttype>$ = start_enum ($2); }
+ 	  enumlist maybecomma_warn '}'
+ 		{ $$ = finish_enum ($<ttype>4, nreverse ($5));
+ 		  resume_momentary ($<itype>3); }
+ 	| ENUM '{'
+ 		{ $<itype>2 = suspend_momentary ();
+-		  $$ = start_enum (NULL_TREE); }
++		  $<ttype>$ = start_enum (NULL_TREE); }
+ 	  enumlist maybecomma_warn '}'
+ 		{ $$ = finish_enum ($<ttype>3, nreverse ($4));
+ 		  resume_momentary ($<itype>2); }

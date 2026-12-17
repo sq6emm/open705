@@ -1,0 +1,30 @@
+# S1 Scope first - docs/ui_ref/ScopeMain.dc.html halved: one line VFO + frequency, a thin meter, a tall scope
+screen SCOPE
+label  mode   4   0  34 22 bind=mode tap=mode.next hold=mode.prev font=small
+label  fil    38  0  62 22 bind=filter fg=dim tap=fil.next hold=fil.prev font=small
+label  agc    100 0  44 22 bind=agc fg=dim tap=agc.next hold=agc.off font=small
+label  pamp   144 0  70 22 bind=pamp fg=dim on=pre tap=pre hold=att font=small
+label  flags  214 0  60 22 bind=flags on=mute tap=nb hold=nr font=small
+label  vin    274 0  36 22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  iin    312 0  64 22 bind=iin fg=dim align=r tap=meter.sel:8 font=small
+label  utc    378 0  52 22 bind=utc align=r font=small
+# v12: the TX key (tap = transmit in the receiver's mode / back to receive, hold = TUNE); red while transmitting
+label  tx     430 0  50 22 bind=tx tap=tx hold=tune font=small
+sep    s1     0   22 480 1
+vfotag vfo    6   25 46 18 bind=vfo tap=vfo.swap hold=vfo.copy
+label  md     56  25 60 18 bind=mode font=small
+freq   f      120 23 356 24 bind=freq.main font=dig_m align=r hold=freq.entry
+meter  m      0   48 480 16
+sep    s2     0   64 480 1
+label  lo     2   65 90 15 bind=scope.lo fg=dim
+label  hdr    92  65 296 15 bind=scope.hdr fg=dim align=c
+label  hi     388 65 90 15 bind=scope.hi fg=dim align=r
+scope  sc     0   80 480 154 spec=64
+sep    s3     0   234 480 1
+# 20261216v04 (owner): no MENU key (the physical MENU key is just below); five keys over the width, 4 x 91 + 92 px, 4 px margins
+# and gaps, y 236..271. MAIN (tap = back home, hold = scope.3d) stays: the screen's own way to the 3D view
+key    k2     4   236 91 36 text=BAND tap=screen:BAND hold=band.stack
+key    k3     99  236 91 36 text=MODE tap=mode.next hold=mode.prev
+key    k4     194 236 91 36 text=FILTER tap=fil.next hold=fil.prev
+key    k5     289 236 91 36 text=SPAN tap=span.next hold=scope.speed style=ctx
+key    k6     384 236 92 36 text=MAIN tap=scope hold=scope.3d

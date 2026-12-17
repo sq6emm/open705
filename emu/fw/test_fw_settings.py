@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Emulation tests of the product firmware's settings store (fw/rtcore/eepcfg.c; docs/EEPROM_PRODUCT_SETTINGS.md 4-5, docs/API.md
+6): group `fw`, suite `fw-settings`.
+
+    ./dk.sh test python3 emu/fw/test_fw_settings.py [test ...]
+
+The EEPROM is emu/fw/eeprom_model.Gt24Pair (two GT24C1024: 256-byte pages that wrap, 5 ms write cycle with ACK polling, ICOM's
+area filled with a pseudo-random image). EVERY case ends with its check: not one byte outside block S (devices 0x51 / 0x53,
+memory 0xF400..0xFBFF since 20261216v04) changed, and every write was one whole aligned page of S on 0x51 / 0x53 - else the case FAILS.
+
+Images: the store's write path exists only in the EEP_WRITE_ENABLE=1 build (out/open705_fw_eepw.fwm, emulator only, never for
+the radio); the radio image (EEP_WRITE_ENABLE=0) is tested to refuse every write and to leave the EEPROM's block alone.
+Commands go in through the image's second ring pair (emu/fw/fwrig.Port), as the application sends its own."""
+import json, os, re, struct, sys, time, zlib
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import test_fw_boot as tb
+import fwrig as F
+from fwrig import Port
+import eeprom_model as E
+import rig, testlib
+from svcemu import SDCard
+
+TESTS = {}
+def test(f): TESTS[f.__name__[2:]] = f; return f
+POLL_US = []                                        # eep_poll_us_max of every session checked by end()
+ok = tb.ok
+COPY, CFG_MAX = 0x800, 2032                     # 20261216v04: one S copy = 2 KiB (16-byte header + 2032 bytes of text)
+EEPW = (os.environ.get("FW_FWM_EEPW") or os.path.join(ROOT, "out", "open705_fw_eepw.fwm"), os.environ.get("FW_BUILD_EEPW") or os.path.join(ROOT, "build", "fw_eepw"))
+RADIO = (os.environ.get("FW_FWM") or os.path.join(ROOT, "out", "open705_fw.fwm"), os.environ.get("FW_BUILD") or os.path.join(ROOT, "build", "fw"))
+
+
+def new(build=EEPW, halves=None, card="fat", files=None, absent=(), run=0.3):
+    """a session of `build` with the GT24C1024 pair (content `halves` or the default image)"""
+    rig.FWM, rig.BUILD = build
+    box = {}
+    def extra(s):
+        pair = box["pair"] = E.Gt24Pair(s.board, halves).attach(s.board.riic[0])
+        pair.absent = set(absent)
+    kw = {}
+    if card == "fat": kw["card"] = SDCard(testlib.mk_sd(files or {}, size_mb=64))
+    elif card is None: kw["card"] = None
+    else: kw["card"] = card
+    s = tb.session(extra=extra, **kw)
+    s.pair = box["pair"]; s.port = Port(s)
+    s.run_for(run)
+    for _ in range(60):                             # 20261216v03: the store writes only after confirm() (a crash-looping image never writes)
+        if struct.unpack("<i", s.m.mem(s.syms["bl_confirm_result"], 4))[0] != -100: break
+        s.run_for(0.1)
+    return s
+
+def local_sym(build, name):
+    """address of a symbol from <build>/fw.sym (nm -n: local ones included), None = not in the image"""
+    for l in open(os.path.join(build, "fw.sym")):
+        p = l.split()
+        if len(p) == 3 and p[2] == name: return int(p[0], 16)
+    return None
+
+def put(s, kv, t=0.05):
+    """SETTINGS_PUT, then until the commit ran: 20261216v03 commits once per burst, 500 ms after the last change (eepcfg_poll);
+    the commit's own result (eep_last_rc) replaces an OK ACK when a commit ran"""
+    n0 = s.u32("eep_commit_runs")
+    st, d = s.port.call(F.SETTINGS_PUT, F.setting(kv), t=t)[:2]
+    for _ in range(40):
+        if st != F.OK or s.u32("eep_commit_runs") != n0: break
+        s.run_for(0.1)
+    s.run_for(0.05)
+    if st == F.OK and s.u32("eep_commit_runs") != n0: st = struct.unpack("<i", s.m.mem(s.syms["eep_last_rc"], 4))[0]
+    return st, d
+def put_many(s, kvs):
+    """several SETTINGS_PUT in a burst (one commit, 500 ms after the last), then until that commit ran: its result"""
+    n0 = s.u32("eep_commit_runs")
+    for kv in kvs:
+        st = s.port.call(F.SETTINGS_PUT, F.setting(kv), t=0.01)[0]
+        if st != F.OK: return st
+    for _ in range(60):
+        if s.u32("eep_commit_runs") != n0: break
+        s.run_for(0.1)
+    s.run_for(0.05)
+    return struct.unpack("<i", s.m.mem(s.syms["eep_last_rc"], 4))[0] if s.u32("eep_commit_runs") != n0 else None
+def get(s, key):
+    st, d, ans = s.port.call(F.SETTINGS_GET, F.setting(key))
+    return ans[0][2].split(b"\0")[0].decode() if st == F.OK and ans and ans[0][0] == F.EV_SETTING else None
+
+def copy(pair, dev):
+    """(header dict or None, text) of the copy on dev"""
+    raw = pair.mem(dev, E.S_LO, COPY)
+    mg, ver, fl, ln, seq, crc = struct.unpack_from("<4sBBHII", raw)
+    if mg != b"O7CF" or ver != 1 or ln > CFG_MAX or zlib.crc32(raw[:12] + raw[16:16 + ln]) != crc: return None, None
+    return dict(flags=fl, len=ln, seq=seq, crc=crc, tail_ff=raw[16 + ln:] == b"\xff" * (COPY - 16 - ln)), raw[16:16 + ln].decode()
+
+def card_file(s, path):
+    """a file from the session's FAT card (testlib reader)"""
+    try: return testlib.sd_read(s.card.img, path)
+    except Exception: return None
+
+def end(s, bad):
+    """every case: the model's rule (nothing outside S, whole aligned pages of S on 0x51 / 0x53 only), no fault"""
+    bad += s.pair.problems()
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    ok(not getattr(s.m, "exc_log", None) and s.wdt_reset_at is None, "fault / watchdog", bad)
+    ok("FAULT" not in s.ram_log(), "fault in the log", bad)
+    if "eep_poll_us_max" in s.syms:                 # 20261216v03: the commit runs in short steps, never one long main-loop stall
+        us = s.u32("eep_poll_us_max"); steps = list(struct.unpack("<6I", s.m.mem(s.syms["eep_step_us_max"], 24)))
+        POLL_US.append((us, steps))
+        ok(us <= 15000, "eepcfg_poll() took %d us (steps begin/orig/wr/ack/rb/sd %s)" % (us, steps), bad)
+
+
+@test
+def t_model_rule():
+    """the EEPROM model itself: a byte changed outside block S - in ICOM's area, in the calibration block, in V, on 0x50 - is
+    reported (the rule every case ends with); a change inside S is not"""
+    rig.FWM, rig.BUILD = EEPW
+    bad = []
+    class B:
+        def t(self): return 0.0
+    for dev, a in ((0x51, 0x0100), (0x51, 0xFE80), (0x53, 0xFC00), (0x51, 0xFD80), (0x50, 0xF400), (0x52, 0xF7FF), (0x51, 0xF3FF)):
+        p = E.Gt24Pair(B()); p.halves_mem[dev - 0x50][a] ^= 1
+        ok(p.outside() == [(dev, a, p.start_img[dev - 0x50][a], p.halves_mem[dev - 0x50][a])], "%02x:%04x not reported" % (dev, a), bad)
+    p = E.Gt24Pair(B()); p.halves_mem[1][0xF400] ^= 1; p.halves_mem[3][0xFBFF] ^= 1; p.halves_mem[1][0xF800] ^= 1
+    ok(not p.outside(), "a change inside S reported", bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_writer_refusals():
+    """the one writer refuses everything but a whole aligned page of S on 0x51 / 0x53 inside a commit (eep_blk_write called in
+    the image: other devices, addresses below / above / inside-but-unaligned, lengths 255 / 257, and a right page WITHOUT the
+    commit token) - each refusal counted, nothing on the bus; drv/i2c.c i2c_write() refuses channel 0 and 0x50..0x57 on any
+    channel"""
+    s = new(); bad = []; c = s.m.call
+    wr = local_sym(EEPW[1], "eep_blk_write")
+    buf = 0x20610000; s.m.uc.mem_write(buf, bytes(range(256)))
+    n0 = s.u32("eep_refused"); t0 = len(s.pair.txn)
+    cases = [(0x50, 0xF400, 256), (0x52, 0xF400, 256), (0x54, 0xF400, 256), (0x57, 0xF400, 256), (0x51, 0xF300, 256), (0x51, 0xFC00, 256),
+             (0x53, 0xFE00, 256), (0x51, 0xF480, 256), (0x51, 0xF401, 256), (0x51, 0xF400, 255), (0x51, 0xF400, 257), (0x51, 0x0000, 256),
+             (0x53, 0xF700, 256)]                                       # the last two: right page, but not inside a commit
+    for dev, mem, n in cases:
+        r = c(wr, dev, mem, buf, n)
+        r = r - (1 << 32) if r is not None and r & 0x80000000 else r
+        ok(r == F.EDENIED, "eep_blk_write(%02x, %04x, %d) = %s" % (dev, mem, n, r), bad)
+    ok(s.u32("eep_refused") - n0 == len(cases), "refusals counted: %d" % (s.u32("eep_refused") - n0), bad)
+    ok(len(s.pair.txn) == t0, "bus writes: %s" % s.pair.txn[t0:], bad)
+    if "i2c_write" in s.syms:                                           # (not even linked while nothing in the product writes I2C)
+        for ch, dev in ((0, 0x51), (0, 0x10), (1, 0x50), (2, 0x53), (1, 0x57)):
+            r = c("i2c_write", ch, dev, 0, buf, 1); r = r - (1 << 32) if r & 0x80000000 else r
+            ok(r == -4, "i2c_write(%d, %02x) = %d (want I2C_DENIED)" % (ch, dev, r), bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_first_commit():
+    """a blank block (as the emulator images and maybe the radio have it), a card: the first SETTINGS_PUT saves S + V of both
+    chips (4 KiB, as they are) to \\OPEN705\\EEPORIG.BIN, adds eeporig=<crc32>, writes copy A (0x51) with sequence 1, flags bit 0;
+    only the pages that differ (here: page 0 alone) - one write cycle each, ACK polling; the copy reads back valid"""
+    s = new(); bad = []; pair = s.pair
+    orig = b"".join(pair.mem(d, 0xF400, 0x800) for d in (0x51, 0x53))
+    log0 = s.ram_log()
+    ok("EEPROM store ENABLED" in log0 and "no valid copy" in log0, "start log: %s" % [l for l in log0.splitlines() if "eepcfg" in l or "settings" in l], bad)
+    st, d = put(s, "af=33")
+    h, text = copy(pair, 0x51)
+    ok(st == F.OK, "PUT: %s" % st, bad)
+    ok(h and h["seq"] == 1 and h["flags"] == 1 and h["tail_ff"], "copy A: %s" % h, bad)
+    crc = zlib.crc32(orig)
+    ok(text == "cfgver=1\naf=33\neeporig=%08x\n" % crc, "text %r" % text, bad)
+    f = card_file(s, "OPEN705/EEPORIG.BIN")
+    ok(f == orig, "EEPORIG.BIN: %s bytes, same %s" % (len(f) if f else None, f == orig), bad)
+    ok([(x["dev"], x["first"], x["n"]) for x in pair.txn] == [(0x51, 0xF400, 256)], "writes: %s" % pair.txn, bad)
+    ok(copy(pair, 0x53) == (None, None), "copy B touched", bad)
+    ok(get(s, "af") == "af=33" and get(s, "eeporig") == "eeporig=%08x" % crc and get(s, "nokey") == "nokey=", "GET", bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, txn=pair.txn)
+
+
+@test
+def t_alternate_reboot():
+    """commits alternate the copies (B seq 2, A seq 3, B seq 4); an unchanged value writes nothing; after a "reboot" (a new start
+    on the same EEPROM and card) the copy with the higher sequence is current: SETTINGS_GET gives the values, EV_BOOT says
+    EEPROM, the application takes its keys (af, bootmute); EEPORIG.BIN is not written twice"""
+    s = new(); bad = []; pair = s.pair; res = {}
+    for kv in ("af=33", "agc=3", "bootmute=1", "af=40"): ok(put(s, kv)[0] == F.OK, "PUT %s" % kv, bad)      # (bootmute=1: not the default since 20261215v06)
+    n = len(pair.txn)
+    ok(put(s, "af=40")[0] == F.OK and len(pair.txn) == n, "an unchanged value was written", bad)
+    seqs = {d: (copy(pair, d)[0] or {}).get("seq") for d in (0x51, 0x53)}
+    ok(seqs == {0x51: 3, 0x53: 4}, "sequences %s" % seqs, bad)
+    ok([x["dev"] for x in pair.txn] == [0x51, 0x53, 0x51, 0x53], "devices %s" % [hex(x["dev"]) for x in pair.txn], bad)
+    s2 = new(halves=pair.halves_mem, card=s.card, run=0.6); bad2 = []
+    ok("copy B current (sequence 4" in s2.ram_log(), "reboot: %s" % [l for l in s2.ram_log().splitlines() if "eepcfg" in l], bad)
+    ok(get(s2, "af") == "af=40" and get(s2, "agc") == "agc=3" and get(s2, "bootmute") == "bootmute=1", "values after the reboot", bad)
+    cfg = (s2.u32("rad_cfg_af"), s2.u32("rad_agc"), s2.u32("rad_bootmute"))      # M1.5: the menu's variables (fw/app)
+    ok(cfg == (40, 3, 1), "app settings after the reboot (af, agc, bootmute): %s" % (cfg,), bad)
+    am = s2.syms["app_m"]; src = s2.m.mem(am + 2, 1)[0]
+    ok(src == 1, "EV_BOOT settings source %d (want 1 = EEPROM)" % src, bad)
+    ok(len([l for l in s2.ram_log().splitlines() if "EEPORIG" in l]) == 0, "EEPORIG touched on the second start", bad)
+    ok(put(s2, "af=41")[0] == F.OK and (copy(s2.pair, 0x51)[0] or {}).get("seq") == 5, "commit after the reboot: %s" % copy(s2.pair, 0x51)[0], bad)
+    end(s, bad); end(s2, bad)
+    return dict(passed=not bad, bad=bad, seqs=seqs)
+
+
+def old_copy(text, seq=1, flags=1):
+    """a copy as the 1 KiB store (20261216v03 and before) wrote it: header O7CF v1, the text, 0xFF to the end of its 1 KiB"""
+    t = text.encode()
+    h = struct.pack("<4sBBHI", b"O7CF", 1, flags, len(t), seq)
+    return h + struct.pack("<I", zlib.crc32(h + t)) + t + b"\xff" * (0x400 - 16 - len(t))
+
+
+@test
+def t_old_copy():
+    """20261216v04: block S grew to 2 KiB (memory 0xF400..0xFBFF). The radio holds ONE copy of the 1 KiB era (copy A, sequence 1,
+    eeporig saved, the old block V region 0xFF): it loads (values, sequence), the next commit writes copy B (sequence 2, only its
+    pages that differ, inside 0xF400..0xFBFF), EEPORIG is not saved again; a text over the old 1008 bytes commits (copy A,
+    sequence 3) and a restart loads it from the 2 KiB layout"""
+    bad = []
+    halves = E.default_image()
+    text = "cfgver=1\naf=33\nwlan=1\nwlanssid=Home\neeporig=1234abcd\n"
+    halves[1][0xF400:0xF800] = old_copy(text)
+    s = new(halves=halves); pair = s.pair
+    ok("copy A current (sequence 1, %d bytes)" % len(text) in s.ram_log(), "start: %s" % [l for l in s.ram_log().splitlines() if "eepcfg" in l], bad)
+    ok(get(s, "af") == "af=33" and get(s, "wlanssid") == "wlanssid=Home" and get(s, "eeporig") == "eeporig=1234abcd", "values of the old copy", bad)
+    st, d = put(s, "af=34")
+    hb, tb_ = copy(pair, 0x53)
+    ok(st == F.OK and hb and hb["seq"] == 2 and tb_ == text.replace("af=33\n", "") + "af=34\n", "copy B after the old A: %s %r" % (hb, tb_), bad)
+    ok([(x["dev"], x["first"]) for x in pair.txn] == [(0x53, 0xF400)], "writes: %s" % pair.txn, bad)
+    ok("EEPORIG" not in s.ram_log(), "EEPORIG saved again", bad)
+    big = ["b%02d=%s" % (i, "w" * 60) for i in range(20)]            # ~1300 bytes more: over the old limit
+    st = put_many(s, big)
+    ha, ta = copy(pair, 0x51)
+    ok(st == F.OK and ha and ha["seq"] == 3 and ha["len"] > 1008 and ha["tail_ff"], "copy A with %s bytes: %s" % (ha and ha["len"], st), bad)
+    ok(pair.txn and all(x["dev"] in (0x51, 0x53) and 0xF400 <= x["first"] and x["first"] + x["n"] <= 0xFC00 for x in pair.txn), "writes outside 0xF400..0xFBFF", bad)
+    ok(any(x["first"] >= 0xF800 for x in pair.txn), "no page above the old 1 KiB written: %s" % [hex(x["first"]) for x in pair.txn], bad)
+    s2 = new(halves=pair.halves_mem, card=s.card, run=0.6)
+    ok("copy A current (sequence 3, %d bytes)" % (ha["len"] if ha else -1) in s2.ram_log() and get(s2, "b19") == big[19] and get(s2, "af") == "af=34",
+       "after the restart: %s" % [l for l in s2.ram_log().splitlines() if "eepcfg" in l], bad)
+    end(s, bad); end(s2, bad)
+    return dict(passed=not bad, bad=bad, len=ha and ha["len"], txn=[(hex(x["dev"]), hex(x["first"])) for x in pair.txn])
+
+
+@test
+def t_power_cut():
+    """a power cut in the middle of a commit that changes all eight pages (20261216v04: 2 KiB), after 0, 3, 6 and 7 whole pages: after
+    the restart the OLD copy is current with its old text (the new copy fails its CRC: page 0, the header, is written last), and the
+    next commit works"""
+    bad = []; res = []
+    long = ["k%02d=%s" % (i, "x" * 70) for i in range(26)]          # ~1950 bytes: every page of the 2 KiB copy
+    for cut in (0, 3, 6, 7):
+        s = new(); pair = s.pair
+        put_many(s, long)
+        h0, t0 = copy(pair, 0x53) if (copy(pair, 0x53)[0] or {}).get("seq", 0) > (copy(pair, 0x51)[0] or {}).get("seq", 0) else copy(pair, 0x51)
+        n = len(pair.txn)
+        pair.cut_after = n + cut                                        # this many more pages complete, then the power goes
+        st, d = put(s, "k00=" + "y" * 70)
+        written = pair.txn[n:]
+        res.append(dict(cut=cut, ack=st, pages=[hex(x["first"]) for x in written]))
+        ok(written and written[-1]["first"] != 0xF400 or cut >= 7, "cut %d: page 0 written before the payload: %s" % (cut, res[-1]), bad)
+        s2 = new(halves=pair.halves_mem, card=s.card, run=0.6)
+        ok(get(s2, "k00") == long[0] and get(s2, "k25") == long[25], "cut %d: old text not current after the restart" % cut, bad)
+        ok(put(s2, "k00=zz")[0] == F.OK and get(s2, "k00") == "k00=zz", "cut %d: next commit" % cut, bad)
+        end(s2, bad)
+        bad += [b for b in pair.violations]
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_readback_unreadable():
+    """a page that reads back wrong stops the commit (ACK EIO) and the old copy stays current after a restart; a chip that does
+    not answer: with the other copy valid it stays current and the write to the dead chip fails (EIO); with NO valid copy and a
+    chip silent the store is UNREADABLE - built-in defaults, and no write at all"""
+    s = new(); bad = []; pair = s.pair
+    put(s, "af=10"); put(s, "af=11")                                    # A seq 1 .. B seq 2
+    pair.corrupt_next = True
+    st, d = put(s, "af=12")
+    ok(st == F.EIO, "read-back error: ACK %s" % st, bad)
+    s2 = new(halves=pair.halves_mem, card=s.card)
+    ok(get(s2, "af") == "af=11", "after the restart: %s" % get(s2, "af"), bad)
+    end(s2, bad)
+    s3 = new(halves=pair.halves_mem, card=s.card, absent=(0x51,))     # copy A's chip silent, B valid
+    ok(get(s3, "af") == "af=11" and "UNREADABLE" in s3.ram_log(), "B current with A silent: %s" % get(s3, "af"), bad)
+    st, d = put(s3, "af=13"); ok(st == F.EIO, "write to the silent chip: %s" % st, bad)
+    end(s3, bad)
+    s4 = new(absent=(0x53,))                                            # blank, B silent: unreadable
+    n = len(s4.pair.txn)
+    st, d = put(s4, "af=14")
+    ok(st == F.EIO and len(s4.pair.txn) == n and "settings unreadable" in s4.ram_log(), "unreadable: %s %s" % (st, s4.pair.txn[n:]), bad)
+    ok(card_file(s4, "OPEN705/EEPORIG.BIN") is None, "EEPORIG written although nothing may be written", bad)
+    end(s4, bad); end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_limits():
+    """32 commits per power-up, then EBUSY (the value kept in RAM: GET gives it); a text over 2032 bytes (20261216v04; 1008 before): ENOSPC (nothing changed), one over 1008 taken;
+    read-only keys (cfgver, eeporig, txban, swrlimit) EDENIED; dialdiv (RT-core owned) 1..8, else ERANGE; malformed keys EINVAL"""
+    s = new(); bad = []
+    r = [put(s, "af=%d" % i, t=0.03)[0] for i in range(33)]
+    ok(r[:32] == [F.OK] * 32 and r[32] == F.EBUSY, "commits: %s" % r[-3:], bad)
+    ok(get(s, "af") == "af=32" and s.u32("eep_commits_done") == 32, "RAM value after EBUSY: %s" % get(s, "af"), bad)
+    s2 = new(); bad2 = []
+    for k in ("cfgver=2", "eeporig=0", "txban=0", "swrlimit=9"): ok(put(s2, k)[0] == F.EDENIED, "%s not refused" % k, bad)
+    ok(put(s2, "dialdiv=9")[0] == F.ERANGE and put(s2, "dialdiv=0")[0] == F.ERANGE and put(s2, "dialdiv=3")[0] == F.OK, "dialdiv", bad)
+    for k in ("A=1", "=1", "a b=1", "x" * 32 + "=1"): ok(put(s2, k)[0] == F.EINVAL, "%r not EINVAL" % k, bad)
+    st = put_many(s2, ["q%02d=%s" % (i, "v" * 70) for i in range(26)])
+    ok(st == F.OK and get(s2, "q25") == "q25=" + "v" * 70, "1960 bytes (over the old 1008): %s" % st, bad)
+    st, d = put(s2, "big=" + "z" * 110)
+    ok(st == F.ENOSPC and get(s2, "big") == "big=", "ENOSPC: %s" % st, bad)
+    end(s, bad); end(s2, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_eeporig_guard():
+    """owner decision 2026-12-16 (the rest does not matter): EEPORIG.BIN is best effort. No card: written anyway; a card whose EEPORIG.BIN differs from the
+    block: the file kept, written anyway; a card whose EEPORIG.BIN is exactly the block: accepted, not
+    rewritten"""
+    bad = []
+    s = new(card=None); st, d = put(s, "af=1")
+    ok(st == F.OK and len(s.pair.txn) == 1 and "no card" in s.ram_log(), "no card (owner 2026-12-16: best effort, written anyway): %s %s" % (st, s.pair.txn), bad); end(s, bad)
+    s = new(files={"OPEN705/EEPORIG.BIN": b"\x00" * 4096}); st, d = put(s, "af=1")
+    ok(st == F.OK and len(s.pair.txn) == 1 and "differs" in s.ram_log() and card_file(s, "OPEN705/EEPORIG.BIN") == b"\x00" * 4096, "different file (kept, written anyway): %s" % st, bad); end(s, bad)
+    pair0 = E.Gt24Pair(type("B", (), {"t": lambda self: 0.0})())
+    same = b"".join(pair0.mem(d, 0xF400, 0x800) for d in (0x51, 0x53))
+    s = new(files={"OPEN705/EEPORIG.BIN": same}); st, d = put(s, "af=1")
+    ok(st == F.OK and len(s.pair.txn) == 1 and "already holds these 4096 bytes" in s.ram_log(), "same file: %s" % st, bad); end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_radio_build_writes():
+    """20261216v03 (owner decision 2026-12-16: enable it): the radio image is EEP_WRITE_ENABLE=1. The first SETTINGS_PUT saves
+    EEPORIG.BIN, writes copy A of block S only (0xF400..0xFBFF of 0x51), never anything outside S (ICOM's data);
+    the write path is in the image; CAPS says EEPROM store; GET gives the value"""
+    s = new(build=RADIO); bad = []; pair = s.pair
+    ok("EEPROM store ENABLED" in s.ram_log(), "start log: %s" % [l for l in s.ram_log().splitlines() if "eepcfg" in l or "settings" in l], bad)
+    st, d = put(s, "af=33")
+    h, text = copy(pair, 0x51)
+    ok(st == F.OK and h and h["seq"] == 1, "PUT: %s, copy A %s" % (st, h), bad)
+    ok(get(s, "af") == "af=33", "GET %s" % get(s, "af"), bad)
+    ok(pair.txn and all(x["dev"] in (0x51, 0x53) and E.S_LO <= x["first"] and x["first"] + x["n"] <= E.S_HI for x in pair.txn), "writes outside block S: %s" % pair.txn, bad)
+    ok(card_file(s, "OPEN705/EEPORIG.BIN") is not None, "EEPORIG.BIN not saved", bad)
+    ok(local_sym(RADIO[1], "eep_blk_write") is not None, "write path missing in the radio image", bad)
+    st, dd, ans = s.port.call(F.CAPS_GET)
+    flags = struct.unpack_from("<III", ans[0][2])[2] if ans else None
+    ok(flags is not None and flags & 4, "CAPS flags %s" % flags, bad)
+    end(s, bad)
+    rig.FWM, rig.BUILD = RADIO
+    return dict(passed=not bad, bad=bad)
+
+
+if __name__ == "__main__":
+    for f, b in (EEPW, RADIO):
+        if not os.path.exists(f): print("FAIL settings: %s missing - ./build_fw.sh first" % f); sys.exit(1)
+    names = sys.argv[1:] or list(TESTS)
+    res = {}
+    for n in names:
+        t0 = time.time()
+        try: res[n] = TESTS[n]()
+        except Exception as e:
+            import traceback
+            res[n] = dict(passed=False, error="%s: %s" % (type(e).__name__, e), tb=traceback.format_exc().splitlines()[-6:])
+        res[n]["secs"] = round(time.time() - t0, 1)
+        print("%s fw-settings/%-20s %s" % ("PASS" if res[n].get("passed") else "FAIL", n, json.dumps({k: v for k, v in res[n].items() if k != "passed"}, default=str)[:1500]))
+        sys.stdout.flush()
+    if POLL_US: print("fw-settings: longest eepcfg_poll() call %d us (15000 allowed); longest step begin/orig/wr/ack/rb/sd %s us" % (max(u for u, _ in POLL_US), [max(st[i] for _, st in POLL_US) for i in range(6)]))
+    print("TOTAL fw-settings: %d/%d passed" % (sum(1 for r in res.values() if r.get("passed")), len(res)))
+    sys.exit(0 if all(r.get("passed") for r in res.values()) else 1)

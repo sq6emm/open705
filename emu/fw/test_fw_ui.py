@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""Pixel goldens of the product firmware's operator UI (fw/app: M1.5, diag's UI ported onto the RT-core API): group `fw`, suite
+`fw-ui`.
+
+    ./dk.sh t-fw-ui python3 -u emu/fw/test_fw_ui.py [test ...]
+    GOLDEN_UPDATE=1 ./dk.sh t-fw-ui python3 -u emu/fw/test_fw_ui.py      (writes emu/fw/golden/<name>.png anew)
+
+Each golden is the LCD FRONT buffer (the VDC5's, what the panel shows: uimodel/board.py framebuffer, RGB565 widened to 8 bits)
+compared EXACTLY with emu/fw/golden/<name>.png; on a mismatch out/fw_test/<name>_got.png and <name>_diff.png (red = differs, grey
+= the same, blue = masked) are written and the count of differing pixels is reported. Before a picture is compared it must be
+stable: two captures 0.3 s apart are equal (a golden of a screen that still moves would be a lottery).
+Determinism: the rig is uirig.py - the receiver rig of rxrig.py with the panorama frames of our IF-DSP program made CONSTANT (the
+same 240 bins every frame), so the spectrum, waterfall and 3D view converge to a fixed picture once the history has filled; the
+S-meter of the receiver model has no noise (the bar / needle settle); no time source (the UTC field stays empty); every
+message line (5 s) has gone before a capture unless the message is the point. No region is masked: none is live once settled.
+Every golden also checks the screen's content through the application's text rows (rad_text) and its state variables."""
+import json, os, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import uirig as U
+import test_fw_rx as fr
+
+TESTS = {}
+def test(f): TESTS[f.__name__[2:]] = f; return f
+ok = fr.ok
+GOLDEN = os.path.join(HERE, "golden")
+OUT = os.environ.get("FW_TEST_OUT") or os.path.join(ROOT, "out", "fw_test")     # (FW_TEST_OUT: another place for got / diff pictures)
+UPDATE = os.environ.get("GOLDEN_UPDATE") == "1"
+MSG_GONE = 5.3                                  # the message line shows a message 5 s
+
+
+def golden(s, name, bad, res, mask=(), stable=0.3):
+    """the front buffer now against emu/fw/golden/<name>.png (exact outside mask); first: stable over `stable` seconds"""
+    a = U.grab(s); s.run_for(stable); got = U.grab(s)
+    n, bb = U.compare(a, got, mask)
+    if n:
+        U.write_png(os.path.join(OUT, name + "_unstable.png"), *U.diff_picture(a, got, mask))
+        bad.append("%s: picture not stable: %d pixels changed in %.1f s, box %s (out/fw_test/%s_unstable.png)" % (name, n, stable, bb, name))
+    path = os.path.join(GOLDEN, name + ".png")
+    if UPDATE:
+        U.write_png(path, *got); res[name] = "written"; return
+    if not os.path.exists(path):
+        U.write_png(os.path.join(OUT, name + "_got.png"), *got)
+        bad.append("%s: no golden emu/fw/golden/%s.png (GOLDEN_UPDATE=1 writes it)" % (name, name)); res[name] = "missing"; return
+    want = U.read_png(path)
+    n, bb = U.compare(want, got, mask)
+    res[name] = n
+    if n:
+        U.write_png(os.path.join(OUT, name + "_got.png"), *got)
+        U.write_png(os.path.join(OUT, name + "_diff.png"), *U.diff_picture(want, got, mask))
+        bad.append("%s: %d pixels differ from the golden, box %s (out/fw_test/%s_got.png, %s_diff.png)" % (name, n, str(bb), name, name))
+
+
+def common(s, bad):
+    """the receive-only rules and the application's health after the test (test_fw_rx.sane + the UI's own counters)"""
+    U.sane(s, bad)
+    ok(s.u32("gfx_flips") > 0, "no LCD_FLIP at all", bad)
+
+
+def go_home_screen(s, which):
+    """MENU > Display > Home screen (a CHOICE) > which (0 MAIN, 1 ANALOG, 2 DUAL) > OK > BACK > BACK (leaving the menu commits)"""
+    U.menu_key(s); U.tap(s, *U.MENU_TILE[0]); U.tap(s, *U.list_row(2))
+    U.tap(s, *U.list_row(which)); U.tap(s, *U.CHOICE_OK); U.tap(s, *U.KEYS6[0]); U.tap(s, *U.KEYS6[0])
+
+
+@test
+def t_home():
+    """the home screens with the receiver running (40 m, USB, unmuted at power-on with the start AF 51 - 20261215v06, owner; the
+    night rule's MUTE until v05) and the panorama strip running:
+    MAIN (bar meter) - MAIN with the NEEDLE meter (hold the meter) - the knob popup (DIAL-B turned 3 counts: VOLUME 54, captured
+    within its 1.8 s) - MAIN in the NIGHT theme (MENU > THEME) - ANALOG and DUAL (MENU > Display > Home screen); goldens
+    main, main_needle, popup_af, main_night, analog, dual"""
+    s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
+    r = U.rows(s)
+    ok(U.screen(s) == "MAIN" and r[0] == "A 40m  USB FIL2 AGC-M RX" and r[1] == "7.074.00", "MAIN rows 0 / 1: %r" % r[:2], bad)
+    ok(r[2].startswith("SPAN 48 kHz . 2D") and r[3] == "BAND MODE FILTER" and r[4] == "7 050.00|7 098.00", "MAIN rows 2-4: %r" % r[2:5], bad)
+    ok(r[7] == "S9+11|AF 51" and r[8].startswith("S-meter S9+11 >AF 51"), "MAIN meter rows: %r" % r[7:9], bad)
+    ok(s.u32("rad_scope") == 1 and s.u32("rad_scope_drawn") > 20 and s.u32("scope_records") > 20, "scope strip: on %d drawn %d records %d" % (s.u32("rad_scope"), s.u32("rad_scope_drawn"), s.u32("scope_records")), bad)
+    golden(s, "main", bad, res)
+    # needle meter: hold the meter (meter.style), the needle settles
+    U.long_tap(s, *U.MAIN_METER); s.run_for(3.0)
+    ok(s.u32("rad_meter_style") == 1 and U.row(s, 7) == "S9+11|AF 51", "needle: style %d row 7 %r" % (s.u32("rad_meter_style"), U.row(s, 7)), bad)
+    golden(s, "main_needle", bad, res)
+    U.long_tap(s, *U.MAIN_METER); s.run_for(MSG_GONE)
+    ok(s.u32("rad_meter_style") == 0, "bar again: style %d" % s.u32("rad_meter_style"), bad)
+    # the knob popup: DIAL-B 3 counts (AF 51 -> 54)
+    U.knob_af(s, 3, after=0.4)
+    ok(s.u32("rad_pop_kind") == 1 and s.u32("rad_af") == 54 and U.row(s, 7) == "S9+11|AF 54", "popup: kind %d AF %d row 7 %r" % (s.u32("rad_pop_kind"), s.u32("rad_af"), U.row(s, 7)), bad)
+    golden(s, "popup_af", bad, res)
+    s.run_for(2.0)
+    ok(s.u32("rad_pop_kind") == 0, "popup still up after 1.8 s: kind %d" % s.u32("rad_pop_kind"), bad)
+    # NIGHT: MENU > THEME (DAY -> NIGHT) > BACK
+    U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0]); s.run_for(MSG_GONE)
+    ok(s.u32("rad_theme") == 1 and U.screen(s) == "MAIN" and U.row(s, 0) == "A 40m  USB FIL2 AGC-M RX", "NIGHT: theme %d screen %s row 0 %r" % (s.u32("rad_theme"), U.screen(s), U.row(s, 0)), bad)
+    golden(s, "main_night", bad, res)
+    U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0])     # NIGHT -> PHOSPHOR -> AMBER -> DAY
+    ok(s.u32("rad_theme") == 0, "theme back to DAY: %d" % s.u32("rad_theme"), bad)
+    # ANALOG, DUAL: the home screen setting
+    c0 = s.u32("set_commits")
+    for which, name, keys in ((1, "ANALOG", "BAND MODE FILTER XVTR METER"), (2, "DUAL", "BAND MODE M<>S XVTR")):
+        was = U.screen(s)
+        go_home_screen(s, which)
+        # FW BUG (fw/app/lay.c ui_action A_BACK + ui_go's back stack): the menu was entered from the old home screen, so BACK out
+        # of the menu pops that screen from the stack and shows the OLD home (e.g. MAIN) although ui_home is the new one; only a
+        # further EXIT reaches the new home screen. Expected: leaving the menu shows the home screen just chosen.
+        ok(U.screen(s) == name, "FW BUG: home screen set to %s, but leaving the menu by BACK shows %s (the old home from the back stack)" % (name, U.screen(s)), bad)
+        if U.screen(s) != name: U.key(s, U.K_EXIT)                 # (the work-around, so the golden is still taken)
+        s.run_for(MSG_GONE + 1.0)
+        r = U.rows(s)
+        ok(U.screen(s) == name and s.u32("ui_home") == U.SC[name] and r[3] == keys and r[1] == "7.074.00" and r[0] == ("A 40m  USB FIL2 AGC-M RX"),
+           "%s (from %s): %s home %d rows %r" % (name, was, U.screen(s), s.u32("ui_home"), r[:4]), bad)
+        ok(s.u32("set_commits") > c0, "leaving the menu with a change: no SETTINGS_PUT commit (set_commits %d)" % s.u32("set_commits"), bad)
+        golden(s, name.lower(), bad, res)
+    go_home_screen(s, 0)
+    if U.screen(s) != "MAIN": U.key(s, U.K_EXIT)
+    ok(U.screen(s) == "MAIN" and s.u32("ui_home") == 0, "home back to MAIN: %s" % U.screen(s), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+
+
+@test
+def t_scope():
+    """the SCOPE screen (M.SCOPE key): 2D spectrum + waterfall, the waterfall full (90 rows at 10 lines a second); then 3D (hold
+    the screen's MAIN key k6 = scope.3d) with its 12 history lines full (2 lines a second); back to MAIN by M.SCOPE; goldens
+    scope_2d, scope_3d"""
+    s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
+    U.key(s, U.K_MSCOPE); s.run_for(10.5)
+    r = U.rows(s)
+    ok(U.screen(s) == "SCOPE" and s.u32("rad_view") == 1 and r[3] == "BAND MODE FILTER SPAN MAIN" and r[2] == "SPAN 48 kHz . 2D . REF 0 dB", "SCOPE: %s rows %r" % (U.screen(s), r[:4]), bad)
+    d0 = s.u32("rad_scope_drawn"); s.run_for(0.5)
+    ok(s.u32("rad_scope_drawn") - d0 >= 5, "frames drawn in 0.5 s: %d" % (s.u32("rad_scope_drawn") - d0), bad)
+    golden(s, "scope_2d", bad, res)
+    U.long_tap(s, *U.SCOPE5[4])
+    ok(s.u32("rad_scope3d") == 1 and U.screen(s) == "SCOPE" and "3D waterfall" in U.msg(s), "3D: %d %s msg %r" % (s.u32("rad_scope3d"), U.screen(s), U.msg(s)), bad)
+    s.run_for(11.0)                                                  # (v09: 64 rows + the 90-row waterfall under the 3D panel refilled)
+    ok(U.row(s, 2) == "SPAN 48 kHz . 3D . REF 0 dB", "3D header: %r" % U.row(s, 2), bad)
+    golden(s, "scope_3d", bad, res)
+    U.long_tap(s, *U.SCOPE5[4]); U.key(s, U.K_MSCOPE)
+    ok(s.u32("rad_scope3d") == 0 and U.screen(s) == "MAIN" and s.u32("rad_scope") == 1, "back: 3d %d %s scope %d" % (s.u32("rad_scope3d"), U.screen(s), s.u32("rad_scope")), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, frames=s.u32("rx_scope_frames"), drawn=s.u32("rad_scope_drawn"), emu_s=round(s.m.t() - t0, 1))
+
+
+
+
+# a busy band like the reference picture: a cluster of strong signals on the left, single carriers, a wide strong group on the right
+MULTI = tuple([(7074000 - 20000 + 200 * i, -95 + (i * 37) % 30) for i in range(30)] + [(7074000 + df, lvl) for df, lvl in ((-6000, -84),
+               (-1500, -73), (500, -60), (2600, -82), (6200, -98), (9000, -78))] + [(7074000 + 14000 + 200 * i, -70 + (i * 13) % 12) for i in range(14)])
+@test
+def t_scope_3d_multi():
+    """v09: the 3D surface with many signals (synthetic, a cluster of strong ones like the owner's reference picture
+    docs/ui_ref/ref_3d_spectrum_aethersdr.jpg): SCOPE screen, 3D on (hold MAIN key k6), 64 history lines at 10 a second; golden
+    scope_3d_multi; the frame time of the 3D panel (one application pass with a 3D frame, the RT-core's ccnt) under 60 ms"""
+    s = U.session(stations=MULTI, settle=1.0); bad = []; res = {}
+    U.key(s, U.K_MSCOPE); U.long_tap(s, *U.SCOPE5[4])
+    ok(s.u32("rad_scope3d") == 1 and s.u32("rad_3d_rows") == 64, "3D: %d rows %d" % (s.u32("rad_scope3d"), s.u32("rad_3d_rows")), bad)
+    s.run_for(10.0)
+    s.m.uc.mem_write(s.syms["app_poll_us_max"], b"\0\0\0\0"); f0 = s.u32("rad_3d_frames")
+    s.run_for(2.0)
+    us = s.u32("app_poll_us_max"); fr = s.u32("rad_3d_frames") - f0
+    res["frame_us_max"] = us; res["3d_frames_2s"] = fr; res["px"] = s.u32("rad_3d_px")
+    ok(5 <= fr <= 22 and us < 60000, "3D: %d frames in 2 s, longest pass %u us" % (fr, us), bad)
+    golden(s, "scope_3d_multi", bad, res)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res)
+@test
+def t_menus():
+    """the menu screens, by touch: MENU (the ten group tiles), GROUP (Display), CHOICE (Display > Theme), EDIT (CW keyer > Speed,
+    a range editor, value changed with + once), XVTR (MENU > XVTR), BAND (MAIN > BAND), FREQ (hold the frequency: direct entry,
+    "14.074" typed); goldens menu, group_display, choice_theme, edit_cw_speed, xvtr, band, freq_entry"""
+    s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
+    U.menu_key(s)
+    r = U.rows(s)
+    ok(U.screen(s) == "MENU" and r[0].startswith("MENU") and r[1] == "Display theme, light" and r[2] == "Audio AF at start, limit" and r[8] == "Calibration S-meter table", "MENU rows: %r" % r, bad)
+    golden(s, "menu", bad, res)
+    U.tap(s, *U.MENU_TILE[0])
+    r = U.rows(s)
+    ok(U.screen(s) == "GROUP" and r[0] == "MENU > Display (1/1)" and r[1].startswith("Backlight") and r[2] == "Theme DAY" and r[3] == "Home screen MAIN", "GROUP rows: %r" % r, bad)
+    golden(s, "group_display", bad, res)
+    U.tap(s, *U.list_row(1))
+    r = U.rows(s)
+    ok(U.screen(s) == "CHOICE" and r[0] == "CHOOSE Display > Theme (1/1)" and r[1] == "DAY *" and r[2] == "NIGHT " and r[4] == "AMBER ", "CHOICE rows: %r" % r, bad)
+    golden(s, "choice_theme", bad, res)
+    U.tap(s, *U.CHOICE_CANCEL)
+    ok(U.screen(s) == "GROUP" and s.u32("rad_theme") == 0, "CANCEL: %s theme %d" % (U.screen(s), s.u32("rad_theme")), bad)
+    U.tap(s, *U.KEYS6[0]); U.tap(s, *U.MENU_TILE[9]); U.tap(s, *U.list_row(2))
+    U.tap(s, *U.EDIT_INC)
+    r = U.rows(s)
+    ok(U.screen(s) == "EDIT" and r[0] == "EDIT CW keyer > Speed (wpm)" and r[1].startswith("21") and r[2] == "5 .. 50: MULTI or -/+, push = OK", "EDIT rows: %r" % r, bad)
+    golden(s, "edit_cw_speed", bad, res)
+    U.tap(s, *U.EDIT_CANCEL)
+    ok(U.screen(s) == "GROUP" and U.row(s, 3).startswith("Speed (wpm) 20"), "CANCEL: %s %r" % (U.screen(s), U.row(s, 3)), bad)
+    U.tap(s, *U.KEYS6[0]); U.tap(s, *U.KEYS6[4])
+    r = U.rows(s)
+    ok(U.screen(s) == "XVTR" and r[3] == "BACK < PROF PROF > COPY CAL LO SAVE", "XVTR rows: %r" % r, bad)
+    golden(s, "xvtr", bad, res)
+    U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); s.run_for(MSG_GONE)
+    ok(U.screen(s) == "MAIN", "EXIT EXIT: %s" % U.screen(s), bad)
+    U.tap(s, *U.MAIN3[0])
+    r = U.rows(s)
+    ok(U.screen(s) == "BAND" and r[0] == "BAND  tap = go; band in use = next stack" and s.u32("rad_sel") == 4 and r[3] == "BACK NATIVE XVTR MEMORY EDIT F-INP", "BAND: %s sel %d rows %r" % (U.screen(s), s.u32("rad_sel"), r[:4]), bad)
+    golden(s, "band", bad, res)
+    U.tap(s, *U.KEYS6[0])
+    U.long_tap(s, *U.MAIN_FREQ)
+    for c in "14.074": U.tap(s, *U.FREQ_PAD[c], hold=0.12, after=0.25)
+    s.run_for(0.5)
+    r = U.rows(s)
+    ok(U.screen(s) == "FREQ" and r[3].startswith("7 8 9 MHz 4 5 6 kHz"), "FREQ: %s rows %r" % (U.screen(s), r[:4]), bad)
+    golden(s, "freq_entry", bad, res)
+    U.tap(s, *U.KEYS6[0])
+    ok(U.screen(s) == "MAIN" and s.u32("rad_hz") == 7074000, "FREQ BACK: %s %d" % (U.screen(s), s.u32("rad_hz")), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+
+
+@test
+def t_menu_eq():
+    """v21: MENU > Equalizer (the 11th tile, IF-DSP 23W): page 1 TX EQ (mic) / TX low 200 Hz / TX mid 1 kHz / TX high 2 kHz / Mic noise gate,
+    page 2 RX EQ (speaker) / RX low 200 Hz / RX mid 1 kHz / RX high 2.5 kHz; defaults off / 0 dB / gate on. TX low +3 dB by the EDIT
+    screen (-10..+10), TX EQ on, gate off, RX EQ on + RX high -2 dB: the application's values and, with the receiver running, the
+    receive equalizer word 7E 09 to the IF-DSP (7E 09 A9 4A on, then 7E 09 A9 48 at -2 dB); golden group_eq"""
+    s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
+    words = s.board.dspfpga.words
+    U.menu_key(s)
+    ok(U.screen(s) == "MENU", "MENU: %s" % U.screen(s), bad)
+    U.tap(s, *U.MENU_TILE[10])
+    r = U.rows(s)
+    ok(U.screen(s) == "GROUP" and r[0] == "MENU > Equalizer (1/2)" and r[1] == "TX EQ (mic) off" and r[2] == "TX low 200 Hz 0 dB" and r[3] == "TX mid 1 kHz 0 dB"
+       and r[4] == "TX high 2 kHz 0 dB" and r[5] == "Mic noise gate on", "Equalizer rows: %r" % r, bad)
+    golden(s, "group_eq", bad, res)
+    U.tap(s, *U.list_row(1))
+    for _ in range(3): U.tap(s, *U.EDIT_INC)
+    r = U.rows(s)
+    ok(U.screen(s) == "EDIT" and r[0] == "EDIT Equalizer > TX low 200 Hz" and r[1].startswith("+3 dB") and r[2] == "-10 .. 10: MULTI or -/+, push = OK", "EDIT rows: %r" % r, bad)
+    U.tap(s, *U.EDIT_OK)
+    U.tap(s, *U.list_row(0)); U.tap(s, *U.list_row(1)); U.tap(s, *U.CHOICE_OK)          # TX EQ: on
+    U.tap(s, *U.list_row(4)); U.tap(s, *U.list_row(0)); U.tap(s, *U.CHOICE_OK)          # Mic noise gate: off
+    ok(U.i32(s, "rad_eq") == 3 and U.i32(s, "rad_eq_on") == 1 and U.i32(s, "rad_gate") == 0, "TX values: eq low %d on %d gate %d" % (U.i32(s, "rad_eq"), U.i32(s, "rad_eq_on"), U.i32(s, "rad_gate")), bad)
+    n0 = len(words)
+    U.tap(s, *U.KEYS6[2])                                                                # PAGE >
+    r = U.rows(s)
+    ok(r[0] == "MENU > Equalizer (2/2)" and r[1] == "RX EQ (speaker) off" and r[4] == "RX high 2.5 kHz 0 dB", "page 2 rows: %r" % r, bad)
+    U.tap(s, *U.list_row(0)); U.tap(s, *U.list_row(1)); U.tap(s, *U.CHOICE_OK)          # RX EQ: on
+    U.tap(s, *U.list_row(3))
+    for _ in range(2): U.tap(s, *U.EDIT_DEC)
+    U.tap(s, *U.EDIT_OK)
+    ok(U.i32(s, "rad_eq_on", 4) == 1 and U.i32(s, "rad_eq", 20) == -2, "RX values: on %d high %d" % (U.i32(s, "rad_eq_on", 4), U.i32(s, "rad_eq", 20)), bad)
+    w7e = [w for w in words[n0:] if w >> 24 == 0x7E]
+    ok(0x7E09A94A in w7e and w7e[-1:] == [0x7E09A948], "RX EQ words to the IF-DSP: %s" % " ".join("%08x" % w for w in w7e), bad)
+    U.tap(s, *U.KEYS6[0]); U.tap(s, *U.KEYS6[0])                                         # BACK, BACK: leaving the menu commits
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+
+
+@test
+def t_v24_panels():
+    """v24: the FUNCTION key's tiles (P.AMP ATT NB NR AGC / FILTER MUTE VFO SCOPE EQ, MULTI selection on NB), the QUICK list (page 1:
+    RF power, Mic gain, TX bandwidth, Mic noise gate, TX EQ) and the MULTI pop-up over MAIN (RF power / Mic gain / Filter / AGC, the
+    first row selected); goldens function, quick, mpop_main"""
+    s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
+    U.key(s, U.K_FUNCTION); U.multi(s, 2); s.run_for(MSG_GONE)
+    r = U.rows(s)
+    ok(U.screen(s) == "FUNC" and r[3] == "BACK QUICK MENU SCOPE" and s.u32("rad_sel") == 2, "FUNC: %s rows %r sel %d" % (U.screen(s), r[:4], s.u32("rad_sel")), bad)
+    golden(s, "function", bad, res)
+    U.key(s, U.K_FUNCTION); U.key(s, U.K_QUICK); s.run_for(MSG_GONE)
+    r = U.rows(s)
+    ok(U.screen(s) == "GROUP" and r[0] == "MENU > QUICK (1/2)" and r[1].startswith("RF power ") and r[2].startswith("Mic gain") and r[3].startswith("TX bandwidth")
+       and r[4].startswith("Mic noise gate") and r[5].startswith("TX EQ"), "QUICK rows: %r" % r, bad)
+    golden(s, "quick", bad, res)
+    U.key(s, U.K_QUICK); s.run_for(MSG_GONE)
+    U.key(s, U.K_MULTI, after=1.0)
+    ok(s.u32("rad_mpop") == 1 and U.screen(s) == "MAIN", "pop-up: %d %s" % (s.u32("rad_mpop"), U.screen(s)), bad)
+    golden(s, "mpop_main", bad, res)
+    U.key(s, U.K_EXIT)
+    ok(s.u32("rad_mpop") == 0, "EXIT: pop-up %d" % s.u32("rad_mpop"), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+
+
+@test
+def t_digi():
+    """M3: the DIGI screen - M.SCOPE held opens it: FT8 (the default), USB, the 40 m FT8 dial 7.074; header (mode, dial, decoder state,
+    UTC + source), the decode list, the waterfall strip, keys BACK MODE BAND CLR TIME MENU (golden digi, the UTC field masked); MODE = FT4
+    on its dial (7.0475), MODE x5 = FT8 again; BAND = the next band with an FT8 dial (30 m 10.136); TIME = the time on the message line;
+    M.SCOPE held again = home, the decoder stopped"""
+    import rxrig
+    s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
+    SCD = 14                                                    # fw/app/ui.h SC_DIGI
+    U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
+    a = rxrig.app_state(s)
+    ok(s.u32("ui_cur") == SCD and s.u32("dgv_running") == 1, "DIGI: screen %d running %d" % (s.u32("ui_cur"), s.u32("dgv_running")), bad)
+    ok(a["hz"] == 7074000 and a["mode"] == 1, "DIGI: %d Hz mode %d (want 7074000 USB)" % (a["hz"], a["mode"]), bad)
+    s.run_for(MSG_GONE)
+    golden(s, "digi", bad, res, mask=((356, 0, 124, 22),))
+    U.tap(s, *U.centre(83, 238, 75, 32), after=1.0)
+    ok(rxrig.app_state(s)["hz"] == 7047500, "MODE: FT4 dial %d" % rxrig.app_state(s)["hz"], bad)
+    for k in range(5): U.tap(s, *U.centre(83, 238, 75, 32), after=0.5)     # WSPR JT4 PI4 Q65 CW (owner 2026-12-16: CW in the cycle)
+    a = rxrig.app_state(s)
+    ok(a["mode"] == 3 and s.u32("dgv_running") == 1, "MODE x6: CW decoder in CW mode (API CW = 3): mode %d running %d" % (a["mode"], s.u32("dgv_running")), bad)
+    U.tap(s, *U.centre(83, 238, 75, 32), after=0.5)
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 7074000 and a["mode"] == 1, "MODE x7: back to FT8 %d mode %d" % (a["hz"], a["mode"]), bad)
+    U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)
+    ok(rxrig.app_state(s)["hz"] == 10136000, "BAND: 30 m FT8 %d" % rxrig.app_state(s)["hz"], bad)
+    U.tap(s, *U.centre(320, 238, 75, 32), after=0.5)
+    ok("UTC" in U.msg(s), "TIME: message %r" % U.msg(s), bad)
+    U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
+    ok(s.u32("ui_cur") != SCD and s.u32("dgv_running") == 0, "M.SCOPE held again: screen %d running %d" % (s.u32("ui_cur"), s.u32("dgv_running")), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+
+
+@test
+def t_kbd():
+    """20261216v04: the on-screen keyboard (KBD.LAY) of every MENU text field, by touch. MENU > WLAN, Mode station:
+    SSID opens the keyboard (title, "0/32", the letters page, SHIFT 123 CLR); "Ham-Shack 5" typed (SHIFT = one capital, 123 for the
+    digit / symbol, SPACE), OK -> "SSID Ham-Shack 5"; opened again it shows the SSID (prefill; golden kbd_letters); DEL + a letter +
+    CANCEL = unchanged; EXIT = CANCEL; an empty SSID (CLR) refused with the message, the keyboard stays.
+    Password: opens EMPTY, masked "*" (SHIFT 123 SHOW); "Ab1!x" typed -> "*****" (goldens kbd_symbols = the 123 page, kbd_symbols2
+    = the #+= page); SHOW shows it, HIDE masks it; OK with 5 characters (WPA2) refused (message 8..63, nothing sent, the keyboard
+    stays); SHIFT twice = caps lock (two capitals), SHIFT = off; DEL; OK -> "Password ***", one SETTINGS_PUT; the password never in a
+    text row while masked, the log or the application log. XVTR > Name: the keyboard with the name, a letter typed in capitals"""
+    s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t(); seen = []
+    U.menu_key(s); U.tap(s, *U.MENU_TILE[11])
+    U.tap(s, *U.list_row(0)); U.tap(s, *U.list_row(1)); U.tap(s, *U.CHOICE_OK)
+    ok(U.screen(s) == "GROUP" and U.row(s, 3) == "SSID (none)", "WLAN station rows %r" % U.rows(s)[:5], bad)
+    # the SSID
+    U.tap(s, *U.list_row(2))
+    r = U.rows(s)
+    ok(U.screen(s) == "KBD" and r[:5] == ["KBD WLAN > SSID", "_", "0/32", U.KBD_PAGES[0], "SHIFT 123 CLR"], "SSID keyboard %s %r" % (U.screen(s), r[:5]), bad)
+    U.kbd_type(s, "Ham-Shack 5")
+    r = U.rows(s)
+    ok(r[1] == "Ham-Shack 5_" and r[2] == "11/32", "SSID typed %r" % r[:3], bad)
+    U.tap(s, *U.KBD_OK)
+    ok(U.screen(s) == "GROUP" and U.row(s, 3) == "SSID Ham-Shack 5" and U.cstr(s, "rad_wl_ssid") == "Ham-Shack 5", "after OK %r" % U.rows(s)[:5], bad)
+    U.tap(s, *U.list_row(2)); s.run_for(MSG_GONE)
+    r = U.rows(s)
+    ok(U.screen(s) == "KBD" and r[1] == "Ham-Shack 5_" and r[2] == "11/32" and r[3] == U.KBD_PAGES[0], "SSID prefill %r" % r[:4], bad)
+    golden(s, "kbd_letters", bad, res)
+    U.tap(s, *U.KBD_DEL); U.tap(s, *U.KBD_DEL); U.kbd_type(s, "x")
+    ok(U.row(s, 1) == "Ham-Shackx_", "DEL DEL x: %r" % U.row(s, 1), bad)
+    U.tap(s, *U.KBD_CANCEL)
+    ok(U.screen(s) == "GROUP" and U.row(s, 3) == "SSID Ham-Shack 5", "CANCEL: %s %r" % (U.screen(s), U.rows(s)[:4]), bad)
+    U.tap(s, *U.list_row(2)); U.tap(s, *U.KBD_DEL); U.key(s, U.K_EXIT)
+    ok(U.screen(s) == "GROUP" and U.row(s, 3) == "SSID Ham-Shack 5", "EXIT = CANCEL: %s %r" % (U.screen(s), U.rows(s)[:4]), bad)
+    n0 = s.u32("net_puts")
+    U.tap(s, *U.list_row(2)); U.tap(s, *U.KBD_SHOW)
+    ok(U.row(s, 1) == "_", "CLR: %r" % U.row(s, 1), bad)
+    U.tap(s, *U.KBD_OK)
+    m = U.msg(s)
+    ok(U.screen(s) == "KBD" and "1..32" in m and s.u32("net_puts") == n0, "an empty SSID: %s msg %r puts %d" % (U.screen(s), m, s.u32("net_puts") - n0), bad)
+    U.tap(s, *U.KBD_CANCEL)
+    ok(U.row(s, 3) == "SSID Ham-Shack 5", "after the refused SSID %r" % U.rows(s)[:4], bad)
+    # the password
+    U.tap(s, *U.list_row(3))
+    r = U.rows(s)
+    ok(U.screen(s) == "KBD" and r[:5] == ["KBD WLAN > Password", "_", "0/63", U.KBD_PAGES[0], "SHIFT 123 SHOW"], "password keyboard %r" % r[:5], bad)
+    U.kbd_type(s, "Ab1!x", seen=seen)
+    r = U.rows(s)
+    ok(r[1] == "*****_" and r[2] == "5/63", "password typed %r" % r[:3], bad)
+    U.tap(s, *U.KBD_PAGE); s.run_for(MSG_GONE)
+    ok(U.kbd_page(s) == 1 and U.row(s, 4) == "#+= ABC SHOW", "123 page %r" % U.rows(s)[3:5], bad)
+    golden(s, "kbd_symbols", bad, res)
+    U.tap(s, *U.KBD_SHIFT)
+    ok(U.kbd_page(s) == 2 and U.row(s, 4) == "123 ABC SHOW", "#+= page %r" % U.rows(s)[3:5], bad)
+    golden(s, "kbd_symbols2", bad, res)
+    seen.extend(U.rows(s))
+    U.tap(s, *U.KBD_SHOW)
+    r = U.rows(s)
+    ok(r[1] == "Ab1!x_" and r[4].endswith("HIDE"), "SHOW: %r" % r[:5], bad)
+    U.tap(s, *U.KBD_SHOW)
+    r = U.rows(s); seen.extend(r)
+    ok(r[1] == "*****_" and r[4].endswith("SHOW"), "HIDE: %r" % r[:5], bad)
+    n0 = s.u32("net_puts")
+    U.tap(s, *U.KBD_OK)
+    m = U.msg(s)
+    ok(U.screen(s) == "KBD" and "8..63" in m and s.u32("net_puts") == n0 and U.row(s, 1) == "*****_", "a 5-character WPA2 password: %s msg %r puts %d" % (U.screen(s), m, s.u32("net_puts") - n0), bad)
+    U.tap(s, *U.KBD_PAGE)                                                                # letters
+    U.tap(s, *U.KBD_SHIFT); U.tap(s, *U.KBD_SHIFT)
+    ok(U.row(s, 4) == "CAPS 123 SHOW" and U.row(s, 3) == U.KBD_PAGES[0].upper(), "caps lock %r" % U.rows(s)[3:5], bad)
+    U.tap(s, *U.KBD_SLOT[0]); U.tap(s, *U.KBD_SLOT[1])
+    U.tap(s, *U.KBD_SHIFT)
+    ok(U.row(s, 4) == "SHIFT 123 SHOW" and U.row(s, 3) == U.KBD_PAGES[0], "caps off %r" % U.rows(s)[3:5], bad)
+    U.kbd_type(s, "ez", seen=seen); U.tap(s, *U.KBD_DEL)
+    U.tap(s, *U.KBD_SHOW)
+    ok(U.row(s, 1) == "Ab1!xQWe_" and U.row(s, 2) == "8/63", "caps lock + DEL: %r" % U.rows(s)[:3], bad)
+    U.tap(s, *U.KBD_SHOW); seen.extend(U.rows(s))
+    U.tap(s, *U.KBD_OK)
+    seen.extend(U.rows(s))
+    ok(U.screen(s) == "GROUP" and U.row(s, 4) == "Password ***" and s.u32("net_puts") == n0 + 1 and s.u32("rad_wl_haspass") == 1, "password OK: %s %r puts %d" % (U.screen(s), U.rows(s)[:5], s.u32("net_puts") - n0), bad)
+    ok(not [x for x in seen if "Ab1!x" in x], "the password in a masked text row: %r" % [x for x in seen if "Ab1!x" in x][:3], bad)
+    ok("Ab1!x" not in s.ram_log() and not any("Ab1!x" in l for l in U.app_log(s)) and "Ab1!x" not in U.msg(s), "the password in the log / application log / message", bad)
+    # the transverter name (XVTR screen: the Name row)
+    U.tap(s, *U.KEYS6[0]); U.tap(s, *U.KEYS6[4])
+    ok(U.screen(s) == "XVTR", "XVTR: %s" % U.screen(s), bad)
+    U.tap(s, *U.centre(160, 30, 316, 24))
+    r = U.rows(s); name = r[1][:-1]
+    ok(U.screen(s) == "KBD" and r[0] == "KBD Transverters > Name" and r[2] == "%d/9" % len(name) and r[3] == U.KBD_PAGES[0].upper(), "XVTR name keyboard %r" % r[:5], bad)
+    U.tap(s, *U.KBD_DEL); U.kbd_type(s, "q")
+    ok(U.row(s, 1) == name[:-1] + "Q_", "XVTR name typed %r (was %r)" % (U.row(s, 1), name), bad)
+    U.tap(s, *U.KBD_OK)
+    ok(U.screen(s) == "XVTR", "XVTR after OK: %s" % U.screen(s), bad)
+    U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); U.key(s, U.K_EXIT)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, xvtr_name=name, emu_s=round(s.m.t() - t0, 1))
+
+
+if __name__ == "__main__":
+    names = sys.argv[1:] or list(TESTS)
+    res = {}
+    for n in names:
+        t0 = time.time()
+        try: res[n] = TESTS[n]()
+        except Exception as e:
+            import traceback
+            res[n] = dict(passed=False, error="%s: %s" % (type(e).__name__, e), tb=traceback.format_exc().splitlines()[-6:])
+        res[n]["secs"] = round(time.time() - t0, 1)
+        print("%s fw-ui/%-16s %s" % ("PASS" if res[n].get("passed") else "FAIL", n, json.dumps({k: v for k, v in res[n].items() if k != "passed"}, default=str)[:2500]))
+        sys.stdout.flush()
+    print("TOTAL fw-ui: %d/%d passed" % (sum(1 for r in res.values() if r.get("passed")), len(res)))
+    sys.exit(0 if all(r.get("passed") for r in res.values()) else 1)

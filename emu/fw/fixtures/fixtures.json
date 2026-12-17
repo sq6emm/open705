@@ -1,0 +1,745 @@
+{
+ "cw": {
+  "capture_ms": 60000,
+  "gen": "gen_capture cw2 3 2 1",
+  "host": [
+   {
+    "dt": 21.0,
+    "freq": 700.05,
+    "snr": 1.4,
+    "text": "EQ "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1499.62,
+    "snr": -6.5,
+    "text": "UV "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1499.51,
+    "snr": -0.1,
+    "text": "DE "
+   },
+   {
+    "dt": 20.0,
+    "freq": 699.74,
+    "snr": 2.5,
+    "text": "CQ "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.63,
+    "snr": 3.2,
+    "text": "DE "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1500.25,
+    "snr": 2.3,
+    "text": "SR6LEG "
+   },
+   {
+    "dt": 29.0,
+    "freq": 1499.83,
+    "snr": 2.5,
+    "text": "JO81 "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.06,
+    "snr": 2.9,
+    "text": "SP6ABC "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1500.2,
+    "snr": 2.7,
+    "text": "VVV "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1499.41,
+    "snr": 2.9,
+    "text": "DE "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1499.97,
+    "snr": 2.6,
+    "text": "SR6LEG "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.42,
+    "snr": 2.6,
+    "text": "SP6ABC "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.05,
+    "snr": 2.1,
+    "text": "K "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1500.25,
+    "snr": 2.5,
+    "text": "JO81 "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.56,
+    "snr": 2.4,
+    "text": "CQ "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1500.08,
+    "snr": 2.2,
+    "text": "VVV "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1499.79,
+    "snr": 2.0,
+    "text": "DE "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.01,
+    "snr": 2.5,
+    "text": "CQ "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.81,
+    "snr": 2.9,
+    "text": "DE "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1499.78,
+    "snr": 3.2,
+    "text": "SR6LEG "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1500.03,
+    "snr": 3.0,
+    "text": "JO81 "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.01,
+    "snr": 2.3,
+    "text": "SP6ABC "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1499.68,
+    "snr": 2.7,
+    "text": "VVV "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1499.81,
+    "snr": 2.8,
+    "text": "DE "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.64,
+    "snr": 2.4,
+    "text": "SP6ABC "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1500.69,
+    "snr": 2.3,
+    "text": "SR6LEG "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.14,
+    "snr": 2.5,
+    "text": "PSE "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.62,
+    "snr": 2.9,
+    "text": "K "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1500.2,
+    "snr": 2.8,
+    "text": "JO81 "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.39,
+    "snr": 2.2,
+    "text": "TEST "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1499.82,
+    "snr": 3.1,
+    "text": "VVV "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1500.06,
+    "snr": 3.0,
+    "text": "DE "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1500.1,
+    "snr": 1.8,
+    "text": "SR6LEG "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.19,
+    "snr": 2.2,
+    "text": "12345 "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1500.12,
+    "snr": 2.8,
+    "text": "JO81 "
+   },
+   {
+    "dt": 30.0,
+    "freq": 1499.78,
+    "snr": 2.4,
+    "text": "AR "
+   },
+   {
+    "dt": 20.0,
+    "freq": 700.55,
+    "snr": 3.1,
+    "text": "67890 "
+   },
+   {
+    "dt": 33.0,
+    "freq": 1499.15,
+    "snr": 2.9,
+    "text": "E "
+   },
+   {
+    "dt": 38.0,
+    "freq": 1499.12,
+    "snr": 2.6,
+    "text": "E "
+   },
+   {
+    "dt": 39.0,
+    "freq": 1499.04,
+    "snr": 4.1,
+    "text": "E "
+   },
+   {
+    "dt": 39.0,
+    "freq": 1499.01,
+    "snr": 4.1,
+    "text": "E "
+   }
+  ],
+  "host_tail": "results=41",
+  "mode": 7,
+  "period_ms": 60000,
+  "pre_ms": 0,
+  "samples": 480000,
+  "sub": 0
+ },
+ "ft4": {
+  "capture_ms": 6600,
+  "gen": "gen_capture ft4 -10 6 3",
+  "host": [
+   {
+    "dt": -0.003,
+    "freq": 1248.0,
+    "snr": -1.7,
+    "text": "DL1XYZ SP6ABC RR73"
+   },
+   {
+    "dt": -0.149,
+    "freq": 2048.0,
+    "snr": -1.9,
+    "text": "K1ABC SQ6EMM R-15"
+   },
+   {
+    "dt": -0.079,
+    "freq": 448.0,
+    "snr": -2.2,
+    "text": "CQ SP6ABC JO81"
+   },
+   {
+    "dt": 0.071,
+    "freq": 2448.0,
+    "snr": -4.1,
+    "text": "SQ6EMM K1ABC 73"
+   },
+   {
+    "dt": 0.16,
+    "freq": 848.0,
+    "snr": -6.7,
+    "text": "SP6ABC DL1XYZ -07"
+   },
+   {
+    "dt": 0.055,
+    "freq": 1648.0,
+    "snr": -8.4,
+    "text": "CQ DX K1ABC FN42"
+   }
+  ],
+  "host_tail": "rc=6 results=6 polls=601 texts_fnv=fb8b3381",
+  "mode": 2,
+  "period_ms": 7500,
+  "pre_ms": 0,
+  "samples": 52800,
+  "sub": 0
+ },
+ "ft8a": {
+  "capture_ms": 14600,
+  "gen": "gen_capture ft8 -12 10 1",
+  "host": [
+   {
+    "dt": -0.171,
+    "freq": 628.8,
+    "snr": -1.5,
+    "text": "SP6ABC DL1XYZ -07"
+   },
+   {
+    "dt": -0.199,
+    "freq": 1108.8,
+    "snr": -3.1,
+    "text": "CQ DX K1ABC FN42"
+   },
+   {
+    "dt": -0.191,
+    "freq": 2308.81,
+    "snr": -7.5,
+    "text": "G4XYZ/P SP9QRP KO00"
+   },
+   {
+    "dt": 0.238,
+    "freq": 868.8,
+    "snr": -1.4,
+    "text": "DL1XYZ SP6ABC RR73"
+   },
+   {
+    "dt": 0.076,
+    "freq": 2068.82,
+    "snr": -7.9,
+    "text": "CQ TEST OK2KKW JO60"
+   },
+   {
+    "dt": -0.167,
+    "freq": 1588.8,
+    "snr": -3.7,
+    "text": "SQ6EMM K1ABC 73"
+   },
+   {
+    "dt": 0.247,
+    "freq": 1828.8,
+    "snr": -2.3,
+    "text": "TNX BOB 73 GL"
+   },
+   {
+    "dt": -0.24,
+    "freq": 388.8,
+    "snr": -8.8,
+    "text": "CQ SP6ABC JO81"
+   },
+   {
+    "dt": -0.131,
+    "freq": 2548.8,
+    "snr": -6.4,
+    "text": "SR6LEG SQ6EMM JO81"
+   },
+   {
+    "dt": 0.182,
+    "freq": 1348.8,
+    "snr": -10.3,
+    "text": "K1ABC SQ6EMM R-15"
+   }
+  ],
+  "host_tail": "rc=10 results=10 polls=3582 texts_fnv=4240ad17",
+  "mode": 1,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 116800,
+  "sub": 0
+ },
+ "ft8b": {
+  "capture_ms": 14600,
+  "gen": "gen_capture ft8 -15 8 7",
+  "host": [
+   {
+    "dt": 0.24,
+    "freq": 2211.0,
+    "snr": -10.0,
+    "text": "TNX BOB 73 GL"
+   },
+   {
+    "dt": -0.249,
+    "freq": 1911.0,
+    "snr": -13.3,
+    "text": "SQ6EMM K1ABC 73"
+   },
+   {
+    "dt": -0.27,
+    "freq": 1311.0,
+    "snr": -12.5,
+    "text": "CQ DX K1ABC FN42"
+   },
+   {
+    "dt": 0.105,
+    "freq": 1611.0,
+    "snr": -6.6,
+    "text": "K1ABC SQ6EMM R-15"
+   },
+   {
+    "dt": -0.21,
+    "freq": 711.0,
+    "snr": -11.7,
+    "text": "SP6ABC DL1XYZ -07"
+   },
+   {
+    "dt": -0.107,
+    "freq": 411.0,
+    "snr": -13.2,
+    "text": "CQ SP6ABC JO81"
+   },
+   {
+    "dt": 0.099,
+    "freq": 2511.0,
+    "snr": -11.9,
+    "text": "CQ TEST OK2KKW JO60"
+   },
+   {
+    "dt": 0.12,
+    "freq": 1011.0,
+    "snr": -14.5,
+    "text": "DL1XYZ SP6ABC RR73"
+   }
+  ],
+  "host_tail": "rc=8 results=8 polls=3254 texts_fnv=0f582dcb",
+  "mode": 1,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 116800,
+  "sub": 0
+ },
+ "jt4a": {
+  "capture_ms": 53000,
+  "gen": "gen_capture jt4a -16 1 1",
+  "host": [
+   {
+    "dt": 0.187,
+    "freq": 1000.24,
+    "snr": -16.1,
+    "text": "SR6LEG JO81"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=837 texts_fnv=ac66a070",
+  "mode": 4,
+  "period_ms": 60000,
+  "pre_ms": 0,
+  "samples": 424000,
+  "sub": 0
+ },
+ "pi4": {
+  "capture_ms": 28000,
+  "gen": "gen_capture pi4 -14 1 1",
+  "host": [
+   {
+    "dt": 0.208,
+    "freq": 702.88,
+    "snr": -14.3,
+    "text": "SR6LEG"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=274 texts_fnv=f19ea4bc",
+  "mode": 5,
+  "period_ms": 60000,
+  "pre_ms": 1000,
+  "samples": 224000,
+  "sub": 0
+ },
+ "q65_15a": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65_15a -14 1 1",
+  "host": [],
+  "host_tail": "",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m00": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:0000002675F629114448 -12 1 100",
+  "host": [
+   {
+    "dt": 0.194,
+    "freq": 1013.33,
+    "snr": -12.8,
+    "text": "CQ SP6ABC JO81"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m01": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:09BDE3506149DC1FAA08 -12 1 101",
+  "host": [
+   {
+    "dt": 0.194,
+    "freq": 1013.33,
+    "snr": -12.6,
+    "text": "K1ABC W9XYZ -11"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m02": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:02B42AC06149DC1FAA08 -12 1 102",
+  "host": [
+   {
+    "dt": 0.213,
+    "freq": 1013.33,
+    "snr": -12.4,
+    "text": "<...> W9XYZ -11"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m03": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:B79DF02BE86CA9713590 -12 1 103",
+  "host": [
+   {
+    "dt": 0.194,
+    "freq": 1013.33,
+    "snr": -12.2,
+    "text": "PA3XYZ/P GM4ABC/P R JO22"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m04": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:56B001A3A311CAA00460 -12 1 104",
+  "host": [
+   {
+    "dt": 0.194,
+    "freq": 1013.33,
+    "snr": -12.5,
+    "text": "CQ PJ4/K1ABC"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m05": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:09BDE350C293B8325240 -12 1 105",
+  "host": [
+   {
+    "dt": 0.194,
+    "freq": 1013.33,
+    "snr": -12.2,
+    "text": "K1ABC RR73; W9XYZ <...> -12"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m06": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:E7086DC95C6521F816C0 -12 1 106",
+  "host": [
+   {
+    "dt": 0.194,
+    "freq": 1013.33,
+    "snr": -12.2,
+    "text": "WA9XYZ KA1ABC R 16A EMA"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m07": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:E7086DC95C6521781700 -12 1 107",
+  "host": [
+   {
+    "dt": 0.194,
+    "freq": 1013.33,
+    "snr": -12.1,
+    "text": "WA9XYZ KA1ABC 32A EMA"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m08": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:06149DC04DEF1A980358 -12 1 108",
+  "host": [
+   {
+    "dt": 0.213,
+    "freq": 1013.33,
+    "snr": -12.5,
+    "text": "W9XYZ K1ABC 559 0013"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m09": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:C8B87B17F403A6B87268 -12 1 109",
+  "host": [
+   {
+    "dt": 0.213,
+    "freq": 1013.33,
+    "snr": -12.7,
+    "text": "<...> <...> R 570007 JO22DB"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m10": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:2468ACF13579BDE02540 -12 1 110",
+  "host": [
+   {
+    "dt": 0.194,
+    "freq": 1013.33,
+    "snr": -12.3,
+    "text": "123456789ABCDEF012"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m11": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:63EDCEE2A4AE07F50000 -12 1 111",
+  "host": [
+   {
+    "dt": 0.194,
+    "freq": 1013.33,
+    "snr": -12.6,
+    "text": "TNX BOB 73 GL"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "q65m12": {
+  "capture_ms": 14900,
+  "gen": "gen_capture q65msg:hex:09BDE3550CCB00000180 -12 1 112",
+  "host": [
+   {
+    "dt": 0.194,
+    "freq": 1013.33,
+    "snr": -12.2,
+    "text": "K1ABC FN42 37"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1018",
+  "mode": 6,
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "samples": 119200,
+  "sub": 16
+ },
+ "wspr": {
+  "capture_ms": 116000,
+  "gen": "gen_capture wspr -22 2 1",
+  "host": [
+   {
+    "dt": 0.237,
+    "freq": 1439.99,
+    "snr": -21.9,
+    "text": "SP6ABC JO81 30"
+   },
+   {
+    "dt": 0.237,
+    "freq": 1480.02,
+    "snr": -22.0,
+    "text": "K1ABC FN42 37"
+   }
+  ],
+  "host_tail": "rc=2 results=2 polls=1987 texts_fnv=b0c94bc5",
+  "mode": 3,
+  "period_ms": 120000,
+  "pre_ms": 0,
+  "samples": 928000,
+  "sub": 0
+ }
+}

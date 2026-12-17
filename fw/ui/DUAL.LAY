@@ -1,0 +1,36 @@
+# 02 Dual watch - docs/ui_ref/Dual.dc.html halved. Layout only: dual receive is not there yet, SUB shows VFO B (the other VFO)
+screen DUAL
+label  title  4   0  100 22 text=DUAL fg=accent font=small
+label  agc    100 0  44 22 bind=agc fg=dim tap=agc.next hold=agc.off font=small
+label  pamp   144 0  70 22 bind=pamp fg=dim on=pre tap=pre hold=att font=small
+label  flags  214 0  60 22 bind=flags on=mute tap=nb hold=nr font=small
+label  vin    274 0  36 22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  iin    312 0  64 22 bind=iin fg=dim align=r tap=meter.sel:8 font=small
+label  utc    378 0  52 22 bind=utc align=r font=small
+# v12: the TX key (tap = transmit in the receiver's mode / back to receive, hold = TUNE); red while transmitting
+label  tx     430 0  50 22 bind=tx tap=tx hold=tune font=small
+sep    s1     0   22 480 1
+# MAIN
+vfotag vm     4   28 48 18 bind=vfo tap=vfo.swap hold=vfo.copy
+label  mm     58  28 120 18 bind=mode font=small
+label  fm     58  46 120 16 bind=filter fg=dim font=small
+freq   f      180 24 300 50 bind=freq.main font=dig_l align=r hold=freq.entry
+meter  m      0   78 480 24
+sep    s2     0   104 480 1
+# SUB (VFO B until dual receive exists)
+vfotag vs     4   110 48 18 bind=vfo.sub tap=vfo.swap
+label  ms     58  110 120 18 bind=mode.sub fg=dim font=small
+label  ns     58  130 116 14 text="no dual receive yet" fg=dim font=small
+freq   fs     240 108 236 30 bind=freq.sub font=dig_m align=r fg=dim tap=vfo.swap
+sep    s3     0   144 480 1
+label  lo     2   145 90 13 bind=scope.lo fg=dim font=small
+label  hdr    92  145 296 13 bind=scope.hdr fg=dim align=c font=small
+label  hi     388 145 90 13 bind=scope.hi fg=dim align=r font=small
+scope  sc     0   158 480 76 spec=40
+sep    s4     0   234 480 1
+# 20261216v04 (owner): no MENU / SCOPE keys (the physical MENU and M.SCOPE keys are just below); four keys over the width,
+# 4 x 115 px, 4 px margins and gaps, y 236..271
+key    k2     4   236 115 36 text=BAND tap=screen:BAND hold=band.stack
+key    k3     123 236 115 36 text=MODE tap=mode.next hold=mode.prev
+key    k4     242 236 115 36 text="M<>S" tap=vfo.swap hold=vfo.copy style=ctx
+key    k5     361 236 115 36 text=XVTR tap=screen:XVTR

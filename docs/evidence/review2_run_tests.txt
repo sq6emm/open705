@@ -1,0 +1,141 @@
+# review round 2 (2026-11-20), emulation only. SVC build id 231a7241f099; svc.bin md5 a60e21d231816a810cec5022662a8729, 705_SVC_v1.dat md5 bc78f156b89cdde3c257d4b418060050 (unchanged)
+PASS boot_log {
+PASS unknown_args {
+PASS dryrun {
+PASS selftest_cut_then_again {
+PASS exit_held_during_region_write {
+PASS fault_in_selftest {
+PASS selftest {
+PASS selftest_fail {
+PASS idle_timeout {
+PASS cmd_retire_fail {
+PASS fs_timeout {
+PASS power_exit_during_ops {
+PASS power_exit_during_restore {
+PASS long_line {
+PASS power_exit_after_fault {
+PASS guard_direct {
+PASS fault_in_step {
+PASS wrong_slot {
+PASS no_sd {
+PASS power_hold_exit {
+PASS restoredat_corrupt {
+PASS restore_raw_and_dump {
+PASS neg_boot_region {
+PASS neg_dat {
+PASS neg_misc {
+PASS selfupdate_and_tokens {
+PASS powercut_resume {
+PASS restoredat_erased {
+PASS restoredat_dump {
+TOTAL 29/29 PASS
+PASS console_core {
+PASS file_transfer {
+PASS console_restore {
+TOTAL 3/3 PASS
+PASS usbmon/enum      {"device": {"usb": "2.00", "cls": 2, "mps0": 64, "vid": 4617, "pid": 1797}, "s
+PASS usbmon/console   {"violations": [], "exceptions": [["dabt", 536933728, 4294967040], ["dabt", 53
+PASS usbmon/xfer      {"violations": [], "zlp": 0, "secs": 1.2}
+PASS usbmon/go        {"violations": [], "exc": [["svc", "0x20014534", "0x20014534"], ["svc", "0x200
+PASS usbmon/monfault  {"violations": [], "secs": 0.3}
+PASS usbmon/rsp       {"violations": [], "arm_step": true, "thumb_step": true, "detail": {"qSupporte
+PASS usbmon/gdb       {"missing": [], "violations": [], "gdb_lines": 65, "secs": 2.3}
+PASS usbmon/tool      {"violations": [], "get_ok": true, "outs": {"cmd ver": "open705-svc 1.0 monito
+PASS usbmon/robust    {"parts": [true, true, true, true], "violations": [], "secs": 1.7}
+TOTAL usbmon: 9/9 passed
+PASS ui/stockref    {"steps": {"init": 129, "layer": 25, "start": 12}, "secs": 4.4}
+PASS ui/id          {"writes_a0": 0, "writes_a1": [["PIBC", 3, 6208], ["PIBC", 5, 16], ["PIBC", 7, 5
+PASS ui/lcd0        {"vdc5": [], "vdc5_ones": [], "pixels": true, "clean": [], "wdt_gap_ms": 5.2, "s
+PASS ui/lcd1        {"frames": ["fba4a4fe", "fc000037fe", "fc0d02fe", "fc0c3ffe", "fc000041fe", "fc0
+PASS ui/lcdargs     {"r_bad": "bad00002", "r_lvl": "bad00002", "lit": 40, "second_run_vdc5_diff": []
+PASS ui/lcddead     {"r0": "bad00004", "bytes_sent": 0, "secs": 0.4}
+PASS ui/panel0      {"xy": true, "cmds": [144, 208], "clean": [], "secs": 1.1}
+PASS ui/panel1      {"frames": ["fba3a3fe", "fba4a4fe", "fc000000fe", "fc000028fe", "fc0b0cfe", "fc0
+PASS ui/panel2      {"refused": true, "idle": {"P1_2": 1, "P1_3": 1, "P1_4": 1, "P1_5": 1, "WI_PWS":
+PASS ui/panelid     {"other_firmware": {"r0": "bad00004", "pwrs_ever_on": false, "line": ["panel: PW
+PASS ui/txbreak     {"lcd_midframe": {"r0": "bad00004", "frames": ["fba4a4fe"], "partial": "fc00", "
+PASS ui/wdt         {"parts": [true, true, true, true], "secs": 1.8}
+PASS ui/mismatch    {"r0": "bad00001", "writes": 0, "secs": 0.4}
+PASS ui/stockreplay {"ports": true, "tx": 0, "rx": 6, "init_same": true, "tx_ports_same": true, "tx_
+TOTAL ui: 14/14 passed
+PASS dspfpga/image {
+PASS dspfpga/step0 {
+PASS dspfpga/refuse {
+PASS dspfpga/flash_check {
+PASS dspfpga/fpga_flash {
+PASS dspfpga/fpga_hold {
+PASS dspfpga/fpga_bad {
+PASS dspfpga/fpga_ram {
+PASS dspfpga/no_answer {
+PASS dspfpga/dsp_boot {
+PASS dspfpga/dsp_variants {
+PASS dspfpga/stock {
+PASS dspfpga/compare {
+PASS dspfpga/console_upload {
+PASS dspfpga/idle_set {
+PASS dspfpga/boot_bounded {
+PASS dspfpga/rails_quiet {
+PASS dspfpga/no_wdt_refused {
+PASS dspfpga/wdt_pwrs {
+PASS dspfpga/entry_checks {
+TOTAL dspfpga: 20/20 passed
+PASS stock_audio_reference (1 s) - 237 register writes; stock pump decodes the model's 1 kHz tone; s
+PASS stock_link_reference (0 s) - stock driver: word, poll + reply, identity '3.06' against the IF-D
+PASS probe_no_dsp (4 s) - all three probes end with PR_E_HW (never-boot option) / bad00002 (no watch
+PASS probe_capture (3 s) - SSIF0 1000 Hz, SSIF3 1300 Hz, SSIF5 1500 Hz; WAV valid; all values are st
+PASS probe_tone (28 s) - 1 kHz peak 328 and 400 Hz peak 4096 on the 8 kHz grid of the LEFT wire slot
+PASS probe_rx_tune (14 s) - 55 words; whole word sequence = stock trace FILE (62 command words, docu
+PASS guard_refuses_tx_words (0 s) - 29 transmit / flash / boot-select words refused, 14 receive word
+PASS boot_then_probe (32 s) - FPGA + DSP boot, work, rails off, pins released: audio_capture (longes
+PASS boot_refusals_and_typing (46 s) - declined offer: bad00003, nothing switched; 40 s per word wit
+PASS boot_bounded (74 s) - rails off after the stalled boot stream started - audio_capture: twice 0.
+TOTAL 10/10 passed
+rc=0
+
+PASS ui/stockref    {"steps": {"init": 129, "layer": 25, "start": 12}, "secs": 4.4}
+PASS ui/id          {"writes_a0": 0, "writes_a1": [["PIBC", 3, 6208], ["PIBC", 5, 16], ["PIBC", 7, 512], ["PIBC", 3, 0], ["PIBC", 5, 0], ["PIBC", 7, 0]], "secs": 0.4}
+PASS ui/lcd0        {"vdc5": [], "vdc5_ones": [], "pixels": true, "clean": [], "wdt_gap_ms": 5.2, "secs": 0.8}
+PASS ui/lcd1        {"frames": ["fba4a4fe", "fc000037fe", "fc0d02fe", "fc0c3ffe", "fc000041fe", "fc000037fe", "fc00002dfe", "fc000000fe", "fba3a3fe"], "clean": [], "lit": 55, "up": 65, "white": [255, 255, 255], "vdc5": [], "secs": 0.4}
+PASS ui/lcdargs     {"r_bad": "bad00002", "r_lvl": "bad00002", "lit": 40, "second_run_vdc5_diff": [], "secs": 0.5}
+PASS ui/lcddead     {"r0": "bad00004", "bytes_sent": 0, "secs": 0.4}
+PASS ui/panel0      {"xy": true, "cmds": [144, 208], "clean": [], "secs": 1.1}
+PASS ui/panel1      {"frames": ["fba3a3fe", "fba4a4fe", "fc000000fe", "fc000028fe", "fc0b0cfe", "fc0c3ffe", "fc0d02fe"], "clean": [], "secs": 1.1}
+PASS ui/panel2      {"refused": true, "idle": {"P1_2": 1, "P1_3": 1, "P1_4": 1, "P1_5": 1, "WI_PWS": 0, "WI_NHIB": 0, "RBT_CFG": 0, "WI_NRESET": 0, "DCR_PLAY": 0, "DSP_CK": 1, "DSP_STB": 1, "DSP_SO": 1, "DSPCK": 0, "DSPCS": 1, "DSPR": 0, "RXS": 0, "VRXS": 0, "URXS": 0, "DRESDD": 0, "SCTXS": 0, "BTPWS": 0, "BTRST": 0, "ESTA": 1, "TRAS": 0, "MDAT": 0, "MCK": 0, "RFSTB": 0, "PASTB": 0, "DRESD": 0, "D
+PASS ui/panelid     {"other_firmware": {"r0": "bad00004", "pwrs_ever_on": false, "line": ["panel: PWRS REFUSED - the sub-CPU is not the analysed firmware. Nothing on the switched rails was touched."], "clean": [], "idle_pins_touched": [], "ok": true}, "no_identity_answer": {"r0": "bad00004", "pwrs_ever_on": false, "line": ["panel: PWRS REFUSED - the sub-CPU did not report its identity. Nothing on 
+PASS ui/txbreak     {"lcd_midframe": {"r0": "bad00004", "frames": ["fba4a4fe"], "partial": "fc00", "bytes_out": 6, "told": true, "violations": [], "released": []}, "panel_pwrs_midframe": {"r0": "bad00004", "frames_after": [], "told": true, "ended": true, "pwrs_off": true, "violations": [], "released": [], "pwrs": false}, "nothing_leaves": {"r0": "bad00004", "bytes_out": 0, "told": false, "violatio
+PASS ui/wdt         {"parts": [true, true, true, true], "secs": 1.8}
+PASS ui/mismatch    {"r0": "bad00001", "writes": 0, "secs": 0.4}
+PASS ui/stockreplay {"ports": true, "tx": 0, "rx": 6, "init_same": true, "tx_ports_same": true, "tx_scif_same": true, "stock_frames": true, "secs": 2.6}
+TOTAL ui: 14/14 passed
+PASS dspfpga/image {
+PASS dspfpga/step0 {
+PASS dspfpga/refuse {
+PASS dspfpga/flash_check {
+PASS dspfpga/fpga_flash {
+PASS dspfpga/fpga_hold {
+PASS dspfpga/fpga_bad {
+PASS dspfpga/fpga_ram {
+PASS dspfpga/no_answer {
+PASS dspfpga/dsp_boot {
+PASS dspfpga/dsp_variants {
+PASS dspfpga/stock {
+PASS dspfpga/compare {
+PASS dspfpga/console_upload {
+PASS dspfpga/idle_set {
+PASS dspfpga/boot_bounded {
+PASS dspfpga/rails_quiet {
+PASS dspfpga/no_wdt_refused {
+PASS dspfpga/wdt_pwrs {
+PASS dspfpga/entry_checks {
+TOTAL dspfpga: 20/20 passed
+PASS stock_audio_reference (1 s) - 237 register writes; stock pump decodes the model's 1 kHz tone; stock TX slots silent; stock SETEN order ch3 (RX0), ch4 (TX0), ch8, ch12; its first transmit word goes out LEFT
+PASS stock_link_reference (0 s) - stock driver: word, poll + reply, identity '3.06' against the IF-DSP model, no protocol error
+PASS probe_no_dsp (4 s) - all three probes end with PR_E_HW (never-boot option) / bad00002 (no watchdog: boot refused), only PIBC2 (input buffers) was touched
+PASS probe_capture (3 s) - SSIF0 1000 Hz, SSIF3 1300 Hz, SSIF5 1500 Hz; WAV valid; all values are stock values; pins released
+PASS probe_tone (28 s) - 1 kHz peak 328 and 400 Hz peak 4096 on the 8 kHz grid of the LEFT wire slot, RIGHT wire slot zero in all 201600 frames, also at 4 other start instants; DMA SETEN in the stock order
+PASS probe_rx_tune (14 s) - 55 words; whole word sequence = stock trace FILE (62 command words, documented substitutions only); retune after unmute keeps the gate open; 7.073 MHz USB hears the model's carrier at 1 kHz, +1 kHz key -> silence, muted on exit
+PASS guard_refuses_tx_words (0 s) - 29 transmit / flash / boot-select words refused, 14 receive words accepted
+PASS boot_then_probe (32 s) - FPGA + DSP boot, work, rails off, pins released: audio_capture (longest watchdog gap 5 ms), audio_tone (longest watchdog gap 5 ms), rx_tune (longest watchdog gap 5 ms)
+PASS boot_refusals_and_typing (46 s) - declined offer: bad00003, nothing switched; 40 s per word with a 30 s limit: audio_capture ok after 81 s, audio_tone ok after 83 s, rx_tune ok after 81 s; no word: bad00003 after 60 s
+PASS boot_bounded (74 s) - rails off after the stalled boot stream started - audio_capture: twice 0.75 s, slow+limit 4.78 s, slow+q 0.01 s, slow+POWER 2.01 s; audio_tone: twice 0.75 s, slow+limit 4.78 s, slow+q 0.01 s, slow+POWER 2.01 s; rx_tune: twice 0.75 s, slow+limit 4.78 s, slow+q 0.01 s, slow+POWER 2.01 s
+TOTAL 10/10 passed

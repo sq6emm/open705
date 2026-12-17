@@ -1,0 +1,13 @@
+# one value: big - / + keys (and < > for a digit or a character), MULTI turns, MULTI push = OK; CANCEL = the value before
+screen EDIT
+label  name   0   0  480 26 bind=edit.name fg=accent
+sep    s1     0   26 480 1
+label  value  4   34 472 50 bind=edit.value font=huge align=c bd=line
+label  help   4   88 472 20 bind=edit.help fg=dim align=c
+key    dec    4   114 150 112 text=- font=huge tap=edit.dec
+key    left   160 114 76 112 text=< tap=edit.left
+key    right  244 114 76 112 text=> tap=edit.right
+key    inc    326 114 150 112 text=+ font=huge tap=edit.inc
+sep    s2     0   234 480 1
+key    cancel 4   238 232 32 text=CANCEL tap=edit.cancel
+key    ok     244 238 232 32 text=OK tap=edit.ok style=ctx

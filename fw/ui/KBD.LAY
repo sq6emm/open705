@@ -1,0 +1,44 @@
+# the on-screen keyboard of every MENU text field (K_STR: WLAN SSID / password, AP SSID / password, Bluetooth name / PIN, XVTR name).
+# The 26 character keys are slots: kbd.key:N types the character of slot N on the page shown (letters / 123 / #+=) and shows it
+# (bind kbd.key:N). SHIFT: one capital, tapped again (or held) = caps lock, again = off; on the symbol pages it switches 123 <-> #+=.
+# 123 / ABC = letters <-> symbols. SHOW / HIDE: a password in clear / masked (other fields: CLR). OK checks the field's limits
+# (refused: the message, the keyboard stays); CANCEL or EXIT = nothing changed.
+screen KBD
+label  title  0   0  330 22 bind=edit.name fg=accent
+label  count  330 0  146 22 bind=kbd.count fg=dim align=r
+sep    s1     0   22 480 1
+label  text   4   25 376 24 bind=kbd.text font=big bd=line
+label  msg    4   50 376 14 bind=msg fg=dim font=small
+key    show   384 25 92  38 bind=kbd.show on=kbd.show tap=kbd.show font=label
+key    c0     2   66  44  46 bind=kbd.key:0 tap=kbd.key:0
+key    c1     50  66  44  46 bind=kbd.key:1 tap=kbd.key:1
+key    c2     98  66  44  46 bind=kbd.key:2 tap=kbd.key:2
+key    c3     146 66  44  46 bind=kbd.key:3 tap=kbd.key:3
+key    c4     194 66  44  46 bind=kbd.key:4 tap=kbd.key:4
+key    c5     242 66  44  46 bind=kbd.key:5 tap=kbd.key:5
+key    c6     290 66  44  46 bind=kbd.key:6 tap=kbd.key:6
+key    c7     338 66  44  46 bind=kbd.key:7 tap=kbd.key:7
+key    c8     386 66  44  46 bind=kbd.key:8 tap=kbd.key:8
+key    c9     434 66  44  46 bind=kbd.key:9 tap=kbd.key:9
+key    c10    26  117 44  46 bind=kbd.key:10 tap=kbd.key:10
+key    c11    74  117 44  46 bind=kbd.key:11 tap=kbd.key:11
+key    c12    122 117 44  46 bind=kbd.key:12 tap=kbd.key:12
+key    c13    170 117 44  46 bind=kbd.key:13 tap=kbd.key:13
+key    c14    218 117 44  46 bind=kbd.key:14 tap=kbd.key:14
+key    c15    266 117 44  46 bind=kbd.key:15 tap=kbd.key:15
+key    c16    314 117 44  46 bind=kbd.key:16 tap=kbd.key:16
+key    c17    362 117 44  46 bind=kbd.key:17 tap=kbd.key:17
+key    c18    410 117 44  46 bind=kbd.key:18 tap=kbd.key:18
+key    shift  2   168 68  46 bind=kbd.shift on=kbd.shift tap=kbd.shift hold=kbd.shift:1 font=label
+key    c19    74  168 44  46 bind=kbd.key:19 tap=kbd.key:19
+key    c20    122 168 44  46 bind=kbd.key:20 tap=kbd.key:20
+key    c21    170 168 44  46 bind=kbd.key:21 tap=kbd.key:21
+key    c22    218 168 44  46 bind=kbd.key:22 tap=kbd.key:22
+key    c23    266 168 44  46 bind=kbd.key:23 tap=kbd.key:23
+key    c24    314 168 44  46 bind=kbd.key:24 tap=kbd.key:24
+key    c25    362 168 44  46 bind=kbd.key:25 tap=kbd.key:25
+key    del    410 168 68  46 text=DEL tap=kbd.del font=label
+key    page   2   219 68  46 bind=kbd.page tap=kbd.page font=label
+key    space  74  219 188 46 text=SPACE tap=kbd.space font=label
+key    cancel 266 219 104 46 text=CANCEL tap=edit.cancel font=label
+key    ok     374 219 104 46 text=OK tap=edit.ok font=label style=ctx

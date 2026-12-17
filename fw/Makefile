@@ -1,0 +1,121 @@
+# open705 product firmware (firmware-main at 0x20100000). Run via ../build_fw.sh (Docker).
+# Shared sources, compiled unchanged: ../drv (drivers moved out of diag/ in M0), svc/{util,sdhi,diskio}.c + svc/fatfs
+# (the bootloader's own files: svc/ is never edited - its build id), probes/common/lcd.c.
+# Layers (docs/PRODUCT_FW_PLAN.md 1.1): rtcore/ = the only code that touches hardware, app/ = operator application,
+# api/ = o705api.h + the in-chip rings (ring.c, api.c). `boundary` fails the build when app/ reaches past api/.
+CROSS ?= arm-none-eabi-
+B     ?= ../build/fw
+BUILD_ID ?= unknown
+FW_VERSION ?= 20261213v18
+# EEP_WRITE_ENABLE = 1: the settings store writes block S of the EEPROM (only when the coordinator enables it; emulator builds)
+EEP_WRITE_ENABLE ?= 0
+# TX_BUILD = 1: the transmitter (M2, rtcore/tx.c + the 1 kHz tick) and the transmit pair OWN18T + 25Q (25O until 20261216v06, 25M until 20261216v04, 25K until 20261216v01, 25I until 20261215v06, 25G until 20261215v05, 25E until 20261215v03, 25C until 20261215v02, 25A until 20261215v01, 23Y until v22, 23W until v21, 23U until v20, 23S until v19, 23Q until v18, 23O until v17, 23K until v15, 23J until v11) built in; 0 = M1 behaviour
+TX_BUILD ?= 1
+TOP   := main.c
+RT    := rtcore/plat.c rtcore/log.c rtcore/boot.c rtcore/fault.c rtcore/power.c rtcore/hmi.c rtcore/sd.c rtcore/prshim.c rtcore/rtcore.c rtcore/rx.c rtcore/rfpath.c rtcore/cal.c rtcore/images.c rtcore/drvglue.c rtcore/eepcfg.c rtcore/console.c rtcore/usbcon.c rtcore/panel.c rtcore/cw.c rtcore/cw_keyer.c rtcore/tx.c rtcore/tx_tab.c rtcore/tick.c
+APP   := app/home.c app/gfx.c app/fmt.c app/aa.c app/font.c app/meter.c app/lay.c app/view.c app/input.c app/menu.c app/radio.c
+API   := api/ring.c api/api.c
+DRV   := ../drv/subcpu.c ../drv/dspfpga.c ../drv/ifdsp.c ../drv/bootimg.c ../drv/rf_bus.c ../drv/i2c.c ../drv/dsp_link_inc.c ../drv/dsp_aud_inc.c
+SVC   := ../svc/util.c ../svc/sdhi.c ../svc/diskio.c ../svc/fatfs/ff.c ../svc/fatfs/ffunicode.c
+PRB   := ../probes/common/lcd.c ../probes/common/rails.c ../probes/panel/touch.c
+# M3 (docs/M3_PLAN.md WP0): IQ stream, UTC, MMU (soft-float rtcore); fw/dg glue + digi/ library built softfp + NEON (rules at the end)
+RT    += rtcore/iq.c rtcore/utc.c rtcore/mmu.c
+APP   += app/dgview.c
+# M4 (docs/M4_PLAN.md, rtcore/ext.h): external API sessions + lease + TX ownership, CI-V engine (the USB composite: usbcon.c / usbcdc.c)
+RT    += rtcore/extport.c rtcore/civ.c rtcore/usbcdc.c
+# M4 WP-C: WLAN station + TCP port (rtcore/wlan.h; wlan_inc.c includes diag/m_wlan.c), settings MENU > WLAN (wlancfg.c, settings store)
+RT    += rtcore/wlan_inc.c rtcore/wlansvc.c rtcore/wlancfg.c
+# M4 BT: Bluetooth SPP data link = one CI-V session (rtcore/bt.h; bt_inc.c includes diag/m_bt.c), settings MENU > Bluetooth (btcfg.c, settings store)
+RT    += rtcore/bt_inc.c rtcore/btsvc.c rtcore/btcfg.c
+DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o
+SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
+OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
+VPATH := . rtcore app api ../drv ../svc ../svc/fatfs ../probes/common ../probes/panel
+CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns \
+          -ffunction-sections -fdata-sections -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
+          -I. -Irtcore -Irtcore/drvenv -Iapp -Iapi -I../drv -I../probes/dsp_common -I../probes/audio_common -I../svc/include -I../svc -I../svc/usb -I../probes/common -I../probes/panel -I$(B) -I../build/fonts_fw \
+          -DFW_VERSION='"$(FW_VERSION)"' -DFW_BUILD_ID='"$(BUILD_ID)"' -DEEP_WRITE_ENABLE=$(EEP_WRITE_ENABLE) -DTX_BUILD=$(TX_BUILD)
+all: boundary imgcheck $(B)/fw.bin vfpcheck sizecheck
+# static layer check (PRODUCT_FW_PLAN 2.4): app/ includes only api/ headers and its own, and uses no register macros
+boundary:
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' app/*.c app/*.h | grep -vE '"(app\.h|ui\.h|api\.h|o705api\.h|ui_fonts\.h|ui_builtin\.h|dg\.h)"|<std(int|arg)\.h>'; \
+	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' app/*.c app/*.h); \
+	 if [ -n "$$bad" ]; then echo "boundary: app/ reaches past fw/api:"; echo "$$bad"; exit 1; fi
+$(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drv/*.h)
+	@mkdir -p $(B)
+	@echo CC $<; $(CROSS)gcc $(CFLAGS) $(if $(findstring fatfs,$<),-Wno-unused-parameter) -c $< -o $@
+$(B)/start.o: start.S
+	@mkdir -p $(B)
+	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
+$(B)/fw.elf: $(OBJS) $(DGOBJS) $(B)/libdigi.a link.ld
+	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(B)/libdigi.a -lgcc
+$(B)/fw.bin: $(B)/fw.elf
+	$(CROSS)objcopy -O binary $< $@
+	$(CROSS)size $<
+	$(CROSS)nm -n $< > $(B)/fw.sym
+clean:
+	rm -rf $(B)
+.PHONY: all boundary clean
+# the built-in images (fw/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
+imgcheck:
+	@python3 images/imgcheck.py
+$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN18T.RBF images/O705RX25Q.LDR
+	@mkdir -p $(B)
+	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
+.PHONY: imgcheck
+# M1.5: the built-in layouts / themes (fw/ui/*.LAY, *.PAL -> ui_builtin.h, tools/lay2c.py) and the Nunito fonts (build/fonts/ui_fonts.h,
+# made by build_fw.sh in the o705-fonttool container with tools/fontgen.py, as build_diag.sh does)
+$(B)/ui_builtin.h: $(wildcard ui/*.LAY ui/*.PAL) ../tools/lay2c.py
+	@mkdir -p $(B)
+	@echo GEN $@; python3 ../tools/lay2c.py $(sort $(wildcard ui/*.LAY ui/*.PAL)) > $@
+$(B)/lay.o: $(B)/ui_builtin.h
+$(B)/font.o: ../build/fonts_fw/ui_fonts.h
+# ---- M3 (docs/M3_PLAN.md WP0): the digi/ library and the fw/dg glue, softfp + NEON (digi/INTEGRATION.md 1: VFPv3-D32 + NEON of the
+# A9, never vfpv4 / fma; softfp = the same calling convention as the soft-float objects; the link line keeps the nofp libgcc).
+# Nothing reachable from the 1 kHz IRQ (tick.o) or tx.o may contain a VFP / NEON instruction: `vfpcheck` fails the build.
+# MMU = 0: the MMU / D-cache stay off (rtcore/mmu.c never switches them on) - the fallback build
+MMU ?= 1
+CFLAGS += -Idg -DMMU_ENABLE=$(MMU)
+DIGIBASE := -mcpu=cortex-a9 -marm -mno-unaligned-access -g -ffreestanding -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections \
+          -mfpu=neon-vfpv3 -mfloat-abi=softfp -O2 -fbuiltin -fno-math-errno -ffp-contract=off -std=gnu11 \
+          -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Wno-unused-function -Wno-unused-parameter
+DIGIFLAGS := $(DIGIBASE) -isystem ../digi/tools/arm_compat -I../digi/include -I../digi/src/core -I../digi/src/owner -I../digi/src/owner/ft8 -I../digi/src/modes -Dto_upper=digi_ft8_to_upper
+DIGIOWNW := -Wno-sign-compare -Wno-shadow -Wno-missing-field-initializers -Wno-unused-variable -Wno-unused-but-set-variable -Wno-type-limits -Wno-extra -Wno-misleading-indentation -Wno-parentheses
+DGFLAGS := $(DIGIBASE) -isystem ../digi/tools/arm_compat -Idg -Iapi -I../digi/include
+DIGI_CORE := $(patsubst ../digi/src/core/%.c,$(B)/digi/core/%.o,$(wildcard ../digi/src/core/*.c))
+DIGI_MODE := $(patsubst ../digi/src/modes/%.c,$(B)/digi/modes/%.o,$(wildcard ../digi/src/modes/*.c))
+DIGI_OWN  := $(patsubst ../digi/src/owner/%.c,$(B)/digi/owner/%.o,$(wildcard ../digi/src/owner/*.c))
+DIGI_FT8  := $(patsubst ../digi/src/owner/ft8/ft8/%.c,$(B)/digi/ft8/%.o,$(wildcard ../digi/src/owner/ft8/ft8/*.c)) $(B)/digi/ft8/ft8_port.o
+DIGI_OBJS := $(DIGI_CORE) $(DIGI_MODE) $(DIGI_OWN) $(DIGI_FT8)
+$(DIGI_CORE): $(B)/digi/core/%.o: ../digi/src/core/%.c
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIFLAGS) -c $< -o $@
+$(DIGI_MODE): $(B)/digi/modes/%.o: ../digi/src/modes/%.c
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIFLAGS) -c $< -o $@
+$(DIGI_OWN): $(B)/digi/owner/%.o: ../digi/src/owner/%.c
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIFLAGS) $(DIGIOWNW) -c $< -o $@
+$(B)/digi/ft8/%.o: ../digi/src/owner/ft8/ft8/%.c
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIFLAGS) $(DIGIOWNW) -include ../digi/src/owner/ft8/ft8_port.h -c $< -o $@
+$(B)/digi/ft8/ft8_port.o: ../digi/src/owner/ft8/ft8_port.c
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIFLAGS) $(DIGIOWNW) -include ../digi/src/owner/ft8/ft8_port.h -c $< -o $@
+$(B)/libdigi.a: $(DIGI_OBJS)
+	@rm -f $@; $(CROSS)ar rcs $@ $^
+$(DGOBJS): $(B)/dg/%.o: dg/%.c $(wildcard dg/*.h api/*.h ../digi/include/*.h)
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DGFLAGS) -c $< -o $@
+# fw/dg includes only api/ + digi/ headers and its own (dg.h, dg_priv.h); app/ may include dg.h (boundary rule above)
+dgboundary:
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h)"|<(stdint|stdarg|stddef|string)\.h>'; \
+	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' dg/*.c dg/*.h); \
+	 if [ -n "$$bad" ]; then echo "boundary: fw/dg reaches past api/ + digi/:"; echo "$$bad"; exit 1; fi
+boundary: dgboundary
+# no VFP / NEON instruction in the objects reachable from the 1 kHz IRQ and the transmitter (they are -mfloat-abi=soft; this
+# catches a softfp object or inline asm slipping in), and none at all in the linked IRQ entry irq_c
+vfpcheck: $(B)/fw.elf
+	@bad=$$($(CROSS)objdump -d $(B)/tick.o $(B)/tx.o $(B)/tx_tab.o | grep -E '^[[:space:]]+[0-9a-f]+:[[:space:]]+[0-9a-f]{8}[[:space:]]+v[a-z0-9]+' | head -5); \
+	 if [ -n "$$bad" ]; then echo "vfpcheck: VFP/NEON instruction in tick.o / tx.o:"; echo "$$bad"; exit 1; fi; \
+	 echo "vfpcheck: tick.o tx.o tx_tab.o VFP-free"
+# IMAGE and BSS must keep 10 % headroom (docs/M3_PLAN.md WP1); the arena must hold the library .bss + 1.5 MiB of decoder arena
+sizecheck: $(B)/fw.elf
+	@$(CROSS)nm -t d $(B)/fw.elf | awk '{ s[$$3] = $$1 + 0 } END { img = s["__image_end"] - 537919488; bss = s["__bss_end"] - 540016640; ar = s["__dg_arena_end"] - s["__dg_arena_start"]; \
+	  printf "sizecheck: IMAGE %d of 2097152 (%.0f %%), BSS %d of 2097152 (%.0f %%), decoder arena %d bytes\n", img, img * 100 / 2097152, bss, bss * 100 / 2097152, ar; \
+	  if (img > 1887436 || bss > 1887436 || ar < 1572864) { print "sizecheck: FAILED (IMAGE / BSS over 90 %, or the arena under 1.5 MiB)"; exit 1 } }'
+.PHONY: dgboundary vfpcheck sizecheck

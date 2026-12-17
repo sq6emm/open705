@@ -1,0 +1,19 @@
+# NIGHT - "N1 Night red" (docs/ui_ref/NightMain.dc.html): pure red on black, dim #A00000, lines #6A0000
+bg     #000000
+text   #FF0000
+dim    #A00000
+line   #6A0000
+accent #FF0000
+cyan   #FF0000
+key    #000000
+keyb   #6A0000
+scope  #000000
+wf     #000000
+hz     #A00000
+barbg  #180000
+fill   #400000
+shade  #280000
+sel    #300000
+wfhi   #FF0000
+keyon  #400000
+cur    #FF0000

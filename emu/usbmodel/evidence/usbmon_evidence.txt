@@ -1,0 +1,729 @@
+open705 SVC - USB console / monitor / GDB emulation evidence
+
+===== enum: board/CPG writes before the controller is touched (addr, size, value) =====
+[["0xfcfe311c", 4, "0x20002000"], ["0xfcfe331c", 2, "0xdfff"], ["0xfcfe0430", 1, "0xfd"]]
+
+===== enum: USB0 register writes of con_init() (stock FUN_20245bd4 order) =====
+  [  0.05325] BUSWAIT   (+002) <= 0003
+  [  0.05325] D0FBCFG   (+010) <= 0000
+  [  0.05325] D1FBCFG   (+012) <= 0000
+  [  0.05325] SUSPMODE  (+102) <= 0000
+  [  0.05325] SYSCFG0   (+000) <= 0002
+  [  0.05500] SYSCFG0   (+000) <= 0002
+  [  0.05500] SUSPMODE  (+102) <= 4000
+  [  0.05500] SYSCFG0   (+000) <= 0003
+  [  0.05500] DVSTCTR0  (+008) <= 0000
+  [  0.05500] INTENB0   (+030) <= 0000
+  [  0.05500] INTENB1   (+032) <= 0000
+  [  0.05500] BRDYENB   (+036) <= 0000
+  [  0.05500] NRDYENB   (+038) <= 0000
+  [  0.05500] BEMPENB   (+03a) <= 0000
+  [  0.05500] SOFCFG    (+03c) <= 0000
+  [  0.05500] DCPCFG    (+05c) <= 0000
+  [  0.05500] DCPMAXP   (+05e) <= 0040
+  [  0.05500] BRDYENB   (+036) <= 0002
+  [  0.05500] INTENB0   (+030) <= 9900
+
+===== enum: host-side trace =====
+[   0.1512] hub powered (UPWS=1): PC sees the hub, switches port 2 power on -> VBUS0 high
+[   0.1613] D+ pull-up seen on hub port 2 (SYSCFG0 0013): device attached, full speed
+[   0.1669] GET_DESCRIPTOR(device, 64) -> 120100020200004009120507000101020301
+[   0.1763] SET_ADDRESS 7 (handled by the controller; USBADDR=7, DVSQ=2)
+[   0.1768] device descriptor: {'usb': '2.00', 'cls': 2, 'mps0': 64, 'vid': 4617, 'pid': 1797}
+[   0.1770] GET_DESCRIPTOR(qualifier) -> STALL (full-speed only device, as expected)
+[   0.1782] config descriptor 67 bytes: interfaces (num,class,sub,proto) [(0, 2, 2, 0), (1, 10, 0, 0)] endpoints (addr,attr,maxp) [('0x83', 3, 16), ('0x1', 2, 64), ('0x82', 2, 64)]
+[   0.1797] strings: ['open705', 'IC-705 service monitor (SVC)', 'SVC705']
+[   0.1803] GET_STATUS -> 0100
+[   0.1807] SET_CONFIGURATION 1 ok; cdc_acm binds (class 2/2 + data 0x0A) -> /dev/ttyACM0
+[   0.1812] CDC GET_LINE_CODING -> 00c20100000008
+[   0.1824] tty open: SET_LINE_CODING 115200 8N1, SET_CONTROL_LINE_STATE DTR|RTS; read back 00c20100000008
+
+===== enum: image log (RAM ring = what \SVC\LOG.TXT gets) =====
+[     0.000] ==== open705-svc 1.0, built Nov 19 2026 01:31:18 ====
+[     0.000] entry ok: vectors/stacks/bss set, I-cache on, MMU+D-cache off, DSFR=0000 WRCSR=1f
+[     0.000] step: sd
+[     0.050] sd: card-detect ABSENT (SD_INFO1=0000)
+[     0.052] sd: init FAILED step 1 (INFO2:INFO1 20000000)
+[     0.052] step: flash
+[     0.052] flash: id 9d6018 IS25LP128 ok, sr 40
+[     0.052] flash: marker -> slot A; A csz 1f583a osz 376000 valid; B csz 1f57b7 osz 376000 valid
+[     0.052] step: console (usb)
+[     0.053] usb: UPWS(P7_13)=1 -> USB3R3V on; P7 2000 PM7 dfff PMC7 0000
+[     0.053] usb: STBCR7 ff -> fd (USB0 clock on)
+[     0.053] usb: SYSCFG0 0000 SUSPMODE 0000 INTSTS0 0000 before init
+[     0.055] usb: controller on: SYSCFG0 0003 SUSPMODE 4000 INTSTS0 0000 SYSSTS0 0000
+[     0.055] con: init ok (0)
+[     0.055] step: register commands
+[     0.055] step: command file
+[     0.055] NOTE: running from slot A. The service image belongs in slot B; see docs/INSTALL.md (wrong-slot case)
+[     0.055] main loop: LED code 4; hold POWER 5 s (LED flickers) then release = boot slot A
+[     0.161] usb: VBUS0 present: host has powered hub port 2 (INTSTS0 0080)
+[     0.161] usb: D+ pull-up on (SYSCFG0 0013)
+[     0.161] usb: bus reset #1, RHST 2 (full speed)
+[     0.161] usb: device state DVSQ 1
+[     0.166] usb: SETUP 80 06 val 0100 idx 0000 len 64
+[     0.167] usb: bus reset #2, RHST 2 (full speed)
+[     0.172] usb: device state DVSQ 2
+[     0.176] usb: SETUP 80 06 val 0100 idx 0000 len 18
+[     0.176] usb: SETUP 80 06 val 0600 idx 0000 len 10 -> STALL
+[     0.177] usb: SETUP 80 06 val 0200 idx 0000 len 9
+[     0.177] usb: SETUP 80 06 val 0200 idx 0000 len 67
+[     0.178] usb: SETUP 80 06 val 0301 idx 0409 len 255
+[     0.178] usb: SETUP 80 06 val 0302 idx 0409 len 255
+[     0.179] usb: SETUP 80 06 val 0303 idx 0409 len 255
+[     0.179] usb: SETUP 80 00 val 0000 idx 0000 len 2
+[     0.180] usb: SET_CONFIGURATION 1 -> configured, CDC pipes up
+[     0.180] usb: SETUP 00 09 val 0001 idx 0000 len 0
+[     0.180] usb: SETUP a1 21 val 0000 idx 0000 len 7
+[     0.181] usb: SETUP 21 20 val 0000 idx 0000 len 7
+[     0.181] usb: DTR=1 (host opened the port)
+[     0.181] usb: SETUP 21 22 val 0003 idx 0000 len 0
+[     0.182] usb: SETUP a1 21 val 0000 idx 0000 len 7
+
+
+===== enum: console `info`, `usb`, `ver`, `help` =====
+info
+open705-svc 1.0 (built Nov 19 2026 01:31:18)
+running from slot A (marker)
+flash id 9d6018 sr 40
+slot A: csz 1f583a osz 376000 valid
+slot B: csz 1f57b7 osz 376000 valid
+sd: not ready, 0 sectors, log off
+sd error step 1 info 20000000
+usb console connected, faults recovered 0, uptime 183 ms
+raw-write policy: XIP window refused, SPIBSC/RIIC/SCIF3/ports refused without the session token
+OK
+svc> usb
+usb: up 1 vbus 1 pullup 1 dvsq 2 configured 1 dtr 1 speed 2
+usb: SYSCFG0 0013 INTSTS0 01a0 DVSTCTR0 0002 resets 2 setups 14 stalls 1 rx 10 tx 419 txdrop 0
+svc> ver
+open705-svc 1.0 monitor (built Nov 19 2026 01:31:18); user RAM 20100000-209f0000, stack top 20a00000; panics 0; locked
+svc> help
+-- monitor --
+  help  this list
+  ver  monitor version, RAM layout, lock state
+  usb  USB0 link status and counters
+  md  md[.b|.w|.l] <addr> [count]             dump memory (guarded)
+  mw  mw[.b|.w|.l] <addr> <value> [count]     write memory (policy + guard)
+  mf  mf[.b|.w|.l] <addr> <bytes> <value>     fill memory
+  regs  regs | regs <name> <value>              debuggee registers + last fault
+  go  go <addr> [r0..r3]                      call code in RAM, returns to the monitor
+  cont  continue the stopped debuggee
+  step  single-step the debuggee (temporary breakpoint)
+  crc  crc <addr> <len>                        CRC-32 of memory
+  rb  rb <addr> <len>                         binary read with CRC (tools/gdbtool)
+  wb  wb <addr> <len> <crc32>                 binary write with CRC (tools/gdbtool)
+  unlock  unlock <token>                          allow writes to protected ranges
+  lock  re-lock protected ranges
+  gdb  switch to GDB remote protocol (auto on '$')
+  brk  brk [on|off]                            break-in (Ctrl-C / any key) while code runs
+  fault  fault dabt|undef                        crash the monitor on purpose (recovery test)
+-- service commands --
+  info  status: slots, flash, sd, usb
+  log  print the boot/operation log
+  token  show this session's unlock token for dangerous raw writes
+  sd  sd ls [dir] | del <f> | sha256 <f> | get <f> | put <f> <size> <sha256>
+  flash  flash id | regions | sha256 <rg|off len> | read <rg|off len> | verify <rg> <f> | erase <rg> [tok] | write <rg> <f> <sha256> [tok]
+  restore  restore A <slot-image.bin> <sha256>  (raw 0x5F0000-byte slot image)
+  restoredat  restoredat <official.dat> [md5=<hex>] [shared=YES-SHARED-DAT]  (decode on the radio, program slot A only)
+  dump  dump <region> <file>  (flash region -> SD file)
+  boot  boot A|B  (set the A/B marker only)
+  reboot  reboot A|B  (set the marker, then watchdog reset)
+  reset  watchdog reset
+  selfupdate  selfupdate <slotB-image.bin> <sha256> <token>
+svc> 
+
+===== console: memory commands and write policy =====
+svc> mw 0x20100000 0x11223344 4
+svc> 
+svc> md 0x20100000 4
+20100000: 11223344 11223344 11223344 11223344
+svc> 
+svc> mw.b 0x20100001 0xAA
+svc> 
+svc> mw.w 0x20100006 0xBEEF
+svc> 
+svc> md.b 0x20100000 8
+20100000: 44 aa 22 11 44 33 ef be
+svc> 
+svc> md.w 0x20100000 4
+20100000: aa44 1122 3344 beef
+svc> 
+svc> mf 0x20100100 0x40 0x55AA55AA
+svc> 
+svc> md 0x20100100 16
+20100100: 55aa55aa 55aa55aa 55aa55aa 55aa55aa
+20100110: 55aa55aa 55aa55aa 55aa55aa 55aa55aa
+20100120: 55aa55aa 55aa55aa 55aa55aa 55aa55aa
+20100130: 55aa55aa 55aa55aa 55aa55aa 55aa55aa
+svc> 
+svc> crc 0x20100100 0x40
+=CRC 7616c7c5
+svc> 
+svc> md 0xFFFFFF00 4
+ffffff00:
+ERR fault reading ffffff00 (DFAR=ffffff00 DFSR=00000005)
+svc> 
+svc> mw 0x90000000 1
+ERR fault writing 90000000 (DFAR=90000000 DFSR=00000005)
+svc> 
+svc> mw 0x18000000 0
+ERR write to 18000000 refused by policy (protected range: `unlock <token>` first; flash window: never)
+svc> 
+svc> mw.w 0xE8010010 0
+ERR write to e8010010 refused by policy (protected range: `unlock <token>` first; flash window: never)
+svc> 
+svc> mw.w 0xFCFE301C 0
+ERR write to fcfe301c refused by policy (protected range: `unlock <token>` first; flash window: never)
+svc> 
+svc> mw 0x20005000 0
+ERR write to 20005000 refused by policy (protected range: `unlock <token>` first; flash window: never)
+svc> 
+svc> unlock 00000000
+ERR wrong token (the core command `token` prints it)
+svc> 
+svc> unlock 7c584422
+unlocked: protected peripheral/monitor ranges are writable (flash window stays refused)
+svc> 
+svc> mw.w 0xE8010010 0
+svc> 
+svc> mw 0x18000000 0
+ERR write to 18000000 refused by policy
+svc> 
+svc> lock
+locked
+svc> 
+svc> ver
+open705-svc 1.0 monitor (built Nov 19 2026 01:31:18); user RAM 20100000-209f0000, stack top 20a00000; panics 0; locked
+svc> 
+
+===== xfer: tool put/get =====
+put 100037 bytes: 0.09 s virtual, RAM == data: True
+get 100037 bytes: 0.59 s virtual, data == sent: True
+=CRC a09e0c59
+put to the flash window: wb refused: ERR refused by write policy
+get from an unmapped address: rb failed: ERR fault reading fffff000
+64/128/4096-byte transfers ok, zero-length packets sent by the device: 0
+open705-svc 1.0 monitor (built Nov 19 2026 01:31:18); user RAM 20100000-209f0000, stack top 20a00000; panics 0; locked
+
+===== go: uploaded code (return / thumb / data abort / undef / prefetch abort / stack) =====
+--- ret ---
+=RET r0=00000045 r1=00000005
+--- ret / regs ---
+r0=00000045 r1=00000005 r2=00000000 r3=00000000 r4=00000000 r5=00000000 r6=00000000 r7=00000000
+r8=00000000 r9=00000000 r10=00000000 r11=00000000 r12=00000000 sp=20a00000 lr=20012a44 pc=20012a44
+cpsr=0000015f (arm)  last fault: svc pc=20012a44 DFAR=00000000 DFSR=00000000 IFAR=00000000 IFSR=00000000
+--- thumb ---
+=RET r0=00001180 r1=00000000
+--- thumb / regs ---
+r0=00001180 r1=00000000 r2=00000000 r3=00000000 r4=00000000 r5=00000000 r6=00000000 r7=00000000
+r8=00000000 r9=00000000 r10=00000000 r11=00000000 r12=00000000 sp=20a00000 lr=20012a44 pc=20012a44
+cpsr=6000015f (arm)  last fault: svc pc=20012a44 DFAR=00000000 DFSR=00000000 IFAR=00000000 IFSR=00000000
+--- crash ---
+FAULT dabt in uploaded code: pc=20100008 cpsr=0000015f lr=20012a44 DFAR=ffffff00 DFSR=00000005
+=STOP dabt pc=20100008 (monitor alive; `regs` shows the context)
+--- crash / regs ---
+r0=00000020 r1=00000005 r2=00000000 r3=ffffff00 r4=00000011 r5=00000000 r6=00000000 r7=00000000
+r8=00000000 r9=00000000 r10=00000000 r11=00000000 r12=00000000 sp=20a00000 lr=20012a44 pc=20100008
+cpsr=0000015f (arm)  last fault: dabt pc=20100008 DFAR=ffffff00 DFSR=00000005 IFAR=ffffff00 IFSR=00000005
+--- undef ---
+FAULT undef in uploaded code: pc=20100004 cpsr=0000015f lr=20012a44
+=STOP undef pc=20100004 (monitor alive; `regs` shows the context)
+--- undef / regs ---
+r0=00000001 r1=00000005 r2=00000000 r3=00000000 r4=00000000 r5=00000000 r6=00000000 r7=00000000
+r8=00000000 r9=00000000 r10=00000000 r11=00000000 r12=00000000 sp=20a00000 lr=20012a44 pc=20100004
+cpsr=0000015f (arm)  last fault: undef pc=20100004 DFAR=ffffff00 DFSR=00000005 IFAR=ffffff00 IFSR=00000005
+--- wild ---
+FAULT pabt in uploaded code: pc=ffffff00 cpsr=0000015f lr=20012a44 IFAR=ffffff00 IFSR=00000005
+=STOP pabt pc=ffffff00 (monitor alive; `regs` shows the context)
+--- wild / regs ---
+r0=00000020 r1=00000005 r2=00000000 r3=ffffff00 r4=00000000 r5=00000000 r6=00000000 r7=00000000
+r8=00000000 r9=00000000 r10=00000000 r11=00000000 r12=00000000 sp=20a00000 lr=20012a44 pc=ffffff00
+cpsr=0000015f (arm)  last fault: pabt pc=ffffff00 DFAR=ffffff00 DFSR=00000005 IFAR=ffffff00 IFSR=00000005
+--- stack ---
+=RET r0=00000007 r1=00000005
+--- stack / regs ---
+r0=00000007 r1=00000005 r2=00000000 r3=00000000 r4=00000000 r5=00000000 r6=00000000 r7=00000000
+r8=00000000 r9=00000000 r10=00000000 r11=00000000 r12=00000000 sp=20a00000 lr=20012a44 pc=20012a44
+cpsr=0000015f (arm)  last fault: svc pc=20012a44 DFAR=ffffff00 DFSR=00000005 IFAR=ffffff00 IFSR=00000005
+--- endless loop + key ---
+go 0x20100000
+=STOP interrupted by the host (key / USB event) at pc=20100004; `cont` resumes
+svc> 
+--- brk ---
+break-in by host activity while code runs: on (USB interrupt, id 73, only while the debuggee runs)
+--- after ---
+open705-svc 1.0 monitor (built Nov 19 2026 01:31:18); user RAM 20100000-209f0000, stack top 20a00000; panics 0; locked
+
+===== go: image log =====
+usb: SETUP 80 06 val 0100 idx 0000 len 64
+[     0.167] usb: bus reset #2, RHST 2 (full speed)
+[     0.172] usb: device state DVSQ 2
+[     0.176] usb: SETUP 80 06 val 0100 idx 0000 len 18
+[     0.176] usb: SETUP 80 06 val 0600 idx 0000 len 10 -> STALL
+[     0.177] usb: SETUP 80 06 val 0200 idx 0000 len 9
+[     0.177] usb: SETUP 80 06 val 0200 idx 0000 len 67
+[     0.178] usb: SETUP 80 06 val 0301 idx 0409 len 255
+[     0.178] usb: SETUP 80 06 val 0302 idx 0409 len 255
+[     0.179] usb: SETUP 80 06 val 0303 idx 0409 len 255
+[     0.179] usb: SETUP 80 00 val 0000 idx 0000 len 2
+[     0.180] usb: SET_CONFIGURATION 1 -> configured, CDC pipes up
+[     0.180] usb: SETUP 00 09 val 0001 idx 0000 len 0
+[     0.180] usb: SETUP a1 21 val 0000 idx 0000 len 7
+[     0.181] usb: SETUP 21 20 val 0000 idx 0000 len 7
+[     0.181] usb: DTR=1 (host opened the port)
+[     0.181] usb: SETUP 21 22 val 0003 idx 0000 len 0
+[     0.182] usb: SETUP a1 21 val 0000 idx 0000 len 7
+[     1.559] mon: go 20100000
+[     1.567] mon: go 20100001
+[     1.574] mon: go 20100000
+[     1.574] FAULT dabt in uploaded code: pc=20100008 cpsr=0000015f lr=20012a44 DFAR=ffffff00 DFSR=00000005
+[     1.582] mon: go 20100000
+[     1.582] FAULT undef in uploaded code: pc=20100004 cpsr=0000015f lr=20012a44
+[     1.590] mon: go 20100000
+[     1.590] FAULT pabt in uploaded code: pc=ffffff00 cpsr=0000015f lr=20012a44 IFAR=ffffff00 IFSR=00000005
+[     1.597] mon: go 20100000
+[     1.605] mon: go 20100000
+
+
+===== monitor self-fault: `fault dabt`, `fault undef`, then normal commands =====
+fault dabt
+
+FAULT dabt in monitor: pc=2000d468 cpsr=200001d3 lr=2000a66c DFAR=ffffff00 DFSR=00000005
+monitor recovered (stack reset, main loop restarted); USB link kept
+svc> fault undef
+
+FAULT undef in monitor: pc=2000d448 cpsr=200001d3 lr=2000a66c
+monitor recovered (stack reset, main loop restarted); USB link kept
+svc> ver
+open705-svc 1.0 monitor (built Nov 19 2026 01:31:18); user RAM 20100000-209f0000, stack top 20a00000; panics 2; locked
+svc> md 0x20100000 4
+20100000: 48f431a6 a27d458a dc644a7b 08852d8f
+svc> 
+
+===== monitor self-fault: image log =====
+0.177] usb: SETUP 80 06 val 0200 idx 0000 len 9
+[     0.177] usb: SETUP 80 06 val 0200 idx 0000 len 67
+[     0.178] usb: SETUP 80 06 val 0301 idx 0409 len 255
+[     0.178] usb: SETUP 80 06 val 0302 idx 0409 len 255
+[     0.179] usb: SETUP 80 06 val 0303 idx 0409 len 255
+[     0.179] usb: SETUP 80 00 val 0000 idx 0000 len 2
+[     0.180] usb: SET_CONFIGURATION 1 -> configured, CDC pipes up
+[     0.180] usb: SETUP 00 09 val 0001 idx 0000 len 0
+[     0.180] usb: SETUP a1 21 val 0000 idx 0000 len 7
+[     0.181] usb: SETUP 21 20 val 0000 idx 0000 len 7
+[     0.181] usb: DTR=1 (host opened the port)
+[     0.181] usb: SETUP 21 22 val 0003 idx 0000 len 0
+[     0.182] usb: SETUP a1 21 val 0000 idx 0000 len 7
+[     0.183] FAULT dabt in monitor: pc=2000d468 cpsr=200001d3 lr=2000a66c DFAR=ffffff00 DFSR=00000005
+[     0.184] FAULT undef in monitor: pc=2000d448 cpsr=200001d3 lr=2000a66c
+
+
+===== rsp: packet trace =====
+-> qSupported:multiprocess+;swbreak+;xmlRegisters=i386
+<- PacketSize=7f0;qXfer:features:read+;QStartNoAckMode+
+-> qXfer:features:read:target.xml:0,7e0
+<- l<?xml version="1.0"?><!DOCTYPE target SYSTEM "gdb-target.dtd"><target version="1.0"><architecture>arm</architecture><feature name="org.gnu.gdb.arm.co...
+-> ?
+<- T050f:00001020;0d:0000a020;
+-> g
+<- 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a020442a012000001020df000000
+-> M20100000,28:10402de90000a0e3010080e2020050e3fcffff1a010000eb1080bde800f020e3100080e21eff2fe1
+<- OK
+-> m20100000,28
+<- 10402de90000a0e3010080e2020050e3fcffff1a010000eb1080bde800f020e3100080e21eff2fe1
+-> b'X20100200,8:}\x03}\x04}]}\n\x00\xff}]}]'
+<- OK
+-> m20100200,8
+<- 23247d2a00ff7d7d
+-> Pf=00001020
+<- OK
+-> pf
+<- 00001020
+-> p19
+<- df000000
+-> s
+<- T050f:04001020;0d:f8ff9f20;
+-> s
+<- T050f:08001020;0d:f8ff9f20;
+-> s
+<- T050f:0c001020;0d:f8ff9f20;
+-> s
+<- T050f:10001020;0d:f8ff9f20;
+-> s
+<- T050f:08001020;0d:f8ff9f20;
+-> s
+<- T050f:0c001020;0d:f8ff9f20;
+-> s
+<- T050f:10001020;0d:f8ff9f20;
+-> s
+<- T050f:14001020;0d:f8ff9f20;
+-> s
+<- T050f:20001020;0d:f8ff9f20;
+-> s
+<- T050f:24001020;0d:f8ff9f20;
+-> s
+<- T050f:18001020;0d:f8ff9f20;
+-> s
+<- T050f:442a0120;0d:0000a020;
+-> g
+<- 120000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a02018001020442a01205f010060
+-> Z0,20100020,4
+<- OK
+-> m20100020,4
+<- f001f0e7
+-> c
+<- T050f:20001020;0d:f8ff9f20;
+-> z0,20100020,4
+<- OK
+-> m20100020,4
+<- 100080e2
+-> c
+<- T050f:442a0120;0d:0000a020;
+-> s
+<- T050f:02041020;0d:f8ff9f20;
+-> s
+<- T050f:04041020;0d:f8ff9f20;
+-> s
+<- T050f:06041020;0d:f8ff9f20;
+-> s
+<- T050f:08041020;0d:f8ff9f20;
+-> s
+<- T050f:04041020;0d:f8ff9f20;
+-> s
+<- T050f:06041020;0d:f8ff9f20;
+-> s
+<- T050f:08041020;0d:f8ff9f20;
+-> s
+<- T050f:0a041020;0d:f8ff9f20;
+-> s
+<- T050f:10041020;0d:f8ff9f20;
+-> s
+<- T050f:12041020;0d:f8ff9f20;
+-> s
+<- T050f:0e041020;0d:f8ff9f20;
+-> s
+<- T050f:442a0120;0d:0000a020;
+-> g
+<- 120000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0200f041020442a01205f010000
+-> c20100800
+<- T0b0f:08081020;0d:0000a020;
+-> g
+<- 12000000000000000000000000ffffff1100000000000000000000000000000000000000000000000000000000000000000000000000a0200f041020080810205f010000
+-> qRcmd,regs
+<- (console output) r0=00000012 r1=00000000 r2=00000000 r3=ffffff00 r4=00000011 r5=00000000 r6=00000000 r7=00000000
+r8=00000000 r9=00000000 r10=00000000 r11=00000000 r12=00000000 sp=20a00000 lr=2010040f pc=20100808
+cpsr=0000015f (arm)  last fault: dabt pc=20100808 DFAR=ffffff00 DFSR=00000005 IFAR=ffffff00 IFSR=00000005
+-> c20100900
+<- T040f:00091020;0d:0000a020;
+-> c20100a00  (b .)  ... 400000 instructions, stub silent: b'+' ... then 0x03
+<- T020f:000a1020;0d:0000a020;
+-> g
+<- 12000000000000000000000000ffffff1100000000000000000000000000000000000000000000000000000000000000000000000000a0200f041020000a10205f010000
+irq injected 1, acked 1, eoi 1, enabled now []
+-> mffffff00,4
+<- E0e
+-> M18000000,4:00000000
+<- E0d
+-> Me8010010,2:0000
+<- E0d
+-> Z0,18000100,4
+<- E0d
+-> me8010000,2
+<- 1300
+-> qRcmd,token
+<- (console output) session token 7c584422  (unlocks raw writes to SPIBSC/RIIC/SCIF3/USB0/ports/CPG/RSPI and the image RAM;
+flash XIP window writes stay refused; a wrong poke there can damage calibration or the radio)
+OK
+-> qRcmd,unlock 7c584422
+<- (console output) unlocked: protected peripheral/monitor ranges are writable (flash window stays refused)
+-> Me8010010,2:0000
+<- OK
+-> M18000000,4:00000000
+<- E0d
+-> QStartNoAckMode
+<- OK
+-> m20100000,1e
+<- 10402de90000a0e3010080e2020050e3fcffff1a010000eb1080bde800f0
+reply of exactly 64 bytes: followed by 1 zero-length packet(s)
+-> D
+<- OK
+
+===== rsp: single-step pcs (offsets) ARM [4, 8, 12, 16, 8, 12, 16, 20, 32, 36, 24, -972220]  Thumb [2, 4, 6, 8, 4, 6, 8, 10, 16, 18, 14, -973244]; console after detach =====
+
+svc> ver
+open705-svc 1.0 monitor (built Nov 19 2026 01:31:18); user RAM 20100000-209f0000, stack top 20a00000; panics 0; unlocked
+svc> 
+
+===== gdb: command script =====
+set pagination off
+set confirm off
+set remotetimeout 60
+file /work/build/dbgtest.elf
+target extended-remote 127.0.0.1:37965
+monitor ver
+load
+compare-sections .text
+set $r0 = 5
+set $r1 = 7
+break compute
+continue
+bt
+info registers r0 r1 pc cpsr
+finish
+break thumb_fn
+continue
+info registers pc cpsr
+stepi
+stepi
+stepi
+info registers pc cpsr
+next
+x/8xw &table
+set var counter = 0x1234
+print/x counter
+delete
+continue
+print/x $r0
+print/x $pc
+echo ---- second run: deliberate crash in the debuggee ----\n
+set $pc = entry
+set $sp = 0x20a00000
+set $lr = 0x20012a44
+set $cpsr = 0xdf
+set $r0 = 0x666
+continue
+bt
+info registers pc lr cpsr
+monitor regs
+echo ---- monitor still alive, memory policy ----\n
+x/2xw 0x18000000
+monitor usb
+set $pc = entry
+set $r0 = 1
+set $r1 = 2
+set $lr = 0x20012a44
+set $sp = 0x20a00000
+continue
+print/x $r0
+echo ---- write to the flash window must be refused (ends the batch script) ----
+
+set {int}0x18000000 = 0
+
+
+===== gdb: session output (gdb-multiarch, real RSP over the emulated USB CDC link) =====
+entry (a=0, b=0) at /work/emu/usbmodel/dbgtest/dbgtest.c:26
+26	{
+open705-svc 1.0 monitor (built Nov 19 2026 01:31:18); user RAM 20100000-209f0000, stack top 20a00000; panics 0; locked
+Loading section .text, size 0xa4 lma 0x20100000
+Loading section .data, size 0x4 lma 0x201000a4
+Start address 0x20100000, load size 168
+Transfer rate: 82 KB/sec, 84 bytes/write.
+Section .text, range 0x20100000 -- 0x201000a4: matched.
+Breakpoint 1 at 0x20100040: file /work/emu/usbmodel/dbgtest/dbgtest.c, line 9.
+
+Breakpoint 1, compute (a=a@entry=5, b=7) at /work/emu/usbmodel/dbgtest/dbgtest.c:9
+9	    for (unsigned i = 0; i < 8; i++) { table[i] = a * i + b; s += table[i]; }
+#0  compute (a=a@entry=5, b=7) at /work/emu/usbmodel/dbgtest/dbgtest.c:9
+#1  0x2010000c in entry (a=5, b=<optimized out>) at /work/emu/usbmodel/dbgtest/dbgtest.c:27
+r0             0x5                 5
+r1             0x7                 7
+pc             0x20100040          0x20100040 <compute>
+cpsr           0x15f               351
+0x2010000c in entry (a=5, b=<optimized out>) at /work/emu/usbmodel/dbgtest/dbgtest.c:27
+27	    unsigned r = compute(a, b);
+Value returned is $1 = 196
+Breakpoint 2 at 0x20100078: file /work/emu/usbmodel/dbgtest/dbgtest.c, line 15.
+
+Breakpoint 2, thumb_fn (x=x@entry=196) at /work/emu/usbmodel/dbgtest/dbgtest.c:15
+15	    x = x * 3 + 1;
+pc             0x20100078          0x20100078 <thumb_fn>
+cpsr           0x6000017f          1610613119
+0x2010007c	15	    x = x * 3 + 1;
+16	    if (x & 1) x += 5;
+16	    if (x & 1) x += 5;
+pc             0x20100082          0x20100082 <thumb_fn+10>
+cpsr           0x4000017f          1073742207
+17	    return x ^ counter;
+0x201000a8 <table>:	0x00000007	0x0000000c	0x00000011	0x00000016
+0x201000b8 <table+16>:	0x0000001b	0x00000020	0x00000025	0x0000002a
+$2 = 0x1234
+
+Program received signal SIGTRAP, Trace/breakpoint trap.
+0x20012a44 in ?? ()
+$3 = 0x112a
+$4 = 0x20012a44
+---- second run: deliberate crash in the debuggee ----
+
+Program received signal SIGSEGV, Segmentation fault.
+0x2010009c in crash () at /work/emu/usbmodel/dbgtest/dbgtest.c:22
+22	    *(volatile unsigned *)0xFFFFFF00u = 0xDEADu;         /* deliberate data abort */
+#0  0x2010009c in crash () at /work/emu/usbmodel/dbgtest/dbgtest.c:22
+#1  0x2010003c in entry (a=1638, b=<optimized out>) at /work/emu/usbmodel/dbgtest/dbgtest.c:30
+pc             0x2010009c          0x2010009c <crash+8>
+lr             0x2010003c          537919548
+cpsr           0x6000015f          1610613087
+r0=00023354 r1=00003630 r2=0000dead r3=ffffffff r4=0002e97c r5=00000666 r6=00000000 r7=00000000
+r8=00000000 r9=00000000 r10=00000000 r11=00000000 r12=201000c4 sp=209ffff0 lr=2010003c pc=2010009c
+cpsr=6000015f (arm)  last fault: dabt pc=2010009c DFAR=ffffff00 DFSR=00000005 IFAR=ffffff00 IFSR=00000005
+---- monitor still alive, memory policy ----
+0x18000000:	0xe59ff018	0xe59ff018
+usb: up 1 vbus 1 pullup 1 dvsq 2 configured 1 dtr 1 speed 2
+usb: SYSCFG0 0013 INTSTS0 01a0 DVSTCTR0 0002 resets 2 setups 14 stalls 1 rx 10441 tx 12098 txdrop 0
+
+Program received signal SIGTRAP, Trace/breakpoint trap.
+0x20012a44 in ?? ()
+$5 = 0x2ea22
+---- write to the flash window must be refused (ends the batch script) ----/work/build/gdbtest.gdb:53: Error in sourced command file:
+Cannot access memory at address 0x18000000
+[Inferior 1 (Remote target) detached]
+
+
+===== gdb: first RSP packets on the wire (of 1725 chunks) =====
+gdb-> +$qSupported:multiprocess+;swbreak+;hwbreak+;qRelocInsn+;fork-events+;vfork-events+;exec-events+;vContSupporte...(176 bytes)
+<-stub +
+<-stub $PacketSize=7f0;qXfer:features:read+;QStartNoAckMode+#ee
+gdb-> +$vMustReplyEmpty#3a
+<-stub +
+<-stub $#00
+gdb-> +$QStartNoAckMode#b0
+<-stub +
+<-stub $OK#9a
+gdb-> +$!#21
+<-stub $#00
+gdb-> $Hg0#df
+<-stub $OK#9a
+gdb-> $qXfer:features:read:target.xml:0,7eb#49
+<-stub $l<?xml version="1.0"?><!DOCTYPE target SYSTEM "gdb-target.dtd">
+<-stub <target version="1.0"><architecture>arm</architecture><feature n
+<-stub ame="org.gnu.gdb.arm.core"><reg name="r0" bitsize="32"/><reg nam
+<-stub e="r1" bitsize="32"/><reg name="r2" bitsize="32"/><reg name="r3"
+<-stub  bitsize="32"/><reg name="r4" bitsize="32"/><reg name="r5" bitsi
+<-stub ze="32"/><reg name="r6" bitsize="32"/><reg name="r7" bitsize="32
+<-stub "/><reg name="r8" bitsize="32"/><reg name="r9" bitsize="32"/><re
+<-stub g name="r10" bitsize="32"/><reg name="r11" bitsize="32"/><reg na
+<-stub me="r12" bitsize="32"/><reg name="sp" bitsize="32" type="data_pt
+<-stub r"/><reg name="lr" bitsize="32"/><reg name="pc" bitsize="32" typ
+<-stub e="code_ptr"/><reg name="cpsr" bitsize="32" regnum="25"/></featu
+<-stub re></target>#63
+gdb-> $qTStatus#49
+<-stub $#00
+gdb-> $?#3f
+<-stub $T050f:00001020;0d:0000a020;#03
+gdb-> $qfThreadInfo#bb
+<-stub $m1#9e
+gdb-> $qsThreadInfo#c8
+<-stub $l#6c
+gdb-> $qAttached#8f
+<-stub $1#31
+gdb-> $Hc-1#09
+<-stub $OK#9a
+gdb-> $qC#b4
+<-stub $QC1#c5
+gdb-> $qOffsets#4b
+<-stub $#00
+gdb-> $g#67
+<-stub $000000000000000000000000000000000000000000000000000000000000000
+<-stub 000000000000000000000000000000000000000000000a020442a01200000102
+<-stub 0df000000#5e
+gdb-> $qfThreadInfo#bb
+<-stub $m1#9e
+gdb-> $qsThreadInfo#c8
+<-stub $l#6c
+gdb-> $m20100000,4#50
+<-stub $a631f448#01
+gdb-> $m200ffffc,4#5a
+<-stub $c759878e#14
+gdb-> $m20100000,4#50
+<-stub $a631f448#01
+gdb-> $m200ffffc,4#5a
+<-stub $c759878e#14
+gdb-> $m20100000,2#4e
+<-stub $a631#fb
+gdb-> $m200ffffe,2#5a
+<-stub $878e#0c
+gdb-> $m200ffffc,2#58
+<-stub $c759#08
+gdb-> $m20100000,2#4e
+<-stub $a631#fb
+gdb-> $m200ffffe,2#5a
+<-stub $878e#0c
+gdb-> $m200ffffc,2#58
+<-stub $c759#08
+
+===== gdb: console after detach =====
+ver
+open705-svc 1.0 monitor (built Nov 19 2026 01:31:18); user RAM 20100000-209f0000, stack top 20a00000; panics 0; locked
+svc> 
+
+===== gdb: image log =====
+[     0.177] usb: SETUP 80 06 val 0200 idx 0000 len 67
+[     0.178] usb: SETUP 80 06 val 0301 idx 0409 len 255
+[     0.178] usb: SETUP 80 06 val 0302 idx 0409 len 255
+[     0.179] usb: SETUP 80 06 val 0303 idx 0409 len 255
+[     0.179] usb: SETUP 80 00 val 0000 idx 0000 len 2
+[     0.180] usb: SET_CONFIGURATION 1 -> configured, CDC pipes up
+[     0.180] usb: SETUP 00 09 val 0001 idx 0000 len 0
+[     0.180] usb: SETUP a1 21 val 0000 idx 0000 len 7
+[     0.181] usb: SETUP 21 20 val 0000 idx 0000 len 7
+[     0.181] usb: DTR=1 (host opened the port)
+[     0.181] usb: SETUP 21 22 val 0003 idx 0000 len 0
+[     0.182] usb: SETUP a1 21 val 0000 idx 0000 len 7
+[     0.182] gdb: remote session started
+[     3.979] gdb: debuggee stopped: svc pc=20012a44 lr=20100014 cpsr=8000015f DFAR=00000000 DFSR=00000000 IFAR=00000000 IFSR=00000000 (returned to the monitor)
+[     5.018] gdb: debuggee stopped: dabt pc=2010009c lr=2010003c cpsr=6000015f DFAR=ffffff00 DFSR=00000005 IFAR=ffffff00 IFSR=00000005
+[     6.543] gdb: debuggee stopped: svc pc=20012a44 lr=20100014 cpsr=8000015f DFAR=ffffff00 DFSR=00000005 IFAR=ffffff00 IFSR=00000005 (returned to the monitor)
+[     6.723] gdb: detached
+
+
+===== tool: tools/gdbtool/svc705.py (pyserial) and gdb on a pty =====
+$ tools/gdbtool/svc705.py -p /dev/pts/0 cmd ver
+open705-svc 1.0 monitor (built Nov 19 2026 01:31:18); user RAM 20100000-209f0000, stack top 20a00000; panics 0; locked
+$ tools/gdbtool/svc705.py -p /dev/pts/0 put build/tool_put.bin 0x20200000
+20000 / 20000 bytes
+20000 bytes -> 0x20200000, crc32 a1f6cde3 verified by the monitor
+$ tools/gdbtool/svc705.py -p /dev/pts/0 get 0x20200000 20000 build/tool_get.bin
+20000 / 20000 bytes
+20000 bytes, crc32 a1f6cde3 -> /work/build/tool_get.bin
+$ tools/gdbtool/svc705.py -p /dev/pts/0 run build/tool_blob.bin 0x20100000 0x20 5
+=RET r0=00000045 r1=00000005
+$ gdb-multiarch -q -batch -ex set confirm off -ex set remotetimeout 60 -ex file build/dbgtest.elf -ex target extended-remote /dev/pts/0 -x build/gdbtty.gdb
+0x20012a44 in ?? ()
+Loading section .text, size 0xa4 lma 0x20100000
+Loading section .data, size 0x4 lma 0x201000a4
+Start address 0x20100000, load size 168
+Transfer rate: 82 KB/sec, 84 bytes/write.
+Breakpoint 1 at 0x20100078: file /work/emu/usbmodel/dbgtest/dbgtest.c, line 15.
+
+Breakpoint 1, thumb_fn (x=x@entry=116) at /work/emu/usbmodel/dbgtest/dbgtest.c:15
+15	    x = x * 3 + 1;
+#0  thumb_fn (x=x@entry=116) at /work/emu/usbmodel/dbgtest/dbgtest.c:15
+#1  0x20100014 in entry (a=3, b=<optimized out>) at /work/emu/usbmodel/dbgtest/dbgtest.c:28
+0x20100014 in entry (a=3, b=<optimized out>) at /work/emu/usbmodel/dbgtest/dbgtest.c:28
+28	    r += thumb_fn(r);
+Value returned is $1 = 1639
+pc             0x20100014          0x20100014 <entry+20>
+open705-svc 1.0 monitor (built Nov 19 2026 01:31:18); user RAM 20100000-209f0000, stack top 20a00000; panics 0; locked
+[Inferior 1 (Remote target) detached]
+$ tools/gdbtool/svc705.py -p /dev/pts/0 cmd usb
+usb: up 1 vbus 1 pullup 1 dvsq 2 configured 1 dtr 1 speed 2
+usb: SYSCFG0 0013 INTSTS0 01a0 DVSTCTR0 0002 resets 2 setups 14 stalls 1 rx 23676 tx 24677 txdrop 0
+
+===== robustness =====
+host not reading: main loop kept running (LED edges in the next seconds: 11), 1 bytes were still delivered,
+  then the console answers again: '\r\nsvc> '; usb: SYSCFG0 0013 INTSTS0 01a0 DVSTCTR0 0002 resets 2 setups 14 stalls 1 rx 25 tx 18 txdrop 44056
+garbage / 500-char line: handled (459 bytes of answers), console alive
+unplug: pull-up released (SYSCFG0 0003); replug: re-enumerated, console ok
+VBUS0 sense broken: D+ pull-up forced 3.91 s after init; enumerated; `usb`: usb: up 1 vbus 0 pullup 1 (forced) dvsq 2 configured 1 dtr 1 speed 2
+[     4.056] usb: no VBUS0 after 4 s (INTSTS0 0000 SYSSTS0 0000 SYSCFG0 0003) - forcing D+ pull-up
+
+===== summary =====
+enum      PASS
+console   PASS
+xfer      PASS
+go        PASS
+monfault  PASS
+rsp       PASS
+gdb       PASS
+tool      PASS
+robust    PASS

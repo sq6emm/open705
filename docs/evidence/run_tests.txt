@@ -1,0 +1,44 @@
+PASS boot_log {
+PASS unknown_args {
+PASS dryrun {
+PASS selftest_cut_then_again {
+PASS exit_held_during_region_write {
+PASS fault_in_selftest {
+PASS selftest {
+PASS selftest_fail {
+PASS idle_timeout {
+PASS cmd_retire_fail {
+PASS fs_timeout {
+PASS power_exit_during_ops {
+PASS power_exit_during_restore {
+PASS long_line {
+PASS power_exit_after_fault {
+PASS guard_direct {
+PASS fault_in_step {
+PASS wrong_slot {
+PASS no_sd {
+PASS power_hold_exit {
+PASS restoredat_corrupt {
+PASS restore_raw_and_dump {
+PASS neg_boot_region {
+PASS neg_dat {
+PASS neg_misc {
+PASS selfupdate_and_tokens {
+PASS powercut_resume {
+PASS restoredat_erased {
+PASS restoredat_dump {
+TOTAL 29/29 PASS
+PASS console_core {
+PASS file_transfer {
+PASS console_restore {
+TOTAL 3/3 PASS
+PASS usbmon/enum      {"device": {"usb": "2.00", "cls": 2, "mps0": 64, "vid": 4617, "pid": 1797}, "s
+PASS usbmon/console   {"violations": [], "exceptions": [["dabt", 536933728, 4294967040], ["dabt", 53
+PASS usbmon/xfer      {"violations": [], "zlp": 0, "secs": 1.2}
+PASS usbmon/go        {"violations": [], "exc": [["svc", "0x20014534", "0x20014534"], ["svc", "0x200
+PASS usbmon/monfault  {"violations": [], "secs": 0.3}
+PASS usbmon/rsp       {"violations": [], "arm_step": true, "thumb_step": true, "detail": {"qSupporte
+PASS usbmon/gdb       {"missing": [], "violations": [], "gdb_lines": 65, "secs": 2.3}
+PASS usbmon/tool      {"violations": [], "get_ok": true, "outs": {"cmd ver": "open705-svc 1.0 monito
+PASS usbmon/robust    {"parts": [true, true, true, true], "violations": [], "secs": 1.7}
+TOTAL usbmon: 9/9 passed

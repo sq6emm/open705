@@ -1,0 +1,18 @@
+# AMBER - amber terminal ("A1 Amber"; colours estimated: the design file is not in docs/ui_ref yet)
+bg     #0E0900
+text   #FFC060
+dim    #A87A30
+line   #3A2808
+accent #FFD27A
+cyan   #FFB000
+key    #1A1102
+keyb   #3A2808
+scope  #120C00
+wf     #0E0900
+hz     #D89A40
+barbg  #1A1102
+fill   #4A3008
+shade  #2A1C04
+sel    #3A2808
+wfhi   #FFF0C0
+keyon  #4A3008

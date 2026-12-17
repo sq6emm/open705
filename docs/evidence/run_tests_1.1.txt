@@ -1,0 +1,119 @@
+PASS boot_log {
+PASS unknown_args {
+PASS dryrun {
+PASS selftest_cut_then_again {
+PASS exit_held_during_region_write {
+PASS fault_in_selftest {
+PASS selftest {
+PASS selftest_fail {
+PASS idle_timeout {
+PASS cmd_retire_fail {
+PASS fs_timeout {
+PASS power_exit_during_ops {
+PASS power_exit_during_restore {
+PASS long_line {
+PASS power_exit_after_fault {
+PASS guard_direct {
+PASS fault_in_step {
+PASS wrong_slot {
+PASS no_sd {
+PASS power_hold_exit {
+PASS restoredat_corrupt {
+PASS restore_raw_and_dump {
+PASS neg_boot_region {
+PASS neg_dat {
+PASS neg_misc {
+PASS selfupdate_and_tokens {
+PASS powercut_resume {
+PASS restoredat_erased {
+PASS restoredat_dump {
+TOTAL 29/29 PASS
+PASS console_core {
+PASS file_transfer {
+PASS console_restore {
+TOTAL 3/3 PASS
+PASS usbmon/enum      {"device": {"usb": "2.00", "cls": 2, "mps0": 64, "vid": 4617, "pid": 1797}, "s
+PASS usbmon/console   {"violations": [], "exceptions": [["dabt", 536940224, 4294967040], ["dabt", 53
+PASS usbmon/xfer      {"violations": [], "zlp": 0, "secs": 1.3}
+PASS usbmon/go        {"violations": [], "exc": [["svc", "0x20015eac", "0x20015eac"], ["svc", "0x200
+PASS usbmon/monfault  {"violations": [], "secs": 0.3}
+PASS usbmon/rsp       {"violations": [], "arm_step": true, "thumb_step": true, "detail": {"qSupporte
+PASS usbmon/gdb       {"missing": [], "violations": [], "gdb_lines": 65, "secs": 2.3}
+PASS usbmon/tool      {"violations": [], "get_ok": true, "outs": {"cmd ver": "open705-svc 1.1 monito
+PASS usbmon/robust    {"parts": [true, true, true, true], "violations": [], "secs": 1.6}
+TOTAL usbmon: 9/9 passed
+PASS hwcheck/tail_bug       {"tails": {"name": "tails", "status": "FAIL", "detail": "sizes with wron
+PASS hwcheck/crc_disagrees  {"bulk": {"name": "bulk", "status": "FAIL", "detail": "radio RAM differs
+PASS hwcheck/no_console     {"res": [{"name": "console", "status": "FAIL", "detail": "TimeoutError: 
+PASS hwcheck/dies_midway    {"bulk": {"name": "bulk", "status": "FAIL", "detail": "TimeoutError: mon
+PASS hwcheck/reenumerated   {"stable": {"name": "stable", "status": "WARN", "detail": "changed durin
+PASS hwcheck/link_lost      {"names": ["console", "link", "tails", "resync"], "cmds": ["ver", "usb"]
+PASS hwcheck/tails_partial  {"tails": {"name": "tails", "status": "FAIL", "detail": "sizes with wron
+PASS hwcheck/stale_ram      {"first": "PASS", "tails": {"name": "tails", "status": "FAIL", "detail":
+PASS hwcheck/write_range    {"inside": true, "refused": [true, true, true], "secs": 0.0}
+PASS hwcheck/unlocked       {"console": {"name": "console", "status": "WARN", "detail": "monitor is 
+PASS hwcheck/open_fails     {"rc": 3, "secs": 0.0}
+PASS hwcheck/fault_optional {"secs": 0.0}
+PASS hwcheck/not_configured {"link": {"name": "link", "status": "FAIL", "detail": "not configured: u
+PASS hwcheck/find_port      {"none": null, "found": "/dev/ttyACM7", "secs": 0.0}
+PASS hwcheck/report         {"report": ["open705 SVC - USB acceptance check on hardware", "PASS cons
+PASS hwcheck/emu_pass       {"verdict": "PASS", "violations": [], "report": ["open705 SVC - USB acce
+PASS hwcheck/emu_forced     {"verdict": "WARN", "link": {"name": "link", "status": "WARN", "detail":
+TOTAL hwcheck: 17/17 passed
+PASS ui/stockref    {"steps": {"init": 129, "layer": 25, "start": 12}, "secs": 4.6}
+PASS ui/id          {"writes_a0": 0, "writes_a1": [["PIBC", 3, 6208], ["PIBC", 5, 16], ["PIBC", 7, 5
+PASS ui/lcd0        {"vdc5": [], "vdc5_ones": [], "pixels": true, "clean": [], "wdt_gap_ms": 5.2, "s
+PASS ui/lcd1        {"frames": ["fba4a4fe", "fc000037fe", "fc0d02fe", "fc0c3ffe", "fc000041fe", "fc0
+PASS ui/lcdargs     {"r_bad": "bad00002", "r_lvl": "bad00002", "lit": 40, "second_run_vdc5_diff": []
+PASS ui/lcddead     {"r0": "bad00004", "bytes_sent": 0, "secs": 0.4}
+PASS ui/panel0      {"xy": true, "cmds": [144, 208], "clean": [], "secs": 1.0}
+PASS ui/panel1      {"frames": ["fba3a3fe", "fba4a4fe", "fc000000fe", "fc000028fe", "fc0b0cfe", "fc0
+PASS ui/panel2      {"refused": true, "idle": {"P1_2": 1, "P1_3": 1, "P1_4": 1, "P1_5": 1, "WI_PWS":
+PASS ui/panelid     {"other_firmware": {"r0": "bad00004", "pwrs_ever_on": false, "line": ["panel: PW
+PASS ui/txbreak     {"lcd_midframe": {"r0": "bad00004", "frames": ["fba4a4fe"], "partial": "fc00", "
+PASS ui/wdt         {"parts": [true, true, true, true], "secs": 1.7}
+PASS ui/mismatch    {"r0": "bad00001", "writes": 0, "secs": 0.4}
+PASS ui/stockreplay {"ports": true, "tx": 0, "rx": 6, "init_same": true, "tx_ports_same": true, "tx_
+TOTAL ui: 14/14 passed
+PASS display/budget   {"image_bytes": 94524, "image_budget": 163840, "image_end": "2001c13c", "bss":
+PASS display/boot     {"version": "open705-svc 1.1", "build": "cc4191929932", "slot": "A", "led_code
+PASS display/cmd      {"off": [], "frames": ["fba4a4fe", "fc000028fe", "fc000000fe", "fba3a3fe", "fb
+PASS display/reset    {"wdt_started": true, "ms_to_reset": 222, "off": [], "frames": ["fba4a4fe", "f
+PASS display/dead     {"silent": {"off": [], "bytes_sent": 0, "frames": [], "led_code": 4, "faults":
+PASS display/fault    {"off": [], "faults": 1, "led_code": 4, "frames": [], "safety": [], "logged": 
+PASS display/go       {"at_start": {"frames": ["fba4a4fe", "fc000028fe", "fc000000fe", "fba3a3fe"], 
+PASS display/exits    {"power_5s": {"run": "reset:wdt", "on_before": true, "off": [], "frames": ["fb
+PASS display/sdflags  {"plain": {"run": "until", "on": true, "try_left": false, "fsck": 0, "safety":
+TOTAL display: 9/9 passed
+PASS dspfpga/image {
+PASS dspfpga/step0 {
+PASS dspfpga/refuse {
+PASS dspfpga/flash_check {
+PASS dspfpga/fpga_flash {
+PASS dspfpga/fpga_hold {
+PASS dspfpga/fpga_bad {
+PASS dspfpga/fpga_ram {
+PASS dspfpga/no_answer {
+PASS dspfpga/dsp_boot {
+PASS dspfpga/dsp_variants {
+PASS dspfpga/stock {
+PASS dspfpga/compare {
+PASS dspfpga/console_upload {
+PASS dspfpga/idle_set {
+PASS dspfpga/boot_bounded {
+PASS dspfpga/rails_quiet {
+PASS dspfpga/no_wdt_refused {
+PASS dspfpga/wdt_pwrs {
+PASS dspfpga/entry_checks {
+TOTAL dspfpga: 20/20 passed
+PASS stock_audio_reference (0 s) - 237 register writes; stock pump decodes the model's 1 kHz tone; s
+PASS stock_link_reference (0 s) - stock driver: word, poll + reply, identity '3.06' against the IF-D
+PASS probe_no_dsp (3 s) - all three probes end with PR_E_HW (never-boot option) / bad00002 (no watch
+PASS probe_capture (4 s) - SSIF0 1000 Hz, SSIF3 1300 Hz, SSIF5 1500 Hz; WAV valid; all values are st
+PASS probe_tone (36 s) - 1 kHz peak 328 and 400 Hz peak 4096 on the 8 kHz grid of the LEFT wire slot
+PASS probe_rx_tune (18 s) - 55 words; whole word sequence = stock trace FILE (62 command words, docu
+PASS guard_refuses_tx_words (0 s) - 29 transmit / flash / boot-select words refused, 14 receive word
+PASS boot_then_probe (34 s) - FPGA + DSP boot, work, rails off, pins released: audio_capture (longes
+PASS boot_refusals_and_typing (48 s) - declined offer: bad00003, nothing switched; 40 s per word wit
+PASS boot_bounded (75 s) - rails off after the stalled boot stream started - audio_capture: twice 0.
+TOTAL 10/10 passed

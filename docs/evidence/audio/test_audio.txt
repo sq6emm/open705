@@ -1,0 +1,11 @@
+PASS stock_audio_reference (1 s) - 237 register writes; stock pump decodes the model's 1 kHz tone; stock TX slots silent; stock SETEN order ch3 (RX0), ch4 (TX0), ch8, ch12; its first transmit word goes out LEFT
+PASS stock_link_reference (0 s) - stock driver: word, poll + reply, identity '3.06' against the IF-DSP model, no protocol error
+PASS probe_no_dsp (4 s) - all three probes end with PR_E_HW (never-boot option) / bad00002 (no watchdog: boot refused), only PIBC2 (input buffers) was touched
+PASS probe_capture (3 s) - SSIF0 1000 Hz, SSIF3 1300 Hz, SSIF5 1500 Hz; WAV valid; all values are stock values; pins released
+PASS probe_tone (28 s) - 1 kHz peak 328 and 400 Hz peak 4096 on the 8 kHz grid of the LEFT wire slot, RIGHT wire slot zero in all 201600 frames, also at 4 other start instants; DMA SETEN in the stock order
+PASS probe_rx_tune (14 s) - 55 words; whole word sequence = stock trace FILE (62 command words, documented substitutions only); retune after unmute keeps the gate open; 7.073 MHz USB hears the model's carrier at 1 kHz, +1 kHz key -> silence, muted on exit
+PASS guard_refuses_tx_words (0 s) - 29 transmit / flash / boot-select words refused, 14 receive words accepted
+PASS boot_then_probe (32 s) - FPGA + DSP boot, work, rails off, pins released: audio_capture (longest watchdog gap 5 ms), audio_tone (longest watchdog gap 5 ms), rx_tune (longest watchdog gap 5 ms)
+PASS boot_refusals_and_typing (46 s) - declined offer: bad00003, nothing switched; 40 s per word with a 30 s limit: audio_capture ok after 81 s, audio_tone ok after 83 s, rx_tune ok after 81 s; no word: bad00003 after 60 s
+PASS boot_bounded (74 s) - rails off after the stalled boot stream started - audio_capture: twice 0.75 s, slow+limit 4.78 s, slow+q 0.01 s, slow+POWER 2.01 s; audio_tone: twice 0.75 s, slow+limit 4.78 s, slow+q 0.01 s, slow+POWER 2.01 s; rx_tune: twice 0.75 s, slow+limit 4.78 s, slow+q 0.01 s, slow+POWER 2.01 s
+TOTAL 10/10 passed

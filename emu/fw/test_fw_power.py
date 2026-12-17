@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""Emulation tests of the product firmware's power module: power-off (v08; fw/rtcore/power.c power_off, ported from diag/m_power.c
+deep_standby) and, since 20261216 (owner decision: yes, port the charge manager), the gated charge manager ported from diag/m_power.c
+(BQ25703A on RIIC1 0x6B with ICOM's own register values, diag's state machine IDLE / WAIT / PRE / FAST / FULL / TIMEOUT + chip fault):
+group `fw`, suite `fw-power`.
+
+    ./dk.sh test python3 emu/fw/test_fw_power.py [test ...]
+
+Power-off cases: POWER held 2 s with the receiver running = orderly power-off into deep standby (the end state of diag's `power off`,
+checked as emu/diag/test_m_power.py dead_end does: every port-mode pin an input, PWRS off, watchdog stopped, sub-CPU in standby with the
+backlight 0, DSSSR 0400 = POWER key the only wake source, DSESR falling edges, DSCTR, STBCR1 = C0); a short POWER press does not switch
+off; POWER_OFF from a client (the aux ring) and the console `poweroff` do the same. Every charger write is one of ICOM's values and the
+charger is left INHIBITED at the deep-standby entry (no charge without the manager's temperature watch).
+Charge-manager cases (the charger / USB detector models of emu/diag/models, the sub-CPU's analog report patched as in test_m_power mk();
+TEMP reads full scale 1023 while command byte 02 bit 2 = TEMP_PWS is clear, as the divider of SM p86 does): DC + pack -> PRE (64 mA)
+below count 0x28B, FAST 192 mA (operate profile, DC) with ICOM's register set, FULL at 8.32 V / < 65 mA, again below count 879; Iin in
+EV_POWER and the application's "Iin" (power_iin_ma); no pack = no charge; over / under temperature and an unfed divider stop it; the
+time limits (first phase and ICOM's table); the i2c_write() gate refuses every charger write that is not the manager's own; the
+power_poll() pass stays under 2 ms; an EEPROM settings commit (RIIC0) concurrent with the charger steps (RIIC1) breaks neither; the
+console `charger`; the CHARGE LED (BATTDS P10_5) lit while charging."""
+import json, os, re, struct, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE)
+sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(EMU, "diag"))
+import rxrig, test_fw_boot as tb, fwrig as F
+from fwrig import Port
+import test_m_power as dm                   # diag's charger checks: ICOM's register values (limits), reg16
+
+TESTS = {}
+def test(f): TESTS[f.__name__[2:]] = f; return f
+ok = tb.ok
+STBCR1, DSCTR, DSSSR, DSESR, DSFR = 0xFCFE0020, 0xFCFF1802, 0xFCFF1804, 0xFCFF1806, 0xFCFF1808
+SCR = 0x206C0000                            # free RAM in the rings area (as test_fw_api)
+
+
+def charger_ok(s, bad):
+    """every byte ever written to the charger is one of ICOM's values (diag's rule) and, if the manager wrote at all, ChargeOption0
+    ends with CHRG_INHIBIT set (the deep-standby entry inhibits: no charge without the temperature watch)"""
+    b = s.board
+    dm.limits(s, bad)
+    if b.bq.writes: ok(dm.reg16(s, 0) & 1, "charger not inhibited at the end: ChargeOption0 %04x" % dm.reg16(s, 0), bad)
+
+
+def session(pwrk=None):
+    """the receiver rig (RX running, PWRS held) + the deep-standby registers as storage"""
+    inner = rxrig.setup_rx()
+    ds = tb.Ds(0)
+    def extra(s):
+        inner(s)
+        s.board.add(0xFCFF1800, 0xFCFF1812, ds)
+    extra.__module__ = "dsprig"
+    s = tb.session(extra=extra, pwrk=pwrk)
+    s.ds = ds
+    rxrig.wait_rx(s)
+    return s
+
+def standby(s): return s.board.cpg.r.get(STBCR1, 0) & 0xC0 == 0xC0
+def to_standby(s, seconds=6):
+    t_end = s.m.t() + seconds
+    def c():
+        if getattr(s, "h", None):
+            while s.h.poll_in(): pass
+        return standby(s) or s.m.t() >= t_end
+    s.m.run(until=c, chunk=2000, max_seconds=600)
+    return standby(s)
+
+def dead_end(s, bad):
+    """the conditions at the deep-standby entry (emu/diag/test_m_power.py dead_end, the manager-off case)"""
+    b, g = s.board, s.board.gpio
+    drv = ["P%d_%d=%s" % (n, i, g.driven(n, i)) for n in range(1, 12) for i in range(16) if g.driven(n, i) in (0, 1)]
+    ok(not drv, "pins still driven in deep standby (their level would be kept by IOKEEP): %s" % drv[:8], bad)
+    ok(not b.pwrs_on, "PWRS on", bad); ok(not b.wdt.running(), "watchdog running", bad)
+    ok(b.sub.mode == 1 and b.sub.backlight == 0, "sub-CPU mode %d backlight %d" % (b.sub.mode, b.sub.backlight), bad)
+    ok(s.ds.r.get(DSSSR, 0) == 0x0400, "DSSSR %04x, want 0400 (POWER key only: no charger manager)" % s.ds.r.get(DSSSR, 0), bad)
+    ok(s.ds.r.get(DSESR, 0) & 0x2418 == 0, "DSESR %04x: wake edges must be falling" % s.ds.r.get(DSESR, 0), bad)
+    ok(s.ds.r.get(DSCTR, 0) & 0xC0 == 0, "DSCTR %02x" % s.ds.r.get(DSCTR, 0), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    charger_ok(s, bad)                      # (20261216: the manager may have written ICOM's values; inhibited at the end)
+    ok(all(not e.writes for e in b.eeproms), "EEPROM written", bad)
+    ok(not b.sub.txs and not b.tx_seen, "transmit seen", bad)
+
+
+@test
+def t_key_off():
+    """short POWER press with RX running: a message, still on; POWER held 2.6 s: the application sends POWER_OFF, the RT-core stops
+    the receiver and enters deep standby with diag's end state"""
+    bad = []; press = []
+    key = lambda t: 0 if any(a <= t < z for a, z in press) else 1
+    s = session(pwrk=key)
+    ok(rxrig.app_state(s)["rx"] == F.RX_RUNNING and s.board.pwrs_on, "RX not running before: %s" % rxrig.app_state(s), bad)
+    ok(any(f in ("fc0201fe", "fc0205fe") for f in s.board.sub.frames_all) and not any(f.startswith("fc02") and f not in ("fc0201fe", "fc0200fe", "fc0204fe", "fc0205fe") for f in s.board.sub.frames_all),
+       "RX LED (v09: FC 02 01 FE while receiving, + bit 2 TEMP_PWS for the charge manager, never the TX bit): %s" % [f for f in s.board.sub.frames_all if f.startswith("fc02")][:4], bad)
+    press.append((s.m.t() + 0.05, s.m.t() + 0.35)); s.run_for(1.0)
+    ok(not standby(s) and s.board.pwrs_on, "short press switched off", bad)
+    press.append((s.m.t() + 0.1, s.m.t() + 2.7))
+    ok(to_standby(s, 8), "POWER held 2.6 s: no deep standby (STBCR1 %02x)" % s.board.cpg.r.get(STBCR1, 0), bad)
+    log = s.ram_log()
+    ok("power: off (POWER_OFF (application: POWER held 2 s)) - deep standby" in log and "rx: off" in log, "log: %s" % log[-400:], bad)
+    dead_end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_key_off_on_splash():
+    """20261215v06 (owner: the splash stays until the receiver is up): the POWER key works on the splash - here the receiver start
+    never comes (the application's rad_ui_start made an immediate return), the splash stays; a panel key (MENU), the main dial and a
+    touch on the splash do nothing (nothing visible to act on); a short POWER press says "POWER: hold to switch off" on the
+    splash's progress line; POWER held 2.6 s: POWER_OFF, deep standby with diag's end state, the home screen never drawn"""
+    import uirig as U
+    bad = []; press = []
+    key = lambda t: 0 if any(a <= t < z for a, z in press) else 1
+    inner = rxrig.setup_rx(); ds = tb.Ds(0)
+    def extra(s_):
+        inner(s_); s_.board.add(0xFCFF1800, 0xFCFF1812, ds)
+    extra.__module__ = "dsprig"
+    s = tb.session(extra=extra, pwrk=key); s.ds = ds
+    s.m.uc.mem_write(s.syms["rad_ui_start"], tb.BXLR)
+    s.run_for(3.0)
+    ok(s.u32("app_home_shown") == 0 and tb.is_splash(tb.splash_sig(s)) and not s.board.pwrs_on, "splash at 3 s: home %d" % s.u32("app_home_shown"), bad)
+    U.key(s, U.K_MENU); U.dial(s, 5); U.tap(s, 240, 136)
+    ev = [U.i32(s, "app_m", o) for o in (156, 164, 168, 172)]     # (struct app_model: events 156 acks 160 keys 164 knobs 168 touches 172)
+    ok(s.u32("ui_keys_seen") == 0 and ev[2] == 0 and ev[3] == 0 and s.u32("rad_hz") == 7074000 and s.u32("app_home_shown") == 0 and tb.is_splash(tb.splash_sig(s)), "panel input on the splash: events / EV_KEY / knobs / touches taken %s, keys taken %d, Hz %d, home %d" % (ev, s.u32("ui_keys_seen"), s.u32("rad_hz"), s.u32("app_home_shown")), bad)
+    press.append((s.m.t() + 0.05, s.m.t() + 0.35)); s.run_for(1.0)
+    said = [l for l in tb.app_log(s) if "POWER: hold to switch off" in l]
+    ok(not standby(s) and said and s.u32("app_home_shown") == 0 and tb.is_splash(tb.splash_sig(s)), "short press on the splash: standby %s, app log %s" % (standby(s), tb.app_log(s)[-3:]), bad)
+    press.append((s.m.t() + 0.1, s.m.t() + 2.7))
+    ok(to_standby(s, 8), "POWER held 2.6 s on the splash: no deep standby (STBCR1 %02x)" % s.board.cpg.r.get(STBCR1, 0), bad)
+    ok("power: off (POWER_OFF (application: POWER held 2 s)) - deep standby" in s.ram_log() and s.u32("app_home_shown") == 0, "log: %s" % s.ram_log()[-300:], bad)
+    dead_end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_client_off():
+    """POWER_OFF from a client (the aux ring): ACK OK, then the same deep standby"""
+    bad = []
+    s = session(); p = Port(s)
+    p.send(F.POWER_OFF)
+    ok(to_standby(s, 4), "POWER_OFF: no deep standby", bad)
+    p.drain()
+    ok(any(ty == F.ACK and struct.unpack_from("<IHH", pl)[1] == F.OK for ty, sq, pl in p.events), "no ACK OK: %s" % p.events[-3:], bad)
+    dead_end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_console_off():
+    """the USB console's `poweroff`: the line answered, then the same deep standby"""
+    import test_fw_console as tc
+    bad = []
+    s = session(); tc.connect(s)
+    s.h.write(b"poweroff\r")
+    ok(to_standby(s, 4), "console poweroff: no deep standby", bad)
+    out = bytes(s.h.rxbuf).decode(errors="replace")
+    ok("poweroff: deep standby now" in out or "power: off (console poweroff)" in s.ram_log(), "console: %r" % out[-300:], bad)
+    dead_end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+# ---------------------------------------------------------------- the charge manager (20261216, ported from diag/m_power.c)
+def chg(an7=870, bts=None, temp=420, vin=612, dc=True, usb=False, usb_type=3, bat=True, vbat=8100, chg_ok=1, eep=False, run=3.0, **kw):
+    """a product session with the supply situation given (diag test_m_power mk(): an7 = BTVIN count, vin / temp / bts = the sub-CPU's
+    10-bit values, bts None = consistent with an7); TEMP reads 1023 while command byte 02 bit 2 (TEMP_PWS) is clear (SM p86 divider);
+    eep: the GT24C1024 pair on RIIC0 (settings store) and a card"""
+    box = {}
+    def extra(s_):
+        b = s_.board
+        b.adc.an[7] = an7
+        b.pins[(7, 8)] = 0 if dc else 1; b.pins[(3, 9)] = 0 if usb else 1; b.pins[(5, 9)] = 0 if bat else 1
+        b.pins[(9, 0)] = chg_ok if (dc or usb) else 0
+        b.maxdet.usb_type = usb_type; b.maxdet.set_vbus(usb)
+        b.bq.vbat_mv = vbat if bat else 0; b.bq.vbus_mv = 13800 if dc else 5000 if usb else 0
+        b.ana = dict(vin=vin if dc else 0, temp=temp, bts=int(an7 / 0.9615) if bts is None else bts)
+        orig = b.sub.image
+        def image():
+            im = orig(); pack = lambda v: bytes([v >> 7 & 7, v & 0x7F])
+            t = b.ana["temp"] if b.sub.cmd[2] & 4 else 1023
+            im[0x2D:0x2F] = pack(b.ana["bts"]); im[0x2F:0x31] = pack(b.ana["vin"]); im[0x31:0x33] = pack(t)
+            return im
+        b.sub.image = image
+        b.sub.frames_all = []; h0 = b.sub.handle
+        def handle(f, h0=h0):
+            b.sub.frames_all.append(bytes(f).hex()); return h0(f)
+        b.sub.handle = handle
+        if eep:
+            import eeprom_model as E
+            box["pair"] = E.Gt24Pair(b, None).attach(b.riic[0])
+    if eep:
+        import testlib
+        from svcemu import SDCard
+        kw.setdefault("card", SDCard(testlib.mk_sd({}, size_mb=64)))
+    s = tb.session(extra=extra, **kw)
+    s.pair = box.get("pair")
+    s.run_for(run)
+    return s
+
+def text_at(s, a, n=2048): return s.m.mem(a, n).split(b"\0")[0].decode(errors="replace")
+def pw(s):
+    """the RT-core's charger status line (pw_describe, as the console `charger` prints it) -> (dict of key=value, text)"""
+    s.m.call("pw_describe", SCR, 2048)
+    t = text_at(s, SCR)
+    return dict(re.findall(r"(\w+)=(\S+)", t)), t
+def pwc(s, arg):
+    """the console's `charger <arg>` (pw_console) -> its text"""
+    s.m.uc.mem_write(SCR + 0x1000, arg.encode() + b"\0")
+    s.m.call("pw_console", SCR + 0x1000, SCR, 2048)
+    return text_at(s, SCR)
+def until(s, states, limit=10.0):
+    """run until the manager's state is one of `states` (at most `limit` s) -> (dict, text)"""
+    t_end = s.m.t() + limit
+    d, t = pw(s)
+    while d.get("state") not in states and s.m.t() < t_end:
+        s.run_for(0.25); d, t = pw(s)
+    return d, t
+def led(s): return s.board.gpio.driven(10, 5)          # BATTDS P10_5 (SM p85 pin N20 -> p78 CHARGE LED)
+def app_i32(s, fn):
+    r = s.m.call(fn); return r - (1 << 32) if r is not None and r & 0x80000000 else r
+def app_text(s):
+    s.m.call("rad_charger_text", SCR + 0x2000, 96); return text_at(s, SCR + 0x2000, 96)
+def ev_power(s):
+    """app_m.pw (the last EV_POWER the application took): source pack level charge vin vd iin ibat ichg ichg_set pack_mv vbat_mv
+    temp_raw hold chg_min limit_min temp_state"""
+    a = s.syms["app_m"] + 204                   # (struct app_model: ... caps 184 (16) | have_caps 200 | pw 204)
+    v = struct.unpack("<BBBBHHHHHHHHHHHHB", s.m.mem(a, 29))
+    return dict(zip(("source", "pack", "level", "charge", "vin", "vd", "iin", "ibat", "ichg", "ichg_set", "pack_mv", "vbat_mv", "temp_raw",
+                     "hold", "chg_min", "limit_min", "temp_state"), v))
+def end(s, bad):
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    ok(s.wdt_reset_at is None and "FAULT" not in s.ram_log(), "fault / watchdog reset", bad)
+    dm.limits(s, bad)
+    if getattr(s, "pair", None) is None: tb.eeprom_ok(s, bad)          # (with the GT24 pair: s.pair.problems() in the case)
+    ok(not s.board.sub.txs and not s.board.tx_seen, "transmit seen", bad)
+
+
+@test
+def t_chg_fast_full():
+    """DC + pack below count 0x28B: the manager starts by itself after confirm(), PRE with 64 mA; above it FAST with ICOM's register set
+    for DC, radio on (operate profile: ChargeCurrent 192 mA, MaxChargeVoltage 8384 mV, input 2.8 A, MinSystemVoltage 6144, ChargeOption0
+    060E = charging, the option registers 0210 / 02B7 / 0000 / 4A54 / 190C); the CHARGE LED (P10_5) on while charging; FULL at VBAT >=
+    8320 mV with ICHG <= 64 mA after one minute (inhibit, LED off); charge again below count 879"""
+    bad = []; res = {}
+    s = chg(an7=640, bts=700, vbat=6500); b = s.board
+    d, t = until(s, ("PRE",)); res["pre"] = t[:300]
+    ok(d.get("state") == "PRE" and dm.reg16(s, 0x02) == 64 and not dm.reg16(s, 0) & 1, "pre-charge below 0x28b: %s ichg %d opt0 %04x" % (t[:300], dm.reg16(s, 0x02), dm.reg16(s, 0)), bad)
+    s.run_for(0.6); ok(led(s) == 1, "CHARGE LED while PRE: %s" % led(s), bad)
+    b.adc.an[7] = 800; b.ana["bts"] = 832
+    d, t = until(s, ("FAST",))
+    ok(d.get("state") == "FAST" and d.get("ichg_set") == "192" and d.get("vchg_set") == "8384" and d.get("iin_set") == "2800" and d.get("src") == "DC", "fast: %s" % t[:400], bad)
+    ok(dm.reg16(s, 0x02) == 0x00C0 and dm.reg16(s, 0x04) == 0x20C0 and dm.reg16(s, 0x0E) == 0x3800 and dm.reg16(s, 0x0C) == 0x1800 and dm.reg16(s, 0x0A) == 0,
+       "registers: ichg %04x vchg %04x iin %04x vsysmin %04x vin %04x" % tuple(dm.reg16(s, r) for r in (2, 4, 0xE, 0xC, 0xA)), bad)
+    ok(dm.reg16(s, 0x00) == 0x060E, "ChargeOption0 %04x (charging: inhibit off, low-power off)" % dm.reg16(s, 0), bad)
+    ok(tuple(dm.reg16(s, r) for r in (0x30, 0x32, 0x34, 0x36, 0x38)) == (0x0210, 0x02B7, 0x0000, 0x4A54, 0x190C), "option registers %s" % [hex(dm.reg16(s, r)) for r in (0x30, 0x32, 0x34, 0x36, 0x38)], bad)
+    ok(b.bq.regs[0x3A] == 0x5F, "ADCOption low %02x (VBUS IIN VSYS IDCHG ICHG VBAT)" % b.bq.regs[0x3A], bad)
+    s.run_for(0.6); ok(led(s) == 1, "CHARGE LED while FAST: %s" % led(s), bad)
+    ok(any(f in ("fc0204fe", "fc0205fe") for f in b.sub.frames_all), "TEMP_PWS never fed (FC 02 04/05 FE): %s" % [f for f in b.sub.frames_all if f.startswith("fc02")][:6], bad)
+    b.bq.vbat_mv = 8400; b.adc.an[7] = 885; b.ana["bts"] = 920; s.run_for(1.5)
+    d, t = pw(s); ok(d.get("state") == "FAST", "full needs one minute of the charge clock first: %s" % d.get("state"), bad)
+    res["tick"] = pwc(s, "tick 1")
+    d, t = until(s, ("FULL",))
+    ok(d.get("state") == "FULL" and dm.reg16(s, 0) & 1, "full: %s opt0 %04x" % (t[:300], dm.reg16(s, 0)), bad)
+    s.run_for(0.6); ok(led(s) in (0, None), "CHARGE LED after FULL: %s" % led(s), bad)
+    b.adc.an[7] = 870; b.ana["bts"] = 905; b.bq.vbat_mv = 8000
+    d, t = until(s, ("FAST",))
+    ok(d.get("state") == "FAST" and not dm.reg16(s, 0) & 1, "again below count 879: %s" % d.get("state"), bad)
+    ev = pwc(s, "events")
+    ok("FAST -> FULL" in ev and "manager on" in ev and "PRE -> FAST" in ev, "events: %s" % ev[-600:], bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, res=res, writes=len(b.bq.writes))
+
+
+@test
+def t_chg_iin():
+    """Iin: the charger's ADC (ADCOption written by the manager, one-shot every 500 ms) -> EV_POWER iin_ma -> the application's
+    power_iin_ma() (the "Iin" label: "Iin 0.25A") and the MENU > System charger row; DC unplugged: IDLE, inhibit, Iin not given, the
+    battery's discharge current (IDCHG, 256 mA steps) instead"""
+    bad = []; res = {}
+    s = chg(an7=800); b = s.board
+    d, t = until(s, ("FAST",))
+    b.bq.iin_ma = 250; s.run_for(2.5)
+    d, t = pw(s); e = ev_power(s); res["ev"] = e; res["app"] = app_text(s)
+    ok(d.get("iin_ma") == "250" and e["iin"] == 250 and e["charge"] == 4 and e["source"] == 5 and e["pack"] == 2, "EV_POWER %s / status %s" % (e, t[:300]), bad)
+    ok(e["ichg_set"] == 192 and e["vin"] == 11552 and e["temp_state"] == 0 and e["temp_raw"] == 420 and e["level"] <= 100, "EV_POWER fields %s" % e, bad)
+    ok(app_i32(s, "power_iin_ma") == 250 and app_i32(s, "power_ibat_ma") == -1, "app power_iin_ma %s ibat %s" % (app_i32(s, "power_iin_ma"), app_i32(s, "power_ibat_ma")), bad)
+    ok(res["app"].startswith("FAST") and "V" in res["app"] and "temp ok" in res["app"], "MENU charger row %r" % res["app"], bad)
+    b.pins[(7, 8)] = 1; b.pins[(9, 0)] = 0; b.ana["vin"] = 0; b.bq.vbus_mv = 0
+    d, t = until(s, ("IDLE",)); s.run_for(2.5)
+    d, t = pw(s); e = ev_power(s); res["bat"] = e
+    ok(d.get("state") == "IDLE" and "nosrc" in d.get("hold", "") and dm.reg16(s, 0) & 1, "unplugged: %s opt0 %04x" % (t[:300], dm.reg16(s, 0)), bad)
+    ok(app_i32(s, "power_iin_ma") == -1 and app_i32(s, "power_ibat_ma") == 256 and e["iin"] == 0xFFFF and e["ibat"] == 256, "on the pack alone: iin %s ibat %s ev %s" % (app_i32(s, "power_iin_ma"), app_i32(s, "power_ibat_ma"), e), bad)
+    s.run_for(0.6); ok(led(s) in (0, None), "CHARGE LED on the pack alone: %s" % led(s), bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_chg_nopack():
+    """no pack (BTVIN below 0x216, no BTSENC): the manager does not start, nothing is written to the charger, the LED stays dark;
+    the pack taken out while FAST: IDLE (hold nobat), inhibit"""
+    bad = []; res = {}
+    s = chg(bat=False, an7=100, bts=104); s.run_for(4.0)
+    d, t = pw(s); res["nopack"] = t[:300]
+    ok(d.get("manager") == "off" and s.board.bq.writes == [] and led(s) in (0, None), "no pack: %s writes %s led %s" % (t[:300], s.board.bq.writes[:4], led(s)), bad)
+    ok(ev_power(s)["charge"] == 0 and ev_power(s)["pack"] == 0, "EV_POWER without a pack: %s" % ev_power(s), bad)
+    end(s, bad)
+    s2 = chg(an7=800); b = s2.board
+    d, t = until(s2, ("FAST",))
+    b.adc.an[7] = 100; b.ana["bts"] = 104; b.pins[(5, 9)] = 1
+    d, t = until(s2, ("IDLE",))
+    ok(d.get("state") == "IDLE" and "nobat" in d.get("hold", "") and dm.reg16(s2, 0) & 1, "pack out: %s opt0 %04x" % (t[:300], dm.reg16(s2, 0)), bad)
+    s2.run_for(0.6); ok(led(s2) in (0, None), "CHARGE LED with the pack out: %s" % led(s2), bad)
+    end(s2, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_chg_temp():
+    """temperature (sub-CPU TEMP, SM p86: the value RISES with the temperature): above 0xE7 (8 bit) = hot, below 0x58 = cold -> WAIT,
+    inhibit, LED off; back inside 0x69..0xDE -> FAST; the divider unfed (TEMP_PWS cleared, the report reads 1023) is never taken for
+    a temperature: fed again (FC 02 04/05 FE) and charging goes on; no sub-CPU report at all = no charge"""
+    bad = []; res = {}
+    s = chg(an7=800); b = s.board
+    d, t = until(s, ("FAST",))
+    for name, val, word in (("hot", 940, "hot"), ("cold", 300, "cold")):
+        b.ana["temp"] = val
+        d, t = until(s, ("WAIT",), 8.0); res[name] = (d.get("state"), d.get("hold"))
+        ok(d.get("state") == "WAIT" and word in d.get("hold", "") and dm.reg16(s, 0) & 1, "%s: %s opt0 %04x" % (name, t[:300], dm.reg16(s, 0)), bad)
+        s.run_for(0.6); ok(led(s) in (0, None), "%s: CHARGE LED %s" % (name, led(s)), bad)
+        b.ana["temp"] = 420
+        d, t = until(s, ("FAST",), 8.0)
+        ok(d.get("state") == "FAST" and not dm.reg16(s, 0) & 1, "%s gone: %s" % (name, t[:300]), bad)
+    n0 = len(b.sub.frames_all)
+    b.sub.cmd[2] = 0                                   # (what the transmitter's last frame / a sub-CPU reset does)
+    s.run_for(6.0)
+    fed = [f for f in b.sub.frames_all[n0:] if f in ("fc0204fe", "fc0205fe")]
+    d, t = pw(s); ev = pwc(s, "events")
+    ok(fed and d.get("state") == "FAST" and "not fed" in ev, "unfed divider: feeds %s state %s events %s" % (fed, d.get("state"), ev[-400:]), bad)
+    end(s, bad)
+    s2 = chg(an7=800, sub_dead=True); s2.run_for(5.0)
+    d, t = pw(s2); res["nosub"] = t[:300]
+    ok(d.get("state") not in ("PRE", "FAST") and "notemp" in d.get("hold", "") and (not s2.board.bq.writes or dm.reg16(s2, 0) & 1), "no sub-CPU: %s" % t[:300], bad)
+    dm.limits(s2, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_chg_time():
+    """the time limits: ICOM's table for DC, radio on, pack between counts 0x35A and 0x37B = 1260 min -> TIMEOUT (inhibit, latched);
+    the first phase (64 mA) longer than 10 min -> TIMEOUT"""
+    bad = []; res = {}
+    s = chg(an7=870, vbat=8100)
+    d, t = until(s, ("FAST",))
+    ok(d.get("limit_min") == "1260", "limit: %s" % t[:300], bad)
+    res["tick"] = pwc(s, "tick 1260")
+    d, t = until(s, ("TIMEOUT",))
+    ok(d.get("state") == "TIMEOUT" and dm.reg16(s, 0) & 1, "time limit: %s opt0 %04x" % (t[:300], dm.reg16(s, 0)), bad)
+    s.run_for(3.0); d, t = pw(s); ok(d.get("state") == "TIMEOUT", "TIMEOUT must latch: %s" % d.get("state"), bad)
+    s.run_for(0.6); ok(led(s) in (0, None), "CHARGE LED after TIMEOUT: %s" % led(s), bad)
+    end(s, bad)
+    s2 = chg(an7=640, bts=700, vbat=6500)
+    d, t = until(s2, ("PRE",))
+    pwc(s2, "tick 10")
+    d, t = until(s2, ("TIMEOUT",))
+    ok(d.get("state") == "TIMEOUT" and dm.reg16(s2, 0) & 1, "first phase limit: %s" % t[:300], bad)
+    end(s2, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_chg_gate():
+    """the gate in drv/i2c.c i2c_write(): a charger write that does not come from the manager's own write step is refused (I2C_DENIED)
+    - an ICOM value too, while the manager runs; `charger off` = charge inhibited, then nothing more is written; `charger on` again"""
+    bad = []; res = {}
+    s = chg(an7=800); b = s.board
+    d, t = until(s, ("FAST",))
+    buf = SCR + 0x3000
+    for reg, val, why in ((0x02, 0x00C0, "ICOM's 192 mA"), (0x02, 0x0400, "1024 mA"), (0x04, 0x2100, "8448 mV"), (0x0E, 0x4000, "3200 mA"), (0x34, 0x8000, "HIZ"), (0x00, 0x060E, "ICOM's opt0")):
+        n = len(b.bq.writes)
+        s.m.uc.mem_write(buf, struct.pack("<H", val))
+        r = s.m.call("i2c_write", 1, 0x6B, reg, buf, 2); r = r - (1 << 32) if r is not None and r & 0x80000000 else r
+        ok(r == -4 and len(b.bq.writes) == n, "%02x = %04x (%s) from outside the manager: %s, writes %s" % (reg, val, why, r, b.bq.writes[n:]), bad)
+    res["off"] = pwc(s, "off"); s.run_for(1.5)
+    ok(dm.reg16(s, 0) & 1, "charger off: not inhibited (%04x)" % dm.reg16(s, 0), bad)
+    n = len(b.bq.writes); s.run_for(2.0)
+    d, t = pw(s)
+    ok(len(b.bq.writes) == n and d.get("manager") == "off", "written after `charger off`: %s / %s" % (b.bq.writes[n:][:6], t[:200]), bad)
+    s.m.uc.mem_write(buf, struct.pack("<H", 0x00C0))
+    r = s.m.call("i2c_write", 1, 0x6B, 0x02, buf, 2); r = r - (1 << 32) if r is not None and r & 0x80000000 else r
+    ok(r == -4, "manager off: the write was not refused (%s)" % r, bad)
+    res["on"] = pwc(s, "on")
+    d, t = until(s, ("FAST",))
+    ok(d.get("state") == "FAST", "`charger on`: %s" % t[:200], bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_chg_pass_time():
+    """non-blocking: one I2C transaction (or one sub-CPU step) per main-loop pass; the longest power_poll() pass stays under 2 ms
+    while the manager charges (pw_poll_us_max), and the manager's cycles keep running"""
+    bad = []
+    s = chg(an7=800)
+    d, t = until(s, ("FAST",))
+    c0 = s.u32("pw_cycles"); s.run_for(5.0)
+    us = s.u32("pw_poll_us_max"); c1 = s.u32("pw_cycles"); parts = (s.u32("pw_sub_us_max"), s.u32("pw_mgr_us_max"))
+    ok(us < 2000, "power_poll() took %d us" % us, bad)
+    ok(c1 - c0 >= 8, "manager cycles in 5 s: %d" % (c1 - c0), bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, poll_us=us, sub_mgr_us=parts, cycles=c1 - c0)
+
+
+@test
+def t_chg_eeprom():
+    """an EEPROM settings commit (RIIC0, eepcfg_poll in steps) while the manager runs its charger steps (RIIC1): the commit ends OK
+    with block S only, the manager keeps charging with ICOM's values, cycles go on during the commit"""
+    import test_fw_settings as ts
+    bad = []
+    s = chg(an7=800, eep=True); s.port = Port(s)
+    d, t = until(s, ("FAST",))
+    c0 = s.u32("pw_cycles")
+    st, det = ts.put(s, "af=33")
+    c1 = s.u32("pw_cycles")
+    ok(st == F.OK, "commit: %s" % st, bad)
+    ok(c1 - c0 >= 1, "no charger cycle during the commit (%d)" % (c1 - c0), bad)
+    s.run_for(2.0); d, t = pw(s)
+    ok(d.get("state") == "FAST" and d.get("chip") == "40/78", "after the commit: %s" % t[:300], bad)
+    bad += s.pair.problems()
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, cycles=c1 - c0)
+
+
+@test
+def t_chg_console():
+    """the service console's `charger`: the full status (manager, state, hold, source, pack, charger ADC, temperature, limits)"""
+    import test_fw_console as tc
+    bad = []
+    s = chg(an7=800)
+    d, t = until(s, ("FAST",))
+    tc.connect(s)
+    out = tc.cmd(s, "charger")
+    ok("manager=on" in out and "state=FAST" in out and "chip=40/78" in out and "temp=ok" in out and "ichg_set=192" in out, "console: %r" % out[-800:], bad)
+    out2 = tc.cmd(s, "charger events")
+    ok("manager on" in out2, "events: %r" % out2[-400:], bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, out=out[-600:])
+
+
+if __name__ == "__main__":
+    names = sys.argv[1:] or list(TESTS)
+    res = {}
+    for n in names:
+        t0 = time.time()
+        try: res[n] = TESTS[n]()
+        except Exception as e:
+            import traceback
+            res[n] = dict(passed=False, error="%s: %s" % (type(e).__name__, e), tb=traceback.format_exc().splitlines()[-6:])
+        res[n]["secs"] = round(time.time() - t0, 1)
+        print("%s fw-power/%-14s %s" % ("PASS" if res[n].get("passed") else "FAIL", n, json.dumps({k: v for k, v in res[n].items() if k != "passed"}, default=str)[:1500]))
+        sys.stdout.flush()
+    print("TOTAL fw-power: %d/%d passed" % (sum(1 for r in res.values() if r.get("passed")), len(res)))
+    sys.exit(0 if all(r.get("passed") for r in res.values()) else 1)

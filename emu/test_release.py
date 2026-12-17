@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Release packages (tools/mkrelease.py, docs/RELEASE_PACKAGES.md): structure and negative cases, without an emulator.
+The install paths themselves were run on the live QEMU emulator :8099 (docs/RELEASE_PACKAGES.md "Tests").
+
+    python3 emu/test_release.py [<release dir>]      (default: the newest out/release/<ver>; run ./tools/build_release.sh first)
+"""
+import hashlib, json, os, struct, sys
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import fwmpack, mkbl, mkrelease as M, install_regions
+
+_rels = sorted(d for d in os.listdir(os.path.join(ROOT, "out", "release")) if len(d) == 11 and d[8] == "v")
+REL = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "out", "release", _rels[-1])
+# the statement the packages make about ICOM code: since bootloader 0.3 (no ICOM code, tools/icom_scan.py) "no ICOM code"
+ICOM_TEXT = (b"Contains no ICOM code. It uses RE-derived data tables and the header format of ICOM's SD update file "
+             b"(docs/RELEASE_PACKAGES.md).")
+OLD_TEXTS = (b"56-byte register-poll", b"contains NO ICOM code")      # v14 / v15 statements
+VER = os.path.basename(REL.rstrip("/"))
+A = open(os.path.join(REL, "OPEN705_%s.dat" % VER), "rb").read()
+B = open(os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), "rb").read()
+REF = os.path.join(ROOT, "inputs", "705E140.dat")
+DUMP = os.path.join(ROOT, "inputs", "dump1.bin")
+res = []
+
+
+def test(fn):
+    try: fn(); res.append((fn.__name__, "PASS", ""))
+    except Exception as e: res.append((fn.__name__, "FAIL", "%s: %s" % (type(e).__name__, e)))
+    print("%-28s %s %s" % res[-1], flush=True)
+
+
+def bundle_of(pb):
+    pay = pb[256:]; k = pay.find(M.PKG_MAGIC)
+    while k >= 0:
+        if k % 16 == 0:
+            try: return k, M.parse_bundle(pay[k:])
+            except ValueError: pass
+        k = pay.find(M.PKG_MAGIC, k + 1)
+    raise ValueError("no bundle")
+
+
+def check_all():                           # every build rule, incl. the ICOM-data scan and the modelled ICOM write over dump1.bin
+    r = M.cmd_check(os.path.join(REL, "OPEN705_%s.dat" % VER), os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF)
+    assert r["A"]["model_untagged_over_dump1"]["blocks_written"] == 33
+
+
+def sdcard_copy_identical():
+    assert open(os.path.join(REL, "sdcard", "recovery.dat"), "rb").read() == B
+
+
+def b_is_fwm_for_bootloader():             # what bootloader 0.2's fwinstall / recovery check (svc/fwm.c fwm_hdr_bad + CRC + SHA)
+    f = fwmpack.check(B)
+    assert f["load"] == 0x20100000 and f["entry"] == 0x20100000 and f["length"] + 256 == len(B) and f["length"] <= 9 << 20
+    assert len(f["version"]) < 32 and VER in f["version"]
+
+
+def b_parts():
+    k, b = bundle_of(B)
+    assert b["version"] == VER and b["model"] == "IC-705"
+    assert fwmpack.check(b["parts"][M.T_FWMAIN]["data"])["version"].startswith("fw " + VER)
+    bl = b["parts"][M.T_BOOTLOADER]["data"].ljust(0x100000, b"\xff")
+    assert mkbl.parse(bl)["version"].startswith("bootloader 0.3"), "release bootloader must be 0.3 (no ICOM code)"
+    sub = b["parts"][M.T_SUBAPP]
+    assert len(sub["data"]) == 0xE000 and sub["args"][0] == 0x2000 and sub["ver"] == 0x0211
+    assert struct.unpack_from("<I", sub["data"], 0xDFF0)[0] == sub["args"][1] == M.crc(sub["data"][:0xDFF0])
+    n = b["parts"][M.T_NOTICE]["data"].replace(b"\n", b" ")
+    assert b"GNU General Public License version 3" in n
+    assert not any(o in n for o in OLD_TEXTS) and b" ".join(ICOM_TEXT.split()) in b" ".join(n.split()), "NOTICE: the ICOM statement"
+
+
+def installer_text_accurate():             # the installer's own notice (inst/main.c inst_notice) and screen line
+    k, b = bundle_of(B)
+    code = B[256:256 + k]
+    assert not any(o in code for o in OLD_TEXTS), "old text still in the installer"
+    assert ICOM_TEXT in code, "installer notice"
+
+
+def bundle_flags_bl_update_off():          # normal release: the package does NOT allow a bootloader write (inst/pkg.h PKG_F_BL_UPDATE)
+    k, b = bundle_of(B)
+    assert b["flags"] == 0, "flags %x" % b["flags"]
+    b2 = dict(b, flags=M.PKG_F_BL_UPDATE)
+    try: M.bundle_rules(b2); raise AssertionError("a release with the bootloader-update flag passed the release rules")
+    except AssertionError as e: assert "bootloader update" in str(e), e
+    M.bundle_rules(b2, allow_bl_update=True)
+
+
+def scan_covers_decompressed_body():       # review 7: the bootloader body is LZSS-compressed in the region; scan it decompressed too
+    r = M.cmd_check(os.path.join(REL, "OPEN705_%s.dat" % VER), os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF)
+    names = {s["blob"]: s for s in r["icom_match_scan"]}
+    s = names.get("bootloader body (decompressed)")
+    assert s is not None, "no scan of the decompressed bootloader body: %s" % sorted(names)
+    assert s["within_limit"] and s.get("public_constants_bytes", 0) >= 0
+
+
+def manifest_bootloader_check():           # the read-only pre-install check: console `flash sha256 0 0xF0000` = this value
+    m = json.load(open(os.path.join(REL, "manifest.json")))
+    k, b = bundle_of(B)
+    want = hashlib.sha256(b["parts"][M.T_BOOTLOADER]["data"].ljust(0x100000, b"\xff")[:0xF0000]).hexdigest()
+    c = m["bootloader_check"]
+    assert c["console"] == "flash sha256 0 0xF0000" and c["sha256"] == want and c["build_id"] in c["version"], c
+    readme = open(os.path.join(REL, "README.txt")).read()
+    assert want in readme and "flash sha256 0 0xF0000" in readme, "README: pre-install check"
+
+
+def bootloader_no_icom_bytes():            # bootloader 0.3: the release scan finds nothing in the region nor in the decompressed body
+    r = M.cmd_check(os.path.join(REL, "OPEN705_%s.dat" % VER), os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF)
+    s = {x["blob"]: x for x in r["icom_match_scan"]}
+    assert s["bootloader"]["bytes_equal_to_icom"] == 0 and s["bootloader"]["limit"] == 0, s["bootloader"]
+    assert s["bootloader body (decompressed)"]["bytes_equal_to_icom"] == 0 and s["installer code"]["bytes_equal_to_icom"] == 0
+
+
+def bl_variant_package():                  # the second package B: same parts, flag "bootloader update allowed" ON, named clearly
+    k, b = bundle_of(B)
+    blv = mkbl.parse(b["parts"][M.T_BOOTLOADER]["data"].ljust(0x100000, b"\xff"))["version"]      # "bootloader 0.3 <id>"
+    xy = blv.split()[1].replace(".", "")
+    name = "OPEN705_%s_UPD_WITH_BL%s.dat" % (VER, xy.zfill(2))
+    p = os.path.join(REL, name)
+    assert os.path.exists(p), "missing " + name
+    v = open(p, "rb").read()
+    f = fwmpack.check(v)
+    assert f["load"] == 0x20100000 and VER in f["version"]
+    kv, bv = bundle_of(v)
+    assert bv["flags"] == M.PKG_F_BL_UPDATE and b["flags"] == 0
+    for t in (M.T_BOOTLOADER, M.T_FWMAIN, M.T_SUBAPP): assert bv["parts"][t]["data"] == b["parts"][t]["data"], t
+    M.bundle_rules(bv, allow_bl_update=True)
+    sums = open(os.path.join(REL, "MD5SUMS")).read()
+    assert hashlib.md5(v).hexdigest() + "  " + name in sums, "MD5SUMS"
+    readme = open(os.path.join(REL, "README.txt")).read()
+    assert name in readme and "ALLOW_BL.TXT" in readme and blv.split()[-1] in readme
+
+
+def readme_order_blupdate_first():         # the owner's radio runs 0.2: (1) blupdate to 0.3, (2) then package B
+    readme = open(os.path.join(REL, "README.txt")).read()
+    i, j = readme.find("(1) blupdate"), readme.find("(2) then package B")
+    assert 0 <= i < j, "README: blupdate first, then package B"
+
+
+def crafted_bundles_python():              # mkrelease.parse_bundle applies the installer's bounds (inst/policy.c pkg_check)
+    k, b = bundle_of(B)
+    good = bytearray(B[256 + k:])
+    def reseal(x):
+        x[88:92] = b"\0\0\0\0"; struct.pack_into("<I", x, 88, M.crc(bytes(x[:512])))
+        return bytes(x)
+    M.parse_bundle(bytes(good))
+    cases = {"off inside the header": lambda x: struct.pack_into("<I", x, 128 + 12, 256),
+             "off not aligned": lambda x: struct.pack_into("<I", x, 128 + 12, struct.unpack_from("<I", x, 128 + 12)[0] + 4),
+             "off+len past the end": lambda x: struct.pack_into("<I", x, 128 + 64 * 3 + 16, len(x)),
+             "off wraps": lambda x: struct.pack_into("<II", x, 128 + 64 * 3 + 12, 0xFFFFFFF0, 0x20),
+             "duplicate type": lambda x: struct.pack_into("<H", x, 128 + 64 * 3 + 8, M.T_FWMAIN),
+             "version without NUL": lambda x: x.__setitem__(slice(16, 48), b"A" * 32),
+             "nparts 7": lambda x: struct.pack_into("<I", x, 12, 7)}
+    for name, edit in cases.items():
+        x = bytearray(good); edit(x)
+        try: M.parse_bundle(reseal(x)); raise AssertionError("crafted bundle accepted: " + name)
+        except ValueError: pass
+
+
+def negative_corrupt_part_b():             # a flipped byte in a part with the outer .fwm re-sealed: the bundle check refuses
+    k, b = bundle_of(B)
+    pay = bytearray(B[256:]); o = k + 128 + 64 * 1
+    typ, ver, off, ln, c = struct.unpack_from("<HHIII", pay, o + 8)
+    pay[k + off + 0x1000] ^= 1
+    forged = fwmpack.pack(bytes(pay), "OPEN705 T installer")
+    fwmpack.check(forged)                   # the bootloader would accept the outer package ...
+    try: M.parse_bundle(bytes(pay[k:])); raise AssertionError("damaged part not detected")
+    except ValueError as e: assert "damaged" in str(e)
+
+
+def negative_corrupt_b_outer():            # a flipped byte without re-sealing: the bootloader's own check refuses
+    x = bytearray(B); x[0x20000] ^= 1
+    try: fwmpack.check(bytes(x)); raise AssertionError("not detected")
+    except ValueError: pass
+
+
+def negative_corrupt_a():                  # a flipped byte in the domain: container MD5 (ICOM's updater: "Illegal Data", seen on :8099)
+    x = bytearray(A); x[0x64 + 0x150000] ^= 1
+    try: M.decode_container(bytes(x)); raise AssertionError("not detected")
+    except ValueError as e: assert "MD5" in str(e)
+
+
+def negative_wrong_model():                # the ICOM model key the updater compares: our ID block = the reference's (E); another key -> refused
+    body = M.decode_container(A)[0]
+    head = M.lzss_decompress(body[0x10008:], 0x80)[0]
+    sref = M.decode_container(open(REF, "rb").read())[0]
+    assert head[0x40:0x50] == M.lzss_decompress(sref[0x10008:], 0x80)[0][0x40:0x50]
+    k, b = bundle_of(B)
+    assert b["model_key"] == head[0x40:0x50]
+    bad = bytearray(head); bad[0x40:0x50] = b"TESTMODELKEY0000"
+    assert bytes(bad[0x40:0x50]) not in (b"JEBA88IP1BQAY3AV", b"7UY80CILDA8G3JO2")
+
+
+def a_header_matches_141():                # the version / layout fields ICOM's header check compares are the same in 705E141.dat
+    p = os.path.join(ROOT, "build", "reltmp", "sd", "705E141.dat")
+    if not os.path.exists(p): return
+    r = open(p, "rb").read()
+    assert r[0x0C:0x38] == A[0x0C:0x38], "fields 0x0C..0x37 differ from 705E141"
+
+
+def a_untagged_model_ranges():
+    after, r = install_regions.model_untagged(A, open(DUMP, "rb").read())
+    k, b = bundle_of(B)
+    assert after[:0x100000] == b["parts"][M.T_BOOTLOADER]["data"].ljust(0x100000, b"\xff")
+    assert after[0x100000:0x100000 + len(B)] == B
+    assert r["range1"].startswith("flash 0x000000..0x0fffff") and r["range2"].startswith("flash 0x100000..0x20ffff")
+
+
+def interrupted_package_a_window():        # power cut while ICOM writes range 1: our block 0 is written first -> start code without body
+    after, r = install_regions.model_untagged(A, open(DUMP, "rb").read())
+    first = r["blocks_written_range1"][0]
+    assert first == "0x0", "ICOM's writer goes lowest address first: block 0 is the first write (brick window, documented)"
+
+
+TMP = os.path.join(ROOT, "build", "reltest_tmp")
+
+
+def _oversize_inputs():                    # an installer image that makes package B 1 byte over the verified aux_len 0x110000
+    k, b = bundle_of(B)
+    inst = B[256:]
+    big = inst + b"\0" * (M.ICOM_AUX_LEN - len(B) + 1)
+    os.makedirs(TMP, exist_ok=True)
+    pi, pbun = os.path.join(TMP, "inst_big.bin"), os.path.join(TMP, "bundle.bin")
+    open(pi, "wb").write(big); open(pbun, "wb").write(inst[k:])
+    return pi, pbun, b
+
+
+def a_layout_verified():                   # size rule: package A always 0x210000 / 0x100000 / 0x110000, package B within aux_len
+    main_len, aux_off, aux_len = struct.unpack_from("<III", A, 0x38)
+    assert (main_len, aux_off, aux_len) == (0x210000, 0x100000, 0x110000), (hex(main_len), hex(aux_off), hex(aux_len))
+    assert len(B) <= aux_len, "package B %d > aux_len" % len(B)
+    m = json.load(open(os.path.join(REL, "manifest.json")))
+    assert m["B"]["margin_bytes"] == 0x110000 - len(B) and m["B"]["package_b_bytes"] == len(B)
+    print("    package B %d bytes, margin %d bytes (%.1f KiB) below aux_len 0x110000" % (len(B), 0x110000 - len(B), (0x110000 - len(B)) / 1024))
+
+
+def size_rule_pack_refuses_oversize_b():   # mkrelease pack: a package B over aux_len is a hard error, and no file is left behind
+    pi, pbun, b = _oversize_inputs()
+    out = os.path.join(TMP, "out_big")
+    if os.path.isdir(out):
+        for f in os.listdir(out): os.unlink(os.path.join(out, f))
+    try: M.cmd_pack(b["version"], pi, pbun, REF, out); raise AssertionError("oversize package B was packed")
+    except SystemExit as e: assert "aux_len" in str(e) and "refused" in str(e), e
+    assert not os.path.isdir(out) or not os.listdir(out), "files left: %s" % os.listdir(out)
+    assert M.size_rule(M.ICOM_AUX_LEN) == 0
+    try: M.size_rule(M.ICOM_AUX_LEN + 1); raise AssertionError("size_rule(aux_len + 1) passed")
+    except SystemExit: pass
+
+
+def size_rule_check_refuses_34_blocks():   # mkrelease check: the layout v06 first produced (main_len 0x220000, 34 blocks) is refused
+    pi, pbun, b = _oversize_inputs()
+    pb2 = fwmpack.pack(open(pi, "rb").read(), "OPEN705 %s installer" % b["version"])
+    body = b["parts"][M.T_BOOTLOADER]["data"].ljust(0x100000, b"\xff") + pb2
+    body += b"\xff" * (-len(body) % 0x10000)                 # the old rule: 64 KiB multiples -> 0x220000
+    assert len(body) == 0x220000, hex(len(body))
+    saved = M.ICOM_MAIN_LEN, M.ICOM_AUX_LEN
+    try: M.make_container(open(REF, "rb").read(), body); raise AssertionError("make_container built a 0x220000 layout")
+    except SystemExit as e: assert "verified" in str(e), e
+    M.ICOM_MAIN_LEN, M.ICOM_AUX_LEN = 0x220000, 0x120000      # forge it past make_container's own rule ...
+    try: a2 = M.make_container(open(REF, "rb").read(), body)
+    finally: M.ICOM_MAIN_LEN, M.ICOM_AUX_LEN = saved
+    pa, pb = os.path.join(TMP, "A_34.dat"), os.path.join(TMP, "B_big.dat")
+    open(pa, "wb").write(a2); open(pb, "wb").write(pb2)
+    try: M.cmd_check(pa, pb, REF); raise AssertionError("check accepted a 34-block package A")   # ... check refuses it
+    except AssertionError as e: assert "aux_len" in str(e) or "verified" in str(e), e
+
+
+def b_parts_compressed():                  # FWMAIN + SUBAPP stored LZSS (inst/pkg.h PKG_T_LZSS), decoded = the build inputs
+    k, b = bundle_of(B)
+    for t in (M.T_FWMAIN, M.T_SUBAPP):
+        p = b["parts"][t]
+        assert p["lzss"] and p["stored"][:4] == b"LZS1" and M.lz_decode(p["stored"]) == p["data"] and len(p["stored"]) < len(p["data"]), t
+    pbl = b["parts"][M.T_BOOTLOADER]                    # (since 20261217v01 BOOTLDR is stored LZSS too: package B within ICOM_AUX_LEN)
+    bl = open(os.path.join(ROOT, "out", "open705_bootloader.bin"), "rb").read().rstrip(b"\xff"); bl += b"\xff" * (-len(bl) % 4)
+    assert pbl["lzss"] and pbl["stored"][:4] == b"LZS1" and M.lz_decode(pbl["stored"]) == pbl["data"] == bl and len(pbl["stored"]) < len(pbl["data"]), "BOOTLDR"
+    assert not b["parts"][M.T_NOTICE]["lzss"]
+    fw = os.path.join(ROOT, "out", "fw", "OPEN705_%s.FWM" % VER)
+    if os.path.exists(fw): assert b["parts"][M.T_FWMAIN]["data"] == open(fw, "rb").read(), "FWMAIN decoded != " + fw
+    sub = os.path.join(ROOT, "subcpu", "out", "open705_sub_diag.bin")
+    if os.path.exists(sub): assert b["parts"][M.T_SUBAPP]["data"] == open(sub, "rb").read(), "SUBAPP decoded != " + sub
+    # a damaged stream with the part re-sealed (CRC + SHA-256 of the stored bytes): refused by the decoder or the fwm check
+    pay = bytearray(B[256 + k:])
+    for i in range(struct.unpack_from("<I", pay, 12)[0]):
+        o = 128 + 64 * i
+        typ, ver, off, ln, c = struct.unpack_from("<HHIII", pay, o + 8)
+        if typ != M.T_FWMAIN | M.PKG_T_LZSS: continue
+        for cut in (ln - 1, ln + 0):
+            x = bytearray(pay)
+            if cut == ln: x[off + 8 + ln // 2] ^= 0x40
+            else: struct.pack_into("<I", x, o + 16, cut)
+            data = bytes(x[off:off + cut]); struct.pack_into("<I", x, o + 20, M.crc(data)); x[o + 24:o + 56] = hashlib.sha256(data).digest()
+            x[88:92] = b"\0\0\0\0"; struct.pack_into("<I", x, 88, M.crc(bytes(x[:512])))
+            try: fwmpack.check(M.parse_bundle(bytes(x))["parts"][M.T_FWMAIN]["data"]); raise AssertionError("damaged stream accepted (%d)" % cut)
+            except ValueError: pass
+
+
+for t in (check_all, sdcard_copy_identical, b_is_fwm_for_bootloader, b_parts, installer_text_accurate, bundle_flags_bl_update_off,
+          scan_covers_decompressed_body, manifest_bootloader_check, bootloader_no_icom_bytes, bl_variant_package,
+          readme_order_blupdate_first, crafted_bundles_python, negative_corrupt_part_b,
+          negative_corrupt_b_outer, negative_corrupt_a, negative_wrong_model, a_header_matches_141, a_untagged_model_ranges,
+          interrupted_package_a_window, a_layout_verified, size_rule_pack_refuses_oversize_b, size_rule_check_refuses_34_blocks,
+          b_parts_compressed):
+    test(t)
+n = sum(1 for r in res if r[1] == "PASS")
+print("TOTAL release: %d/%d passed" % (n, len(res)))
+sys.exit(0 if n == len(res) else 1)

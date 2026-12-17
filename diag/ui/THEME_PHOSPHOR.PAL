@@ -1,0 +1,18 @@
+# PHOSPHOR - green phosphor terminal ("P1 Phosphor"; colours estimated: the design file is not in docs/ui_ref yet)
+bg     #000A02
+text   #7CFF8A
+dim    #3FA34D
+line   #12401C
+accent #B6FF5C
+cyan   #4CFF7A
+key    #021A08
+keyb   #12401C
+scope  #001205
+wf     #000A02
+hz     #5ED86E
+barbg  #021A08
+fill   #0C4A1A
+shade  #0A2A10
+sel    #0F3A18
+wfhi   #D8FFB0
+keyon  #0C4A1A

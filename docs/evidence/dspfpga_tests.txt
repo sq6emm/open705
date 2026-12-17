@@ -1,0 +1,575 @@
+emu/dspfpga/test_dspfpga.py - full run (2026-11-20), svc705-tools container, tree as left by the FPGA/DSP work package
+existing suites in the same tree: core 29/29, integration 3/3, usbmon 9/9
+
+PASS dspfpga/image
+PASS dspfpga/step0
+PASS dspfpga/refuse
+PASS dspfpga/flash_check
+PASS dspfpga/fpga_flash
+PASS dspfpga/fpga_hold
+PASS dspfpga/fpga_bad
+PASS dspfpga/fpga_ram
+PASS dspfpga/no_answer
+PASS dspfpga/dsp_boot
+PASS dspfpga/dsp_variants
+PASS dspfpga/stock
+PASS dspfpga/compare
+PASS dspfpga/console_upload
+TOTAL dspfpga: 14/14 passed
+
+==== details
+PASS dspfpga/image {
+ "size": 2097152,
+ "tags": [
+  "30601120",
+  "30001000",
+  "30001010"
+ ],
+ "c5517_sig": "09aa",
+ "bitstream_bytes": 348812,
+ "preamble_ff": 32,
+ "sync_rbf": "6a",
+ "expect": [
+  "IC553 JEDEC ID 9d6015 = IS25LP016D",
+  "IC553 region 0 000000+040000 crc32 7635f2fc used 40000   (C5517 boot tables, tag b'\\t\\xaa\\x00\\x00\\xf2V\\x00\\t')",
+  "IC553 region 1 040000+040000 crc32 71d52029 used 233e4   (SHARC program, tag b'30601120')",
+  "IC553 region 2 080000+100000 crc32 330b2fd8 used cd048   (DSP data, tag b'30001000')",
+  "IC553 region 3 180000+080000 crc32 eb7a7e41 used 55294   (FPGA bitstream, tag b'30001010')",
+  "bitstream: 348812 bytes from 0x180008 (CONF_DONE is expected within 8 bytes after that)"
+ ],
+ "pass": true,
+ "host_seconds": 0.3
+}
+PASS dspfpga/step0 {
+ "fpga_cfg": {
+  "r0": "00000000",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.0,
+  "wdt_max_gap_ms": 0.0,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "probe_port_writes": 0,
+  "probe_io_writes": [],
+  "report": [
+   "before: PWRS=off nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=0 | DRESD=0 HSK0=0 HSK1=0 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0"
+  ]
+ },
+ "dsp_boot": {
+  "r0": "00000000",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.0,
+  "wdt_max_gap_ms": 0.0,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "probe_port_writes": 0,
+  "probe_io_writes": [],
+  "report": [
+   "before: PWRS=off nCONFIG=0 nSTATUS=0 CONF_DONE=0 SCEN=0 | DRESD=0 HSK0=0 HSK1=0 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0"
+  ]
+ },
+ "pass": true,
+ "host_seconds": 0.7
+}
+PASS dspfpga/refuse {
+ "wrong_first_word": {
+  "r0": "bad00003",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.0,
+  "wdt_max_gap_ms": 0.6,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "pwrs_ever_on": false
+ },
+ "wrong_second_word": {
+  "r0": "bad00003",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.038,
+  "wdt_max_gap_ms": 1.05,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "nconfig_ever_high": false
+ },
+ "unknown_step": {
+  "r0": "bad00002",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.0,
+  "wdt_max_gap_ms": 0.0,
+  "other_ifdsp_words": [],
+  "pass": true
+ },
+ "cleanup_step": {
+  "r0": "00000000",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.0,
+  "wdt_max_gap_ms": 1.05,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "pwrs_ever_on": false
+ },
+ "pass": true,
+ "host_seconds": 1.5
+}
+PASS dspfpga/flash_check {
+ "r0": "00000000",
+ "violations": [],
+ "pins_idle": true,
+ "still_driven": [],
+ "flash_non_read_cmds": [],
+ "ic553_unchanged": true,
+ "main_flash_cmds": 0,
+ "rails_on_s": 1.086,
+ "wdt_max_gap_ms": 2.1,
+ "other_ifdsp_words": [],
+ "pass": true,
+ "want": [
+  "IC553 JEDEC ID 9d6015 = IS25LP016D",
+  "IC553 region 0 000000+040000 crc32 7635f2fc used 40000",
+  "IC553 region 1 040000+040000 crc32 71d52029 used 233e4",
+  "IC553 region 2 080000+100000 crc32 330b2fd8 used cd048",
+  "IC553 region 3 180000+080000 crc32 eb7a7e41 used 55294"
+ ],
+ "got": [
+  "IC553 JEDEC ID 9d6015 = IS25LP016D",
+  "IC553 region 0 000000+040000 crc32 7635f2fc used 40000",
+  "IC553 region 1 040000+040000 crc32 71d52029 used 233e4",
+  "IC553 region 2 080000+100000 crc32 330b2fd8 used cd048",
+  "IC553 region 3 180000+080000 crc32 eb7a7e41 used 55294"
+ ],
+ "flash_cmds": [
+  "9f - 3",
+  "03 000000 16",
+  "03 000000 262144",
+  "03 040000 16",
+  "03 040000 262144",
+  "03 080000 16",
+  "03 080000 1048576",
+  "03 180000 16",
+  "03 180000 524288"
+ ],
+ "host_seconds": 3.2
+}
+PASS dspfpga/fpga_flash {
+ "r0": "00000000",
+ "violations": [],
+ "pins_idle": true,
+ "still_driven": [],
+ "flash_non_read_cmds": [],
+ "ic553_unchanged": true,
+ "main_flash_cmds": 0,
+ "rails_on_s": 0.226,
+ "wdt_max_gap_ms": 1.05,
+ "other_ifdsp_words": [],
+ "pass": true,
+ "line": "fpga: CONF_DONE=1 after 348816 bytes in 89 ms, crc32 8e8fb893",
+ "bitstream_bytes": 348812,
+ "fpga_events": [
+  [
+   "fpga",
+   "nSTATUS=0"
+  ],
+  [
+   "rspi4",
+   "config SPBR=0 SPCMD0=0780 SPDCR=20 SPPCR=20"
+  ],
+  [
+   "fpga",
+   "nSTATUS=1"
+  ],
+  [
+   "fpga",
+   "CONF_DONE after 348812 bytes"
+  ],
+  [
+   "fpga",
+   "user mode"
+  ],
+  [
+   "rbt",
+   "IC553 03180008, 348848 data bytes, 8-bit frames"
+  ],
+  [
+   "fpga",
+   "reset by nCONFIG"
+  ],
+  [
+   "fpga",
+   "nSTATUS=0"
+  ]
+ ],
+ "report_after": [
+  "after config: PWRS=on nCONFIG=1 nSTATUS=1 CONF_DONE=1 SCEN=0 | DRESD=0 HSK0=1 HSK1=1 | DRESDD=0 DSP_PD=0 DSP_REQ=0 | SCTXS=0"
+ ],
+ "host_seconds": 1.7
+}
+PASS dspfpga/fpga_hold {
+ "r0": "00000000",
+ "violations": [],
+ "pins_idle": true,
+ "still_driven": [],
+ "flash_non_read_cmds": [],
+ "ic553_unchanged": true,
+ "main_flash_cmds": 0,
+ "rails_on_s": 1.699,
+ "wdt_max_gap_ms": 1.05,
+ "other_ifdsp_words": [],
+ "pass": true,
+ "end": [
+  "probe fpga_cfg: end, result 00000000 (ok), stopped by: console key"
+ ],
+ "tail": [
+  [
+   "fpga",
+   "nSTATUS=0"
+  ],
+  [
+   "pin",
+   "PSVS 0"
+  ],
+  [
+   "pin",
+   "PWRS 0"
+  ],
+  [
+   "pin",
+   "PSVS z"
+  ],
+  [
+   "pin",
+   "DRESD z"
+  ],
+  [
+   "pin",
+   "DSP_PD z"
+  ],
+  [
+   "pin",
+   "PWRS z"
+  ],
+  [
+   "pin",
+   "RBT_CFG z"
+  ],
+  [
+   "pin",
+   "RXS z"
+  ],
+  [
+   "pin",
+   "VRXS z"
+  ],
+  [
+   "pin",
+   "URXS z"
+  ],
+  [
+   "pin",
+   "DRESDD z"
+  ],
+  [
+   "pin",
+   "SCTXS z"
+  ],
+  [
+   "pin",
+   "RESL z"
+  ]
+ ],
+ "host_seconds": 1.8
+}
+PASS dspfpga/fpga_bad {
+ "corrupt": {
+  "r0": "bad00004",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.089,
+  "wdt_max_gap_ms": 1.05,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "line": [
+   "fpga: CONF_DONE=0 after 200192 bytes in 51 ms, crc32 a4f11e6d, nSTATUS FELL (bitstream rejected)"
+  ]
+ },
+ "erased": {
+  "r0": "bad00004",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.171,
+  "wdt_max_gap_ms": 1.05,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "line": [
+   "fpga: CONF_DONE=0 after 524288 bytes in 134 ms, crc32 d53b5bbd, nSTATUS FELL (bitstream rejected)"
+  ]
+ },
+ "pass": true,
+ "host_seconds": 3.4
+}
+PASS dspfpga/fpga_ram {
+ "ic553_order": {
+  "r0": "00000000",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.144,
+  "wdt_max_gap_ms": 1.05,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "line": "fpga: CONF_DONE=1 after 348812 bytes in 7 ms",
+  "rbt_spi_cmds": []
+ },
+ "rbf_order": {
+  "r0": "00000000",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.144,
+  "wdt_max_gap_ms": 1.05,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "line": "fpga: CONF_DONE=1 after 348812 bytes in 7 ms",
+  "rbt_spi_cmds": []
+ },
+ "bad_crc": {
+  "r0": "bad00004",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.037,
+  "wdt_max_gap_ms": 1.05,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "nconfig_ever_high": false
+ },
+ "pass": true,
+ "host_seconds": 60.7
+}
+PASS dspfpga/no_answer {
+ "r0": "bad00004",
+ "violations": [],
+ "pins_idle": true,
+ "still_driven": [],
+ "flash_non_read_cmds": [],
+ "ic553_unchanged": true,
+ "main_flash_cmds": 0,
+ "rails_on_s": 0.0,
+ "wdt_max_gap_ms": 1.05,
+ "other_ifdsp_words": [],
+ "pass": true,
+ "line": [
+  "IC553 JEDEC ID 000000 (no answer: rail off / bus not reachable?)"
+ ],
+ "host_seconds": 0.4
+}
+PASS dspfpga/dsp_boot {
+ "r0": "00000000",
+ "violations": [],
+ "pins_idle": true,
+ "still_driven": [],
+ "flash_non_read_cmds": [],
+ "ic553_unchanged": true,
+ "main_flash_cmds": 0,
+ "rails_on_s": 0.348,
+ "wdt_max_gap_ms": 2.12,
+ "other_ifdsp_words": [],
+ "pass": true,
+ "lines": [
+  "fpga: CONF_DONE=1 after 348816 bytes in 89 ms, crc32 8e8fb893",
+  "dv: boot select 3, DRESDD released (reads 1), DSP_PD low",
+  "dv: under the request: ff ff ff ff ",
+  "dv: read: 16 00 00 00 00 00 00 00 00 00 31 2e 34 31 31 2e 31 31 00 00 00 00 ff ff ff ff ff ff ff ff ff ff ",
+  "dv:       ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ",
+  "dv: version frame after 21 ms: DV DSP \"1.41\" (stock expects 1.41), DSP_REQ=0",
+  "sharc: reset released, HSK0=1 HSK1=1; clocking the boot stream",
+  "sharc: 233d0 bytes clocked in 74 ms, 2 HSK0 pauses, stream NOT complete, HSK1 went low (boot accepted)",
+  "sharc: HSK1 high after boot select 2 = stock's \"IF-DSP started\" condition (HSK0=0)",
+  "ifdsp: e0000000 -> f0333036  DSP program (a) = \"3.06\" +0",
+  "ifdsp: e0000001 -> f0333036  DSP program (b) = \"3.06\" +0",
+  "ifdsp: e0000002 -> f0333030  FPGA (a) = \"3.00\" +0",
+  "ifdsp: e0000003 -> f0333030  FPGA (b) = \"3.00\" +0",
+  "ifdsp: e0000004 -> f0333030  DSP data (a) = \"3.00\" +0",
+  "ifdsp: e0000005 -> f0333030  DSP data (b) = \"3.00\" +0",
+  "summary: FPGA configured, C5517 answered, SHARC started, identity words 6/6"
+ ],
+ "sharc_events": [
+  [
+   "sharc",
+   "reset released in boot select 1"
+  ],
+  [
+   "sharc",
+   "boot stream accepted: 144348 bytes from 040008, crc32 28d03a6a"
+  ],
+  [
+   "sharc",
+   "running (HSK1 high)"
+  ]
+ ],
+ "sharc_stream_ok": true,
+ "host_seconds": 2.0
+}
+PASS dspfpga/dsp_variants {
+ "no_hsk1": {
+  "r0": "bad00004",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 1.125,
+  "wdt_max_gap_ms": 2.12,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "lines": [
+   "sharc: reset released, HSK0=1 HSK1=1; clocking the boot stream",
+   "sharc: 40000 bytes clocked in 634 ms, 5 HSK0 pauses, stream complete, HSK1 stayed high",
+   "sharc: HSK1 high after boot select 2 = stock's \"IF-DSP started\" condition (HSK0=1)",
+   "summary: FPGA configured, C5517 answered, SHARC started, identity words 0/6"
+  ],
+  "sharc_read": [
+   [
+    3,
+    262152,
+    262168
+   ]
+  ]
+ },
+ "skip": {
+  "r0": "00000000",
+  "violations": [],
+  "pins_idle": true,
+  "still_driven": [],
+  "flash_non_read_cmds": [],
+  "ic553_unchanged": true,
+  "main_flash_cmds": 0,
+  "rails_on_s": 0.224,
+  "wdt_max_gap_ms": 1.05,
+  "other_ifdsp_words": [],
+  "pass": true,
+  "summary": [
+   "summary: FPGA configured, C5517 skipped, SHARC skipped, identity words 0/6"
+  ]
+ },
+ "pass": true,
+ "host_seconds": 4.0
+}
+PASS dspfpga/stock {
+ "fpga_ret": 1,
+ "versions": {
+  "prog": "3.06003.0600",
+  "fpga": "3.00003.0000",
+  "data": "3.00003.0000"
+ },
+ "violations": [],
+ "flash_cmds": [
+  "03 180008 352264",
+  "03 040008 145404"
+ ],
+ "unknown_writes": 0,
+ "virtual_s": 0.501,
+ "port_state_after_FUN_2011c458": {
+  "RBT_CFG": 1,
+  "DRESD": 1,
+  "DRESDD": null,
+  "SCTXS": 0,
+  "RXS": 0,
+  "VRXS": 0,
+  "URXS": 0,
+  "WI_PWS": 0,
+  "BTPWS": 0,
+  "RESL": 0,
+  "TRAS": 0,
+  "MDAT": 0,
+  "MCK": 0,
+  "RFSTB": 0,
+  "PASTB": 0
+ },
+ "pass": true,
+ "host_seconds": 2.9
+}
+PASS dspfpga/compare {
+ "events": 34,
+ "differences": [],
+ "fpga_bytes_stock": [
+  352264
+ ],
+ "fpga_bytes_probe": [
+  348848
+ ],
+ "sharc_bytes_stock": [
+  145404
+ ],
+ "sharc_bytes_probe": [
+  144348
+ ],
+ "table": "out/dspfpga_trace_compare.txt",
+ "pass": true,
+ "host_seconds": 2.0
+}
+PASS dspfpga/console_upload {
+ "r0": "00000000",
+ "violations": [],
+ "pins_idle": true,
+ "still_driven": [],
+ "flash_non_read_cmds": [],
+ "ic553_unchanged": true,
+ "main_flash_cmds": 0,
+ "rails_on_s": 0.0,
+ "wdt_max_gap_ms": 0.0,
+ "other_ifdsp_words": [],
+ "pass": true,
+ "uploaded": true,
+ "ret": [
+  0,
+  537930028
+ ],
+ "host_seconds": 0.8
+}
+TOTAL dspfpga: 14/14 passed

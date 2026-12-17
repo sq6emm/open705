@@ -1,0 +1,38 @@
+# 01 Main - the owner's design docs/ui_ref/Main.dc.html, halved to 480 x 272. Format: docs/UI_LAYOUT_FORMAT.md
+# <type> <id> <x> <y> <w> <h> [key=value ...]
+screen MAIN
+# status bar: tap an item to change it, hold for the second function
+label  mode   4   0  34 22 bind=mode tap=mode.next hold=mode.prev font=small
+label  fil    38  0  62 22 bind=filter fg=dim tap=fil.next hold=fil.prev font=small
+label  agc    100 0  44 22 bind=agc fg=dim tap=agc.next hold=agc.off font=small
+label  pamp   144 0  70 22 bind=pamp fg=dim on=pre tap=pre hold=att font=small
+label  flags  214 0  60 22 bind=flags on=mute tap=nb hold=nr font=small
+label  vin    274 0  36 22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  iin    312 0  64 22 bind=iin fg=dim align=r tap=meter.sel:8 font=small
+label  utc    378 0  52 22 bind=utc align=r font=small
+# v12: the TX key (tap = transmit in the receiver's mode / back to receive, hold = TUNE); red while transmitting. v04: 50 px in the
+# corner (was 44), TUNE only after a 1 s hold; while transmitting ANY touch, panel key, POWER or mic PTT edge stops it
+label  tx     430 0  50 22 bind=tx tap=tx hold=tune font=small
+sep    s1     0   22 480 1
+# VFO, step, RIT; the big frequency (tap a digit = the step, hold = direct entry)
+vfotag vfo    4   29 48 18 bind=vfo tap=vfo.swap hold=vfo.copy
+label  step   4   50 54 16 bind=step fg=dim tap=step.next hold=step.prev font=small
+label  rit    4   68 54 14 bind=rit fg=dim font=small
+freq   f      60  24 420 58 bind=freq.main font=dig_l align=r hold=freq.entry
+label  info   60  84 306 16 bind=info fg=dim tap=vfo.swap
+# meter strip (tap = next meter, hold = BAR / NEEDLE)
+meter  m      0   102 480 30
+# scope strip: the frequency scale on top, spectrum 50 px, waterfall 36 rows
+sep    s2     0   132 480 1
+label  lo     2   133 90 15 bind=scope.lo fg=dim
+label  hdr    92  133 296 15 bind=scope.hdr fg=dim align=c
+label  hi     388 133 90 15 bind=scope.hi fg=dim align=r
+scope  sc     0   148 480 86 spec=50
+# three keys (v07, owner: no MUTE key on the main page - mute is on the FUNCTION tiles, the QUICK list and the menu; 20261216v04,
+# owner: no knob label "AF 51" on the home screens - the knob popup shows the value, the AF/RF-SQL push changes the function;
+# 20261216v04, owner: no MENU and SCOPE keys - the physical MENU and M.SCOPE keys are just below them; MENU held only opens
+# the menu (20261216v05, owner; receiver off / on: MENU > Receiver), scope.3d on the FUNCTION tiles and the SCOPE screen's MAIN key held), spread over the width: 155 + 155 + 154 px,
+# 4 px margins and gaps, y 236..271 (36 px: taller, easier to hit)
+key    k2     4   236 155 36 text=BAND tap=screen:BAND hold=band.stack
+key    k3     163 236 155 36 text=MODE tap=mode.next hold=mode.prev
+key    k4     322 236 154 36 text=FILTER tap=fil.next hold=fil.prev

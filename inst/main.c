@@ -1,0 +1,760 @@
+/* open705 release installer (inst/): one program that brings a radio to a complete open705 release.
+ *
+ * It is an ordinary firmware-main package for the open bootloader (docs/BOOTLOADER.md): the bootloader installs it
+ * at flash 0x100000 like any .fwm, copies it to RAM 0x20100000 and starts it. Two ways get it there:
+ *   package A  OPEN705_<ver>.dat      ICOM's own SD firmware update on a stock radio writes our bootloader
+ *                                     (0x000000-0x0FFFFF) and this installer (0x100000..) - tools/mkrelease.py
+ *   package B  OPEN705_<ver>_UPD.dat  the open bootloader installs it (\recovery.dat, menu item 2, `fwinstall`)
+ * Then it does, in this order (docs/RELEASE_PACKAGES.md "What the installer does"):
+ *   1 checks the bundle (inst/policy.c pkg_check: header CRC, every part inside the bundle, CRC-32 + SHA-256 of every
+ *     part; firmware-main / sub-CPU parts stored LZSS-compressed (PKG_T_LZSS) are decoded into the free RAM after
+ *     the image; then the .fwm header, the bootloader image as `blupdate` checks it, the sub-CPU image as subprog
+ *     checks it) - nothing is written before all of it passed;
+ *   2 checks the model (ICOM model key of the bootloader in flash = the package's), the running bootloader against
+ *     the package minimum, and decides about the bootloader (policy.c bl_decide): identical = not written; different
+ *     = written ONLY if the package carries PKG_F_BL_UPDATE (off in normal releases) AND the card holds
+ *     \OPEN705\ALLOW_BL.TXT with exactly the package's bootloader build id AND the full build ids differ; any other
+ *     difference refuses the whole install here, before anything is written;
+ *   3 puts a copy of itself on the card as \recovery.dat (so that a power cut in step 6 heals itself);
+ *   4 sub-CPU: installs the open sub-CPU firmware through the stock updater path (drv/subprog.c, open stub) unless
+ *     the same image already runs;
+ *   5 bootloader (only when step 2 allowed it): keeps a RAM copy of the old region, rewrites 0x000000-0x0FFFFF (body
+ *     first, block 0 last, as `blupdate`), ALLOW_BL.TXT deleted afterwards;
+ *   6 firmware-main: writes the product .fwm over this installer (header block erased first, written last);
+ *   7 confirm() of this start, \recovery.dat retired, reset -> the bootloader starts the product.
+ * Any failure before a write: the reason on the screen and in \OPEN705\INSTALL.TXT, then the bootloader menu
+ * (\OPEN705\CMD.TXT = an unknown line, as the product's `bootmenu`). A failed bootloader write is never followed by
+ * a reset while the region is incomplete: the installer retries every 10 s for as long as the power stays on
+ * (POWER short = retry now); POWER held 3 s writes the saved OLD bootloader back instead and, once that is complete
+ * in flash, hands back to the bootloader menu (policy.c bl_write_loop). A CPU fault during the write enters the same
+ * loop and restarts only after one image is complete.
+ *
+ * Copyright (C) 2026 open705 authors. This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 3 as published by the Free Software Foundation.
+ * It is distributed WITHOUT ANY WARRANTY. See the NOTICE part of the package and https://www.gnu.org/licenses/. */
+#include "svc.h"
+#include "fatfs/ff.h"
+#include "fsg.h"
+#include "lcd.h"
+#include "subcpu.h"
+#include "sub_diag.h"
+#include "subprog.h"
+#include "subprog_stub_blob.h"
+#include "pkg.h"
+#include "policy.h"
+
+#ifndef INST_VERSION
+#define INST_VERSION "unversioned"
+#endif
+#ifndef INST_BUILD_ID
+#define INST_BUILD_ID "unknown"
+#endif
+
+const char inst_notice[] =
+    "open705 installer " INST_VERSION " (" INST_BUILD_ID "). Copyright (C) 2026 open705 authors. "
+    "Free software under the GNU General Public License version 3; NO WARRANTY. Contains no ICOM code. It uses RE-derived "
+    "data tables and the header format of ICOM's SD update file (docs/RELEASE_PACKAGES.md).";
+
+extern const uint8_t __bundle_start[], __image_end[];
+#define P ((const struct pkg_hdr *)__bundle_start)
+#define BLOLD  ((uint8_t *)0x20600000u)       /* the bootloader region as it was in flash before step 5 (1 MiB) */
+#define BLIMG  ((uint8_t *)0x20700000u)       /* the bootloader region image (1 MiB) */
+#define BLBODY ((uint8_t *)0x20800000u)       /* its body, decompressed (<= 1 MiB) */
+#define XIP ((const uint8_t *)XIP_BASE)
+
+uint32_t boot_r1;
+static FATFS fs;
+int sd_mounted;
+static int lcd_ok, busy_led, bl_writing, bl_changed;
+static uint32_t led_t;
+static char ident[13];
+static uint8_t rep[SUB_REPLY];
+
+/* ------------------------------------------------------------------ log: RAM ring + \OPEN705\INSTALL.TXT */
+#define RING 0x8000u
+char ring[RING];
+uint32_t ring_w, ring_n;
+static FIL logf;
+static int log_sd, in_log;
+
+static void ring_put(const char *s, int n)
+{
+    for (int i = 0; i < n; i++) { ring[ring_w] = s[i]; ring_w = (ring_w + 1) & (RING - 1); if (ring_n < RING) ring_n++; }
+}
+int log_printf(const char *fmt, ...)
+{
+    char b[220]; va_list ap; int n, h; UINT bw;
+    h = snprintf_(b, 16, "[%7u] ", ms_now());
+    va_start(ap, fmt); n = vsnprintf_(b + h, (int)sizeof b - h - 2, fmt, ap); va_end(ap);
+    n += h;
+    if (n > (int)sizeof b - 3) n = (int)sizeof b - 3;
+    b[n++] = '\r'; b[n++] = '\n';
+    ring_put(b, n);
+    if (log_sd && !in_log) {                    /* (a log line from inside a FatFs call would re-enter FatFs) */
+        in_log = 1;
+        if (f_write(&logf, b, (UINT)n, &bw) != FR_OK || f_sync(&logf) != FR_OK) log_sd = 0;
+        in_log = 0;
+    }
+    return n;
+}
+void dprintf(const char *fmt, ...) { char b[180]; va_list ap; va_start(ap, fmt); vsnprintf_(b, (int)sizeof b, fmt, ap); va_end(ap); log_printf("%s", b); }
+
+/* ------------------------------------------------------------------ screen (LCD + backlight through the sub-CPU) */
+static int row = 3;
+static void scr(uint16_t col, const char *fmt, ...)
+{
+    char b[120]; va_list ap;
+    va_start(ap, fmt); vsnprintf_(b, (int)sizeof b, fmt, ap); va_end(ap);
+    log_printf("screen: %s", b);
+    if (!lcd_ok) return;
+    for (char *t = b; ; t += LCD_COLS) {                 /* long lines wrap onto the next rows */
+        char seg[LCD_COLS + 1];
+        int n = (int)strlen(t);
+        if (row >= LCD_ROWS - 1) { lcd_rect(0, 3 * 16, LCD_W, (LCD_ROWS - 4) * 16, C_BLACK); row = 3; }
+        memcpy(seg, t, n > LCD_COLS ? LCD_COLS : n); seg[n > LCD_COLS ? LCD_COLS : n] = 0;
+        lcd_printf(0, row++, col, C_BLACK, "%s", seg);
+        if (n <= LCD_COLS) break;
+    }
+}
+static void scr_status(uint16_t col, const char *s)
+{
+    if (lcd_ok) lcd_printf(0, LCD_ROWS - 1, C_BLACK, col, "%s", s);
+}
+static void backlight(void)
+{
+    if (!lcd_ok) return;
+    sub_open();
+    if (sub_wake() == SUB_OK) sub_backlight(60);
+}
+static void screen_on(void)
+{
+    lcd_power(1);
+    delay_ms(20);
+    if (lcd_start()) { log_printf("screen: LCD start failed - continuing without the screen"); lcd_power(0); return; }
+    lcd_ok = 1;
+    lcd_fill(C_BLACK);
+    { char v[33]; memcpy(v, P->version, 32); v[32] = 0; lcd_printf(0, 0, C_BLACK, C_CYAN, "Open705 installer %s", v); }
+    lcd_printf(0, 1, C_GREY, C_BLACK, "GPL-3 free software, no ICOM code");
+    scr_status(C_YELLOW, "DO NOT SWITCH OFF - installing");
+    backlight();
+}
+
+/* ------------------------------------------------------------------ platform: time, LED, reset (fw/rtcore/plat.c) */
+uint32_t ccnt_state[3];
+static int timebase_init(void)
+{
+    uint32_t a, n = 0;
+    REG8(0xFCFE0428u) = REG8(0xFCFE0428u) & (uint8_t)~0x01u; (void)REG8(0xFCFE0428u);
+    REG8(0xFCFEC418u) = 1; REG8(0xFCFEC420u) = 2; REG8(0xFCFEC414u) = 1;
+    a = REG32(0xFCFEC404u);
+    while (REG32(0xFCFEC404u) == a && n < 200000u) n++;
+    ccnt_state[0] = REG32(0xFCFEC404u); ccnt_state[1] = 0; ccnt_state[2] = n >= 200000u;
+    return (int)ccnt_state[2];
+}
+static uint32_t last_cyc, frac_cyc, ms_acc;
+uint32_t ms_now(void)
+{
+    uint32_t c = ccnt_read(), d = c - last_cyc;
+    last_cyc = c; frac_cyc += d % (CPU_HZ / 1000u); ms_acc += d / (CPU_HZ / 1000u);
+    if (frac_cyc >= CPU_HZ / 1000u) { frac_cyc -= CPU_HZ / 1000u; ms_acc++; }
+    return ms_acc;
+}
+void wdt_feed(void) { }                     /* the installer never starts the watchdog: no reset in the middle of a write */
+void delay_us(uint32_t us)
+{
+    while (us) {
+        uint32_t part = us > 5000u ? 5000u : us, start = ccnt_read(), need = part * (CPU_HZ / 1000000u), cap = part * 64u + 64u;
+        while (ccnt_read() - start < need && cap--) { }
+        us -= part;
+    }
+}
+void delay_ms(uint32_t ms)
+{
+    uint32_t t0 = ms_now(), cap = ms * 20000u + 1000u;
+    while (ms_now() - t0 < ms && cap--) { if (!(cap & 0xFF)) bg_poll(); }
+}
+void led_set(int on)
+{
+    uint16_t v = REG16(GPIO_P(LED_PORT));
+    REG16(GPIO_P(LED_PORT)) = on ? (v | LED_BIT) : (v & (uint16_t)~LED_BIT);
+}
+void led_init(void)
+{
+    led_set(1);
+    REG16(GPIO_PM(LED_PORT)) = REG16(GPIO_PM(LED_PORT)) & (uint16_t)~LED_BIT;
+    REG16(GPIO_PIBC(PWRK_PORT)) = REG16(GPIO_PIBC(PWRK_PORT)) | PWRK_BIT;
+}
+int pwrk_pressed(void) { return (REG16(GPIO_PPR(PWRK_PORT)) & PWRK_BIT) == 0; }
+int key_tick(void) { bg_poll(); return 0; }     /* svc/flash.c: called from its long waits */
+void bg_poll(void)                          /* LED 5 Hz while working (the bootloader's "keep the power on" pattern) */
+{
+    uint32_t t = ms_now();
+    if (busy_led && t - led_t >= 100u) { led_t = t; led_set(!(REG16(GPIO_P(LED_PORT)) & LED_BIT)); }
+}
+void plat_reset(void)                       /* watchdog reset, the order proven on the radio (fw/rtcore/plat.c) */
+{
+    delay_ms(50);
+    (void)REG8(WDT_WRCSR);
+    REG16(WDT_WRCSR) = 0xA500; REG16(WDT_WRCSR) = 0x5A5F; REG16(WDT_WTCNT) = 0x5A00; REG16(WDT_WTCSR) = 0xA578;
+    for (volatile uint32_t i = 0; i < 20000000u; i++) { }
+    REG16(WDT_WRCSR) = 0x5A5F; REG16(WDT_WTCNT) = 0x5AFE; REG16(WDT_WTCSR) = 0xA55F; REG16(WDT_WTCSR) = 0xA57F;
+    for (;;) { }
+}
+
+/* ------------------------------------------------------------------ faults */
+struct regs exc_regs;
+static const char *volatile step = "entry";
+const char *exc_name(int kind)
+{
+    static const char *const n[] = { "?", "undefined instruction", "svc", "prefetch abort", "data abort", "reserved", "irq", "fiq" };
+    return (kind >= 1 && kind <= 7) ? n[kind] : n[0];
+}
+static void bl_rescue(const char *why) __attribute__((noreturn));
+void fault_c(struct regs *r, int kind)
+{
+    fl_force_xip();
+    in_log = 1;                             /* never into FatFs from here: the fault may have hit inside a FatFs call */
+    log_printf("FAULT %s pc=%08x lr=%08x in step %s", exc_name(kind), r->pc, r->lr, step);
+    if (bl_writing) bl_rescue("CPU fault while the bootloader was written");
+    scr(C_RED, "FAULT in %s - restarting", step);
+    plat_reset();                           /* unconfirmed start: after 3 the bootloader shows its menu */
+}
+
+/* ------------------------------------------------------------------ the bootloader's service block / confirm() */
+struct svblock { char magic[8]; uint32_t version, attempt, streak, confirm, bl_version; char text[32]; uint32_t crc; };
+static uint32_t confirm_fn, run_bl_version;
+static char run_bl_text[33];
+static void svblock_read(void)
+{
+    const struct svblock *b = (const struct svblock *)boot_r1;
+    if (boot_r1 != BLSVC_ADDR || memcmp(b->magic, "O705BLSV", 8) || b->version != 1 || crc32_upd(0, b, 60) != b->crc ||
+        b->confirm < 0x20004000u || b->confirm > 0x20004FFCu || (b->confirm & 3)) {
+        log_printf("boot: no valid service block at r1 = %08x (not started by the open bootloader?)", boot_r1);
+        return;
+    }
+    for (int i = 0; i < 32; i++) run_bl_text[i] = (b->text[i] >= 0x20 && b->text[i] < 0x7F) ? b->text[i] : 0;
+    run_bl_version = b->bl_version; confirm_fn = b->confirm;
+    log_printf("boot: started by %s (%x), attempt %u, %u unconfirmed before", run_bl_text, b->bl_version, b->attempt, b->streak);
+}
+static void confirm_now(void)
+{
+    int r;
+    if (!confirm_fn) return;
+    if (bl_changed) { log_printf("boot: bootloader was replaced in this run: confirm() of the old one not called"); return; }
+    r = ((int (*)(void))confirm_fn)();
+    log_printf("boot: confirm() = %d", r);
+}
+
+/* ------------------------------------------------------------------ helpers */
+static int part_find(uint32_t type)
+{
+    for (uint32_t i = 0; i < P->nparts && i < PKG_MAXPART; i++) if ((P->part[i].type & ~PKG_T_LZSS) == type) return (int)i;
+    return -1;
+}
+static const uint8_t *part_data(int i) { return __bundle_start + P->part[i].off; }
+/* the firmware-main and sub-CPU parts as installed: in the bundle, or (PKG_T_LZSS) decompressed into the free RAM after
+ * the image (__image_end .. 0x20600000 = BLOLD; the bootloader copied only the image there) */
+#define FREE_END ((uint8_t *)0x20600000u)
+static void to_menu(const char *why) __attribute__((noreturn));
+static const uint8_t *fw_data, *sub_data;
+static uint32_t fw_len, sub_len;
+static void part_get(int i, const uint8_t **data, uint32_t *len, uint8_t **free_at, const char *what)
+{
+    const struct pkg_part *q = &P->part[i];
+    const char *bad = pkg_part_get(__bundle_start, q, *free_at, *free_at < FREE_END ? (uint32_t)(FREE_END - *free_at) : 0, data, len);
+    if (bad) { log_printf("%s part: %s", what, bad); to_menu("a part of the package does not decompress"); }
+    if (q->type & PKG_T_LZSS) {
+        log_printf("%s part: LZSS %u -> %u bytes (RAM %08x)", what, q->len, *len, (uint32_t)*free_at);
+        *free_at += (*len + 15u) & ~15u;
+    }
+}
+static void sha_hex(const uint8_t *d, char *out) { bin2hex(d, 8, out); }     /* first 8 bytes for the log (out: 17 bytes) */
+static uint32_t lzss(uint8_t *dst, const uint8_t *src, uint32_t csz, uint32_t osz) { return lzss_dec(dst, osz, src, csz, 0); }   /* policy.c */
+static int contains(const char *s, const char *t)
+{
+    for (; *s; s++) { const char *a = s, *b = t; while (*b && *a == *b) { a++; b++; } if (!*b) return 1; }
+    return 0;
+}
+static int ram_reader(void *ctx, uint32_t off, uint8_t *buf, uint32_t n) { memcpy(buf, (const uint8_t *)ctx + off, n); return 0; }
+
+/* ------------------------------------------------------------------ the way out on a failure */
+static void to_menu(const char *why) __attribute__((noreturn));
+static void to_menu(const char *why)
+{
+    static FIL f; UINT bw;
+    static const char txt[] = "installer-failed-see-INSTALL.TXT\r\n";   /* unknown line: the bootloader stays in its menu */
+    busy_led = 0;
+    log_printf("RESULT: FAILED: %s - nothing more written; going to the bootloader menu", why);
+    scr(C_RED, "FAILED: %s", why);
+    scr(C_WHITE, "details: \\OPEN705\\INSTALL.TXT");
+    scr(C_WHITE, "-> bootloader menu in 20 s");
+    scr_status(C_RED, "FAILED - see the card");
+    if (sd_mounted) {
+        f_mkdir("/OPEN705");
+        if (f_open(&f, "/OPEN705/CMD.TXT", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) { f_write(&f, txt, sizeof txt - 1, &bw); f_close(&f); }
+    }
+    for (uint32_t t0 = ms_now(); ms_now() - t0 < 20000u; ) { led_set((ms_now() / 500u) & 1); }
+    if (log_sd) f_close(&logf);
+    plat_reset();
+}
+
+/* ------------------------------------------------------------------ the bootloader region write (step 5, bl_rescue) */
+static int write_region(const uint8_t *img, uint32_t *nw1, uint32_t *nw0)  /* one round: body blocks, then block 0; 0 = flash == img */
+{
+    uint32_t ns;
+    int r = -1;
+    if (!memcmp(XIP, img, BL_REGION_LEN)) return 0;                 /* (an earlier "failure" may have been a stale read only) */
+    fl_bl_unlock();
+    for (int t = 0; t < 5 && r; t++) r = fl_write(0x010000, 0x0F0000, ram_reader, (void *)(img + 0x10000), 0, nw1, &ns);
+    if (!r) { r = -1; for (int t = 0; t < 5 && r; t++) r = fl_write(0x000000, 0x010000, ram_reader, (void *)img, 0, nw0, &ns); }
+    fl_bl_lock();
+    if (!r && memcmp(XIP, img, BL_REGION_LEN)) { r = -1; fl_err = "final compare"; }
+    return r;
+}
+static uint32_t bl_nw1, bl_nw0;
+static int op_new(void *ctx, uint32_t round)
+{
+    (void)ctx;
+    int r = write_region(BLIMG, &bl_nw1, &bl_nw0);
+    if (r) log_printf("bootloader: round %u: write FAILED: %s", round, fl_err);
+    return r;
+}
+static int op_old(void *ctx)
+{
+    uint32_t a = 0, b = 0;
+    (void)ctx;
+    log_printf("bootloader: POWER held - writing the previous bootloader (RAM copy) back");
+    scr(C_YELLOW, "  putting the OLD bootloader back");
+    int r = write_region(BLOLD, &a, &b);
+    log_printf("bootloader: previous bootloader %s (%u + %u blocks)", r ? "NOT complete yet" : "back in flash, compared over 1 MiB", a, b);
+    return r;
+}
+static int op_wait(void *ctx, uint32_t round)       /* 10 s; POWER short = retry now (0), POWER held 3 s = old one back (1) */
+{
+    (void)ctx;
+    busy_led = 0;
+    scr(C_RED, "  bootloader write FAILED (round %u)", round);
+    scr(C_RED, "  KEEP POWER ON - retry in 10 s");
+    scr(C_WHITE, "  POWER short: retry now");
+    scr(C_WHITE, "  POWER 3 s: old bootloader back + menu");
+    scr_status(C_RED, "BOOTLOADER WRITE - KEEP POWER ON");
+    for (uint32_t t0 = ms_now(); ms_now() - t0 < 10000u; ) {
+        led_set((ms_now() / 150u) & 1);
+        if (pwrk_pressed()) {
+            uint32_t p0 = ms_now();
+            while (pwrk_pressed() && ms_now() - p0 < 3000u) led_set((ms_now() / 50u) & 1);
+            if (ms_now() - p0 >= 3000u) {
+                scr(C_YELLOW, "  release POWER");
+                while (pwrk_pressed()) led_set(1);
+                busy_led = 1;
+                return 1;
+            }
+            if (ms_now() - p0 >= 50u) break;            /* short press: retry now */
+        }
+    }
+    busy_led = 1;
+    scr(C_YELLOW, "  writing again - DO NOT SWITCH OFF");
+    return 0;
+}
+static const struct bl_loop bl_ops = { op_new, op_old, op_wait, 0 };
+
+static void bl_rescue(const char *why)      /* a fault during the write: finish one complete image, only then restart */
+{
+    static int rescuing;
+    if (rescuing) {                         /* faulted again inside the rescue: no code can be trusted any more */
+        log_printf("RESULT: STOPPED: second fault during the bootloader rescue - KEEP THE POWER ON");
+        scr_status(C_RED, "STOPPED - KEEP POWER ON");
+        for (;;) led_set((ms_now() / 150u) & 1);
+    }
+    rescuing = 1;
+    sd_mounted = 0; log_sd = 0;             /* (FatFs state unknown after a fault) */
+    log_printf("bootloader: %s - writing on until one complete image is in flash", why);
+    scr(C_RED, "%s", why);
+    if (bl_write_loop(&bl_ops) == 0) {
+        log_printf("RESULT: bootloader region = the package's after the fault - restarting (the installer runs again)");
+        plat_reset();
+    }
+    bl_writing = 0;
+    to_menu("previous bootloader back after a fault");
+}
+
+/* ------------------------------------------------------------------ step 1: the bundle */
+static const char *fwm_bad(const uint8_t *f, uint32_t flen)
+{
+    const struct fwm_hdr *h = (const struct fwm_hdr *)f;
+    uint8_t d[32]; sha256_t c;
+    if (flen < 256 || memcmp(h->magic, "O705FWM1", 8)) return "no O705FWM1 header";
+    if (crc32_upd(0, h, 252) != h->hcrc || h->hver != 1 || h->flags) return "header CRC / version";
+    if (h->len + 256u != flen || h->len > FWM_REGION_LEN - 256u) return "payload length";
+    if ((h->load & 3) || h->load < FWM_LOAD_LO || h->load >= FWM_LOAD_HI || h->len > FWM_LOAD_HI - h->load) return "load address";
+    if ((h->entry & 3) || h->entry < h->load || h->entry >= h->load + h->len) return "entry address";
+    if (crc32_upd(0, f + 256, h->len) != h->crc) return "payload CRC-32";
+    sha256_init(&c); sha256_update(&c, f + 256, h->len); sha256_final(&c, d);
+    if (memcmp(d, h->sha, 32)) return "payload SHA-256";
+    return 0;
+}
+struct blhdr { char magic[8]; uint32_t fmt, body_off, body_len, body_crc, load, body_csz; char version[32]; uint32_t hdr_crc; };
+static const char *bl_bad(const uint8_t *img)       /* svc/blupd.c image_bad(), the model key compared by the caller */
+{
+    const struct blhdr *h = (const struct blhdr *)(img + 0x400);
+    static const uint8_t ff[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
+    uint32_t c, have, w[2];
+    for (int i = 0; i < 8; i++) if (img[i * 4 + 3] != 0xE5 || img[i * 4 + 2] != 0x9F) return "no vector table";
+    if (memcmp(h->magic, "OPEN705B", 8) || crc32_upd(0, h, 0x40) != h->hdr_crc) return "header magic / CRC";
+    c = crc32_upd(0, img, 0x444); c = crc32_upd(c, ff, 4); c = crc32_upd(c, img + 0x448, 0x10000 - 0x448);
+    memcpy(&have, img + 0x444, 4);
+    if (c != have) return "block 0 CRC";
+    if (h->fmt != 1 || h->body_off != 0x10000u || h->load != 0x20005000u) return "header fields";
+    if (!h->body_len || h->body_len > 0x100000u || !h->body_csz || h->body_csz > STATE_OFF - 0x10008u) return "body size";
+    memcpy(w, img + 0x10000, 8);
+    if (w[0] != h->body_csz || w[1] != h->body_len) return "csz/osz words";
+    if (lzss(BLBODY, img + 0x10008, h->body_csz, h->body_len) != h->body_len) return "body does not decompress";
+    if (crc32_upd(0, BLBODY, h->body_len) != h->body_crc) return "body CRC";
+    for (uint32_t i = STATE_OFF; i < BL_REGION_LEN; i++) if (img[i] != 0xFF) return "state block not empty";
+    for (uint32_t i = 0x4F00; i < 0x4F10; i++) if (img[i] != 0xFF) return "ICOM tag position not empty";
+    return 0;
+}
+static int i_bl = -1, i_fw = -1, i_sub = -1;
+static void check_bundle(void)
+{
+    const struct pkg_hdr *p = P;
+    struct pkg_hdr h;
+    char s[17];
+    const char *bad;
+    uint32_t blen = (uint32_t)(__image_end - __bundle_start);
+    step = "bundle";
+    scr(C_WHITE, "1 checking the package ...");
+    if ((bad = pkg_check(__bundle_start, blen))) {          /* bounds of every part inside the bundle, CRC-32 + SHA-256 */
+        log_printf("package: %s (bundle %u bytes)", bad, blen);
+        for (uint32_t i = 0; blen >= PKG_HDR_LEN && i < PKG_MAXPART; i++) {
+            const struct pkg_part *q = &p->part[i];
+            char nm[9]; memcpy(nm, q->name, 8); nm[8] = 0;
+            for (int k = 0; k < 8; k++) if (nm[k] && (nm[k] < 0x20 || nm[k] > 0x7E)) nm[k] = '.';
+            log_printf("part %u '%s' type %u: off %x len %x crc32 %08x", i, nm, q->type, q->off, q->len, q->crc);
+        }
+        to_menu(bad);
+    }
+    memcpy(&h, p, sizeof h);
+    log_printf("package %s for %s, %u parts, bootloader minimum %x, flags %x, bundle %u bytes", h.version, h.model, h.nparts, h.bl_min, h.flags, blen);
+    for (uint32_t i = 0; i < p->nparts; i++) {             /* (pkg_check passed: inside the bundle, CRC + SHA-256 good) */
+        const struct pkg_part *q = &p->part[i];
+        char nm[9]; memcpy(nm, q->name, 8); nm[8] = 0;
+        sha_hex(q->sha, s);
+        log_printf("part %s type %u: %u bytes crc32 %08x sha256 %s..: ok", nm, q->type, q->len, q->crc, s);
+    }
+    i_bl = part_find(PKG_BOOTLOADER); i_fw = part_find(PKG_FWMAIN); i_sub = part_find(PKG_SUBAPP);
+    if (i_bl < 0 || i_fw < 0 || i_sub < 0) to_menu("package incomplete");
+    /* firmware-main and sub-CPU: decompressed into RAM when stored compressed (PKG_T_LZSS) */
+    {
+        uint8_t *free_at = (uint8_t *)(((uint32_t)__image_end + 15u) & ~15u);
+        part_get(i_fw, &fw_data, &fw_len, &free_at, "firmware-main");
+        part_get(i_sub, &sub_data, &sub_len, &free_at, "sub-CPU");
+    }
+    /* firmware-main */
+    if ((bad = fwm_bad(fw_data, fw_len))) { log_printf("firmware-main part: %s", bad); to_menu("firmware-main part invalid"); }
+    {
+        const struct fwm_hdr *fh = (const struct fwm_hdr *)fw_data;
+        char v[33]; memcpy(v, fh->version, 32); v[32] = 0;
+        log_printf("firmware-main in the package: '%s', %u bytes", v, fh->len);
+        if (!contains(v, p->version)) to_menu("firmware-main version differs from the package version");
+    }
+    /* bootloader: full 1 MiB image in RAM (part = image without its trailing FF) */
+    {
+        const struct pkg_part *q = &P->part[i_bl];
+        if (q->arg0 != BL_REGION_LEN || q->len > BL_REGION_LEN) to_menu("bootloader part size");
+        memset(BLIMG, 0xFF, BL_REGION_LEN);
+        if (q->type & PKG_T_LZSS) {                     /* since 20261217v01: stored LZSS, decoded straight into the 1 MiB image (the rest stays FF) */
+            const uint8_t *d; uint32_t n;
+            if ((bad = pkg_part_get(__bundle_start, q, BLIMG, BL_REGION_LEN, &d, &n))) { log_printf("bootloader part: %s", bad); to_menu("a part of the package does not decompress"); }
+            log_printf("bootloader part: LZSS %u -> %u bytes", q->len, n);
+        } else memcpy(BLIMG, part_data(i_bl), q->len);
+        if ((bad = bl_bad(BLIMG))) { log_printf("bootloader part: %s", bad); to_menu("bootloader part invalid"); }
+        if (memcmp(BLBODY + 0x40, p->model_key, 16)) to_menu("bootloader part: model key differs from the package");
+        char v[33]; memcpy(v, ((const struct blhdr *)(BLIMG + 0x400))->version, 32); v[32] = 0;
+        log_printf("bootloader in the package: '%s'", v);
+    }
+    /* sub-CPU application */
+    {
+        const struct pkg_part *q = &P->part[i_sub];
+        struct subprog_job j = { sub_data, q->arg0, sub_len, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0 };
+        uint32_t w;
+        int e = subprog_check_image(&j);
+        if (q->arg0 != 0x2000u || sub_len != 0xE000u || e != SUBPROG_OK) { log_printf("sub-CPU part: base %x len %x check %d", q->arg0, sub_len, e); to_menu("sub-CPU part invalid"); }
+        memcpy(&w, sub_data + sub_len - 0x10, 4);
+        if (w != q->arg1 || subprog_crc32(0, sub_data, sub_len - 0x10) != w) to_menu("sub-CPU part: CRC word");
+        log_printf("sub-CPU firmware in the package: %u.%02x, crc %08x", q->ver >> 8, q->ver & 0xFF, w);
+    }
+    scr(C_GREEN, "  package ok (%u parts)", p->nparts);
+}
+
+/* ------------------------------------------------------------------ step 2: model, flash, versions */
+uint32_t flash_id, flash_sr;
+static int bl_verdict = BL_E_VERSION;
+static void check_radio(void)
+{
+    uint32_t csz, osz;
+    uint8_t head[0x80];
+    int blv_pkg, blv_run;
+    step = "radio";
+    scr(C_WHITE, "2 checking the radio ...");
+    if (fl_probe(&flash_id, &flash_sr) || flash_id != 0x9D6018u || (flash_sr & 0x3Cu) || !(flash_sr & 0x40u)) {
+        log_printf("flash: id %06x sr %02x", flash_id, flash_sr);
+        to_menu("flash not writable (id / status)");
+    }
+    log_printf("flash: id %06x IS25LP128, sr %02x", flash_id, flash_sr);
+    /* 2026-12-16: fl_probe left manual mode without a fresh XIP view; the SPIBSC read cache kept a stale line (radio 2026-12-15:
+     * "no open705 bootloader in flash" twice with bootloader 0.3 in flash). Refresh the whole bootloader region before reading it. */
+    fl_xip_refresh(0, STATE_OFF);
+    /* the model key of the bootloader now in flash (the radio's own, carried since ICOM's updater accepted it) */
+    memcpy(&csz, XIP + 0x10000, 4); memcpy(&osz, XIP + 0x10004, 4);
+    if (memcmp(XIP + 0x400, "OPEN705B", 8) || csz < 8 || csz > STATE_OFF - 0x10008u || osz < 0x80 || lzss(head, XIP + 0x10008, csz, 0x80) != 0x80)
+        to_menu("no open705 bootloader in flash");
+    if (memcmp(head + 0x40, P->model_key, 16)) {
+        char a[17], b[17];
+        for (int i = 0; i < 16; i++) { a[i] = head[0x40 + i] >= 0x20 && head[0x40 + i] < 0x7F ? (char)head[0x40 + i] : '.'; b[i] = P->model_key[i] >= 0x20 && P->model_key[i] < 0x7F ? (char)P->model_key[i] : '.'; }
+        a[16] = b[16] = 0;
+        log_printf("model key: radio '%s', package '%s'", a, b);
+        to_menu("package is for another radio model");
+    }
+    log_printf("model: %s, key matches the radio", P->model);
+    /* bootloader: the running one against the package minimum; write it only with the package flag + token (policy.c) */
+    {
+        static FIL f; static char tok[65]; UINT br = 0;
+        struct bl_facts bf;
+        char vrun[33], vpkg[33], idp[BL_ID_MAX + 1];
+        memcpy(vrun, XIP + 0x420, 32); vrun[32] = 0;
+        memcpy(vpkg, ((const struct blhdr *)(BLIMG + 0x400))->version, 32); vpkg[32] = 0;
+        blv_pkg = blver_parse(vpkg, 32);
+        blv_run = confirm_fn ? (int)run_bl_version : blver_parse(vrun, 32);
+        bf.region_equal = !memcmp(XIP, BLIMG, STATE_OFF);
+        bf.run_ver = vrun; bf.pkg_ver = vpkg; bf.blv_run = blv_run; bf.bl_min = P->bl_min; bf.flags = P->flags;
+        bf.token = tok; bf.token_len = -1;
+        if (!bf.region_equal && sd_mounted && f_open(&f, "/OPEN705/ALLOW_BL.TXT", FA_READ) == FR_OK) {
+            if (f_read(&f, tok, sizeof tok - 1, &br) != FR_OK) br = 0;
+            f_close(&f);
+            bf.token_len = (int)br; tok[br] = 0;
+        }
+        bl_verdict = bl_decide(&bf);
+        if (bl_build_id(vpkg, 32, idp) < 0) { idp[0] = '?'; idp[1] = 0; }
+        log_printf("bootloader: in flash '%s' (running %x '%s'), in the package '%s' (%x); package minimum %x, flags %x (bootloader update %s)",
+                   vrun, blv_run, run_bl_text, vpkg, blv_pkg, P->bl_min, P->flags, (P->flags & PKG_F_BL_UPDATE) ? "ALLOWED" : "not allowed");
+        log_printf("bootloader: region 0x000000-0x0EFFFF %s; \\OPEN705\\ALLOW_BL.TXT %s (%d bytes)", bf.region_equal ? "= the package" : "DIFFERS from the package",
+                   bf.token_len < 0 ? "absent" : "present", bf.token_len);
+        log_printf("bootloader: decision %d: %s", bl_verdict, bl_decide_text(bl_verdict));
+        if (bl_verdict < 0) {
+            if (bl_verdict == BL_E_FLAG || bl_verdict == BL_E_NOTOKEN || bl_verdict == BL_E_TOKEN || bl_verdict == BL_E_SAMEID)
+                log_printf("bootloader: nothing written. Check on the bootloader console: `flash sha256 0 0xF0000` (docs/RELEASE_PACKAGES.md); package build id %s", idp);
+            to_menu(bl_decide_text(bl_verdict));
+        }
+    }
+    scr(C_GREEN, "  %s, flash ok, bootloader %u.%u", P->model, (uint32_t)blv_run >> 16, ((uint32_t)blv_run >> 8) & 0xFF);
+}
+
+/* ------------------------------------------------------------------ step 3: \recovery.dat = this installer */
+static int rec_created, rec_saved;
+static int file_matches(const char *path, const uint8_t *img, uint32_t len)
+{
+    static FIL f; static uint8_t buf[4096]; UINT br;
+    int same = 1;
+    if (f_open(&f, path, FA_READ) != FR_OK) return 0;
+    if (f_size(&f) != len) { f_close(&f); return 0; }
+    for (uint32_t o = 0; o < len && same; o += sizeof buf) {
+        uint32_t n = len - o > sizeof buf ? sizeof buf : len - o;
+        if (f_read(&f, buf, n, &br) != FR_OK || br != n || memcmp(buf, img + o, n)) same = 0;
+        bg_poll();
+    }
+    f_close(&f);
+    return same;
+}
+static void safety_copy(void)
+{
+    static FIL f; UINT bw;
+    const struct fwm_hdr *h = (const struct fwm_hdr *)(XIP + FWM_OFF);
+    uint32_t len = h->len + 256u;
+    step = "safety copy";
+    scr(C_WHITE, "3 copy for power cuts: \\recovery.dat");
+    if (!sd_mounted) { log_printf("safety copy: no SD card - a power cut in step 6 leaves 'firmware-main missing'"); scr(C_YELLOW, "  no SD card - skipped"); return; }
+    if (memcmp(h->magic, "O705FWM1", 8) || h->len > FWM_REGION_LEN - 256u || crc32_upd(0, XIP + FWM_OFF + 256, h->len) != h->crc) {
+        log_printf("safety copy: firmware-main in flash is not this installer (header / CRC) - skipped");
+        scr(C_YELLOW, "  skipped (flash copy not readable)"); return;
+    }
+    if (file_matches("/recovery.dat", XIP + FWM_OFF, len)) { log_printf("safety copy: \\recovery.dat already holds this installer"); scr(C_GREEN, "  present"); return; }
+    if (f_stat("/recovery.dat", 0) == FR_OK) {                  /* someone else's file (e.g. the official ICOM .dat): kept aside */
+        f_unlink("/recovery.sav");
+        if (f_rename("/recovery.dat", "/recovery.sav") != FR_OK) { log_printf("safety copy: \\recovery.dat cannot be moved aside - skipped"); scr(C_YELLOW, "  skipped (recovery.dat busy)"); return; }
+        rec_saved = 1; log_printf("safety copy: the existing \\recovery.dat moved to \\recovery.sav (put back at the end)");
+    } else if (f_stat("/recovery.sav", 0) == FR_OK) rec_saved = 1;   /* moved aside by an earlier, interrupted run */
+    f_unlink("/recovery.tmp");
+    if (f_open(&f, "/recovery.tmp", FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) { log_printf("safety copy: cannot create the file"); scr(C_YELLOW, "  skipped (card)"); return; }
+    for (uint32_t o = 0; o < len; o += 0x8000u) {
+        uint32_t n = len - o > 0x8000u ? 0x8000u : len - o;
+        memcpy(BLBODY, XIP + FWM_OFF + o, n);                   /* (through RAM: FatFs may use the SD DMA) */
+        if (f_write(&f, BLBODY, n, &bw) != FR_OK || bw != n) { f_close(&f); f_unlink("/recovery.tmp"); log_printf("safety copy: write error (card full?)"); scr(C_YELLOW, "  skipped (card full?)"); return; }
+        bg_poll();
+    }
+    if (f_close(&f) != FR_OK || !file_matches("/recovery.tmp", XIP + FWM_OFF, len) || f_rename("/recovery.tmp", "/recovery.dat") != FR_OK) {
+        f_unlink("/recovery.tmp"); log_printf("safety copy: verify / rename failed"); scr(C_YELLOW, "  skipped (verify)"); return;
+    }
+    rec_created = 1;
+    log_printf("safety copy: \\recovery.dat written (%u bytes) and read back", len);
+    scr(C_GREEN, "  written and verified");
+}
+static void safety_retire(void)
+{
+    if (!sd_mounted) return;
+    if (rec_created || f_stat("/recovery.tmp", 0) == FR_OK) f_unlink("/recovery.tmp");
+    if (f_stat("/recovery.done", 0) == FR_OK) f_unlink("/recovery.dat");
+    else f_rename("/recovery.dat", "/recovery.done");
+    if (rec_saved && f_rename("/recovery.sav", "/recovery.dat") == FR_OK) log_printf("card: the earlier \\recovery.dat is back in place");
+    log_printf("card: \\recovery.dat retired (the bootloader would otherwise not touch it on a valid firmware-main)");
+}
+
+/* ------------------------------------------------------------------ step 4: sub-CPU */
+static uint32_t sub_crc_now(void)          /* FD 02 of the open sub firmware: CRC of the installed application, 0 = none */
+{
+    uint8_t d[32], st = 0;
+    int r = sub_diag(SD_SELFTEST, 0, 0, d, sizeof d, &st, 1000);
+    if (r >= 26 && st == 0 && (d[1] & 4)) return (uint32_t)d[2] << 24 | (uint32_t)d[3] << 16 | (uint32_t)d[4] << 8 | d[5];
+    return 0;
+}
+static int relink(uint32_t ms)
+{
+    uint32_t t0 = ms_now();
+    sub_open();
+    sub_fw_open = -1; ident[0] = 0;
+    do {
+        delay_ms(20);
+        if (sub_wake() == SUB_OK && sub_read_ident(rep, ident, 300) == 1) return 1;
+    } while (ms_now() - t0 < ms);
+    return 0;
+}
+void subprog_plat_delay_us(uint32_t us) { delay_us(us); bg_poll(); }
+uint32_t subprog_plat_ms(void) { return ms_now(); }
+void subprog_plat_log(const char *fmt, ...) { char b[160]; va_list ap; va_start(ap, fmt); vsnprintf_(b, (int)sizeof b, fmt, ap); va_end(ap); log_printf("%s", b); }
+int diag_tx_frame_ok(const uint8_t *f, int n) { (void)f; (void)n; return 0; }   /* drv/subcpu.c: nothing beyond its allow-list */
+void irq_c(void) { }                        /* fw/start.S irq_entry: interrupts stay masked in the installer */
+static void do_sub(void)
+{
+    const struct pkg_part *q = &P->part[i_sub];
+    struct subprog_job j = { sub_data, q->arg0, sub_len, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0 };
+    struct subprog_result res;
+    uint32_t c = 0;
+    int e = -1;
+    step = "sub-CPU";
+    scr(C_WHITE, "4 sub-CPU firmware %u.%02x ...", q->ver >> 8, q->ver & 0xFF);
+    if (relink(1500)) {
+        c = sub_fw_open == 1 ? sub_crc_now() : 0;
+        log_printf("sub-CPU: identity '%s' (%s), installed crc %08x, package crc %08x", ident, sub_fw_open == 1 ? "open705" : "other firmware", c, q->arg1);
+    } else log_printf("sub-CPU: no identity (no application running, or no answer) - installing");
+    if (sub_fw_open == 1 && c == q->arg1) { scr(C_GREEN, "  already installed (%s)", ident); return; }
+    scr(C_YELLOW, "  installing, about 30 s - keep power on");
+    for (int attempt = 1; attempt <= 2 && e != SUBPROG_OK; attempt++) {
+        memset(&res, 0, sizeof res);
+        subprog_rza1_open();
+        e = subprog_run(subprog_rza1_hal(), &j, &res);
+        log_printf("sub-CPU: attempt %d: %s: %u blocks programmed, %u verified, boot block crc %08x -> %08x", attempt, subprog_strerror(e),
+                   res.blocks_programmed, res.blocks_verified, res.boot_crc_before, res.boot_crc_after);
+    }
+    if (e != SUBPROG_OK) { sub_open(); to_menu("sub-CPU update failed (installer retries at the next start)"); }
+    if (!relink(3000) || sub_fw_open != 1 || (c = sub_crc_now()) != q->arg1) {
+        log_printf("sub-CPU: after the update: identity '%s', crc %08x", ident, c);
+        to_menu("sub-CPU does not report the new firmware");
+    }
+    backlight();
+    log_printf("sub-CPU: open705 firmware running, identity '%s', crc %08x", ident, c);
+    scr(C_GREEN, "  installed (%s)", ident);
+}
+
+/* ------------------------------------------------------------------ step 5: bootloader */
+static void do_bootloader(void)
+{
+    char v[33];
+    memcpy(v, ((const struct blhdr *)(BLIMG + 0x400))->version, 32); v[32] = 0;
+    step = "bootloader";
+    scr(C_WHITE, "5 bootloader %s", v + 11);
+    if (bl_verdict == BL_SAME && !memcmp(XIP, BLIMG, STATE_OFF)) {
+        log_printf("bootloader: flash 0x000000-0x0EFFFF equals the package: not written"); scr(C_GREEN, "  already installed"); return;
+    }
+    if (bl_verdict != BL_WRITE) to_menu("bootloader: no write permission (internal)");   /* (step 2 refused every other case) */
+    memcpy(BLOLD, XIP, BL_REGION_LEN);                       /* the previous region: POWER 3 s on a failure writes it back */
+    if (memcmp(BLOLD, XIP, BL_REGION_LEN)) to_menu("bootloader: RAM copy of the old region differs - nothing written");
+    log_printf("bootloader: package flag + ALLOW_BL.TXT: writing '%s' over the radio's: 0x010000-0x0FFFFF, then block 0 (one copy: power cut = programmer)", v);
+    scr(C_YELLOW, "  writing - DO NOT SWITCH OFF");
+    bl_writing = 1; bl_changed = 1;
+    if (bl_write_loop(&bl_ops) != 0) {                       /* 1 = the previous bootloader is complete in flash again */
+        bl_writing = 0; bl_changed = 0;
+        to_menu("bootloader write failed; the previous bootloader was put back");
+    }
+    bl_writing = 0;
+    log_printf("bootloader: written (%u + %u blocks) and compared over 1 MiB", bl_nw1, bl_nw0);
+    if (sd_mounted && f_unlink("/OPEN705/ALLOW_BL.TXT") == FR_OK) log_printf("bootloader: \\OPEN705\\ALLOW_BL.TXT used and deleted");
+    scr(C_GREEN, "  written and verified");
+}
+
+/* ------------------------------------------------------------------ step 6: firmware-main */
+static void do_fwmain(void)
+{
+    const uint8_t *f = fw_data;
+    const struct fwm_hdr *h = (const struct fwm_hdr *)f;
+    uint32_t len = fw_len, nw = 0, ns = 0;
+    uint8_t d[32];
+    char v[33];
+    int r = -1;
+    memcpy(v, h->version, 32); v[32] = 0;
+    step = "firmware-main";
+    scr(C_WHITE, "6 firmware %s", v);
+    scr(C_YELLOW, "  writing - keep power on");
+    log_printf("firmware-main: writing '%s' (%u bytes) over this installer: header block erased first, written last", v, len);
+    for (int t = 0; t < 3 && r; t++) r = fl_write(FWM_OFF, len, ram_reader, (void *)f, FL_HDR_LAST, &nw, &ns);
+    if (r) { log_printf("firmware-main: write FAILED: %s", fl_err); to_menu("firmware-main write failed (recovery.dat installs again)"); }
+    fl_sha256(FWM_OFF + 256, h->len, d);
+    if (memcmp(XIP + FWM_OFF, f, len) || memcmp(d, h->sha, 32)) to_menu("firmware-main verify failed");
+    log_printf("firmware-main: %u blocks written, %u identical; flash = package, SHA-256 verified", nw, ns);
+    scr(C_GREEN, "  written and verified");
+}
+
+/* ------------------------------------------------------------------ entry */
+static void sd_up(void)
+{
+    int r = sd_init();
+    if (r) { log_printf("sd: init failed (%d)", r); return; }
+    if (f_mount(&fs, "", 1) != FR_OK) { log_printf("sd: FAT mount failed (FAT32 only)"); return; }
+    sd_mounted = 1;
+    f_mkdir("/OPEN705");
+    if (f_open(&logf, "/OPEN705/INSTALL.TXT", FA_WRITE | FA_OPEN_APPEND) == FR_OK) {
+        log_sd = 1;
+        { UINT bw; const char *m = "\r\n==== open705 installer ====\r\n"; f_write(&logf, m, (UINT)strlen(m), &bw);
+          if (ring_n == ring_w) f_write(&logf, ring, ring_w, &bw);         /* the lines logged before the card was up */
+          f_sync(&logf); }
+    }
+    log_printf("sd: card mounted, log \\OPEN705\\INSTALL.TXT %s", log_sd ? "open" : "NOT writable");
+}
+
+void fw_entry(uint32_t r0)
+{
+    (void)r0;
+    timebase_init();
+    led_init();
+    busy_led = 1;
+    log_printf("%s", inst_notice);
+    svblock_read();
+    screen_on();
+    sd_up();
+    check_bundle();
+    check_radio();
+    safety_copy();
+    do_sub();
+    do_bootloader();
+    do_fwmain();
+    step = "finish";
+    confirm_now();
+    safety_retire();
+    busy_led = 0; led_set(1);
+    log_printf("RESULT: OK: release %s installed - restarting into the bootloader -> firmware-main", P->version);
+    scr(C_GREEN, "7 done - restarting in 3 s");
+    scr_status(C_GREEN, "INSTALLED - restarting");
+    if (log_sd) { f_close(&logf); log_sd = 0; }
+    delay_ms(3000);
+    if (lcd_ok) { sub_backlight(0); lcd_power(0); }
+    plat_reset();
+}

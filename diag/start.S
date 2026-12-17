@@ -1,0 +1,229 @@
+/* open705 diagnostic firmware - entry, vectors, exception entry, setjmp/longjmp, cycle counter.
+ * Exception code is a copy of svc/start.S (the svc/fault mechanism), relinked for this image.
+ *
+ * Entry (hand-over contract of the open bootloader, also valid for `go 0x20100000` from the
+ * service monitor, which enters in SYS mode with its own USB break-in interrupt possibly armed):
+ * ARM state, any privileged mode, MMU + D-cache off, r0 = flags (0 from the bootloader).
+ * Nothing of the caller's state is relied on: mode, masks, VBAR, stacks are set here. */
+    .syntax unified
+    .arm
+    .section .head, "ax"
+    .global _start
+_start:
+    b     reset_h                       /* +0x00: entry = load address */
+    .ascii "O705DIAG"                   /* +0x04 */
+    .word  __image_end                  /* +0x0C */
+    .word  __bss_end                    /* +0x10 */
+    .word  0, 0, 0                      /* -> vectors at +0x20 (VBAR needs 32-byte alignment) */
+    .global vectors
+vectors:
+    ldr pc, [pc, #0x18]
+    ldr pc, [pc, #0x18]
+    ldr pc, [pc, #0x18]
+    ldr pc, [pc, #0x18]
+    ldr pc, [pc, #0x18]
+    ldr pc, [pc, #0x18]
+    ldr pc, [pc, #0x18]
+    ldr pc, [pc, #0x18]
+    .word reset_h, undef_h, svc_h, pabt_h, dabt_h, rsvd_h, irq_h, fiq_h
+
+    .text
+reset_h:
+    cpsid aif, #0x13
+    mov   r8, r0                        /* boot flags */
+    mov   r9, r1                        /* bootloader service block (or anything, from `go`) */
+    adr   r4, _start_ref                /* refuse to run anywhere but the link address */
+    ldr   r5, =_start_ref
+    cmp   r4, r5
+1:  bne   1b
+    ldr   r0, =vectors
+    mcr   p15, #0, r0, c12, c0, #0      /* VBAR */
+    mrc   p15, #0, r0, c1, c0, #0
+    bic   r0, r0, #0x2000               /* V = 0 */
+    bic   r0, r0, #0x5                  /* MMU, D-cache off */
+    mcr   p15, #0, r0, c1, c0, #0
+    isb
+    cps   #0x17
+    ldr   sp, =__stack_abt
+    cps   #0x1b
+    ldr   sp, =__stack_und
+    cps   #0x12
+    ldr   sp, =__stack_irq
+    cps   #0x11
+    ldr   sp, =__stack_fiq
+    cps   #0x1f
+    ldr   sp, =__stack_sys
+    cps   #0x13
+    ldr   sp, =__stack_svc
+    ldr   r0, =__bss_start
+    ldr   r1, =__bss_end
+    mov   r2, #0
+2:  cmp   r0, r1
+    strlo r2, [r0], #4
+    blo   2b
+    mov   r0, #0
+    mcr   p15, #0, r0, c7, c5, #0       /* ICIALLU */
+    mcr   p15, #0, r0, c7, c5, #6       /* BPIALL */
+    isb
+    mrc   p15, #0, r0, c1, c0, #0
+    orr   r0, r0, #0x1800               /* I-cache + branch prediction */
+    mcr   p15, #0, r0, c1, c0, #0
+    isb
+    mrc   p15, #0, r0, c9, c12, #0      /* PMU cycle counter: enable, divider off */
+    bic   r0, r0, #0x28
+    orr   r0, r0, #1
+    mcr   p15, #0, r0, c9, c12, #0
+    mov   r0, #0x80000000
+    mcr   p15, #0, r0, c9, c12, #1
+    isb
+    ldr   r0, =boot_r1
+    str   r9, [r0]
+    mov   r0, r8
+    bl    fw_main
+    b     .
+_start_ref:
+    .ltorg
+
+    .global ccnt_read, ccnt_ret
+/* Time base. ccnt_read() returns a free-running count in units of 1/384 MHz, as every delay in the reused
+ * sources expects, but derived from OSTM1 (free-running on P0 = 32 MHz, x12): the PMU cycle counter is not
+ * a clock on every platform (QEMU counts it at 1 GHz of virtual time, a real core stops it in WFI).
+ * The 32-bit product is accumulated from OSTM differences so it wraps cleanly. Fallback to the PMU
+ * counter when OSTM1 does not count (timebase_init() in plat.c sets ccnt_use_pmu). IRQs are masked. */
+ccnt_read:
+    ldr   r2, =ccnt_state
+    ldr   r3, [r2, #8]                  /* ccnt_use_pmu */
+    cmp   r3, #0
+    bne   1f
+    ldr   r1, =0xFCFEC404               /* OSTM1 CNT */
+    ldr   r0, [r1]
+    ldr   r3, [r2]                      /* last CNT */
+    str   r0, [r2]
+    sub   r0, r0, r3
+    add   r0, r0, r0, lsl #1
+    ldr   r3, [r2, #4]                  /* accumulated count */
+    add   r0, r3, r0, lsl #2
+    str   r0, [r2, #4]
+    b     ccnt_ret
+1:  mrc   p15, #0, r0, c9, c13, #0
+ccnt_ret:
+    bx    lr
+    .ltorg
+    .global pmu_read
+pmu_read:
+    mrc   p15, #0, r0, c9, c13, #0
+    bx    lr
+
+    .global icache_flush
+icache_flush:
+    mov   r0, #0
+    mcr   p15, #0, r0, c7, c5, #0
+    mcr   p15, #0, r0, c7, c5, #6
+    dsb
+    isb
+    bx    lr
+
+    .global read_dfsr, read_dfar, read_ifsr, read_ifar
+read_dfsr: mrc p15, #0, r0, c5, c0, #0
+    bx lr
+read_dfar: mrc p15, #0, r0, c6, c0, #0
+    bx lr
+read_ifsr: mrc p15, #0, r0, c5, c0, #1
+    bx lr
+read_ifar: mrc p15, #0, r0, c6, c0, #2
+    bx lr
+
+/* ---------------- exceptions (svc/start.S) ---------------- */
+    .macro EXC name, kind, adj_arm, adj_thumb, stack
+\name:
+    ldr   sp, =\stack
+    stmfd sp!, {r0, r1}
+    mrs   r1, spsr
+    tst   r1, #0x20
+    subeq lr, lr, #\adj_arm
+    subne lr, lr, #\adj_thumb
+    mov   r0, #\kind
+    b     exc_common
+    .endm
+
+    EXC undef_h, 1, 4, 2, __stack_und
+    EXC svc_h,   2, 4, 2, __stack_svc_exc
+    EXC pabt_h,  3, 4, 4, __stack_abt
+    EXC dabt_h,  4, 8, 8, __stack_abt
+    EXC rsvd_h,  5, 4, 4, __stack_abt
+    EXC irq_h,   6, 4, 4, __stack_irq
+    EXC fiq_h,   7, 4, 4, __stack_fiq
+
+exc_common:
+    stmfd sp!, {r0}
+    ldr   r0, =exc_regs
+    str   lr, [r0, #60]
+    str   r1, [r0, #64]
+    add   r1, r0, #8
+    stmia r1, {r2-r12}
+    ldmfd sp!, {r4}
+    ldmfd sp!, {r2, r3}
+    str   r2, [r0, #0]
+    str   r3, [r0, #4]
+    ldr   r1, [r0, #64]
+    and   r2, r1, #0x1f
+    cmp   r2, #0x10
+    moveq r2, #0x1f
+    mrs   r3, cpsr
+    and   r5, r3, #0x1f
+    cmp   r5, r2
+    beq   1f
+    bic   r5, r3, #0x1f
+    orr   r5, r5, r2
+    msr   cpsr_c, r5
+    mov   r6, sp
+    mov   r7, lr
+    msr   cpsr_c, r3
+    str   r6, [r0, #52]
+    str   r7, [r0, #56]
+1:  mov   r1, r4
+    bl    fault_c
+    .global exc_resume
+exc_resume:
+    ldr   r0, =exc_regs
+    ldr   r1, [r0, #64]
+    msr   spsr_cxsf, r1
+    and   r2, r1, #0x1f
+    cmp   r2, #0x10
+    moveq r2, #0x1f
+    mrs   r3, cpsr
+    and   r5, r3, #0x1f
+    cmp   r5, r2
+    beq   1f
+    bic   r5, r3, #0x1f
+    orr   r5, r5, r2
+    ldr   r6, [r0, #52]
+    ldr   r7, [r0, #56]
+    msr   cpsr_c, r5
+    mov   sp, r6
+    mov   lr, r7
+    msr   cpsr_c, r3
+1:  ldr   lr, [r0, #60]
+    ldmia r0, {r0-r12}
+    movs  pc, lr
+
+    .section .bss
+    .balign 8
+    .space 1024
+__stack_svc_exc:
+    .text
+
+    .global svc_setjmp, svc_longjmp
+svc_setjmp:
+    mrs   r1, cpsr
+    stmia r0, {r1, r4-r11, sp, lr}
+    mov   r0, #0
+    bx    lr
+svc_longjmp:
+    ldr   r2, [r0]
+    msr   cpsr_c, r2
+    ldmia r0, {r2, r4-r11, sp, lr}
+    movs  r0, r1
+    moveq r0, #1
+    bx    lr
+    .ltorg

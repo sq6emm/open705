@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""fontgen_fw.py TTF OUT.h - the product's UI fonts (M1.5 / v08 / v09): exactly tools/fontgen.py's seven fonts (same order, same
+rasterization) plus "big_b", the list font (big, 19 px) in a bold weight (wght 800) for the current value of a choice list, and, in
+every text font, code 0x7F = U+2264 "less than or equal" (the S-meter at or below its floor: "\\x7f" in C strings). Kept apart from
+tools/fontgen.py so that diag's font header (build/fonts/ui_fonts.h) stays byte-identical; output build/fonts_fw/."""
+import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+import fontgen
+LE = "\x7f"
+fontgen.FONTS = [(n, w, s, c + LE if c == fontgen.ASCII else c) for n, w, s, c in fontgen.FONTS] + [("big_b", 800, 19, fontgen.ASCII + LE)]
+_raster = fontgen.raster
+fontgen.raster = lambda f, ch, tab_w=None: _raster(f, "≤" if ch == LE else ch, tab_w)
+if __name__ == "__main__":
+    fontgen.main()

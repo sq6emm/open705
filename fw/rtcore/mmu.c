@@ -1,0 +1,86 @@
+/* open705 product firmware - MMU flat map + L1 D-cache for the decoders (docs/M3_PLAN.md blocker 2, WP1).
+ *
+ * One flat 4096 x 1 MiB section table (VA = PA), enabled ONCE after confirm() has returned (main.c loop_pass), never before:
+ * a start that dies in this step still counts as confirmed, but the bootloader's contract (nothing cached, 0x20000000-0x20004FFF
+ * untouched before confirm) holds. L2 (PL310) stays off.
+ *   0x201, 0x202  IMAGE (code, rodata, data)         normal write-back write-allocate (0x85C06, the bootloader's RAM attribute)
+ *   0x207, 0x208  digi arena (libdigi .bss + decoders) normal write-back write-allocate
+ *   everything else                                  strongly ordered (as with the MMU off): BSS, the API / IQ rings (DMA),
+ *                                                    LCD buffers, stacks, peripherals, the SPI flash window
+ * Strongly ordered is mapped WITHOUT XN (0xC02): nothing executes there on the radio, but the emulator's call stubs live at
+ * 0x209E0000. Nothing DMA-reads or -writes the two cached ranges (fw has no DMA into IMAGE; the IQ DMA writes the RING range).
+ * Build switch MMU=0 (fw/Makefile -DMMU_ENABLE=0): never enabled - the M2 behaviour. Console / tests: mmu_on(), mmu_sctlr. */
+#include "rt.h"
+
+#ifndef MMU_ENABLE
+#define MMU_ENABLE 1
+#endif
+#define SEC_SO 0x00000C02u                  /* section, AP = 11, TEX 000 C 0 B 0 = strongly ordered */
+#define SEC_WB 0x00085C06u                  /* section, AP = 11, TEX 101 C 0 B 1 = normal WB-WA inner + outer (boot/stage.c secs[]) */
+
+static uint32_t mmu_tt[4096] __attribute__((aligned(16384)));       /* in .bss (strongly ordered: non-cacheable table walks) */
+static int mmu_enabled;
+uint32_t mmu_sctlr, mmu_enable_us;          /* SCTLR after the switch, cycles of the switch / 384 (tests, console) */
+
+#define MRC(op1, crn, crm, op2, v) __asm__ volatile("mrc p15, " #op1 ", %0, " #crn ", " #crm ", " #op2 : "=r"(v))
+#define MCR(op1, crn, crm, op2, v) __asm__ volatile("mcr p15, " #op1 ", %0, " #crn ", " #crm ", " #op2 :: "r"(v) : "memory")
+#define DSB() __asm__ volatile("dsb" ::: "memory")
+#define ISB() __asm__ volatile("isb" ::: "memory")
+
+/* invalidate every data / unified cache level up to the Level of Coherency by set / way (ARM ARM B4.2.1; the same procedure
+ * as boot/stage.c, written again here): the A9's L1 D-cache content is UNKNOWN until invalidated */
+static void dcache_invalidate_all(void)
+{
+    uint32_t clidr, loc;
+    MRC(1, c0, c0, 1, clidr);
+    loc = (clidr >> 24) & 7u;
+    for (uint32_t lv = 0; lv < loc; lv++) {
+        uint32_t ccsidr, ctype = (clidr >> (3u * lv)) & 7u, l, ways, sets, a;
+        if (ctype < 2u) continue;
+        MCR(2, c0, c0, 0, lv << 1); ISB();
+        MRC(1, c0, c0, 0, ccsidr);
+        l = (ccsidr & 7u) + 4u; ways = (ccsidr >> 3) & 0x3FFu; sets = (ccsidr >> 13) & 0x7FFFu;
+        a = ways ? (uint32_t)__builtin_clz(ways) : 0u;
+        for (int32_t s = (int32_t)sets; s >= 0; s--)
+            for (int32_t w = (int32_t)ways; w >= 0; w--)
+                MCR(0, c7, c6, 2, ((uint32_t)w << a) | ((uint32_t)s << l) | (lv << 1));       /* DCISW */
+    }
+    DSB();
+}
+
+static void table_fill(void)
+{
+    for (uint32_t i = 0; i < 4096u; i++) mmu_tt[i] = (i << 20) | SEC_SO;
+    for (uint32_t i = 0x201u; i <= 0x202u; i++) mmu_tt[i] = (i << 20) | SEC_WB;
+    for (uint32_t i = 0x207u; i <= 0x208u; i++) mmu_tt[i] = (i << 20) | SEC_WB;
+}
+
+void mmu_after_confirm(void)
+{
+    uint32_t cpsr, v, c0;
+    if (!MMU_ENABLE || mmu_enabled || !boot_confirmed()) return;
+    mmu_enabled = 1;
+    c0 = ccnt_read();
+    table_fill();
+    __asm__ volatile("mrs %0, cpsr" : "=r"(cpsr)); __asm__ volatile("cpsid if" ::: "memory");     /* (the 1 kHz tick) */
+    DSB();
+    dcache_invalidate_all();
+    v = 0; MCR(0, c8, c7, 0, v);            /* TLBIALL */
+    MCR(0, c7, c5, 0, v);                   /* ICIALLU */
+    MCR(0, c7, c5, 6, v);                   /* BPIALL */
+    DSB(); ISB();
+    MCR(0, c2, c0, 2, v);                   /* TTBCR = 0: TTBR0 only, 16 KiB table */
+    v = (uint32_t)mmu_tt; MCR(0, c2, c0, 0, v);     /* TTBR0: non-cacheable walks */
+    v = 1; MCR(0, c3, c0, 0, v);            /* DACR: domain 0 client (the AP bits apply) */
+    ISB();
+    MRC(0, c1, c0, 0, v);
+    v |= 0x1u | 0x4u | 0x800u | 0x1000u;    /* M, C (+ Z, I already on) */
+    MCR(0, c1, c0, 0, v);
+    ISB();
+    MRC(0, c1, c0, 0, mmu_sctlr);
+    __asm__ volatile("msr cpsr_c, %0" :: "r"(cpsr) : "memory");
+    mmu_enable_us = (ccnt_read() - c0) / (CPU_HZ / 1000000u);
+    log_printf("mmu: flat map on, D-cache on (IMAGE 0x201-0x202 + arena 0x207-0x208 write-back, the rest strongly ordered), SCTLR %08x, %u us",
+               mmu_sctlr, mmu_enable_us);
+}
+int mmu_on(void) { return mmu_enabled; }

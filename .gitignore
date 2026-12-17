@@ -1,0 +1,32 @@
+# build outputs (everything is rebuilt by the build scripts / ci/build.sh)
+build/
+out/
+dist/
+subcpu/build/
+subcpu/out/
+ifdsp/tools/sharc/examples/build/
+__pycache__/
+*.pyc
+*.log
+
+# ICOM's own files and anything derived from them: never in this repository
+inputs/
+# disassembly listings of ICOM code (local reference for the sub-CPU work only)
+subcpu/ref/
+
+# third-party documents we may not redistribute (see docs/DATASHEETS.md)
+fpga/docs/datasheets/
+ifdsp/docs/datasheets/
+*.pdf
+third_party/fatfs/
+docs/ui_ref/ref_3d_spectrum_aethersdr.jpg
+
+# local bench tools and notes of the development host
+tools/bench/
+remote.sh
+docs/MORNING_*.md
+docs/OWNER_SESSION_*.md
+docs/PLAN_POINTER.md
+docs/REVIEW_RELEASE_FABLE.md
+docs/INSTRUKCJA_*.md
+.claude/

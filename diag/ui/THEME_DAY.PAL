@@ -1,0 +1,18 @@
+# DAY - the owner's "01 Main" palette (docs/ui_ref/Main.dc.html). name #RRGGBB; colours a layout names (fg= bg= bd=)
+bg     #0B0F14
+text   #E8EEF4
+dim    #93A1B2
+line   #243040
+accent #FFB224
+cyan   #5CC8F5
+key    #121923
+keyb   #243040
+scope  #0E141C
+wf     #08101A
+hz     #B9C4D0
+barbg  #121923
+fill   #1F3C4C
+shade  #2A261C
+sel    #1A2330
+wfhi   #FFE7A8
+keyon  #1F3C4C

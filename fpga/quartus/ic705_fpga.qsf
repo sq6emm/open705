@@ -1,0 +1,201 @@
+# IC521 (Cyclone 10 LP 10CL025ZU256I8G) pin and device settings.
+# Balls from the IC-705 Service Manual p.83 (docs/research/fpga_design_spec.md). Balls marked [G]
+# in ic705_fpga_top.v are hidden stubs in the SM whose net is our assumption. Bank voltages [C]:
+# banks 2/3 = 1.8 V, all others 3.3 V. NOT for programming a real radio.
+set_global_assignment -name FAMILY "Cyclone 10 LP"
+set_global_assignment -name DEVICE 10CL025ZU256I8G
+set_global_assignment -name TOP_LEVEL_ENTITY ic705_fpga_top
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name SEARCH_PATH ../rtl
+set_global_assignment -name SDC_FILE ic705_fpga.sdc
+set_global_assignment -name MIN_CORE_JUNCTION_TEMP "-40"
+set_global_assignment -name MAX_CORE_JUNCTION_TEMP 100
+set_global_assignment -name NOMINAL_CORE_SUPPLY_VOLTAGE 1.0V
+# configuration: passive serial from the main CPU (MSEL = 100), compressed (the CPU sends 512 KiB)
+# 2026-12-07: the scheme is now stated. Without it Quartus assumes Active Serial and the fit makes
+# DCLK (ball H1 = RBT_CK, shared with CPU P4_0 and IC553 SCK: SM p83 735 150 230 135) an output
+# driving ground after configuration. DATA0 (H2 = RBT_DI, same crop), DATA1/ASDO (C1) and
+# FLASH_nCE (D2) (both crossed = not connected on the same crop) are inputs after configuration.
+# CYCLONEII_CONFIGURATION_SCHEME is silently ignored for this family. Checked after every fit by
+# check_pins.py --full (build.sh).
+set_global_assignment -name CYCLONEIII_CONFIGURATION_SCHEME "PASSIVE SERIAL"
+set_global_assignment -name RESERVE_DCLK_AFTER_CONFIGURATION "USE AS PROGRAMMING PIN"
+set_global_assignment -name RESERVE_DATA1_AFTER_CONFIGURATION "AS INPUT TRI-STATED"
+set_global_assignment -name RESERVE_FLASH_NCE_AFTER_CONFIGURATION "AS INPUT TRI-STATED"
+set_global_assignment -name STRATIX_DEVICE_IO_STANDARD "3.3-V LVCMOS"
+set_global_assignment -name ON_CHIP_BITSTREAM_DECOMPRESSION ON
+set_global_assignment -name GENERATE_RBF_FILE ON
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS_WEAK_PULLUP "AS INPUT TRI-STATED WITH WEAK PULL-UP"
+set_global_assignment -name CYCLONEII_RESERVE_NCEO_AFTER_CONFIGURATION "USE AS REGULAR IO"
+set_global_assignment -name RESERVE_DATA0_AFTER_CONFIGURATION "AS INPUT TRI-STATED"
+set_global_assignment -name ENABLE_INIT_DONE_OUTPUT OFF
+set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"
+set_global_assignment -name VERILOG_INPUT_VERSION VERILOG_2001
+set_global_assignment -name VERILOG_FILE ../rtl/ic705_fpga_top.v
+set_global_assignment -name VERILOG_FILE ../rtl/ic705_core.v
+set_global_assignment -name VERILOG_FILE ../rtl/timing.v
+set_global_assignment -name VERILOG_FILE ../rtl/dcsync.v
+set_global_assignment -name VERILOG_FILE ../rtl/adc_capture.v
+set_global_assignment -name VERILOG_FILE ../rtl/nco.v
+set_global_assignment -name VERILOG_FILE ../rtl/cic_dec.v
+set_global_assignment -name VERILOG_FILE ../rtl/fir_dec.v
+set_global_assignment -name VERILOG_FILE ../rtl/ddc.v
+set_global_assignment -name VERILOG_FILE ../rtl/fir_int.v
+set_global_assignment -name VERILOG_FILE ../rtl/cic_int.v
+set_global_assignment -name VERILOG_FILE ../rtl/duc.v
+set_global_assignment -name VERILOG_FILE ../rtl/hz2inc.v
+set_global_assignment -name VERILOG_FILE ../rtl/fplink_rx.v
+set_global_assignment -name VERILOG_FILE ../rtl/cmd_snoop.v
+set_global_assignment -name VERILOG_FILE ../rtl/dsp_links.v
+set_global_assignment -name VERILOG_FILE ../rtl/boot_ctrl.v
+set_global_assignment -name VERILOG_FILE ../rtl/cic_var.v
+set_global_assignment -name VERILOG_FILE ../rtl/scope_ddc.v
+set_global_assignment -name VERILOG_FILE ../rtl/scope_link.v
+set_global_assignment -name VERILOG_FILE ../rtl/fm_disc.v
+set_global_assignment -name VERILOG_FILE ../rtl/wfm_rx.v
+set_global_assignment -name VERILOG_FILE ../rtl/mclk_gen.v
+set_global_assignment -name VERILOG_FILE ../rtl/dbg_port.v
+set_global_assignment -name VERILOG_MACRO "IC705_SYNTH=1"
+set_global_assignment -name SEARCH_PATH ../rtl
+set_location_assignment PIN_T9 -to CLK64
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLK64
+set_location_assignment PIN_T8 -to ADC_DCO
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_DCO
+# ADC bit order REVERSED on 2026-12-08 from the M3 discovery run (out/radio2/fpga_disc.txt, M2_DISCOVERY
+# 11): R3 = D15_D14 (MSB pair, toggles at exactly fs), T3 / R5 / T5 static, R6 = D7_D6 (exactly fs),
+# T6 / R7 / T7 the noisy low pairs. The array order of the layout (audit 2.3) allows only this or the
+# old order; the old one is contradicted (its LSB pair would be a clean clock with three static pairs
+# above it). ADC_D[k] = pins D(2k+1)_D(2k).
+set_location_assignment PIN_T7 -to ADC_D[0]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_D[0]
+set_location_assignment PIN_R7 -to ADC_D[1]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_D[1]
+set_location_assignment PIN_T6 -to ADC_D[2]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_D[2]
+set_location_assignment PIN_R6 -to ADC_D[3]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_D[3]
+set_location_assignment PIN_T5 -to ADC_D[4]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_D[4]
+set_location_assignment PIN_R5 -to ADC_D[5]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_D[5]
+set_location_assignment PIN_T3 -to ADC_D[6]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_D[6]
+set_location_assignment PIN_R3 -to ADC_D[7]
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_D[7]
+set_location_assignment PIN_P1 -to ADC_OR
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_OR
+set_location_assignment PIN_P2 -to ADC_CSB
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_CSB
+set_location_assignment PIN_J2 -to ADC_SCLK
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_SCLK
+set_location_assignment PIN_J1 -to ADC_SDIO
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_SDIO
+set_location_assignment PIN_N1 -to ADC_N1
+set_instance_assignment -name IO_STANDARD "1.8 V" -to ADC_N1
+# DAC_D[i] = the i-th ball along the resistor arrays R491..R493 (SCHEMATIC_AUDIT 2.3, p.61): R11 T11 R12 T12
+# R13 T13 T14 T15 R16 P16 N15 N16; the AD9706 data pins run DB0..DB11 in order round the package (DATASHEET_CHECK
+# 13), so DB(i) = DAC_D[i] (forward) or DAC_D[11 - i] (reversed): chosen at run time (word AA, ic705_fpga_top.v)
+set_location_assignment PIN_R11 -to DAC_D[0]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[0]
+set_location_assignment PIN_T11 -to DAC_D[1]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[1]
+set_location_assignment PIN_R12 -to DAC_D[2]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[2]
+set_location_assignment PIN_T12 -to DAC_D[3]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[3]
+set_location_assignment PIN_R13 -to DAC_D[4]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[4]
+set_location_assignment PIN_T13 -to DAC_D[5]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[5]
+set_location_assignment PIN_T14 -to DAC_D[6]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[6]
+set_location_assignment PIN_T15 -to DAC_D[7]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[7]
+set_location_assignment PIN_R16 -to DAC_D[8]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[8]
+set_location_assignment PIN_P16 -to DAC_D[9]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[9]
+set_location_assignment PIN_N15 -to DAC_D[10]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[10]
+set_location_assignment PIN_N16 -to DAC_D[11]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DAC_D[11]
+set_location_assignment PIN_K15 -to FP_STB
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to FP_STB
+set_location_assignment PIN_K16 -to FP_CLK
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to FP_CLK
+set_location_assignment PIN_L16 -to FP_TXD
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to FP_TXD
+set_location_assignment PIN_A4 -to DSPCS
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DSPCS
+set_location_assignment PIN_B5 -to DSPR
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DSPR
+set_location_assignment PIN_A5 -to DSPCK
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DSPCK
+set_location_assignment PIN_A7 -to PSVS
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to PSVS
+set_location_assignment PIN_D14 -to HSK0
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HSK0
+set_location_assignment PIN_A2 -to MCLK
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to MCLK
+set_location_assignment PIN_A3 -to FRM
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to FRM
+set_location_assignment PIN_B3 -to BCLK
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to BCLK
+set_location_assignment PIN_C2 -to DFR_WFM
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DFR_WFM
+set_location_assignment PIN_D1 -to DFR_RXIF
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DFR_RXIF
+set_location_assignment PIN_G2 -to DFR_SCIF
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DFR_SCIF
+set_location_assignment PIN_G1 -to DFX_TXIF
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DFX_TXIF
+set_location_assignment PIN_B10 -to RBT_CS
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_CS
+set_location_assignment PIN_A10 -to RBT_CK
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_CK
+set_location_assignment PIN_B11 -to RBT_DO
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_DO
+set_location_assignment PIN_A11 -to RBT_DI
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_DI
+set_location_assignment PIN_B12 -to RBT_CS_DV
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_CS_DV
+set_location_assignment PIN_A12 -to RBT_CK_DV
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_CK_DV
+set_location_assignment PIN_B13 -to RBT_DO_DV
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_DO_DV
+set_location_assignment PIN_A13 -to RBT_DI_DV
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_DI_DV
+set_location_assignment PIN_D9 -to RBT_DO_IF
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_DO_IF
+set_location_assignment PIN_C9 -to RBT_DI_IF
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_DI_IF
+set_location_assignment PIN_B4 -to RBT_CK_IF
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_CK_IF
+set_location_assignment PIN_B7 -to RBT_CS_IF
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to RBT_CS_IF
+set_location_assignment PIN_C14 -to SCS_ADC
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to SCS_ADC
+set_location_assignment PIN_B6 -to DCCLK1_P
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DCCLK1_P
+set_location_assignment PIN_A6 -to DCCLK1_N
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DCCLK1_N
+set_location_assignment PIN_F8 -to DCCLK2_P
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DCCLK2_P
+set_location_assignment PIN_E8 -to DCCLK2_N
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to DCCLK2_N
+set_location_assignment PIN_C15 -to AMS
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to AMS
+set_location_assignment PIN_C16 -to HF_FILS
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HF_FILS
+set_location_assignment PIN_G16 -to NASBS
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to NASBS
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DAC_D[*]
+# FAST_INPUT_REGISTER removed 2026-12-08: an I/O register samples ON the data transition (edge-aligned AD9266, see .sdc)
+set_global_assignment -name VERILOG_FILE ../rtl/adc_spi.v
+# bank-2 candidates (J2 J1 N1 P2 P1): driven only while adc_spi.v writes the AD9266; weakest drive,
+# so a wrong candidate against an ADC output (e.g. OR) stays a few mA (2026-12-09)
+set_instance_assignment -name CURRENT_STRENGTH_NEW 2MA -to ADC_SCLK
+set_instance_assignment -name CURRENT_STRENGTH_NEW 2MA -to ADC_SDIO
+set_instance_assignment -name CURRENT_STRENGTH_NEW 2MA -to ADC_N1
+set_instance_assignment -name CURRENT_STRENGTH_NEW 2MA -to ADC_CSB
+set_instance_assignment -name CURRENT_STRENGTH_NEW 2MA -to ADC_OR

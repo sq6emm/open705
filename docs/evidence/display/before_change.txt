@@ -1,0 +1,10 @@
+FAIL display/budget   {"image_bytes": 82372, "image_budget": 163840, "image_end": "200191c4", "bss": "20045000-200b0fc8", "bss_bytes": 442312, "bss_free": 192568, "frame_buffer": "00000000", "secs": 0.0}
+FAIL display/boot     {"error": "TypeError: Board.__init__() got an unexpected keyword argument 'display'", "tb": ["                  ^^^^^^^^^^", "  File \"/work/emu/uimodel/test_display.py\", line 204, in t_boot", "    s = Sessi
+FAIL display/cmd      {"error": "TypeError: Board.__init__() got an unexpected keyword argument 'display'", "tb": ["                  ^^^^^^^^^^", "  File \"/work/emu/uimodel/test_display.py\", line 235, in t_cmd", "    s = Sessio
+FAIL display/reset    {"error": "TypeError: Board.__init__() got an unexpected keyword argument 'display'", "tb": ["                  ^^^^^^^^^^", "  File \"/work/emu/uimodel/test_display.py\", line 263, in t_reset", "    s = Sess
+FAIL display/dead     {"error": "TypeError: Board.__init__() got an unexpected keyword argument 'display'", "tb": ["                  ^^^^^^^^^^", "  File \"/work/emu/uimodel/test_display.py\", line 340, in t_dead", "    s = Sessi
+FAIL display/fault    {"error": "TypeError: Board.__init__() got an unexpected keyword argument 'display'", "tb": ["                  ^^^^^^^^^^", "  File \"/work/emu/uimodel/test_display.py\", line 377, in t_fault", "    s = Sess
+FAIL display/go       {"error": "TypeError: Board.__init__() got an unexpected keyword argument 'display'", "tb": ["                  ^^^^^^^^^^", "  File \"/work/emu/uimodel/test_display.py\", line 393, in t_go", "    s = Session
+FAIL display/exits    {"error": "TypeError: Machine.__init__() got an unexpected keyword argument 'ui'", "tb": ["                  ^^^^^^^^^^", "  File \"/work/emu/uimodel/test_display.py\", line 298, in t_exits", "    m0, _, _ = 
+FAIL display/sdflags  {"error": "TypeError: Machine.__init__() got an unexpected keyword argument 'ui'", "tb": ["                  ^^^^^^^^^^", "  File \"/work/emu/uimodel/test_display.py\", line 419, in t_sdflags", "    m, fl, r 
+TOTAL display: 0/9 passed

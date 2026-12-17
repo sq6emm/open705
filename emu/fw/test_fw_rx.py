@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+"""Emulation tests of the product firmware's receiver (fw/rtcore/rx.c, rfpath.c, images.c on drv/dspfpga, drv/ifdsp, drv/rf_bus,
+drv/subcpu): group `fw`, suite `fw-rx` (docs/PRODUCT_FW_PLAN.md 5.1: the relevant cases of test_m_radio / test_m_ifdsp ported
+to API calls).
+
+    ./dk.sh test python3 emu/fw/test_fw_rx.py [test ...]
+
+Rig: emu/fw/rxrig.py (our FPGA OWN18 and IF-DSP 24D from the image's own built-in copies, the receiver model of test_m_ifdsp,
+the open sub-CPU firmware 2.x, the RF / PA chains of rfrig). Commands go in through the image's second ring pair
+(emu/fw/fwrig.Port) exactly as the application sends its own; the application itself starts the receiver after confirm().
+Expected DSP words are the STOCK values of test_m_ifdsp (MODES / CONTROLS), not the firmware's tables; word 01 carries bit 14
+(receiver audio to the USB codec, on by default as in diag's RADIO)."""
+import json, os, re, struct, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import rxrig, test_fw_boot as tb
+import fwrig as F
+from fwrig import Port
+import test_m_ifdsp as ti
+import dsprig
+
+TESTS = {}
+def test(f): TESTS[f.__name__[2:]] = f; return f
+ok = tb.ok
+OUT = os.path.join(ROOT, "out", "fw_test")
+G_CLOSED, G_OPEN, G_HOLDW = 0x01845650, 0x01845E50, 0x01845651         # word 01 with bit 14 (USB AF)
+
+def mark(s): return len(s.board.dspfpga.words)
+def wire(s, m=0): return [w for w in s.board.dspfpga.words[m:] if w not in (0x80000000, 0xFFFFFFFF, 0xE0000010) and w >> 24 != 0x6C]   # (API 0.3: 6C = the scope stream the application opens at RX start, re-sent by the RT-core; v13: E0000010 = the PAVG read at the meter rate)
+def hx(ws): return " ".join("%08x" % w for w in ws)
+
+def step(s, p, ty, payload, want, bad, what=None, status=F.OK, t=0.05):
+    """one command: its ACK status and exactly the words `want` on RSPI3 (None = do not look at the words)"""
+    m = mark(s)
+    st, d, ans = p.call(ty, payload, t=t)
+    got = wire(s, m)
+    ok(st == status, "%s: ACK %s, want %s" % (what or hex(ty), F.ST_NAME[st] if st is not None else None, F.ST_NAME[status]), bad)
+    if want is not None: ok(got == want, "%s: words %s, want %s" % (what or hex(ty), hx(got), hx(want)), bad)
+    return got
+
+def sane(s, bad, rx_on=True):
+    m = s.m
+    ok(not m.violations, "violations: %s" % m.violations[:4], bad)
+    ok(not getattr(m, "exc_log", None), "CPU exceptions: %s" % [(k, "%08x" % p) for k, p, a in getattr(m, "exc_log", [])[:3]], bad)
+    ok(s.wdt_reset_at is None, "watchdog reset at %s" % s.wdt_reset_at, bad)
+    errs = [e for e in s.board.ifdsp.errors if "(7e000000)" not in e and "(7e09" not in e and "opcode 6c " not in e]       # 7E 00: the capability query, 6C: the scope stream (API 0.3) - OUR program only; v21: 7E 09 the receive equalizer
+    ok(not errs, "IF-DSP word errors: %s" % errs[:3], bad)
+    ok(not s.board.sub.txs and not s.board.tx_seen, "transmit seen: TXS %s %s" % (s.board.sub.txs, s.board.tx_seen), bad)
+    tb.eeprom_ok(s, bad)                            # (20261216v03: the settings store may write block S)
+    ok("fba1a1fe" not in s.board.sub.frames_all, "sub-CPU put into ICOM's operate mode (FB A1)", bad)
+    ok(s.u32("rx_refused_n") == 0, "words refused by the receive guard: %d" % s.u32("rx_refused_n"), bad)
+    if not rx_on:
+        ok(not s.board.pwrs_on, "PWRS left on", bad)
+        bad += [x for x in dsprig.idle_problems(s) if not ("IF-DSP word errors" in x and all("(7e000000)" in e or "(7e09" in e or "opcode 6c " in e for e in s.board.ifdsp.errors))]
+
+def tuning_word(hz): return hz if hz < 25000000 else hz % 1000000 + 25162000
+def png(s, name):
+    os.makedirs(OUT, exist_ok=True)
+    if s.board.framebuffer: rxrig.tb.rig.ub.write_png(os.path.join(OUT, name), *s.board.framebuffer(s.m.mem))
+
+
+@test
+def t_start():
+    """after confirm() the application starts the receiver (RX_START): our FPGA (370173 bytes, CONF_DONE, user mode) and IF-DSP
+    (104568 bytes, crc c56bcd3c) from the image's own copies, the stock start block, identity, the tuning word by FD 15 of the
+    open sub firmware, the 40 m receive frames (rfrig: RF 00 1d 4c 48 32), audible from the start (20261215v06, owner: the radio
+    starts UNMUTED; bootmute=0, af=51 built in: the gate open, word 01 = ..5E50, words 50 / 52 with AF 51 already in the start
+    block), EV_STATE RUNNING / TUNED / not MUTED in the application, the S-meter at 8 Hz. (bootmute=1, the night rule: t_start_bootmute)"""
+    s = rxrig.session(); bad = []; b = s.board; fb = b.dspfpga
+    a = rxrig.app_state(s); log = s.ram_log()
+    ok(a["rx_status"] == F.OK and a["rx"] == F.RX_RUNNING, "app: %s" % a, bad)
+    ok(a["flags"] & 0x10 and not a["flags"] & 0x01 and a["hz"] == 7074000 and a["band"] == 4 and a["filter"] == 2 and a["mode"] == F.MODE["USB"], "state %s" % a, bad)
+    ok(fb.fpga.design == "icom" and fb.fpga.conf_done and fb.fpga.clocks == (385753 if rxrig.TXB else 370173), "FPGA: %s %s %s" % (fb.fpga.design, fb.fpga.conf_done, fb.fpga.clocks), bad)
+    ok("boot stream accepted: 104568 bytes" in " ".join(t for k, t in fb.trace if k == "sharc") or b.sharc.n >= 104568, "SHARC: %s" % [t for k, t in fb.trace if k == "sharc"][-3:], bad)
+    ok(("images: open705 FPGA OWN18T 385753 bytes crc32 1b367ea5, open705 IF-DSP 25Q 127392 bytes crc32 e6370b05" if rxrig.TXB else "images: open705 FPGA OWN18 370173 bytes crc32 047e888d, open705 IF-DSP 24D 104568 bytes crc32 c56bcd3c") in log, "images line", bad)   # M2: TX_BUILD=1 = the transmit pair
+    ok(b.sub.fp_words[-1:] == [7074000] and b.sub.lo[-1:] == [0], "tuning: %s %s" % (b.sub.fp_words, b.sub.lo), bad)
+    ok(any(f[1] == "rf" and f[2] == bytes.fromhex("001d4c4832") for f in b.rfbus.frames), "40 m RF frame missing: %s" % [f[2].hex() for f in b.rfbus.frames if f[1] == "rf"][-3:], bad)
+    p = b.ifdsp.p
+    ok(p.get(0x01) == G_OPEN and p.get(0x50) == 0x50808033 and p.get(0x52) == 0x52808033 and p.get(0x13) == 0x13011454, "start words: 01 %08x 50 %08x 13 %08x" % (p.get(0x01, 0), p.get(0x50, 0), p.get(0x13, 0)), bad)
+    ok("rx: on 7074000 Hz USB FIL2, AF 51;" in log and "MUTED" not in log, "rx: on line: %s" % [l for l in log.splitlines() if "rx: on" in l], bad)
+    ok(s.u32("rad_bootmute") == 0 and s.u32("rad_af") == 51 and s.u32("rad_muted") == 0, "application: bootmute %d AF %d muted %d" % (s.u32("rad_bootmute"), s.u32("rad_af"), s.u32("rad_muted")), bad)
+    ok(a["have_meter"] and a["raw"] > 200, "S-meter not in the application: %s" % a, bad)
+    polls0 = b.sharc.polls; s.run_for(1.0)
+    ok(18 <= b.sharc.polls - polls0 <= 30, "polls a second (two status polls + one PAVG read (v13) per meter reading, 8 readings): %d" % (b.sharc.polls - polls0), bad)
+    ok(s.u32("rt_ev_drops") == 0, "event drops", bad)
+    png(s, "fw_rx_home.png")
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, app=a, polls_per_s=b.sharc.polls - polls0)
+
+
+@test
+def t_start_bootmute():
+    """bootmute=1 (MENU > Audio > Start muted, key bootmute; the night rule - no longer the default): the application sends AF 0 +
+    MUTE ahead of RX_START, the start block has AF 0 and the gate closed (words 01 ..5650, 50 / 52 AF 0), EV_STATE MUTED, the
+    application's AF 0 / muted; one unmute brings the start AF (af=, 51) back. (The setting itself comes from the store:
+    fw-settings alternate_reboot; here the application's variable is set before confirm, as the store would.)"""
+    s = rxrig.session(run=False); bad = []
+    s.m.uc.mem_write(s.syms["rad_bootmute"], struct.pack("<i", 1))
+    a = rxrig.wait_rx(s); log = s.ram_log(); p = s.board.ifdsp.p
+    ok(a["rx_status"] == F.OK and a["rx"] == F.RX_RUNNING and a["flags"] & 0x01, "app: %s" % a, bad)
+    ok(p.get(0x01) == G_CLOSED and p.get(0x50) == 0x50808000 and p.get(0x52) == 0x52808000, "start words: 01 %08x 50 %08x 52 %08x" % (p.get(0x01, 0), p.get(0x50, 0), p.get(0x52, 0)), bad)
+    ok("AF 0 MUTED (night rule)" in log and s.u32("rad_af") == 0 and s.u32("rad_muted") == 1, "rx: on line %s, app AF %d muted %d" % ([l for l in log.splitlines() if "rx: on" in l], s.u32("rad_af"), s.u32("rad_muted")), bad)
+    pt = Port(s)
+    step(s, pt, F.SET_AF, F.u8(51), [], bad, "AF 51 while muted (kept)")
+    step(s, pt, F.SET_MUTE, F.u8(0), [0x50808033, 0x52808033, G_OPEN], bad, "unmute")
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, app=a)
+
+
+def splash_said(s):
+    """home.c's static splash_said (the progress line on the splash): a local symbol, from <build>/fw.sym"""
+    for l in open(os.path.join(tb.rig.BUILD, "fw.sym")):
+        q = l.split()
+        if len(q) == 3 and q[2] == "splash_said": return s.m.mem(int(q[0], 16), 41).split(b"\0")[0].decode(errors="replace")
+    return None
+
+@test
+def t_splash_until_rx():
+    """owner 2026-12-15: the splash with "open705" stays until the receiver is initialised - the home screen is NOT drawn before
+    the receiver reports RUNNING, and it IS drawn right after: sampled every 0.1 s from the main loop's start, the splash (pixels,
+    app_home_shown 0, no rad_text) with its progress line ("confirming the start ..." -> "receiver starting ..." while the RT-core
+    loads FPGA + IF-DSP) as long as EV_STATE is not RUNNING; the first sample with the home screen has the receiver RUNNING
+    (app_home_why 1); the home screen on the panel 0.3 s later, unmuted with the start AF"""
+    s = rxrig.session(run=False); bad = []; res = {}
+    drawn = []                                                  # the application's app_home_draw calls: (time, its view of the receiver)
+    s.m.uc.hook_add(tb.UC_HOOK_CODE, lambda uc, addr, size, ud: drawn.append((s.m.t(), rxrig.app_state(s), s.u32("rad_on"))), None, s.syms["app_home_draw"], s.syms["app_home_draw"])
+    seen = []; t_end = s.m.t() + 60.0; first = None; sig_start = None; said = set()
+    while s.m.t() < t_end and s.wdt_reset_at is None:
+        s.run_for(0.1)
+        a = rxrig.app_state(s); home = s.u32("app_home_shown")
+        said.add(splash_said(s))
+        if not home:
+            seen.append(a["rx"] if a["have_state"] else -1)
+            if a["rx_status"] == -1 and rxrig.u32(s, "app_m", 148) and sig_start is None:      # RX_START sent, no answer yet
+                sig_start = tb.splash_sig(s); res["said_during_start"] = splash_said(s)
+            continue
+        first = a; break
+    res.update(states_on_splash=sorted(set(seen)), said=sorted(x for x in said if x), first=first, why=s.u32("app_home_why"), home_ms=s.u32("app_home_ms"))
+    ok(first is not None and first["rx"] == F.RX_RUNNING and first["rx_status"] == F.OK and s.u32("app_home_why") == 1, "home screen came with %s (why %d)" % (first, s.u32("app_home_why")), bad)
+    ok(len(drawn) == 1 and drawn[0][1]["rx"] == F.RX_RUNNING and drawn[0][1]["rx_status"] == F.OK and drawn[0][2] == 1, "app_home_draw calls (time, receiver as the application saw it, rad_on): %s" % drawn, bad)
+    ok(set(seen) <= {-1, F.RX_NOT_STARTED, F.RX_STARTING, F.RX_RUNNING} and seen.count(F.RX_RUNNING) <= 1, "receiver states on the splash: %s" % seen, bad)   # (one RUNNING sample at most: the CPU may stop between the event and the draw of the same pass)
+    ok(sig_start is not None and tb.is_splash(sig_start) and res.get("said_during_start") == "receiver starting ...", "splash during the start: %s %r" % (sig_start, res.get("said_during_start")), bad)
+    ok({"confirming the start ...", "receiver starting ..."} <= said, "progress lines %s" % sorted(x for x in said if x), bad)
+    ok(any("app: home screen shown, receiver running" in l for l in tb.app_log(s)), "app log %s" % tb.app_log(s)[-4:], bad)
+    s.run_for(0.3)
+    row0 = s.m.mem(s.syms["rad_text"], 41).split(b"\0")[0].decode(errors="replace")
+    ok(not tb.is_splash(tb.splash_sig(s)) and row0.startswith("A 40m") and "MUTE" not in row0, "home screen on the panel: row 0 %r" % row0, bad)
+    ok(s.u32("rad_af") == 51 and s.u32("rad_muted") == 0, "unmuted start: AF %d muted %d" % (s.u32("rad_af"), s.u32("rad_muted")), bad)
+    png(s, "fw_rx_home_after_splash.png")
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+MODES = [  # (mode, filter) and the stock words (test_m_ifdsp.MODES), the hold pulse added for a mode change
+    ((F.MODE["LSB"], 2), [0x20c2986c, 0x22010113], True), ((F.MODE["CW"], 1), [0x020001a6, 0x11000258, 0x2042983c, 0x22020213, 0x2300ff03], True),
+    ((F.MODE["CW"], 2), [0x2103c20a], False), ((F.MODE["CW"], 3), [0x2103c205], False),
+    ((F.MODE["CWR"], 1), [0x11001da8, 0x2002983c, 0x22030313], True),
+    ((F.MODE["RTTY"], 1), [0x00400906, 0x1100084d, 0x2042d088, 0x22040413, 0x4221c222], True), ((F.MODE["RTTY"], 2), [0x210dd20a], False),
+    ((F.MODE["RTTYR"], 1), [0x11001709, 0x2002d088, 0x22050513], True),
+    ((F.MODE["AM"], 1), [0x00400106, 0x020001a5, 0x11000000, 0x200118b4, 0x220a0a13, 0x2300ff0b, 0x4201c222], True),
+    ((F.MODE["AM"], 2), [0x20019078], False), ((F.MODE["AM"], 3), [0x2002083c], False),
+    ((F.MODE["FM"], 1), [0x020001a6, 0x21000027, 0x220c0c13, 0x2300ff00], True), ((F.MODE["FM"], 2), [0x2100001d, 0x220b0b13], False),
+    ((F.MODE["FM"], 3), [0x21000017], False),
+    ((F.MODE["USB"], 1), [0x020001a4, 0x20828078, 0x22000013, 0x2300ff07], True), ((F.MODE["USB"], 3), [0x2082b060], False),
+    ((F.MODE["USB"], 2), [0x2082986c], False),
+    ((11, 2), [], False),                                                                   # USB-D = USB (no word changes)
+]
+
+@test
+def t_modes_controls():
+    """SET_MODE for every mode / filter, then the controls - exactly the stock words, only what changed, the hold pulse around a
+    mode change (test_m_ifdsp MODES / CONTROLS through the API): AF, RF gain, AGC, NB, NR, PRE (word 27 + the RF frame), PBT
+    (word 20 edges), MUTE (AF 0 + gate closed, the S-meter goes on)"""
+    s = rxrig.session(stations=((7101000, -73.0),)); bad = []; p = Port(s); b = s.board
+    step(s, p, F.SET_FREQ, F.freq(7100000), None, bad, "freq 7.1")
+    step(s, p, F.SET_MUTE, F.u8(1), [0x50808000, 0x52808000, G_CLOSED], bad, "mute (the application starts unmuted since 20261215v06)")
+    step(s, p, F.SET_AF, F.u8(51), [], bad, "AF 51 while muted (kept)")
+    step(s, p, F.SET_MUTE, F.u8(0), [0x50808033, 0x52808033, G_OPEN], bad, "unmute")
+    for (mode, fil), words, hold in MODES:
+        want = ([G_HOLDW] + words + [G_CLOSED, G_OPEN]) if hold else words
+        step(s, p, F.SET_MODE, F.mode(mode, fil), want, bad, "mode %d fil %d" % (mode, fil))
+    for what, ty, pl, want in (
+            ("AF 0", F.SET_AF, F.u8(0), [0x50808000, 0x52808000]), ("AF 200", F.SET_AF, F.u8(200), [0x502e2ec8, 0x522e2ec8]),
+            ("AF 128", F.SET_AF, F.u8(128), [0x50656580, 0x52656580]), ("AF 51", F.SET_AF, F.u8(51), [0x50808033, 0x52808033]),
+            ("RF 128", F.SET_RF, F.u8(128), [0x23008007]), ("RF 255", F.SET_RF, F.u8(255), [0x2300ff07]),
+            ("AGC fast", F.SET_AGC, F.u8(1), [0x2300ff02]), ("AGC slow", F.SET_AGC, F.u8(3), [0x2300ff0c]),
+            ("AGC off", F.SET_AGC, F.u8(0), [0x00400006, 0x2300ff00]), ("AGC mid", F.SET_AGC, F.u8(2), [0x00400106, 0x2300ff07]),
+            ("NB 10", F.SET_NB, F.u8(10), [0x00404106, 0x240780ff]), ("NB off", F.SET_NB, F.u8(0), [0x00400106]),
+            ("NR 8", F.SET_NR, F.u8(8), [0x00402106, 0x46000008]), ("NR 15", F.SET_NR, F.u8(15), [0x4600000f]), ("NR off", F.SET_NR, F.u8(0), [0x00400106]),
+            ("PBT 2700 / 0", F.SET_PBT, struct.pack("<Hh", 2700, 0), [0x20828c72]), ("PBT 3600 / 0", F.SET_PBT, struct.pack("<Hh", 3600, 0), [0x20826884]),
+            ("PBT off", F.SET_PBT, struct.pack("<Hh", 0, 0), [0x2082986c]),
+            ("PRE 1", F.SET_PREAMP, F.u8(1), [0x27003700]), ("PRE 0", F.SET_PREAMP, F.u8(0), [0x27004a00]),
+            ("MUTE", F.SET_MUTE, F.u8(1), [0x50808000, 0x52808000, G_CLOSED]), ("UNMUTE", F.SET_MUTE, F.u8(0), [0x50808033, 0x52808033, G_OPEN])):
+        step(s, p, ty, pl, want, bad, what)
+    # PRE / ATT reach the RF frame: HPREONS + HPRE1S (byte 0 c0), HATONS (10)
+    step(s, p, F.SET_PREAMP, F.u8(1), None, bad, "PRE 1 (frame)")
+    rf = [f[2] for f in b.rfbus.frames if f[1] == "rf"][-1]
+    ok(rf[0] & 0xC0 == 0xC0, "PRE 1: RF frame %s" % rf.hex(), bad)
+    step(s, p, F.SET_ATT, F.u8(1), None, bad, "ATT 1")
+    rf = [f[2] for f in b.rfbus.frames if f[1] == "rf"][-1]
+    a = rxrig.app_state(s)
+    ok(rf[0] & 0x10 and a["flags"] & 0x0A == 0x0A, "ATT: RF frame %s flags %04x" % (rf.hex(), a["flags"]), bad)
+    step(s, p, F.SET_ATT, F.u8(0), None, bad, "ATT 0"); step(s, p, F.SET_PREAMP, F.u8(0), None, bad, "PRE 0")
+    # refusals: nothing sent
+    for what, ty, pl, st in (("AF bad length", F.SET_AF, b"\0", F.EINVAL), ("NR 16", F.SET_NR, F.u8(16), F.EINVAL), ("NB 11", F.SET_NB, F.u8(11), F.EINVAL),
+                             ("AGC 4", F.SET_AGC, F.u8(4), F.EINVAL), ("PBT width 50", F.SET_PBT, struct.pack("<Hh", 50, 0), F.EINVAL),
+                             ("PBT shift 2100", F.SET_PBT, struct.pack("<Hh", 0, 2100), F.EINVAL), ("mode 14", F.SET_MODE, F.mode(14, 2), F.EINVAL),
+                             ("filter 4", F.SET_MODE, F.mode(1, 4), F.EINVAL), ("DV", F.SET_MODE, F.mode(F.MODE["DV"], 1), F.ERANGE),
+                             ("MUTE 2", F.SET_MUTE, F.u8(2), F.EINVAL), ("PRE 3", F.SET_PREAMP, F.u8(3), F.EINVAL)):
+        step(s, p, ty, pl, [], bad, what, status=st)
+    s.run_for(0.3)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, modes=len(MODES))
+
+
+BANDS = [("630m", 474200), ("160m", 1850000), ("80m", 3700000), ("60m", 5357000), ("40m", 7100000), ("30m", 10136000), ("20m", 14200000),
+         ("17m", 18130000), ("15m", 21200000), ("12m", 24940000), ("10m", 28500000), ("6m", 50150000), ("4m", 70200000), ("2m", 145500000),
+         ("70cm", 433500000)]
+ROW_LO = [30000, 1600000, 2000000, 3400000, 4700000, 6000000, 6900000, 7300001, 8000000, 11000000, 13900000, 14350001, 15000000, 20000000,
+          20900000, 21450001, 22000000, 25000000, 26000000, 30000000, 33000000, 40000000, 45000000, 50000000, 60000000, 74800000, 108000000,
+          137000000, 400000000]
+LPF = [1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 0, 0, 0, 0]
+def gain27(hz, pre=0):
+    return (0x37 if pre else 0x4A) if hz < 25000000 else (0x31 if pre else 0x38) if hz < 75000000 else (0x37 if pre else 0x72) if hz < 300000000 else (0x41 if pre else 0x68)
+
+@test
+def t_bands():
+    """every band of the list (630 m .. 70 cm) by SET_FREQ: ACK OK, EV_STATE band row, word 13 = Hz / 100, word 27 of the band,
+    the FPGA tuning word through FD 15 (from 25 MHz: f mod 1 MHz + 25.162 MHz, the first LO programmed, the PLL locks: no hold),
+    the receive path's row: the low-pass relay of the row set (rfrig), HF_VU on the right side; the station on each band is
+    heard (S-meter raw up)"""
+    st_ = [(hz + 1000, -73.0) for n, hz in BANDS]
+    s = rxrig.session(stations=st_); bad = []; p = Port(s); b = s.board; res = {}
+    step(s, p, F.SET_MUTE, F.u8(0), None, bad, "unmute")
+    for i, (name, hz) in enumerate(BANDS):
+        st, d, ans = p.call(F.SET_FREQ, F.freq(hz), t=0.1)
+        s.run_for(0.4)
+        a = rxrig.app_state(s); pw = b.ifdsp.p
+        row = max(k for k, lo in enumerate(ROW_LO) if lo <= hz)
+        lpf = {k for k in range(1, 8) if b.rfbus.relay["L%d" % k] == 1}
+        res[name] = dict(raw=a["raw"], row=row, lpf=sorted(lpf), hfvu=b.rfbus.relay["HF_VU"])
+        ok(st == F.OK and a["band"] == i and a["hz"] == hz and a["rx"] == F.RX_RUNNING, "%s: ACK %s state %s" % (name, st, a), bad)
+        ok(pw.get(0x13) == 0x13000000 | hz // 100 and pw.get(0x27) == 0x27000000 | gain27(hz) << 8, "%s: 13 %08x 27 %08x" % (name, pw.get(0x13, 0), pw.get(0x27, 0)), bad)
+        ok(b.sub.fp_words[-1] == tuning_word(hz), "%s: tuning word %s" % (name, b.sub.fp_words[-1:]), bad)
+        ok(lpf == ({LPF[row]} if LPF[row] else set()) and b.rfbus.relay["HF_VU"] == (1 if row < 25 else 0), "%s: relays %s HF_VU %s (row %d)" % (name, lpf, b.rfbus.relay["HF_VU"], row), bad)
+        ok(a["raw"] > 150 and pw.get(0x01) == G_OPEN, "%s: not heard (raw %d, word 01 %08x)" % (name, a["raw"], pw.get(0x01, 0)), bad)
+    st, d, ans = p.call(F.SET_FREQ, F.freq(20000)); ok(st == F.ERANGE, "20 kHz: %s" % st, bad)
+    st, d, ans = p.call(F.SET_FREQ, F.freq(471000000)); ok(st == F.ERANGE, "471 MHz: %s" % st, bad)
+    st, d, ans = p.call(F.SET_FREQ, F.freq(7074000, vfo=2)); ok(st == F.EINVAL, "vfo 2: %s" % st, bad)
+    st, d, ans = p.call(F.SET_FREQ, F.freq(145000000)); st2, d, ans = p.call(F.SET_ATT, F.u8(1)); ok(st2 == F.ERANGE, "ATT on 2 m: %s" % st2, bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, bands=res)
+
+
+@test
+def t_hold():
+    """from 25 MHz up the hold (word 01 bit 0) stays while UNLK shows no lock: EV_STATE HELD, S-meter 0; the lock watch takes it
+    back when the PLL locks; below 25 MHz UNLK is not looked at"""
+    s = rxrig.session(stations=((145501000, -97.0),)); bad = []; p = Port(s); b = s.board
+    b.ext[(0, 4)] = lambda: 0                                           # the LMX2571 does not lock
+    st, d, ans = p.call(F.SET_FREQ, F.freq(145500000), t=0.5); s.run_for(0.5)
+    a = rxrig.app_state(s)
+    ok(st == F.OK and a["rx"] == F.RX_HELD and b.ifdsp.p.get(0x01, 0) & 1 and a["raw"] == 0, "held: %s %s word 01 %08x" % (st, a, b.ifdsp.p.get(0x01, 0)), bad)
+    b.ext[(0, 4)] = lambda: 1 if b.sub.locked else 0                    # locks now
+    s.run_for(0.5); a = rxrig.app_state(s)
+    ok(a["rx"] == F.RX_RUNNING and not b.ifdsp.p.get(0x01, 0) & 1, "lock back: %s word 01 %08x" % (a, b.ifdsp.p.get(0x01, 0)), bad)
+    b.ext[(0, 4)] = lambda: 0
+    st, d, ans = p.call(F.SET_FREQ, F.freq(14100000), t=0.3); s.run_for(0.3); a = rxrig.app_state(s)
+    ok(a["rx"] == F.RX_RUNNING and not b.ifdsp.p.get(0x01, 0) & 1, "HF with UNLK low: %s" % a, bad)
+    log = s.ram_log()
+    ok("HELD" in log or "hold" in log, "no hold line in the log", bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+SMCAL = [  # docs/SMETER_CAL.md: (use-for upper edge Hz, OFF dBm with PRE off, PRE dB, ATT dB (None = no attenuator))
+    (100e3, -103.82, -2.7, -19.1), (300e3, -110.45, 6.6, -19.7), (1e6, -112.10, 10.8, -19.7), (2.5e6, -112.40, 10.8, -19.7),
+    (5e6, -112.25, 10.8, -20.1), (8.5e6, -111.02, 11.2, -20.1), (12e6, -112.09, 10.6, -19.7), (17e6, -111.36, 10.4, -19.9),
+    (24e6, -110.84, 10.8, -20.3), (30e6, -109.03, 12.2, -20.1), (60e6, -109.66, 11.8, -20.1), (100e6, -101.52, 10.4, -19.5),
+    (300e6, -123.90, 13.1, None), (5e9, -119.06, 15.5, None)]
+
+@test
+def t_smeter():
+    """the calibrated S-meter = docs/SMETER_CAL.md: dBm = raw / 5.175 + OFF(f) - PRE(f) + ATT(f) on every row (within the
+    table's 0.1 dB rounding), raw below 30 = the floor (reading of raw 30, flagged); EV_METER carries exactly that for the raw of
+    the reply; PRE on lowers the reading at the same raw by the row's PRE dB; the application's text follows IARU R1"""
+    s = rxrig.session(); bad = []; p = Port(s); res = []
+    for hi, off, pre, att in SMCAL:
+        hz = int(hi * 0.9) if hi < 4e9 else 433000000
+        for raw in (30, 196, 400):
+            for pr, at in ((0, 0), (1, 0), (0, 1)):
+                if at and att is None: continue
+                want = raw / 5.175 + off - (pre if pr else 0) - (att if at else 0)
+                got = s.m.call("rx_smeter_dbm10", hz, raw, pr, at)
+                got = (got - (1 << 32) if got & 0x80000000 else got) / 10.0
+                res.append((hz, raw, pr, at, round(want, 2), got))
+                ok(abs(got - want) <= 0.15, "%d Hz raw %d pre %d att %d: %.1f, want %.2f" % (hz, raw, pr, at, got, want), bad)
+    f1 = s.m.call("rx_smeter_dbm10", 7074000, 12, 0, 0); f2 = s.m.call("rx_smeter_dbm10", 7074000, 30, 0, 0)
+    ok(f1 == f2, "floor: raw 12 %d != raw 30 %d" % (f1, f2), bad)
+    s.run_for(0.5); a = rxrig.app_state(s)
+    want = (a["raw"] * 10000 // 5175) - 1110
+    ok(a["have_meter"] and a["dbm10"] == want, "EV_METER: raw %d dbm10 %d, want %d" % (a["raw"], a["dbm10"], want), bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, points=len(res))
+
+
+@test
+def t_squelch_mute():
+    """squelch (SET_SQL on the S-meter scale, S9 = 120) decides word 01 bit 11 at the status polls: no station -> closed, a
+    station above the threshold -> open, below -> closed (one word, not one per poll); MUTE keeps it closed whatever the
+    squelch says and the S-meter goes on; SQL 0 opens at once"""
+    s = rxrig.session(stations=()); bad = []; p = Port(s); b = s.board
+    step(s, p, F.SET_MUTE, F.u8(0), None, bad, "unmute")
+    ok(b.ifdsp.p.get(0x01) == G_OPEN, "unmuted, no squelch: word 01 %08x" % b.ifdsp.p.get(0x01, 0), bad)
+    m = mark(s); step(s, p, F.SET_SQL, F.u8(100), None, bad, "SQL 100"); s.run_for(0.4)
+    ok(wire(s, m) == [G_CLOSED], "no station: %s" % hx(wire(s, m)), bad)
+    b.rxm.stations = [(7075000, -73.0)]; m = mark(s); s.run_for(0.5)
+    ok(wire(s, m) == [G_OPEN], "S9+ station: %s" % hx(wire(s, m)), bad)
+    b.rxm.stations = [(7075000, -100.0)]; m = mark(s); s.run_for(1.0)
+    ok(wire(s, m) == [G_CLOSED], "weak station: %s" % hx(wire(s, m)), bad)
+    b.rxm.stations = [(7075000, -73.0)]; s.run_for(0.5)
+    step(s, p, F.SET_AF, F.u8(200), [0x502e2ec8, 0x522e2ec8], bad, "AF 200")      # (51 is the start AF since 20261215v06: no change)
+    m = mark(s); step(s, p, F.SET_MUTE, F.u8(1), None, bad, "mute"); s.run_for(0.5)
+    ok(wire(s, m) == [0x50808000, 0x52808000, G_CLOSED] and rxrig.app_state(s)["raw"] > 200, "mute: %s raw %d" % (hx(wire(s, m)), rxrig.app_state(s)["raw"]), bad)
+    m = mark(s); step(s, p, F.SET_MUTE, F.u8(0), None, bad, "unmute"); s.run_for(0.3)
+    ok(G_OPEN in wire(s, m), "unmute: %s" % hx(wire(s, m)), bad)
+    b.rxm.stations = []; s.run_for(0.5)
+    m = mark(s); step(s, p, F.SET_SQL, F.u8(0), None, bad, "SQL 0")
+    ok(wire(s, m) == [G_OPEN], "SQL 0: %s" % hx(wire(s, m)), bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_stop_start():
+    """RX_STOP: receiver off, FPGA / DSPs in reset, the RF path idle, PWRS off (every pin of the DSP side an input again);
+    settings sent while off are kept (SET_FREQ 14.074, SET_MODE CW FIL3) and RX_START starts with them; STREAM_OPEN with RX on
+    opens the scope stream (API 0.3; ESTATE while off); a second RX_START while running is OK and changes nothing"""
+    s = rxrig.session(stations=((14074600, -73.0),)); bad = []; p = Port(s); b = s.board
+    st, d, ans = p.call(F.RX_STOP, t=0.3); s.run_for(0.5)
+    a = rxrig.app_state(s)
+    ok(st == F.OK and a["rx"] == F.RX_NOT_STARTED, "stop: %s %s" % (st, a), bad)
+    sane(s, bad, rx_on=False)
+    ok(p.call(F.SET_FREQ, F.freq(14074000))[0] == F.OK and p.call(F.SET_MODE, F.mode(F.MODE["CW"], 3))[0] == F.OK, "settings while off refused", bad)
+    ok(p.call(F.STREAM_OPEN, struct.pack("<BBBxI", 1, 1, 1, 10))[0] == F.ESTATE, "STREAM_OPEN while off", bad)
+    m = mark(s)
+    st, d, ans = p.call(F.RX_START, t=0.5, limit=120)
+    s.run_for(0.5); a = rxrig.app_state(s); pw = b.ifdsp.p
+    ok(st == F.OK and a["rx"] == F.RX_RUNNING and a["hz"] == 14074000 and a["mode"] == F.MODE["CW"] and a["filter"] == 3, "restart: %s %s" % (st, a), bad)
+    ok(pw.get(0x13) == 0x13000000 | 140740 and pw.get(0x21) == 0x2103c205 and pw.get(0x22) == 0x22020213 and b.sub.fp_words[-1] == 14074000,
+       "restart words: 13 %08x 21 %08x 22 %08x" % (pw.get(0x13, 0), pw.get(0x21, 0), pw.get(0x22, 0)), bad)
+    n = len(b.sub.fp_words); m = mark(s)
+    ok(p.call(F.RX_START)[0] == F.OK and len(wire(s, m)) < 4 and len(b.sub.fp_words) == n, "second RX_START did something", bad)
+    ok(p.call(F.STREAM_OPEN, struct.pack("<BBBxI", 1, 1, 1, 10))[0] == F.OK, "STREAM_OPEN while on", bad)
+    p.call(F.RX_STOP, t=0.3); s.run_for(0.5)
+    sane(s, bad, rx_on=False)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_icom_sub():
+    """ICOM's firmware in the sub-CPU (identity 120E00101E00): it is ICOM code, so it is not driven - no FB A1 (its operate mode),
+    no FD frame; the receiver runs but EV_STATE says NOT tuned (the FPGA has no tuning word) and the log says why"""
+    s = rxrig.session(sub="icom"); bad = []; b = s.board
+    a = rxrig.app_state(s); log = s.ram_log()
+    ok(a["rx"] == F.RX_RUNNING and not a["flags"] & 0x10, "state: %s" % a, bad)
+    ok("NOT tuned" in log and "ICOM's firmware" in log, "log: %s" % [l for l in log.splitlines() if "tun" in l][-2:], bad)
+    ok(not [f for f in b.sub.frames_all if f.startswith("fd") or f.startswith("fba1")], "frames to ICOM's sub firmware: %s" % b.sub.frames_all, bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, frames=b.sub.frames_all)
+
+
+@test
+def t_qemu_board():
+    """the live emulator (:8099) models ICOM's chain only: its FPGA counts RSPI4 bytes and sees no bit-banged DCLK (dsprig
+    make_setup(qemu=True), test_m_boot q_live). There our FPGA image cannot configure: RX_START ends FAILED / FPGA with a
+    clear line on the screen, every rail and pin back at idle, the start stays confirmed, nothing of ICOM's is booted instead"""
+    import dsprig as D
+    inner = D.make_setup(qemu=True)
+    def setup(s):
+        inner(s); b = s.board
+        b.sub.__class__ = ti.OpenSub2; b.sub.ident = b"O705D1211D01"; b.sub.fd_frames = []; b.sub.fp_words = []; b.sub.lo = []; b.sub.locked = 0
+        b.sub.frames_all = []
+    setup.__module__ = "dsprig"
+    s = tb.session(extra=setup); bad = []; b = s.board
+    a = rxrig.wait_rx(s, limit=120)
+    log = s.ram_log()
+    ok(a["rx_status"] == F.EIO and a["rx"] == F.RX_FAILED and a["why"] == 3, "state: %s" % a, bad)
+    ok("CONF_DONE" in log and "rx: NOT started" in log, "log: %s" % [l for l in log.splitlines() if "rx:" in l][-3:], bad)
+    ok(s.w.count() == 1 and not b.pwrs_on, "confirm / PWRS: %d %s" % (s.w.count(), b.pwrs_on), bad)
+    ok(not [c for c in b.ic553.cmds if c[0] == 3], "IC553 read: %s" % b.ic553.cmds[:4], bad)
+    bad += [x for x in D.idle_problems(s) if "IF-DSP word errors" not in x]
+    png(s, "fw_rx_qemu_failed.png")
+    ok(not s.m.violations and s.wdt_reset_at is None, "violations / watchdog: %s %s" % (s.m.violations[:3], s.wdt_reset_at), bad)
+    return dict(passed=not bad, bad=bad, app=a)
+
+
+@test
+def t_guard():
+    """the receive guard of the RT-core refuses every transmit / keying / TX-audio word and every 7E word but our receive extension
+    words (M3: 7E 00 query, 7E 01 mm xx with mm 0..3 / FF and xx 0..2, 7E 03, v21 7E 09; never 7E 02 / 04 / 05 ..) (rx_allowed called
+    in the image), and passes the receive words"""
+    s = rxrig.session(run=False); bad = []
+    s.run_for(0.2)
+    deny = [0x00800000, 0x00410106, 0x00408106, 0x00400116, 0x00400506, 0x00600106, 0x0040010e, 0x00500106, 0x00480106, 0x58000001,
+            0x59000100, 0x02000090, 0x020001b0, 0x220c0b13, 0x4007bdee, 0x7e020100, 0x7e020000, 0x7e010400, 0x7e010003, 0x7e04000a, 0x7e050010, 0x7e060000, 0xe0000008, 0x6c040101, 0x6c010901, 0x99000000, 0x7e0a001f, 0x7e0a0114, 0x7e0a00ff]   # (20261217v01: 7E 0A 00 gg only gg <= 30; API 0.3: 6C allowed within rate 0..3, span 0..8, avg 0..8)
+    allow = [0x00400106, 0x01845e50, 0x020001a4, 0x13011454, 0x2082986c, 0x220c0c13, 0x2300ff07, 0x27004a00, 0x4007bdef, 0x50808033, 0xe0000005, 0x6c010101,
+             0x7e000000, 0x7e010200, 0x7e010000, 0x7e01ff00, 0x7e010302, 0x7e030010, 0x7e09294a, 0x7e0a0000, 0x7e0a0014, 0x7e0a001e]   # (M3 IQ stream / v21 equalizer / 20261217v01 the BT MOD gain)
+    for w in deny: ok(s.m.call("rx_allowed", w) == 0, "allowed: %08x" % w, bad)
+    for w in allow: ok(s.m.call("rx_allowed", w) == 1, "refused: %08x" % w, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+
+
+@test
+def t_dial_nco():
+    """v10 (owner: audio jumps while the dial turns): a dial spin 7.000 .. 7.200 MHz in 1 kHz steps sends ONLY word 13 to the IF-DSP
+    (no word-01 hold, no block resend) and the FPGA tuning word through the sub-CPU each step; from 25 MHz up a step inside the same
+    1 MHz LO step is NCO-only too, a step across a 1 MHz boundary uses the stock retune with the hold (word 01 bit 0)"""
+    s = rxrig.session(); bad = []; p = Port(s); b = s.board
+    p.call(F.SET_FREQ, F.freq(7000000)); s.run_for(0.3)
+    m = mark(s); n0 = len(b.sub.fp_words); nco0 = s.u32("rx_tune_nco")
+    for f in range(7001000, 7200001, 1000):
+        st, d, ans = p.call(F.SET_FREQ, F.freq(f), t=0.01)
+        if st != F.OK: bad.append("SET_FREQ %d: %s" % (f, st)); break
+    s.run_for(0.3)
+    got = [w for w in wire(s, m) if w >> 24 != 0x6C]
+    other = [w for w in got if w >> 24 != 0x13]
+    ok(not other, "dial spin: words other than 13: %s" % hx(other[:8]), bad)
+    ok(len([w for w in got if w >> 24 == 0x13]) >= 190 and got[-1] == 0x13000000 | 72000, "word 13 per step: %d, last %08x" % (len(got), got[-1] if got else 0), bad)
+    ok(len(b.sub.fp_words) - n0 >= 190 and b.sub.fp_words[-1] == 7200000, "tuning words %d last %s" % (len(b.sub.fp_words) - n0, b.sub.fp_words[-1:]), bad)
+    ok(s.u32("rx_tune_nco") - nco0 >= 190 and rxrig.app_state(s)["rx"] == F.RX_RUNNING, "NCO tunes %d" % (s.u32("rx_tune_nco") - nco0), bad)
+    p.call(F.SET_FREQ, F.freq(50990000), limit=10); s.run_for(0.5)        # another band: full retune
+    m = mark(s); p.call(F.SET_FREQ, F.freq(50999000), limit=10); s.run_for(0.3)
+    got = [w for w in wire(s, m) if w >> 24 != 0x6C]
+    ok(got and all(w >> 24 == 0x13 for w in got), "50.990 -> 50.999 (same LO step): %s" % hx(got[:6]), bad)
+    m = mark(s); p.call(F.SET_FREQ, F.freq(51001000), limit=10); s.run_for(0.5)
+    got = [w for w in wire(s, m) if w >> 24 != 0x6C]
+    ok(any(w >> 24 == 0x01 and w & 1 for w in got) and rxrig.app_state(s)["rx"] == F.RX_RUNNING, "50.999 -> 51.001 (LO step): hold expected: %s" % hx(got[:8]), bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, nco=s.u32("rx_tune_nco"), full=s.u32("rx_tune_full"))
+# ---------------------------------------------------------------- v13: the S-meter below the raw floor from PAVG (debug word E0000010)
+import math
+import test_m_radio as tr
+PAVG_FLOOR = -121.0                             # the model's PAVG noise floor, as a calibrated level (radio 7 MHz: about -121 dBm)
+def cal_of(dbm): return (253 + 5.08 * (dbm + 73)) / 5.175 - 111.0      # rig station dBm -> the firmware's calibrated level (7 MHz row)
+def ant_of(cal): return ((cal + 111.0) * 5.175 - 253) / 5.08 - 73     # (inverse)
+def pavg_model(s, bias=0.0):
+    """our program's answer to E0000010: IEEE float PAVG = 10 ^ ((0.97 x L - 3.7 + bias) / 10), L = the calibrated level of the stations
+    in the pass band power-summed with the PAVG floor (radio fit, out/radio2/pavg_cal.txt); queued as the first word of the next block"""
+    b = s.board; fb = b.dspfpga; sh = fb.sharc; rxm = b.rxm
+    s.pv = dict(bias=bias, asked=0, ans=None)
+    def level():
+        mw = 10 ** (PAVG_FLOOR / 10)
+        f, pb = rxm.tuned(), rxm.passband()
+        if f is not None and pb:
+            for hz, dbm in rxm.stations:
+                if pb[0] <= hz - f <= pb[1]: mw += 10 ** (cal_of(dbm) / 10)
+        return 10 * math.log10(mw)
+    s.pv_level = level
+    def word(w):
+        if w == 0xE0000010:
+            s.pv["asked"] += 1
+            p = 10 ** ((0.97 * level() - 3.7 + s.pv["bias"]) / 10)
+            s.pv["ans"] = struct.unpack(">I", struct.pack(">f", p))[0]
+    tr.hook_words(fb, word)
+    p0 = sh.poll
+    def poll():
+        if s.pv["ans"] is not None: sh.replies.append(s.pv["ans"]); s.pv["ans"] = None; return
+        return p0()
+    sh.poll = poll
+
+
+def meter(s):
+    a = rxrig.app_state(s); raw = a["raw"] & 0xFFFF
+    return raw & 0x3FFF, raw & 0x8000, raw & 0x4000, a["dbm10"] / 10.0
+def s_text(s, dbm10):
+    buf = s.syms["rad_msg"]
+    s.m.call("smeter_text", 7074000, dbm10 & 0xFFFFFFFF, buf, 41)
+    return s.m.mem(buf, 12).split(b"\0")[0].decode()
+
+
+@test
+def t_smeter_pavg():
+    """v13: PAVG (E0000010, float) extends the S-meter below the raw floor: rx_pavg_db100 = 10 log10 of the float bits (radio words of
+    pavg_cal.txt within 0.02 dB); polled at the meter rate; a station inside the raw range: the raw calibration as before, no flag; a weak
+    station (raw < 30): EV_METER = P / 0.97 + offset with O705_SM_EXT, within 1 dB of the model's level (-114 dBm: S2 in the application); a dummy
+    load: O705_SM_EXT | O705_SM_LE at the PAVG floor + 3 dB (about -118 dBm), the application shows "<=" and its needle at S1..S2 (was
+    "<=S4"); self-calibration: with the model's PAVG 5 dB off, a station in the overlap (-90 dBm) pulls the offset (row 7 MHz, PRE off)
+    until the weak station reads right again; without answers (another program) the old floor reading stays"""
+    bad = []; res = {}
+    s = rxrig.session(stations=())
+    # (v23) mantissas in the last table interval (index 63 -> l2t[64] = 65536: 0 in the old uint16_t table, a wrapped interpolation)
+    for h, want in (("2b4e3e0f", -121.351), ("2eac29c8", -101.063), ("320a1d60", -80.948), ("3fff0000", 2.99336), ("3fffffff", 3.01030), ("2bff8000", -117.410)):
+        got = s.m.call("rx_pavg_db100", int(h, 16)); got = (got - (1 << 32) if got & 0x80000000 else got) / 100.0
+        ok(abs(got - want) <= 0.02, "rx_pavg_db100(%s) %.2f, want %.3f" % (h, got, want), bad)
+    s.run_for(1.0)
+    raw, ext, le, d = meter(s)
+    ok(not ext and raw < 30, "no PAVG answers: flags set (raw %d ext %d)" % (raw, ext), bad)
+    pavg_model(s); b = s.board
+    s.run_for(1.5)
+    raw, ext, le, d = meter(s)
+    res["dummy"] = (raw, d)
+    ok(s.pv["asked"] >= 8, "E0000010 asked %d times in 1.5 s (meter rate 8 Hz)" % s.pv["asked"], bad)
+    thr = (0.97 * PAVG_FLOOR - 3.7 + 3.0) / 0.97 + 3.7 / 0.97
+    ok(ext and le and abs(d - thr) <= 0.6, "dummy load: ext %d le %d %.1f dBm, want <= %.1f" % (bool(ext), bool(le), d, thr), bad)
+    ok(s.m.call("rad_s_low") == 1 and 13 <= s.m.call("rad_s_scale") <= 30, "dummy load in the app: low %d needle %d (S1 13, S2 27)" % (s.m.call("rad_s_low"), s.m.call("rad_s_scale")), bad)
+    res["dummy_text"] = s_text(s, int(d * 10))
+    b.rxm.stations = [(7075000, ant_of(-114.0))]; s.run_for(1.5)
+    raw, ext, le, d = meter(s); lv = s.pv_level()
+    res["weak"] = (raw, d, round(lv, 2))
+    ok(raw < 30 and ext and not le and abs(d - lv) <= 1.0, "weak station: raw %d ext %d le %d %.1f dBm, model %.1f" % (raw, bool(ext), bool(le), d, lv), bad)
+    ok(s_text(s, int(d * 10)) == "S2" and s.m.call("rad_s_low") == 0, "weak station in the app: %r low %d" % (s_text(s, int(d * 10)), s.m.call("rad_s_low")), bad)
+    b.rxm.stations = [(7075000, ant_of(-90.0))]; s.run_for(1.0)
+    raw, ext, le, d = meter(s)
+    ok(raw >= 40 and not ext and abs(d - (raw * 10000 // 5175 - 1110) / 10.0) < 0.05, "overlap station: raw %d ext %d %.1f dBm (the raw calibration)" % (raw, bool(ext), d), bad)
+    s.pv["bias"] = 5.0
+    b.rxm.stations = [(7075000, ant_of(-114.0))]; s.run_for(1.0)
+    off_err = meter(s)[3] - s.pv_level()
+    ok(off_err > 3.5, "PAVG 5 dB off: the weak station reads %.1f dB high before the self-calibration" % off_err, bad)
+    b.rxm.stations = [(7075000, ant_of(-90.0))]; s.run_for(7.0)
+    b.rxm.stations = [(7075000, ant_of(-114.0))]; s.run_for(1.5)
+    raw, ext, le, d = meter(s); lv = s.pv_level()
+    res["selfcal"] = (round(off_err, 2), d, round(lv, 2))
+    ok(ext and abs(d - lv) <= 1.0, "after the self-calibration: %.1f dBm, model %.1f" % (d, lv), bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_smeter_pavg_vhf():
+    """M3 (owner report: S6 with no signal on 144 / 432 MHz): the PAVG offset starts per smcal row at the 7 MHz calibration moved by the
+    row's gain difference of the raw table (smcal off): with the same PAVG floor (no signal), 144.174 MHz reads 12.9 dB and 432.1 MHz
+    8.1 dB below the 7 MHz floor reading (within 1 dB); 7.074 MHz is the v13 value; 14.074 MHz (smcal row 12-17 MHz, -0.4 dB) within 0.5 dB"""
+    bad = []; res = {}
+    s = rxrig.session(stations=()); p = Port(s)
+    s.board.rxm.floor_dbm = -150.0                 # (the raw detector below its floor on every row: the reading is PAVG's, the same PAVG on every row)
+    pavg_model(s)
+    s.run_for(1.5)
+    raw, ext, le, d7 = meter(s); res["7.074"] = d7
+    thr = (0.97 * PAVG_FLOOR - 3.7 + 3.0) / 0.97 + 3.7 / 0.97
+    ok(ext and le and abs(d7 - thr) <= 0.6, "7.074 MHz floor: ext %d le %d %.1f dBm, want %.1f (unchanged)" % (bool(ext), bool(le), d7, thr), bad)
+    for hz, delta, tol in ((14074000, -0.4, 0.5), (144174000, -12.9, 1.0), (432100000, -8.1, 1.0), (7074000, 0.0, 0.3)):
+        st = p.call(F.SET_FREQ, F.freq(hz), t=0.5)[0]; s.run_for(1.5)
+        raw, ext, le, d = meter(s); res["%.3f" % (hz / 1e6)] = d
+        ok(st == F.OK and ext and abs(d - (d7 + delta)) <= tol, "%.3f MHz no signal: %s ext %d %.1f dBm, want %.1f (7 MHz floor %+.1f dB)" % (hz / 1e6, st, bool(ext), d, d7 + delta, delta), bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+if __name__ == "__main__":
+    names = sys.argv[1:] or list(TESTS)
+    res = {}
+    for n in names:
+        t0 = time.time()
+        try: res[n] = TESTS[n]()
+        except Exception as e:
+            import traceback
+            res[n] = dict(passed=False, error="%s: %s" % (type(e).__name__, e), tb=traceback.format_exc().splitlines()[-6:])
+        res[n]["secs"] = round(time.time() - t0, 1)
+        print("%s fw-rx/%-16s %s" % ("PASS" if res[n].get("passed") else "FAIL", n, json.dumps({k: v for k, v in res[n].items() if k != "passed"}, default=str)[:2500]))
+        sys.stdout.flush()
+    print("TOTAL fw-rx: %d/%d passed" % (sum(1 for r in res.values() if r.get("passed")), len(res)))
+    sys.exit(0 if all(r.get("passed") for r in res.values()) else 1)

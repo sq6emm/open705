@@ -1,0 +1,218 @@
+open705 service image boot screen - emulation evidence (emu/uimodel/test_display.py)
+
+===== RAM budget =====
+{"image_bytes": 94524, "image_budget": 163840, "image_end": "2001c13c", "bss": "2002d000-200d8e10", "bss_bytes": 704016, "bss_free": 29168, "frame_buffer": "2006e700"}
+
+===== boot screen =====
+lines expected on the screen:
+  y=48 scale 3: Open705 by Dawid SQ6EMM
+  y=112 scale 2: open705-svc 1.1  build cc4191929932
+  y=148 scale 2: service image  slot A  LED code 4
+  y=240 scale 1: hold POWER 5 s = leave to slot B
+screen vs host render: identical
+VDC5 vs stock: identical
+layer: {'fb': 537323264, 'stride': 960, 'lines': 272, 'width': 480, 'fmt': 0, 'swap': 6, 'vs': 12, 'vw': 272, 'hs': 35, 'hw': 480}
+picture state: {'power': True, 'disp': True, 'pins': True, 'scanning': True, 'backlight': 40}
+frames to the sub-CPU: ['fba4a4fe', 'fc000028fe']
+events: [(0.1659, 'sub-CPU mode 2'), (0.1773, 'backlight 40')]
+safety: ok
+`display`: display
+display on, backlight 40 of 100, frame buffer 2006e700 (480x272 RGB565)
+OK
+svc>
+log:
+[     0.000] step: sd
+[     0.052] step: flash
+[     0.053] step: console (usb)
+[     0.055] step: register commands
+[     0.055] step: display
+[     0.055] display: LCD_PWS (P8_15) on, stock VDC5 sequence, frame buffer 2006e700
+[     0.197] display: on, backlight 40 of 100 (frames FB A4 A4 FE, FC 00 00 28 FE)
+[     0.197] step: command file
+
+===== display off / on =====
+display off
+display off
+OK
+svc> 
+display on 101
+ERR backlight level 1..100 - nothing done
+svc> display bogus
+ERR display | display off | display on [level 1..100] - nothing done
+svc> display on 0
+ERR backlight level 1..100 - nothing done
+svc> 
+display on 60
+display on, backlight 60 of 100, frame buffer 2006e700 (480x272 RGB565)
+OK
+svc> 
+display on 25
+display on, backlight 25 of 100, frame buffer 2006e700 (480x272 RGB565)
+OK
+svc> 
+display off
+display off
+OK
+svc> 
+display off
+display off
+OK
+svc> 
+frames: ['fba4a4fe', 'fc000028fe', 'fc000000fe', 'fba3a3fe', 'fba4a4fe', 'fc00003cfe', 'fc000019fe', 'fc000000fe', 'fba3a3fe']
+after the first off: everything released
+
+===== reset with the display on =====
+watchdog started: True, 222 ms after the command
+frames: ['fba4a4fe', 'fc000028fe', 'fc000000fe', 'fba3a3fe']
+events: [(0.1659, 'sub-CPU mode 2'), (0.1773, 'backlight 40'), (0.467, 'backlight 0'), (0.4678, 'sub-CPU standby')]
+state at the moment the watchdog starts: backlight 0, sub-CPU standby, LCD off, pins released
+
+===== dead sub-CPU / broken frame =====
+--- silent sub-CPU ---
+[     0.055] step: display
+[     0.055] display: LCD_PWS (P8_15) on, stock VDC5 sequence, frame buffer 2006e700
+[     0.177] display: skipped - no backlight, sub-CPU: SCACK (P7_9) not high: sub-CPU not ready
+[     0.177] display: off (sub-CPU did not take the frames)
+[     0.180] display: backlight off: SCACK (P7_9) not high: sub-CPU not ready
+[     0.192] display: sub-CPU back to standby (FB A3 A3 FE): SCACK (P7_9) not high: sub-CPU not ready
+display on
+ERR display not started - see the log
+svc> 
+--- frame breaks off ---
+[     0.055] step: display
+[     0.055] display: LCD_PWS (P8_15) on, stock VDC5 sequence, frame buffer 2006e700
+[     0.179] display: skipped - no backlight, sub-CPU: SCIF3 transmit flag timeout
+[     0.179] display: off (sub-CPU did not take the frames)
+[     0.179] display: sub-CPU: a frame broke off mid-way - NO exit frames sent; the sub-CPU stays in mode 2.
+[     0.179] display: MANDATORY: remove battery + DC + USB, wait for the dark LED + 10 s, before anything else.
+display on
+ERR display not started - see the log
+svc> 
+
+===== fault in the display step =====
+[     0.055] step: display
+[     0.055] display: LCD_PWS (P8_15) on, stock VDC5 sequence, frame buffer 2006e700
+[     0.155] FAULT in step display: dabt pc=20008784 lr=2000c2d8 (skipped)
+[     0.155] step: display off
+[     0.155] display: off (fault in the display step)
+[     0.156] main loop: LED code 4; hold POWER 5 s (LED flickers) then release = leave to slot B; idle limit 20 min
+state: everything released
+
+===== go with the display on =====
+go 0x20100000 0x1 0x0 0x0 0x37
+probe display_lcd build 6e88ca5b7e2e: start a0=1 a1=0 a2=0 a3=37 (limit 60 s, watchdog on)
+display_lcd: LCD_PWS (P8_15) on - LCD3R3V + backlight converter input
+display_lcd: VDC5 running, LCD_ON (P6_7) high, frame buffer 20900000
+VDC5: PANEL_CLK 3107 TCON_TIM 01090000 GR2_FLM2 20900000 GR2_FLM6 01df1800 GR2_AB1 00000003
+sub-CPU link open: SCACK 1 SCRXD 1 (1 1 = idle and ready)
+wake frame FB A4 A4 FE: ok
+backlight frame FC 00 00 37 FE: ok
+sub-CPU report: 3 bytes at +33
+sub-CPU key bytes 00 00, status 00
+sub-CPU report: 31 bytes at +00
+sub-CPU identity '120E00101E00' (E 1.40 ships 120E00101E00), matrix 00 10 02
+sub-CPU report: 12 bytes at +27
+sub-CPU analog: ALC 0 VDL 0 THML 300 BTSENC 0 VIN 612 TEMP 420 (10-bit raw)
+picture is on. keys: + / - = backlight, p = pattern, q = end ([POWER] 2 s also ends)
+backlight off: ok
+sub-CPU back to standby (FB A3 A3 FE): ok
+display_lcd: LCD off, LCD_PWS off, all pins released
+probe display_lcd: end, result 00000000 (ok), stopped by: console key
+=RET r0=00000000 r1=20107158
+svc> 
+frames: ['fba4a4fe', 'fc000028fe', 'fc000000fe', 'fba3a3fe', 'fba4a4fe', 'fc000037fe', 'fc0d02fe', 'fc0c3ffe', 'fc000000fe', 'fba3a3fe']
+state when the probe printed its first line: {'frames': ['fba4a4fe', 'fc000028fe', 'fc000000fe', 'fba3a3fe'], 'off': []}
+display on
+display on, backlight 40 of 100, frame buffer 2006e700 (480x272 RGB565)
+OK
+svc> 
+
+===== exit paths =====
+--- power_5s ---
+{"run": "reset:wdt", "on_before": true, "off": [], "frames": ["fba4a4fe", "fc000028fe", "fc000000fe", "fba3a3fe"], "safety": [], "ms_backlight_off_to_reset": 122, "marker": "ffffffffffffffffffffffffffffffff", "ok": true}
+events: [(0.1659, 'sub-CPU mode 2'), (0.1772, 'backlight 40'), (6.7224, 'backlight 0'), (6.7233, 'sub-CPU standby')]
+--- idle_timeout ---
+{"run": "reset:wdt", "on_before": true, "off": [], "frames": ["fba4a4fe", "fc000028fe", "fc000000fe", "fba3a3fe"], "safety": [], "ms_backlight_off_to_reset": 157, "marker": "ffffffffffffffffffffffffffffffff", "ok": true}
+events: [(0.5335, 'sub-CPU mode 2'), (0.5565, 'backlight 40'), (60.944, 'backlight 0'), (60.9625, 'sub-CPU standby')]
+--- cmdfile_reboot ---
+{"run": "reset:wdt", "on_before": true, "off": [], "frames": ["fba4a4fe", "fc000028fe", "fc000000fe", "fba3a3fe"], "safety": [], "ms_backlight_off_to_reset": 123, "marker": "ffffffffffffffffffffffffffffffff", "ok": true}
+events: [(0.2009, 'sub-CPU mode 2'), (0.2122, 'backlight 40'), (0.3156, 'backlight 0'), (0.318, 'sub-CPU standby')]
+log of the idle-timeout run:
+[     0.320] step: display
+[     0.395] display: LCD_PWS (P8_15) on, stock VDC5 sequence, frame buffer 2006e700
+[     0.578] display: on, backlight 40 of 100 (frames FB A4 A4 FE, FC 00 00 28 FE)
+[     0.643] cmd[1]: idle 1
+[     0.656]   OK idle limit 1 min
+[     0.713] main loop: LED code 1; hold POWER 5 s (LED flickers) then release = leave to slot A; idle limit 1 min
+[    60.727] idle timeout: selecting slot A
+[    60.909] marker -> A, resetting
+[    60.926] display: off (leaving the service image)
+[    60.945] display: backlight off: ok
+[    60.979] display: sub-CPU back to standby (FB A3 A3 FE): ok
+
+===== card switches =====
+{
+ "plain": {
+  "run": "until",
+  "on": true,
+  "try_left": false,
+  "fsck": 0,
+  "safety": [],
+  "led_code": 1,
+  "flash_unchanged": true,
+  "ok": true,
+  "screen": []
+ },
+ "nodisplay": {
+  "run": "until",
+  "lcd_port_writes": 0,
+  "vdc5_writes": 0,
+  "scif3_writes": 0,
+  "frames": [],
+  "logged": [
+   "[     0.087] display: \\SVC\\NODISPLAY found - display stays off (`display on` starts it)"
+  ],
+  "file_kept": true,
+  "led_code": 1,
+  "safety": [],
+  "ok": true
+ },
+ "try_guard": {
+  "run": "until",
+  "lcd_port_writes": 0,
+  "vdc5_writes": 0,
+  "scif3_writes": 0,
+  "frames": [],
+  "logged": [
+   "[     0.088] display: \\SVC\\DISPLAY.TRY found - the last display start did not finish: skipped (delete the file or use `display on`)"
+  ],
+  "file_kept": true,
+  "led_code": 1,
+  "safety": [],
+  "ok": true
+ },
+ "cmdfile_off": {
+  "run": "until",
+  "off": [],
+  "frames": [
+   "fba4a4fe",
+   "fc000028fe",
+   "fc000000fe",
+   "fba3a3fe"
+  ],
+  "retired": true,
+  "safety": [],
+  "ok": true
+ }
+}
+
+===== summary =====
+budget    PASS
+boot      PASS
+cmd       PASS
+reset     PASS
+dead      PASS
+fault     PASS
+go        PASS
+exits     PASS
+sdflags   PASS

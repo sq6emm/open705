@@ -1,0 +1,1971 @@
+/* open705 product firmware - the TRANSMITTER (milestone M2, docs/PRODUCT_FW_PLAN.md 2.4 / 7 M2, docs/API.md 9, API 0.4).
+ *
+ * State machine OFF -> ARMED -> ON (o705_tx_state.state 0 / 1 / 2). ARMED is logical (checks passed, nothing driven); the
+ * hardware is set up at the key (PTT on) and given back at the un-key. Sequence, values and protections are ported from
+ * diag/m_tx.c (own chain: FPGA OWN18T + IF-DSP 23K (23J until v11), the receiver taken over without a reload, diag/M_TX.md 2.3 / 2.4 / 9 /
+ * 14) with the DSP words of the stock adjust-mode carrier (DIAG08S): set-up 020001A6 (A2 from 25 MHz), 13 | Hz/100,
+ * 210DD20A, 22040413, 4221C222, 58000000, 01841650, 00400902; key 00800902, 00800912; refresh 00800912 every 200 ms (no
+ * 22xxxx13 while keyed); un-key 00800902, 00400902. DIAG08S rules: the scope stream off (6C000000) before the take-over and
+ * open again after; whole reply blocks drained before a word; every key word must be taken, else OFF with a reason; the
+ * refresh sends the wanted key word; while keyed no word 00 without bit 23 unless un-keying.
+ *
+ * Interlocks (tx_irq, from the 1 kHz OSTM0 interrupt, tick.c - they act with the main loop stalled): time-out, PTT lease
+ * (heartbeat), sub-CPU silent (no FD 31 answer for 350 ms), PA thermistor / temperature level 3, PA supply, IF-DSP TXERR or
+ * silent (E0000012 not answered for 700 ms), PLL unlock >= 25 MHz for 3 ms, reflected power (rho >= 511 = SWR 3 or REFL >=
+ * 900) and PA current (IDL >= 2340 = 3 A), three samples 2 ms apart. Any of them: SCTXS low at once (the sub-CPU drops TXS /
+ * VTXS / UTXS within 1 ms) and the receive supplies on; the main loop then finishes the stock un-key and reports the reason.
+ * Checked before every key (refused = SCTXS never high, no word 00 with bit 23): TX enabled (MENU, RAM only, default off),
+ * TX_BUILD, receiver running on the built-in TX pair (v19: NO frequency check - outside the standard bands = a warning only), open
+ * sub-CPU firmware >= 2.00, analog report (thermistor, temperature, supply), 7E 00 polled with bit 1 (transmit), PLL lock.
+ * Also: the sub-CPU's own hold (FD 30 / FD 31, 250 ms) and the IF-DSP's own 1 s word-00 timeout stay as second nets.
+ * v14: the sub-CPU closes its hold FOR GOOD when command byte 0B bit 0 (the TX bit) is cleared (subcpu/subfw/diag.c:109); every
+ * frame writing byte 0B keeps it while we set it (tx_sub_txbit: panel.c key request FC 0B 0D FE). Its gate-drop reason is named
+ * in the OFF line (FD 31 E3 <gate> <reason>), the PA limits it saw reported as ours (THML / VD), the whole text in one log line.
+ * v15: voice: 7E 02 00 00 (transmit source = ICOM's mix, the IF-DSP's own default made explicit) before the mode words, word 58 byte 0
+ * from MENU > Mic gain (txmicgain, 50 % = 0x80 = v14's fixed value); a microphone monitor from the class-0 flags (bit 5 voice detector,
+ * bit 15 RF ramp) and the class-2 COMP meter the 200 ms refresh reads anyway (`tx status`, one log line after every voice TX). Mic PTT:
+ * press 20 ms / release 50 ms debounce, the line not judged for 150 ms after the key-up / un-key switching, minimum key time 250 ms.
+ * v17: console `tx key <s> tone` (the IF-DSP's 1 kHz test tone 7E 02 03 00 is the source from the first sample: sent in place of
+ * 7E 02 00 00 before the mode words; 7E 02 00 00 again at the un-key, also after a failed key-up). Microphone monitor split: the 23O
+ * peak word E000001C (|IN_MIC| maximum since the key, not resettable while keyed) is read once at key + 300 ms (= the peak of the
+ * first 300 ms) and then at every 200 ms refresh: a later reading above it = a new maximum after 300 ms (value, time, count);
+ * 23O had NO mean / RMS word; v18 (IF-DSP 23Q, codec mono + robust R-slot reader): E0000056 mean / E0000057 mean square -> RMS + dBFS.
+ * v17 capped 630 m to 25 % and v18 and before refused TX outside the armed ham band. v19 (owner 2026-12-14): TX at ANY tunable frequency;
+ * one table of standard bands (hamb, IARU Region 1 + Poland) only WARNS (EV_TX_STATE flags, log, `tx status`); below 1.8 MHz a "no LPF"
+ * note (the radio has no low-pass there, docs/TX_OWN.md 5). Mic gain default 25 % (was 50 %); 23S limiter words E59..5C in the monitor.
+ * v20 (IF-DSP 23U, owner decision 2026-12-14: SSB TX 2.1 - 2.4 kHz): every voice key-up sends 7E 06 mm bb after the source word - the
+ * DSP's steep SSB low pass after its limiter (txbw 2400 default / 2100: console `tx bw`, MENU > TX bandwidth, stored by the application as
+ * "ssbbw") and the start-of-key mic blank (txblank 50 ms default, console `tx blank`, RAM); a change while keyed is sent at once. The
+ * monitor reads 23U's E5D (raw codec peak AFTER the blank: the v19 radio showed 1.000 in the first 300 ms of every key), E5E (blank /
+ * edge echo) and E5F (lowest after-modulator ALC bound): `tx status` and the un-key log line "codec peak after the blank ...".
+ * v21 (IF-DSP 23W): every voice key-up sends 7E 07 tt ff (mic noise gate: txgate on|off default on, txgthr 30..80 = -dBFS after the
+ * DSP's make-up gain, default 50; console `tx gate`) and 7E 08 hh ll (TX equalizer: txeq "on,L,M,H", -10..+10 dB, default off; console
+ * `tx eq`) after 7E 06; a change while keyed is sent at once. Mic-release mute: the mic PTT is read on the MIC audio conductor itself
+ * (SM p81: J251 -> R263 / R265 -> Q251, C252 -> IC251 RIN1), so its release is a full-scale step on the audio that reached the DSP for
+ * >= 50 ms (the release debounce) before the un-key word (radio v20: E5D 1.000, limiter -18 dB in every over). When the RAW line reads
+ * released while keyed by the mic in a voice mode, the main loop sends 7E 07 with bit 1 (the DSP mutes the mic term in 2 ms); a bounce
+ * back to pressed before the debounce sends it again without bit 1. Monitor: E60 (gate gain), E61 (gate detector), E62 (EQ words),
+ * E63 (7E 07 in effect) in `tx status` and the un-key log ("gate: ..."). The receive equalizer (7E 09) lives in rx.c.
+ * v22 (IF-DSP 23Y; radio v21: E5D 0.999 after the fixed 50 ms blank even on a console key with nobody at the mic, the limiter then
+ * pumped: -22 dB, 0 Hz -35 dBc, opposite side band -56 dBc; `tx blank 200` gave E5D 0.366 and 6 dB more talk power):
+ *  - MICBS held: SM p81 - MICBS (IC111 DA4) -> R268 -> IC261 NJM2831 CTRL; IC261 -> R269 / Q261 (current limit) -> D264 -> EP252 = the
+ *    SUPPLY contact of J251 (with D263 from 3R3V through R266 470 R as its stand-by feed, D265 from the CTRL node, C262 22 uF). The bias of
+ *    the MIC conductor (3R3V -> R261 100 R -> Q252 base-emitter -> R263 2.2 k) and the PTT detector (R261 -> R262 2.2 k -> Q251, base via
+ *    R265 2.2 k from the MIC conductor -> MICPTT) are fed from 3R3V, NOT from MICBS: the PTT works with MICBS at 0 (it does in receive).
+ *    Switching MICBS at the key steps the microphone's supply contact, and that step reaches IC251 RIN1 through the microphone and C252.
+ *    So MICBS goes to 255 whenever TX is enabled with the receiver in a voice mode (micbs_poll; a short loan of the RF / PA bus in receive: channel 4 of IC111
+ *    only, POCV / DRIV / ICCV stay 0) and stays there across the overs (key-up and give-back write 255, not 0, to channel 4); 0 again
+ *    when TX is disabled, the receiver goes to CW / RTTY / ..., TUNE is armed or the receiver stops (stock: 0 in receive, 255 from the key).
+ *  - 7E 06 mm with bit 7 = the IF-DSP's ADAPTIVE blank (until the codec input settled, 20..250 ms; the limiter and the DC block from
+ *    rest at its end): txblank "auto" (default; minimum 20 ms) or a fixed 0..200 ms as before (console `tx blank auto|<ms>`). Monitor:
+ *    E64 (blank actually used, adaptive / ended by the 250 ms maximum) and E65 (the key-up transient) in `tx status` / the un-key log.
+ *  - Gate monitor: E60 (gain) and E61 (detector) are read back to back in the SAME poll (v21 read E61 on every 2nd poll only: a pause
+ *    reading of the gain could stand beside a whistle reading of the detector - "-10.2 dB at -18 dBFS").
+ *  - Transmit monitor on the scope: after a voice key-up with the panorama open on a narrow span (48 / 24 / 12 / 6 kHz) the scope word
+ *    6C goes to the IF-DSP again and its frames (23Y: the transmit output while keyed, frame flag bit 3, the same bin axis: USB right of
+ *    the carrier = the dial) are forwarded to the scope ring as in receive (rx_scope_tx); closed again before the un-key words, then the
+ *    receiver's scope is opened as before. CW / TUNE and the wide spans (FPGA-fed scope link): closed while transmitting as before.
+ */
+#include "rt.h"
+#include "rails.h"
+#include "rf_bus.h"
+#include "subcpu.h"
+#include "sub_diag.h"
+#include "dsplink.h"
+#include "dspfpga.h"
+#include "ifdsp.h"
+#include "drvenv/diag.h"
+#include "rfpath.h"
+#include "images.h"
+#include "tx.h"
+
+#if TX_BUILD
+/* v21: the debug-word reads of the main loop (TXERR poll, monitor) run with tx_link_main set: the 1 kHz interrupt sends no CW key
+ * word inside one of their transfers (cw_pump; it also waits while HSK0 is high, i.e. while a reply block is being read) */
+static int ifd_dbg_raw_l(uint32_t w, uint32_t *v) { int r; tx_link_main++; r = ifd_dbg_raw(w, v); tx_link_main--; return r; }
+static int ifd_poll_raw_l(uint32_t *v) { int r; tx_link_main++; r = ifd_poll_raw(v); tx_link_main--; return r; }
+#define ifd_dbg_raw ifd_dbg_raw_l
+#define ifd_poll_raw ifd_poll_raw_l
+#define B_SCTXS 0x0200u                 /* P4_9 */
+#define B_RXS   0x2000u                 /* P3_13 */
+#define B_VRXS  0x4000u
+#define B_URXS  0x8000u
+#define B_RX    0xE000u
+#define B_DMSTB 0x0008u
+#define B_DPSTB 0x0040u
+#define B_RFSTB 0x0004u
+#define B_PASTB 0x0020u
+enum { DM = 0, DP = 1 };
+enum { CH_POCV = 1, CH_DRIV = 2, CH_ICCV = 3, CH_MICBS = 4 };
+enum { CH_FIDV = 1, CH_DIDV = 2, CH_VUT1V = 3, CH_VUT2V = 4, CH_TRAPV = 5 };
+#define PA1_HTX_R 0x01u
+#define PA1_HTX_S 0x02u
+#define THML_LO 7u
+#define THML_HI 982u
+static const uint16_t thml_level[5] = { 0, 371, 531, 598, 1023 };
+#define RHO_CUT  511u
+#define REFL_CUT 900u
+#define IDL_CUT  2340u
+#define CUT_N    3
+#define ANA_MS   45u                    /* v25: was 100: FD 31 keep-alive due every 45 ms, serviced also between debug reads, panorama frames and the UI's draw steps (gap < 100 ms; sub-CPU trip 250 ms) */
+#define ANA_DEAD 350u
+#define DSP_MS   200u
+#define DSP_DEAD 700u
+/* v05: on the radio (v04) every 200 ms a ~16 ms broadband burst (-30 dBc re PEP at +7 kHz, zero span) in the voice modes only: the
+ * 21-word monitor batch started by the word-00 refresh. TUNE (no batch) shows none of them. The batch is diagnostics only: off while
+ * keyed unless `tx mon on`; `tx refresh <ms>` moves the word-00 refresh (RAM, for the bench) */
+uint8_t tx_mon_keyed;                       /* v05: 0 = no monitor batch while keyed (default; global: the tests turn it on) */
+static uint32_t dsp_ms = DSP_MS;            /* v05: the word-00 refresh period (50 .. 600 ms; < DSP_DEAD) */
+#define FPGA_T_CRC 0x1B367EA5u
+#define DSP_T_CRC  0xE6370B05u              /* 20261216v07: IF-DSP 25Q (25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
+#define W_RX  0x00400902u
+#define W_TX2 0x00800902u
+#define W_TX3 0x00800912u
+#define TXMODE_TUNE 0xFEu               /* o705_tx_arm.mode: the carrier (adjust-mode RTTY mark), API 0.4 */
+#define TUNE_MAX_MS 10000u              /* v04: the hard limit of a TUNE carrier */
+/* v12: the modes (diag/M_TXMOD.md 2 / 4 / 6, diag/m_txmod.c mtxm_block): from receive, the receiver's own block; word 00 state 2 =
+ * 00800000 | (receive word 00 & 79E1) | mute (02 microphone in a voice mode, 06 otherwise), state 3 = state 2 | 410, CW key down
+ * = state 3 | 00210000; word 58 = 58000000 | mic gain (voice, microphone) / 58000000 (CW); word 01 with the AF gate closed;
+ * word 22 = 22 cc cc 13 (the mode's code, as the receive builder); MICBS (DM D/A channel 4) 255 with the microphone */
+#define W00_KEEP  0x000079E1u
+#define W00_MOD   0x00000410u
+#define W00_KEY   0x00210000u
+#define W00_MUTE_MIC 0x04u
+#define W00_MUTE_USB 0x02u
+#define W00_BTMOD 0x20u                 /* 20261216v05: word 00 bit 5 = BT MOD (the headset mic, IC301 LIN1) replaces MIC1 as the TX audio / VOX source (docs/BT_HEADSET_PLAN.md 2) */
+#define W01_BTMUTE 0x00000400u          /* 20261216v05: word 01 bit 10 = BT MOD muted (set in receive: stock base 01841650) */
+#define W01_BTAF   0x00200000u          /* 20261216v05: word 01 bit 21 = the receive AF gate into the headset (rx.c gate()) */
+#define BT_DEB      20u                 /* 20261216v05: BTPTT debounce (as the mic press) */
+#define BT_KEY_WAIT 1500u               /* 20261216v05: one-touch: an ON not keyed within this (refused: TX disabled, not ready) is dropped */
+#define MICGAIN_DEF 25u                 /* v19: MENU > Mic gain in % (default 25 % = word 58 byte 0 = 0x40 = 2 x; v15..v18 50 % = 0x80 = 4 x, ICOM's default:
+                                         * the owner's whistle at -7.5 dBFS (codec) drove the modulator 13 dB over the SSB PEP, docs/TX_OWN.md 6) */
+#define W7E_SRC   0x7E020000u           /* v15: IF-DSP transmit source 7E 02 00 00 = ICOM's mix (microphone x word 58 byte 0), ifdsp/CONTRACT.md 7 */
+#define W7E_TONE  0x7E020300u           /* v16: source 3 = the IF-DSP's internal 1 kHz test tone (23O) */
+#define W7E_ATT   0x7E050000u           /* v25: IF-DSP 7E 05 00 LL: attenuation of every transmit output after the modulators (23G+) */
+#define TX_ATT_ALL_DB 2u                /* v25: every mode but AM: carrier 0.2645 FS -> -4.1 dBFS on the 12-bit DAC (P_DAC_SH 21) */
+#define TX_ATT_AM_DB 10u                /* v25: AM (peaks 0.70 FS): -3.7 dBFS */
+#define TX_ATT_HF_DB 12u                /* v02: from 1.6 MHz up (above the LF / 630 m cal row) another 12 dB: the v24 DAC level there (radio v01: speech -40 dBc
+                                         * at +3..+6 kHz, steady tone floor 5 dB worse than v23 - the analog chain before the APC driven 12 dB
+                                         * harder; the IF-DSP output itself is <= -64 dBc beyond 3 kHz on hot speech, txcheck v02). The APC sets
+                                         * the power on HF either way; only 630 m / LF needs the +12 dB */
+#define TX_ATT_HF_HZ 1600000u
+static unsigned att_dbg, att_last = 0xFFFFFFFFu;  /* v03: `tx att <0..30>` - debug transmit attenuation on top of everything (RAM; the coordinator's IMD test:
+                                         * power 100 % with att 0 / 6 / 12 / 18 dB); att_last = the 7E 05 LL of the last key */
+#define W7E_TWO   0x7E020304u           /* v23: source 3, xx bit 2 = the IF-DSP's two-tone 700 + 1900 Hz, -6 dB each (25A): PEP = the 1 kHz tone's */
+#define MIC_DEB_ON  20u                 /* mic PTT: a press counts once stable 20 ms */
+#define MIC_DEB_OFF 50u                 /* v15: a release only once stable 50 ms (radio 2026-12-13: keyed, un-keyed after 55 ms, keyed again) */
+#define MIC_BLANK   150u                /* v15: the line is not judged for 150 ms after the key-up / un-key switching (MICBS = IC261 on / off,
+                                         * supplies), a change must then be stable for its debounce time after that */
+#define MIC_MIN_KEY 250u                /* v15: a mic-keyed transmission lasts at least 250 ms (a release before that is acted on then) */
+#define MON_FLAGS 0x02008030u           /* v15: class-0 flag bits of the IF-DSP (tx.inc head: 25 side tone, 15 RF ramp > 0, 5 voice, 4 anti-VOX) */
+#define BKIN_LEASE 1000u                /* CW semi break-in: the armed lease (TX_HEARTBEAT while ARMED renews it) */
+#define MON_EARLY_MS 300u               /* v17: the microphone monitor's "first 300 ms after the key" window */
+#define W7E_BW    0x7E060000u           /* v20: IF-DSP 23U extension word 7E 06 mm bb: start-of-key mic blank mm x 10 ms (0..20), SSB low pass after the
+                                         * limiter bb = 0x15 (21) 2100 Hz / 0x18 (24) 2400 Hz (0 = off; not sent by the product), ifdsp/CONTRACT.md 7 */
+#define TXBW_DEF    2400u               /* v20: owner decision 2026-12-14: SSB TX audio 2.1 - 2.4 kHz wide (MENU > TX bandwidth, setting txbw; stored as "ssbbw") */
+#define TXBLANK_DEF 20u                 /* v22: the MINIMUM of the IF-DSP's adaptive blank (txblank "auto", 7E 06 mm bit 7); v20 / v21: a fixed 50 ms */
+#define W7E_BW_AUTO 0x80u               /* v22: 7E 06 mm bit 7 = adaptive (IF-DSP 23Y: until the codec input settled, max 250 ms) */
+#define W7E_GATE  0x7E070000u           /* v21: IF-DSP 23W 7E 07 tt ff: mic noise gate threshold tt (-dBFS after make-up, 30..80), ff bit 0 gate on,
+                                         * bit 1 mic-release mute (ifdsp/CONTRACT.md 7) */
+#define W7E_TXEQ  0x7E080000u           /* v21: IF-DSP 23W 7E 08 hh ll: TX EQ, bit 15 on, 14..10 low 200 Hz, 9..5 peak 1 kHz, 4..0 high 2 kHz (index = dB + 10) */
+#define W7E_BTG   0x7E0A0000u           /* 20261216v07: IF-DSP 25Q 7E 0A 00 gg: the BT MOD (headset mic) gain gg dB 0..30 (CONTRACT.md 7.1; rx.c sends it while a headset is on) */
+#define GTHR_DEF  40u                   /* v21: gate threshold after the make-up gain (v02: -40 dBFS, was -50: radio v01 silent mic detector -45.4 dBFS = the gate stood open on hum) */
+#define TXLPF_HZ_MIN 1800000u           /* v19: below 1.8 MHz the radio has no low-pass for transmit (L1 = "1.9M (0.03~2 MHz)", SM p.95): a note */
+enum { KB_PTT = 0, KB_MIC = 1, KB_BKIN = 2, KB_EXT = 3, KB_BT = 4 };   /* (M4: KB_EXT = an external session, USB / WLAN; 20261216v05: KB_BT = the Bluetooth headset PTT) */   /* what keyed the transmission */
+
+/* v19 (owner decision 2026-12-14): transmit is unlocked at ANY frequency the radio tunes. This is the ONE table of the standard
+ * amateur bands (IARU Region 1 + Poland); outside it a transmission is only WARNED about (EV_TX_STATE flags O705_TXF_OUTBAND, the
+ * log, `tx status`, the application's "TX POZA PASMEM"), never refused. (v17 and before: TX only inside, the armed band, 630 m capped
+ * to 25 % - all gone.) */
+static const struct { uint32_t lo, hi; const char *name; } hamb[] = {
+    { 472000u, 479000u, "630m" }, { 1810000u, 2000000u, "160m" }, { 3500000u, 3800000u, "80m" }, { 5351500u, 5366500u, "60m" },
+    { 7000000u, 7200000u, "40m" }, { 10100000u, 10150000u, "30m" }, { 14000000u, 14350000u, "20m" }, { 18068000u, 18168000u, "17m" },
+    { 21000000u, 21450000u, "15m" }, { 24890000u, 24990000u, "12m" }, { 28000000u, 29700000u, "10m" }, { 50000000u, 52000000u, "6m" },
+    { 70000000u, 70300000u, "4m" }, { 144000000u, 146000000u, "2m" }, { 430000000u, 440000000u, "70cm" } };
+static int ham_of(uint32_t hz) { for (unsigned i = 0; i < sizeof hamb / sizeof hamb[0]; i++) if (hz >= hamb[i].lo && hz <= hamb[i].hi) return (int)i; return -1; }
+static unsigned txflags(uint32_t hz) { return (ham_of(hz) < 0 ? O705_TXF_OUTBAND : 0u) | (hz < TXLPF_HZ_MIN ? O705_TXF_NOLPF : 0u); }
+static const char *txwarn(unsigned f)   /* the warning text of txflags() ("" inside a standard band) */
+{ return !(f & O705_TXF_OUTBAND) ? ((f & O705_TXF_NOLPF) ? "below 1.8 MHz: no LPF (brak filtra LPF), 2nd harmonic about -9 dBc (630 m, measured): dummy load or an external LPF only" : "") : (f & O705_TXF_NOLPF) ? "OUTSIDE the standard bands (TX POZA PASMEM), below 1.8 MHz: no LPF (brak filtra LPF), 2nd harmonic about -9 dBc: dummy load or an external LPF only" : "OUTSIDE the standard bands (TX POZA PASMEM)"; }
+
+enum { HW_IDLE = 0, HW_SETUP, HW_KEYED, HW_DROPPED };
+static struct {
+    /* shared with the interrupt */
+    volatile uint8_t st, hw, drop, n_refl, n_idl, unlk_low, ana_ok, keyok, unkeying, level, txerr;
+    volatile uint32_t t_on, hb_dead, hb_ms, timeout_ms, t_ana, t_dsp, t_unlk, t_fast, hz;
+    volatile uint16_t thml, vd_f, vd_cut, forl, refl, idl, alc, vdl;
+    /* main loop */
+    uint8_t enable, pct, mode, band, bkin, reason, sent_st, sent_reason, sent_ban, rx_mode, dirty;
+    uint8_t flags, sent_flags;              /* v19: EV_TX_STATE flags (O705_TXF_OUTBAND / NOLPF) of the TX frequency (X.hz while ON, else X.rx_hz) */
+    uint32_t oob_keys, oob_hz;              /* v19: transmissions keyed outside the standard bands, the last such frequency */
+    uint32_t arm_lo, arm_hi, rx_hz, timeout_s, t_w00, t_meter, keys, refused, drops;
+    uint32_t w00key, saved[IFD_NWORDS];
+    uint8_t dac[2][9], rf[5], pa0, scope_rate, have_scope, sub0, hold;
+    char why[160];                          /* v14: 160 (80 cut the sub-CPU's reason off: radio 2026-12-13 "status e3 reas...") */
+    char dwhy[120];                         /* v14: the detail of a drop the MAIN LOOP found (sub-CPU gate closed, word not taken); "" = timer IRQ */
+    uint8_t txbit;                          /* v14: the sub-CPU's TX bit (command byte 0B bit 0) is set by us (tx_sub_txbit) */
+    /* v12: modes, CW keying, break-in, mic PTT */
+    uint8_t code, voice, cw, keyed_by, bk_due, mic_sent, mic_note;
+    volatile uint8_t cwdown, in_pump, cw_irq;   /* v21: shared with the 1 kHz interrupt, which sends the CW key words itself (cw_pump_irq) */
+    uint32_t w_rx, w_tx2, w_tx3, w58, w01, w22, bkin_ms, arm_dead, cw_delay_us, t_up_us, cw_keys, bk_keys, mic_keys;
+    uint32_t cw_irq_keys;                   /* v21: CW key words sent by the 1 kHz interrupt (the rest: by the main loop's pump) */
+    /* v15: mic gain, PTT hold, the microphone monitor (the IF-DSP's class-0 flags / class-2 COMP meter seen by the 200 ms refresh) */
+    uint8_t micg, mic_held, mon_vox, mon_ramp, mon_comp, mon_comp_max, tone, mon_dbg;
+    uint8_t data, usbmod;                   /* M4: keyed in USB-D / LSB-D (source USB MOD, MIC muted); USB MOD level 0..100 (txusbmod, RAM) */
+    uint32_t mon_peak, mon_sp3b;            /* v16: 23O debug words E000001C (mic peak since the key, float bits) / E000001E (SPORT3 B words) */
+    uint32_t mon_mean, mon_ms;              /* v18: 23Q E0000056 (IN_MIC mean) / E0000057 (mean square, ~0.5 s exponential), float bits */
+    uint32_t mon_hpm, mon_mms, mon_agg, mon_aggmin;   /* v19: 23S E0000059 (mean after the DC block), 5A (modulator input mean square re the mode's
+                                             * full scale), 5B (limiter gain now), 5C (lowest limiter gain since the key), float bits; X.mon_dbg bits 16 / 32 / 64 / 128 */
+    uint32_t mic_short, mon_cl0, mon_cl0_n, mon_cl2_n, mon_vox_n, mon_polls, mic_edges0;
+    uint8_t mon_step, mon_late, mon_odd;        /* v25 (20261215v01): the debug-word batch, spread over main-loop passes (MON_PER_PASS a pass) */
+    /* v17: tone from the key-up (`tx key <s> tone`), the monitor's split at key + 300 ms */
+    uint8_t tone_req, tone_arm, pk300_ok;
+    uint32_t pk300, pk300_t, pklate, pklate_t, pklate_n, late_polls, late_vox;
+    /* v20: SSB TX low pass and mic blank (IF-DSP 23U 7E 06), the 23U monitor words E5D (raw mic peak after the blank), E5E (blank frames << 16 |
+     * low-pass edge Hz), E5F (lowest after-modulator ALC bound since the key, float); read = X.mon_dbg2 bits 1 / 2 / 4 */
+    uint16_t txbw, mon_dbg2;
+    uint8_t blank_ms;
+    uint32_t mon_pkb, mon_bwz, mon_rmin;
+    /* v21: 23W mic gate / TX EQ / mic-release mute; monitor words E60 (gate gain), E61 (gate detector), E62 (RX << 16 | TX EQ word), E63 (7E 07
+     * low 16 bits) = X.mon_dbg2 bits 8 / 16 / 32 / 64 */
+    uint8_t gate, gthr, relmute, relmute_said, relmute_log, relmute_irq;   /* (v02: relmute_log = the interrupt muted: the main loop logs; relmute_irq = mutes sent by the interrupt) */
+    int8_t eq[3];
+    uint8_t eq_on;
+    uint32_t relmute_n, relmute_lat, mon_gg, mon_genv, mon_eqw, mon_gw;
+    /* v22: 23Y adaptive blank (txblank "auto" = blank_auto), its monitor words E64 (blank used) / E65 (key-up transient) = X.mon_dbg2
+     * bits 128 / 256; MICBS held in receive while TX is enabled in a voice mode (micbs_poll); the transmit monitor on the scope (scope_tx) */
+    uint8_t blank_auto, micbs_rx, scope_tx;
+    uint32_t mon_blu, mon_blpk, micbs_writes, scope_tx_n;
+    /* v23: IF-DSP 25A E67 = the largest gap between two transmit frames' DFX_TXIF words in this key (core cycles, 5120 = a frame; bit 31 =
+     * SPORT2 A underflow seen) = X.mon_dbg2 bit 512; `tx scope on|off|nodraw` (RAM): the transmit monitor on the scope, off, or read and
+     * dropped (radio A/B for the v22 -42 dBc floor with the monitor on) */
+    uint32_t mon_gap, mon_psw; uint8_t scope_mode;
+    uint32_t mon_slk[5]; uint8_t mon_slkm;     /* v04: IF-DSP 25G SPORT2 A slack watch E69..E6D (bit k of mon_slkm: read) */
+    /* v24: E0000014 = SPCTL2 read back 1 ms after the key (25A TQSP2): its DERR_A (bit 29, sticky) tells whether E67's underflow bit came
+     * in the key's first 1 ms (the SPORT2 A start, the RF still at 0: benign) or later (a real glitch on the air) = X.mon_dbg2 bit 1024 */
+    uint32_t mon_sp1ms, micbs_setups;
+    uint32_t mon_sp0;                       /* v25: E0000013 = SPCTL2 right after the key's enable write (23K TQSP2K), X.mon_dbg2 bit 2048 */
+    uint32_t t_micbs; uint8_t micbs_kick;     /* v23: when MICBS went on in receive; set at TX enable: micbs_poll acts at once */
+    uint8_t bt_key;                         /* 20261216v05: the key being made is the headset PTT's (key_up: word 00 bits 5 + 2, word 01 bit 10 clear) */
+    volatile uint8_t bt_keyed;              /* 20261216v05: keyed by the headset PTT (the interrupt: un-keyed at once when the headset link goes) */
+    uint8_t btg_sent;                       /* 20261216v07: the 7E 0A gain sent with this headset key (0xFF none): a change while keyed goes at once */
+} X = { .btg_sent = 0xFFu, .timeout_s = 180, .rx_hz = 7074000u, .rx_mode = O705_MODE_USB, .scope_rate = 0, .w_rx = W_RX, .w_tx2 = W_TX2, .w_tx3 = W_TX3, .micg = MICGAIN_DEF, .usbmod = 50,
+        .txbw = TXBW_DEF, .blank_ms = TXBLANK_DEF, .gate = 1, .gthr = GTHR_DEF, .blank_auto = 1 };
+static void tx_con_poll(void);
+/* 20261216v05: the Bluetooth headset PTT. BTPTT = IC1131 HRM1016 pin 6 PIO[6] with R1138 100 k to ground (SM p87), to the CPU ball A9 =
+ * P5_6 (SM p85); high = pressed (stock FUN_20010a0c reads PPR5 bit 6 only while a headset is connected). Sampled every millisecond in the
+ * interrupt like the mic PTT, 20 ms debounce, only while btsvc.c says a headset is connected (tx_bt_set), and ignored until seen low
+ * after the connect. Two modes: level (held = transmit) and one-touch (each press toggles - a third-party headset's button reaches
+ * BTPTT as a pulse with no release, docs/BT_HEADSET_PLAN.md 4). The RT-core turns it into EV_KEY BTPTT PRESS / RELEASE for the
+ * application, which keys with PTT(source BT) through every interlock of the mic path (TX enable, ARM checks, key_up()'s checks, the
+ * 1 kHz interrupt's guard, the sub-CPU hold); PTT(source BT) is refused unless the headset PTT asks; the RT-core un-keys when it
+ * stops asking, when the headset goes (at once, also from the interrupt) and at the hard time-out min(bthstot, txtimeout). */
+volatile uint8_t tx_bt_link;                /* 1 = a headset is connected (btsvc.c) */
+static uint8_t bt_mode;                     /* 0 off, 1 level, 2 one-touch toggle */
+static uint32_t bt_tot_s = 180u;
+static volatile uint8_t bt_raw, bt_st, bt_ok;
+static volatile uint32_t bt_t, bt_edges;
+static uint8_t bt_lat, bt_prev, bt_sent, bt_kept;
+static uint32_t bt_t_lat, bt_keys_n;
+uint8_t tx_dbg_bt;                          /* (tests) bt_st | bt_ok << 1 | bt_lat << 2 | tx_bt_link << 3 */
+static volatile uint8_t mic_raw, mic_st, mic_ok, mic_blank_on;   /* the mic PTT line (interrupt): raw, debounced (1 = pressed), seen released once */
+static volatile uint32_t mic_t, mic_blank_end, mic_edges, mic_rel_t;   /* v03: mic_rel_t = the last raw RELEASE edge (ms) */
+/* v15: blanking window end, raw edges seen (diagnostics) */
+static unsigned mic_byte(unsigned pct) { return pct >= 100u ? 255u : (pct * 255u + 50u) / 100u; }   /* 50 % -> 0x80 */
+static uint32_t w7e06(void)                 /* v20: 7E 06 mm bb of the settings (blank 0..200 ms in 10 ms steps, low pass 2100 / 2400 Hz) */
+{ return W7E_BW | (uint32_t)((X.blank_auto ? W7E_BW_AUTO : 0u) | X.blank_ms / 10u) << 8 | (X.txbw == 2100u ? 0x15u : 0x18u); }
+static uint32_t w7e07(void)                 /* v21: 7E 07 tt ff: gate threshold, gate on (bit 0), mic-release mute (bit 1) */
+{ return W7E_GATE | (uint32_t)X.gthr << 8 | (X.gate ? 1u : 0u) | (X.relmute ? 2u : 0u); }
+static uint32_t w7e08(void) { return W7E_TXEQ | eq_word(X.eq_on, X.eq); }
+static void mic_blank(void) { mic_blank_end = tick_ms + MIC_BLANK; mic_blank_on = 1; }
+uint8_t tx_dbg_mic;                         /* = mic_st | mic_ok << 1 (tests) */
+uint32_t tx_w00_last, tx_words_refused;
+uint8_t tx_dbg_drop;                        /* reason of the last interlock drop (tests) */
+uint8_t tx_dbg_state;                       /* = X.st (tests) */
+uint8_t tx_bl_level = 60;
+static const uint8_t *C;
+static uint8_t rep[SUB_REPLY];
+
+/* ------------------------------------------------------------------ stock formulas (diag/m_tx.c sections 4-8, data D2) */
+#define BT(i, off) (tx_band[i].b[(off) - 4])
+static int band_of(uint32_t hz) { int i = 0; for (int k = 0; k < TX_NBAND; k++) if (hz >= tx_band[k].lo) i = k; return i; }
+static unsigned c16(const uint8_t *c, int o) { return (unsigned)c[o] | (unsigned)c[o + 1] << 8; }
+static unsigned itp(unsigned x, const uint16_t *xs, const uint16_t *ys, int n, int lo, int hi)
+{
+    int i = 0, x0, dx, y0, dy, v; unsigned d;
+    while (i < n && x >= xs[i]) i++;
+    if (i == n) { if (hi) return ys[n - 1]; i = n - 1; }
+    else if (i == 0) { if (lo) return ys[0]; i = 1; }
+    x0 = xs[i - 1]; dx = (xs[i] - xs[i - 1]) & 0xFFFF; y0 = ys[i - 1]; dy = ys[i] - ys[i - 1];
+    if (dx == 0) return (unsigned)y0;
+    while ((int)x < x0) { x0 -= dx; y0 -= dy; }
+    d = (x - (unsigned)x0) & 0xFFFFu;
+    v = dy < 0 ? y0 - (int)(((unsigned)(-dy) & 0xFFFFu) * d / (unsigned)dx) : y0 + (int)(((unsigned)dy & 0xFFFFu) * d / (unsigned)dx);
+    return v < 0 ? 0u : v > 0xFFFF ? 0xFFFFu : (unsigned)v;
+}
+static unsigned itp8(unsigned x, const uint16_t *xs, const uint8_t *c, int first, int step, int n)
+{ uint16_t ys[5]; for (int k = 0; k < n; k++) ys[k] = c[first + step * k]; return itp(x, xs, ys, n, 0, 0) & 0xFFu; }
+static const uint16_t ax_power[7] = { 0, 3, 13, 26, 64, 128, 255 };
+static const uint16_t ax_g1[3] = { 764, 793, 823 }, ax_g3[3] = { 2197, 2227, 2258 }, ax_g4[4] = { 6561, 6637, 6713, 6866 };
+static const uint16_t ax_vut_v[5] = { 1147, 1376, 1651, 2230, 3048 }, ax_vut_u[3] = { 6106, 6637, 7168 }, ax_trap[3] = { 0, 31250, 62500 };
+static const uint32_t sub_hi[11] = { 1599999, 1999999, 3999999, 5799999, 7999999, 11999999, 14999999, 18999999, 21999999, 24999999, 29999999 };
+static const uint8_t sub_i[11] = { 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+static uint8_t frames(int i, int tx, uint8_t rf[5])
+{
+    rf[0] = BT(i, 4) ? 0x10u : 0u;
+    rf[1] = BT(i, 0x11) | 0x01u;
+    rf[3] = (uint8_t)((BT(i, 0xE) & 0x3Fu) | (BT(i, 0xC) & 1u) << 7 | (BT(i, 0xD) & 1u) << 6);
+    if (tx) { rf[2] = (uint8_t)((BT(i, 0x10) & 0x3Fu) | (BT(i, 0xF) & 0xC0u)); rf[4] = (uint8_t)(BT(i, 0xA) | (BT(i, 0xB) & 0x39u)); }
+    else { rf[2] = BT(i, 0x10); rf[4] = BT(i, 0xB); }
+    return tx ? (uint8_t)(BT(i, 0x12) | (BT(i, 0x13) & 0x1Fu)) : BT(i, 0x13);
+}
+struct vals { uint8_t pocv, driv, iccv, fidv, didv, vut1, vut2, trapv, p; };
+static unsigned vd_thr(unsigned b) { return ((b - 4u) * 0x6ADu / 100u) * 0x3FFu / 0xCE4u; }
+static void values(uint32_t hz, unsigned pct, unsigned vd, unsigned cap, int tx, struct vals *o)
+{
+    int i = band_of(hz), g = BT(i, 5), k;
+    const uint8_t *c = C, *d = c + 0x5E + 8 * g;
+    unsigned f16 = hz >> 16, p, lim, corr, cs[3], d6 = d[6] ? d[6] : 1u;
+    uint16_t ys[7], xs[2], y2[2];
+    for (k = 0; k < 7; k++) ys[k] = d[k];
+    p = itp(pct * 255u / 100u, ax_power, ys, 7, 1, 1);
+    if (cap && p > cap) p = cap;
+    {
+        unsigned t133 = vd_thr(c[0x133]), t134 = vd_thr(c[0x134]), t18d = vd_thr(c[0x18D]), t18e = vd_thr(c[0x18E]);
+        if (vd > t18e) {
+            if (vd > t134) { xs[0] = (uint16_t)t134; xs[1] = (uint16_t)t133; y2[0] = (uint16_t)(p * (((unsigned)d[5] + d[6]) >> 1) / d6); y2[1] = (uint16_t)p;
+                             lim = itp(vd, xs, y2, 2, 0, 1) & 0xFFu; if (lim < d[5]) lim = d[5]; }
+            else { xs[0] = (uint16_t)t18e; xs[1] = (uint16_t)t18d; y2[0] = d[4]; y2[1] = d[5]; lim = itp(vd, xs, y2, 2, 0, 1) & 0xFFu; }
+        } else lim = 0;
+        if (p > lim) p = lim;
+    }
+    if (g == 0) { for (k = 0; k < 10 && hz > sub_hi[k]; k++) { } corr = c[0x13E + sub_i[k]]; for (int j = 0; j < 3; j++) cs[j] = c[0xCD + 3 * sub_i[k] + j]; }
+    else if (g == 2) { corr = d[6]; for (int j = 0; j < 3; j++) cs[j] = c[0xF4 + j]; }
+    else {
+        const uint16_t *ax = g == 1 ? ax_g1 : g == 3 ? ax_g3 : ax_g4;
+        int n = g == 4 ? 4 : 3, cb = g == 1 ? 0x148 : g == 3 ? 0x14B : 0x14E, sb = g == 1 ? 0xEB : g == 3 ? 0xF7 : 0x100;
+        corr = itp8(f16, ax, c, cb, 1, n);
+        for (int j = 0; j < 3; j++) cs[j] = itp8(f16, ax, c, sb + j, 3, n);
+    }
+    o->p = (uint8_t)p; o->pocv = (uint8_t)(p * corr / d6);
+    if (p < d[6]) {
+        if (p < d[5]) { unsigned q = (d[5] - d[0]) & 0xFFu; o->driv = (uint8_t)(((cs[1] - cs[0]) & 0xFFu) * ((p - d[0]) & 0xFFu) / (q ? q : 1u) + cs[0]); }
+        else { unsigned q = (d[6] - d[5]) & 0xFFu; o->driv = (uint8_t)(((cs[2] - cs[1]) & 0xFFu) * ((p - d[5]) & 0xFFu) / (q ? q : 1u) + cs[1]); }
+    } else o->driv = (uint8_t)cs[2];
+    o->iccv = c[0x12E + g]; o->fidv = c[0x124 + g]; o->didv = c[0x129 + g];
+    o->vut1 = o->vut2 = 255;
+    if (!tx && BT(i, 4) == 1) { o->vut1 = (uint8_t)itp8(f16, ax_vut_v, c, 0x17A, 2, 5); if (hz >= 0x066FF300u) o->vut2 = (uint8_t)itp8(f16, ax_vut_v + 2, c, 0x17F, 2, 3); }
+    if (!tx && BT(i, 4) == 2) { o->vut1 = (uint8_t)itp8(f16, ax_vut_u, c, 0x184, 2, 3); o->vut2 = (uint8_t)itp8(f16, ax_vut_u, c, 0x185, 2, 3); }
+    o->trapv = 255;
+    if ((hz >= tx_band[17].lo && hz < tx_band[19].lo) || (hz >= tx_band[23].lo && hz < tx_band[25].lo)) {
+        ys[0] = c[0x18C]; ys[1] = c[0x18B]; ys[2] = c[0x18A];
+        o->trapv = (uint8_t)itp(((1000000u - hz % 1000000u) & 0xFFFFFu) >> 4, ax_trap, ys, 3, 0, 0);
+    }
+}
+static unsigned po_mw(unsigned forl, int g)
+{
+    static const uint16_t mw[7] = { 0, 100, 500, 1000, 2500, 5000, 10000 };
+    uint16_t xs[7]; xs[0] = 0;
+    for (int k = 1; k < 7; k++) xs[k] = (uint16_t)c16(C, 0x18 + 14 * g + 2 * k);
+    return itp(forl, xs, mw, 7, 1, 0);
+}
+static unsigned rho10(unsigned f, unsigned r, int g)
+{
+    unsigned c0 = c16(C, 0xA5 + 8 * g), c1 = c16(C, 0xA7 + 8 * g), c2 = c16(C, 0xA9 + 8 * g), c3 = c16(C, 0xAB + 8 * g), thr, k256, v;
+    if (!c0 || c3 * c0 <= c2 * c1 || f <= 20u) return 0;
+    thr = f * c1 / c0;
+    if (r <= thr) return 0;
+    k256 = (unsigned)((uint64_t)85u * c2 * 256u * c0 / (c3 * c0 - c2 * c1));
+    v = (((r - thr) * k256 / 256u) >> 2) * 1023u / (64u * f);
+    return v > 1023u ? 1023u : v;
+}
+static unsigned swr100(unsigned rho)
+{
+    static const uint16_t xs[10] = { 0, 204, 341, 438, 511, 613, 682, 837, 925, 1023 }, ys[10] = { 100, 150, 200, 250, 300, 400, 500, 1000, 2000, 9999 };
+    return itp(rho, xs, ys, 10, 1, 1);
+}
+
+/* ------------------------------------------------------------------ the interrupt: interlocks */
+#define ADC    0xE8005800u
+#define ADCSR  (ADC + 0x60)
+static int adc_irq(int ch)                 /* one conversion, bounded without the time base (interrupt context) */
+{
+    REG16(ADCSR) = (uint16_t)(0x2000u | (2u << 6) | (unsigned)ch);
+    for (int n = 0; n < 4000; n++) if (REG16(ADCSR) & 0x8000u) { REG16(ADCSR) = REG16(ADCSR) & 0x7FFFu; return REG16(ADC + 2u * (unsigned)ch); }
+    REG16(ADCSR) = 0;
+    return -1;
+}
+static void adc_on(void)                    /* the A/D converter (as cw.c): clock, AN0..7 pins */
+{
+    REG8(0xFCFE0420u) = REG8(0xFCFE0420u) & (uint8_t)~0x02u; (void)REG8(0xFCFE0420u);
+    REG8(0xFCFE042Cu) = REG8(0xFCFE042Cu) & (uint8_t)~0x80u; (void)REG8(0xFCFE042Cu);
+    REG16(GPIO_PFC(1)) = REG16(GPIO_PFC(1)) & 0x00FFu; REG16(GPIO_PFCE(1)) = REG16(GPIO_PFCE(1)) & 0x00FFu;
+    REG16(GPIO_PFCAE(1)) = REG16(GPIO_PFCAE(1)) & 0x00FFu; REG16(GPIO_PMC(1)) = REG16(GPIO_PMC(1)) | 0xFF00u;
+}
+static int pll_ok_irq(void) { return (REG16(GPIO_PPR(0)) >> 4) & 1; }      /* PIBC0 bit 4 kept on while keyed */
+static void drop_irq(int why)
+{
+    REG32(GPIO_PSR(4)) = (uint32_t)B_SCTXS << 16;                         /* first: the sub-CPU drops the gates */
+    REG32(GPIO_PSR(3)) = ((uint32_t)B_RX << 16) | B_RXS;                  /* receive supply (the main loop sets V/UHF) */
+    X.drop = (uint8_t)why; X.hw = HW_DROPPED; tx_dbg_drop = (uint8_t)why;
+}
+static void mic_irq(uint32_t now)          /* MICPTT P5_5, high = pressed (SM p81: Q251 2SA1832, collector -> MICPTT, R264 47k to ground) */
+{
+    uint8_t v = (uint8_t)((REG16(GPIO_PPR(5)) >> 5) & 1u);
+    if (v != mic_raw) { mic_raw = v; mic_t = now; mic_edges++; if (!v) mic_rel_t = now; return; }
+    if (mic_blank_on) { if ((int32_t)(now - mic_blank_end) < 0) { mic_t = now; return; } mic_blank_on = 0; }   /* v15: switching transient */
+    if (now - mic_t >= (v ? MIC_DEB_ON : MIC_DEB_OFF)) { mic_st = v; if (!v) mic_ok = 1; }    /* (pressed at power-on: ignored until seen released) */
+}
+static void btptt_irq(uint32_t now)         /* 20261216v05: BTPTT P5_6 (SM p85 ball A9; p87 IC1131 PIO[6], R1138 100 k pull-down), high = pressed */
+{
+    uint8_t v;
+    if (!tx_bt_link) { bt_raw = bt_st = 0; bt_ok = 0; bt_t = now; return; }   /* (no headset: the line is not looked at; PIBC5 bit 6 set by bt_inc.c's power-up) */
+    v = (uint8_t)((REG16(GPIO_PPR(5)) >> 6) & 1u);
+    if (v != bt_raw) { bt_raw = v; bt_t = now; bt_edges++; return; }
+    if (now - bt_t >= BT_DEB) { bt_st = v; if (!v) bt_ok = 1; }          /* (high at the connect: ignored until seen low) */
+}
+static void cw_pump_irq(void);
+static void relmute_do(int irq);
+void tx_irq(uint32_t now)
+{
+    int why = 0;
+    mic_irq(now);
+    btptt_irq(now);                         /* 20261216v05 */
+    relmute_do(1);                          /* v02: the mic-release mute from the 1 kHz interrupt (the release click reached the codec before the main loop saw the line) */
+    if (X.hw != HW_KEYED) return;
+    if (!X.unkeying && now - X.t_ana > ANA_MS + 5u) rt_prof_ka_late[rt_prof_cur % RT_P_N]++;     /* 20261216v01: who keeps the keep-alive (tx.h profile) */
+    if (now - X.t_on >= X.timeout_ms) why = O705_TXR_TIMEOUT;
+    else if (X.bt_keyed && !tx_bt_link) why = O705_TXR_ABORT;      /* 20261216v05: keyed by the headset, the headset gone: off at once */
+    else if ((int32_t)(now - X.hb_dead) > 0) why = O705_TXR_NOLEASE;
+    else if (now - X.t_ana > ANA_DEAD) why = O705_TXR_SUBCPU;
+    else if (X.thml < THML_LO || X.thml > THML_HI || X.level >= 3) why = O705_TXR_THML;
+    else if (X.vd_f <= X.vd_cut) why = O705_TXR_VD;
+    else if (X.txerr || now - X.t_dsp > DSP_DEAD) why = O705_TXR_DSP;
+    else if (X.hz >= 25000000u) {
+        if (pll_ok_irq()) X.unlk_low = 0;
+        else if (!X.unlk_low) { X.unlk_low = 1; X.t_unlk = now; }
+        else if (now - X.t_unlk >= 3u) why = O705_TXR_UNLOCK;
+    }
+    if (!why && now - X.t_fast >= 2u) {
+        int f = adc_irq(2), r = adc_irq(3), id;
+        (void)adc_irq(1); id = REG16(ADC + 2u) >> 4;
+        X.t_fast = now;
+        if (f >= 0 && r >= 0) {
+            unsigned rho;
+            X.forl = (uint16_t)((unsigned)f >> 6); X.refl = (uint16_t)((unsigned)r >> 6); X.idl = (uint16_t)id;
+            rho = rho10(X.forl, X.refl, BT(X.band, 5));
+            X.n_refl = (rho >= RHO_CUT || X.refl >= REFL_CUT) ? (uint8_t)(X.n_refl + 1) : 0;
+            X.n_idl = X.idl >= IDL_CUT ? (uint8_t)(X.n_idl + 1) : 0;
+            if (X.n_refl >= CUT_N) why = O705_TXR_SWR;
+            else if (X.n_idl >= CUT_N) why = O705_TXR_ID;
+        }
+    }
+    if (why) drop_irq(why);
+    else cw_pump_irq();                     /* v21: the due CW key word, timed by this interrupt (cw_pump) */
+}
+static void unkey(int reason, const char *why);
+void tx_power_key(void) { if (X.st == 2 || X.hw == HW_KEYED) unkey(O705_TXR_ABORT, "POWER key"); }
+void tx_safe(void)
+{
+    REG32(GPIO_PSR(4)) = (uint32_t)B_SCTXS << 16;
+    if (X.hw == HW_KEYED || X.hw == HW_SETUP) { X.drop = O705_TXR_FAULT; X.hw = HW_IDLE; }
+    X.st = 0;
+}
+
+/* ------------------------------------------------------------------ the IF-DSP words of a transmission */
+static int slot_of(uint32_t w)
+{
+    static const uint8_t op[IFD_NWORDS] = { 0x00, 0x01, 0x02, 0x11, 0x13, 0x20, 0x22, 0x23, 0x24, 0x25, 0x27, 0x40, 0x41, 0x42, 0x43, 0x44,
+                                           0x45, 0x46, 0x50, 0x51, 0x52, 0x57, 0x58, 0x59, 0x61, 0x62, 0x71 };
+    unsigned o = w >> 24;
+    if (o == 0x21) o = 0x20;
+    for (int i = 0; i < IFD_NWORDS; i++) if (op[i] == o) return i;
+    return -1;
+}
+extern int rx_allowed(uint32_t w);
+extern uint32_t rx_refused_n;
+static int guard(uint32_t w)                /* the receive guard + exactly what a transmission needs, while it needs it */
+{
+    uint32_t op = w >> 24;
+    if (op == 0x00) {
+        if (w & 0x00800000u) return X.keyok && (X.hw == HW_KEYED || X.hw == HW_SETUP || X.unkeying) && !(w & 0x00400000u);
+        if (X.hw == HW_KEYED && !X.unkeying) return 0;          /* DIAG08S: while keyed, word 00 only with bit 23 */
+    }
+    if (X.hw != HW_IDLE && (op == 0x58 || op == 0x59 || op == 0x61)) return 1;
+    if (X.hw != HW_IDLE && (w & 0xFFFF0000u) == W7E_ATT) return 1;   /* v25: 7E 05 DAC headroom attenuation (every key-up) */
+    if (X.hw != HW_IDLE && w == W7E_SRC) return 1;                /* v15: the transmit source = ICOM's mix (the DSP's default, sent explicitly) */
+    if (X.hw != HW_IDLE && (w & 0xFFFF0000u) == W7E_BW) return 1; /* v20: 23U SSB low pass + mic blank (with every voice key-up, and a change while keyed) */
+    if (X.hw != HW_IDLE && ((w & 0xFFFF0000u) == W7E_GATE || (w & 0xFFFF0000u) == W7E_TXEQ)) return 1;   /* v21: 23W mic gate / release mute, TX EQ */
+    if (w == W7E_TONE || w == W7E_TWO) return X.voice && !X.unkeying && (X.hw == HW_KEYED || (X.hw == HW_SETUP && X.tone_arm));   /* v16: the internal 1 kHz test
+                                                                    * tone only while keyed in a voice mode; v17: or as the key-up's source (`tx key <s> tone`) */
+    return rx_allowed(w);
+}
+static void refused(uint32_t w) { tx_words_refused++; rx_refused_n++; log_printf("tx: word %08x refused by the guard: not sent", w); }
+static void rx_refused(uint32_t w) { rx_refused_n++; log_printf("rx: word %08x refused by the receive guard: not sent", w); }
+static uint32_t w00_log[16], w00_t[16], w00_n;
+static int put(uint32_t w)                  /* 0 = taken by the link; whole reply blocks drained first (DIAG08S) */
+{
+    int s, r;
+    tx_link_main++;                         /* v21: no CW key word from the interrupt inside this transfer (the interrupt's own put nests) */
+    for (int i = 0; i < 8 && dl_hsk0(); i++) ifd_drain();
+    r = ifd_put(w);
+    tx_link_main--;
+    if (r != IFD_OK) return -1;
+    if ((s = slot_of(w)) >= 0) ifd.w[s] = w;
+    if (!(w >> 24)) { tx_w00_last = w; w00_log[w00_n & 15u] = w; w00_t[w00_n & 15u] = ms_now(); w00_n++; }     /* (v13: console `tx status`) */
+    return 0;
+}
+
+/* v21: the 200 ms refresh of the wanted key word: X.w00key is read with tx_link_main already set - the interrupt sends CW key words
+ * (cw_pump) and must not change it between the read and the transfer (else a stale key-DOWN word could follow its key-up) */
+static int put_w00key(void) { int r; tx_link_main++; r = put(X.w00key); tx_link_main--; return r; }
+
+/* v12: the stock mode code of word 22 (byte 2 = byte 1) for an API mode; -1 = no transmit in that mode here (RTTY, WFM, DV, data) */
+static int mode_code(unsigned m, uint32_t w22)
+{
+    switch (m) {
+    case O705_MODE_USB: return 0x00;
+    case O705_MODE_LSB: return 0x01;
+    case O705_MODE_USBD: return 0x00;          /* M4: data modes = the SSB modulator, source USB MOD only (key_up) */
+    case O705_MODE_LSBD: return 0x01;
+    case O705_MODE_CW:  return 0x02;
+    case O705_MODE_CWR: return 0x03;
+    case O705_MODE_AM:  return 0x0A;
+    case O705_MODE_FM:  { unsigned c = (w22 >> 16) & 0xFFu; return c == 0x0Bu || c == 0x0Cu ? (int)c : 0x0C; }     /* FIL1 0C, FIL2 / 3 0B */
+    }
+    return -1;
+}
+
+/* ------------------------------------------------------------------ RF / PA bus and D/A (diag/m_tx.c section 3) */
+static void pause_us(uint32_t us) { while (us > 1000u) { delay_us(1000); bg_poll(); us -= 1000u; } delay_us(us); }
+static void strobe(uint16_t m) { REG32(GPIO_PSR(6)) = ((uint32_t)m << 16) | m; delay_us(2); REG32(GPIO_PSR(6)) = (uint32_t)m << 16; delay_us(2); }
+static int rf_frame(const uint8_t f[5]) { if (rfb_bits(f, 40) != RFB_OK) return -1; strobe(B_RFSTB); memcpy(X.rf, f, 5); return 0; }
+static int pa_frame(uint8_t b0, uint8_t b1, uint8_t b2) { uint8_t f[3] = { b0, b1, b2 }; if (rfb_bits(f, 24) != RFB_OK) return -1; strobe(B_PASTB); X.pa0 = b0; return 0; }
+static int dac_word(int chip, unsigned addr, unsigned val)
+{
+    uint16_t cs = chip == DM ? B_DMSTB : B_DPSTB;
+    uint8_t w[2] = { (uint8_t)(addr & 0x0Fu), 0 }; int r;
+    for (int i = 0; i < 8; i++) if (val >> (7 - i) & 1u) w[(4 + i) >> 3] |= (uint8_t)(1u << ((4 + i) & 7));
+    REG32(GPIO_PSR(6)) = (uint32_t)cs << 16; delay_us(2);
+    r = rfb_bits(w, 12);
+    REG32(GPIO_PSR(6)) = ((uint32_t)cs << 16) | cs; delay_us(2);
+    return r == RFB_OK ? 0 : -1;
+}
+static void dac_set(int chip, int ch, unsigned val) { if (X.dac[chip][ch] == val) return; X.dac[chip][ch] = (uint8_t)val; dac_word(chip, (unsigned)ch, val); }
+static void rx_pins(int rx)
+{
+    uint16_t v = 0;
+    if (rx) v = (uint16_t)(B_RXS | ((BT(X.band, 9) & 2u) ? B_VRXS : 0u) | ((BT(X.band, 9) & 1u) ? B_URXS : 0u));
+    REG32(GPIO_PSR(3)) = ((uint32_t)B_RX << 16) | v;
+}
+
+/* ------------------------------------------------------------------ sub-CPU (diag/M_TX.md 5, subcpu/subfw/PROTOCOL.md 7) */
+static void f_freq(uint8_t f[13], uint32_t hz, int tx)
+{
+    uint32_t v = hz;
+    f[0] = 0xFC; f[1] = 0x02; f[2] = 0x04; f[3] = f[4] = f[5] = 0; f[11] = tx ? 1 : 0; f[12] = 0xFE;
+    for (int k = 10; k >= 6; k--) { f[k] = (uint8_t)((v % 10u) | ((v / 10u) % 10u) << 4); v /= 100u; }
+}
+static const uint8_t F_A1[] = { 0xFB, 0xA1, 0xA1, 0xFE }, F_LED[] = { 0xFC, 0x02, 0x06, 0xFE }, F_ZERO[] = { 0xFC, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFE };
+int tx_sub_txbit(void) { return X.sub0 && X.txbit; }
+int tx_frame_ok(const uint8_t *f, int n)
+{
+    if (!X.sub0) return 0;
+    if (n == 4 && f[0] == 0xFB) return f[1] == 0xA1 && f[2] == 0xA1 && f[3] == 0xFE;
+    if (n == 4 && f[0] == 0xFC && f[1] == 0x0B && f[2] == 0x0D && f[3] == 0xFE) return X.txbit;    /* v14: panel key request, TX bit kept */
+    if (f[0] == 0xFD) return n >= 3 && (f[1] == SD_TX_OFF || f[1] == SD_TX_HOLD || f[1] == SD_TX_ALIVE);
+    if (f[0] != 0xFC || f[n - 1] != 0xFE) return 0;
+    if (n == 4 && f[1] == 0x0D) return f[2] == 0x00 || f[2] == 0x03 || f[2] == 0x07;
+    if (n == 4 && f[1] == 0x02) return f[2] == 0x06;
+    if (n == 13 && f[1] == 0x02) {
+        if ((f[2] != 0x04 && f[2] != 0x00) || f[3] || f[4] || f[5] || f[11] > 1) return 0;
+        for (int k = 6; k <= 10; k++) if ((f[k] & 0x0Fu) > 9u || (f[k] >> 4) > 9u) return 0;
+        return 1;
+    }
+    return 0;
+}
+static void take(unsigned alc, unsigned vdl, unsigned thml)
+{
+    unsigned lv;
+    X.alc = (uint16_t)alc; X.vdl = (uint16_t)vdl; X.thml = (uint16_t)thml;
+    if (vdl < X.vd_f) X.vd_f = (uint16_t)vdl; else if (X.vd_f + 0x14u < vdl) X.vd_f = (uint16_t)(vdl - 0x14u);   /* stock FUN_20062574 */
+    for (lv = 0; lv < 4 && thml >= thml_level[lv + 1]; lv++) { }
+    X.level = (uint8_t)lv;
+}
+static int ana_read(uint32_t ms)
+{
+    uint32_t t0 = ms_now(); int n;
+    for (int i = 0; i < 4; i++) if (sub_rx(rep, 500, 0, 0, 0) == 0) break;
+    if (sub_request_analog() != SUB_OK) return 0;
+    while (ms_now() - t0 < ms) {
+        n = sub_rx(rep, 2000, 0, 0, 0);
+        if (n > 0 && sub_last_offset <= SUB_R_ANALOG && sub_last_offset + n >= SUB_R_ANALOG + 6) { take(sub_val(rep, 0x27), sub_val(rep, 0x29), sub_val(rep, 0x2B)); return 1; }
+        bg_poll();
+    }
+    return 0;
+}
+static int hold_enable(void)
+{
+    unsigned lim = X.timeout_s + 5u > 660u ? 660u : X.timeout_s + 5u;
+    uint8_t a[6] = { 'T', 'X', 'H', 'D', (uint8_t)(lim >> 8), (uint8_t)lim }, d[4], st = 0xFF;
+    static const char *const cause[8] = { "?", "PLL not started", "no frequency", "TX bit not set", "thermistor fault", "PA temperature", "PA supply", "a gate is in use" };
+    int k = sub_diag(SD_TX_HOLD, a, 6, d, sizeof d, &st, 100);
+    if (k < 0 || st) { snprintf_(X.why, sizeof X.why, "sub-CPU hold FD 30 %s (%d, status %02x cause %u: %s)", k < 0 ? "not answered" : "refused", k, st, k >= 1 ? d[0] : 0,
+                                 k >= 1 && st == 0xE3 ? cause[d[0] < 8u ? d[0] : 0] : "-"); return -1; }
+    X.hold = 1;
+    return 0;
+}
+/* v14: the reasons of the open sub firmware's gate drop (subcpu/subfw/diag.c:56 R_*, its own texts diag.c:128) */
+static const char *const gate_why[11] = { "-", "off command", "keep-alive lost", "SCTXS low", "mode change", "TX bit / frequency changed",
+                                          "thermistor", "PA temperature", "PA supply", "time limit", "test gate time" };
+static int hold_alive(int *reason)          /* 1 values taken, 0 no answer, -1 the sub-CPU closed the gate (*reason, X.dwhy) */
+{
+    uint8_t d[16], st = 0xFF;
+    int k = sub_diag(SD_TX_ALIVE, 0, 0, d, sizeof d, &st, 30);
+    if (k < 0) return 0;
+    if (st || k < 16) {
+        unsigned r = k >= 2 ? d[1] : 0u;
+        if (st == 0xE3) snprintf_(X.dwhy, sizeof X.dwhy, "the sub-CPU closed the TX gate: FD 31 status e3, reason %u (%s)", r, gate_why[r <= 10u ? r : 0u]);
+        else snprintf_(X.dwhy, sizeof X.dwhy, "the sub-CPU closed the TX gate: FD 31 status %02x, %d bytes", st, k);
+        /* its PA limits are the same as ours (thermistor 7..982, level 3 at 598, supply): said as those */
+        *reason = st == 0xE3 && (r == 6u || r == 7u) ? O705_TXR_THML : st == 0xE3 && r == 8u ? O705_TXR_VD : O705_TXR_SUBCPU;
+        X.hold = 0; return -1;
+    }
+    if (!(d[0] & 1u)) {                     /* (as diag/m_tx.c hold_alive: SCTXS is high here, so its gate must be open) */
+        snprintf_(X.dwhy, sizeof X.dwhy, "the sub-CPU holds TXS low although SCTXS is high (FD 31 gate bits %02x)", d[0]);
+        *reason = O705_TXR_SUBCPU; return -1;
+    }
+    take((unsigned)d[2] << 8 | d[3], (unsigned)d[4] << 8 | d[5], (unsigned)d[6] << 8 | d[7]);
+    return 1;
+}
+static void sub_clear(void)
+{
+    static const uint8_t pll0[] = { 0xFC, 0x0D, 0x00, 0xFE };
+    uint8_t d[4], st;
+    if (X.hold) { (void)sub_diag(SD_TX_OFF, 0, 0, d, sizeof d, &st, 60); X.hold = 0; }
+    (void)sub_tx(F_ZERO, sizeof F_ZERO);
+    (void)sub_tx(pll0, sizeof pll0);
+    if (sub_wake() == SUB_OK) sub_backlight(tx_bl_level ? tx_bl_level : 1);
+    X.sub0 = 0; X.txbit = 0;
+    (void)hmi_rx_led(1);
+}
+
+/* ------------------------------------------------------------------ events */
+static void state_ev(void)
+{
+    struct o705_tx_state s;
+    if (X.hw != HW_KEYED) X.flags = (uint8_t)txflags(X.rx_hz);    /* v19: the tuned frequency's warning flags (while ON: those of the key-up) */
+    s.state = X.st; s.reason = X.reason; s.ban = (uint8_t)!X.enable; s.flags = X.flags;
+    if (rt_event(O705_EV_TX_STATE, &s, sizeof s)) { X.sent_st = X.st; X.sent_reason = X.reason; X.sent_ban = s.ban; X.sent_flags = s.flags; X.dirty = 0; }
+}
+/* v22: MICBS (IC111 DA4 = the microphone's supply contact, SM p81; NOT the MIC bias, NOT the PTT detector) held at 255 whenever the
+ * radio can transmit in a voice mode - TX enabled, the receiver running in USB / LSB / AM / FM, not armed for TUNE - so no supply step
+ * reaches the codec at the key (radio v21: E5D 0.999 after a 50 ms blank on a silent console key). micbs_poll (main loop) decides; in
+ * receive the write is a short loan of the RF / PA bus, channel 4 of IC111 only (POCV / DRIV / ICCV stay 0), then the receive selection
+ * sent again (rfp_resume). While the transmitter holds the bus (key-up .. give-back) only the flag counts: key_up and give_back write
+ * channel 4 from it (a CW / TUNE key-up clears it: MICBS 0 as stock). Receiver stopped: the RF path is down (RESL low resets IC111). */
+static int voice_mode(uint8_t m)            /* the codes key_up() treats as voice (X.voice): USB, LSB, AM, FM-N, FM */
+{ int c = m == TXMODE_TUNE ? -1 : mode_code(m, 0); return c == 0x00 || c == 0x01 || c == 0x0A || c == 0x0B || c == 0x0C; }
+static void micbs_rx(int on)
+{
+    on = on != 0;
+    if (on == X.micbs_rx || X.hw != HW_IDLE) return;
+    X.micbs_rx = (uint8_t)on;
+    if (on) X.t_micbs = tick_ms;            /* v23: a key-up within 300 ms of this waits for the supply step to settle (key_up) */
+    if (rx_running()) {
+        rfp_lend();
+        mic_blank();                        /* (the supply step may reach the MIC conductor: the PTT line is not judged for 150 ms) */
+        if (rfb_reopen() == RFB_OK) {
+            /* v24: IC111 (BH2226) gets its set-up words (address 9 = 0, 12 = 255, 15 = 255, as stock once after power-up and as key_up
+             * at every key) BEFORE the channel word: the receive path never selects IC111 (DMSTB held high), so after power-up / RESL the
+             * chip had no set-up until the first key-up wrote it - MICBS really came on only then (radio v22 / v23: the FIRST key after
+             * power-up / TX enable showed a 0.96 FS key-up transient and a 112 ms adaptive blank, later keys 0.002..0.011 FS / 20 ms) */
+            if (on) { dac_word(DM, 9, 0); dac_word(DM, 12, 0xFF); dac_word(DM, 15, 0xFF); X.micbs_setups++; }
+            dac_word(DM, CH_MICBS, on ? 255u : 0u); rfb_close(); X.micbs_writes++;
+        }
+        (void)rfp_resume();
+    }
+    X.dac[DM][CH_MICBS] = (uint8_t)(on ? 255u : 0u);
+    log_printf("tx: MICBS %s in receive (%s)", on ? "255" : "0", on ? "TX enabled in a voice mode: the mic supply stays on, no step at the key" : "TX off / not a voice mode / TUNE");
+}
+static void micbs_poll(void)
+{
+    static uint32_t t_last;
+    int want = X.enable && rx_running() && voice_mode(X.rx_mode) && !(X.st && X.mode == TXMODE_TUNE);
+    if (X.hw != HW_IDLE || want == X.micbs_rx || (tick_ms - t_last < 200u && !X.micbs_kick)) return;   /* (at most every 200 ms: no flapping on mode steps; v23: at once after TX enable) */
+    X.micbs_kick = 0;
+    t_last = tick_ms;
+    micbs_rx(want);
+}
+static void set_st(int st, int reason, const char *why)
+{
+    X.st = (uint8_t)st; X.reason = (uint8_t)reason; X.dirty = 1;
+    tx_dbg_state = (uint8_t)st;
+    if (st == 0) { cw_tx(0); X.arm_dead = 0; }
+    if (why && why[0]) log_printf("tx: %s: %s", st == 2 ? "ON" : st == 1 ? "ARMED" : "OFF", why);
+}
+
+/* ------------------------------------------------------------------ give back (un-key and receive) */
+static int gb_announce, gb_reason; static const char *gb_why;   /* v25: unkey()'s new state, announced by give_back once the RF is off */
+static void announce_off(void)
+{
+    if (!gb_announce) return;
+    gb_announce = 0;
+    if (gb_reason) { snprintf_(X.why, sizeof X.why, "%s", gb_why ? gb_why : "interlock"); X.drops++; set_st(0, gb_reason, X.why); }
+    else set_st(1, 0, "un-keyed");
+    if (X.dirty) state_ev();
+}
+static void give_back(int fast)
+{
+    int i = X.band, htx = (BT(i, 9) & 0x08u) != 0;
+    uint8_t rf[5], prx = frames(i, 0, rf), ptx = frames(i, 1, rf), f[13];
+    uint32_t t; struct vals v;
+    int keyed = X.hw == HW_KEYED || X.hw == HW_DROPPED;
+    X.cw_irq = 0;                           /* v21: the interrupt sends no CW key word from here on */
+    X.bt_keyed = 0;                         /* 20261216v05 */
+    if (X.scope_tx && !fast) { X.scope_tx = 0; (void)rx_scope_tx(0); }   /* v22: the transmit monitor off before the un-key words (after an interlock: below) */
+    X.unkeying = 1;                         /* (keyok stays until the un-key word 00800902 is out) */
+    mic_blank();                            /* v15: MICBS / supplies switch back: the mic PTT line is not judged meanwhile */
+    if (keyed) {
+        if (X.cwdown && !fast) { if (put(X.w_tx3)) log_printf("tx: key-up word %08x NOT taken", X.w_tx3); }   /* v12: the CW key up first */
+        X.cwdown = 0;
+        /* v23 (radio v22: a "peak" at the un-key of `tx key <s> tone`): the RF ramp down FIRST (word 00 bit 4 off: IF-DSP 25A falls
+         * S-shaped over 8 ms in a voice mode), its end awaited (10 ms; 3.5 ms as before in CW / data), THEN the test tone off and the T/R
+         * switch. v16..v22 switched the source tone -> microphone at full RF (a step of the modulation) and cut the 3.5 ms linear ramp. */
+        if (!fast) { if (put(X.w_tx2)) log_printf("tx: un-key word %08x NOT taken", X.w_tx2); pause_us(X.voice ? 10000u : 3500u); }
+        if (X.tone && !fast) { if (put(W7E_SRC)) log_printf("tx: tone-off word %08x NOT taken", W7E_SRC); }   /* v16: the test tone off (v23: after the ramp) */
+        rx_pins(1);
+        REG32(GPIO_PSR(4)) = (uint32_t)B_SCTXS << 16;
+        if (fast && put(X.w_tx2)) log_printf("tx: un-key word %08x NOT taken", X.w_tx2);
+        if (X.tone && fast) (void)put(W7E_SRC);                    /* v16: after an interlock: the source back to the microphone too */
+        X.tone = 0;
+        X.keyok = 0;
+        X.hw = HW_SETUP;
+        pause_us(300);
+        if (rfb_reopen() == RFB_OK) {
+            frames(i, 0, rf); rf_frame(rf);
+            pause_us(800); t = ms_now();
+            if (htx) pa_frame(prx, PA1_HTX_R, 0); else if (ptx != prx) pa_frame(prx, 0, 0);
+            values(X.hz, X.pct, X.vd_f, 0, 0, &v);
+            dac_set(DP, CH_VUT1V, v.vut1); dac_set(DP, CH_VUT2V, v.vut2);
+            pause_us(3000);
+            dac_set(DM, CH_DRIV, 0); dac_set(DP, CH_FIDV, 0); dac_set(DP, CH_DIDV, 0);
+            if (htx) { while (ms_now() - t < 12u) pause_us(500); pa_frame(prx, 0, 0); }
+        }
+        if (put(X.w_rx)) log_printf("tx: receive word %08x NOT taken", X.w_rx);
+        if (X.scope_tx) { X.scope_tx = 0; (void)rx_scope_tx(0); }     /* v22: (an interlock un-key: the transmit monitor off only now) */
+        X.txbit = 0; f_freq(f, X.hz, 0); sub_tx(f, sizeof f);       /* (v14: the TX bit off: the panel asks for its keys as usual again) */
+    }
+    if (X.tone) { (void)put(W7E_SRC); X.tone = 0; }                 /* v17: a key-up that failed after `tx key <s> tone` set the tone source */
+    X.tone_arm = 0;
+    X.keyok = 0;
+    REG32(GPIO_PSR(4)) = (uint32_t)B_SCTXS << 16;
+    if (rfb_reopen() == RFB_OK) { for (int ch = 1; ch <= 8; ch++) { dac_word(DM, (unsigned)ch, ch == CH_MICBS && X.micbs_rx ? 255u : 0u); dac_word(DP, (unsigned)ch, 0); } rfb_close(); }   /* v22: MICBS held (TX enabled, voice mode) */
+    memset(X.dac, 0, sizeof X.dac); if (X.micbs_rx) X.dac[DM][CH_MICBS] = 255;
+    announce_off();                         /* v25: SCTXS low, PA / D/A back: the state now - the receiver's retune + lock wait below take ~300 ms */
+    rfp_resume();                           /* receive frames, PA byte 0, tuned-filter D/A of the path (rfpath.c) */
+    if (X.sub0) sub_clear();
+    /* the receiver's block back (it did not change: receive commands wait while transmitting), word 01 with the hold first */
+    { struct mif_meter mm = ifd.m; ifd_open(rx_allowed, rx_refused); ifd.m = mm; }
+    X.unkeying = 0;
+    if (ifd_alive()) {
+        uint8_t a[4] = { (uint8_t)(X.rx_hz >> 24), (uint8_t)(X.rx_hz >> 16), (uint8_t)(X.rx_hz >> 8), (uint8_t)X.rx_hz }, d[12], st = 0xFF;
+        (void)put(X.saved[1] | 1u);
+        for (int k = 0; k < IFD_NWORDS; k++) if (k != 1 && ifd.w[k] != X.saved[k]) (void)put(X.saved[k]);
+        (void)sub_diag(SD_TUNE, a, 4, d, sizeof d, &st, 100);   /* v25: 300 -> 100 ms (its answer is not used; in the emulator it never came
+                                                    * and the TX key showed "off" 0.5 s after the touch; replies are matched by command, a late one is skipped) */
+        ifd_lock_reset(); (void)ifd_lock_wait(X.rx_hz);
+        (void)put(X.saved[1]);
+        if (X.have_scope) { struct o705_stream_open o = { O705_STREAM_SCOPE, O705_RING_SCOPE, O705_SCOPE_FMT_240, 0, X.scope_rate }; rx_scope_open(&o); }
+    }
+    { uint16_t pibc = REG16(GPIO_PIBC(0)); (void)pibc; }
+    rx_after_tx();                          /* v05: the receiver's meter / squelch / PAVG wait out its settle window (rx.c RX_SETTLE_MS) */
+    X.hw = HW_IDLE;
+}
+
+/* ------------------------------------------------------------------ key-up */
+static int ready(char *why, int cap)        /* the checks before arming and before every key; an O705_TXR_* (0 = ok) */
+{
+    int caps;
+    if (!X.enable) { snprintf_(why, cap, "TX not enabled (MENU > Transmit > TX enable)"); return O705_TXR_BAN; }
+    if (!rx_running() || !ifd_alive()) { snprintf_(why, cap, "the receiver is not running"); return O705_TXR_STATE; }
+    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN18T + 25O", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
+    if (!hmi_sub_ok || sub_link_dead() || sub_fw_open != 1 || sub_open_version(300) < SUB_OPEN_V2) { snprintf_(why, cap, "the sub-CPU is not the open firmware 2.00 or later"); return O705_TXR_SUBCPU; }
+    caps = rx_caps_bits();
+    if (caps >= 0 && !(caps & 2)) { snprintf_(why, cap, "the IF-DSP reports no transmit (7E 00 caps %04x)", (unsigned)caps); return O705_TXR_DSP; }
+    return 0;
+}
+static int key_fail(int reason, const char *why)
+{
+    snprintf_(X.why, sizeof X.why, "%s", why);
+    log_printf("tx: key-up FAILED (%s): SCTXS low, given back", why);
+    give_back(1);
+    X.refused++;
+    set_st(0, reason, 0);
+    return reason;
+}
+static int key_up(void)
+{
+    static const uint8_t pa_hold = 0;
+    int i, hf, htx, r, caps; uint32_t t, w[8];
+    uint8_t rf[5], ptx, f[13], pll[4] = { 0xFC, 0x0D, 0, 0xFE };
+    struct vals v; char why[80];
+    int tone_req = X.tone_req;                                     /* v17: one key-up only (`tx key <s> tone`) */
+    X.tone_req = 0;
+    (void)pa_hold;
+    if ((r = ready(why, sizeof why))) { snprintf_(X.why, sizeof X.why, "%s", why); X.refused++; return r; }
+    if (X.micbs_rx && tick_ms - X.t_micbs < 300u) {                /* v23: the first key right after TX enable (radio v22: a 112 ms blank) */
+        uint32_t w0 = tick_ms - X.t_micbs;                        /* the MICBS step of the pre-arm settles first (300 ms after it went on) */
+        while (tick_ms - X.t_micbs < 300u) pause_us(1000);
+        log_printf("tx: key-up waited %u ms for the MICBS step to settle (MICBS on %u ms before the key)", 300u - w0, w0);
+    }
+    if (X.mode != TXMODE_TUNE && X.mode != X.rx_mode) {
+        snprintf_(X.why, sizeof X.why, "armed for mode %u, the receiver is in mode %u: arm again", X.mode, X.rx_mode); X.refused++; return O705_TXR_STATE;
+    }
+    X.cwdown = 0; X.dwhy[0] = 0; X.txbit = 0;
+    X.mic_edges0 = mic_edges;                                     /* v15: raw mic PTT edges from here on (`tx status`, the OFF summary) */
+    C = cal_get();
+    X.hz = X.rx_hz; i = band_of(X.hz); X.band = (uint8_t)i;
+    hf = (BT(i, 9) & 0x10u) != 0; htx = (BT(i, 9) & 0x08u) != 0; (void)hf;
+    X.vd_f = 0xFFFFu; X.vd_cut = (uint16_t)vd_thr(C[0x18E]);
+    if (!ana_read(300)) return key_fail(O705_TXR_SUBCPU, "no analog report from the sub-CPU");
+    if (X.thml < THML_LO || X.thml > THML_HI || X.level >= 3) return key_fail(O705_TXR_THML, "PA thermistor / temperature");
+    if (X.vd_f <= X.vd_cut) return key_fail(O705_TXR_VD, "PA supply too low");
+    /* the receiver's IF-DSP: scope off (DIAG08S), its block saved, the guard of this transmission */
+    if (X.have_scope) rx_scope_close();
+    memcpy(X.saved, ifd.w, sizeof X.saved);
+    X.hw = HW_SETUP; X.keyok = 0;
+    { struct mif_meter mm = ifd.m; ifd_open(guard, refused); ifd.m = mm; }     /* (the meter and its reply count stay: rx.c health watch) */
+    caps = ifd_caps_query();
+    if (caps < 0) return key_fail(O705_TXR_DSP, "the IF-DSP does not answer 7E 00: NOT keyed");
+    if (!(caps & 2)) return key_fail(O705_TXR_DSP, "the IF-DSP reports no transmit (7E 00 bit 1 clear)");
+    /* sub-CPU mode 0, PLL, frequency (TX bit clear) */
+    X.btg_sent = 0xFFu;                     /* (20261216v07: set again below for a headset key) */
+    X.sub0 = 1;
+    if (sub_tx(F_A1, sizeof F_A1) != SUB_OK) return key_fail(O705_TXR_SUBCPU, "FB A1 A1 FE not taken");
+    sub_backlight(tx_bl_level ? tx_bl_level : 1);
+    pause_us(10000);
+    for (int k = 0; k < 6; k++) if (sub_rx(rep, 3000, 0, 0, 0) == 0) break;
+    pll[2] = X.hz < 25000000u ? 0x07 : 0x03;
+    f_freq(f, X.hz, 0);
+    if (sub_tx(pll, 4) != SUB_OK || sub_tx(f, sizeof f) != SUB_OK) return key_fail(O705_TXR_SUBCPU, "PLL / frequency frame not taken");
+    if (X.mode == TXMODE_TUNE) {
+        /* IF-DSP set-up: the stock adjust-mode carrier block (DIAG08S) */
+        w[0] = X.hz < 25000000u ? 0x020001A6u : 0x020001A2u; w[1] = 0x13000000u | (X.hz / 100u); w[2] = 0x210DD20Au; w[3] = 0x22040413u;
+        w[4] = 0x4221C222u; w[5] = 0x58000000u; w[6] = 0x01841650u; w[7] = W_RX;
+        X.w_rx = W_RX; X.w_tx2 = W_TX2; X.w_tx3 = W_TX3; X.w58 = 0x58000000u; X.voice = 0; X.cw = 0; X.data = 0;
+        for (int k = 0; k < 8; k++) if (put(w[k])) return key_fail(O705_TXR_DSP, "a set-up word was not taken by the IF-DSP link");
+    } else {
+        /* v12: a mode from receive (diag/m_txmod.c, `auto`): the receiver's own block stays; word 22 = the mode's code, word 01 with
+         * the AF gate closed; the transmit words 00 / 58 from the receive word 00 (M_TXMOD.md 4) */
+        uint32_t keep = X.saved[0] & W00_KEEP;
+        X.code = (uint8_t)mode_code(X.mode, X.saved[6]);
+        X.voice = (uint8_t)(X.code == 0x00 || X.code == 0x01 || X.code == 0x0A || X.code == 0x0B || X.code == 0x0C);
+        X.cw = (uint8_t)(X.code == 0x02 || X.code == 0x03);
+        X.data = (uint8_t)(X.mode == O705_MODE_USBD || X.mode == O705_MODE_LSBD);      /* M4: USB MOD only, MIC muted */
+        X.w22 = 0x22000013u | (uint32_t)X.code << 16 | (uint32_t)X.code << 8;
+        X.w01 = X.saved[1] & ~(0x801u | W01_BTAF);                /* (20261216v05: + bit 21, the receive AF into the headset; bit 22 tones stay) */
+        if (X.bt_key && X.voice && !X.data) X.w01 &= ~W01_BTMUTE;   /* 20261216v05: keyed by the headset: BT MOD not muted */
+        X.w_rx = X.saved[0];
+        X.w_tx2 = 0x00800000u | keep | (X.data ? W00_MUTE_MIC : X.voice ? W00_MUTE_USB : (W00_MUTE_MIC | W00_MUTE_USB));   /* M4: data = USB MOD only */
+        if (X.bt_key && X.voice && !X.data) X.w_tx2 |= W00_BTMOD | W00_MUTE_MIC;   /* 20261216v05: the headset mic (BT MOD) replaces MIC1 (bit 5), MIC1 muted (bit 2) */
+        X.w_tx3 = X.w_tx2 | W00_MOD;
+        X.w58 = 0x58000000u | (X.data ? (uint32_t)X.usbmod << 16 : X.voice ? mic_byte(X.micg) : 0u);     /* v15: byte 0 from MENU > Mic gain; byte 2 (USB MOD) 0,
+                                                                     * bit 1 mutes it; M4 data modes: byte 2 = txusbmod (level / 100), byte 0 = 0 */
+        if (X.voice && tone_req) {                           /* v17: `tx key <s> tone`: the test tone is the source from the start */
+            X.tone_arm = 1;
+            if (put(tone_req == 2 ? W7E_TWO : W7E_TONE)) { X.tone_arm = 0; return key_fail(O705_TXR_DSP, "word 7E 02 03 (test tone source) was not taken by the IF-DSP link"); }
+            X.tone_arm = 0; X.tone = 1;
+        } else if (X.voice && put(W7E_SRC)) return key_fail(O705_TXR_DSP, "word 7E 02 00 00 (transmit source) was not taken by the IF-DSP link");
+        if (X.voice && put(w7e06())) return key_fail(O705_TXR_DSP, "word 7E 06 (SSB low pass / mic blank) was not taken by the IF-DSP link");   /* v20: 23U, before the mode words */
+        X.relmute = 0; X.relmute_said = 0; X.relmute_n = 0; X.relmute_lat = 0; X.relmute_log = 0; X.relmute_irq = 0;              /* (the count is per over: `tx status`, the un-key log) */
+        if (X.voice && put(w7e07())) return key_fail(O705_TXR_DSP, "word 7E 07 (mic noise gate) was not taken by the IF-DSP link");          /* v21: 23W */
+        if (X.voice && put(w7e08())) return key_fail(O705_TXR_DSP, "word 7E 08 (TX equalizer) was not taken by the IF-DSP link");            /* v21: 23W */
+        if (X.voice && X.bt_key && !X.data) {                       /* 20261216v07: keyed by the headset: its mic gain (the IF-DSP keeps it, sent again in case it restarted) */
+            if (put(W7E_BTG | rx_bt_mic_db())) return key_fail(O705_TXR_DSP, "word 7E 0A (headset mic gain) was not taken by the IF-DSP link");
+            X.btg_sent = (uint8_t)rx_bt_mic_db();
+        }
+        if (X.w22 != X.saved[6] && put(X.w22)) return key_fail(O705_TXR_DSP, "word 22 (the mode) was not taken by the IF-DSP link");
+        if (X.w01 != X.saved[1] && put(X.w01)) return key_fail(O705_TXR_DSP, "word 01 (AF gate closed) was not taken by the IF-DSP link");
+    }
+    /* v25 (20261215v01): FPGA DAC level +12.04 dB (P_DAC_SH 21; 630 m drive = ICOM level, docs/STATUS.md 2026-12-15). 7E 05 00 LL keeps
+     * every mode under the 12-bit DAC full scale: carrier / SSB PEP / tone / two-tone PEP 4.1 dB below it (LL 2), AM peaks 3.7 dB (LL 10) */
+    att_last = (X.mode == O705_MODE_AM ? TX_ATT_AM_DB : TX_ATT_ALL_DB) + (X.hz >= TX_ATT_HF_HZ ? TX_ATT_HF_DB : 0u) + att_dbg;   /* v03: + `tx att` */
+    if (att_last > 60u) att_last = 60u;                            /* (the IF-DSP's LL range 0..60 dB) */
+    if (put(W7E_ATT | att_last)) return key_fail(O705_TXR_DSP, "word 7E 05 (DAC headroom attenuation) was not taken by the IF-DSP link");
+    /* RF / PA bus from receive: D/A set-up + zeros, receive values (diag/M_TX.md 14) */
+    rfp_lend();
+    if (rfb_reopen() != RFB_OK) return key_fail(O705_TXR_FAULT, "RF / PA bus not available");
+    if (!X.voice) X.micbs_rx = 0;                                  /* v22: CW / TUNE: MICBS 0 as stock (micbs_poll sets it again in receive) */
+    memset(X.dac, 0, sizeof X.dac); if (X.micbs_rx) X.dac[DM][CH_MICBS] = 255;     /* v22: MICBS held (TX enabled, voice mode): never 0 between the overs */
+    for (int c = DM; c <= DP; c++) { dac_word(c, 9, 0); dac_word(c, 12, 0xFF); dac_word(c, 15, 0xFF); }
+    for (int ch = 1; ch <= 8; ch++) { dac_word(DM, (unsigned)ch, ch == CH_MICBS && X.micbs_rx ? 255u : 0u); dac_word(DP, (unsigned)ch, 0); }
+    rx_pins(1);
+    values(X.hz, X.pct, X.vd_f, X.level >= 2 ? C[0x5E + 8 * BT(i, 5) + 5] : 0u, 0, &v);
+    dac_set(DM, CH_ICCV, v.iccv); dac_set(DP, CH_VUT1V, v.vut1); dac_set(DP, CH_VUT2V, v.vut2); dac_set(DP, CH_TRAPV, v.trapv);
+    dac_set(DM, CH_POCV, v.pocv);
+    /* key-up (2.3) */
+    f_freq(f, X.hz, 1);
+    if (sub_tx(f, sizeof f) != SUB_OK) return key_fail(O705_TXR_SUBCPU, "TX request frames not taken");
+    X.txbit = 1;                                                   /* v14: from here every frame writing byte 0B keeps bit 0 (panel.c) */
+    if (sub_tx(F_LED, sizeof F_LED) != SUB_OK) return key_fail(O705_TXR_SUBCPU, "TX request frames not taken");
+    rx_pins(0);
+    pause_us(3500);
+    adc_on();
+    REG16(GPIO_PIBC(0)) = REG16(GPIO_PIBC(0)) | 0x0010u;          /* UNLK readable from the interrupt */
+    if (X.hz >= 25000000u) {
+        for (t = ms_now(); !pll_locked() && ms_now() - t < 300u; ) pause_us(500);
+        if (!pll_locked()) return key_fail(O705_TXR_UNLOCK, "PLL not locked (UNLK low for 300 ms): not keyed");
+    }
+    for (int k = 0; k < 8; k++) if (sub_rx(rep, 3000, 0, 0, 0) == 0) break;     /* reports the frames above asked for (identity) read first */
+    if (hold_enable()) return key_fail(O705_TXR_SUBCPU, X.why);
+    ptx = frames(i, 1, rf);
+    values(X.hz, X.pct, X.vd_f, X.level >= 2 ? C[0x5E + 8 * BT(i, 5) + 5] : 0u, 1, &v);
+    if (rf_frame(rf)) return key_fail(O705_TXR_FAULT, "RF / PA bus: transmit frame");
+    pause_us(800);
+    t = ms_now();
+    if (htx) pa_frame(ptx, PA1_HTX_S, 0); else if (ptx != X.pa0) pa_frame(ptx, 0, 0);
+    pause_us(400);
+    dac_set(DP, CH_VUT1V, v.vut1); dac_set(DP, CH_VUT2V, v.vut2);
+    dac_set(DM, CH_DRIV, v.driv); dac_set(DP, CH_FIDV, v.fidv); dac_set(DP, CH_DIDV, v.didv);
+    mic_blank();                                                   /* v15: the mic PTT line is not judged while the switching settles */
+    if (X.voice) dac_set(DM, CH_MICBS, 255);                      /* v12: IC261 (mic power regulator, CTRL via R268) on in a voice mode (SM p81; stock FUN_2011b538) */
+    pause_us(600);
+    rx_pins(0);
+    /* state 2: the interlocks take over from here */
+    X.n_refl = X.n_idl = X.unlk_low = 0; X.txerr = 0;
+    X.mic_held = 0; X.mic_short = 0; X.mon_dbg = 0;                /* (v17: X.tone kept: set above by `tx key <s> tone`) */
+    X.pk300_ok = 0; X.pk300 = X.pk300_t = X.pklate = X.pklate_t = X.pklate_n = X.late_polls = X.late_vox = 0; X.mon_peak = X.mon_sp3b = X.mon_mean = X.mon_ms = 0; X.mon_hpm = X.mon_mms = X.mon_agg = X.mon_aggmin = 0; X.mon_pkb = X.mon_bwz = X.mon_rmin = 0; X.mon_gg = X.mon_genv = X.mon_eqw = X.mon_gw = 0; X.mon_blu = X.mon_blpk = 0; X.mon_psw = 0; X.mon_dbg2 = 0; X.mon_vox =X.mon_ramp = X.mon_comp = X.mon_comp_max = 0; X.mon_cl0 = 0; X.mon_cl0_n = X.mon_cl2_n = X.mon_vox_n = X.mon_polls = 0; X.mon_step = 0xFFu; X.mon_late = X.mon_odd = 0; X.mon_slkm = 0;
+    X.timeout_ms = X.timeout_s * 1000u;
+    if (X.mode == TXMODE_TUNE && X.timeout_ms > TUNE_MAX_MS) X.timeout_ms = TUNE_MAX_MS;   /* v04 (owner): the carrier at most 10 s, whatever keyed it (touch / console / API) */
+    X.t_on = X.t_ana = X.t_dsp = X.t_fast = tick_ms;
+    X.keyok = 1; X.drop = 0;
+    X.hw = HW_KEYED;
+    REG32(GPIO_PSR(4)) = ((uint32_t)B_SCTXS << 16) | B_SCTXS;
+    if (put(X.w_tx2)) return key_fail(O705_TXR_DSP, "key word (state 2) not taken");
+    if (X.mode != TXMODE_TUNE && X.w58 != X.saved[22] && put(X.w58)) return key_fail(O705_TXR_DSP, "word 58 (mic gain) not taken");   /* (stock: after state 2) */
+    pause_us(4000);
+    if (X.hw != HW_KEYED) return 0;                                /* (an interlock already acted) */
+    if (put(X.w_tx3)) return key_fail(O705_TXR_DSP, "key word (state 3) not taken");
+    X.w00key = X.w_tx3; X.t_w00 = ms_now();
+    if (htx) { while (ms_now() - t < 11u) pause_us(500); pa_frame(ptx, 0, 0); }
+    rfb_close();
+    X.keys++;
+    X.flags = (uint8_t)txflags(X.hz); X.dirty = 1;                 /* v19: the warning, never a refusal (EV_TX_STATE flags with the ON state) */
+    if (X.flags & O705_TXF_OUTBAND) { X.oob_keys++; X.oob_hz = X.hz; }
+    if (X.flags) log_printf("tx: WARNING %u Hz: %s - transmitting (no block)", X.hz, txwarn(X.flags));
+    log_printf("tx: ON %u Hz band row %d %s power %u %% POCV %u DRIV %u ICCV %u%s, time-out %u s, words %08x / %08x / %08x", X.hz, i, X.mode == TXMODE_TUNE ? "TUNE" : X.cw ? "CW" : "voice",
+               X.pct, X.dac[DM][CH_POCV], X.dac[DM][CH_DRIV], X.dac[DM][CH_ICCV],
+               X.voice ? (X.tone ? " MICBS 255 + 7E020300 (TEST TONE)" : " MICBS 255 + 7E020000") : "", X.timeout_s, X.w_tx2, X.w_tx3, X.w58);
+    return 0;
+}
+static void retune_power(void)
+{
+    struct vals v;
+    values(X.hz, X.pct, X.vd_f, X.level >= 2 ? C[0x5E + 8 * BT(X.band, 5) + 5] : 0u, 1, &v);
+    if (rfb_reopen() != RFB_OK) return;
+    dac_set(DM, CH_POCV, v.pocv); dac_set(DM, CH_DRIV, v.driv);
+    rfb_close();
+}
+static void ka_service(void);
+static void ka_pre(void);
+static int cl_take(uint32_t v);
+/* 20261216v01: sections of tx_poll in the main-loop profile (tx.h rt_prof_*; nested: the caller's participant comes back) */
+static uint32_t sect_in(int p, uint8_t *prev) { *prev = rt_prof_cur; rt_prof_cur = (uint8_t)p; return tick_ms; }
+static void sect_out(int p, uint32_t c0, uint8_t prev)
+{
+    uint32_t ms = tick_ms - c0;
+    if (ms > rt_prof_ms[p]) rt_prof_ms[p] = ms;
+    rt_prof_cur = prev;
+}
+static int dbg_val(uint32_t w, uint32_t *d)    /* v16: a debug word of our IF-DSP: the first reply word that is not a class-0 flags /
+                                                 * class-2 meter / class-F identity word (1 = read) */
+{
+    uint32_t v;
+    if (!ifd_dbg_raw(w, &v)) return 0;
+    for (int k = 0, fr = 0; k < 4; k++) {
+        if (k && !ifd_poll_raw(&v)) return 0;
+        while (ifd_is_scope_hdr(v) && fr++ < 2) { tx_link_main++; ifd_reply(v); tx_link_main--; ka_pre(); if (!ifd_poll_raw(&v)) return 0; }   /* v25: keep-alive between frames (20261216v01: early; never between a header and its words) */   /* v22: a panorama frame announced under the word (transmit monitor): read it, poll again */
+        if (((v >> 28) == 2u && !(v & 0x0F00FFFFu)) || (v && (v >> 28) == 0u && !(v & ~MON_FLAGS))) { (void)cl_take(v); continue; }   /* 20261216v01: (taken as the refresh takes them, no longer dropped) */
+        if ((v >> 28) == 0xFu || ((v & 0xEFFFFFFFu) == 0u && v)) continue;   /* v25: a bare class-1 receive status 1000_0000 too */   /* (v18: class 2 = 2000_0000 | COMP << 16 only: a tiny float 2xxxxxxx is a value) */
+        *d = v; return 1;
+    }
+    return 0;
+}
+/* v25 (20261215v01): the monitor's debug words, spread over main-loop passes. v22..v24 read all ~15 words (each may carry up to two
+ * transmit-monitor panorama frames) in ONE pass: about 200 ms with the TX scope on, which delayed the FD 31 keep-alive to 213 ms
+ * (the sub-CPU trips at 250 ms; "sub-CPU silent" was seen on the radio with v23) and a TX off from the screen to 0.5-0.7 s.
+ * Now at most MON_PER_PASS words a pass, the keep-alive serviced before each one. */
+#define MON_PER_PASS 1u
+#define MON_NSTEP    21u
+uint32_t tx_dbg_pass_max_ms;                /* v25: the longest mon_batch() pass since boot (tests / `tx status`) */
+uint32_t tx_dbg_ka_gap_max_ms;              /* v25: the longest time between two FD 31 keep-alives while keyed, since boot (sub-CPU trips at 250 ms) */
+static uint32_t ka_ms_acc;                  /* v25: ms spent in keep-alives since boot */
+/* 20261216v01 (M3/M4 integration: fw-iq/tx_with_stream keep-alive gap 124 ms, monitor pass 80 ms): the keep-alive is now also taken
+ * EARLY (KA_PRE_MS after the last one) in front of anything that may read a transmit-monitor panorama frame (~30 ms each in the
+ * emulator, ~7 ms on the radio): drv's ifd_drain() inside every put / debug read / scope poll read up to 16 reply words = several
+ * frames in a row without one (rt_prof: tx-refresh 64 ms, tx-monitor 95 ms in one call). drain_ka() reads what waits one reply at a
+ * time with the keep-alive in front of each. Gap bound: KA_PRE_MS + one frame + one keep-alive. Main loop only (a sub-CPU exchange:
+ * never from the interrupt, never inside a sub-CPU wait). */
+#define KA_PRE_MS 20u
+static uint8_t ka_busy;
+static void ka_after(uint32_t ms)           /* the FD 31 keep-alive if ms have passed since the last one (ANA_MS = due) */
+{
+    if (X.hw != HW_KEYED || X.unkeying || ka_busy || tick_ms - X.t_ana < ms) return;
+    if (tick_ms - X.t_ana > tx_dbg_ka_gap_max_ms) tx_dbg_ka_gap_max_ms = tick_ms - X.t_ana;
+    ka_busy = 1;
+    unsigned vd0 = X.vd_f, lv0 = X.level; uint32_t t0 = tick_ms; uint8_t pv; uint32_t c0 = sect_in(RT_P_KA, &pv);
+    int why = O705_TXR_SUBCPU, got = hold_alive(&why);
+    if (got > 0) { X.t_ana = tick_ms; if (X.vd_f != vd0 || X.level != lv0) retune_power(); }
+    else if (got < 0) drop_irq(why);
+    ka_ms_acc += tick_ms - t0;              /* (mon_batch() reports its own time without these) */
+    sect_out(RT_P_KA, c0, pv);
+    ka_busy = 0;
+}
+static void ka_service(void) { ka_after(ANA_MS); }     /* v25: keep-alive (FD 31) due: also between the monitor's debug reads */
+static void ka_pre(void) { ka_after(KA_PRE_MS); }      /* 20261216v01: early, in front of a possible panorama frame */
+static int cl_take(uint32_t v)              /* 20261216v01: a class-0 / class-2 status word of the keyed DSP (refresh answer loop, drain_ka):
+                                             * 2 = class 2 (COMP meter), 1 = a class-0 FLAGS change, 0 = another class-0 word (the answer) */
+{
+    if ((v >> 28) == 2u) { X.mon_comp = (uint8_t)(v >> 16); if (X.mon_comp > X.mon_comp_max) X.mon_comp_max = X.mon_comp; X.mon_cl2_n++; return 2; }
+    if (v >> 24 & 1u) X.txerr = 1;                       /* (every class-0 word as before: TXERR bit 24, the DSP answers) */
+    X.t_dsp = tick_ms;
+    if (v && !(v & ~MON_FLAGS)) {                        /* v15: a class-0 FLAGS change (comes before the answer): the monitor */
+        uint8_t vox = (uint8_t)(v >> 5 & 1u);
+        if (vox && !X.mon_vox) X.mon_vox_n++;
+        X.mon_vox = vox; if (v & 0x8000u) X.mon_ramp = 1;
+        X.mon_cl0 = v; X.mon_cl0_n++;
+        return 1;
+    }
+    return 0;
+}
+static void drain_ka(void)                  /* 20261216v01: read what waits on the link, one reply (a frame = one) at a time, keep-alive between */
+{
+    uint32_t v;
+    for (int i = 0; i < 16 && dl_hsk0(); i++) {
+        ka_pre();
+        if (!ifd_poll_raw(&v)) break;
+        if ((v >> 28) == 0u || (v >> 28) == 2u) cl_take(v);      /* (class 0 / 2: TXERR, the DSP answers, the monitor's flags / COMP - as the refresh reads them) */
+        else { tx_link_main++; ifd_reply(v); tx_link_main--; }
+    }
+    ka_pre();
+}
+void tx_ka_hook(void) { ka_service(); if (!tx_link_main) relmute_do(0); }   /* v03: + the mic-release mute: the interrupt cannot send while a reply waits (HSK0) and the main loop may be in a long UI draw */
+/* 20261216v01: the transmit monitor's panorama frames (TX scope on) come periodically and take ~30 ms each on the emulated link
+ * (~7 ms on the radio). A debug read started just after one was read (the window) finds none announced under its word; one started
+ * anywhere else may wait behind up to two (fw-tx/txscope: monitor pass 64..96 ms, the keep-alive gap with it). With the TX scope on,
+ * the 200 ms refresh exchange and the monitor's words run in that window - or FR_WAIT_MS late without one, so neither stops when the
+ * frames do - and the monitor may take up to MON_PER_WIN words in one window (each ~1 ms without a frame). Only while frames flow
+ * (one read within FR_FLOW_MS); TX scope off or no frames coming: as before (every pass, MON_PER_PASS words). */
+#define FR_WIN_MS   8u
+#define FR_WAIT_MS  150u
+#define FR_FLOW_MS  250u
+#define MON_PER_WIN 4u
+static uint32_t fr_seen, t_fr, t_monw, fr_key;
+static int fr_flowing(void)
+{
+    uint32_t c = ifd_scope_count();
+    if (fr_key != X.keys) { fr_key = X.keys; fr_seen = c; t_fr = tick_ms - FR_FLOW_MS; }   /* (a new key: the receiver's frames before it do not count) */
+    if (c != fr_seen) { fr_seen = c; t_fr = tick_ms; }
+    return X.scope_tx && tick_ms - t_fr < FR_FLOW_MS;
+}
+static int fr_window(void) { return !fr_flowing() || tick_ms - t_fr <= FR_WIN_MS; }
+static void mon_batch(void)
+{
+    uint32_t t0 = tick_ms, k0 = ka_ms_acc, fr0 = ifd_scope_count();
+    unsigned lim = fr_flowing() ? MON_PER_WIN : MON_PER_PASS;
+    t_monw = tick_ms;
+    for (unsigned n = 0; n < lim && X.mon_step < MON_NSTEP && X.hw == HW_KEYED && ifd_scope_count() == fr0; n++, X.mon_step++) {   /* (a frame read: the window is over) */
+        uint32_t d;
+        ka_service();
+        if (X.hw != HW_KEYED) break;
+        switch (X.mon_step) {
+        case 0: if (dbg_val(0xE000001Cu, &d)) {
+                    X.mon_peak = d; X.mon_dbg |= 1;
+                    if (X.mon_late && !(d >> 31) && d > X.pk300 && d > X.pklate) { X.pklate = d; X.pklate_t = tick_ms - X.t_on; X.pklate_n++; }   /* (floats >= 0: bits order = value order) */
+                } break;
+        case 1: if (dbg_val(0xE000001Eu, &d)) { X.mon_sp3b = d; X.mon_dbg |= 2; } break;
+        case 2: if (dbg_val(0xE0000056u, &d)) { X.mon_mean = d; X.mon_dbg |= 4; } break;        /* v18: 23Q mic mean / mean square */
+        case 3: if (dbg_val(0xE0000057u, &d) && !(d >> 31)) { X.mon_ms = d; X.mon_dbg |= 8; } break;
+        case 4: if (dbg_val(0xE000005Cu, &d) && !(d >> 31)) { X.mon_aggmin = d; X.mon_dbg |= 128; } break;   /* v19: 23S limiter: lowest gain since the key */
+        case 5: if (dbg_val(0xE000005Au, &d) && !(d >> 31)) { X.mon_mms = d; X.mon_dbg |= 32; } break;       /* the modulator input mean square */
+        case 6: if (dbg_val(0xE000005Du, &d) && !(d >> 31)) { X.mon_pkb = d; X.mon_dbg2 |= 1; } break;      /* v20: 23U mic peak after the blank */
+        case 7: if (dbg_val(0xE000005Fu, &d) && !(d >> 31)) { X.mon_rmin = d; X.mon_dbg2 |= 4; } break;     /* the lowest after-modulator ALC bound */
+        case 8: if (dbg_val(0xE0000060u, &d) && !(d >> 31)) { X.mon_gg = d; X.mon_dbg2 |= 8; } break;       /* v21: 23W gate gain now */
+        case 9: if (dbg_val(0xE0000061u, &d) && !(d >> 31)) { X.mon_genv = d; X.mon_dbg2 |= 16; } break;    /* v22: its detector */
+        /* v25: every word in every batch (v21..v24 split them over odd / even polls; spread over passes a batch already takes ~10 passes) */
+        case 10: if (dbg_val(0xE000005Bu, &d) && !(d >> 31)) { X.mon_agg = d; X.mon_dbg |= 64; } break;          /* gain now */
+        case 11: if (dbg_val(0xE0000059u, &d)) { X.mon_hpm = d; X.mon_dbg |= 16; } break;                          /* DC-block mean */
+        case 12: if (dbg_val(0xE000005Eu, &d)) { X.mon_bwz = d; X.mon_dbg2 |= 2; } break;                          /* v20: blank frames << 16 | low-pass edge */
+        case 13: if (dbg_val(0xE0000064u, &d)) { X.mon_blu = d; X.mon_dbg2 |= 128; } break;                        /* v22: 23Y blank used */
+        case 14: if (dbg_val(0xE0000062u, &d)) { X.mon_eqw = d; X.mon_dbg2 |= 32; } break;                         /* RX << 16 | TX EQ word */
+        case 15: if (dbg_val(0xE0000063u, &d)) { X.mon_gw = d; X.mon_dbg2 |= 64; } break;                          /* 7E 07 in effect */
+        case 16: if (dbg_val(0xE0000065u, &d) && !(d >> 31)) { X.mon_blpk = d; X.mon_dbg2 |= 256; } break;        /* v22: key-up transient */
+        case 17: if (dbg_val(0xE0000067u, &d)) { X.mon_gap = d; X.mon_dbg2 |= 512; } break;                        /* v23: 25A slack watch */
+        /* v25: SPCTL2 at the enable (E13) and 1 ms later (E14), once a key, in ANY batch (v24 read E14 only on even polls, behind the
+         * mic words; on the radio it was never filled: "when: unknown") - E67 bit 31 is SPCTL2 DERR_A (sticky) seen after 1 ms */
+        case 18: if (!(X.mon_dbg2 & 1024) && dbg_val(0xE0000014u, &d)) { X.mon_sp1ms = d; X.mon_dbg2 |= 1024; } break;
+        case 19: if (!(X.mon_dbg2 & 2048) && dbg_val(0xE0000013u, &d)) { X.mon_sp0 = d; X.mon_dbg2 |= 2048; } break;
+        case 20: if (dbg_val(0xE0000068u, &d)) { X.mon_psw = d; X.mon_dbg2 |= 4096; } break;                       /* v03: 25D PTT-step mute: count this key, peak */
+        }
+    }
+    if (X.mon_step >= MON_NSTEP) X.mon_step = 0xFFu;
+    { uint32_t own = tick_ms - t0 - (ka_ms_acc - k0); if (own > tx_dbg_pass_max_ms) tx_dbg_pass_max_ms = own; }   /* (without the keep-alives in it) */
+}
+static unsigned f_milli(uint32_t b)          /* float bits (>= 0) x 1000, integer only */
+{
+    int e = (int)(b >> 23 & 0xFFu) - 127; uint64_t m = (uint64_t)((b & 0x7FFFFFu) | 0x800000u) * 1000u;
+    if (b >> 31 || !(b & 0x7FFFFFFFu) || e < -24) return 0;
+    if (e > 8) return 999999u;
+    return (unsigned)(e >= 23 ? m << (e - 23) : m >> (23 - e));
+}
+extern int rx_pavg_db100(uint32_t f);       /* rx.c: 10 log10 of a positive float, hundredths of a dB */
+static uint32_t f_scale(uint32_t b, uint32_t k)   /* |float bits| x k (|value| <= 1 expected), integer only, saturated */
+{
+    int e = (int)(b >> 23 & 0xFFu) - 127; uint64_t m = (uint64_t)((b & 0x7FFFFFu) | 0x800000u) * k, r;
+    if (!(b & 0x7FFFFFFFu) || e < -40) return 0;
+    if (e > 8) return 0xFFFFFFFFu;
+    r = e >= 23 ? m << (e - 23) : m >> (23 - e);
+    return r > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)r;
+}
+static uint32_t isqrt32(uint32_t x) { uint32_t r = 0, b = 1u << 30; while (b > x) b >>= 2; while (b) { if (x >= r + b) { x -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; } return r; }
+static int mon_level(char *o, int cap)      /* v18: 23Q IN_MIC mean and RMS (from the mean square) with dBFS (RMS re 1.0 = full scale) */
+{
+    uint32_t mu = f_scale(X.mon_mean, 100000u), q = f_scale(X.mon_ms, 100000000u), r4 = isqrt32(q);   /* mean x 1e5, RMS x 1e4 */
+    if (q - r4 * r4 > r4) r4++;                                    /* (rounded) */
+    int db = X.mon_ms ? rx_pavg_db100(X.mon_ms) : -0x7FFFFFFF;
+    char m[24], d[24];
+    if (X.mon_dbg & 4) snprintf_(m, sizeof m, "%s%u.%05u", X.mon_mean >> 31 ? "-" : "", mu / 100000u, mu % 100000u); else snprintf_(m, sizeof m, "none");
+    if (!(X.mon_dbg & 8)) snprintf_(d, sizeof d, "none");
+    else if (db == -0x7FFFFFFF) snprintf_(d, sizeof d, "-inf dBFS");
+    else snprintf_(d, sizeof d, "%s%d.%02d dBFS", db < 0 ? "-" : "", (db < 0 ? -db : db) / 100, (db < 0 ? -db : db) % 100);
+    return snprintf_(o, cap, "mic mean %s (E56), RMS %u.%04u = %s (E57, ~0.5 s)", m, r4 / 10000u, r4 % 10000u, d);
+}
+static int db100_txt(char *o, int cap, int db)  /* hundredths of a dB -> "-12.34" */
+{ return snprintf_(o, cap, "%s%d.%02d", db < 0 ? "-" : "", (db < 0 ? -db : db) / 100, (db < 0 ? -db : db) % 100); }
+static int mon_lim(char *o, int cap)        /* v19: 23S limiter / DC block words E5B / E5C / E5A / E59 (one line, < 200) */
+{
+    char g[16], gm[16], ms[16], hm[24];
+    if (!(X.mon_dbg & 64)) snprintf_(g, sizeof g, "none"); else if (!(X.mon_agg & 0x7F800000u)) snprintf_(g, sizeof g, "-inf"); else db100_txt(g, sizeof g, 2 * rx_pavg_db100(X.mon_agg));
+    if (!(X.mon_dbg & 128)) snprintf_(gm, sizeof gm, "none"); else if (!(X.mon_aggmin & 0x7F800000u)) snprintf_(gm, sizeof gm, "-inf"); else db100_txt(gm, sizeof gm, 2 * rx_pavg_db100(X.mon_aggmin));
+    if (!(X.mon_dbg & 32)) snprintf_(ms, sizeof ms, "none"); else if (!(X.mon_mms & 0x7F800000u)) snprintf_(ms, sizeof ms, "-inf"); else db100_txt(ms, sizeof ms, rx_pavg_db100(X.mon_mms));
+    if (!(X.mon_dbg & 16)) snprintf_(hm, sizeof hm, "none");
+    else { uint32_t mu = f_scale(X.mon_hpm, 100000u); snprintf_(hm, sizeof hm, "%s%u.%05u", X.mon_hpm >> 31 ? "-" : "", mu / 100000u, mu % 100000u); }
+    return snprintf_(o, cap, "limiter: gain %s dB (E5B), max reduction %s dB (E5C); mod. input RMS %s dBFS (E5A); mean after DC block %s (E59)", g, gm, ms, hm);
+}
+static int mon_bw(char *o, int cap)         /* v20: 23U words E5D / E5E / E5F (one line, < 200) */
+{
+    char p[24], r[16], f[40];
+    if (!(X.mon_dbg2 & 1)) snprintf_(p, sizeof p, "none"); else snprintf_(p, sizeof p, "%u.%03u", f_milli(X.mon_pkb) / 1000u, f_milli(X.mon_pkb) % 1000u);
+    if (!(X.mon_dbg2 & 4)) snprintf_(r, sizeof r, "none"); else if (!(X.mon_rmin & 0x7F800000u)) snprintf_(r, sizeof r, "-inf"); else db100_txt(r, sizeof r, 2 * rx_pavg_db100(X.mon_rmin));
+    if (!(X.mon_dbg2 & 2)) snprintf_(f, sizeof f, "none");
+    else if (!(X.mon_bwz & 0xFFFFu)) snprintf_(f, sizeof f, "off, blank %u ms", (X.mon_bwz >> 16) / 48u);
+    else snprintf_(f, sizeof f, "100-%u Hz, blank %u ms", X.mon_bwz & 0xFFFFu, (X.mon_bwz >> 16) / 48u);
+    return snprintf_(o, cap, "codec peak after the blank %s (E5D); SSB TX filter %s (E5E); ALC ceiling min %s dB (E5F, 0 = never acted)", p, f, r);
+}
+static int mon_blank(char *o, int cap)      /* v22: 23Y words E64 / E65, MICBS, the transmit monitor (one line, < 200) */
+{
+    char u[48], k[24];
+    uint32_t n = X.mon_blu & 0x3FFFFFFFu;
+    if (!(X.mon_dbg2 & 128)) snprintf_(u, sizeof u, "none");
+    else if (!n) snprintf_(u, sizeof u, "still blanking");
+    else snprintf_(u, sizeof u, "%u.%u ms %s%s", n / 48u, n % 48u * 10u / 48u, X.mon_blu >> 30 & 1u ? "adaptive" : "fixed", X.mon_blu >> 31 ? ", ended by the 250 ms max" : "");
+    if (!(X.mon_dbg2 & 256)) snprintf_(k, sizeof k, "none"); else snprintf_(k, sizeof k, "%u.%03u", f_milli(X.mon_blpk) / 1000u, f_milli(X.mon_blpk) % 1000u);
+    { static const char *const sm[3] = { "on", "OFF", "nodraw (read, dropped)" };
+      char g[80];
+      if (!(X.mon_dbg2 & 512)) snprintf_(g, sizeof g, "none");
+      else snprintf_(g, sizeof g, "%u cycles%s", X.mon_gap & 0x7FFFFFFFu, !(X.mon_gap >> 31) ? ""     /* v25: E13/E14 read in every batch */
+                     : (X.mon_dbg2 & 2048) && (X.mon_sp0 >> 29 & 1u) ? ", underflow at the SPORT enable (sticky DERR_A from the key start, RF at 0: benign)"
+                     : (X.mon_dbg2 & 1024) && (X.mon_sp1ms >> 29 & 1u) ? ", underflow in the first 1 ms (RF at 0: benign)"
+                     : (X.mon_dbg2 & 1024) ? ", UNDERFLOW after the first 1 ms (REAL)" : ", UNDERFLOW (E13/E14 not answered)");
+      return snprintf_(o, cap, "blank used %s (E64; tx blank %s%u ms), key-up transient %s FS (E65); MICBS %s; TX scope %s, frames %u dropped %u; TX frame gap max %s (E67, 5120 = 1 frame)",
+                     u, X.blank_auto ? "auto, min " : "", (unsigned)X.blank_ms, k, X.micbs_rx ? "held (TX enabled, voice mode)" : "0 / switched at the key", sm[X.scope_mode % 3], rx_scope_tx_frames, rx_scope_tx_dropped, g); }
+}
+static void eq_of(uint32_t w, int8_t g[3]) { g[0] = (int8_t)((int)(w >> 10 & 31u) - 10); g[1] = (int8_t)((int)(w >> 5 & 31u) - 10); g[2] = (int8_t)((int)(w & 31u) - 10); }
+static int mon_gate(char *o, int cap)       /* v21: 23W words E60 / E61 / E62 / E63 and the mic-release mute (one line, < 200) */
+{
+    char g[16], e[16], t[48], r[48]; int8_t q[3];
+    if (!(X.mon_dbg2 & 8)) snprintf_(g, sizeof g, "none"); else if (!(X.mon_gg & 0x7F800000u)) snprintf_(g, sizeof g, "-inf"); else db100_txt(g, sizeof g, 2 * rx_pavg_db100(X.mon_gg));
+    if (!(X.mon_dbg2 & 16)) snprintf_(e, sizeof e, "none"); else if (!(X.mon_genv & 0x7F800000u)) snprintf_(e, sizeof e, "-inf"); else db100_txt(e, sizeof e, 2 * rx_pavg_db100(X.mon_genv));
+    if (!(X.mon_dbg2 & 32)) { snprintf_(t, sizeof t, "none"); snprintf_(r, sizeof r, "none"); }
+    else { eq_of(X.mon_eqw, q); eq_text(t, sizeof t, (X.mon_eqw >> 15) & 1u, q); eq_of(X.mon_eqw >> 16, q); eq_text(r, sizeof r, (X.mon_eqw >> 31) & 1u, q); }
+    return snprintf_(o, cap, "gate %s thr -%u dBFS (E63 %04x): gain %s dB (E60), detector %s dBFS (E61); EQ TX %s RX %s (E62); release mute %u",
+                     !(X.mon_dbg2 & 64) ? "?" : (X.mon_gw & 1u) ? "ON" : "off", (X.mon_dbg2 & 64) ? (unsigned)(X.mon_gw >> 8 & 0xFFu) : (unsigned)X.gthr,
+                     (unsigned)(X.mon_gw & 0xFFFFu), g, e, t, r, X.relmute_n);
+}
+static const char *slk_phase(uint32_t p)    /* v04: 25G main-loop PHASE */
+{
+    static const char *const n[] = { "-", "frame", "?", "?", "?", "scope slice", "after the slice", "?", "?" };   /* (25G PHASE: 1 tx_run .. the slice, 5 the slice, 6 after it) */
+    return p < 9u ? n[p] : "?";
+}
+static int mon_slack(char *o, int cap)      /* v04: IF-DSP 25G SPORT2 A slack (E69..E6D) - a healthy key: 0 gaps, 0 empty, 4 words left */
+{
+    const uint32_t *s = X.mon_slk;
+    for (unsigned k = 0; k < 5u; k++) {     /* read here, on `tx status` only (not in the keyed batch: 5 more link reads there doubled fw-tx/txscope's monitor pass) */
+        uint32_t d;
+        ka_service();
+        if (dbg_val(0xE0000069u + k, &d)) { X.mon_slk[k] = d; X.mon_slkm |= (uint8_t)(1u << k); }
+    }
+    if ((X.mon_slkm & 31u) != 31u) return snprintf_(o, cap, "SPORT2 A slack: not read yet (E69..E6D)");
+    return snprintf_(o, cap, "SPORT2 A slack: refill gaps > 80 %% of a frame %u (last in %s), longest %u cycles (in %s; 5120 = 1 frame); ring+buffer empty %u, fewest words left %u (4 = intact); longest frame pass %u cycles, > 80 %% %u, > 100 %% %u (E69..E6D)",
+                     (unsigned)(s[0] >> 16 & 0x7FFFu), slk_phase(s[0] >> 8 & 0xFFu), (unsigned)s[1], slk_phase(s[0] & 0xFFu), (unsigned)(s[4] >> 16), (unsigned)(s[4] & 0xFFFFu),
+                     (unsigned)s[2], (unsigned)(s[3] >> 16), (unsigned)(s[3] & 0xFFFFu));
+}
+static int mon_rel(char *o, int cap)        /* v03: the mic-release mute's latency and the IF-DSP 25E PTT-step mute (E68) (one line, < 200) */
+{
+    char ps[48];
+    if (!(X.mon_dbg2 & 4096)) snprintf_(ps, sizeof ps, "none"); else snprintf_(ps, sizeof ps, "%u, step peak 0.%03u", (unsigned)(X.mon_psw & 0xFFFFu), (unsigned)(X.mon_psw >> 16 & 0x7FFFu) > 999u ? 999u : (unsigned)(X.mon_psw >> 16 & 0x7FFFu));
+    return snprintf_(o, cap, "release mute %u: latency max %u ms, %u by the interrupt; PTT-step mutes %s (E68)", X.relmute_n, (unsigned)X.relmute_lat, (unsigned)X.relmute_irq, ps);
+}
+static int mon_split(char *o, int cap)      /* v17: the mic peak split at key + 300 ms and the voice detector after it (one line, < 200) */
+{
+    char e[32], l[72];
+    if (X.pk300_ok == 1) snprintf_(e, sizeof e, "%u.%03u (read +%u ms)", f_milli(X.pk300) / 1000u, f_milli(X.pk300) % 1000u, X.pk300_t);
+    else snprintf_(e, sizeof e, "%s", X.pk300_ok ? "not read" : "-");
+    if (X.pklate_n) snprintf_(l, sizeof l, "NEW MAX %u.%03u at +%u ms (%u rises)", f_milli(X.pklate) / 1000u, f_milli(X.pklate) % 1000u, X.pklate_t, X.pklate_n);
+    else if (X.late_polls) snprintf_(l, sizeof l, "no new max (<= the first 300 ms)");
+    else snprintf_(l, sizeof l, "-");
+    return snprintf_(o, cap, "mic peak 0-300 ms %s; after 300 ms %s; voice det. ON in %u of %u polls after 300 ms",
+                     e, l, X.late_vox, X.late_polls);
+}
+static int mon_text(char *o, int cap, int dbg)/* v15: the microphone monitor of the last / current voice transmission (one line) */
+{
+    int n0 = 0;
+    if (dbg && X.mon_dbg) {
+        n0 = snprintf_(o, cap, "mic peak since the key %u.%03u (E1C%s), SPORT3 B words %u (E1E%s)\ntx: ", f_milli(X.mon_peak) / 1000u, f_milli(X.mon_peak) % 1000u,
+                       X.mon_dbg & 1 ? "" : " none", X.mon_sp3b, X.mon_dbg & 2 ? "" : " none");
+        if (n0 < cap) n0 += mon_level(o + n0, cap - n0);           /* v18 */
+        if (n0 < cap) n0 += snprintf_(o + n0, cap - n0, "\ntx: ");
+        if (n0 < cap) n0 += mon_lim(o + n0, cap - n0);             /* v19: 23S limiter */
+        if (n0 < cap) n0 += snprintf_(o + n0, cap - n0, "\ntx: ");
+        if (n0 < cap) n0 += mon_bw(o + n0, cap - n0);              /* v20: 23U blank / low pass / ALC */
+        if (n0 < cap) n0 += snprintf_(o + n0, cap - n0, "\ntx: ");
+        if (n0 < cap) n0 += mon_blank(o + n0, cap - n0);           /* v22: 23Y adaptive blank / MICBS / TX scope */
+        if (n0 < cap) n0 += snprintf_(o + n0, cap - n0, "\ntx: ");
+        if (n0 < cap) n0 += mon_gate(o + n0, cap - n0);            /* v21: 23W gate / EQ / release mute */
+        if (n0 < cap) n0 += snprintf_(o + n0, cap - n0, "\ntx: ");
+        if (n0 < cap) n0 += mon_rel(o + n0, cap - n0);             /* v03 */
+        if (n0 < cap) n0 += snprintf_(o + n0, cap - n0, "\ntx: ");
+        if (n0 < cap) n0 += mon_split(o + n0, cap - n0);
+        if (n0 < cap) n0 += snprintf_(o + n0, cap - n0, "\ntx: SPCTL2 at the enable %08x%s, +1 ms %08x%s (E13 / E14, bit 29 DERR_A); E67 raw %08x; longest monitor pass %u ms; keep-alive gap max %u ms",
+                                      X.mon_sp0, X.mon_dbg2 & 2048 ? "" : " (not read)", X.mon_sp1ms, X.mon_dbg2 & 1024 ? "" : " (not read)", X.mon_gap, (unsigned)tx_dbg_pass_max_ms, (unsigned)tx_dbg_ka_gap_max_ms);   /* v25 */
+        if (n0 < cap) n0 += snprintf_(o + n0, cap - n0, "\ntx: ");
+        if (n0 < cap) n0 += mon_slack(o + n0, cap - n0);           /* v04 */
+        if (n0 < cap) n0 += snprintf_(o + n0, cap - n0, "\ntx: ");
+    }
+    if (n0 >= cap) return n0;
+    o += n0; cap -= n0;
+    return n0 + snprintf_(o, cap,"mic: gain %u %% (58 byte0 %u), DSP voice det. %s (on %ux), RF ramp %s, COMP %u max %u; polls %u flags %u meter %u; PTT edges %u, early rel. held %u",
+                     X.micg, mic_byte(X.micg), X.mon_vox ? "ON" : "off", X.mon_vox_n, X.mon_ramp ? "seen" : "not seen", X.mon_comp, X.mon_comp_max,
+                     X.mon_polls, X.mon_cl0_n, X.mon_cl2_n, mic_edges - X.mic_edges0, X.mic_short);
+}
+static uint8_t mon_dump;                    /* v25: the un-key's monitor log lines still to write (one per tx_poll pass; 0 = none) */
+static void mon_dump_step(void)             /* v25: v17..v24 wrote all ~8 lines inside unkey(): ~300 ms of console output in one pass */
+{
+    char b[200];
+    switch (mon_dump--) {
+    case 9: mon_text(b, sizeof b, 0); log_printf("tx: %s", b); if (!X.mon_dbg) mon_dump = 0; break;
+    case 8: mon_rel(b, sizeof b); log_printf("tx: %s", b); break;      /* v03 */
+    case 7: log_printf("tx: mic (23Q) peak since the key %u.%03u, SPORT3 B words %u", f_milli(X.mon_peak) / 1000u, f_milli(X.mon_peak) % 1000u, X.mon_sp3b); break;
+    case 6: mon_split(b, sizeof b); log_printf("tx: %s", b); break;
+    case 5: mon_level(b, sizeof b); log_printf("tx: %s", b); break;
+    case 4: mon_lim(b, sizeof b); log_printf("tx: %s", b); break;
+    case 3: mon_bw(b, sizeof b); log_printf("tx: %s", b); break;
+    case 2: mon_blank(b, sizeof b); log_printf("tx: %s", b); break;
+    case 1: mon_gate(b, sizeof b); log_printf("tx: %s", b); break;      /* v17, v18, v19, v20, v21 */
+    default: mon_dump = 0; break;
+    }
+}
+static void unkey(int reason, const char *why)
+{
+    int fast = X.hw == HW_DROPPED;
+    gb_announce = 1; gb_reason = reason; gb_why = why;   /* v25: the new state is set and sent inside give_back as soon as the RF is off,
+                                                         * before the receiver's retune / lock wait (~300 ms; fw-tx/app: 0.50 s from the
+                                                         * touch release to the TX key's state before) */
+    give_back(fast);
+    announce_off();                         /* (if give_back returned early) */
+    mon_dump = X.voice ? 9u : 0u;
+}
+
+/* ------------------------------------------------------------------ API */
+int tx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
+{
+    char why[80]; int r;
+    (void)n;
+    switch (type) {
+    case O705_MSG_TX_ARM: {
+        const struct o705_tx_arm *a = (const void *)p;
+        if (a->power_max_pct > 100 || a->band_lo_hz > a->band_hi_hz) return O705_EINVAL;
+        if (!X.enable) { *detail = O705_TXR_BAN; X.reason = O705_TXR_BAN; X.dirty = 1; return O705_EDENIED; }
+        if (a->mode != TXMODE_TUNE && mode_code(a->mode, 0) < 0) { *detail = O705_TXR_STATE; return O705_ERANGE; }    /* v12: TUNE, USB, LSB, CW, CW-R, AM, FM */
+        if (X.st == 2) {                                            /* while transmitting: the power (and the break-in delay) only */
+            X.pct = a->power_max_pct; if (a->mode == X.mode) X.bkin_ms = 10u * a->rsv[0]; retune_power(); return O705_OK;
+        }
+        X.arm_lo = a->band_lo_hz; X.arm_hi = a->band_hi_hz; X.mode = a->mode; X.pct = a->power_max_pct; X.bkin = a->rsv[0];
+        X.bkin_ms = (a->mode == O705_MODE_CW || a->mode == O705_MODE_CWR) ? 10u * a->rsv[0] : 0u;
+        if (a->mode != TXMODE_TUNE && a->mode != X.rx_mode) { *detail = O705_TXR_STATE; X.reason = O705_TXR_STATE; X.dirty = 1; log_printf("tx: ARM refused: mode %u, the receiver is in mode %u", a->mode, X.rx_mode); return O705_EDENIED; }
+        if ((r = ready(why, sizeof why))) { *detail = r; X.reason = (uint8_t)r; X.dirty = 1; log_printf("tx: ARM refused: %s", why); return O705_EDENIED; }
+        X.arm_dead = tick_ms + BKIN_LEASE;
+        cw_tx(a->mode == O705_MODE_CW || a->mode == O705_MODE_CWR);
+        set_st(1, 0, "armed");
+        return O705_OK; }
+    case O705_MSG_PTT: {
+        const struct o705_ptt *q = (const void *)p;
+        if (q->on > 1 || q->heartbeat_ms > 1000u || (q->on && !q->heartbeat_ms) || q->rsv > O705_PTT_SRC_BT) return O705_EINVAL;   /* (M4: EXT; 20261216v05: BT) */
+        if (!q->on) { if (X.st == 2) unkey(0, 0); return O705_OK; }
+        if (!X.enable) { *detail = O705_TXR_BAN; return O705_EDENIED; }
+        if (X.st == 0) { *detail = O705_TXR_STATE; return O705_EDENIED; }
+        if (q->rsv == O705_PTT_SRC_MIC && !(mic_ok && mic_st)) { *detail = O705_TXR_STATE; return O705_EDENIED; }   /* v12: the mic PTT is not pressed */
+        if (q->rsv == O705_PTT_SRC_BT && !(tx_bt_link && bt_lat)) { *detail = O705_TXR_STATE; return O705_EDENIED; }   /* 20261216v05: the headset PTT does not ask */
+        X.hb_ms = q->heartbeat_ms;
+        if (X.st == 2) { X.hb_dead = tick_ms + q->heartbeat_ms; if (X.keyed_by == KB_BKIN) X.keyed_by = q->rsv == O705_PTT_SRC_MIC ? KB_MIC : KB_PTT; return O705_OK; }
+        X.hb_dead = tick_ms + q->heartbeat_ms;
+        X.hb_dead += 2000u;                                         /* (the key-up itself takes up to ~0.4 s at 25 MHz and up) */
+        cw_edge_flush(); X.cw_delay_us = 0; X.cw_irq = 0;
+        X.bt_key = (uint8_t)(q->rsv == O705_PTT_SRC_BT);
+        r = key_up();
+        X.bt_key = 0;
+        if (r) { *detail = r; X.dirty = 1; return O705_EDENIED; }
+        X.hb_dead = tick_ms + q->heartbeat_ms;
+        X.keyed_by = q->rsv == O705_PTT_SRC_MIC ? KB_MIC : q->rsv == O705_PTT_SRC_EXT ? KB_EXT : q->rsv == O705_PTT_SRC_BT ? KB_BT : KB_PTT;   /* (M4: EXT; 20261216v05: BT) */
+        if (X.keyed_by == KB_BT) {                                  /* 20261216v05: the hard time-out of a headset key: min(bthstot, txtimeout) */
+            uint32_t tm = (bt_tot_s < X.timeout_s ? bt_tot_s : X.timeout_s) * 1000u;
+            if (X.timeout_ms > tm) X.timeout_ms = tm;
+            X.bt_keyed = 1; bt_keys_n++; bt_kept = 1;
+            log_printf("tx: keyed by the Bluetooth headset PTT (%s), hard time-out %u s", bt_mode == 2 ? "one-touch" : "level", X.timeout_ms / 1000u);
+        }
+        if (X.keyed_by == KB_MIC) X.mic_keys++;
+        X.cw_irq = 1;                                               /* v21: CW keyed by PTT: the interrupt sends the due key words */
+        if (X.hw == HW_KEYED) set_st(2, 0, "keyed");
+        rx_scope_tx_drop = (uint8_t)(X.scope_mode == 2);
+        if (X.hw == HW_KEYED && X.voice && X.have_scope && X.scope_mode != 1 && rx_scope_tx(1)) { X.scope_tx = 1; X.scope_tx_n++; }   /* v22: the transmit monitor on the scope (v23: `tx scope`) */
+        return O705_OK; }
+    case O705_MSG_TX_HEARTBEAT:
+        if (!X.enable) { *detail = O705_TXR_BAN; return O705_EDENIED; }
+        if (X.st == 1 && X.bkin_ms) { X.arm_dead = tick_ms + BKIN_LEASE; return O705_OK; }    /* v12: the lease of CW semi break-in while ARMED */
+        if (X.st != 2) { *detail = O705_TXR_STATE; return O705_ESTATE; }
+        X.hb_dead = tick_ms + X.hb_ms;                               /* the lease of the PTT that keyed */
+        if (X.bkin_ms) X.arm_dead = tick_ms + BKIN_LEASE;
+        return O705_OK;
+    case O705_MSG_TX_ABORT:
+        if (X.st == 2) unkey(O705_TXR_ABORT, "TX_ABORT");
+        else if (X.st) set_st(0, O705_TXR_ABORT, "TX_ABORT");
+        return O705_OK;
+    }
+    return O705_EUNKNOWN;
+}
+int tx_rx_busy(void) { return X.hw != HW_IDLE; }
+void tx_rx_note(uint16_t type, const uint8_t *p, int status)
+{
+    if (status != O705_OK || !p) return;
+    if (type == O705_MSG_SET_FREQ && p[0] == 0) {
+        uint32_t hz; memcpy(&hz, p + 4, 4); X.rx_hz = hz;
+        if (X.hw != HW_KEYED && txflags(hz) != X.sent_flags) X.dirty = 1;   /* v19: no "armed band" any more: the warning flags follow the frequency */
+    } else if (type == O705_MSG_SET_MODE) {
+        X.rx_mode = p[0];
+        if (X.st == 1 && X.mode != TXMODE_TUNE && X.mode != X.rx_mode) set_st(0, O705_TXR_STATE, "the receiver's mode changed (arm again)");
+    }
+    else if (type == O705_MSG_STREAM_OPEN && p[0] == O705_STREAM_SCOPE) { uint32_t rt; memcpy(&rt, p + 4, 4); X.scope_rate = (uint8_t)rt; X.have_scope = 1; }
+    else if (type == O705_MSG_STREAM_CLOSE) X.have_scope = 0;
+    else if (type == O705_MSG_RX_STOP && X.st) set_st(0, O705_TXR_STATE, "receiver stopped");
+}
+int tx_setting(const char *kv, int put_, char *out, int cap)
+{
+    if (!strncmp(kv, "txenable", 8) && (kv[8] == '=' || !kv[8])) {
+        if (!put_) { snprintf_(out, cap, "txenable=%u", X.enable); return 1; }
+        if (kv[9] != '0' && kv[9] != '1') return -O705_EINVAL;
+        X.enable = (uint8_t)(kv[9] == '1');
+        X.micbs_kick = X.enable;            /* v23: MICBS on in receive at the next main-loop pass (pre-armed before the first key) */
+        if (!X.enable && X.st) { if (X.st == 2) unkey(O705_TXR_BAN, "TX disabled"); else set_st(0, O705_TXR_BAN, "TX disabled"); }
+        X.dirty = 1;
+        log_printf("tx: TX enable %s (RAM only: off again at every power-on)", X.enable ? "ON" : "off");
+        return 1;
+    }
+    if (!strncmp(kv, "txtimeout", 9) && (kv[9] == '=' || !kv[9])) {
+        uint32_t v = 0; const char *s = kv + 10;
+        if (!put_) { snprintf_(out, cap, "txtimeout=%u", X.timeout_s); return 1; }
+        while (*s >= '0' && *s <= '9' && v < 10000u) v = v * 10u + (uint32_t)(*s++ - '0');
+        if (*s || v < 1u || v > 600u) return -O705_ERANGE;
+        X.timeout_s = v;
+        return 1;
+    }
+    if (!strncmp(kv, "txusbmod", 8) && (kv[8] == '=' || !kv[8])) {     /* M4: USB MOD level of the data modes (0..100, RAM, default 50; word 58 byte 2 at the key) */
+        uint32_t v = 0; const char *s = kv + 9;
+        if (!put_) { snprintf_(out, cap, "txusbmod=%u", X.usbmod); return 1; }
+        if (!*s) return -O705_ERANGE;
+        while (*s >= '0' && *s <= '9' && v < 1000u) v = v * 10u + (uint32_t)(*s++ - '0');
+        if (*s || v > 100u) return -O705_ERANGE;
+        X.usbmod = (uint8_t)v;                                      /* (used at the next key: no word 58 while keyed) */
+        return 1;
+    }
+    if (!strncmp(kv, "txmicgain", 9) && (kv[9] == '=' || !kv[9])) {   /* v15: MENU > Mic gain (0..100 %, RAM; the application stores "micgain") */
+        uint32_t v = 0; const char *s = kv + 10;
+        if (!put_) { snprintf_(out, cap, "txmicgain=%u", X.micg); return 1; }
+        if (!*s) return -O705_ERANGE;
+        while (*s >= '0' && *s <= '9' && v < 1000u) v = v * 10u + (uint32_t)(*s++ - '0');
+        if (*s || v > 100u) return -O705_ERANGE;
+        X.micg = (uint8_t)v;
+        if (X.hw == HW_KEYED && X.voice && !X.data && !X.unkeying) {   /* while transmitting in a voice mode: the new word 58 now (M4: never in a data mode) */
+            uint32_t w = 0x58000000u | mic_byte(X.micg);
+            if (w != X.w58 && !put(w)) X.w58 = w;
+        }
+        return 1;
+    }
+    if ((!strncmp(kv, "txbw", 4) && (kv[4] == '=' || !kv[4])) || (!strncmp(kv, "txblank", 7) && (kv[7] == '=' || !kv[7]))) {
+        /* v20: txbw = the SSB TX audio upper edge 2100 | 2400 Hz (MENU > TX bandwidth, owner decision 2026-12-14; RAM, the application stores
+         * "ssbbw"); txblank = "auto" (v22 default: the IF-DSP 23Y adaptive blank, minimum 20 ms) or a fixed start-of-key mic blank 0..200 ms (10 ms steps, console `tx blank`, RAM). Both go to the IF-DSP as 7E 06 mm bb
+         * with every voice key-up and at once while keyed in a voice mode */
+        int bw = kv[2] == 'b' && kv[3] == 'w';
+        uint32_t v = 0; const char *s = kv + (bw ? 5 : 8);
+        if (!put_) { if (bw) snprintf_(out, cap, "txbw=%u", X.txbw); else if (X.blank_auto) snprintf_(out, cap, "txblank=auto"); else snprintf_(out, cap, "txblank=%u", X.blank_ms); return 1; }
+        if (!bw && !strcmp(s, "auto")) { X.blank_auto = 1; X.blank_ms = TXBLANK_DEF; if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(w7e06()); return 1; }   /* v22: the IF-DSP 23Y adaptive blank (default; minimum 20 ms) */
+        if (!*s) return -O705_ERANGE;
+        while (*s >= '0' && *s <= '9' && v < 100000u) v = v * 10u + (uint32_t)(*s++ - '0');
+        if (*s || (bw ? (v != 2100u && v != 2400u) : v > 200u)) return -O705_ERANGE;
+        if (bw) X.txbw = (uint16_t)v; else { X.blank_ms = (uint8_t)(v / 10u * 10u); X.blank_auto = 0; }   /* (v22: a number = the fixed blank of 23U / 23W) */
+        if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(w7e06());
+        return 1;
+    }
+    if ((!strncmp(kv, "txgate", 6) && (kv[6] == '=' || !kv[6])) || (!strncmp(kv, "txgthr", 6) && (kv[6] == '=' || !kv[6]))) {
+        /* v21: txgate = the IF-DSP 23W mic noise gate on (1, default) / off (0); txgthr = its threshold 30..80 (-dBFS after the make-up gain,
+         * default 50). RAM; the application stores "micgate". Sent as 7E 07 tt ff with every voice key-up and at once while keyed */
+        int th = kv[3] == 't';
+        uint32_t v = 0; const char *s = kv + 7;
+        if (!put_) { if (th) snprintf_(out, cap, "txgthr=%u", X.gthr); else snprintf_(out, cap, "txgate=%u", X.gate); return 1; }
+        if (!*s) return -O705_ERANGE;
+        while (*s >= '0' && *s <= '9' && v < 1000u) v = v * 10u + (uint32_t)(*s++ - '0');
+        if (*s || (th ? (v < 30u || v > 80u) : v > 1u)) return -O705_ERANGE;
+        if (th) X.gthr = (uint8_t)v; else X.gate = (uint8_t)v;
+        if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(w7e07());
+        return 1;
+    }
+    if (!strncmp(kv, "txeq", 4) && (kv[4] == '=' || !kv[4])) {
+        /* v21: txeq = "on,L,M,H": the IF-DSP 23W transmit equalizer (low shelf 200 Hz, peak 1 kHz, high shelf 2 kHz, -10..+10 dB; default
+         * 0,0,0,0 = off). RAM; the application stores eqtx / eqtxl / eqtxm / eqtxh. 7E 08 with every voice key-up and at once while keyed */
+        uint8_t on; int8_t g[3];
+        if (!put_) { snprintf_(out, cap, "txeq=%u,%d,%d,%d", X.eq_on, X.eq[0], X.eq[1], X.eq[2]); return 1; }
+        if (kv[4] != '=' || eq_parse(kv + 5, &on, g)) return -O705_ERANGE;
+        X.eq_on = on; X.eq[0] = g[0]; X.eq[1] = g[1]; X.eq[2] = g[2];
+        if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(w7e08());
+        return 1;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ v12: CW keying (the keyer's edges -> key words), break-in, mic PTT */
+/* v21 (fw-tx/breakin: one element 70.3 ms for 60): the key words went out only when the main loop called tx_cw_pump (rtcore_poll,
+ * tx_poll, the UI's api_sample) - its passes and the UI's draws leave 2..9 ms between calls, so every edge left late by up to that
+ * (elements 52..70 ms in the model). The keyer's edges are timed in the 1 kHz interrupt already; now the same interrupt also SENDS
+ * the due key word (cw_pump_irq, from tx_irq), unless the main loop is inside its own IF-DSP link work (tx_link_main: put(),
+ * the debug-word reads, rx_cw_level, `rx restart`) or a reply waits (HSK0 high: the main loop reads it); then the main loop's pump sends it as before. */
+volatile uint8_t tx_link_main;              /* v21: > 0 while the main loop may be in a transfer / reply sequence of the IF-DSP link */
+static volatile uint32_t t_cwkey = 0x80000000u;   /* 20261216v01: tick_ms of the last CW key word (tx_poll: no refresh word right after one) */
+uint32_t tx_cw_defer_link, tx_cw_defer_hsk, tx_cw_defer_pump, tx_cw_late_max_us[2], tx_cw_late_hist[2][4];  /* 20261216v01: ticks a due key word was kept from the interrupt (link busy / reply waiting);
+                                             * the latest key word sent, us after its time ([0] main loop, [1] interrupt) */
+static int edge_due(uint32_t now)           /* v21: the oldest queued edge is due (its time + the break-in delay reached) */
+{
+    uint32_t t; int k;
+    return cw_edge_peek(&t, &k) && (int32_t)(now - (t + X.cw_delay_us)) >= 0;
+}
+static void cw_pump(int irq)
+{
+    uint32_t now, t; int k;
+    if (X.hw != HW_KEYED || !X.cw || X.in_pump || X.unkeying) { if (irq && X.in_pump) tx_cw_defer_pump++; return; }
+    now = cw_us();
+    if (!edge_due(now)) {                   /* (v21: nothing to send - in_pump is not taken, so the interrupt is never kept out for nothing) */
+        if (!irq && X.keyed_by == KB_BKIN && X.bkin_ms && !X.cwdown && !cw_edge_peek(&t, &k) && (int32_t)(now - X.t_up_us) >= (int32_t)(X.bkin_ms * 1000u)) X.bk_due = 1;
+        /* (v21b: signed - the interrupt may send a key-up after `now` was read: t_up_us is then LATER than now, and the unsigned
+         * difference wrapped to ~4295 s, un-keying the break-in at once instead of 300 ms after the last element) */
+        return;
+    }
+    if (irq && (!X.cw_irq || tx_link_main || dl_hsk0())) {        /* (the main loop's pump sends it: at most its pass later) */
+        rt_prof_cw_late[rt_prof_cur % RT_P_N]++;
+        if (tx_link_main) tx_cw_defer_link++; else if (X.cw_irq) tx_cw_defer_hsk++;
+        return;
+    }
+    X.in_pump = 1;
+    while (X.hw == HW_KEYED && cw_edge_peek(&t, &k)) {
+        uint32_t w;
+        if ((int32_t)(now - (t + X.cw_delay_us)) < 0) break;     /* (break-in: every edge later by the key-up time, spacing kept) */
+        if (irq && dl_hsk0()) break;                            /* (a reply waits: the main loop reads it, then sends) */
+        cw_edge_pop();
+        if (k == X.cwdown) continue;
+        w = X.w_tx3 | (k ? W00_KEY : 0u);                        /* stock: 00A10516 / 00800516 */
+        if (put(w)) { snprintf_(X.dwhy, sizeof X.dwhy, "CW key word %08x not taken by the IF-DSP link", w); drop_irq(O705_TXR_DSP); break; }
+        { uint32_t late = now - (t + X.cw_delay_us); if (late > tx_cw_late_max_us[irq != 0]) tx_cw_late_max_us[irq != 0] = late; tx_cw_late_hist[irq != 0][late >= 3000u ? 3 : late / 1000u]++; }   /* 20261216v01 */
+        X.cwdown = (uint8_t)k; X.w00key = w; X.cw_keys++;             /* (the 200 ms refresh + TXERR poll go on: t_w00 untouched) */
+        t_cwkey = tick_ms;                                            /* 20261216v01: (a key word within the refresh period: no refresh word) */
+        if (irq) X.cw_irq_keys++;
+        if (!k) X.t_up_us = t + X.cw_delay_us;
+    }
+    X.in_pump = 0;
+}
+void tx_cw_pump(void) { cw_pump(0); }       /* rtcore_poll + the UI's api_sample(): never from inside a transfer of the transmitter */
+static void cw_pump_irq(void) { cw_pump(1); }
+static void mic_poll(void)
+{
+    uint8_t m = mic_st;
+    tx_dbg_mic = (uint8_t)(m | mic_ok << 1);
+    if (!mic_ok) { if (m && !X.mic_note) { X.mic_note = 1; log_printf("tx: mic PTT reads pressed at power-on: ignored until released"); } return; }
+    if (!m && X.st == 2 && X.keyed_by == KB_MIC && X.hw == HW_KEYED && tick_ms - X.t_on < MIC_MIN_KEY) {    /* v15: the minimum key time */
+        if (!X.mic_held) { X.mic_held = 1; X.mic_short++; log_printf("tx: mic PTT released %u ms after the key: held to the minimum key time (%u ms)", tick_ms - X.t_on, MIC_MIN_KEY); }
+        return;                             /* (neither the release event nor the un-key yet: looked at again after the time) */
+    }
+    if (m) X.mic_held = 0;
+    if (m != X.mic_sent) {
+        struct o705_key e = { O705_KEY_MICPTT, (uint8_t)(m ? O705_KEY_PRESS : O705_KEY_RELEASE), 0 };
+        if (rt_event(O705_EV_KEY, &e, sizeof e)) X.mic_sent = m;
+    }
+    if (!m && X.st == 2 && X.keyed_by == KB_MIC && X.hw == HW_KEYED) unkey(0, "mic PTT released");
+}
+/* v02 (radio v01: a release thump, -39 dBm at ~250 Hz audio = ~0.1 W PEP at 10 %, the owner's meter to full scale): the main loop sent
+ * the mute up to one pass (and longer while the UI draws) after the line released, the click was modulated meanwhile. Now the 1 kHz
+ * interrupt sends it (unless the main loop is inside an IF-DSP link transfer or a reply waits: then the next tick, or the main loop's
+ * pass), and the IF-DSP (25B) delays the mic term by 20 ms in front of the mute: the click is muted before it leaves the delay line. */
+/* 20261216v05: the Bluetooth headset PTT in the main loop (see btptt_irq): its logical state (bt_lat) -> EV_KEY BTPTT for the
+ * application, and the RT-core's own un-key when it stops asking. One-touch: a debounced press toggles; an ON that is not keyed within
+ * BT_KEY_WAIT (TX disabled, not armed, refused) or a transmission that ended by itself (time-out, an interlock, the screen) drops it, so
+ * the next press always means "transmit". */
+static void bt_poll(void)
+{
+    uint8_t p = (uint8_t)(tx_bt_link && bt_mode && bt_ok && bt_st), want = bt_lat;
+    int keyed = X.st == 2 && X.keyed_by == KB_BT;
+    if (!tx_bt_link || !bt_mode) want = 0;
+    else if (bt_mode == 1) want = p;
+    else {
+        if (p && !bt_prev) want = (uint8_t)!bt_lat;
+        if (want && bt_lat && !keyed && (bt_kept || tick_ms - bt_t_lat > BT_KEY_WAIT)) want = 0;
+    }
+    bt_prev = p;
+    if (want != bt_lat) {
+        bt_lat = want; bt_t_lat = tick_ms; if (!want) bt_kept = 0;
+        log_printf("tx: Bluetooth headset PTT %s (%s)", want ? "ON" : "off", bt_mode == 2 ? "one-touch" : bt_mode == 1 ? "level" : "off");
+    }
+    if (bt_lat != bt_sent) {
+        struct o705_key e = { O705_KEY_BTPTT, (uint8_t)(bt_lat ? O705_KEY_PRESS : O705_KEY_RELEASE), 0 };
+        if (rt_event(O705_EV_KEY, &e, sizeof e)) bt_sent = bt_lat;
+    }
+    if (!bt_lat && keyed && X.hw == HW_KEYED) unkey(0, !tx_bt_link ? "Bluetooth headset gone" : bt_mode == 2 ? "Bluetooth headset PTT (one-touch) off" : "Bluetooth headset PTT released");
+    tx_dbg_bt = (uint8_t)(bt_st | bt_ok << 1 | bt_lat << 2 | tx_bt_link << 3);
+}
+void tx_bt_set(int link, int mode, unsigned tot_s)
+{
+    bt_tot_s = tot_s >= 10u && tot_s <= 600u ? tot_s : 180u;
+    bt_mode = (uint8_t)(link && mode >= 0 && mode <= 2 ? mode : 0);
+    if (!link && tx_bt_link) {
+        tx_bt_link = 0;
+        if (X.st == 2 && X.keyed_by == KB_BT) unkey(O705_TXR_ABORT, "Bluetooth headset gone");    /* (main loop: at once; the interrupt already dropped the RF) */
+        bt_poll();
+        return;
+    }
+    tx_bt_link = (uint8_t)(link != 0);
+}
+int tx_bt_active(void) { return bt_lat || (X.st == 2 && X.keyed_by == KB_BT); }
+int tx_bt_describe(char *o, int cap)
+{
+    return snprintf_(o, cap, "PTT %s, line %s, %s, keys %u, edges %u, time-out %u s", bt_mode == 2 ? "one-touch" : bt_mode == 1 ? "level" : "off",
+                     !tx_bt_link ? "-" : !bt_ok ? "not seen low yet" : bt_st ? "pressed" : "released", bt_lat ? "asks for TX" : "idle", bt_keys_n, bt_edges,
+                     (bt_tot_s < X.timeout_s ? bt_tot_s : X.timeout_s));
+}
+static volatile uint8_t rm_busy;            /* v02: the main loop is inside relmute_do (the interrupt keeps out) */
+static void relmute_do(int irq)
+{
+    int want;
+    if (X.hw != HW_KEYED || !X.voice || X.keyed_by != KB_MIC || X.unkeying || X.tone || mic_blank_on) return;   /* (the switching window: v15 rules) */
+    if (irq && (rm_busy || tx_link_main || X.in_pump || (!mic_raw) == X.relmute || dl_hsk0())) return;   /* (v02: the interrupt: nothing to do, or the link is the main loop.s) */
+    if (!irq) { rm_busy = 1; __asm__ volatile("" ::: "memory"); }   /* (the barrier: X.relmute is read after the interrupt is kept out) */
+    want = !mic_raw;
+    if (!want && X.relmute && tick_ms - mic_t < MIC_DEB_ON) want = 1;   /* v03: contact bounce: the mute is lifted only once the line reads pressed for 20 ms */
+    if (want != X.relmute) {
+        X.relmute = (uint8_t)want;
+        if (put(w7e07())) X.relmute = (uint8_t)!want;               /* (tried again in the next tick / pass) */
+        else if (want) { uint32_t l = tick_ms - mic_rel_t; X.relmute_n++; if (irq) X.relmute_irq++; if (l > X.relmute_lat) X.relmute_lat = l; if (!X.relmute_said) X.relmute_log = 1; }
+    }
+    if (!irq) { __asm__ volatile("" ::: "memory"); rm_busy = 0; }
+}
+static void relmute_poll(void)              /* v21: the mic PTT's release step is on the audio conductor (SM p81): mute the mic term at the RAW release */
+{
+    relmute_do(0);
+    if (X.relmute_log && !X.relmute_said) { X.relmute_said = 1; log_printf("tx: mic PTT line released (raw): mic muted in the IF-DSP (7E 07 %02X %02X) ahead of the un-key", X.gthr, (unsigned)(w7e07() & 0xFFu)); }
+}
+static void bkin_poll(void)
+{
+    uint32_t t; int k, r;
+    if (X.hw == HW_KEYED && X.bk_due) { X.bk_due = 0; log_printf("tx: CW break-in: %u ms after the last element: un-keyed", X.bkin_ms); unkey(0, 0); return; }
+    X.bk_due = 0;
+    if (X.hw != HW_IDLE) return;
+    if (X.st != 1 || !X.bkin_ms) { if (X.st != 2) cw_edge_flush(); return; }     /* (no break-in: the paddle keys nothing until PTT) */
+    if (!cw_edge_peek(&t, &k)) return;
+    if (!k) { cw_edge_pop(); return; }
+    if ((int32_t)(tick_ms - X.arm_dead) > 0) {
+        static uint32_t n;
+        cw_edge_flush();
+        if (!(n++ & 15)) log_printf("tx: CW break-in: paddle ignored, the armed lease ran out (no TX_HEARTBEAT for %u ms)", BKIN_LEASE);
+        return;
+    }
+    X.hb_ms = BKIN_LEASE; X.hb_dead = tick_ms + BKIN_LEASE + 2000u;
+    r = key_up();
+    if (r) { cw_edge_flush(); set_st(0, r, X.why); return; }
+    X.hb_dead = tick_ms + BKIN_LEASE;
+    X.keyed_by = KB_BKIN; X.bk_keys++;
+    X.cw_delay_us = cw_us() - t;                                  /* the first element starts now; the rest keep their spacing */
+    if (X.cw_delay_us > 500000u) { X.cw_delay_us = 0; cw_edge_flush(); }
+    X.t_up_us = cw_us();
+    X.cw_irq = 1;                                                 /* v21: from here the 1 kHz interrupt sends the due key words */
+    if (X.hw == HW_KEYED) set_st(2, 0, "keyed (CW break-in)");
+    tx_cw_pump();
+}
+
+/* ------------------------------------------------------------------ main loop */
+void tx_poll(void)
+{
+    uint32_t now = ms_now();
+    tx_cw_pump();
+    if (mon_dump && X.hw != HW_KEYED) mon_dump_step();   /* v25: one line of the last un-key's monitor report a pass */
+    relmute_poll();                         /* v21: before mic_poll (the un-key follows only after the 50 ms release debounce) */
+    mic_poll();
+    bt_poll();                              /* 20261216v05: the Bluetooth headset PTT */
+    micbs_poll();                           /* v22: MICBS held while TX is enabled in a voice mode */
+    bkin_poll();
+    tx_con_poll();
+    if (X.hw == HW_DROPPED) {
+        static const char *const nm[] = { "-", "ban", "band", "PLL unlock", "PA supply", "PA temperature / thermistor", "reflected power (SWR)",
+                                          "PA current", "time-out", "sub-CPU silent (no FD 31 answer for 350 ms)", "PTT lease (heartbeat) lost", "fault",
+                                          "IF-DSP (TXERR / silent)", "state", "abort" };
+        int r = X.drop;
+        tx_dbg_drop = (uint8_t)r;
+        char b[160];                        /* v14: the whole reason in one log line ("[t] tx: OFF: " + this < 200, log.c) */
+        if (X.dwhy[0]) snprintf_(b, sizeof b, "interlock (main loop): %s", X.dwhy);    /* v14: found by the main loop, with its detail */
+        else snprintf_(b, sizeof b, "interlock (timer IRQ): %s", r < 15 ? nm[r] : "?");
+        X.dwhy[0] = 0;
+        unkey(r ? r : O705_TXR_FAULT, b);
+    }
+    if (X.hw == HW_KEYED) {
+        int win;
+        ka_service();                       /* v25: the FD 31 keep-alive first, independent of the monitor and the scope */
+        if (X.btg_sent != 0xFFu && X.btg_sent != rx_bt_mic_db() && !X.unkeying && !put(W7E_BTG | rx_bt_mic_db())) X.btg_sent = (uint8_t)rx_bt_mic_db();   /* 20261216v07: MENU > Headset > Mic gain while keyed */
+        mon_dump = 0;                       /* v25: keyed again: the last un-key's monitor lines are dropped (their words were reset) */
+        if (X.scope_tx) drain_ka();         /* 20261216v01: frames waiting: read one at a time, keep-alive between (forwarded below) */
+        win = fr_window();
+        if (now - X.t_w00 >= dsp_ms && (win || now - X.t_w00 >= dsp_ms + FR_WAIT_MS)) {   /* refresh the wanted key word; TXERR watch (23I / 23J / 23K) (20261216v01: in the frame window) */
+            uint32_t v; uint8_t pv; uint32_t c0 = sect_in(RT_P_TXREF, &pv);
+            X.t_w00 = now;
+            /* 20261216v01: CW - a key word (word 00 itself) went out within the refresh period: no refresh word, the TXERR poll as always
+             * (fw-iq/tx_with_stream cw_keying: a refresh of the key-DOWN word landed between the paddle and the PTT-off un-key; while
+             * keying it only doubled the link traffic) */
+            int w00_recent = X.cw && tick_ms - t_cwkey < dsp_ms;
+            if (!w00_recent && put_w00key()) { if (X.hw == HW_KEYED) { snprintf_(X.dwhy, sizeof X.dwhy, "refresh word %08x not taken by the IF-DSP link", X.w00key); drop_irq(O705_TXR_DSP); } }
+            else if (ifd_dbg_raw(0xE0000012u, &v)) {                    /* the answer: the first class-0 word of the next blocks */
+                int got = 0, any0 = 0;
+                X.mon_polls++;
+                for (int k = 0; k < 6 && !got; k++) {
+                    if (k && !ifd_poll_raw(&v)) break;
+                    if (ifd_is_scope_hdr(v)) { tx_link_main++; ifd_reply(v); tx_link_main--; ka_pre(); continue; }      /* v22: a panorama frame (transmit monitor): read it, then the answer (v25: keep-alive; 20261216v01: early) */
+                    if ((v >> 28) == 2u) { (void)cl_take(v); continue; }
+                    if ((v >> 28) != 0u) continue;
+                    any0 = 1;
+                    if (cl_take(v)) continue;                            /* (20261216v01: cl_take - TXERR, t_dsp, the monitor's flags, as before) */
+                    got = 1;
+                }
+                if (!any0) { static uint32_t n; if (!(n++ & 3)) log_printf("tx: E0000012 answer not class 0: %08x", v); }
+                if (got && X.voice && X.hw == HW_KEYED) {            /* v16: the 23O microphone debug words (read only, as E0000012) */
+                    X.mon_late = X.pk300_ok == 1 && tick_ms - X.t_on > MON_EARLY_MS;
+                    if (X.mon_late) { X.late_polls++; if (X.mon_vox) X.late_vox++; }     /* v17: the voice detector after the first 300 ms */
+                    X.mon_odd = (uint8_t)(X.mon_polls & 1u);
+                    if (X.mon_step == 0xFFu && tx_mon_keyed) { X.mon_step = 0; t_monw = tick_ms; }   /* (v05: only with `tx mon on`) v25: a batch starts (not restarted while one runs); mon_batch() reads MON_PER_PASS words a pass */
+                }
+            }
+            sect_out(RT_P_TXREF, c0, pv);
+        }
+        if (X.hw == HW_KEYED && X.mon_step != 0xFFu && X.scope_tx) drain_ka();   /* 20261216v01: (outside the monitor pass) */
+        if (X.hw == HW_KEYED && X.mon_step != 0xFFu && (fr_window() || tick_ms - t_monw >= FR_WAIT_MS)) {   /* v25: bounded (the keep-alive below is not delayed by ~200 ms any more); 20261216v01: in the frame window */
+            uint8_t pv; uint32_t c0 = sect_in(RT_P_TXMON, &pv); mon_batch(); sect_out(RT_P_TXMON, c0, pv);
+        }
+        if (X.hw == HW_KEYED && X.voice && !X.pk300_ok && tick_ms - X.t_on >= MON_EARLY_MS) {     /* v17: E000001C at key + 300 ms = the
+                                                                    * peak of the first 300 ms (23O cannot reset it while keyed) */
+            uint32_t d;
+            X.pk300_ok = 2;
+            if (dbg_val(0xE000001Cu, &d) && !(d >> 31)) { X.pk300 = d; X.pk300_t = tick_ms - X.t_on; X.pk300_ok = 1; X.mon_peak = d; X.mon_dbg |= 1; }
+        }
+        ka_service();                       /* v25: (was the inline ANA_MS block) after the monitor too */
+        /* v05 (radio 20261215v04: the S-meter at full scale after every transmission): the EV_TX_STATE 2 goes out BEFORE the first TX
+         * EV_METER. v12..v04 sent the meter first in the key's pass (state_ev at the end of tx_poll): the application, still in state 1,
+         * took that record (s_raw 0, dbm_x10 0 = 0 dBm) for an S reading - the hidden S needle ran to full scale for the whole
+         * transmission and was shown there at the release (the meter widget back from Po to S). No TX meter before the state is out. */
+        if (X.hw == HW_KEYED && X.dirty) state_ev();
+        if (X.hw == HW_KEYED && X.sent_st == 2 && now - X.t_meter >= 100u) {
+            struct o705_meter m; int g = BT(X.band, 5); unsigned rho = rho10(X.forl, X.refl, g);
+            X.t_meter = now;
+            memset(&m, 0, sizeof m);
+            m.po_x10w = (uint16_t)(po_mw(X.forl, g) / 100u); m.swr_x100 = (uint16_t)swr100(rho); m.alc = X.alc;
+            m.id_ma = (uint16_t)(X.idl * 1000u / 780u); m.vd_mv = (uint16_t)(X.vdl * 1000u / 53u); m.vin_mv = O705_NA16; m.iin_ma = O705_NA16;
+            m.thml_x10c = (int16_t)X.thml;
+            rt_event(O705_EV_METER, &m, sizeof m);
+        }
+        if (X.hw == HW_KEYED && X.scope_tx) { uint8_t pv; uint32_t c0; drain_ka(); c0 = sect_in(RT_P_TXSCOPE, &pv); tx_link_main++; rx_scope_tx_poll(now); tx_link_main--; sect_out(RT_P_TXSCOPE, c0, pv); ka_service(); }   /* (20261216v01: what waits read by drain_ka first) */   /* v22: the transmit monitor frames -> the scope ring (v25: keep-alive after) */
+    }
+    if (X.dirty) state_ev();
+}
+/* ------------------------------------------------------------------ v13: the service console's transmit client (`tx ...`). It is one
+ * more API client: every action goes through tx_command() / tx_setting() / rx_command() exactly as a TX_ARM / PTT / TX_HEARTBEAT /
+ * SETTINGS_PUT / SET_MODE of the application would (txenable, the checks, the interlocks in the IRQ, the lease) - no bypass. A keyed
+ * console transmission is PTT(on, 500 ms) renewed by TX_HEARTBEAT from the main loop (tx_con_poll) until its time is over (max 10 s),
+ * then PTT off; a stalled main loop loses the lease in the timer interrupt like any client. */
+static struct { uint8_t keyed, mode, pct, cwdown; uint32_t t_end, t_hb, last_st, last_detail; char last[64]; } K = { 0, TXMODE_TUNE, 10, 0, 0, 0, 0, 0, "" };
+static const char *const rsn[] = { "-", "TX not enabled", "outside the armed / a ham band", "PLL unlock", "PA supply", "PA temperature / thermistor",
+                                   "reflected power (SWR)", "PA current", "time-out", "sub-CPU", "lease lost (heartbeat)", "fault", "IF-DSP (no TX / TXERR / silent)",
+                                   "state (not armed / receiver / mode)", "abort" };
+static const char *rname(int r) { return r >= 0 && r < 15 ? rsn[r] : "?"; }
+static int con_arm(uint8_t mode)
+{
+    struct o705_tx_arm a; int d = 0, b = ham_of(X.rx_hz), st;
+    memset(&a, 0, sizeof a);
+    a.band_lo_hz = b >= 0 ? hamb[b].lo : X.rx_hz; a.band_hi_hz = b >= 0 ? hamb[b].hi : X.rx_hz; a.power_max_pct = K.pct; a.mode = mode;
+    st = tx_command(O705_MSG_TX_ARM, (const uint8_t *)&a, sizeof a, &d);
+    K.last_st = (uint32_t)st; K.last_detail = (uint32_t)d;
+    return st == O705_OK ? 0 : (d ? d : 0x100 + st);
+}
+static int con_key(uint8_t mode, uint32_t secs, char *o, int cap)
+{
+    struct o705_ptt q = { 1, O705_PTT_SRC_SCREEN, 500 }; int r, d = 0, st;
+    if (secs < 1u || secs > 10u) return snprintf_(o, cap, "tx: refused: 1..10 s");
+    if (X.st == 2) return snprintf_(o, cap, "tx: refused: already transmitting (tx off first)");
+    if ((r = con_arm(mode))) {
+        snprintf_(K.last, sizeof K.last, "ARM refused: %s", r >= 0x100 ? "bad request" : rname(r));
+        return snprintf_(o, cap, "tx: %s%s%s", K.last, X.why[0] ? " - " : "", X.why);
+    }
+    st = tx_command(O705_MSG_PTT, (const uint8_t *)&q, sizeof q, &d);
+    if (st != O705_OK) { snprintf_(K.last, sizeof K.last, "PTT refused: %s", rname(d)); return snprintf_(o, cap, "tx: %s (%s)", K.last, X.why); }
+    K.keyed = 1; K.cwdown = 0; K.t_end = tick_ms + 1000u * secs; K.t_hb = tick_ms;
+    snprintf_(K.last, sizeof K.last, "keyed %u s", secs);
+    { const char *wn = txwarn(X.flags); return snprintf_(o, cap, "tx: ON %s %u Hz power %u %% for %u s (%s)%s%s", mode == TXMODE_TUNE ? "TUNE" : "mode", X.rx_hz, K.pct,
+                     secs, X.hw == HW_KEYED ? "keyed" : "?", wn[0] ? ", WARNING: " : "", wn); }   /* v19: warned, not refused */
+}
+static void con_off(const char *why)
+{
+    struct o705_ptt q = { 0, 0, 0 }; int d = 0;
+    K.keyed = 0; K.cwdown = 0;
+    if (X.st == 2) (void)tx_command(O705_MSG_PTT, (const uint8_t *)&q, sizeof q, &d);
+    snprintf_(K.last, sizeof K.last, "%s", why);
+}
+static void tx_con_poll(void)               /* tx_poll: the console's lease, its time, the CW key held for `tx key` in CW */
+{
+    int d = 0;
+    if (!K.keyed) return;
+    if (X.st != 2) { K.keyed = 0; snprintf_(K.last, sizeof K.last, "ended by the RT-core: %s", rname(X.reason)); return; }
+    if ((int32_t)(tick_ms - K.t_end) >= 0) { con_off("time over: PTT off"); return; }
+    if (tick_ms - K.t_hb >= 150u) { K.t_hb = tick_ms; (void)tx_command(O705_MSG_TX_HEARTBEAT, 0, 0, &d); }
+    if (X.cw && X.hw == HW_KEYED && !X.cwdown) {                   /* `tx key` in CW: the key held down (the key word as the keyer's) */
+        uint32_t w = X.w_tx3 | W00_KEY;
+        if (put(w)) { snprintf_(X.dwhy, sizeof X.dwhy, "CW key word %08x not taken by the IF-DSP link", w); drop_irq(O705_TXR_DSP); return; }
+        X.cwdown = 1; X.w00key = w; K.cwdown = 1;
+    }
+}
+static int con_status(char *o, int cap)
+{
+    int n, g = BT(X.band, 5); unsigned rho = rho10(X.forl, X.refl, g);
+    n = snprintf_(o, cap, "tx: %s (hw %u), TX enable %s, %u Hz, receiver mode %u, console mode %s power %u %%, last: %s; RT-core reason %u = %s%s%s\n",
+                  X.st == 2 ? "ON" : X.st == 1 ? "ARMED" : "off", X.hw, X.enable ? "ON" : "off", X.rx_hz, X.rx_mode,
+                  K.mode == TXMODE_TUNE ? "tune" : K.mode == O705_MODE_USB ? "usb" : K.mode == O705_MODE_LSB ? "lsb" : K.mode == O705_MODE_CW ? "cw" : K.mode == O705_MODE_AM ? "am" : "fm",
+                  K.pct, K.last[0] ? K.last : "-", X.reason, rname(X.reason), X.why[0] ? " - " : "", X.why);
+    if (n < cap) n += snprintf_(o + n, cap - n, "tx: Po %u.%u W, SWR %u.%02u, ALC %u, Id %u mA, Vd %u mV, THML %u (FORL %u REFL %u IDL %u)%s\n",
+                                po_mw(X.forl, g) / 1000u, po_mw(X.forl, g) / 100u % 10u, swr100(rho) / 100u, swr100(rho) % 100u, X.alc, X.idl * 1000u / 780u,
+                                X.vdl * 1000u / 53u, X.thml, X.forl, X.refl, X.idl, X.st == 2 ? "" : " (last values)");
+    if (n < cap) n += snprintf_(o + n, cap - n, "tx: debug attenuation (tx att) %u dB, 7E 05 00 LL of the last key %d dB\n", att_dbg, att_last == 0xFFFFFFFFu ? -1 : (int)att_last);   /* v03 */
+    if (n < cap) n += snprintf_(o + n, cap - n, "tx: word 00 log (newest last):");
+    for (uint32_t i = w00_n > 16u ? w00_n - 16u : 0u; i < w00_n && n < cap; i++) n += snprintf_(o + n, cap - n, " %u:%08x", w00_t[i & 15u], w00_log[i & 15u]);
+    if (n < cap) n += snprintf_(o + n, cap - n, "\n");
+    if (n < cap) n += tx_describe(o + n, cap - n);
+    if (n < cap) { n += snprintf_(o + n, cap - n, "\ntx: %s", X.st == 2 && X.voice ? "" : "(last voice TX) "); if (n < cap) n += mon_text(o + n, cap - n, 1); }   /* v15 */
+    return n;
+}
+int tx_console(const char *arg, char *o, int cap)
+{
+    char w[8]; int i = 0; uint32_t v = 0; const char *p;
+    while (*arg == ' ') arg++;
+    while (arg[i] && arg[i] != ' ' && i < 7) { w[i] = arg[i]; i++; }
+    w[i] = 0; p = arg + i; while (*p == ' ') p++;
+    { const char *q = p; while (*q >= '0' && *q <= '9' && v < 100000u) v = v * 10u + (uint32_t)(*q++ - '0'); if (*q && *q != ' ') v = 0xFFFFFFFFu; if (q == p) v = 0xFFFFFFFFu; }
+    if (!strcmp(w, "enable")) {
+        char t[16]; int r;
+        if (strcmp(p, "on") && strcmp(p, "off")) return snprintf_(o, cap, "tx: usage: tx enable on|off");
+        r = tx_setting(!strcmp(p, "on") ? "txenable=1" : "txenable=0", 1, t, sizeof t);
+        return snprintf_(o, cap, "tx: TX enable %s%s", X.enable ? "ON (RAM only: off again at power-on)" : "off", r > 0 ? "" : " (refused)");
+    }
+    if (!strcmp(w, "power")) {
+        if (v > 100u) return snprintf_(o, cap, "tx: usage: tx power <0..100>");
+        K.pct = (uint8_t)v;
+        if (X.st == 2) (void)con_arm(X.mode);                   /* (while ON: TX_ARM = the power only) */
+        return snprintf_(o, cap, "tx: power %u %%%s", K.pct, X.st == 2 ? " (applied now)" : "");
+    }
+    if (!strcmp(w, "tune")) { if (v == 0xFFFFFFFFu) return snprintf_(o, cap, "tx: usage: tx tune <1..10 s>"); return con_key(TXMODE_TUNE, v, o, cap); }
+    if (!strcmp(w, "key")) {
+        const char *r = p; int tone = 0, n;
+        while (*r >= '0' && *r <= '9') r++;
+        while (*r == ' ') r++;
+        if (!strcmp(r, "tone")) tone = 1; else if (!strcmp(r, "twotone")) tone = 2; else if (*r) v = 0xFFFFFFFFu;
+        if (v == 0xFFFFFFFFu) return snprintf_(o, cap, "tx: usage: tx key <1..10 s> [tone|twotone] (in the mode of `tx mode`; tone = the IF-DSP's 1 kHz test tone as the source, twotone = 700 + 1900 Hz at -6 dB each: the same PEP)");
+        if (K.mode == TXMODE_TUNE) return snprintf_(o, cap, "tx: refused: tx mode usb|lsb|cw|am|fm first (or tx tune)");
+        if (tone && (K.mode == O705_MODE_CW || K.mode == O705_MODE_CWR)) return snprintf_(o, cap, "tx: refused: tone only in a voice mode (usb / lsb / am / fm)");
+        X.tone_req = (uint8_t)tone;                                /* v17: key_up() takes it (one key-up only) */
+        n = con_key(K.mode, v, o, cap);
+        X.tone_req = 0;
+        if (tone && n > 0 && n < cap) n += snprintf_(o + n, cap - n, !X.tone ? ", test tone NOT on" : tone == 2 ? ", TWO-TONE 700 + 1900 Hz from the start (7E 02 03 04; off at the un-key)" : ", TEST TONE 1 kHz from the start (7E 02 03 00; off at the un-key)");
+        return n;
+    }
+    if (!strcmp(w, "mode")) {
+        static const char *const nm[5] = { "usb", "lsb", "cw", "am", "fm" };
+        static const uint8_t md[5] = { O705_MODE_USB, O705_MODE_LSB, O705_MODE_CW, O705_MODE_AM, O705_MODE_FM };
+        struct o705_set_mode m; int k, d = 0, st;
+        for (k = 0; k < 5 && strcmp(p, nm[k]); k++) { }
+        if (k == 5) return snprintf_(o, cap, "tx: usage: tx mode usb|lsb|cw|am|fm");
+        if (X.st == 2) return snprintf_(o, cap, "tx: refused: transmitting");
+        memset(&m, 0, sizeof m); m.mode = md[k]; m.filter = md[k] == O705_MODE_FM ? 1 : 2;
+        st = rx_command(O705_MSG_SET_MODE, (const uint8_t *)&m, sizeof m, &d);   /* the receiver's mode: a mode transmits only from receive in it */
+        tx_rx_note(O705_MSG_SET_MODE, (const uint8_t *)&m, st);
+        if (st != O705_OK) return snprintf_(o, cap, "tx: receiver mode not set (status %d)", st);
+        K.mode = md[k];
+        return snprintf_(o, cap, "tx: mode %s (the receiver too)", nm[k]);
+    }
+    if (!strcmp(w, "tone")) {                                      /* v16: the IF-DSP's 1 kHz test tone as the TX source (remote SSB checks) */
+        int on = !strcmp(p, "on");
+        if (!on && strcmp(p, "off")) return snprintf_(o, cap, "tx: usage: tx tone on|off (only while keyed in a voice mode)");
+        if (X.st != 2 || X.hw != HW_KEYED || !X.voice || X.unkeying) return snprintf_(o, cap, "tx: refused: tone only while keyed in a voice mode (usb / lsb / am / fm)");
+        if (put(on ? W7E_TONE : W7E_SRC)) return snprintf_(o, cap, "tx: word %08x not taken", on ? W7E_TONE : W7E_SRC);
+        X.tone = (uint8_t)on;
+        log_printf("tx: test tone %s (7E 02 %s 00)", on ? "ON" : "off", on ? "03" : "00");
+        return snprintf_(o, cap, "tx: test tone %s (word %08x; off again at the un-key)", on ? "ON (IF-DSP 1 kHz)" : "off (microphone)", on ? W7E_TONE : W7E_SRC);
+    }
+    if (!strcmp(w, "micgain")) {                                   /* v15: as MENU > Mic gain (through the settings path) */
+        char kv[20], t[16];
+        if (v > 100u) return snprintf_(o, cap, "tx: usage: tx micgain <0..100> (now %u %%)", X.micg);
+        snprintf_(kv, sizeof kv, "txmicgain=%u", v);
+        (void)tx_setting(kv, 1, t, sizeof t);
+        return snprintf_(o, cap, "tx: mic gain %u %% (word 58 byte 0 = %u)%s", X.micg, mic_byte(X.micg), X.st == 2 && X.voice ? " (applied now)" : "");
+    }
+    if (!strcmp(w, "bw") || !strcmp(w, "blank")) {                /* v20: SSB TX low pass edge / start-of-key mic blank (IF-DSP 23U 7E 06) */
+        char kv[20], t[16]; int bw = w[1] == 'w', r;
+        if (!*p) return bw ? snprintf_(o, cap, "tx: SSB TX bandwidth 100-%u Hz (7E 06 %02X %02X; tx bw 2100|2400)", X.txbw, (unsigned)(w7e06() >> 8 & 0xFFu), (unsigned)(w7e06() & 0xFFu))
+                           : X.blank_auto ? snprintf_(o, cap, "tx: mic blank AUTO: until the codec input settled, %u..250 ms, then a 10 ms rise (7E 06 %02X; tx blank auto|0..200)", X.blank_ms, (unsigned)(w7e06() >> 8 & 0xFFu))
+                           : snprintf_(o, cap, "tx: mic blank %u ms after the key (fixed), then a 10 ms rise (tx blank auto|0..200)", X.blank_ms);
+        if (!bw && !strcmp(p, "auto")) {                            /* v22: the IF-DSP 23Y adaptive blank */
+            (void)tx_setting("txblank=auto", 1, t, sizeof t);
+            return snprintf_(o, cap, "tx: mic blank AUTO, minimum %u ms, maximum 250 ms (word %08x)%s", X.blank_ms, w7e06(), X.st == 2 && X.voice ? " (applied from the next key)" : " (sent with the next voice key)");
+        }
+        if (bw ? (v != 2100u && v != 2400u) : v > 200u) return snprintf_(o, cap, bw ? "tx: usage: tx bw 2100|2400 (now %u Hz)" : "tx: usage: tx blank auto|<0..200 ms> (now %u ms)", bw ? X.txbw : X.blank_ms);
+        snprintf_(kv, sizeof kv, bw ? "txbw=%u" : "txblank=%u", v);
+        r = tx_setting(kv, 1, t, sizeof t);
+        if (r <= 0) return snprintf_(o, cap, "tx: %s not set", bw ? "bandwidth" : "blank");
+        if (bw) return snprintf_(o, cap, "tx: SSB TX bandwidth 100-%u Hz (word %08x)%s", X.txbw, w7e06(), X.st == 2 && X.voice ? " (applied now)" : " (sent with the next voice key)");
+        return snprintf_(o, cap, "tx: mic blank %u ms fixed (word %08x)%s", X.blank_ms, w7e06(), X.st == 2 && X.voice ? " (applied from the next key)" : " (sent with the next voice key)");
+    }
+    if (!strcmp(w, "gate")) {                                      /* v21: the IF-DSP 23W mic noise gate (7E 07) */
+        char kv[20], t[16]; int r;
+        if (!strcmp(p, "on") || !strcmp(p, "off")) snprintf_(kv, sizeof kv, "txgate=%u", !strcmp(p, "on"));
+        else if (*p && v >= 30u && v <= 80u) snprintf_(kv, sizeof kv, "txgthr=%u", v);
+        else if (*p) return snprintf_(o, cap, "tx: usage: tx gate on|off|<30..80> (threshold -dBFS after the make-up gain; now %s, -%u dBFS)", X.gate ? "on" : "off", X.gthr);
+        else kv[0] = 0;
+        if (kv[0] && (r = tx_setting(kv, 1, t, sizeof t)) <= 0) return snprintf_(o, cap, "tx: gate not set");
+        return snprintf_(o, cap, "tx: mic noise gate %s, threshold -%u dBFS, depth 15 dB (word %08x)%s", X.gate ? "ON" : "off", X.gthr, w7e07(),
+                         !kv[0] ? "" : X.st == 2 && X.voice ? " (applied now)" : " (sent with the next voice key)");
+    }
+    if (!strcmp(w, "eq")) {                                        /* v21: the IF-DSP 23W transmit equalizer (7E 08) */
+        uint8_t on = X.eq_on; int8_t g[3] = { X.eq[0], X.eq[1], X.eq[2] }; char kv[32], t[16]; int n;
+        if (*p && eq_args(p, &on, g)) return snprintf_(o, cap, "tx: usage: tx eq <low> <mid> <high> (-10..+10 dB, turns it on) | on | off");
+        if (*p) { snprintf_(kv, sizeof kv, "txeq=%u,%d,%d,%d", on, g[0], g[1], g[2]); if (tx_setting(kv, 1, t, sizeof t) <= 0) return snprintf_(o, cap, "tx: equalizer not set"); }
+        n = snprintf_(o, cap, "tx: equalizer ");
+        if (n < cap) n += eq_text(o + n, cap - n, X.eq_on, X.eq);
+        if (n < cap) n += snprintf_(o + n, cap - n, ", word %08x (low shelf 200 Hz, peak 1 kHz, high shelf 2 kHz; mic only)%s", w7e08(),
+                                    !*p ? "" : X.st == 2 && X.voice ? " (applied now)" : " (sent with the next voice key)");
+        return n;
+    }
+    if (!strcmp(w, "mon")) {                                       /* v05: the monitor batch while keyed (diagnostics; ~16 ms bursts every refresh) */
+        if (!strcmp(p, "on")) tx_mon_keyed = 1; else if (!strcmp(p, "off")) tx_mon_keyed = 0;
+        else if (*p) return snprintf_(o, cap, "tx: usage: tx mon on|off (now %s)", tx_mon_keyed ? "on" : "off");
+        return snprintf_(o, cap, "tx: monitor batch while keyed %s (RAM; off = the mic / limiter lines of `tx status` are not refreshed)", tx_mon_keyed ? "ON" : "off");
+    }
+    if (!strcmp(w, "prof")) {                                      /* 20261216v01: the main-loop profile (rtcore.c) and the CW key-word timing */
+        int n = rt_prof_describe(o, cap);
+        if (n < cap) n += snprintf_(o + n, cap - n, "\ntx: keep-alive gap max %u ms, monitor pass max %u ms; CW key words kept from the interrupt: link %u, reply %u, pump %u; latest key word main %u us / interrupt %u us; ticks without their interrupt %u",
+                                    (unsigned)tx_dbg_ka_gap_max_ms, (unsigned)tx_dbg_pass_max_ms, (unsigned)tx_cw_defer_link, (unsigned)tx_cw_defer_hsk, (unsigned)tx_cw_defer_pump,
+                                    (unsigned)tx_cw_late_max_us[0], (unsigned)tx_cw_late_max_us[1], (unsigned)tick_skips);
+        return n;
+    }
+    if (!strcmp(w, "refresh")) {                                   /* v05: the word-00 refresh period (bench) */
+        if (*p) { if (v == 0xFFFFFFFFu || v < 50u || v > 600u) return snprintf_(o, cap, "tx: usage: tx refresh <50..600 ms> (now %u ms)", dsp_ms); dsp_ms = v; }
+        return snprintf_(o, cap, "tx: word-00 refresh every %u ms (RAM; default %u)", dsp_ms, DSP_MS);
+    }
+    if (!strcmp(w, "att")) {                                       /* v03: debug transmit attenuation (7E 05 on top of the DAC headroom; RAM, from the next key) */
+        if (*p) { if (v == 0xFFFFFFFFu || v > 30u) return snprintf_(o, cap, "tx: usage: tx att <0..30> (dB of digital transmit attenuation on top of everything; now %u dB)", att_dbg); att_dbg = v; }
+        { char ax[12]; if (att_last == 0xFFFFFFFFu) snprintf_(ax, sizeof ax, "-"); else snprintf_(ax, sizeof ax, "%u dB", att_last);
+          return snprintf_(o, cap, "tx: debug transmit attenuation %u dB (RAM only; from the next key; 7E 05 00 LL = the DAC headroom + this, last key LL %s)", att_dbg, ax); }
+    }
+    if (!strcmp(w, "scope")) {                                     /* v23: the transmit monitor on the scope (RAM; radio A/B aid) */
+        static const char *const nm[3] = { "on", "off", "nodraw" };
+        int k;
+        for (k = 0; k < 3 && strcmp(p, nm[k]); k++) { }
+        if (*p && k == 3) return snprintf_(o, cap, "tx: usage: tx scope on|off|nodraw (now %s)", nm[X.scope_mode % 3]);
+        if (*p) X.scope_mode = (uint8_t)k;
+        return snprintf_(o, cap, "tx: transmit monitor on the scope %s (from the next voice key; RAM)%s", nm[X.scope_mode % 3],
+                         X.scope_mode == 2 ? ": the IF-DSP computes and sends its frames, the firmware reads and drops them (nothing drawn)" : "");
+    }
+    if (!strcmp(w, "off")) { con_off("tx off"); return snprintf_(o, cap, "tx: off"); }
+    if (!strcmp(w, "status") || !w[0]) return con_status(o, cap);
+    if (!strcmp(w, "help"))
+        return snprintf_(o, cap, "tx: commands (service console; every check, TX enable and every interlock apply; a console key lasts at most 10 s):\n"
+                         "tx enable on|off          TX enable (RAM only)\n"
+                         "tx power <0..100>         power %%\n"
+                         "tx mode usb|lsb|cw|am|fm  the mode (the receiver too)\n"
+                         "tx key <s> [tone|twotone] key for <s> seconds; tone = the IF-DSP's 1 kHz test tone, twotone = 700 + 1900 Hz at -6 dB\n"
+                         "                          each (the same PEP as tone: an IMD / linearity test) - both from the first sample, off at the un-key\n"
+                         "tx tune <s>               the TUNE carrier\n"
+                         "tx tone on|off            the 1 kHz test tone while keyed\n"
+                         "tx micgain <0..100> | bw 2100|2400 | blank auto|<ms> | gate on|off|<thr> | eq L M H|on|off\n"
+                         "tx att <0..30>            debug: digital transmit attenuation in dB on top of everything (RAM, from the next key)\n"
+                         "tx scope on|off|nodraw    the transmit monitor on the scope (nodraw: read and dropped)\n"
+                         "tx off | status | help");
+    return snprintf_(o, cap, "tx: usage: tx enable on|off | power <0..100> | micgain <0..100> | bw 2100|2400 | blank auto|<ms> | gate on|off|<thr> | eq L M H|on|off | tone on|off | tune <s> | mode usb|lsb|cw|am|fm | key <s> [tone|twotone] | scope on|off|nodraw | att <0..30> | off | status | help   (max 10 s; TX enable and every interlock apply)");
+}
+int tx_describe(char *o, int cap)
+{
+    int b = ham_of(X.st == 2 ? X.hz : X.rx_hz); unsigned f = txflags(X.st == 2 ? X.hz : X.rx_hz);
+    int n = snprintf_(o, cap, "tx: %s, enable %u, hw %u, %u Hz band %s (TX at any frequency: outside = warning only), power %u %%, mode %02x, time-out %u s, keys %u refused %u drops %u, "
+                     "last reason %u (%s); POCV %u DRIV %u; FORL %u REFL %u IDL %u VDL %u THML %u; last word 00 %08x",
+                     X.st == 2 ? "ON" : X.st == 1 ? "ARMED" : "off", X.enable, X.hw, X.st == 2 ? X.hz : X.rx_hz, b >= 0 ? hamb[b].name : "OUTSIDE the standard bands", X.pct, X.mode, X.timeout_s,
+                     X.keys, X.refused, X.drops, X.reason, X.why[0] ? X.why : "-", X.dac[DM][CH_POCV], X.dac[DM][CH_DRIV],
+                     X.forl, X.refl, X.idl, X.vdl, X.thml, tx_w00_last);
+    if (n > 0 && n < cap)                                          /* v19: the out-of-band warning and its log */
+        n += snprintf_(o + n, cap - n, "\ntx: band warning: %s; keyed outside the standard bands %u times", f ? txwarn(f) : "none (inside a standard band)", X.oob_keys);
+    if (n > 0 && n < cap && X.oob_keys) n += snprintf_(o + n, cap - n, " (last %u Hz)", X.oob_hz);
+    if (n > 0 && n < cap)
+        n += snprintf_(o + n, cap - n, "\ntx: words rx %08x tx %08x / %08x 58 %08x, keyed by %s, CW keys %u (%u by the timer) break-in %ums (%u overs, delay %u us), mic PTT %s%s (%u)",
+                       X.w_rx, X.w_tx2, X.w_tx3, X.w58, X.keyed_by == KB_BKIN ? "break-in" : X.keyed_by == KB_MIC ? "mic PTT" : "PTT", X.cw_keys, X.cw_irq_keys, X.bkin_ms,
+                       X.bk_keys, X.cw_delay_us, mic_st ? "pressed" : "released", mic_ok ? "" : " (not yet seen released: ignored)", X.mic_keys);
+    return n;
+}
+#else   /* TX_BUILD = 0: the M1 behaviour - every transmit request refused (BAN), nothing of the transmitter linked */
+void tx_irq(uint32_t now) { (void)now; }
+int tx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
+{
+    (void)n;
+    if (type == O705_MSG_TX_ABORT) return O705_OK;
+    if (type == O705_MSG_PTT) { const struct o705_ptt *q = (const void *)p; if (q->on > 1 || q->heartbeat_ms > 1000u || (q->on && !q->heartbeat_ms) || q->rsv > O705_PTT_SRC_BT) return O705_EINVAL; if (!q->on) return O705_OK; }
+    *detail = O705_TXR_BAN; return O705_EDENIED;
+}
+void tx_poll(void) { }
+void tx_ka_hook(void) { }
+void tx_cw_pump(void) { }
+volatile uint8_t tx_link_main;
+void tx_safe(void) { }
+void tx_power_key(void) { }
+void tx_bt_set(int link, int mode, unsigned tot_s) { (void)link; (void)mode; (void)tot_s; }
+int tx_bt_active(void) { return 0; }
+int tx_bt_describe(char *o, int cap) { return snprintf_(o, cap, "PTT: no transmitter in this build"); }
+int tx_rx_busy(void) { return 0; }
+void tx_rx_note(uint16_t type, const uint8_t *p, int status) { (void)type; (void)p; (void)status; }
+int tx_setting(const char *kv, int put_, char *out, int cap) { (void)put_; (void)out; (void)cap; return !strncmp(kv, "txenable", 8) ? -O705_EDENIED : 0; }
+int tx_frame_ok(const uint8_t *f, int n) { (void)f; (void)n; return 0; }
+int tx_sub_txbit(void) { return 0; }
+int tx_describe(char *o, int cap) { return snprintf_(o, cap, "tx: not in this build (TX_BUILD=0)"); }
+int tx_console(const char *arg, char *o, int cap) { (void)arg; return snprintf_(o, cap, "tx: not in this build (TX_BUILD=0)"); }
+uint8_t tx_bl_level = 60;
+#endif

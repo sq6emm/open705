@@ -1,0 +1,13 @@
+# v24: the MULTI pop-up (MULTI push / turn on the home and SCOPE screens): over the screen like the knob popup. Turn MULTI = the
+# selected row's value, push = the next row (after the last: closed), EXIT / a touch / 1.5 s idle = closed. Rows: mpop.name:N / mpop.value:N
+screen MPOP
+box    win    60  92  360 152 bg=key bd=accent
+label  title  72  96  336 22 bind=mpop.title fg=dim bg=key font=label
+label  n0     72  120 220 28 bind=mpop.name:0 font=big bg=key
+label  v0     292 120 116 28 bind=mpop.value:0 font=big align=r bg=key fg=accent
+label  n1     72  150 220 28 bind=mpop.name:1 font=big bg=key
+label  v1     292 150 116 28 bind=mpop.value:1 font=big align=r bg=key fg=accent
+label  n2     72  180 220 28 bind=mpop.name:2 font=big bg=key
+label  v2     292 180 116 28 bind=mpop.value:2 font=big align=r bg=key fg=accent
+label  n3     72  210 220 28 bind=mpop.name:3 font=big bg=key
+label  v3     292 210 116 28 bind=mpop.value:3 font=big align=r bg=key fg=accent

@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Emulation tests of the CI-V engine (milestone M4 WP-A: fw/rtcore/civ.c on the USB data port ACM1, docs/M4_PLAN.md): suite `fw-civ`.
+
+    ./dk.sh test python3 emu/fw/test_fw_civ.py [test ...]        (FW_FWM / FW_BUILD: another image)
+
+Rig: the receiver rig (emu/fw/rxrig: 7074000 Hz USB FIL2, a station at 7075000 Hz -73 dBm) or the transmit rig of fw-tx, the USB host
+model on ACM1 (interface 2). Address A4, controller E0. Goldens are the exact reply frames. Cases: reads (03 04 1A06 25 26 15 19 0F 1C 14);
+sets (05 06 1A06 25 26 14 0A 0F 07) with the RT-core's state checked; FA for the unknown / out of range; frames to another address
+ignored; the hamlib IC-705 (rig 3085) open / poll sequence; FA when another session holds the lease; PTT (1C 00 01 / 00) with the
+heartbeat, TX_ABORT 200 ms after the PTT off, the heartbeat stopping 15 s after the last CI-V byte, DTR drop, TX disabled -> FA."""
+import os, struct, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "tools"))
+import test_fw_boot as tb
+import fwrig as F
+import rxrig
+from usbmodel.host import Host, CdcPort
+import o705client as C
+
+TESTS = {}
+def test(f): TESTS[f.__name__[2:]] = f; return f
+ok = tb.ok
+
+
+def civ(*b): return bytes([0xFE, 0xFE, 0xA4, 0xE0] + list(b) + [0xFD])
+def ans(*b): return bytes([0xFE, 0xFE, 0xE0, 0xA4] + list(b) + [0xFD])
+FB, FA = ans(0xFB), ans(0xFA)
+
+
+def session(tx=False):
+    if tx:
+        import test_fw_tx as T
+        s, p = T.session()
+    else:
+        s = rxrig.session(); p = F.Port(s); p.call(F.HELLO, F.hello(0x0004))
+    s.h = Host(s.m); s.h.enumerate()
+    a1 = CdcPort(s.h); a1.open()
+    return s, p, a1
+
+
+def q(s, a1, frame, t=0.5):
+    """send one CI-V frame, collect the reply frames for t s (emulated) or until one complete reply"""
+    a1.write(frame)
+    t_end = s.m.t() + t
+    def c():
+        while a1.poll_in(): pass
+        return 0xFD in a1.rxbuf or s.m.t() >= t_end
+    s.h.pump(c, insns=4_000_000_000, chunk=2000)
+    t2 = min(t_end, s.m.t() + 0.02)
+    s.h.pump(lambda: s.m.t() >= t2, insns=400_000_000, chunk=2000)
+    while a1.poll_in(): pass
+    out = bytes(a1.rxbuf); a1.rxbuf.clear()
+    return out
+
+
+def clean(s, bad):
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    ok(all(not e.writes for e in s.board.eeproms), "EEPROM written", bad)
+
+
+@test
+def t_reads():
+    """reads against goldens: 03 = 7074000, 04 = USB FIL2, 1A 06 = off, 25 00, 26 00, 19 00 = A4, 0F = off, 1C 00 = 00, 14 0A = 0026,
+    15 02 near S9 (0120) for the -73 dBm station in the pass band, 15 15 Vd, 15 11 / 12 = 0 in receive; unknown 1E -> FA;
+    to A5 -> nothing; a longer preamble FE FE FE ... answered; nothing written"""
+    s, p, a1 = session(); bad = []; res = {}
+    gold = [
+        (civ(0x03), ans(0x03, 0x00, 0x40, 0x07, 0x07, 0x00)),
+        (civ(0x04), ans(0x04, 0x01, 0x02)),
+        (civ(0x1A, 0x06), ans(0x1A, 0x06, 0x00, 0x00)),
+        (civ(0x25, 0x00), ans(0x25, 0x00, 0x00, 0x40, 0x07, 0x07, 0x00)),
+        (civ(0x26, 0x00), ans(0x26, 0x00, 0x01, 0x00, 0x02)),
+        (civ(0x19, 0x00), ans(0x19, 0x00, 0xA4)),
+        (civ(0x0F), ans(0x0F, 0x00)),
+        (civ(0x1C, 0x00), ans(0x1C, 0x00, 0x00)),
+        (civ(0x14, 0x0A), ans(0x14, 0x0A, 0x00, 0x26)),
+        (civ(0x15, 0x11), ans(0x15, 0x11, 0x00, 0x00)),
+        (civ(0x15, 0x12), ans(0x15, 0x12, 0x00, 0x00)),
+        (civ(0x1E), FA),
+        (civ(0x25, 0x01), FA),
+        (b"\xfe" + civ(0x19, 0x00), ans(0x19, 0x00, 0xA4)),
+    ]
+    for f, want in gold:
+        got = q(s, a1, f); res[f.hex()] = got.hex()
+        ok(got == want, "%s -> %s want %s" % (f.hex(), got.hex(), want.hex()), bad)
+    got = q(s, a1, bytes([0xFE, 0xFE, 0xA5, 0xE0, 0x03, 0xFD]), 0.3); ok(got == b"", "to A5 answered %s" % got.hex(), bad)
+    sm = q(s, a1, civ(0x15, 0x02))
+    v = int(sm[6:8].hex()) if len(sm) == 9 and sm[4:6] == b"\x15\x02" else -1
+    d = rxrig.app_state(s)["dbm10"]                                    # the RT-core meter (the application's copy)
+    want = 0 if d <= -1270 else (d + 1270) * 120 // 540 if d <= -730 else min(241, 120 + (d + 730) * 121 // 600)
+    ok(abs(v - want) <= 4 and v > 60, "S-meter %s (%d, want %d from %.1f dBm: S9 -73 dBm = 0120, S9+60 = 0241)" % (sm.hex(), v, want, d / 10), bad)
+    vd = q(s, a1, civ(0x15, 0x15)); ok(len(vd) == 9 and vd[4:6] == b"\x15\x15", "Vd %s" % vd.hex(), bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_sets():
+    """sets: 05 7.1 MHz (RT-core tuned there), 06 03 01 = CW FIL1, 06 01 = USB, 1A 06 01 01 = USB-D (EV_STATE mode 11), 26 00 read
+    01 01 01, 25 00 set 7.075 MHz, 14 0A 0128 kept (read back), 0F 00 / 07 00 FB, 0F 01 / 06 99 / 05 bad BCD -> FA; another session
+    holding the lease (framed API on the console fallback) -> a set is FA, a read still works"""
+    s, p, a1 = session(); bad = []
+    ok(q(s, a1, civ(0x05, 0x00, 0x00, 0x10, 0x07, 0x00)) == FB, "05 7.1 MHz", bad)
+    s.run_for(0.3); ok(rxrig.app_state(s)["hz"] == 7100000, "RT-core hz %d" % rxrig.app_state(s)["hz"], bad)
+    ok(q(s, a1, civ(0x03)) == ans(0x03, 0x00, 0x00, 0x10, 0x07, 0x00), "03 after 05", bad)
+    ok(q(s, a1, civ(0x06, 0x03, 0x01)) == FB, "06 CW FIL1", bad)
+    s.run_for(0.3); st = rxrig.app_state(s); ok(st["mode"] == 3 and st["filter"] == 1, "mode CW FIL1: %s" % st, bad)
+    ok(q(s, a1, civ(0x04)) == ans(0x04, 0x03, 0x01), "04 after 06", bad)
+    ok(q(s, a1, civ(0x06, 0x01)) == FB, "06 USB", bad)
+    ok(q(s, a1, civ(0x1A, 0x06, 0x01, 0x01)) == FB, "1A 06 01 01", bad)
+    s.run_for(0.3); ok(rxrig.app_state(s)["mode"] == 11, "USB-D: %s" % rxrig.app_state(s), bad)
+    ok(q(s, a1, civ(0x26, 0x00)) == ans(0x26, 0x00, 0x01, 0x01, 0x01), "26 00 USB-D FIL1", bad)
+    ok(q(s, a1, civ(0x1A, 0x06)) == ans(0x1A, 0x06, 0x01, 0x01), "1A 06 read", bad)
+    ok(q(s, a1, civ(0x26, 0x00, 0x01, 0x00, 0x02)) == FB, "26 00 set USB FIL2", bad)
+    s.run_for(0.3); st = rxrig.app_state(s); ok(st["mode"] == 1 and st["filter"] == 2, "26 00 set: %s" % st, bad)
+    ok(q(s, a1, civ(0x25, 0x00, 0x00, 0x50, 0x07, 0x07, 0x00)) == FB, "25 00 set", bad)
+    s.run_for(0.3); ok(rxrig.app_state(s)["hz"] == 7075000, "25 00: hz %d" % rxrig.app_state(s)["hz"], bad)
+    ok(q(s, a1, civ(0x14, 0x0A, 0x01, 0x28)) == FB and q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x01, 0x28), "14 0A", bad)
+    for f in (civ(0x0F, 0x00), civ(0x07, 0x00)): ok(q(s, a1, f) == FB, "%s FB" % f.hex(), bad)
+    for f in (civ(0x0F, 0x01), civ(0x06, 0x99), civ(0x05, 0x00, 0xAA, 0x10, 0x07, 0x00), civ(0x07, 0x01)): ok(q(s, a1, f) == FA, "%s FA" % f.hex(), bad)
+    # another session takes the lease: the console fallback with the framed API
+    import test_fw_console as TC, test_fw_ext as TE
+    s.h.open(); s._until("fw> ", 400_000_000, 2000); TC.cmd(s, "civ on")
+    class A0:
+        def __init__(self, h): self.h, self.rxbuf = h, h.rxbuf
+        def write(self, b): self.h.write(b)
+        def poll_in(self): return self.h.poll_in()
+    c0 = C.Client(TE.EmuT(s, A0(s.h))); c0.call(C.HELLO, C.hello())
+    q(s, a1, civ(0x03))
+    r = c0.call(C.LEASE, C.lease(1, 3000)); ok(r[0] == 6, "fallback LEASE while CI-V holds it: %s (want EBUSY)" % (r[:2],), bad)
+    # CI-V gives the lease back only by silence / DTR: close ACM1, then the fallback takes it, CI-V (reopened) gets FA on a set
+    a1.close(); s.run_for(0.2); a1.open()
+    r = c0.call(C.LEASE, C.lease(1, 5000)); ok(r[0] == 0, "fallback LEASE after the CI-V session ended: %s" % (r[:2],), bad)
+    ok(q(s, a1, civ(0x05, 0x00, 0x00, 0x20, 0x07, 0x00)) == FA, "CI-V set while another session holds the lease", bad)
+    ok(q(s, a1, civ(0x03)) == ans(0x03, 0x00, 0x50, 0x07, 0x07, 0x00), "CI-V read while another holds the lease", bad)
+    clean(s, bad)
+    return bad
+
+
+# hamlib 4.5.4 rig 3085 (IC-705), RECORDED with the real rigctl against this engine (t_rigctl, out/fw_test/civ_rigctl_trace.txt):
+# open (03, 25 00/01, 07 00/01, 0F, 26 00, 1A 03, 18), then f / F 7100000 / f / m / M PKTUSB 0 / m / l STRENGTH / t. 25 01, 07 01, 1A 03
+# and the bare 18 (power) get FA: hamlib carries on. The S-meter reply (15 02) is checked by its form only (the level is the rig's).
+HAMLIB = [
+    (bytes.fromhex("fefea4e003fd"), bytes.fromhex("fefee0a4030040070700fd")),
+    (bytes.fromhex("fefea4e02500fd"), bytes.fromhex("fefee0a425000040070700fd")),
+    (bytes.fromhex("fefea4e02501fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e00700fd"), bytes.fromhex("fefee0a4fbfd")),
+    (bytes.fromhex("fefea4e003fd"), bytes.fromhex("fefee0a4030040070700fd")),
+    (bytes.fromhex("fefea4e00700fd"), bytes.fromhex("fefee0a4fbfd")),
+    (bytes.fromhex("fefea4e003fd"), bytes.fromhex("fefee0a4030040070700fd")),
+    (bytes.fromhex("fefea4e00701fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e00ffd"), bytes.fromhex("fefee0a40f00fd")),
+    (bytes.fromhex("fefea4e02600fd"), bytes.fromhex("fefee0a42600010002fd")),
+    (bytes.fromhex("fefea4e01a03fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e018fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e003fd"), bytes.fromhex("fefee0a4030040070700fd")),
+    (bytes.fromhex("fefea4e018fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e025000000100700fd"), bytes.fromhex("fefee0a4fbfd")),
+    (bytes.fromhex("fefea4e018fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e018fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e018fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e02600010101fd"), bytes.fromhex("fefee0a4fbfd")),
+    (bytes.fromhex("fefea4e018fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e018fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e01502fd"), bytes.fromhex("fefee0a415020048fd")),
+    (bytes.fromhex("fefea4e018fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e01c00fd"), bytes.fromhex("fefee0a41c0000fd")),
+]
+
+
+@test
+def t_hamlib_sequence():
+    """the recorded hamlib 4.5.4 IC-705 sequence (rig 3085: open, f, F, m, M PKTUSB, l STRENGTH, t): every reply = its golden,
+    in order, nothing else on the wire; then 10 poll cycles 03 / 26 00 / 1C 00 / 15 02 all answered"""
+    s, p, a1 = session(); bad = []
+    for f, want in HAMLIB:
+        got = q(s, a1, f)
+        if f[4:6] == b"\x15\x02": got, want = got[:6] + bytes(len(got) - 6), want[:6] + bytes(len(want) - 6)     # (the level: by form)
+        ok(got == want, "%s -> %s want %s" % (f.hex(), got.hex(), want.hex()), bad)
+    n = 0
+    for _ in range(10):
+        for f in (civ(0x03), civ(0x26, 0x00), civ(0x1C, 0x00), civ(0x15, 0x02)):
+            g = q(s, a1, f); n += len(g) >= 6 and g[-1] == 0xFD and g[4] != 0xFA
+    ok(n == 40, "poll cycles answered %d/40" % n, bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_ptt():
+    """PTT on the transmit rig (TX enabled on the aux port, 14.1 MHz USB): 1C 00 01 -> FB and SCTXS high; it stays on for 2 s while the
+    controller polls 03 every 0.5 s (the heartbeat goes every 150 ms); 1C 00 read 01; 15 11 PO > 0; 1C 00 00 -> FB, SCTXS low, the
+    transmitter OFF (TX_ABORT) 200 ms later; keyed again and the controller goes SILENT: the heartbeat stops 15 s after the last byte
+    and TX is off within ~0.6 s of that; keyed again, DTR drops: off at once; TX disabled: 1C 00 01 -> FA and never keyed"""
+    import test_fw_tx as T
+    s, p, a1 = session(tx=True); bad = []
+    p.call(F.SET_FREQ, F.freq(T.HZ)); p.call(F.SET_MODE, F.mode(1, 2)); s.run_for(0.5)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 1.5); ok(r == FA and not T.sctxs(s), "TX disabled: %s sctxs %s" % (r.hex(), T.sctxs(s)), bad)
+    T.enable(p); s.run_for(0.3)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0); ok(r == FB and T.sctxs(s), "1C 00 01: %s sctxs %s (%s)" % (r.hex(), T.sctxs(s), s.ram_log()[-500:]), bad)
+    on = True
+    for _ in range(4):
+        q(s, a1, civ(0x03), 0.5); on = on and T.sctxs(s)
+    ok(on, "dropped while the controller polls", bad)
+    ok(q(s, a1, civ(0x1C, 0x00)) == ans(0x1C, 0x00, 0x01), "1C 00 read while keyed", bad)
+    r = q(s, a1, civ(0x1C, 0x00, 0x00), 0.5); s.run_for(0.5)
+    ok(r == FB and not T.sctxs(s) and s.m.mem(s.syms["tx_dbg_state"], 1)[0] == 0, "1C 00 00: %s sctxs %s state %d" % (r.hex(), T.sctxs(s), s.m.mem(s.syms["tx_dbg_state"], 1)[0]), bad)
+    # silence
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0); ok(r == FB and T.sctxs(s), "keyed again: %s" % r.hex(), bad)
+    t0 = s.m.t()
+    s.m.run(until=lambda: not T.sctxs(s) or s.m.t() - t0 > 17.0, chunk=20000, max_seconds=3000)
+    dt = s.m.t() - t0
+    ok(not T.sctxs(s) and 14.0 <= dt <= 15.8, "silent controller: off after %.2f s (want 15 s + < 0.6 s)" % dt, bad)
+    s.run_for(0.5)
+    # DTR drop
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0); ok(r == FB and T.sctxs(s), "keyed (3rd): %s" % r.hex(), bad)
+    t0 = s.m.t(); a1.close()
+    s.m.run(until=lambda: not T.sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
+    ok(not T.sctxs(s) and s.m.t() - t0 < 0.4, "DTR drop: off after %.2f s" % (s.m.t() - t0), bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+
+@test
+def t_rigctl():
+    """OPTIONAL (needs rigctl: image open705-m4core-hamlib:1 = svc705-tools + libhamlib-utils; skipped without it): real hamlib
+    `rigctl -m 3085` (IC-705) on a pty bridged to ACM1: f, F 7100000, f, m, M PKTUSB 0, m, l STRENGTH, t; every command answered
+    with RPRT 0 / a value, the RT-core tuned to 7.1 MHz USB-D; the CI-V trace saved to out/fw_test/civ_rigctl_trace.txt"""
+    import shutil, subprocess, pty, select
+    if not shutil.which("rigctl"): print("rigctl not found: skipped"); return []
+    s, p, a1 = session(); bad = []
+    mfd, sfd = pty.openpty(); path = os.ttyname(sfd)
+    import tty; tty.setraw(mfd)
+    cmds = "f\nF 7100000\nf\nm\nM PKTUSB 0\nm\nl STRENGTH\nt\n"
+    proc = subprocess.Popen(["rigctl", "-m", "3085", "-r", path, "-s", "115200", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    proc.stdin.write(cmds.encode()); proc.stdin.close()
+    trace = []; t0 = time.time(); idle = 0
+    while time.time() - t0 < 240:
+        if select.select([mfd], [], [], 0)[0]:
+            d = os.read(mfd, 4096)
+            if d: trace.append(("pc->", d.hex())); a1.write(d); idle = 0
+        s.h.pump(insns=60000, chunk=2000)
+        while a1.poll_in(): pass
+        if a1.rxbuf:
+            d = bytes(a1.rxbuf); a1.rxbuf.clear(); trace.append(("<-dev", d.hex())); os.write(mfd, d); idle = 0
+        else: idle += 1
+        if proc.poll() is not None and idle > 50: break
+    out = proc.stdout.read().decode(errors="replace")
+    os.makedirs(os.path.join(ROOT, "out", "fw_test"), exist_ok=True)
+    with open(os.path.join(ROOT, "out", "fw_test", "civ_rigctl_trace.txt"), "w") as f:
+        f.write(out + "\n----\n" + "\n".join("%s %s" % t for t in trace) + "\n")
+    lines = [l for l in out.splitlines() if l.strip()]
+    ok(proc.returncode == 0, "rigctl exit %s: %s" % (proc.returncode, lines[-6:]), bad)
+    ok("7074000" in out and "7100000" in out and "PKTUSB" in out, "rigctl output %s" % lines[:20], bad)
+    ok("RPRT -" not in out, "an error: %s" % [l for l in lines if "RPRT -" in l], bad)
+    s.run_for(0.3); st = rxrig.app_state(s)
+    ok(st["hz"] == 7100000 and st["mode"] == 11, "RT-core state %s" % st, bad)
+    clean(s, bad)
+    return bad
+
+
+
+@test
+def t_ptt_data():
+    """data mode keying (TX enabled on the aux port, 14.1 MHz): 1A 06 01 01 (USB-D FIL1) then 1C 00 01 -> FB and keyed, the key word 00 with
+    bit 1 CLEAR (USB MOD) and bit 2 SET (MIC muted), word 58 = 58320000 (USB MOD 50); DTR drop -> un-keyed at once, word 58 back to 0"""
+    import test_fw_tx as T
+    s, p, a1 = session(tx=True); bad = []
+    p.call(F.SET_FREQ, F.freq(T.HZ)); p.call(F.SET_MODE, F.mode(1, 2)); T.enable(p); s.run_for(0.5)
+    ok(q(s, a1, civ(0x1A, 0x06, 0x01, 0x01)) == FB, "1A 06 01 01", bad)
+    s.run_for(0.3); ok(rxrig.app_state(s)["mode"] == 11, "USB-D: %s" % rxrig.app_state(s), bad)
+    m = len(s.wlog)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0); ok(r == FB and T.sctxs(s), "1C 00 01 in USB-D: %s sctxs %s (%s)" % (r.hex(), T.sctxs(s), s.ram_log()[-400:]), bad)
+    kw = [w for _, w in s.wlog[m:] if w >> 24 == 0 and w & 0x800000 and w & 0x10]
+    ok(kw and not kw[0] & 0x02 and kw[0] & 0x04, "key word %s (want bit 1 clear, bit 2 set)" % ["%08x" % w for w in kw[:2]], bad)
+    ok(s.board.ifdsp.p.get(0x58, 0) == 0x58320000, "word 58 %08x, want 58320000" % s.board.ifdsp.p.get(0x58, 0), bad)
+    ok("ext" in s.ram_log() and T.sctxs(s), "keyed", bad)
+    t0 = s.m.t(); a1.close()
+    s.m.run(until=lambda: not T.sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
+    ok(not T.sctxs(s) and s.m.t() - t0 < 0.4, "DTR drop: off after %.2f s" % (s.m.t() - t0), bad)
+    s.run_for(1.2); ok(s.board.ifdsp.p.get(0x58, 0) == 0x58000000, "word 58 after the un-key %08x" % s.board.ifdsp.p.get(0x58, 0), bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+if __name__ == "__main__":
+    import json
+    names = sys.argv[1:] or list(TESTS)
+    n = 0
+    for k in names:
+        t0 = time.time()
+        try: bad = TESTS[k]()
+        except Exception as e:
+            import traceback; bad = ["exception %r" % e, traceback.format_exc()[-1200:]]
+        n += not bad
+        print("%s fw-civ/%-22s %s" % ("PASS" if not bad else "FAIL", k, json.dumps({"bad": bad, "secs": round(time.time() - t0, 1)})[:2000]), flush=True)
+    print("TOTAL fw-civ: %d/%d passed" % (n, len(names)))
+    sys.exit(0 if n == len(names) else 1)

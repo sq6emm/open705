@@ -1,0 +1,235 @@
+"""Helpers of the operator-UI suites of the product firmware (fw-ui, fw-input): the receiver rig of rxrig.py with the panorama
+frames of our IF-DSP program (test_m_radio.ScopeSharc, made CONSTANT here so the scope and its waterfall converge to a fixed
+picture), the operator's hands (panel keys, the four knobs, the touch panel, the POWER key), the application's text rows
+(rad_text), and a pure-stdlib PNG reader / writer for the pixel goldens (no PIL in the tools container).
+
+Hands (as in emu/diag/test_m_radio.py):
+  main dial   s.board.mtu.rotate(1, n)           quadrature counts (MAIN steps = counts / dialdiv in the RT-core)
+  DIAL-B      s.board.enc_step(1, +-1) per count  AF / RF / SQL
+  DIAL-A      s.board.enc_step(0, +-1) per count  TWIN PBT
+  DIAL-C      s.board.enc_step(2, +-1), 4 counts a detent (MULTI)
+  keys        s.board.sub.set_keys(1 << bit) (bits: 0 TWIN PBT push, 1 MULTI push, 2 RIT, 3 MENU, 4 AF/RF/SQL push, 5 CALL, 6 VOX,
+              7 FUNCTION, 8 M.SCOPE, 9 QUICK, 10 EXIT, 11 SPEECH, 12 AUTOTUNE, 13 SCAN, 14 MPAD, 15 XFC); held > 0.6 s = HOLD
+  touch       s.board.touch.touch(x, y) ... s.board.touch.release()
+  POWER       s.m.pwrk(t): 1 = up, 0 = pressed (emu/diag/rig.py)"""
+import os, struct, sys, types, zlib
+HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
+sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(EMU, "diag"))
+import rxrig
+import dsprig
+import test_m_ifdsp as ti
+import test_m_radio as tr
+
+# screens (fw/app/ui.h enum order)
+SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15)   # (v24: FUNC, MPOP; M3 DIGI; v04 KBD)
+SC_NAME = {v: k for k, v in SC.items()}
+K_PBT, K_MULTI, K_RIT, K_MENU, K_AFPUSH, K_CALL, K_VOX, K_FUNCTION, K_MSCOPE, K_QUICK, K_EXIT, K_SPEECH, K_AUTOTUNE, K_SCAN, K_MPAD, K_XFC = range(16)
+STATIONS = ((7075000, -73.0), (7080000, -60.0))
+
+
+class ConstScopeSharc(tr.ScopeSharc):
+    """ScopeSharc whose frames carry the SAME bins every time (test_m_radio.scope_frame with the random seed 0; only the header's
+    sequence number counts on): the spectrum, the smoothed trace, the waterfall history and the 3D view converge to a fixed
+    picture, so a golden of a screen with the scope can be exact once the history is full"""
+    def _tick(self):
+        ti.MSharc._tick(self)
+        if self.state != "running": return
+        rb = self.b.rxm.b
+        w = rb.ifdsp.p.get(0x6C, 0); rate = (w >> 16) & 0xFF
+        if not rate: return
+        now = self.b.now()
+        if now < getattr(self, "sc_next", 0.0): return
+        self.sc_next = now + 1.0 / (10 * rate); self.sc_seq = (getattr(self, "sc_seq", 0) + 1) & 0xFF
+        words, bins = tr.scope_frame(self.b.rxm, (w >> 8) & 3, 0)
+        words[0] = (words[0] & ~0x00FF0000) | (self.sc_seq << 16)
+        rb.scope_sent = getattr(rb, "scope_sent", 0) + 1
+        words = words + [0] * getattr(rb, "scope_pad", 2)
+        self.pending.extend((now + dsprig.Q_W, x) for x in words)
+
+
+def session(stations=STATIONS, settle=1.0, **kw):
+    """a product-firmware session on the receiver rig WITH the panorama frames (constant), run past RX_START + settle seconds.
+    (rxrig.ti is swapped for a copy whose MSharc is ConstScopeSharc; test_m_ifdsp itself stays untouched)"""
+    if rxrig.ti is ti or getattr(rxrig.ti, "MSharc", None) is not ConstScopeSharc:
+        rxrig.ti = types.SimpleNamespace(**vars(ti)); rxrig.ti.MSharc = ConstScopeSharc
+    s = rxrig.session(stations=stations, **kw)
+    s.run_for(settle)
+    return s
+
+
+# ---------------------------------------------------------------- the application's view
+def row(s, i): return s.m.mem(s.syms["rad_text"] + 41 * i, 41).split(b"\0")[0].decode(errors="replace")
+def rows(s): return [row(s, i) for i in range(9)]
+def i32(s, name, off=0): return struct.unpack("<i", s.m.mem(s.syms[name] + off, 4))[0]
+def cstr(s, name, n=41): return s.m.mem(s.syms[name], n).split(b"\0")[0].decode(errors="replace")
+def msg(s): return cstr(s, "rad_msg")
+def screen(s): return SC_NAME.get(s.u32("ui_cur"), s.u32("ui_cur"))
+def app_log(s):
+    n = s.u32("app_log_n")
+    return [s.m.mem(s.syms["app_log"] + 96 * (i % 16), 96).split(b"\0")[0].decode(errors="replace") for i in range(max(0, n - 16), n)]
+
+
+def sane(s, bad):
+    """test_fw_rx.sane (no violation / exception / watchdog, NOTHING TRANSMITTED: no TXS of the sub-CPU, no TX word, no EEPROM
+    write, no FB A1, no word refused by the receive guard) - with word 6C (our IF-DSP program's scope rate / span / average)
+    accepted: the IF-DSP model knows only the stock opcodes and lists 6C as one the stock firmware never sends"""
+    import test_fw_rx as fr
+    errs = s.board.ifdsp.errors
+    s.board.ifdsp.errors = [e for e in errs if "opcode 6c never sent by the stock firmware" not in e]
+    try: fr.sane(s, bad)
+    finally: s.board.ifdsp.errors = errs
+    if s.u32("app_cmd_drops"): bad.append("application commands dropped: %d" % s.u32("app_cmd_drops"))
+
+
+# ---------------------------------------------------------------- hands
+def key(s, bit, hold=0.3, after=0.5):
+    """a panel key: short (0.3 s) or held (hold > 0.6 s = the HOLD edge)"""
+    s.board.sub.set_keys(1 << bit); s.run_for(hold); s.board.sub.set_keys(0); s.run_for(after)
+def tap(s, x, y, hold=0.2, after=0.4):
+    s.board.touch.touch(x, y); s.run_for(hold); s.board.touch.release(); s.run_for(after)
+def long_tap(s, x, y, after=0.5): tap(s, x, y, hold=1.0, after=after)
+def dial(s, n, after=0.4): s.board.mtu.rotate(1, n); s.run_for(after)
+def _enc(s, ch, n, per=1, after=0.3):
+    for i in range(abs(n) * per): s.board.enc_step(ch, 1 if n > 0 else -1); s.run_for(0.01)
+    s.run_for(after)
+def knob_af(s, n, after=0.3): _enc(s, 1, n, 1, after)          # DIAL-B counts
+def knob_pbt(s, n, after=0.3): _enc(s, 0, n, 1, after)         # DIAL-A counts
+def multi(s, n, after=0.3): _enc(s, 2, n, 4, after)            # DIAL-C detents (4 counts each)
+def power_key(s, secs, after=0.5):
+    """POWER pressed for secs from now (the RT-core: 30 ms .. 1.5 s = PRESS on release, 2 s = HOLD while down)"""
+    t0 = s.m.t(); old = s.m.pwrk
+    s.m.pwrk = lambda t: 0 if t0 <= t < t0 + secs else 1
+    s.run_for(secs + after)
+    s.m.pwrk = old
+
+
+# ---------------------------------------------------------------- touch targets (fw/ui/*.LAY: the centre of a widget)
+def centre(x, y, w, h): return x + w // 2, y + h // 2
+KEYS6 = [centre(4, 238, 75, 32), centre(83, 238, 75, 32), centre(162, 238, 75, 32), centre(241, 238, 75, 32), centre(320, 238, 75, 32), centre(399, 238, 77, 32)]
+# 20261216v04 (owner: no MENU / SCOPE soft keys on the home screens - the physical MENU and M.SCOPE keys are just below them): the
+# home screens' key rows y 236..271 (36 px), spread over the width with 4 px margins and gaps
+HOME_Y, HOME_H = 236, 36
+def _home_row(ws): return [centre(4 + sum(ws[:i]) + 4 * i, HOME_Y, w, HOME_H) for i, w in enumerate(ws)]
+MAIN3 = _home_row([155, 155, 154])                  # MAIN: BAND MODE FILTER
+DUAL4 = _home_row([115, 115, 115, 115])             # DUAL: BAND MODE M<>S XVTR
+ANALOG5 = _home_row([91, 91, 91, 91, 92])           # ANALOG: BAND MODE FILTER XVTR METER
+SCOPE5 = _home_row([91, 91, 91, 91, 92])            # SCOPE: BAND MODE FILTER SPAN MAIN
+def menu_key(s, **kw): key(s, K_MENU, **kw)         # (the MENU soft key is gone from the home screens: the physical key)
+MENU_TILE = [centre(2 + 119 * (g % 4), 30 + 51 * (g // 4), 116, 48) for g in range(13)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12)
+BAND_TILE = [centre(2 + 96 * (b % 5), 26 + 69 * (b // 5), 92, 66) for b in range(15)]
+def list_row(k, x=300): return x, 32 + 40 * k + 20              # GROUP / CHOICE: list y 32, 5 rows of 40 px (x: right two thirds = +)
+EDIT_INC, EDIT_DEC, EDIT_OK, EDIT_CANCEL = centre(326, 114, 150, 112), centre(4, 114, 150, 112), centre(244, 238, 232, 32), centre(4, 238, 232, 32)
+CHOICE_OK, CHOICE_CANCEL = centre(326, 238, 150, 32), centre(4, 238, 152, 32)
+MAIN_FREQ, MAIN_METER, MAIN_STEP, MAIN_SCOPE = centre(60, 24, 420, 58), centre(0, 102, 480, 30), centre(4, 50, 54, 16), (0, 148, 480, 86)
+FREQ_PAD = {c: centre(240 + 59 * cx, 28 + 51 * cy, 55, 47) for cy, line in enumerate(("789M", "456K", "123D", ".0CE")) for cx, c in enumerate(line)}
+
+
+# ---------------------------------------------------------------- pixels: the LCD front buffer, PNG files (stdlib only)
+def grab(s):
+    """the panel as it shows it: (w, h, rows of (r, g, b)) from the VDC5's front buffer (uimodel/board.py framebuffer)"""
+    return s.board.framebuffer(s.m.mem)
+
+def write_png(path, w, h, rows):
+    raw = b"".join(b"\0" + bytes(c for px in r for c in px) for r in rows)
+    def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+def read_png(path):
+    """8-bit RGB / RGBA / grey PNG, not interlaced (all five filter types) -> (w, h, rows of (r, g, b))"""
+    d = open(path, "rb").read()
+    if d[:8] != b"\x89PNG\r\n\x1a\n": raise ValueError("%s: not a PNG" % path)
+    p, idat, w = 8, b"", None
+    while p < len(d):
+        n, t = struct.unpack(">I4s", d[p:p + 8]); body = d[p + 8:p + 8 + n]; p += 12 + n
+        if t == b"IHDR":
+            w, h, depth, ctype, comp, filt, inter = struct.unpack(">IIBBBBB", body)
+            if depth != 8 or ctype not in (0, 2, 4, 6) or inter: raise ValueError("%s: unsupported PNG (depth %d type %d interlace %d)" % (path, depth, ctype, inter))
+        elif t == b"IDAT": idat += body
+        elif t == b"IEND": break
+    bpp = {0: 1, 2: 3, 4: 2, 6: 4}[ctype]; stride = w * bpp
+    raw = zlib.decompress(idat); out = []; prev = bytearray(stride); q = 0
+    for y in range(h):
+        ft = raw[q]; line = bytearray(raw[q + 1:q + 1 + stride]); q += 1 + stride
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0; b = prev[i]; c = prev[i - bpp] if i >= bpp else 0
+            if ft == 1: line[i] = (line[i] + a) & 255
+            elif ft == 2: line[i] = (line[i] + b) & 255
+            elif ft == 3: line[i] = (line[i] + (a + b) // 2) & 255
+            elif ft == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        prev = line
+        if ctype == 2: out.append([tuple(line[i:i + 3]) for i in range(0, stride, 3)])
+        elif ctype == 6: out.append([tuple(line[i:i + 3]) for i in range(0, stride, 4)])
+        else: out.append([(line[i],) * 3 for i in range(0, stride, bpp)])
+    return w, h, out
+
+def masked(mask, x, y): return any(mx <= x < mx + mw and my <= y < my + mh for mx, my, mw, mh in mask)
+
+def compare(a, b, mask=()):
+    """(differing pixel count, bounding box (x0, y0, x1, y1) or None) of two pictures outside the mask rectangles"""
+    wa, ha, ra = a; wb, hb, rb = b
+    if (wa, ha) != (wb, hb): return wa * ha, (0, 0, wa - 1, ha - 1)
+    n = 0; x0 = y0 = 10 ** 6; x1 = y1 = -1
+    for y in range(ha):
+        la, lb = ra[y], rb[y]
+        if la == lb: continue
+        for x in range(wa):
+            if la[x] != lb[x] and not masked(mask, x, y):
+                n += 1; x0 = min(x0, x); y0 = min(y0, y); x1 = max(x1, x); y1 = max(y1, y)
+    return n, ((x0, y0, x1, y1) if n else None)
+
+def diff_picture(want, got, mask=()):
+    """red = differs, blue tint = masked (not compared), grey = the same (the picture dimmed)"""
+    w, h, rw = want; _, _, rg = got; rows = []
+    for y in range(h):
+        line = []
+        for x in range(w):
+            g = rg[y][x]
+            if masked(mask, x, y): line.append((g[0] // 4, g[1] // 4, 80 + g[2] // 3))
+            elif rw[y][x] != g: line.append((255, 0, 0))
+            else: v = (g[0] + g[1] + g[2]) // 9; line.append((v, v, v))
+        rows.append(line)
+    return w, h, rows
+
+
+# ---------------------------------------------------------------- M4: CHOICE / GROUP keys (the text editor by MULTI: replaced by the keyboard, v04)
+CHOICE_OK = centre(326, 238, 150, 32)                                                                                  # CHOICE.LAY
+GROUP_NEXT = centre(162, 238, 75, 32); GROUP_PREV = centre(83, 238, 75, 32)                                            # GROUP.LAY
+
+
+# ---------------------------------------------------------------- 20261216v04: the on-screen keyboard of the MENU text fields (fw/ui/KBD.LAY)
+KBD_PAGES = ("qwertyuiopasdfghjklzxcvbnm", "1234567890-/:;()$&@.,?!'\"_", "[]{}#%^*+=\\|~<>`$&@.,?!'\"_")   # the 26 slots per page (menu.c kbd_pages)
+assert set(KBD_PAGES[1] + KBD_PAGES[2]) | set(" ") | {chr(c) for c in range(0x41, 0x5B)} | set(KBD_PAGES[0]) == {chr(c) for c in range(0x20, 0x7F)}
+KBD_SLOT = ([centre(2 + 48 * i, 66, 44, 46) for i in range(10)] + [centre(26 + 48 * i, 117, 44, 46) for i in range(9)]
+            + [centre(74 + 48 * i, 168, 44, 46) for i in range(7)])
+KBD_SHIFT, KBD_DEL = centre(2, 168, 68, 46), centre(410, 168, 68, 46)
+KBD_PAGE, KBD_SPACE, KBD_CANCEL, KBD_OK = centre(2, 219, 68, 46), centre(74, 219, 188, 46), centre(266, 219, 104, 46), centre(374, 219, 104, 46)
+KBD_SHOW = centre(384, 25, 92, 38)
+
+
+def kbd_page(s):
+    """the keyboard's page now from its text row 3 (the 26 key labels): 0 letters, 1 123, 2 #+= (-1: not the keyboard)"""
+    r = row(s, 3).lower()
+    return next((i for i, p in enumerate(KBD_PAGES) if r == p.lower()), -1)
+
+
+def kbd_type(s, text, seen=None, hold=0.12, after=0.2):
+    """type `text` by touch on the keyboard: a capital = SHIFT then the letter (one capital), a space = SPACE, a digit / symbol =
+    the 123 page (#+= by SHIFT there), a small letter = the letters page (ABC); seen: a list that gets every text row on the way"""
+    def t(xy):
+        tap(s, *xy, hold=hold, after=after)
+        if seen is not None: seen.extend(rows(s))
+    for ch in text:
+        if ch == " ": t(KBD_SPACE); continue
+        low = ch.lower() if "A" <= ch <= "Z" else ch
+        if low in KBD_PAGES[0]:
+            if kbd_page(s) != 0: t(KBD_PAGE)
+            if ch != low: t(KBD_SHIFT)
+            t(KBD_SLOT[KBD_PAGES[0].index(low)]); continue
+        want = 1 if ch in KBD_PAGES[1] else 2
+        if kbd_page(s) == 0: t(KBD_PAGE)
+        if kbd_page(s) != want: t(KBD_SHIFT)
+        t(KBD_SLOT[KBD_PAGES[want].index(ch)])

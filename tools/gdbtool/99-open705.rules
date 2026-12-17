@@ -1,0 +1,6 @@
+# open705 service monitor (IC-705 SVC image), USB CDC-ACM 1209:0705
+# - keep ModemManager from probing the port with AT commands
+# - give the dialout group access (default for ttyACM, stated here for clarity)
+# install: sudo cp 99-open705.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0705", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0705", GROUP="dialout", MODE="0660", SYMLINK+="ttyOPEN705"

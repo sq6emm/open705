@@ -1,0 +1,60 @@
+/* open705 product firmware - the FPGA and IF-DSP images built into this firmware (fw/images/images.S, MANIFEST).
+ *
+ * The no-ICOM rule (owner 2026-12-09) in the product, three ways:
+ *   1 this firmware's allow-list has OUR images only (OWN18, 24D; 24B until v07): an image that is not on it is not loaded;
+ *   2 an image whose CRC / length is ICOM's (the list below, from diag/m_boot.c) is refused by drv/bootimg.c
+ *     img_icom_refused() before anything else - this build has no -DICOM_CODE, so that function refuses;
+ *   3 the boot sources are the drivers' RAM stores (mb_fpga_set / mb_dsp_set): drv/dspfpga.c never reads IC553 for an
+ *     image in a build without -DICOM_CODE (dsp_source() refuses), and the product has no command that sets a source back
+ *     to IC553.
+ * Every RX start checks the CRC of both images in flash-copied RAM, copies them into the stores and checks the copies again. */
+#include "rt.h"
+#include "bootimg.h"
+#include "dspfpga.h"
+#include "images.h"
+#include "tx.h"
+
+extern const uint8_t img_fpga[], img_fpga_end[], img_dsp[], img_dsp_end[];
+
+/* the only images this firmware loads */
+#if TX_BUILD                                 /* M2: the transmit pair (receives as OWN18 + 24D) */
+const struct img_allow fw_allow_fpga[] = { { 0x1B367EA5u, 385753u, "open705 FPGA OWN18T" } };
+const struct img_allow fw_allow_dsp[]  = { { 0xE6370B05u, 127392u, "open705 IF-DSP 25Q" } };   /* 20261216v07: 25Q = 25O + the BT MOD gain 7E 0A (ifdsp/CONTRACT.md 7.1); 25O (efa5ecde) 20261216v05..v06 = 25M + the Bluetooth headset audio; 25M until 20261216v04 */
+#else
+const struct img_allow fw_allow_fpga[] = { { 0x047E888Du, 370173u, "open705 FPGA OWN18" } };
+const struct img_allow fw_allow_dsp[]  = { { 0xC56BCD3Cu, 104568u, "open705 IF-DSP 24D" } };
+#endif
+/* ICOM's images (705E 1.40, IC553), only to recognise and refuse them */
+const struct img_allow fw_icom[] = { { 0x82EB6EA3u, 348812u, "ICOM's FPGA bitstream 3.00" }, { 0x28D03A6Au, 144348u, "ICOM's IF-DSP program 3.06" } };
+uint32_t img_fpga_crc_seen, img_dsp_crc_seen;
+
+static void poll(void) { wdt_feed(); }
+static int check(const char *what, const uint8_t *p, uint32_t n, const struct img_allow *own, uint32_t *seen, char *why, int cap)
+{
+    uint32_t crc = img_crc(p, n, poll);
+    const struct img_allow *a = img_allowed(fw_icom, IMG_N(fw_icom), crc, n);
+    *seen = crc;
+    if (img_icom_refused(a)) { snprintf_(why, cap, "%s %u bytes crc32 %08x is %s: ICOM code is not run", what, n, crc, a->what); return 0; }
+    if (!img_allowed(own, 1, crc, n)) { snprintf_(why, cap, "%s %u bytes crc32 %08x is not this release's image (%08x, %u)", what, n, crc, own->crc, own->len); return 0; }
+    return 1;
+}
+
+int images_load(char *why, int cap)
+{
+    uint32_t nf = (uint32_t)(img_fpga_end - img_fpga), nd = (uint32_t)(img_dsp_end - img_dsp), c;
+    mb_fpga_set(0, 0); mb_dsp_set(0, 0);
+    if (!check("FPGA image", img_fpga, nf, fw_allow_fpga, &img_fpga_crc_seen, why, cap)) return 0;
+    if (!check("IF-DSP image", img_dsp, nd, fw_allow_dsp, &img_dsp_crc_seen, why, cap)) return 0;
+    if (nf > MB_FPGA_MAX || nd > MB_DSP_MAX) { snprintf_(why, cap, "image larger than the driver's store"); return 0; }
+    memcpy(mb_fpga_buf(), img_fpga, nf);
+    memset(mb_dsp_buf(), 0xFF, MB_DSP_MAX + 8u);
+    memcpy(mb_dsp_buf(), img_dsp, nd);
+    nd = (nd + 3u) & ~3u;                                    /* whole words (24B: 110348 already is) */
+    if ((c = img_crc(mb_fpga_buf(), nf, poll)) != img_fpga_crc_seen) { snprintf_(why, cap, "FPGA image copy: crc32 %08x", c); return 0; }
+    if ((c = img_crc(mb_dsp_buf(), nd, poll)) != img_dsp_crc_seen) { snprintf_(why, cap, "IF-DSP image copy: crc32 %08x", c); return 0; }
+    mb_fpga_set(nf, img_fpga_crc_seen);
+    mb_dsp_set(nd, img_dsp_crc_seen);
+    log_printf("rx: images: %s %u bytes crc32 %08x, %s %u bytes crc32 %08x (built in, checked)", fw_allow_fpga[0].what, nf, img_fpga_crc_seen,
+               fw_allow_dsp[0].what, nd, img_dsp_crc_seen);
+    return 1;
+}

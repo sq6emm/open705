@@ -1,0 +1,463 @@
+# open705 RT-core <-> application API (version 0.6, draft for owner review)
+
+Date: 2026-12-09. Milestone M0, part 2 of docs/PRODUCT_FW_PLAN.md (§2; ARCH_LINUX_SPLIT §7 phase P0).
+Machine-readable half: `fw/api/o705api.h`. The two change together; when they disagree, the header is wrong and gets fixed.
+M1 status (2026-12-10): the in-chip transport is live (`fw/api/ring.c`, `fw/api/api.c`; the M0 call shim `rt_api.h` is gone):
+the application sends every command with `api_cmd()` and takes ACKs and events with `api_event()`; `rtcore_poll()` empties the
+command rings in the same main loop (`fw/rtcore/rtcore.c`). Implemented: session, receiver, LCD_FLIP / BACKLIGHT / LED,
+REBOOT_BL, SETTINGS_GET / PUT, the TX refusals, and since 0.3 (M1.5, §8) the scope stream, SET_CW, panel key / knob / touch events and EV_POWER;
+ENOTIMPL: LEASE, STREAM_* other than scope, BEEP, POWER_OFF, TIME_SET, SETTINGS_EXPORT / IMPORT,
+SUB_UPDATE. **The radio image never writes the EEPROM** (build switch `EEP_WRITE_ENABLE=0`, §6.5).
+
+## 1. Layers
+
+| Layer | Directory | Owns | May include |
+|---|---|---|---|
+| RT-core | `fw/rtcore/` + `drv/` | every pin, bus, DMA, the LCD controller and backlight, the TX state machine and interlocks, the settings store in the EEPROM | anything |
+| Application | `fw/app/` | screens, MENU, settings *values*, meters' physics, decoders' glue | `fw/api/*.h` and its own headers only |
+| API | `fw/api/` | `o705api.h` (this document), `ring.h` / `ring.c` (the ring), `api.h` / `api.c` (the in-chip transport) | `<stdint.h>` |
+
+`fw/Makefile` target `boundary` fails the build when a file under `fw/app/` includes anything else or uses a register
+macro (`REG8/16/32`) or a peripheral address. Diagnostics (`diag/`) is the service image and is not bound by this API.
+
+## 2. Version
+
+`O705API_VERSION` = major << 8 | minor, now **0.3** (0.x = draft; 0.2 = M1 rings, 0.3 = M1.5 UI additions, §8). Minor: messages added. Major: a struct or ID changed
+meaning. `HELLO` carries the sender's version; a peer with another major gets `ACK(O705_EVERSION)` for everything except
+`HELLO` and `CAPS_GET`. The product's build text (header version text, `rt_version()`) is `fw <YYYYMMDDvNN> <12-hex id>`,
+first release `20261209v01` (owner decision D5).
+
+## 3. Rules no message can change
+
+1. The TX ban flag, the standard-band table (v19: a WARNING only - TX at any tunable frequency, owner 2026-12-14) and the protection thresholds are RT-core
+   constants or RT-core-owned settings. No `SET_*` message exists for them. Lifting the ban is an owner setting in the
+   service menu, not an API call.
+2. PTT is a lease: `PTT.heartbeat_ms` ≤ 1000 (else `EINVAL`); a missing `TX_HEARTBEAT` drops TX from the RT-core's timer
+   IRQ (M2), not from the main loop. `TX_ABORT` is never refused.
+3. Every command gets exactly one `ACK(seq, status, detail)`. Unknown type → `EUNKNOWN`; wrong length or a field outside
+   its declared range → `EINVAL`. Neither ever faults the RT-core (fuzz test `fw-api`, PRODUCT_FW_PLAN §5.1).
+4. There is **no** raw EEPROM write, QSPI write or charger write message. Charger values come only from the gated power
+   manager (diag/M_POWER §1, `power_charger_write_allowed()` inside `i2c_write()`). Settings reach the EEPROM only through
+   `SETTINGS_PUT` (§6).
+5. In-chip, the application holds a permanent local lease; external transports (M4) need `LEASE` for control messages
+   (`ENOLEASE` otherwise) and lose it when the heartbeat, the USB cable or the WLAN link goes.
+
+## 4. Messages
+
+Header (`struct o705_hdr`, 8 bytes, little-endian): `u16 len` (whole message, 8..256), `u16 type`, `u32 seq`.
+Type bit 15 set = RT-core → application. Payload structs are packed, fixed size, asserted in the header.
+
+### 4.1 Commands (application → RT-core)
+
+| ID | Name | Payload | Milestone | Answer / notes |
+|---|---|---|---|---|
+| 0x0001 | HELLO | `o705_hello` (api_version, role, build[32]) | M1 | ACK + `EV_HELLO` |
+| 0x0002 | CAPS_GET | – | M1 | ACK + `EV_CAPS` (rx range, `O705_CAP_RX/TX/EEPCFG`) |
+| 0x0003 | LEASE | `o705_lease` (ctrl, ttl_ms) | M4 | external transports only |
+| 0x0004 | PING | – | M1 | ACK |
+| 0x0101 | SET_FREQ | `o705_set_freq` (vfo, hz) | M1 | band follows the frequency (RT-core owns the band table); `ERANGE` outside coverage |
+| 0x0102 | SET_MODE | `o705_set_mode` (mode, filter 1..3) | M1 | |
+| 0x0103 | SET_PBT | `o705_set_pbt` (width_hz, shift_hz) | M1 | |
+| 0x0104..0x010C | SET_AGC / NB / NR / ATT / PREAMP / SQL / AF / RF / MUTE | `o705_set_u8` | M1 | the RT-core starts with AF 0 + MUTE; the application sends its start AF / MUTE before RX_START (v06 default: AF 51, unmuted) |
+| 0x0110 / 0x0111 | RX_START / RX_STOP | – | M1 | RF bring-up (PLAN §4.1 step 8), progress in `EV_STATE.rx` |
+| 0x0201 / 0x0202 | STREAM_OPEN / STREAM_CLOSE | `o705_stream_open` (kind, ring_id, format, rate) / ring id | M1 scope + RX audio, M2 TX audio, M3 IQ | `ESTATE` while RX is not running |
+| 0x0301 | TX_ARM | `o705_tx_arm` (band, power_max, mode) | M2 | `EDENIED` + `o705_tx_reason` in `detail` |
+| 0x0302 | PTT | `o705_ptt` (on, heartbeat_ms ≤ 1000) | M2 | |
+| 0x0303 / 0x0304 | TX_HEARTBEAT / TX_ABORT | – | M2 | |
+| 0x0401 | LCD_FLIP | `o705_lcd_flip` (rect) | M1 | the app draws into its back buffer; the RT-core copies / flips |
+| 0x0402..0x0404 | BACKLIGHT / LED / BEEP | `o705_set_u8` / `o705_led` / `o705_beep` | M1 (BEEP later) | |
+| 0x0501 / 0x0502 | POWER_OFF / REBOOT_BL | – | M1 | state saved first / watchdog reset into the bootloader |
+| 0x0503 | TIME_SET | `o705_time` | M3 | |
+| 0x0504 / 0x0505 | SETTINGS_GET / SETTINGS_PUT | `o705_setting` ("key=value") | M1 | §6 |
+| 0x0506 / 0x0507 | SETTINGS_EXPORT / SETTINGS_IMPORT | `o705_path` | M1 | optional `\OPEN705\RADIO.CFG` copy (§6.3) |
+| 0x0508 | SUB_UPDATE | `o705_sub_update` (confirm token) | M1 | guarded updater, never the boot block |
+
+TX refusal reasons (`enum o705_tx_reason`): `BAN`, `BAND`, `UNLOCK`, `VD`, `THML`, `SWR`, `ID`, `TIMEOUT`, `SUBCPU`,
+`NOLEASE`, `FAULT`.
+
+### 4.2 Events (RT-core → application)
+
+| ID | Name | Payload | Rate |
+|---|---|---|---|
+| 0x8000 | ACK | `o705_ack` (seq, status, detail) | one per command |
+| 0x8001 / 0x8002 | EV_HELLO / EV_CAPS | `o705_hello` / `o705_caps` | answers |
+| 0x8010..0x8012 | EV_KEY / EV_KNOB / EV_TOUCH | `o705_key` (code, press/hold/release) / `o705_knob` (id, delta) / `o705_touch` | on input |
+| 0x8020 | EV_METER | `o705_meter` (S raw, dBm×10, PO, SWR, ALC, Id, Vd, Vin, Iin, THML) | 8-20 Hz |
+| 0x8021 | EV_STATE | `o705_state` (rx state, band row, mode, vfo, hz, flags, filter, why) | on change |
+| 0x8022 | EV_TX_STATE | `o705_tx_state` (off/armed/on, reason, ban, flags (v19): bit 0 outside the standard bands, bit 1 below 1.8 MHz = no LPF - warnings only) | on change (M2) |
+| 0x8023 | EV_FAULT | `o705_fault` (code, pc, addr) | on fault / at start for the previous start's fault |
+| 0x8024 | EV_POWER | `o705_power` (source, pack, level, charge, vin) | 1 Hz |
+| 0x8025 | EV_GPS | `o705_gps` | 1 Hz (M3) |
+| 0x8026 | EV_STREAM_XRUN | ring id | on overrun |
+| 0x8027 | EV_SETTING | `o705_setting` | answer to SETTINGS_GET |
+| 0x8028 | EV_BOOT | `o705_boot` (confirm result, settings source, card, bootloader version + text) | once the card and the settings are known, again when confirm() has returned (M1) |
+
+`o705_state.rx` (`enum o705_rx`): `NOT_STARTED`, `STARTING`, `RUNNING`, `HELD` (PLL unlocked hold ≥ 25 MHz), `UNLOCKED`,
+`FAILED` (then `o705_state.why`, `enum o705_rx_why`: image, rails, FPGA, IF-DSP, link, RF path, sub-CPU). `band_row` = index in
+the RT-core's band list (630 m = 0 .. 70 cm = 14, 0xFF outside the amateur bands); `flags` = `O705_ST_*` (MUTED, PRE1 / PRE2,
+ATT, TUNED, SQL_OPEN, NB, NR, AGC << 8). `o705_meter.dbm_x10` is the calibrated level of docs/SMETER_CAL.md; `s_raw` below
+`O705_SM_FLOOR_RAW` (30) is the noise floor (shown "<"). The application starts the receiver (RX_START) when EV_BOOT
+reports confirm()'s result (PRODUCT_FW_PLAN 4.1 steps 7-8): an RF failure is a screen line, never a failed start. The
+application keeps its splash up until the receiver reports RUNNING / HELD (or the start failed, or 20 s passed) and only then
+draws its home screen (20261215v06, owner 2026-12-15). The RT-core alone starts with AF 0 and MUTE until SET_MUTE 0 / SET_AF;
+the application sends its start audio ahead of RX_START: since 20261215v06 by default `bootmute=0` = `af=` (51) and `mute=`
+(0), i.e. audible from the start; `bootmute=1` = AF 0 + MUTE (the night rule). MUTE = AF 0 and the AF gate closed; the
+S-meter goes on.
+
+### 4.3 Status codes (`ACK.status`)
+
+| Code | Name | Meaning |
+|---|---|---|
+| 0 | OK | done |
+| 1 | EINVAL | malformed (length, field outside its declared range) |
+| 2 | EUNKNOWN | unknown type |
+| 3 | EVERSION | other major version |
+| 4 | ERANGE | valid field, value outside what the radio can do |
+| 5 | ESTATE | not possible in this state |
+| 6 | EBUSY | an operation of the same kind is still running |
+| 7 | ENOLEASE | control message without the lease (external transports) |
+| 8 | EDENIED | refused by an RT-core rule (TX ban, write outside the settings block, ...) |
+| 9 | EIO | hardware / bus / card error |
+| 10 | ETIMEOUT | |
+| 11 | ENOSPC | settings block or ring full |
+| 12 | ENOTIMPL | known message, not implemented in this release |
+
+## 5. Transports
+
+### 5.1 In-chip (M1)
+
+Single-producer / single-consumer rings (`struct o705_ring`, 32-byte header + `n_slots` × 256-byte slots) in the area
+0x20500000-0x206FFFFF (PLAN §1.5, uncached once the MMU is on): one command ring, one event ring, one ring per stream.
+`head` is written only by the producer, `tail` only by the consumer; empty = `head == tail`, full = `head - tail ==
+n_slots` (the producer counts `drops` and, for streams, raises `EV_STREAM_XRUN`). M1 runs both sides in the same main
+loop (`api_cmd()` → ring, `rtcore_poll()`); the OSTM 1 kHz tick (before M2) moves the TX interlocks into the IRQ without
+changing the API.
+
+M1 implementation (`fw/api/ring.c`, `api.c`, `fw/rtcore/rtcore.c`): `n_slots` must be a power of two (the counters wrap at
+2^32), slots of 256 bytes; the producer writes the slot, then `head` (DMB between), the consumer reads the slot, then moves
+`tail`. Two pairs in section `.rings` at 0x20500000: the application's (`api_app_cmd` 16 slots / `api_app_ev` 32) and a second
+local client's (`api_aux_cmd` / `api_aux_ev`; the emulator suites drive the RT-core through it, with the same checks).
+An ACK goes back on the event ring of the pair the command came from; the other events go to the application only. A slot
+whose length field is outside 8..256 is taken and answered `EINVAL` with its seq; a full event ring counts a drop
+(`rt_ev_drops`), it never blocks. LCD: the application draws RGB565 into its back buffer at `O705_LCD_BACK` (0x20940000,
+rows of 480) and sends `LCD_FLIP(rect)`; the RT-core copies that rectangle into the controller's front buffer.
+
+### 5.2 External (M4)
+
+The same messages, framed: `0x7E`, header + payload, CRC-16/CCITT over both, over the second USB CDC function and
+over CC3120 TCP. A CI-V gateway maps a subset (frequency, mode, PTT through the lease) for WSJT-X / fldigi.
+
+## 6. Settings (owner decision D3, 2026-12-09)
+
+Evidence and full design: **docs/EEPROM_PRODUCT_SETTINGS.md** (every EEPROM access of stock 1.40, checked against 1.41;
+restore analysis; record format; wear budget; I2C rules). This section is the API's part of it.
+
+### 6.1 Where
+
+**Settings live only in the radio's EEPROM, in a free block of open705's own.** Not on the SD card.
+
+| Item | Value |
+|---|---|
+| Free range | stock 1.40 / 1.41 never accesses logical **0x3D470..0x3FB3F** (EEPROM_PRODUCT_SETTINGS §1.5, conditions in §1.4 C) |
+| S, settings block | logical **0x3E800..0x3F7FF**: copy A on device **0x51** (IC705), copy B on device **0x53** (IC706), memory **0xF400..0xFBFF** each = 8 physical 256-byte pages per copy (20261216v04, owner-approved: 2 KiB; 0x3E800..0x3EFFF / 0xF400..0xF7FF = 1 KiB before - a copy of that era loads unchanged, its length is in the header) |
+| V, state block | gone in 20261216v04 (never enabled): S took its memory 0xF800..0xFBFF |
+| Header | `struct o705_eep_cfg_hdr`, 16 bytes: magic "O7CF", version 1 (unchanged by the 2 KiB block), flags (bit 0 = "eeporig saved"), payload length (≤ 2032; ≤ 1008 before 20261216v04), sequence (+1 per commit, serial arithmetic), CRC-32 (zlib) over header bytes 0..11 + payload; bytes after the payload 0xFF |
+| S payload | the RADIO.CFG text: ASCII `key=value\n` lines, first line `cfgver=1`, unknown keys kept; key set in EEPROM_PRODUCT_SETTINGS §4.3 |
+| Commit (S) | nothing when the text is unchanged; else into the **other** copy with sequence + 1, payload pages first, header page last, every page read back; a failed page stops the commit and the old copy stays current. Power-cut safe |
+| Reading | the valid copy with the higher sequence; a copy that cannot be read is "unknown", never "empty" (then: "settings unreadable", no write); neither valid → built-in defaults + banner |
+| Writer | ONE static routine in the RT-core settings store (`eep_blk_write`): devices 0x51 / 0x53 only, aligned 256-byte pages only, S (0xF400..0xFBFF since v04) only, settings commit only; static asserts against calibration, chip-ID, TRV7 and the stock range. `i2c_write()` keeps refusing channel 0 and devices 0x50..0x57 for every other caller |
+| Wear | whole 256-byte pages (one cycle each, 10⁶ cycles); S at most 32 commits per power-up (a commit writes only the pages that differ, page 0 always); no write below the battery threshold or while TX is active |
+| Never written | ICOM's adjust / calibration block 0x3FD00..0x3FE93; the chip-ID block 0x3FF80..0x3FFFF (a mismatch makes ICOM rewrite the calibration); the owner's TRV7 record 0x3E000..0x3E06F; everything ICOM uses (0x00000..0x3D46F, 0x3FB40..0x3FFFF) |
+
+Constants in `o705api.h` (v04: the V constants `O705_EEP_ST_*`, `O705_EEP_MEM_ST` are gone): `O705_EEP_CFG_LO/HI`, `O705_EEP_DEV_A/B`, `O705_EEP_MEM_CFG`,
+`O705_EEP_PAGE`, `O705_EEP_CFG_COPY` (0x800 since v04), `O705_EEP_CFG_MAGIC`,
+`O705_EEP_STOCK_FREE_LO/HI`, `O705_EEP_ICOM_CAL_LO/HI`, `O705_EEP_ICOM_ID_LO/HI`, `O705_EEP_TRV7_LO/HI`; the header
+asserts at compile time that S lies inside the stock-free range and clear of every ICOM / TRV7 record.
+
+### 6.2 How the application uses it
+
+`SETTINGS_GET("key")` → `EV_SETTING("key=value")`; `SETTINGS_PUT("key=value")` → ACK (`ENOSPC` when the 2032-byte (20261216v04; 1008 before)
+payload would overflow, `EBUSY` after 32 commits in one power-up: kept in RAM until the next start). Keys owned by the
+RT-core (charger manager on/off and pack type, `dialdiv`, M4: the WLAN keys `wlan*` and the Bluetooth keys `bt*` - sections 16 / 17) are checked there (secrets: `wlanpass` / `btpin` are answered `***` by `SETTINGS_GET`; `wlanstat` / `btstat` are read-only live values, never stored); the TX-ban state and the protection
+thresholds are read-only (`EDENIED`) and never stored as writable keys. Every other key is application data that the
+RT-core stores without interpreting it. Volatile state (VFO A/B, band stacks, last AF) goes to V, not S.
+
+### 6.3 RADIO.CFG
+
+`\OPEN705\RADIO.CFG` on the SD card is **only an optional export / import**: `SETTINGS_EXPORT` copies the block's text to
+the file, `SETTINGS_IMPORT` copies the file's lines into the block after a confirm screen. The radio never needs the file
+and never reads it at start (M0 only notes whether it exists).
+
+### 6.4 Restore and the gate before the first write
+
+- **Restore ICOM alone returns the radio to stock in behaviour** (EEPROM_PRODUCT_SETTINGS §2-§3): stock never reads the
+  block, so its content is harmless; ICOM's updater and Restore ICOM leave the EEPROM alone; stock main rewrites the
+  sub-CPU application at its first start. Erasing the block is **not** required.
+- For a byte-exact stock EEPROM: before the first-ever write the RT-core saves S and V of both chips (4 KiB) to
+  `\OPEN705\EEPORIG.BIN` and stores their CRC-32 as key `eeporig`; "Full restore to ICOM" offers writing them back
+  (0xFF without the file) as an optional step before Restore ICOM.
+- Gate for M1 (before any write): unit tests of `eep_blk_write` refusals (device, address, length, alignment); the
+  canary run on :8099 under stock 1.40 (block filled with a pattern; boot, resets, SD save/load, CI-V clone; block
+  unchanged, RIIC trace never addresses it); commit and power-cut tests; then a read-only dump of 0x3E000..0x3F7FF on
+  the radio (factory content, TRV7) before the first write.
+
+### 6.5 The store in M1 (`fw/rtcore/eepcfg.c`) and the build switch `EEP_WRITE_ENABLE`
+
+- `EEP_WRITE_ENABLE=0` (default; **every image that may go to the radio**, `out/fw/OPEN705_<ver>.FWM`): the store is RAM only,
+  starting from the built-in text `cfgver=1`. The EEPROM block is neither read nor written; the raw write path is not compiled
+  in. `SETTINGS_PUT` keeps the value in RAM and answers `OK` with `detail` 1 ("RAM only"); the log says "EEPROM write disabled
+  in this build". `CAPS` has no `O705_CAP_EEPCFG`; `EV_BOOT.settings_src` = defaults.
+- `EEP_WRITE_ENABLE=1` (`out/fw/OPEN705_<ver>_EEPW_EMU_NOT_FOR_RADIO.FWM`, version text `fwEEPW ...`, emulator only until the
+  coordinator enables EEPROM writes): block S exactly as §6.1 / EEPROM_PRODUCT_SETTINGS §4-5 - both copies read at start, the
+  one writer `eep_blk_write()` (0x51 / 0x53, whole aligned pages of 0xF400..0xFBFF (v04), inside a commit only; refusals counted),
+  payload pages first, page 0 last, every page read back, ACK polling ≤ 10 ms; `EEPORIG.BIN` + `eeporig=` before the first
+  write (no card, a write error or an existing different file = no EEPROM write, `EIO`); 32 commits per power-up (`EBUSY`);
+  `ENOSPC` over 2032 bytes (v04); read-only keys (`cfgver`, `eeporig`, `txban`, `swrlimit`, `vdlimit`, `thmllimit`, `idlimit`)
+  `EDENIED`; `dialdiv` 1..8 (`ERANGE`). (Block V was never written; v04 gave its memory to S.)
+- The application asks for its keys (M1.5: the 35 managed keys of fw/app/menu.c: `bl`, `theme`, `home`, `af`, `bootmute`, `dialdiv`, scope, meter, transverter and CW keys) with `SETTINGS_GET` when the first `EV_BOOT` arrives, and puts them all with `SETTINGS_PUT` when the menu is left with a change (RAM only in this build).
+
+## 7. The M0 call shim (`fw/api/rt_api.h`): removed in M1
+
+Every call of the shim became its message: `rt_boot_info()` → `EV_BOOT`, `rt_rx_state()` → `EV_STATE`, `rt_key_event()` →
+`EV_KEY`, `rt_last_fault()` → `EV_FAULT`, `rt_version()` → `EV_HELLO.build`, `rt_text()` / `rt_clear()` / `rt_bar()` →
+the application's own drawing into its back buffer (`fw/app/gfx.c`) + `LCD_FLIP`.
+
+## 8. Version 0.3 (M1.5, 2026-12-10): what the operator UI needed
+
+Minor version: messages and fields added, nothing changed meaning (the only touched field, `o705_power.rsv`, was reserved).
+The application (fw/app) reaches the radio only through these; `make boundary` still checks it.
+
+| ID / item | Name | Payload | Notes |
+|---|---|---|---|
+| 0x0120 | SET_CW | `o705_cw` (mode, wpm, weight, ratio, reverse, debounce_ms, practice, level_pct, pitch_hz, dot_mem, dash_mem) | the keyer core runs in the RT-core (`fw/rtcore/cw.c` + `cw_keyer.c`, KEY jack AN4 / AN5, docs/CW_KEYER.md); practice = side tone only, never a transmitter. Side tone = the IF-DSP's own (word 00 bit 21, alone) only while the running program reports 7E 00 capability bit 7 (`O705_CAP_STONE`), else the beep oscillator (word 44); level = words 50 / 52 x level / 100. EINVAL outside the `cw_cfg_check` ranges, pitch 300..900 |
+| 0x0201 | STREAM_OPEN scope | `o705_stream_open` kind 1, ring_id `O705_RING_SCOPE` (1), format `O705_SCOPE_FMT_240` (1), rate 10 / 20 / 30 frames a second | ESTATE while RX is not running; a second OPEN changes the rate; RX_STOP closes it (EV_STATE flag `O705_ST_SCOPE`). v22: while keyed in a voice mode on a narrow span (0..3) the stream carries the TRANSMIT monitor (IF-DSP 23Y: the transmit output on the same bin axis, bin 120 = the carrier; `o705_scope_frame.flags` bit 3 set); CW / TUNE and the wide spans: no frames while keyed |
+| 0x0202 | STREAM_CLOSE | `o705_set_u8` ring id 1 | |
+| 0x0203 | SCOPE_CFG | `o705_scope_cfg` (span 0..8, avg 0..8) | kept while closed; ERANGE for span > 5 above 25 MHz (the IF window, SM p76) |
+| 0x8029 | EV_SCOPE | `o705_scope_frame` (seq, span, flags, nbins 240, bins[240]) | only in the scope stream ring (`api_scope`, 8 slots, section .rings), read with `api_stream_get(O705_RING_SCOPE, ...)`; a full ring drops the frame and raises EV_STREAM_XRUN(1) at most once a second. The RT-core reads the class-C replies of our IF-DSP program (drv/ifdsp.c) and sends word 6C again when no frame came for 1 s |
+| 0x802A | EV_CW | `o705_cw_ev` (key, ch, practice, tone 0 / 1 beep / 2 DSP) | on a key change or a decoded character |
+| EV_KEY codes | | `O705_KEY_POWER` 1 (as 0.2: PRESS on a short release, HOLD at 2 s); `O705_KEY_PANEL` 0x10 + bit of the sub-CPU key bitmap (docs/UI_PHYSICAL_KEYS.md) | panel keys: PRESS on the down edge, HOLD once at `O705_KEY_HOLD_MS` (600), RELEASE on the up edge. Read 10 times a second, only while PWRS is held (the ladders' pull-ups are on the switched 3R3V) |
+| EV_KNOB | | ids MAIN (steps = counts / `dialdiv`, the RT-core's key), MULTI (detents of 4 counts), AF (DIAL-B counts), PBT = 4 (DIAL-A counts, new) | sent at most every 20 ms with what was gathered; encoders sampled every pass, from bg_poll and from `api_sample()` |
+| EV_TOUCH | | `o705_touch` x, y in screen pixels; down 1 = pressed / moved (25 a second while down), 0 = released | probes/panel/touch.c, the stock default calibration |
+| EV_POWER | | `o705_power`: vin_mv (DC jack) and **vd_mv** (PA supply VDL; was `rsv`) from the sub-CPU analog report every 2 s, read only; level_pct 0xFF = unknown | **Iin is not given**: it needs a charger register write (ADCOption), which only the gated charge manager may do (not in the product yet): `o705_meter.iin_ma` = `O705_NA16` (0xFFFF), the UI shows "Iin --" |
+| CAPS flags | | `O705_CAP_SCOPE` 0x08, `O705_CAP_STONE` 0x10 (known once RX runs: ask again), `O705_CAP_PANEL` 0x20, `O705_CAP_CW` 0x40; `n_streams` 1 | |
+| api.h | `api_time_ms()`, `api_sample()`, `api_lcd_back()`, `api_stream_get()` | | the RT-core writes its millisecond time into `api_clock_ms` every pass and every bounded wait; `api_sample()` calls the RT-core's registered encoder sampler (the UI calls it inside long drawing loops: no quadrature edge lost while a 3D frame is drawn); `api_cmd()` no longer uses up a seq when the ring is full |
+
+The application keeps a 64-entry command queue in front of the 16-slot command ring (`app_cmd()`, fw/app/home.c) and sends its
+screen updates as LCD_FLIP rectangles from a dirty list (fw/app/gfx.c: it draws into its own canvas, composes the finished rectangle
+plus the knob popup's overlay into the back buffer, then flips: no flicker, nothing half-drawn reaches the panel).
+
+### 8.1 v08 additions (same version 0.3)
+- `POWER_OFF` is implemented: ACK, then deep standby (fw/rtcore/power.c, diag/m_power.c deep_standby without the charger manager:
+  POWER key the only wake source, every port-mode pin an input, watchdog stopped, sub-CPU standby). The application sends it when POWER
+  is held 2 s; the console has `poweroff`.
+- `EV_FAULT` code `O705_FAULT_RX_RESTART` (0x0100): the RT-core's RX health watchdog restarted the receiver (addr = reason: 1 scope frames
+  stopped for 2 s, 2 reply flood > 4000 words a second, 3 the 6C word refused 3 times, 4 console `rx restart`; pc = the start's status).
+  At most one restart in 20 s and 3 automatic ones per power-up.
+- RT-core setting key `widespan` (0 / 1, default 0): scope spans 4..8 (the wide path) are refused (ERANGE) unless it is 1.
+
+## 9. Version 0.4 (M2, 2026-12-13): transmit (`fw/rtcore/tx.c`, `tick.c`; build switch `TX_BUILD`)
+
+`TX_BUILD=1` (default of fw/Makefile): the transmitter, the 1 kHz OSTM0 interrupt (GIC 134, the only interrupt enabled) and the (v12: IF-DSP **23K** 2d8a136f, 105144 B, instead of 23J below)
+transmit pair **OWN18T (618af177) + IF-DSP 23J (adb9af12)** built in instead of OWN18 + 24D (the pair receives as the RX pair: no
+reload for transmit). `TX_BUILD=0`: the M1 behaviour (every TX request `EDENIED` + `BAN`, interrupts masked, OWN18 + 24D).
+
+| Item | Meaning |
+|---|---|
+| `txenable=0/1` (SETTINGS_PUT / GET) | RT-core key, **RAM only, 0 at every power-on**; the owner sets it in MENU. 0 = every TX_ARM / PTT refused `EDENIED` + `BAN`; setting 0 while transmitting un-keys (`BAN`) |
+| `txtimeout=1..600` | transmit time-out in s (default 180), RT-core key, RAM only |
+| TX_ARM | `o705_tx_arm`: band edges (v19: informational only - TX at ANY tunable frequency, owner 2026-12-14; until v18 the receive frequency had to lie inside them AND inside a ham band), power 0..100 % (DRIV / POCV as diag/m_tx.c), `mode` = `O705_TXMODE_TUNE` (0xFE, the carrier) - other modes `ERANGE` in this step; `rsv[0]` = CW break-in delay x 10 ms (later). Checks: txenable, receiver running on the TX pair (v19: no band check), open sub-CPU firmware >= 2.00, 7E 00 caps bit 1. While ON a second TX_ARM changes the power only |
+| PTT(on, heartbeat_ms 1..1000) | on: key-up (all checks again, 7E 00 polled, analog report, PLL lock >= 25 MHz, sub-CPU hold FD 30); the lease = heartbeat_ms, renewed by PTT on / TX_HEARTBEAT. off: un-key to ARMED. Refused: `EDENIED` + reason |
+| TX_HEARTBEAT | renews the lease (`ESTATE` when not ON) |
+| TX_ABORT | never refused: un-key, OFF, reason `ABORT` |
+| EV_TX_STATE | `o705_tx_state` state 0 off / 1 armed / 2 on, reason, ban (= TX not enabled), flags (v19: O705_TXF_OUTBAND 01 outside the standard bands, O705_TXF_NOLPF 02 below 1.8 MHz; warnings, never a refusal: TX at any tunable frequency, owner 2026-12-14), on every change |
+| EV_METER while ON | po_x10w, swr_x100, alc, id_ma, vd_mv, thml (raw) at 10 Hz from FORL / REFL / IDL and the FD 31 answers; s_raw 0 |
+| reasons | + `DSP` 12 (no transmit caps, TXERR, IF-DSP silent, a key word not taken), `STATE` 13 (not armed / receiver not running), `ABORT` 14 |
+| receive commands while the transmitter holds the IF-DSP | `ESTATE` (RX_STOP: un-key first, then stop) |
+| `O705_KEY_MICPTT` 0x30 | EV_KEY of the microphone PTT line (reserved; sampled in a later step) |
+| CAPS | `O705_CAP_TX` in a TX_BUILD=1 image |
+
+Interlocks run in the 1 kHz interrupt and act with the main loop stalled (single PSR writes: SCTXS low, receive supplies on;
+the main loop then finishes the stock un-key and reports the reason): time-out, lease, sub-CPU silent (no FD 31 answer 350 ms),
+thermistor / temperature level 3, PA supply, IF-DSP TXERR / silent (E0000012 every 200 ms, 700 ms), PLL unlock >= 25 MHz 3 ms,
+SWR (rho >= 511 or REFL >= 900) and Id (>= 3 A), 3 samples 2 ms apart. DSP words: the stock adjust-mode carrier (DIAG08S),
+scope off during the transmission and open again after, whole reply blocks drained before a word, every key word checked,
+refresh = the wanted key word 00800912 every 200 ms, no word 00 without bit 23 while keyed unless un-keying.
+
+## 10. Version 0.5 (M2 step 2, 2026-12-13, product v12): modes, CW keying, mic PTT, the application's transmit UI
+
+Transmit pair now **OWN18T (618af177) + IF-DSP 23K (2d8a136f, 105144 B)** (23J's false TXERR watchdog fixed, stock SPORT2 enable
+sequence; TXERR semantics unchanged).
+
+| Item | Meaning |
+|---|---|
+| TX_ARM `mode` | `O705_TXMODE_TUNE` or `O705_MODE_USB / LSB / CW / CWR / AM / FM`; RTTY / WFM / DV / data `ERANGE`. A mode must equal the receiver's mode (else `EDENIED` + `STATE`); a SET_MODE to another mode while ARMED = OFF + `STATE` (arm again) |
+| words of a mode (from receive, diag/M_TXMOD.md 2 / 4, m_txmod.c `auto`) | the receiver's block stays; word 22 = `22 cc cc 13` (USB 00, LSB 01, CW 02, CW-R 03, AM 0A, FM 0C / 0B as the receiver), word 01 with the AF gate (bit 11) closed; word 00 state 2 = `00800000 | (rx word 00 & 79E1) | 02` (voice) / `06` (CW), word 58 = `58000080` (voice: mic gain 128) / `58000000` (CW) right after state 2, state 3 = state 2 `| 410` 4 ms later (stock, AGC on: USB `00800102 / 00800512`, CW `00800106 / 00800516`); MICBS (DM D/A channel 4) 255 in a voice mode (v22: already from the ARM in a voice mode and held across the overs, written in receive by a short bus loan, channel 4 only; 0 when disarmed / TX disabled / armed in CW or TUNE); un-key: (CW key up), state 2, the receive word 00 (bit 9 clear), then the receiver's words 58 / 01 / 22 back. The refresh every 200 ms sends the current word 00 (the TXERR poll E0000012 goes on) |
+| CW keying | the KEY jack is sampled in the 1 kHz interrupt (TX_BUILD=1; cw.c `cw_irq`), the keyer (iambic / bug / straight, SET_CW) runs there; every change of its output is queued with its time; the main loop and the UI's `api_sample()` turn the queue into key words: down = state 3 `| 00210000` (`00A10516`), up = state 3 (`00800516`). Element timing exact in the queue; the word itself leaves with the main loop's latency (emulation: each element 60 +- 10 ms at 20 wpm, mean +- 3 ms) |
+| CW semi break-in | TX_ARM CW / CWR with `rsv[0]` = delay x 10 ms (> 0): while ARMED, the paddle keys the transmitter (full key-up, all checks); the first element starts after the key-up (~180 ms in the emulator) and the rest keep their spacing (the queue is replayed with that delay); `rsv[0]` x 10 ms after the last element: un-keyed back to ARMED. Lease: **TX_HEARTBEAT while ARMED with break-in renews an armed lease of 1000 ms** (else `ESTATE` as before); without it the paddle keys nothing; a break-in transmission's PTT lease is 1000 ms, renewed by TX_HEARTBEAT |
+| `o705_ptt.rsv` | the PTT source: `O705_PTT_SRC_SCREEN` 0, `O705_PTT_SRC_MIC` 1 (> 1 `EINVAL`). MIC: refused (`STATE`) unless the debounced mic PTT is pressed; the RT-core un-keys (to ARMED) when it is released, whatever the application does |
+| `O705_KEY_MICPTT` 0x30 (EV_KEY) | live: MICPTT P5_5, **high = pressed** (SM p81: Q251 2SA1832 collector -> MICPTT, R264 47 k to ground; docs/HW_INVENTORY.md "active high"; the 0.4 header comment "low = pressed" was wrong), sampled in the 1 kHz interrupt, 20 ms debounce; PRESS / RELEASE; a line that reads pressed at power-on is ignored until it has been seen released |
+| TX LED | unchanged from step 1: FC 02 06 FE (sub-CPU mode 0) at the key-up = red, FC 02 01 FE (mode 2) after the un-key = green |
+
+The application (fw/app, v12): status-bar key **TX** on MAIN / ANALOG / DUAL / SCOPE (tap = transmit in the receiver's mode / back
+to receive, hold = TUNE; red box "TX" / "TUNE" while ON, dim while TX is not enabled); MENU > Receiver: **TX enable** (the RT-core's
+`txenable`, never stored, off at every power-on), **RF power** (`txpower`, 0..100 %, default 10, stored), **TX time-out**
+(`txtimeout`, RT-core, RAM), **Transmit** (state / reason, read only); MENU > CW keyer: **Break-in (semi)** (`cwbkin`, 0 = off
+(PTT only, default), else x 10 ms). Every transmission is PTT(on, 500 ms) renewed by TX_HEARTBEAT every 150 ms from the application's
+loop; mic PTT = PTT(source mic) on EV_KEY MICPTT PRESS, PTT off on RELEASE; with break-in on in CW the application keeps the RT-core
+ARMED in CW and heartbeats it. The meter widget shows Po while ON (when S was shown), with Po / SWR / ALC (raw 0..1023 as %) / Id
+from EV_METER; the S-meter keeps its last value during TX. Refusals and drops: "TX disabled: <reason>" / "TX off: <reason>" on the
+message line. Tuning / mode / filter changes are ignored while ON. VOX / BK-IN and dTX keys: "not available yet".
+
+## 11. Version 0.6 (product v13, 2026-12-13): the S-meter below the raw floor (PAVG)
+
+| Item | Meaning |
+|---|---|
+| source | our IF-DSP program's debug word `E0000010` = PAVG (IEEE float, power), read by rx.c at the meter rate (8 Hz) with `ifd_dbg_raw` (replies drained first; the answer is the first word of the next block; an answer whose top nibble is not 2 / 3 - a status, flags or scope word came first - is skipped). Never while the transmitter holds the IF-DSP (rx_poll does not run then), never while held. No answer (ICOM's program, an image without the word): the M1 rule stays |
+| radio fit (7.074 MHz, 24D, HP 8642B, out/radio2/pavg_cal.txt) | 10 log10(PAVG) = 0.97 x dBm - 3.7 (PRE off), +-0.7 dB from -115 to -80 dBm; PRE on gave the same PAVG; floor about -121 dBm |
+| mapping | level = 10 log10(PAVG) / 0.97 + offset; offset per band row (630 m .. 70 cm, outside) x PRE / ATT, start 3.7 / 0.97 dB (+ 20 dB with ATT), self-calibrated where both detectors are valid (raw >= 40, level <= -80 dBm, PAVG >= its floor + 10 dB, both readings steady within 0.5 / 1 dB): offset += (S_cal - level) / 16 per reading. 10 log10 in integer (exponent + 64-entry log2 table; no float in the image). PAVG smoothed 1/4 a reading, steps over 3 dB taken at once; its floor = the running minimum, rising 0.08 dB/s |
+| EV_METER | below raw 30: `dbm_x10` = the PAVG level (never above the raw floor's reading), `s_raw` bit 15 `O705_SM_EXT`; below the PAVG floor + 3 dB: that value with bit 14 `O705_SM_LE` (shown "<="). `s_raw & O705_SM_RAW_MASK` = the raw detector. From raw 30 up: the raw calibration as before, no flag |
+| application | the S text, the dBm text and the needle use `dbm_x10`; "<=" from `O705_SM_LE` (with EXT) or raw < 30 (without). Squelch stays on the raw calibration |
+| console `status` | `; PAVG <dB> floor <dB>, offset <dB> (row r st s, n cal), shown <dBm> (PAVG) (<=) (reads, not taken)` |
+
+### 11.1 Service console `tx` (v13, for remote tests on the radio)
+
+`tx enable on|off` (= MENU TX enable, RAM), `tx power <0..100>`, `tx tune <1..10 s>` (carrier, stops by itself), `tx mode
+usb|lsb|cw|am|fm` (sets the receiver's mode too: a mode transmits only from receive in it) + `tx key <1..10 s>` (CW: the key held
+down), `tx off`, `tx status` (state, TX enable, last console result and the RT-core's reason, Po / SWR / ALC / Id / Vd / THML, the last
+16 words 00 with their ms, the `tx` describe lines). The console is one more API client inside the RT-core (fw/rtcore/tx.c
+tx_console / tx_con_poll): TX_ARM (band = the ham band of the receive frequency), PTT(on, 500 ms) renewed by TX_HEARTBEAT every 150 ms
+from the main loop until the time is over, then PTT off - through tx_command / tx_setting / rx_command, so TX enable, every check and
+every interlock apply; a stalled main loop loses the lease in the timer interrupt. Test fw-tx/console.
+
+## 12. Product v15 (2026-12-13, API version unchanged 0.6): mic gain, microphone monitor, mic PTT debounce
+
+| Item | Meaning |
+|---|---|
+| `txmicgain=0..100` (SETTINGS_PUT / GET) | RT-core key, RAM, default 25 (v19; 50 until v18): word 58 byte 0 = round(pct x 255 / 100) (25 % = `0x40`, 50 % = `0x80` = v14's fixed value; 100 % = `0xFF`). A change while transmitting in a voice mode sends the new word 58 at once. The application stores its own key `micgain` (MENU > Receiver > **Mic gain**) and sends `txmicgain` at start and on every change. Console: `tx micgain <0..100>` |
+| voice key-up | `7E 02 00 00` first (IF-DSP transmit source = ICOM's mix: microphone x word 58 byte 0 / 128 unless word 00 bit 2, USB MOD x byte 2 unless bit 1; ifdsp/CONTRACT.md 7 - the DSP's own default, now explicit), then the words of 10 unchanged (USB `00800102`, `580000xx`, `00800512`) |
+| microphone monitor | the 200 ms refresh reads the IF-DSP's class-0 flags (bit 5 voice detector on the microphone, bit 15 RF ramp > 0) and the class-2 COMP meter that come with the E0000012 answer: `tx status` line `tx: mic: gain .., DSP voice det. ON/off (on Nx), RF ramp seen / not seen, COMP ..; polls .. flags .. meter ..; PTT edges .., early rel. held ..`, the same text in one log line after every voice transmission. Class-0 words arrive only when the flags change |
+| mic PTT | press: stable 20 ms; release: stable **50 ms**; the line is not judged for **150 ms** after the key-up / un-key switching (MICBS = IC261 on / off, supplies); a mic-keyed transmission lasts at least **250 ms** (an earlier release is acted on then, logged "held to the minimum key time"). Tests fw-tx/mic_bounce, fw-tx/micgain |
+| v16: `tx tone on|off` (console) | only while keyed in a voice mode: `7E 02 03 00` = the IF-DSP's internal 1 kHz test tone as the TX source (23O), off = `7E 02 00 00`; switched off before the un-key word (after an interlock right after it). Transmit pair IF-DSP now **23O** (dab908f7, 106068 B). The mic monitor also reads the 23O debug words E000001C (mic peak since the key, float) / E000001E (SPORT3 B words) while keyed in a voice mode (like E0000012: read only, our program only) |
+| v17: `tx key <s> tone` (console) | keys the voice mode of `tx mode` with `7E 02 03 00` (test tone) as the source from the key-up (sent in place of `7E 02 00 00` before the mode words; one key-up only; refused in CW); `7E 02 00 00` at the un-key, also after a failed key-up. Mic monitor: E000001C read at key + 300 ms = "mic peak 0-300 ms", later readings above it = "NEW MAX after 300 ms" (value, time, count), voice-detector polls after 300 ms; 23O has no RMS word (docs/TX_OWN.md 6) |
+| v18: IF-DSP 23Q, mic level | transmit pair IF-DSP now **23Q** (e695e681, 106536 B); the mic monitor also reads E0000056 (IN_MIC mean) / E0000057 (mean square, ~0.5 s): `tx status` and the un-key log show "mic mean, RMS, dBFS" |
+| v17: 630 m cap (REMOVED in v19) | v17 / v18 capped the power below 1 MHz to 25 %; v19 (owner 2026-12-14): no cap, no "630 m TX" menu item - below 1.8 MHz EV_TX_STATE flags O705_TXF_NOLPF (the radio has no low-pass there, docs/TX_OWN.md 5), outside the standard bands O705_TXF_OUTBAND: warnings only |
+
+## 13. Product v21 (2026-12-14, API version unchanged 0.6): mic noise gate, TX / RX equalizer, mic-release mute (IF-DSP 23W)
+
+RT-core keys are RAM only (SETTINGS_PUT / GET); the application stores its OWN keys in the settings store (EEPROM block S; RAM in the
+EEP_WRITE_ENABLE=0 radio image) and sends the RT-core keys at start and on every change - as `ssbbw` -> `txbw` in v20. The two names
+differ on purpose: a key the RT-core answers itself never reaches the store. IF-DSP words: ifdsp/CONTRACT.md 7.
+
+| Item | Meaning |
+|---|---|
+| v20: `txbw=2100\|2400`, `txblank=auto\|0..200` | RT-core keys (RAM; defaults 2400 / auto (v22; 50 ms fixed in v20 / v21)): IF-DSP `7E 06 mm bb` (SSB low pass after the limiter, start-of-key mic blank; v22 auto = mm bit 7: IF-DSP 23Y blanks until the codec input settled, minimum 20 ms, maximum 250 ms; a number = the fixed blank of 23U). Application key `ssbbw` (MENU > Receiver > TX bandwidth). Console `tx bw`, `tx blank auto\|<ms>` |
+| `txgate=0\|1`, `txgthr=30..80` | RT-core keys (RAM; defaults 1 / 50): the IF-DSP mic noise gate `7E 07 tt ff` (tt = threshold in -dBFS after the DSP's x2 make-up gain, ff bit 0 = on; depth 15 dB). Sent with every voice key-up after `7E 06`, at once while keyed. Application key `micgate` (MENU > Equalizer > Mic noise gate, default on). Console `tx gate on\|off\|<30..80>` (no argument: shows) |
+| `txeq=on,L,M,H` | RT-core key (RAM; default `0,0,0,0`): on 0\|1, L / M / H -10..+10 dB = the transmit equalizer `7E 08 hh ll` (payload bit 15 on, bits 14..10 low shelf 200 Hz, 9..5 peak 1 kHz, 4..0 high shelf 2 kHz; index = dB + 10; off: bit 15 = 0, e.g. `7E 08 29 4A`). Microphone term only (never the `7E 02 03` test tone, USB MOD or CW). Sent with every voice key-up after `7E 07`, at once while keyed. Application keys `eqtx` (0\|1), `eqtxl`, `eqtxm`, `eqtxh` (-10..+10). Console `tx eq <L> <M> <H>` (sets and turns on), `tx eq on\|off`, `tx eq` (shows) |
+| `rxeq=on,L,M,H` | RT-core key (RAM; default `0,0,0,0`): the receive equalizer `7E 09 hh ll` (same payload; low shelf 200 Hz, peak 1 kHz, high shelf 2.5 kHz) on the speaker / phones audio only - not the USB AF, IQ or decoder paths. The receive guard lets exactly `7E 09` through. Sent at every receiver start when on, and at once on a change (a change while the transmitter holds the IF-DSP goes out when it gives it back). Application keys `eqrx`, `eqrxl`, `eqrxm`, `eqrxh`. Console `rx eq <L> <M> <H>\|on\|off` (no argument: shows) |
+| MENU > **Equalizer** | the 11th menu tile: page 1 TX EQ (mic) on / off, TX low 200 Hz, TX mid 1 kHz, TX high 2 kHz (-10..+10 dB, 1 dB steps), Mic noise gate; page 2 RX EQ (speaker) on / off, RX low 200 Hz, RX mid 1 kHz, RX high 2.5 kHz |
+| voice key-up (v21) | `7E 02 00 00` (or `7E 02 03 00`), `7E 06 mm bb`, `7E 07 tt ff`, `7E 08 hh ll`, then word 22 / 01, the key words, word 58. Default: `7E 06 05 18`, `7E 07 32 01`, `7E 08 29 4A`. CW / TUNE: none of the 7E 06..08 words |
+| mic-release mute | the mic PTT is sensed on the MIC audio conductor itself (SM p81: J251 -> R263 / R265 -> Q251; C252 -> IC251 RIN1), so a release is a full-scale step on the audio. When the RAW MICPTT line reads released while keyed by the mic in a voice mode (outside the 150 ms switching window), the main loop sends `7E 07 tt (ff \| 2)` (the DSP mutes the mic term in 2 ms) within a few ms - before the 50 ms release debounce and the un-key; a bounce back to pressed sends `7E 07 tt ff` again. Logged once per over: "tx: mic PTT line released (raw): mic muted in the IF-DSP ...". Tests fw-tx/mic_relmute |
+| monitor (v21) | the 200 ms refresh (voice) also reads E0000060 (gate gain, every poll), E0000061 (gate detector, odd polls), E0000062 (RX << 16 \| TX EQ payload) and E0000063 (7E 07 in effect) (even polls): `tx status` / un-key log line `gate ON thr -50 dBFS (E63 3201): gain 0.00 dB (E60), detector -40.00 dBFS (E61); EQ TX off 0/0/0 dB RX off 0/0/0 dB (E62); release mute N` (N = mutes in this over). Tests fw-tx/gate_eq, fw-ui/menu_eq |
+
+## 14. M3 (2026-12-15, docs/M3_PLAN.md WP0; API version still 0.6 until the release bumps it to 0.7): IQ stream, UTC, decoders
+
+| Item | Rule |
+|---|---|
+| `STREAM_OPEN` IQ | `{kind 3 (O705_STREAM_IQ), ring_id 2 (O705_RING_IQ), format 2 (O705_IQ_FMT_MODE2), rate 12000}`. EINVAL for any other ring / format / rate; ESTATE while RX is not running (or the transmitter holds the IF-DSP); ENOTIMPL when the running IF-DSP program does not report 7E 00 capability bit 2. `STREAM_CLOSE(2)` closes it. Implementation `fw/rtcore/iq.c` (WP2) |
+| IQ ring | NOT slot based: `struct o705_iqring` (128 bytes: magic "7OIQ", set_words 4800, n_sets 16, fmt, head_set, tail_set, lost_sets, epoch, words_total, rate, t_ms[16]) at `O705_IQ_AREA` 0x20600000 (uncached), followed by 16 sets of 4800 32-bit words exactly as the SSIF5 DMA wrote them (IF-DSP CONTRACT 6.3.2 mode 2 groups of 8 words; the consumer deframes with `digi_dfr_feed`). Producer RT-core, consumer the application (`api_iq_ring()`, writes `tail_set` only); a consumer 16 sets behind loses the oldest (`lost_sets`); `epoch` +1 at every stream (re)start |
+| `O705_CAP_IQ` 0x0080 | CAPS flag: the running program offers the IQ stream |
+| `TIME_SET` | `o705_time {unix_s, ms 0..999, source, rsv}`; source 2 MANUAL or 3 DECODES (the decode-dt servo), else EINVAL. `fw/rtcore/utc.c` |
+| `api_utc_get(struct o705_utc *)` | `{unix_s, ms, source (0 none, 1 RTC, 2 manual, 3 decodes, 4 GPS), quality 0..100}`; 1 = known. The RT-core keeps a base (`api_utc_base`), the call extrapolates it with the RT-core ms clock (no RT-core call) |
+| `fw/dg/dg.h` | the decoders' interface for the UI: `dg_start(mode, sub)`, `dg_stop`, `dg_poll` (main loop), `dg_lines(out, max, since_seq)` with `struct dg_line {utc_s, snr, dt_cs, audio_hz, rf_hz, mode, text[40], seq}`, `dg_status`, `dg_wf_take(row[256])`, `dg_console`, `dg_fault`, `dg_band_dial(mode, band_row)`. fw/dg and digi/ are built softfp + NEON; app/ may include dg.h; dg/ includes only api/ + digi/ headers (`make boundary`); tick.o / tx.o must stay VFP-free (`make vfpcheck`) |
+| console | `digi [stat] \| ft8\|ft4\|wspr\|jt4\|pi4\|q65\|cw \| off`, `iq stat`, `utc` |
+
+### 14.1 M3 platform and UI (WP1)
+
+| Item | Rule |
+|---|---|
+| FPU | `fw/start.S`: CPACR cp10/cp11, FPEXC.EN, FPSCR FZ + DN before `fw_entry`. Only `fw/dg` + `digi/` are softfp + NEON; `make vfpcheck` keeps tick.o / tx.o / tx_tab.o VFP-free (the 1 kHz IRQ saves no VFP state) |
+| MMU / D-cache | `fw/rtcore/mmu.c`: once, after `confirm()` returned. Flat 1 MiB sections: IMAGE 0x201-0x202 and the arena 0x207-0x208 write-back (0x85C06), everything else strongly ordered (0xC02, as with the MMU off: BSS, the rings / IQ ring / DMA, LCD buffers, stacks, peripherals). L2 off. Build `MMU=0`: never enabled. Log line `mmu: flat map on ...`, symbols `mmu_sctlr`, `mmu_enable_us` |
+| arena | `fw/link.ld` region ARENA 0x20700000-0x208FFFFF: the library's .bss (zeroed by start.S) then `__dg_arena_start` .. `__dg_arena_end` for the decoders. `make sizecheck`: IMAGE and BSS under 90 %, arena >= 1.5 MiB |
+| `api_time_us()` | the RT-core's free-running microseconds (`rt_us_now`, wraps at 2^32): `digi_set_clock` |
+| decoder faults | a CPU fault while `dg_in_poll` is set and the faulting mode is SVC: `dg_fault()`, the main loop continues after `dg_poll` (`fault.c` `dg_poll_guarded`, counter `dg_faults`); every other fault keeps the reset rule |
+| `digi selftest` | 1024-point NEON FFT check + its time in us |
+| DIGI screen | `ui/DIGI.LAY`, `app/dgview.c`: header (mode, dial, decoder state, UTC + source), the decode list (`deco` widget, newest at the bottom, CQ rows highlighted), message line, waterfall strip (`wfall`, 0..4 kHz), keys BACK MODE BAND CLR TIME MENU. Entry: M.SCOPE held (again = home) or `tap=screen:DIGI`. Entering starts FT8 (the default) with USB on the band's FT8 dial; leaving to a home screen / SCOPE stops the decoder. Golden `emu/fw/golden/digi.png` (fw-ui/digi) |
+
+## 15. M4 WP-A / WP-B (2026-12-16): external ports, lease, TX ownership, framed API, CI-V (fw/rtcore/ext.h, extport.c, civ.c, usbcdc.c, usbcon.c; tests fw-ext, fw-civ, fw-usb2)
+
+API version unchanged 0.6 (no message or struct changed; LEASE is now answered on external ports). Reference client `tools/o705client.py`.
+
+| Item | Rule |
+|---|---|
+| USB | composite device 1209:0705, class EF/02/01 (IAD), bcdDevice 0x0200; 2 x CDC ACM: function 0 (interfaces 0/1, EP3 int, EP1 OUT, EP2 IN) = the service console as before, function 1 (interfaces 2/3, EP6 int, EP4 OUT, EP5 IN) = the data port. Configuration descriptor 141 bytes. Line coding and DTR / RTS per function (wIndex). Function 1 session = configured and DTR high; RTS is reported but never keys |
+| session | `ext_open(link, policy)` once per transport (`usb1`, `con`, `tcp`, `bt`; at most 4). The first byte picks the protocol: 0xFE CI-V, 0x7E framed API, anything else = refused until the link drops. A session ends on DTR drop, USB unconfigured / VBUS gone, TCP close, WLAN loss (`ext_close`) |
+| framing | `7E | o705_hdr + payload | CRC-16/CCITT-FALSE LE | 7E`; CRC poly 0x1021, init 0xFFFF, not reflected, over header + payload; 0x7E / 0x7D inside as `7D, b ^ 0x20`. Bad CRC or size outside 10..258 bytes: dropped, no ACK. A good frame whose `hdr.len` differs from its size: ACK(EINVAL). ACKs and events go back framed the same way |
+| events | every event the application gets (EV_STATE, EV_METER, EV_TX_STATE, EV_POWER, EV_KEY ...) is copied to each API session after its HELLO with our major; a full session ring drops (counted), it never blocks |
+| without the lease | only HELLO, CAPS_GET, PING, SETTINGS_GET, LEASE, PTT(on = 0) and TX_ABORT; everything else ENOLEASE |
+| LEASE | `o705_lease {ctrl, ttl_ms}`: ctrl 1 with ttl 500..10000 (else EINVAL) gives control to ONE session (another gets EBUSY; a read-only policy EDENIED); every command of the holder renews it for ttl_ms; ctrl 0 gives it back. Lost on ttl expiry and at the session end; TX_ABORT then if that session keyed / armed. In-chip ports: LEASE stays ENOTIMPL (the application's permanent local lease) |
+| EDENIED from outside | SETTINGS_PUT / EXPORT / IMPORT, POWER_OFF, REBOOT_BL, SUB_UPDATE, LCD_FLIP, BACKLIGHT, LED, BEEP, STREAM_OPEN / CLOSE, SCOPE_CFG, SET_CW: no EEPROM, QSPI, SD or charger path, nothing of the application's screen / streams |
+| TX ownership | every port; the in-chip application and aux ports count as ONE local owner (the application keeps heartbeating a transmission it or the aux client keyed, as in M2): the port whose PTT(on) was accepted owns the transmission while it is ON; TX_HEARTBEAT, PTT(on) and TX_ARM from any other port get ESTATE (detail TXR_STATE). PTT(off) and TX_ABORT are never refused: a panel key, the touch screen or the mic PTT always stops an external transmission. This closes the heartbeat hole of fw/app/radio.c (the application heartbeats any transmission it did not key) |
+| CI-V | address A4, any controller, no echo, transceive off: 03/05, 04/06, 1A 06, 25 00, 26 00, 1C 00, 15 02/11/12/15, 14 0A, 19 00, 0F, 07 00, else FA (table in `fw/rtcore/civ.c`). Control commands take the lease implicitly (15 s, renewed by every frame to A4). PTT: TX_ARM (the receiver's mode, power from 14 0A, default 10 %) + PTT(on, 500 ms), heartbeat every 150 ms only while the link is up, the lease held, the last CI-V byte < 15 s old and PTT wanted; 1C 00 00 = PTT off + TX_ABORT 200 ms later. TX must be enabled on the radio (MENU, RAM only, off at power-on): else FA |
+| data modes (tx.c) | TX_ARM / PTT in USB-D / LSB-D key the SSB modulator with the USB audio (PCM2901, IC301) only: key word 00 bit 1 clear (USB MOD on), bit 2 set (MIC muted); word 58 byte 2 = RT-core key `txusbmod` (0..100, RAM, default 50), byte 0 = 0; voice modes unchanged. `O705_PTT_SRC_EXT` 2 = `o705_ptt.rsv` of every PTT from an external session (extport.c rewrites it; > 2 EINVAL) |
+| console | `civ on` (function 0 becomes a CI-V / API port until DTR drops after a session; a non-protocol byte gives the console back at once), `ext status` (sessions, lease, TX owner, counters) |
+
+## 16. M4 WP-C (2026-12-16): WLAN station / access point + TCP port (fw/rtcore/wlancfg.c, wlan_inc.c, wlansvc.c; tests emu/fw/test_fw_wlan.py)
+
+The same session engine as USB function 1 (section 15 / `ext.h`): one TCP client = one `ext_sess` named `tcp`; its first byte picks
+CI-V (0xFE) or the framed API (0x7E). Nothing here adds a message.
+
+| Item | Rule |
+|---|---|
+| settings | **MENU > WLAN** (owner decision D1, 2026-12-16: every setting in the MENU, no file; `\OPEN705\WLAN.TXT` is no longer read). Settings-store keys (section 6), checked by the RT-core on `SETTINGS_PUT` (a bad value: `ERANGE`, nothing stored): `wlan=0\|1` (default 0 = the CC3120 is never powered), `wlanssid` (1..32 printable ASCII), `wlanpass` (1..63 printable ASCII), `wlansec=open\|wep\|wpa2` (default wpa2), `wlanport` (1..65535, default 50705), `wlanctrl=0\|1` (default 0), `wlanptt=0\|1` (default 0; needs wlanctrl=1). `wlanstat` is read only (`EDENIED`), never stored: `SETTINGS_GET` answers the live state (`off`, `waits for the receiver`, `joining <ssid>`, `retry in N s: <why>`, `joined <ssid>, IP a.b.c.d[, client]`). wlan=1 without an SSID (or without a password for WEP / WPA2, or a WPA2 password under 8 characters) = off with the reason |
+| apply | every `SETTINGS_PUT` of a WLAN key is stored, loaded again and applied at the next pass: off = client ended, module powered down; on = WAIT; another SSID / password / security = client ended, join again (500 ms later); another port = listening again; another control / PTT = the session's policy (a lease it may no longer hold is dropped) |
+| mode, access point, scan (20261216v04) | `wlan=0\|1\|2`: 0 off (the module never powered), 1 station (as before: a stored `wlan=1` keeps working), 2 access point. **Access point keys** (separate from the station's: switching the mode loses nothing): `wlanapssid` (1..32 printable ASCII, default `IC-705`), `wlanappass` (WPA2: 8..63 printable ASCII, or empty = none; anything else `ERANGE`; `SETTINGS_GET` answers `***`, never logged), `wlanapsec=open\|wpa2` (default wpa2; the CC3120's access point has no WPA3), `wlanapch` (1..13, default 6). wlan=2 with wpa2 and no password = off with the reason. The AP: address 192.168.59.1/24 (ICOM's), the module's DHCP server gives .10-.19, one station (stock's limit), the same TCP port service; `wlanstat` = `AP <ssid>, IP 192.168.59.1[, client]`. The module's role follows the mode: at every power-up in AP mode the AP settings are written and the module restarted (in steps); in station mode a module left in the AP role is set back to station (one restart). A mode change or another AP setting in AP mode = client ended, module powered down and up again. **Scan** (not stored): `SETTINGS_PUT wlanscan=1` starts a scan, station mode only (else `ESTATE`); with an incomplete station profile the module is powered for it (state IDLE, down again 60 s after the scan when nothing is picked). `SETTINGS_GET wlanscan` = `busy`, the count, an empty value (none yet), `failed: <why>` or `station mode only`; `wlanscan0` .. `wlanscan11` = `rssi,open\|wep\|wpa2,ssid` (strongest first, one entry per SSID, hidden networks left out; `wlanscan<n>` PUT = `EDENIED`). A scan while joined leaves the link and the TCP client alone |
+| passphrase | kept in the settings store (a lost link is joined again after the back-off, WPA2 too). Never logged or printed: `SETTINGS_GET wlanpass` answers `wlanpass=***` (or `wlanpass=` when none), `wlan status` shows `password ***`; the connect command's buffers are wiped after each join |
+| start | after the receiver runs (or 20 s after confirm() when it does not); power-up in steps, never a wait in the main loop |
+| join | back-off 10 s, 30 s, 60 s, 60 s ... between attempts (AP refused = wrong key, or no address in 20 s); a success resets it |
+| policy | `wlanctrl=0`: read only (LEASE ctrl 1 -> EDENIED, control messages -> ENOLEASE, CI-V set commands -> FA); `wlanctrl=1`: `EXT_POL_CTRL`; `wlanptt=1`: `EXT_POL_CIVPTT` (CI-V 1C 00 01 may key) |
+| one client | a second connection is accepted and closed at once |
+| session end | client closed, TCP error, WLAN link lost, module error: `ext_close()` at once (lease gone, TX_ABORT when that session keyed) |
+| console | `wlan status`: state, SSID, security, `password ***\|none` (never the key), IP / gateway, RSSI, port, client, policy, counters, the longest `wlansvc_poll()` pass |
+| menu | MENU > WLAN (12th tile; v04: Mode off / station / access point, then the rows of the mode only - station: Search networks (the scan list: SSID, RSSI, security; a pick sets the network, a secured one opens the password editor), SSID, Password, Security; access point: AP SSID, AP password (under 8 characters refused in the menu), AP security, AP channel; both: TCP port, TCP control, CI-V PTT; Status always). Before v04: WLAN on/off, SSID, Password (editor starts empty, shown `*` except the character at the cursor; OK with nothing typed = unchanged), Security, TCP port, TCP control, CI-V PTT, Status (`SETTINGS_GET wlanstat` each second while shown). A change is sent at OK (or when the menu is left) |
+
+## 17. M4 BT (2026-12-16): Bluetooth SPP data link as a CI-V session (fw/rtcore/btcfg.c, bt_inc.c, btsvc.c; tests emu/fw/test_fw_bt.py)
+
+The HRM1016 (IC1131, SCIF4) driven by diag/m_bt.c (included, unchanged) behind a non-blocking layer. A paired data device opening
+its serial (SPP) link = one `ext_sess` named `bt`. The module carries only `FE FE .. FD` frames on that channel, so the session is
+CI-V (the framed API, 0x7E, cannot pass). Nothing here adds a message. Emulator only (m_bt_model = the QEMU model); never run on a radio.
+
+| Item | Rule |
+|---|---|
+| settings | **MENU > Bluetooth** (owner decision D1; `\OPEN705\BT.TXT` is no longer read). Settings-store keys, checked on `SETTINGS_PUT` (`ERANGE`): `bt=0\|1` (default 0 = the module is never powered; SCIF4 and its pins untouched), `btname` (1..16 printable; sent as 13 only when the module's name differs; empty = the module's own), `btpin` (1..16 digits, legacy PIN pairing; `SETTINGS_GET` answers `btpin=***`, never logged or printed), `btctrl=0\|1` (default 0), `btptt=0\|1` (default 0; needs btctrl=1). `btstat` read only (`EDENIED`): `off`, `waits for the receiver`, `module starting`, `<name>, ready, N paired[, pairing on]`, `<name>, link from <addr>`, `retry: <why>`. A change applies at once: bt=0 -> 01 00, 00, supply off; bt=1 -> WAIT; a new name while READY -> 13 + 12 (after the data link, if one is up); control / PTT -> the session's policy. Menu: MENU > Bluetooth (13th tile): Bluetooth, Name, PIN (masked editor, digits), Control, CI-V PTT, Status |
+| start | after the receiver runs (PWRS on drives BTPWS low) or 20 s after confirm(); power-up in steps (15, 18 answered), then 0F, 12, 0C, [13, 12], 01 01 radio on, 28 00 pairing reception off. No answer in 500 ms / no start-up frame in 1 s: module off, back-off 10 s, 30 s, 60 s. Never sent: 10 (erase pairings), 0D (delete), module updates |
+| pairing | only inside a window opened on the service console: `bt discoverable [on]` = 28 01 for 120 s (then 28 00; `bt discoverable off` closes it). Numeric comparison / passkey notification -> 06 00; PIN request -> 06 00 <btpin> (refused without one); outside the window every request -> 06 01 |
+| session | event 1F (data link up) -> the link is up; 20 (link down), 17 of the data device, an unasked 15 (module restarted) or the supply taken away -> `ext_close()` at once (lease gone, TX_ABORT when this session keyed). Policy: `btctrl=0` read only (CI-V set / PTT -> FA); `btctrl=1` `EXT_POL_CTRL`; `btptt=1` `EXT_POL_CIVPTT` |
+| data path | receive: frames split in the main loop (FE F1 = module event, FE FE = data) into a 1 KiB ring; transmit: a 1 KiB ring into the SCIF FIFO as far as it has room, a frame starts only while BT_DEMP is high, a module request never splits a data frame |
+| console | `bt status` (state, version, name, address, radio, pairing reception + time left, paired count, link + peer, policy, `pin ***\|none`, counters, the longest `btsvc_poll()` pass), `bt on` / `bt off` (RAM only: until the next start; off = 01 00, 00, supply off), `bt discoverable [on\|off]` |
+
+### 17.2 Version 0.7 (product 20261216v05): the Bluetooth headset (docs/BT_HEADSET_PLAN.md 8; fw/rtcore/btsvc.c, btcfg.c, bt_inc.c, tx.c, rx.c; fw/app/menu.c, radio.c; tests emu/fw/test_fw_bt.py hs_*)
+
+| Item | Rule |
+|---|---|
+| new IDs | `O705_PTT_SRC_BT` = 3 (o705_ptt.rsv; 4 and up EINVAL); `O705_KEY_BTPTT` = 0x31 (EV_KEY PRESS / RELEASE). An external session can never claim source BT (extport.c rewrites 0, 1 and 3 to EXT). |
+| headset PTT | BTPTT = IC1131 pin 6 PIO[6] (R1138 100 k pull-down, SM p87) -> CPU ball A9 = P5_6 (SM p85), high = pressed. Sampled in the 1 kHz interrupt (20 ms debounce) only while a headset is connected; ignored until seen low after the connect. Mode (bthsptt): level (held) or one-touch (each press toggles; auto = one-touch for a third-party headset, level for an ICOM one). The RT-core sends EV_KEY BTPTT PRESS while it asks for transmit, RELEASE when it stops; the application keys with PTT(source BT) exactly as with the mic (TX_ARM + PTT + heartbeat, every interlock). PTT(source BT) is EDENIED (STATE) unless the headset PTT asks; the RT-core un-keys when it stops asking, when the headset goes (main loop at the 17 event, and the 1 kHz interrupt drops the RF at once), and at the hard time-out min(bthstot, txtimeout). A one-touch ON not keyed within 1.5 s, or a transmission that ended by itself, resets the toggle. |
+| TX audio | keyed by the headset in a voice mode: word 00 bits 5 (BT MOD instead of MIC1) + 2 (MIC1 muted), word 01 bit 10 cleared (BT MOD not muted), bit 21 cleared; any other source: as before (bit 10 set). |
+| RX audio | rx.c gate() (the only builder of word 01): headset audio on = bit 22 (tones) set, bit 21 = the speaker gate's value (squelch open, not muted, not held); Headset Only also clears bit 11. Word 52 byte 0 = the headset level (bthslvl %, x 255 / 100; 0 while muted) in Headset Only, the AF in Headset & Speaker. |
+| keys (stored) | `bthsauto=0\|1` (1), `bthsaf=0\|1\|2` (1: off / headset only / headset + speaker), `bthslvl=0..100` (40), `bthsmic=0..30` (20: the headset mic gain in dB = the IF-DSP's `7E 0A 00 gg`, 25Q; sent by rx.c while a headset is on and by tx.c at every key-up by the headset - 20261216v07), `bthsptt=0..3` (1: off / auto / level / one-touch), `bthstot=10..600` (180), `bthsidle=0..60` (0 = never). ERANGE outside. |
+| actions (not stored) | `bthsscan=1` (02 00), `bthspick=<n>` (05 bd cod -> 06 00 for that address -> 07 00 bd 03, HSP 07 01 as the fall-back), `bthsconn=1` (the first paired headset of 0C, else 0E 00), `bthsdisc=1` (08 00 00 bd). ESTATE before READY, EBUSY while another headset step runs. |
+| read only | `bthsstat` (status line), `bthsscan` (`busy` / count / ``), `bthsscan<n>` (`name,AA:BB:CC:DD:EE:FF`); a PUT of them is EDENIED. |
+| audio link | 1A bd at the connect and on activity (receive audio through the gate, the headset PTT, a transmission); 1B bd after bthsidle s without activity. Auto-connect at every module start: 0E 00 -> 07 00 bd 01 (one retry after 30 s). Never sent: 10, 0D. |
+
+## 18. Version 0.8 (2026-12-16, the gated charge manager; fw/rtcore/power.c, hmi.c, drv/i2c.c gate; fw/app/radio.c, menu.c; tests emu/fw/test_fw_power.py chg_*)
+
+Owner decision 2026-12-16: yes, port the charge manager - diag/m_power.c's charge manager ported to the RT-core. Minor version: EV_POWER grew,
+nothing changed meaning (the first 8 bytes are as in 0.3; a peer that reads only those sees `charge` / `source` / `pack` / `level_pct` filled now).
+
+| Item | Rule |
+|---|---|
+| `o705_power` (32 bytes) | + `iin_ma` (BQ25703A ADC IIN, 50 mA steps; valid with a supply while the manager runs), `ibat_ma` (ADC IDCHG on the pack alone, 256 mA steps), `ichg_ma` (ADC ICHG while charging, 64 mA steps), `ichg_set_ma` (ICOM's programmed current, 0 = not charging), `pack_mv` (BTVIN AN7 x 8.986 mV), `vbat_mv` (charger ADC VBAT), `temp_raw` (sub-CPU TEMP 10 bit, RISES with the temperature, 1023 = divider not fed), `hold` (`O705_PWH_*`), `chg_min` / `limit_min` (charge clock / ICOM's limit, minutes), `temp_state` (0 ok, 1 cold, 2 hot, 3 not fed, 0xFF no report); every reading `O705_NA16` when not valid |
+| `charge` | `enum o705_charge`: OFF 0 (manager not running), IDLE, WAIT (a guard: `hold`), PRE (64 mA below 5.85 V), FAST, FULL, TIMEOUT (latched until the source or the pack goes), FAULT (failed writes / lost settings) |
+| `source` / `pack` | 0 none, 1..4 USB class (MAX14656, ICOM's table 0x202da1d8), 5 DC / 0 none, 1 low, 2 pack |
+| rate | about once a second after confirm() and at every change; before confirm() after each sub-CPU report (Vin / Vd as 0.3) |
+| no new command | there is still no charger write message: only the RT-core's manager writes the charger, through the i2c_write() gate (its own write step + ICOM's values only). The service console's `charger [status] \| events \| on \| off \| tick <min>` is the only control (RAM only) |
+| UI | "Iin" on the status bar = `iin_ma` ("Iin 0.25A"; "Ibat~0.3A" on the pack alone); MENU > System > Charger = one line ("FAST 0.19A, 8.10V, temp ok", "FULL, 8.32V", "wait: hot", "stopped: time limit", "fault: charger", "off") |

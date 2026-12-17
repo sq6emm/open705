@@ -1,0 +1,112 @@
+  [   1.0s] console up at t=0.348
+  [   1.2s] info -> OK
+  [   1.2s] flash regions -> OK
+  [   1.2s] flash erase boot -> ERR region boot is not writable (boot stage: no write path exists)
+  [   1.2s] flash write boot /X.BIN 0000000000000000000000000000000000000000000000000000000000000000 -> ERR region boot is not writable (boot stage: no write path exists)
+  [   1.2s] flash id -> OK id 9d6018 sr 40 (IS25LP128)
+  [   1.2s] flash sha256 boot -> OK 32306e0061bc348d1694ef7b3cf8cf4eb935a090cce7416ce6639ea7312f419a 0x000000+0x1
+PASS console_core {
+ "device": "{'usb': '2.00', 'cls': 2, 'mps0': 64, 'vid': 4617, 'pid': 1797}",
+ "info": [
+  "open705-svc 1.0 (built src 231a7241f099)",
+  "loaded from slot B (latched at entry); marker now selects B; selftest not run; idle limit 20 min",
+  "flash id 9d6018 sr 40",
+  "slot A: csz 1f9da8 osz 364ddc valid",
+  "slot B: csz d6ac osz 141c4 valid",
+  "sd: mounted, 131072 sectors, log on",
+  "usb console connected, faults recovered 0, uptime 349 ms",
+  "raw-write policy: XIP window refused, SPIBSC/RIIC/SCIF3/ports refused without the session token",
+  "OK"
+ ],
+ "flash_id": [
+  "OK id 9d6018 sr 40 (IS25LP128)"
+ ],
+ "refuse": [
+  "ERR region boot is not writable (boot stage: no write path exists)",
+  "ERR region boot is not writable (boot stage: no write path exists)"
+ ],
+ "sha_boot": [
+  "OK 32306e0061bc348d1694ef7b3cf8cf4eb935a090cce7416ce6639ea7312f419a 0x000000+0x10000"
+ ],
+ "usb_log": [
+  "[     0.076] step: console (usb)",
+  "[     0.077] usb: UPWS(P7_13)=1 -> USB3R3V on; P7 2000 PM7 dfff PMC7 0000",
+  "[     0.078] usb: STBCR7 ff -> fd (USB0 clock on)",
+  "[     0.079] usb: SYSCFG0 0000 SUSPMODE 0000 INTSTS0 0000 before init",
+  "[     0.082] usb: controller on: SYSCFG0 0003 SUSPMODE 4000 INTSTS0 0000 SYSSTS0 0000",
+  "[     0.083] con: init ok (0)",
+  "[     0.271] usb: VBUS0 present: host has powered hub port 2 (INTSTS0 0080)",
+  "[     0.272] usb: D+ pull-up on (SYSCFG0 0013)",
+  "[     0.273] usb: bus reset #1, RHST 2 (full speed)",
+  "[     0.275] usb: device state DVSQ 1",
+  "[     0.281] usb: SETUP 80 06 val 0100 idx 0000 len 64",
+  "[     0.282] usb: bus reset #2, RHST 2 (full speed)",
+  "[     0.291] usb: device state DVSQ 2",
+  "[     0.297] usb: SETUP 80 06 val 0100 idx 0000 len 18",
+  "[     0.299] usb: SETUP 80 06 val 0600 idx 0000 len 10 -> STALL",
+  "[     0.303] usb: SETUP 80 06 val 0200 idx 0000 len 9",
+  "[     0.305] usb: SETUP 80 06 val 0200 idx 0000 len 67",
+  "[     0.307] usb: SETUP 80 06 val 0301 idx 0409 len 255",
+  "[     0.309] usb: SETUP 80 06 val 0302 idx 0409 len 255",
+  "[     0.311] usb: SETUP 80 06 val 0303 idx 0409 len 255",
+  "[     0.312] usb: SETUP 80 00 val 0000 idx 0000 len 2",
+  "[     0.314] usb: SET_CONFIGURATION 1 -> configured, CDC pipes up",
+  "[     0.315] usb: SETUP 00 09 val 0001 idx 0000 len 0",
+  "[     0.319] usb: SETUP a1 21 val 0000 idx 0000 len 7",
+  "[     0.322] usb: SETUP 21 20 val 0000 idx 0000 len 7",
+  "[     0.323] usb: DTR=1 (host opened the port)",
+  "[     0.324] usb: SETUP 21 22 val 0003 idx 0000 len 0",
+  "[     0.326] usb: SETUP a1 21 val 0000 idx 0000 len 7"
+ ],
+ "violations": [],
+ "flash_unchanged": true,
+ "pass": true,
+ "host_seconds_total": 1
+}
+  [   1.5s] console up at t=0.348
+  [   1.5s] sd put /SVC/BLOB.BIN 104868 31808f15401eea52f7a8773d7210a4047f78ea8a92ad9ef709cc05601a5ce3d2 -> READY
+  [   1.8s] sd get /SVC/BLOB.BIN -> DATA 104868
+  [   3.5s] flash read boot -> DATA 65536
+  [   4.5s] flash read 0x5ff000 0x2001 -> DATA 8193
+  [   4.7s] sd get /NOPE.BIN -> ERR cannot open /NOPE.BIN
+PASS file_transfer {
+ "put": "OK 104868 bytes, sha256 verified",
+ "card_copy_ok": true,
+ "get_ok": true,
+ "flashread_boot_ok": true,
+ "flashread_span_ok": true,
+ "missing_file": "ERR cannot open /NOPE.BIN",
+ "fsck": [
+  0,
+  "/tmp/tmpgsfzxnr1/sd.img: 4 files, 212/127006 clusters"
+ ],
+ "usb": {
+  "setup": 15,
+  "in_pkts": 2934,
+  "out_pkts": 1715,
+  "zlp": 0
+ },
+ "violations": [],
+ "flash_unchanged": true,
+ "pass": true,
+ "host_seconds_total": 4
+}
+  [   5.6s] console up at t=0.300
+  [   5.6s] restoredat /705E140.dat -> ERR run `flash selftest` first (erase/program/verify proof on the picture region
+  [   9.6s] flash selftest -> OK selftest passed
+  [  31.2s] restoredat /705E140.dat -> OK slot A = /705E140.dat, sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a2
+  [  31.5s] boot A -> OK next boot: slot A
+PASS console_restore {
+ "locked_before_selftest": "ERR run `flash selftest` first (erase/program/verify proof on the picture region; once per session)",
+ "selftest": "OK selftest passed",
+ "restoredat": "OK slot A = /705E140.dat, sha256 3618d755a464dbca8d89d5b742d5e4e29463951e8dbb0a27a3b54c59f6249788, written 3 skipped 92",
+ "boot": "OK next boot: slot A",
+ "slotA_bit_exact": true,
+ "marker": "ffffffffffffffffffffffffffffffff",
+ "boot_stage_untouched": true,
+ "slotB_untouched": true,
+ "violations": [],
+ "pass": true,
+ "host_seconds_total": 26
+}
+TOTAL 3/3 PASS

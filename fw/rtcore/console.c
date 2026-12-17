@@ -1,0 +1,378 @@
+/* open705 product firmware - the small service console on the USB CDC port (PRODUCT_FW_PLAN 1.2: "M1: one CDC with a small
+ * read-mostly console"). It exists so that the radio can be brought back to the service image remotely, without anybody at
+ * the POWER key, and so that its state can be read.
+ *
+ *   ver                    build, API, EEPROM switch, bootloader
+ *   status                 RX state, frequency / mode / filter, S-meter dBm, capabilities, confirm() result, settings, card
+ *   log                    the RAM log
+ *   screenshot [usb|info]  the LCD as a 24-bit BMP, base64 between SHOT-BEGIN / SHOT-END (diag/m_shot.c protocol;
+ *                          tools/screenshot705.py works unchanged); alias shot
+ *   bootmenu               \OPEN705\CMD.TXT = "stay-in-the-menu" (diag's `blmenu` mechanism: the bootloader runs the file once,
+ *                          the line is no command it knows, so it stays in its menu with the USB console), then the
+ *                          receiver off and the reset into the bootloader (= REBOOT_BL)
+ *   reboot                 receiver off, reset
+ *   help
+ * Every command ends with "=DONE" and the prompt "fw> ". Writes nothing to hardware beyond the application's own reach: no
+ * EEPROM, no raw word, no transmit; the one file it writes is CMD.TXT (bootmenu). Output that does not fit the transmit queue
+ * waits for the host (bounded), with the watchdog fed. */
+#include "rt.h"
+#include "tx.h"
+#include "fatfs/ff.h"
+#include "dg.h"                             /* (M3: `digi ...`) */
+#include "lcd.h"                           /* (v07: LCD_FB_ADDR for `screenshot front`) */
+#include "ext.h"                           /* (M4: `civ on`, `ext status`) */
+#include "wlan.h"                          /* (M4 WP-C: `wlan status`) */
+#include "rfpath.h"                        /* (20261216v04: `touch` - cal_touch) */
+#include "bt.h"                            /* (M4 BT: `bt status|on|off|discoverable`) */
+
+int  con_init(void);
+void con_poll(void);
+int  con_read(void *buf, int max);
+int  con_write(const void *buf, int n);
+void con_flush(uint32_t timeout_ms);
+int  con_connected(void);
+int  con_space(void);
+extern char ring[];
+extern uint32_t ring_w, ring_n;
+
+int con_up;
+uint32_t con_cmds;                          /* (tests) */
+static char line[96];
+static int ln;
+
+static void out(const char *s, int n)
+{
+    uint32_t t0 = ms_now();
+    if (!con_up || !con_connected()) return;
+    while (con_space() < n) {               /* the host takes it, or 2 s without progress: the rest is dropped */
+        con_poll(); wdt_feed();
+        if (ms_now() - t0 > 2000u) return;
+    }
+    con_write(s, n);
+}
+static void say(const char *fmt, ...)
+{
+    char b[320]; va_list ap; int n;
+    va_start(ap, fmt); n = vsnprintf_(b, (int)sizeof b - 2, fmt, ap); va_end(ap);
+    if (n > (int)sizeof b - 3) n = (int)sizeof b - 3;
+    b[n++] = '\r'; b[n++] = '\n';
+    out(b, n);
+}
+
+/* ---- ver / status / log */
+extern int eep_write_enable;
+extern int input_knobs_open;
+extern uint32_t input_key_reqs, input_ev_keys, input_ev_knobs, input_ev_touch;
+static void c_ver(void)
+{
+    say("open705 %s, API %d.%d, settings store EEP_WRITE_ENABLE=%d, bootloader %s (%x)", rt_version(), O705API_VERSION_MAJOR,
+        O705API_VERSION_MINOR, eep_write_enable, bl_text[0] ? bl_text : "-", bl_version);
+}
+static void c_status(void)
+{
+    char d[160];
+    rx_describe(d, sizeof d);
+    say("rx: %s", d);
+    { char sc[240]; rx_scope_describe(sc, sizeof sc); say("scope: %s", sc); }
+    say("panel: knobs %s (dialdiv %d), key requests %u, events keys %u knobs %u touch %u", input_knobs_open ? "open" : "closed (PWRS off)", input_dialdiv, input_key_reqs, input_ev_keys, input_ev_knobs, input_ev_touch);
+    say("caps: rx %u..%u Hz, rx %s, tx no (ban), eeprom store %s", RX_HZ_MIN, RX_HZ_MAX, "yes", eepcfg_active() ? "active" : "off");
+    say("boot: confirm() %d%s, bootloader %s, uptime %u s", bl_confirm_result, bl_confirm_result == -100 ? " (not yet)" : "", bl_text, ms_now() / 1000u);
+    say("settings: %s; sd: %s", eepcfg_source() == O705_SET_EEPROM ? "EEPROM block" : "built-in defaults (RAM)", sd_mounted ? "mounted" : "no card");
+}
+static void c_log(void)
+{
+    uint32_t n = ring_n, w = ring_w, start = n < 0x8000u ? 0 : w;
+    char b[128]; int k = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        char c = ring[(start + i) & 0x7FFFu];
+        b[k++] = c;
+        if (k == (int)sizeof b) { out(b, k); k = 0; }
+    }
+    if (k) out(b, k);
+}
+
+/* ---- screenshot (diag/m_shot.c: the topmost shown VDC5 plane, read only) */
+#define VDC5 0xFCFF7400u
+static const uint32_t plane_off[4] = { 0x200, 0x900, 0x300, 0x380 };          /* GR0..GR3, bottom first (diag/m_shot.c) */
+static uint8_t row[480 * 3 + 4];
+static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+static uint8_t b64_in[57]; static uint32_t b64_n;
+static void b64_line(void)
+{
+    static const char A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char l[80]; int n = 0;
+    if (!b64_n) return;
+    for (uint32_t i = 0; i < b64_n; i += 3) {
+        uint32_t left = b64_n - i, v = (uint32_t)b64_in[i] << 16 | (left > 1u ? (uint32_t)b64_in[i + 1] << 8 : 0u) | (left > 2u ? b64_in[i + 2] : 0u);
+        l[n++] = A[v >> 18]; l[n++] = A[(v >> 12) & 63u]; l[n++] = left > 1u ? A[(v >> 6) & 63u] : '='; l[n++] = left > 2u ? A[v & 63u] : '=';
+    }
+    l[n++] = '\r'; l[n++] = '\n'; b64_n = 0;
+    out(l, n);
+}
+static void sink(const uint8_t *d, uint32_t n) { while (n--) { b64_in[b64_n++] = *d++; if (b64_n == sizeof b64_in) b64_line(); } }
+static void c_shot(const char *arg)
+{
+    uint32_t base, stride, w, h, f6, rl, size, crc;
+    uint8_t hd[54];
+    if (REG8(0xFCFE0438u) & 0x02u) { say("screenshot: FAILED: the LCD controller has no clock"); return; }
+    {   /* which buffer (v07): default = the topmost plane shown; `plane N` = graphics plane N as its registers say; `front` = the
+         * front buffer LCD_FLIP writes (LCD_FB_ADDR, what plane 2 should scan); `back` = the application's back buffer */
+        int top = -1, want = -1;
+        char sub[8]; int n = 0;
+        while (arg[n] && arg[n] != ' ' && n < 7) { sub[n] = arg[n]; n++; }
+        sub[n] = 0;
+        if (streq(sub, "info")) {
+            for (int i = 0; i < 4; i++) {
+                uint32_t b = VDC5 + plane_off[i];
+                say("screenshot: plane %d: read %u, display select %u, base %08x, stride %u, %u x %u, format %u", i, REG32(b + 0x04) & 1u, REG32(b + 0x20) & 3u,
+                    REG32(b + 0x0C), (REG32(b + 0x10) >> 16) & 0x7FFFu, ((REG32(b + 0x1C) >> 16) & 0x7FFu) + 1u, ((REG32(b + 0x18) >> 16) & 0x7FFu) + 1u, REG32(b + 0x1C) >> 28);
+            }
+            say("screenshot: front buffer (LCD_FLIP target) %08x, application back buffer %08x", LCD_FB_ADDR, O705_LCD_BACK);
+        }
+        if (streq(sub, "plane")) { const char *p = arg + n; while (*p == ' ') p++; want = *p >= '0' && *p <= '3' ? *p - '0' : -2; if (want == -2) { say("usage: screenshot plane 0..3"); return; } }
+        for (int i = 0; i < 4; i++) { uint32_t b = VDC5 + plane_off[i]; if ((REG32(b + 0x04) & 1u) && (REG32(b + 0x20) & 3u) >= 2u && REG32(b + 0x0C) && (REG32(b + 0x10) >> 16)) top = i; }
+        if (want >= 0) top = want;
+        if (streq(sub, "front") || streq(sub, "back")) { base = streq(sub, "front") ? LCD_FB_ADDR : O705_LCD_BACK; stride = 2u * O705_LCD_W; w = O705_LCD_W; h = O705_LCD_H; f6 = 0; }
+        else {
+            if (top < 0) { say("screenshot: FAILED: no graphics plane is shown"); return; }
+            base = REG32(VDC5 + plane_off[top] + 0x0C); stride = (REG32(VDC5 + plane_off[top] + 0x10) >> 16) & 0x7FFFu;
+            h = ((REG32(VDC5 + plane_off[top] + 0x18) >> 16) & 0x7FFu) + 1u; f6 = REG32(VDC5 + plane_off[top] + 0x1C); w = ((f6 >> 16) & 0x7FFu) + 1u;
+            f6 &= 0xF0000000u;
+        }
+        if (streq(sub, "info")) { say("screenshot: shown plane base %08x, %u x %u, stride %u, format %u (plane %d)", base, w, h, stride, f6 >> 28, top); return; }
+        if (*sub && !streq(sub, "usb") && !streq(sub, "front") && !streq(sub, "back") && !streq(sub, "plane")) { say("usage: screenshot [usb|info|front|back|plane 0..3]      (alias shot; the product has no SD form)"); return; }
+        say("screenshot: source %s, base %08x", streq(sub, "front") ? "front buffer" : streq(sub, "back") ? "application back buffer" : want >= 0 ? "the plane asked for" : "topmost shown plane", base);
+    }
+    if ((f6 >> 28) != 0u || w > 480u || h > 480u || stride < 2u * w || base < 0x20000000u || base + stride * h > 0x20A00000u) {
+        say("screenshot: FAILED: the shown plane is not a 480-wide RGB565 frame buffer in RAM (base %08x %u x %u)", base, w, h); return;
+    }
+    rl = (3u * w + 3u) & ~3u; size = 54u + rl * h;
+    memset(hd, 0, 54);
+    hd[0] = 'B'; hd[1] = 'M'; put32(hd + 2, size); put32(hd + 10, 54); put32(hd + 14, 40); put32(hd + 18, w); put32(hd + 22, h);
+    hd[26] = 1; hd[28] = 24; put32(hd + 34, rl * h); put32(hd + 38, 2835); put32(hd + 42, 2835);
+    say("SHOT-BEGIN bmp %u %u %u", size, w, h);
+    b64_n = 0; crc = crc32_upd(0, hd, 54); sink(hd, 54);
+    for (uint32_t k = 0; k < h; k++) {
+        const uint8_t *p = (const uint8_t *)(base + stride * (h - 1u - k));
+        uint8_t *o = row;
+        for (uint32_t x = 0; x < w; x++, p += 2) {
+            uint32_t px = p[0] | (uint32_t)p[1] << 8;
+            *o++ = (uint8_t)((px & 31u) * 255u / 31u); *o++ = (uint8_t)(((px >> 5) & 63u) * 255u / 63u); *o++ = (uint8_t)((px >> 11) * 255u / 31u);
+        }
+        while ((uint32_t)(o - row) < rl) *o++ = 0;
+        crc = crc32_upd(crc, row, rl); sink(row, rl);
+        wdt_feed();
+    }
+    b64_line();
+    say("SHOT-END %u %08x", size, crc);
+    say("screenshot: %u x %u, frame buffer %08x -> USB console, BMP 24 bit %u bytes", w, h, base, size);
+}
+
+/* ---- bootmenu / reboot */
+static void leave(const char *why)
+{
+    int d = 0;
+    if (rx_running()) rx_command(O705_MSG_RX_STOP, 0, 0, &d);
+    say("%s: watchdog reset now", why);
+    for (uint32_t t0 = ms_now(); con_space() < 4096 && ms_now() - t0 < 300u; ) { con_poll(); wdt_feed(); }   /* (con_flush would starve the watchdog) */
+    log_printf("console: %s: receiver off, watchdog reset", why);
+    safe_state();
+    plat_reset();
+}
+static void c_bootmenu(void)
+{
+    static FIL f;
+    static const char txt[] = "stay-in-the-menu\r\n";
+    UINT wr = 0; int fr;
+    if (!sd_mounted) { say("bootmenu: FAILED: no SD card mounted - \\OPEN705\\CMD.TXT cannot be written (POWER held 3 s at power-on instead)"); return; }
+    f_mkdir("/OPEN705");
+    fr = f_open(&f, "/OPEN705/CMD.TXT", FA_WRITE | FA_CREATE_ALWAYS);
+    if (fr == FR_OK) { fr = f_write(&f, txt, sizeof txt - 1, &wr); if (f_close(&f) != FR_OK && fr == FR_OK) fr = FR_DISK_ERR; }
+    if (fr != FR_OK || wr != sizeof txt - 1) { say("bootmenu: FAILED: \\OPEN705\\CMD.TXT could not be written (FatFs %d)", fr); return; }
+    say("bootmenu: \\OPEN705\\CMD.TXT written - the bootloader stays in its menu after this restart (USB console)");
+    leave("bootmenu");
+}
+
+/* ---- `scope dump | ui` (v05): the last frame the RT-core put in the stream ring, and what the application did with the frames.
+ * The application's numbers are read straight from its variables (read only; a service aid, not an API). */
+extern uint8_t rx_scope_last[O705_SCOPE_BINS], rx_scope_last_span, rx_scope_last_flags; extern uint32_t rx_scope_last_seq;
+extern int rad_scope, rad_scope3d, rad_scope_ref, rad_scope_floor, rad_scope_range, rad_wf_speed, rad_3d_speed, rad_span, ui_cur;
+extern uint32_t rad_hist_lines, rad_scope_drawn, rad_scope_t_draw, rad_scope_frames, scope_records, scope_bad, gfx_flips, gfx_flip_px, rad_scope_us;
+extern uint8_t rad_scope_bins[O705_SCOPE_BINS], rad_hist_last[O705_SCOPE_BINS];
+static void stats(const char *what, const uint8_t *b)
+{
+    uint16_t h[256]; int mn = 255, mx = 0, med = 0, n = 0, distinct = 0;
+    for (int i = 0; i < 256; i++) h[i] = 0;
+    for (unsigned i = 0; i < O705_SCOPE_BINS; i++) { h[b[i]]++; if (b[i] < mn) mn = b[i]; if (b[i] > mx) mx = b[i]; }
+    for (int i = 0; i < 256; i++) distinct += h[i] != 0;
+    while (med < 255 && n + h[med] <= (int)O705_SCOPE_BINS / 2) n += h[med++];
+    say("%s: min %d median %d max %d, %d distinct values (0.5 dB a unit: %d dBFS median)", what, mn, med, mx, distinct, med / 2 - 160);
+}
+static void c_scope(const char *a)
+{
+    if (streq(a, "dump")) {
+        char l[8 * 3 * 4 + 8]; int k;
+        say("scope frame seq %u span %u flags %02x (header of the last frame the RT-core put in the ring)", rx_scope_last_seq, rx_scope_last_span, rx_scope_last_flags);
+        for (unsigned i = 0; i < O705_SCOPE_BINS; i += 24) {
+            k = 0;
+            for (unsigned j = i; j < i + 24 && j < O705_SCOPE_BINS; j++) k += snprintf_(l + k, (int)sizeof l - k, "%02x ", rx_scope_last[j]);
+            say("  %3u: %s", i, l);
+        }
+        stats("bins", rx_scope_last);
+    } else if (streq(a, "ui")) {
+        say("app: scope %s %s, screen %d, span %d, REF offset %d dB, floor %d (bin units), range index %d, speed 2D %d 3D %d", rad_scope ? "ON" : "off",
+            rad_scope3d ? "3D" : "2D", ui_cur, rad_span, rad_scope_ref, rad_scope_floor, rad_scope_range, rad_wf_speed, rad_3d_speed);
+        say("app: records taken %u (bad %u), frames %u, drawn %u, last drawn %u ms ago (draw %u us), waterfall lines pushed %u, LCD_FLIPs %u (%u px)",
+            scope_records, scope_bad, rad_scope_frames, rad_scope_drawn, rad_scope_t_draw ? ms_now() - rad_scope_t_draw : 0u, rad_scope_us, rad_hist_lines, gfx_flips, gfx_flip_px);
+        { extern uint32_t app_poll_us, app_poll_us_max, rad_3d_frames, rad_3d_px; say("app: pass %u us (longest %u us since the last `scope ui`), 3D frames %u (%u px last)", app_poll_us, app_poll_us_max, rad_3d_frames, rad_3d_px); app_poll_us_max = 0; }
+        { extern int rad_mpop, rad_mstep, rad_step; extern uint32_t rad_mpop_t, rad_mpop_opens, rad_mpop_closes, rad_mpop_timeouts, rad_mpop_resets;
+          say("app: MULTI pop-up %s (last activity %d ms ago), opened %u closed %u (by the 10 s time-out %u), activity %u; MULTI step %s%d Hz (VFO step %d)", rad_mpop ? "OPEN" : "closed",
+              rad_mpop ? (int)(ms_now() - rad_mpop_t) : -1, rad_mpop_opens, rad_mpop_closes, rad_mpop_timeouts, rad_mpop_resets, rad_mstep ? "" : "Auto ", rad_mstep ? rad_mstep : rad_step * 10, rad_step); }   /* v02 */
+        stats("app last frame", rad_scope_bins);
+        stats("app last waterfall line", rad_hist_last);
+    } else say("usage: scope dump | scope ui");
+}
+/* ---- v06: `dsp words | report` (the IF-DSP's state as the link sees it - compare with diag's `ifdsp words` / `ifdsp peek` on the
+ * same radio), `panel off|on` and `app pause|run` (bisect aids: stop the panel / supply polling, stop the application's drawing) */
+#include "ifdsp.h"
+int panel_off, app_paused;
+static void sayv(const char *fmt, ...) { char b[200]; va_list ap; va_start(ap, fmt); vsnprintf_(b, (int)sizeof b, fmt, ap); va_end(ap); say("%s", b); }
+extern int rx_pavg_db100(uint32_t f);       /* rx.c: 10 log10 of a positive float, hundredths of a dB */
+static void db_txt(char *o, int cap, uint32_t f, int how)   /* 20261216v07: float bits -> "-41.0" (how 1: a power, -1: an amplitude = 20 log10; 0: no reply) */
+{
+    int d;
+    if (!how) { snprintf_(o, cap, "none"); return; }
+    if (!(f & 0x7F800000u) || (f >> 31)) { snprintf_(o, cap, "-inf"); return; }
+    d = rx_pavg_db100(f) * (how < 0 ? 2 : 1);
+    d = d < 0 ? d - 5 : d + 5;                                  /* (tenths, rounded) */
+    snprintf_(o, cap, "%s%d.%d", d < 0 ? "-" : "", (d < 0 ? -d : d) / 100, ((d < 0 ? -d : d) / 10) % 10);
+}
+static void c_dsp(const char *a)
+{
+    if (streq(a, "words")) {
+        char l[120]; int k = 0;
+        for (int i = 0; i < IFD_NWORDS; i++) {
+            k += snprintf_(l + k, (int)sizeof l - k, "%08x ", ifd.w[i]);
+            if (i % 9 == 8 || i == IFD_NWORDS - 1) { say("  %s", l); k = 0; }
+        }
+        say("sent %u refused %u resent %u; status polls %u replies %u, raw %u", ifd.sent, ifd.refused, mif_resent, ifd.m.polls, ifd.m.replies, ifd.m.raw);
+    } else if (streq(a, "report")) {
+        if (!rx_running()) { say("dsp: the receiver is not running"); return; }
+        ifd_report(sayv);
+    } else if (streq(a, "bt")) {                /* 20261216v06: the headset mic (BT MOD, IC301 LIN1 -> SPORT0 A L) as our IF-DSP sees it:
+                                                 * E6E peak since the last read, E6F mean square (~0.5 s), E70 flags + words read (CONTRACT 7.1) */
+        uint32_t pk, ms, fl;
+        if (!rx_running()) { say("dsp: the receiver is not running"); return; }
+        if (!ifd_dbg_raw(0xE000006Eu, &pk) || !ifd_dbg_raw(0xE000006Fu, &ms) || !ifd_dbg_raw(0xE0000070u, &fl)) { say("dsp bt: no reply"); return; }
+        { union { uint32_t u; float f; } a1 = { pk }, a2 = { ms };
+          int p6 = (int)(a1.f * 1000000.0f), m9 = (int)(a2.f * 1.0e9f);
+          say("dsp bt: BT MOD peak %d.%06d FS (%08x), mean square %d e-9 (%08x); SPORT0 A %s, BTON %u, BTSEL %u, words read %u (word 00 %08x, 01 %08x)",
+              p6 / 1000000, p6 % 1000000, pk, m9, ms, fl >> 31 ? "ON" : "off", (unsigned)(fl >> 30) & 1u, (unsigned)(fl >> 29) & 1u, (unsigned)(fl & 0x1FFFFFFFu), ifd.w[0], ifd.w[1]); }
+        {   /* 20261216v07 (IF-DSP 25Q): the RMS of BT MOD in dBFS, the gain in effect (E71 = 80000000 | dB) and the BT term at the mix (E72 =
+             * E6F x gain^2, the level the transmit chain gets); then the chain's own readbacks (25O and before: E5A modulator input mean
+             * square re the mode's full scale, E5B / E5C limiter gain now / lowest since the key, E5F lowest after-modulator ALC bound).
+             * Speech wants about -20..-15 dBFS at the mix. A debug read while keyed is one link word (the monitor batch is off by default). */
+            uint32_t g = 0, mx = 0, mi = 0, l = 0, lm = 0, al = 0; char t1[16], t2[16], t3[16], t4[16], t5[16], t6[16];
+            int hg = ifd_dbg_raw(0xE0000071u, &g) && (g >> 31) && (g & 0x7FFFFF00u) == 0, hm = hg && ifd_dbg_raw(0xE0000072u, &mx);
+            int ha = ifd_dbg_raw(0xE000005Au, &mi), hl = ifd_dbg_raw(0xE000005Bu, &l), hlm = ifd_dbg_raw(0xE000005Cu, &lm), hal = ifd_dbg_raw(0xE000005Fu, &al);
+            db_txt(t1, sizeof t1, ms, 1); db_txt(t2, sizeof t2, mx, hm); db_txt(t3, sizeof t3, mi, ha);
+            db_txt(t4, sizeof t4, l, -hl); db_txt(t5, sizeof t5, lm, -hlm); db_txt(t6, sizeof t6, al, -hal);
+            if (hg) say("dsp bt: BT MOD RMS %s dBFS, gain +%u dB (E71 %08x) -> at the mix RMS %s dBFS (E72; speech wants about -20..-15)", t1, (unsigned)(g & 0xFFu), g, t2);
+            else say("dsp bt: BT MOD RMS %s dBFS; no gain word (E71 %08x): an IF-DSP image before 25Q (BT MOD x 1.0 into the mix)", t1, g);
+            say("dsp bt: transmit chain: modulator input %s dBFS (E5A), limiter %s dB now (E5B), lowest %s dB (E5C), ALC bound lowest %s dB (E5F)", t3, t4, t5, t6);
+        }
+    } else say("usage: dsp words | dsp report | dsp bt");
+}
+/* ---- v08: `touch` - the last touch sample as the RT-core read it (raw 12-bit X / Y of IC41, its screen point by ICOM's conversion
+ * with the table in use: this radio's from the EEPROM or the stock one - 20261216v04) and what the application hit with its last
+ * touch-down; the last panel key events (read only, a service aid) */
+extern uint16_t input_t_raw[2]; extern int input_t_xy[2]; extern uint32_t input_t_ms, input_t_downs;
+extern uint16_t input_kh_code[8]; extern uint8_t input_kh_act[8]; extern uint32_t input_kh_ms[8], input_kh_n;
+extern int ui_last_touch[6]; extern const char *ui_last_touch_text;
+int rad_console_freq(const char *arg, char *o, int cap);       /* app/radio.c (v23) */
+int rad_console_span(const char *arg, char *o, int cap), rad_console_ref(const char *arg, char *o, int cap);   /* app/radio.c (v24) */
+static void c_touch(void)
+{
+    const uint16_t *t = cal_touch();
+    say("touch: last sample raw X %u Y %u (0x%x / 0x%x) -> screen %d, %d, %u ms ago; touch-downs %u",
+        input_t_raw[0], input_t_raw[1], input_t_raw[0], input_t_raw[1], input_t_xy[0], input_t_xy[1], input_t_ms ? ms_now() - input_t_ms : 0u, input_t_downs);
+    say("touch: calibration %s t=%03x %03x %03x %03x %03x %03x %03x %03x (ICOM's: points 25 px inside the edges, x 25 / 454, y 25 / 246)",
+        cal_touch_from_eeprom() ? "from EEPROM (this radio's)" : "stock defaults", t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]);
+    say("touch: app's last touch-down at %d, %d on screen %d: widget %d type %d tap action %d text '%s'", ui_last_touch[0], ui_last_touch[1], ui_last_touch[2],
+        ui_last_touch[3], ui_last_touch[4], ui_last_touch[5], ui_last_touch_text ? ui_last_touch_text : "");
+    for (uint32_t i = input_kh_n > 8 ? input_kh_n - 8 : 0; i < input_kh_n; i++)
+        say("key: code %02x %s at %u ms", input_kh_code[i & 7u], input_kh_act[i & 7u] == 0 ? "PRESS" : input_kh_act[i & 7u] == 1 ? "HOLD" : "RELEASE", input_kh_ms[i & 7u]);
+}
+static void prompt(void) { out("fw> ", 4); }
+static void run(char *l)
+{
+    char *a;
+    while (*l == ' ') l++;
+    for (a = l; *a && *a != ' '; a++) { }
+    if (*a) { *a++ = 0; while (*a == ' ') a++; }
+    con_cmds++;
+    if (!*l) { prompt(); return; }
+    if (streq(l, "ver") || streq(l, "version")) c_ver();
+    else if (streq(l, "status")) c_status();
+    else if (streq(l, "log")) c_log();
+    else if (streq(l, "screenshot") || streq(l, "shot")) c_shot(a);
+    else if (streq(l, "bootmenu") || streq(l, "blmenu")) c_bootmenu();
+    else if (streq(l, "reboot")) leave("reboot");
+    else if (streq(l, "touch")) c_touch();
+    else if (streq(l, "cw")) { char d[300]; if (streq(a, "on") || streq(a, "off")) cw_practice(streq(a, "on")); cw_describe(d, sizeof d); say("cw: %s", d); }
+    else if (streq(l, "rx") && streq(a, "restart")) { if (!rx_running()) say("rx: not running"); else { int r; tx_link_main++; r = rx_restart(4); tx_link_main--; say("rx: restarted, status %d", r); } }
+    else if (streq(l, "rx") && (streq(a, "mute on") || streq(a, "mute off"))) {   /* v07: the speaker from the console (night rule of the bench; the app's MUTE state is not changed) */
+        uint8_t v = streq(a, "mute on"); int d = 0, r = rx_command(O705_MSG_SET_MUTE, &v, 1, &d);
+        say("rx: mute %s: status %d", v ? "on" : "off", r);
+    }
+    else if (streq(l, "rx") && a[0] == 'e' && a[1] == 'q' && (!a[2] || a[2] == ' ')) { char d[240]; rx_eq_console(a + 2, d, sizeof d); say("%s", d); }   /* v21: the receive equalizer */
+    else if (streq(l, "poweroff")) { say("poweroff: deep standby now (wake: POWER key)"); out("=DONE\r\n\r\n", 9); power_off("console poweroff"); }
+    else if (streq(l, "charger")) { static char d[1400]; char *s0 = d; pw_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261216: the charge manager (power.c) */
+    else if (streq(l, "scope")) c_scope(a);
+    else if (streq(l, "dsp")) c_dsp(a);
+    else if (streq(l, "panel") && (streq(a, "off") || streq(a, "on"))) { panel_off = streq(a, "off"); say("panel: key / touch / supply polling %s", panel_off ? "OFF (POWER key and knobs only)" : "on"); }
+    else if (streq(l, "tx")) {                                    /* v13: the transmit client (tx.c tx_console: through the API path, every check / interlock) */
+        static char d[3200]; char *s0 = d;                        /* (v17: 2400, the mic monitor's split line; v22: 3200, the 23Y blank line) */
+        tx_console(a, d, sizeof d);
+        for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; }
+    }
+    else if (streq(l, "freq")) { char d[200]; rad_console_freq(a, d, sizeof d); say("%s", d); }   /* v23: tune as the UI does */
+    else if (streq(l, "span")) { char d[240]; rad_console_span(a, d, sizeof d); say("%s", d); }   /* v24: the scope span as the SPAN key */
+    else if (streq(l, "ref")) { char d[120]; rad_console_ref(a, d, sizeof d); say("%s", d); }     /* v24: the scope REF offset */
+    else if (streq(l, "digi") || streq(l, "iq") || streq(l, "utc")) {          /* M3: fw/dg dg_console, rtcore/iq.c, rtcore/utc.c */
+        static char d[2048]; char *s0 = d;
+        if (streq(l, "digi") && streq(a, "selftest")) dg_selftest(d, sizeof d);      /* (M3-LEAD: NEON FFT check) */
+        else if (streq(l, "digi")) dg_console(a, d, sizeof d); else if (streq(l, "iq")) iq_console(a, d, sizeof d); else utc_console(a, d, sizeof d);
+        for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; }
+    }
+    else if (streq(l, "civ") && streq(a, "on")) { say(usbcon_civ_on() ? "civ: this port is now the CI-V / framed API port (address A4) until DTR drops; a non-protocol byte gives the console back" : "civ: FAILED: no session slot"); }   /* M4 fallback */
+    else if (streq(l, "ext")) { char d[1200]; char *s0 = d; ext_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4: `ext status` */
+    else if (streq(l, "wlan")) { char d[900]; char *s0 = d; wlansvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 WP-C: `wlan status` (never a secret) */
+    else if (streq(l, "bt")) { char d[1600]; char *s0 = d; btsvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 BT: `bt status|on|off|discoverable` (RAM only, never the PIN) */
+    else if (streq(l, "app") && (streq(a, "pause") || streq(a, "run"))) { app_paused = streq(a, "pause"); say("app: %s", app_paused ? "PAUSED (no events taken, nothing drawn)" : "running"); }
+    else if (streq(l, "help") || streq(l, "?")) say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status   (service console)");
+    else say("unknown command '%s' (help)", l);
+    out("=DONE\r\n\r\n", 9);
+    prompt();
+}
+
+void console_init(void)
+{
+    con_up = con_init() == 0;
+    log_printf("console: USB CDC service console %s", con_up ? "up (ver, status, log, screenshot, bootmenu, reboot)" : "NOT up (USB0 controller)");
+}
+void console_poll(void)
+{
+    char c[64]; int n;
+    static int was;
+    if (!con_up) return;
+    con_poll();
+    if (usbcon_fallback) return;                                   /* M4: `civ on` - the port is the CI-V / API engine's (usbcon.c) */
+    if (con_connected() != was) { was = con_connected(); if (was) { say("open705 %s service console (help)", rt_version()); prompt(); } }
+    n = con_read(c, sizeof c);
+    for (int i = 0; i < n; i++) {
+        if (c[i] == '\r' || c[i] == '\n') { out("\r\n", 2); line[ln] = 0; ln = 0; run(line); }
+        else if (c[i] == 0x7F || c[i] == 0x08) { if (ln) { ln--; out("\b \b", 3); } }
+        else if (c[i] >= 0x20 && c[i] < 0x7F && ln < (int)sizeof line - 1) { line[ln++] = c[i]; out(&c[i], 1); }
+    }
+}

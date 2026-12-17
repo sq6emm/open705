@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Top level menu</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 960px; height: 544px; box-sizing: border-box; background: #0B0F14; color: #E8EEF4; font-family: 'IBM Plex Sans Condensed', sans-serif; display: flex; flex-direction: column">
+
+<div style="height: 48px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 16px; border-bottom: 1px solid #243040; font-size: 22px">
+<span style="font-weight: 600">MENU</span>
+<span style="color: #93A1B2">page 1 of 2</span>
+<span style="flex-grow: 1"></span>
+<span style="color: #93A1B2; font-size: 20px">VFO A <span style="font-family: 'IBM Plex Mono', monospace; color: #E8EEF4">10 368.100.00</span> USB</span>
+</div>
+
+<div style="height: 420px; box-sizing: border-box; padding: 12px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{ tiles }}" as="t" hint-placeholder-count="8">
+<button style="box-sizing: border-box; padding: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; background: #121923; border: 2px solid {{ t.edge }}; border-radius: 8px; color: #E8EEF4; font-family: 'IBM Plex Sans Condensed', sans-serif; text-align: left">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 18px; color: #93A1B2">{{ t.n }}</span>
+<span style="font-size: 32px; font-weight: 600; color: {{ t.ink }}">{{ t.name }}</span>
+<span style="flex-grow: 1"></span>
+<span style="font-size: 19px; color: #B9C4D0">{{ t.l1 }}</span>
+<span style="font-size: 19px; color: #93A1B2">{{ t.l2 }}</span>
+</button>
+</sc-for>
+</div>
+
+<div style="height: 76px; box-sizing: border-box; padding: 8px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; border-top: 1px solid #243040">
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 22px 'IBM Plex Sans Condensed', sans-serif">BACK</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 22px 'IBM Plex Sans Condensed', sans-serif">PAGE 2</button>
+<span></span>
+<span></span>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 22px 'IBM Plex Sans Condensed', sans-serif">SEARCH</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 22px 'IBM Plex Sans Condensed', sans-serif">ABOUT</button>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":544}}'>
+class Component extends DCLogic {
+renderVals() {
+var tiles = [
+{ n: '1', name: 'RADIO', l1: 'Mode, filters, AGC', l2: 'NB · NR · notch' },
+{ n: '2', name: 'XVTR', l1: '10G active', l2: '9 profiles · SEQ on', hot: true },
+{ n: '3', name: 'SCOPE', l1: 'Span 100 kHz', l2: 'Waterfall mid' },
+{ n: '4', name: 'TX', l1: 'Power, mic, comp', l2: 'IF drive limit 0.5 W' },
+{ n: '5', name: 'MEMORY', l1: 'Channels, band stack', l2: 'SD import / export' },
+{ n: '6', name: 'REF / GPS', l1: 'GPS locked', l2: 'Locator · UTC' },
+{ n: '7', name: 'CONNECT', l1: 'USB · WLAN · LAN', l2: 'CI-V · audio stream' },
+{ n: '8', name: 'SYSTEM', l1: 'Display, keys, SD', l2: 'Firmware update' }
+];
+return { tiles: tiles.map(function (t) {
+t.edge = t.hot ? '#FFB224' : '#243040';
+t.ink = t.hot ? '#FFB224' : '#E8EEF4';
+return t;
+}) };
+}
+}
+</script>
+</body>
+</html>

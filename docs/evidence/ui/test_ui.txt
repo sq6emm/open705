@@ -1,0 +1,13 @@
+PASS ui/stockref    {"steps": {"init": 129, "layer": 25, "start": 12}, "secs": 4.4}
+PASS ui/id          {"writes_a0": 0, "writes_a1": [["PIBC", 3, 6208], ["PIBC", 5, 16], ["PIBC", 7, 512], ["PIBC", 3, 0], ["PIBC", 5, 0], ["PIBC", 7, 0]], "secs": 0.4}
+PASS ui/lcd0        {"vdc5": [], "vdc5_ones": [], "pixels": true, "clean": [], "wdt_gap_ms": 5.2, "secs": 0.8}
+PASS ui/lcd1        {"frames": ["fba4a4fe", "fc000037fe", "fc0d0afe", "fc0c3ffe", "fc000041fe", "fc000037fe", "fc00002dfe", "fc000000fe", "fba3a3fe"], "clean": [], "lit": 55, "up": 65, "white": [255, 255, 255], "vdc5": [], "secs": 0.4}
+PASS ui/lcdargs     {"r_bad": "bad00002", "r_lvl": "bad00002", "lit": 40, "second_run_vdc5_diff": [], "secs": 0.5}
+PASS ui/lcddead     {"r0": "bad00004", "bytes_sent": 0, "secs": 0.4}
+PASS ui/panel0      {"xy": true, "cmds": [144, 208], "clean": [], "secs": 1.0}
+PASS ui/panel1      {"frames": ["fba3a3fe", "fba4a4fe", "fc000000fe", "fc000028fe", "fc0b0cfe", "fc0c3ffe", "fc0d0afe"], "clean": [], "secs": 0.9}
+PASS ui/panel2      {"refused": true, "idle": {"MDAT": 0, "MCK": 0, "RFSTB": 0, "PASTB": 0, "RESL": 0, "DRESD": 0, "DSP_PD": 0, "DRESDD": 0, "SCTXS": 0, "TRAS": 0, "RXS": 0, "VRXS": 0, "URXS": 0, "PSVS": 1, "PWRS": 1}, "clean": [], "events": ["sub-CPU mode 2", "backlight 40", "PWRS on", "PWRS off", "backlight 0", "sub-CPU standby"], "frames": ["fba3a3fe", "fba4a4fe", "fc000000fe", "fc000028fe", "fc0b0cfe", "fc0c3ffe", "fc0d0afe", "fc0ee6ccb98d74483519fe"], "secs": 1.8}
+PASS ui/wdt         {"parts": [true, true], "secs": 0.9}
+PASS ui/mismatch    {"r0": "bad00001", "writes": 0, "secs": 0.4}
+PASS ui/stockreplay {"ports": true, "tx": 0, "rx": 6, "init_same": true, "tx_ports_same": true, "tx_scif_same": true, "stock_frames": true, "secs": 2.6}
+TOTAL ui: 12/12 passed

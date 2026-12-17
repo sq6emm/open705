@@ -1,0 +1,1328 @@
+/* open705 product firmware (from diag m_settings.c 0.8J-0.8L, M1.5) - the settings menu: groups -> items -> value editors (touch + MULTI), every setting
+ * stored in \OPEN705\RADIO.CFG and written back by the menu atomically: RADIO.TMP written and read back, the old file renamed to
+ * RADIO.BAK, RADIO.TMP renamed to RADIO.CFG. Lines the menu does not manage (comments, freq=, dsp= of a hand edit, unknown keys)
+ * are kept as they are; a managed key gets its line replaced in place (later duplicates dropped), new ones are appended.
+ * Screens: MENU (group tiles), GROUP (the items of a group: the list widget), EDIT (one value: big -/+ keys, MULTI turns,
+ * MULTI push = OK, CANCEL = the value before). Values apply at once (the receiver shows the effect); CANCEL restores.
+ * v12: Receiver > TX enable (the RT-core's txenable: RAM only, off at every power-on, never stored here), RF power (txpower), TX time-out
+ * (txtimeout, RT-core, RAM), Transmit (state, read only); CW keyer > Break-in (cwbkin). The transverters' TX inhibit stays fixed.
+ * v15: Receiver > Mic gain (micgain, stored; sent to the RT-core as txmicgain = word 58 byte 0, 50 % = 0x80; v19 default 25 % = 0x40).
+ * v19: the "630 m TX" item (25 % cap) is gone: TX at any frequency, outside the standard bands only a warning (radio.c).
+ * v20: Receiver > TX bandwidth (ssbbw, stored; 2.1 / 2.4 kHz, default 2.4: sent to the RT-core as txbw = the IF-DSP 23U SSB low pass, 7E 06).
+ * v21: the Equalizer group (11th tile): TX EQ on/off + low 200 Hz / mid 1 kHz / high 2 kHz, RX EQ on/off + low 200 Hz / mid 1 kHz / high
+ * 2.5 kHz (-10..+10 dB, 1 dB steps; default off, 0 dB), Mic noise gate (default on). Stored as eqtx / eqtxl / eqtxm / eqtxh / eqrx /
+ * eqrxl / eqrxm / eqrxh / micgate; sent to the RT-core as txeq / rxeq "on,L,M,H" and txgate (IF-DSP 23W 7E 08 / 7E 09 / 7E 07).
+ * M4 (owner decision D1: every setting in the MENU, no file on the card): the WLAN group (WLAN on/off, SSID, Password, Security, TCP
+ * port, TCP control, CI-V PTT, Status) and the Bluetooth group (Bluetooth on/off, Name, PIN, Control, CI-V PTT, Status). Their keys
+ * (wlan / wlanssid / wlanpass / wlansec / wlanport / wlanctrl / wlanptt, bt / btname / btpin / btctrl / btptt) belong to the RT-core:
+ * a change is sent with SETTINGS_PUT at OK (or when the menu is left) and the RT-core stores it and applies it at once (join again /
+ * off / new port / new policy). The password and the PIN are never read back (SETTINGS_GET answers "***"): the editor starts empty
+ * and shows them masked; Status rows = SETTINGS_GET wlanstat / btstat every second while the group is shown. The text editor
+ * takes up to 63 characters of the printable ASCII set (the XVTR name keeps its 9-character set without ','). */
+#include "ui.h"
+
+int *rad_cfg_int(const char *k);            /* m_radio.c: start values without a live variable */
+void m_ui_cmd(char *arg);
+char *rad_cfg_img(int fpga, uint32_t **crc);
+
+int set_grp, set_dirty;
+struct xvtr ui_xv[4];
+int ui_xv_cur;
+
+enum { K_ENUM, K_INT, K_BOOL, K_ACT, K_RO, K_STR, K_IMG };
+enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
+static const char *const grp_name[G_N] = { "Display", "Audio", "Receiver", "Scope", "Meters", "Bands / Stacks", "Transverters", "Calibration",
+                                           "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth" };
+enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
+       I_AFSTART, I_MUTESTART, I_AFLIMIT, I_USBAF, I_BOOTMUTE,
+       I_AGC, I_STEP, I_MSTEP, I_DIAL, I_PRE, I_ATT, I_NB, I_NR, I_VFO, I_VFOCOPY, I_RX, I_TX, I_AUTO, I_RUNALL, I_PRIME, I_RESTART,
+       I_SCOPE, I_SCOPEAUTO, I_3D, I_WFMAP, I_RANGE, I_WFSPEED, I_3DSPEED, I_ACC, I_SMOOTH, I_SPAN, I_REF, I_RATE, I_EDGE,
+       I_MSEL, I_MSTYLE, I_MDYN, I_MRATE, I_PEP, I_DBM,
+       I_BANDSEL, I_FINP, I_STACK,                                  /* I_STACK + band: read-only */
+       I_XPROF = I_STACK + RAD_NBAND, I_XNAME, I_XRFLO, I_XRFHI, I_XIF, I_XERR, I_XPWR, I_XTX, I_XSCREEN,
+       I_CALSRC, I_CAL,                                             /* I_CAL + row: read-only */
+       I_TIMEH = I_CAL + 16, I_TIMEM, I_FW, I_DSPRUN, I_DSPIMG, I_FPGAIMG, I_SAVE,
+       I_DIAGPG, I_TLOG, I_UIRELOAD, I_UIEXPORT, I_UIERR,
+       I_CWPRAC, I_CWMODE, I_CWWPM, I_CWWT, I_CWRATIO, I_CWREV, I_CWPITCH, I_CWLVL, I_CWTONE, I_BOOTMENU, I_RESTORE, I_APIV, I_WIDESPAN, I_3DROWS, I_3DDEPTH, I_3DAMP,
+       I_TXEN, I_TXPWR, I_TXTMO, I_CWBKIN, I_MICG, I_TXBW,
+       I_EQTXON, I_EQTXL, I_EQTXM, I_EQTXH, I_EQRXON, I_EQRXL, I_EQRXM, I_EQRXH, I_MGATE, I_FIL,
+       I_WLON, I_WLSSID, I_WLPASS, I_WLSEC, I_WLPORT, I_WLCTRL, I_WLPTT, I_WLSTAT, I_WLSCAN, I_WLAPSSID, I_WLAPPASS, I_WLAPSEC, I_WLAPCH, I_BTON, I_BTNAME, I_BTPIN, I_BTCTRL, I_BTPTT, I_BTSTAT,
+       I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT, I_NITEMS };   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
+#define NET_ID(id) ((id) >= I_WLON && (id) <= I_HSSTAT)   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
+#define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
+#define EQ_B(id) (((id) - I_EQTXL) % 4)                             /* v21: band of I_EQTXL..H / I_EQRXL..H (0 low, 1 mid, 2 high) */   /* (v12: transmit; v15: mic gain; v17 had I_TX630, the 630 m cap: gone in v19; v20: TX bandwidth) */
+struct item { uint8_t g, kind; uint16_t id; const char *name, *key; };
+static struct item it[I_NITEMS]; static int n_it;
+static void add(int g, int kind, int id, const char *name, const char *key) { if (n_it < I_NITEMS) { it[n_it].g = (uint8_t)g; it[n_it].kind = (uint8_t)kind; it[n_it].id = (uint16_t)id; it[n_it].name = name; it[n_it].key = key; n_it++; } }
+static const char *const band_label[RAD_NBAND] = { "630m", "160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "4m", "2m", "70cm" };
+static char cal_name[16][12];
+static void build(void)
+{
+    if (n_it) return;
+    /* M1.5 (product): the diag items that need a file system, the console or ICOM's chain (layout set, autostart, tests at
+     * power-on, ADC priming, image files, touch log, diagnostic pages, RTC) are not here; CW keyer and System items are new */
+    add(G_DISPLAY, K_ENUM, I_BL, "Backlight", "bl"); add(G_DISPLAY, K_ENUM, I_THEME, "Theme", "theme"); add(G_DISPLAY, K_ENUM, I_HOME, "Home screen", "home");
+    add(G_DISPLAY, K_BOOL, I_AA, "Anti-aliasing", "aa");
+    add(G_AUDIO, K_INT, I_AFSTART, "AF at start", "af"); add(G_AUDIO, K_BOOL, I_MUTESTART, "Muted at start", "mute");
+    add(G_AUDIO, K_ENUM, I_AFLIMIT, "AF limit", "aflimit");
+    add(G_AUDIO, K_BOOL, I_BOOTMUTE, "Start muted", "bootmute");    /* the night rule: on = after power-on AF 0 + MUTE (off by default since 20261215v06) */
+    add(G_RX, K_ENUM, I_AGC, "AGC", "agc"); add(G_RX, K_ENUM, I_STEP, "Tuning step", "step"); add(G_RX, K_ENUM, I_MSTEP, "MULTI step", "mstep"); add(G_RX, K_ENUM, I_DIAL, "Dial speed", "dialdiv");
+    add(G_RX, K_BOOL, I_PRE, "P.AMP", 0); add(G_RX, K_BOOL, I_ATT, "ATT", 0); add(G_RX, K_BOOL, I_NB, "NB", 0); add(G_RX, K_BOOL, I_NR, "NR", 0);
+    add(G_RX, K_ACT, I_VFO, "VFO A <-> B", 0); add(G_RX, K_ACT, I_VFOCOPY, "A = B", 0); add(G_RX, K_ACT, I_RX, "Receiver", 0);
+    add(G_RX, K_BOOL, I_TXEN, "TX enable", 0);                     /* v12: the RT-core's txenable - RAM only, off at every power-on */
+    add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, "Mic gain", "micgain"); add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */
+    add(G_RX, K_ENUM, I_TXTMO, "TX time-out", 0);
+    add(G_RX, K_RO, I_TX, "Transmit", 0);
+    add(G_SCOPE, K_BOOL, I_SCOPE, "Scope", 0); add(G_SCOPE, K_BOOL, I_SCOPEAUTO, "Start with the receiver", "scopeauto"); add(G_SCOPE, K_ENUM, I_3D, "Waterfall", "scope3d");
+    add(G_SCOPE, K_ENUM, I_WFMAP, "Colour map", "wfmap"); add(G_SCOPE, K_ENUM, I_RANGE, "Display range", "range");
+    add(G_SCOPE, K_ENUM, I_WFSPEED, "Speed (2D)", "wfspeed"); add(G_SCOPE, K_ENUM, I_3DSPEED, "Speed (3D)", "speed3d");
+    add(G_SCOPE, K_ENUM, I_ACC, "History line", "scopeacc"); add(G_SCOPE, K_ENUM, I_SMOOTH, "Trace smoothing", "smooth"); add(G_SCOPE, K_ENUM, I_SPAN, "Span", 0);
+    add(G_SCOPE, K_INT, I_REF, "REF offset", 0); add(G_SCOPE, K_ENUM, I_RATE, "Frame rate", 0);
+    add(G_SCOPE, K_ENUM, I_3DROWS, "3D rows", "rows3d"); add(G_SCOPE, K_ENUM, I_3DDEPTH, "3D depth", "depth3d"); add(G_SCOPE, K_ENUM, I_3DAMP, "3D height", "amp3d");
+    add(G_METERS, K_ENUM, I_MSEL, "Meter shown", 0); add(G_METERS, K_ENUM, I_MSTYLE, "Style", "meterstyle"); add(G_METERS, K_ENUM, I_MDYN, "Movement", "meterdyn");
+    add(G_METERS, K_BOOL, I_PEP, "Po peak (PEP)", "pep"); add(G_METERS, K_BOOL, I_DBM, "S-meter dBm", "smeterdbm");
+    add(G_BANDS, K_ACT, I_BANDSEL, "Band select", 0); add(G_BANDS, K_ACT, I_FINP, "Frequency entry", 0);
+    for (int b = 0; b < RAD_NBAND; b++) add(G_BANDS, K_RO, I_STACK + b, band_label[b], 0);
+    add(G_XVTR, K_ENUM, I_XPROF, "Profile", 0); add(G_XVTR, K_STR, I_XNAME, "Name", "xvtr"); add(G_XVTR, K_INT, I_XRFLO, "RF from (kHz)", "xvtr");
+    add(G_XVTR, K_INT, I_XRFHI, "RF to (kHz)", "xvtr"); add(G_XVTR, K_INT, I_XIF, "Radio IF (kHz)", "xvtr"); add(G_XVTR, K_INT, I_XERR, "LO error (Hz)", "xvtr");
+    add(G_XVTR, K_INT, I_XPWR, "Power limit (mW)", "xvtr"); add(G_XVTR, K_RO, I_XTX, "Transmit", 0); add(G_XVTR, K_ACT, I_XSCREEN, "Profile screen", 0);
+    add(G_CAL, K_RO, I_CALSRC, "S-meter table", 0);
+    for (int r = 0; r < smeter_cal_rows() && r < 16; r++) {
+        uint32_t hi; int off, pre, att;
+        smeter_cal_get(r, &hi, &off, &pre, &att);
+        if (hi == 0xFFFFFFFFu) snprintf_(cal_name[r], sizeof cal_name[r], "above");
+        else if (hi < 1000000u) snprintf_(cal_name[r], sizeof cal_name[r], "<= %u kHz", hi / 1000u);
+        else if (hi % 1000000u) snprintf_(cal_name[r], sizeof cal_name[r], "<= %u.%u MHz", hi / 1000000u, hi / 100000u % 10u);
+        else snprintf_(cal_name[r], sizeof cal_name[r], "<= %u MHz", hi / 1000000u);
+        add(G_CAL, K_RO, I_CAL + r, cal_name[r], 0);
+    }
+    add(G_SYSTEM, K_RO, I_FW, "Firmware", 0); add(G_SYSTEM, K_RO, I_APIV, "API", 0); add(G_SYSTEM, K_RO, I_DSPRUN, "IF-DSP running", 0);
+    add(G_SYSTEM, K_ACT, I_SAVE, "Keep settings", 0); add(G_SYSTEM, K_ACT, I_BOOTMENU, "Boot menu (restart)", 0);
+    add(G_SYSTEM, K_RO, I_RESTORE, "Restore ICOM", 0); add(G_SYSTEM, K_ACT, I_UIRELOAD, "Reload layouts", 0); add(G_SYSTEM, K_RO, I_UIERR, "Layout errors", 0);
+    add(G_SYSTEM, K_RO, I_CHG, "Charger", 0);                      /* 20261216: the charge manager's state (EV_POWER, radio.c) */
+    add(G_DIAG, K_BOOL, I_CWPRAC, "Practice (side tone)", "cwprac"); add(G_DIAG, K_ENUM, I_CWMODE, "Keyer mode", "cwmode");
+    add(G_DIAG, K_INT, I_CWWPM, "Speed (wpm)", "cwwpm"); add(G_DIAG, K_INT, I_CWWT, "Weight", "cwweight"); add(G_DIAG, K_INT, I_CWRATIO, "Dot / dash ratio", "cwratio");
+    add(G_DIAG, K_BOOL, I_CWREV, "Paddle reverse", "cwrev"); add(G_DIAG, K_INT, I_CWPITCH, "Pitch (Hz)", "cwpitch"); add(G_DIAG, K_INT, I_CWLVL, "Level (%)", "cwlevel");
+    add(G_DIAG, K_INT, I_CWBKIN, "Break-in (semi)", "cwbkin");    /* v12: 0 = off (PTT only), else the delay x 10 ms */
+    add(G_DIAG, K_RO, I_CWTONE, "Side tone by", 0);
+    add(G_EQ, K_BOOL, I_EQTXON, "TX EQ (mic)", "eqtx"); add(G_EQ, K_INT, I_EQTXL, "TX low 200 Hz", "eqtxl");   /* v21 */
+    add(G_EQ, K_INT, I_EQTXM, "TX mid 1 kHz", "eqtxm"); add(G_EQ, K_INT, I_EQTXH, "TX high 2 kHz", "eqtxh");
+    add(G_EQ, K_BOOL, I_MGATE, "Mic noise gate", "micgate");
+    add(G_EQ, K_BOOL, I_EQRXON, "RX EQ (speaker)", "eqrx"); add(G_EQ, K_INT, I_EQRXL, "RX low 200 Hz", "eqrxl");
+    add(G_EQ, K_INT, I_EQRXM, "RX mid 1 kHz", "eqrxm"); add(G_EQ, K_INT, I_EQRXH, "RX high 2.5 kHz", "eqrxh");
+    add(G_HIDE, K_ENUM, I_FIL, "Filter", 0);
+    /* M4: the keys of these are the RT-core's (net_put below), not the managed list: no key here. v04: Mode (off / station /
+     * access point) first, then the rows of the mode only (wl_shown), the TCP rows in both, Status last */
+    add(G_WLAN, K_ENUM, I_WLON, "Mode", 0); add(G_WLAN, K_ENUM, I_WLSCAN, "Search networks", 0);
+    add(G_WLAN, K_STR, I_WLSSID, "SSID", 0); add(G_WLAN, K_STR, I_WLPASS, "Password", 0); add(G_WLAN, K_ENUM, I_WLSEC, "Security", 0);
+    add(G_WLAN, K_STR, I_WLAPSSID, "AP SSID", 0); add(G_WLAN, K_STR, I_WLAPPASS, "AP password", 0); add(G_WLAN, K_ENUM, I_WLAPSEC, "AP security", 0);
+    add(G_WLAN, K_INT, I_WLAPCH, "AP channel", 0);
+    add(G_WLAN, K_INT, I_WLPORT, "TCP port", 0); add(G_WLAN, K_BOOL, I_WLCTRL, "TCP control", 0);
+    add(G_WLAN, K_BOOL, I_WLPTT, "CI-V PTT", 0); add(G_WLAN, K_RO, I_WLSTAT, "Status", 0);
+    add(G_BT, K_BOOL, I_BTON, "Bluetooth", 0); add(G_BT, K_STR, I_BTNAME, "Name", 0); add(G_BT, K_STR, I_BTPIN, "PIN", 0);
+    add(G_BT, K_BOOL, I_BTCTRL, "Control", 0); add(G_BT, K_BOOL, I_BTPTT, "CI-V PTT", 0); add(G_BT, K_RO, I_BTSTAT, "Status", 0);                       /* v24: the MULTI pop-up's FIL1..3 (the mode's filter, as the FIL key) */
+    add(G_BT, K_ACT, I_BTHS, "Headset", 0);                        /* 20261216v05: MENU > Bluetooth > Headset (the RT-core's bths* keys) */
+    add(G_BTHS, K_ENUM, I_HSSCAN, "Search", 0); add(G_BTHS, K_ACT, I_HSCONN, "Connect", 0); add(G_BTHS, K_ACT, I_HSDISC, "Disconnect", 0);
+    add(G_BTHS, K_BOOL, I_HSAUTO, "Auto connect", 0); add(G_BTHS, K_ENUM, I_HSAF, "Audio", 0); add(G_BTHS, K_INT, I_HSLVL, "AF level", 0);
+    add(G_BTHS, K_INT, I_HSMIC, "Mic gain (dB)", 0);                /* 20261216v07: bthsmic, the IF-DSP's BT MOD gain (7E 0A) */
+    add(G_BTHS, K_ENUM, I_HSPTT, "PTT", 0); add(G_BTHS, K_ENUM, I_HSTOT, "PTT time-out", 0); add(G_BTHS, K_ENUM, I_HSIDLE, "Audio off after", 0);
+    add(G_BTHS, K_RO, I_HSSTAT, "Status", 0);
+}
+/* v24: the QUICK list (the GROUP screen with set_grp = G_QUICK) and the MULTI pop-up's lists: item ids, looked up in it[] */
+static const uint16_t quick_ids[] = { I_TXPWR, I_MICG, I_TXBW, I_MGATE, I_EQTXON, I_EQRXON, I_AGC, I_SPAN, I_REF, I_TXEN };
+static const uint16_t mp_home[] = { I_TXPWR, I_MICG, I_FIL, I_AGC }, mp_scope[] = { I_SPAN, I_REF, I_3D };
+static int k_of(int id) { for (int k = 0; k < n_it; k++) if (it[k].id == id) return k; return -1; }
+
+/* ---------------------------------------------------------------- M4: WLAN / Bluetooth (the RT-core's keys) */
+int rad_wl_on, rad_wl_sec = 2, rad_wl_port = 50705, rad_wl_ctrl, rad_wl_ptt, rad_wl_haspass;   /* (the defaults of fw/rtcore/wlancfg.c; v04: rad_wl_on = the mode 0 / 1 / 2) */
+int rad_wl_apsec = 1, rad_wl_apch = 6, rad_wl_aphaspass;            /* v04: the access point (apsec 0 open, 1 WPA2) */
+int rad_bt_on, rad_bt_ctrl, rad_bt_ptt, rad_bt_haspin;
+int rad_hs_auto = 1, rad_hs_af = 1, rad_hs_lvl = 40, rad_hs_mic = 20, rad_hs_pttm = 1, rad_hs_tot = 180, rad_hs_idle;   /* (20261216v07: rad_hs_mic) */   /* 20261216v05: the headset (defaults of btcfg.c) */
+char rad_hs_stat[64] = "?";
+char rad_wl_ssid[33], rad_wl_apssid[33], rad_bt_name[17], rad_wl_stat[64] = "?", rad_bt_stat[64] = "?";
+uint32_t net_puts;                                                  /* (tests) SETTINGS_PUT of WLAN / Bluetooth keys sent */
+static const char *const k_sec[3] = { "open", "wep", "wpa2" };
+static struct { const char *key; int *v; int sent; } net_int[] = {      /* sent = the value the RT-core has (loaded / last PUT) */
+    { "wlan", &rad_wl_on, 0 }, { "wlansec", &rad_wl_sec, 2 }, { "wlanport", &rad_wl_port, 50705 }, { "wlanctrl", &rad_wl_ctrl, 0 },
+    { "wlanptt", &rad_wl_ptt, 0 }, { "wlanapsec", &rad_wl_apsec, 1 }, { "wlanapch", &rad_wl_apch, 6 },
+    { "bt", &rad_bt_on, 0 }, { "btctrl", &rad_bt_ctrl, 0 }, { "btptt", &rad_bt_ptt, 0 },
+    { "bthsauto", &rad_hs_auto, 1 }, { "bthsaf", &rad_hs_af, 1 }, { "bthslvl", &rad_hs_lvl, 40 }, { "bthsmic", &rad_hs_mic, 20 }, { "bthsptt", &rad_hs_pttm, 1 },   /* 20261216v05 */
+    { "bthstot", &rad_hs_tot, 180 }, { "bthsidle", &rad_hs_idle, 0 } };
+static uint32_t net_stat_t;
+static void net_cmd(int put, const char *k, const char *v)
+{
+    char kv[O705_SETTING_MAX];
+    memset(kv, 0, sizeof kv);
+    if (put) snprintf_(kv, (int)sizeof kv, "%s=%s", k, v); else snprintf_(kv, (int)sizeof kv, "%s", k);
+    app_cmd(put ? O705_MSG_SETTINGS_PUT : O705_MSG_SETTINGS_GET, kv, sizeof kv, 0);
+    memset(kv, 0, sizeof kv);                                       /* (a password: no copy left on the stack) */
+}
+static void net_put(const char *k, const char *v)                  /* one key to the RT-core (stored + applied there) */
+{
+    net_cmd(1, k, v);
+    net_puts++; net_stat_t = 0;                                     /* (the status again soon) */
+}
+static void net_sent(int *v) { for (unsigned i = 0; i < sizeof net_int / sizeof net_int[0]; i++) if (net_int[i].v == v) net_int[i].sent = *v; }
+static void net_flush(void)                                         /* every changed on/off / choice / number: SETTINGS_PUT */
+{
+    for (unsigned i = 0; i < sizeof net_int / sizeof net_int[0]; i++) {
+        char v[12];
+        if (*net_int[i].v == net_int[i].sent) continue;
+        if (net_int[i].v == &rad_wl_sec) snprintf_(v, sizeof v, "%s", k_sec[rad_wl_sec % 3]);
+        else if (net_int[i].v == &rad_wl_apsec) snprintf_(v, sizeof v, "%s", rad_wl_apsec ? "wpa2" : "open");
+        else snprintf_(v, sizeof v, "%d", *net_int[i].v);
+        net_put(net_int[i].key, v);
+        net_int[i].sent = *net_int[i].v;
+    }
+}
+/* v04: MENU > WLAN > Search networks - the RT-core scans (SETTINGS_PUT wlanscan=1); SETTINGS_GET wlanscan every 0.5 s while the
+ * list is shown ("busy" / the count / why not), then wlanscan0.. ("rssi,open|wep|wpa2,ssid", strongest first); a pick sets the
+ * network (wlansec, then the password editor for a secured one, wlanssid last: the RT-core joins once its profile is complete) */
+#define SCAN_N 12
+static struct { char ssid[33]; int rssi, sec; } scan_net[SCAN_N];
+static int scan_st, scan_n, scan_got, scan_mask;                    /* st: 0 none, 1 searching, 2 the entries asked, 3 done, 4 refused / failed */
+static char scan_why[40], pick_ssid[33]; static int pick_sec, pick_on;
+static uint32_t scan_t;
+static int scan_rows(void) { return scan_st == 3 && scan_n > 0 ? scan_n : 1; }
+static void scan_label(int i, char *o, int cap)
+{
+    if (scan_st == 3 && scan_n > 0 && i >= 0 && i < scan_n)
+        snprintf_(o, cap, "%s %d dBm %s", scan_net[i].ssid, scan_net[i].rssi, scan_net[i].sec == 0 ? "open" : scan_net[i].sec == 1 ? "WEP" : "WPA2");
+    else if (scan_st == 3) snprintf_(o, cap, "no networks found");
+    else if (scan_st == 4) snprintf_(o, cap, "%s", scan_why);
+    else snprintf_(o, cap, "searching ...");
+}
+static void scan_start(void) { scan_st = 1; scan_n = scan_got = 0; scan_mask = 0; scan_t = 0; net_cmd(1, "wlanscan", "1"); }
+static int scan_load(const char *k, const char *v)                 /* EV_SETTING wlanscan / wlanscan<n>: 1 = taken */
+{
+    int i = 0;
+    if (k[0] != 'w' || k[1] != 'l' || k[2] != 'a' || k[3] != 'n' || k[4] != 's' || k[5] != 'c' || k[6] != 'a' || k[7] != 'n') return 0;
+    if (!k[8]) {
+        if (scan_st != 1) return 1;
+        if (streq(v, "busy") || !v[0]) return 1;
+        if (v[0] >= '0' && v[0] <= '9') {
+            for (const char *q = v; *q >= '0' && *q <= '9'; q++) i = i * 10 + (*q - '0');
+            scan_n = i > SCAN_N ? SCAN_N : i; scan_got = 0; scan_mask = 0;
+            if (!scan_n) scan_st = 3;
+            else { scan_st = 2; for (int j = 0; j < scan_n; j++) { char kk[16]; snprintf_(kk, sizeof kk, "wlanscan%d", j); net_cmd(0, kk, 0); } }
+        } else { scan_st = 4; snprintf_(scan_why, sizeof scan_why, "%s", v); }
+        rad_ui_mark();
+        return 1;
+    }
+    for (const char *q = k + 8; *q; q++) { if (*q < '0' || *q > '9') return 1; i = i * 10 + (*q - '0'); }
+    if (scan_st != 2 || i >= scan_n || (scan_mask >> i & 1)) return 1;
+    {   /* "rssi,sec,ssid" */
+        int r = 0, neg = 0; const char *q = v;
+        if (*q == '-') { neg = 1; q++; }
+        while (*q >= '0' && *q <= '9') r = r * 10 + (*q++ - '0');
+        if (*q++ != ',') return 1;
+        scan_net[i].rssi = neg ? -r : r;
+        scan_net[i].sec = q[0] == 'o' ? 0 : q[0] == 'w' && q[2] == 'p' ? 1 : 2;      /* open / wep / wpa2 */
+        while (*q && *q != ',') q++;
+        if (*q == ',') q++;
+        snprintf_(scan_net[i].ssid, sizeof scan_net[i].ssid, "%s", q);
+    }
+    scan_mask |= 1 << i;
+    if (++scan_got >= scan_n) { scan_st = 3; rad_ui_mark(); }
+    return 1;
+}
+/* 20261216v05: MENU > Bluetooth > Headset > Search - as the WLAN scan: SETTINGS_PUT bthsscan=1 (the RT-core sends 02 00), SETTINGS_GET
+ * bthsscan every 0.5 s while the list is shown ("busy" / the count / why not), then bthsscan0.. ("name,address"); a pick + OK =
+ * SETTINGS_PUT bthspick=<n> (the RT-core pairs it and connects it with HFP, HSP as the fall-back) */
+#define HSCAN_N 10
+static struct { char name[17], bd[18]; } hs_net[HSCAN_N];
+static int hs_scan_st, hs_scan_n, hs_scan_got, hs_scan_mask;       /* st: 0 none, 1 searching, 2 the entries asked, 3 done, 4 refused */
+static char hs_scan_why[40];
+static uint32_t hs_scan_t;
+static int hs_scan_rows(void) { return hs_scan_st == 3 && hs_scan_n > 0 ? hs_scan_n : 1; }
+static void hs_scan_label(int i, char *o, int cap)
+{
+    if (hs_scan_st == 3 && hs_scan_n > 0 && i >= 0 && i < hs_scan_n) snprintf_(o, cap, "%s  %s", hs_net[i].name, hs_net[i].bd);
+    else if (hs_scan_st == 3) snprintf_(o, cap, "no headsets found");
+    else if (hs_scan_st == 4) snprintf_(o, cap, "%s", hs_scan_why);
+    else snprintf_(o, cap, "searching ... (headset in pairing mode)");
+}
+static void hs_scan_start(void) { hs_scan_st = 1; hs_scan_n = hs_scan_got = 0; hs_scan_mask = 0; hs_scan_t = 0; net_cmd(1, "bthsscan", "1"); }
+static int hs_scan_load(const char *k, const char *v)              /* EV_SETTING bthsscan / bthsscan<n>: 1 = taken */
+{
+    int i = 0;
+    if (k[0] != 'b' || k[1] != 't' || k[2] != 'h' || k[3] != 's' || k[4] != 's' || k[5] != 'c' || k[6] != 'a' || k[7] != 'n') return 0;
+    if (!k[8]) {
+        if (hs_scan_st != 1) return 1;
+        if (streq(v, "busy") || !v[0]) return 1;
+        if (v[0] >= '0' && v[0] <= '9') {
+            for (const char *q = v; *q >= '0' && *q <= '9'; q++) i = i * 10 + (*q - '0');
+            hs_scan_n = i > HSCAN_N ? HSCAN_N : i; hs_scan_got = 0; hs_scan_mask = 0;
+            if (!hs_scan_n) hs_scan_st = 3;
+            else { hs_scan_st = 2; for (int j = 0; j < hs_scan_n; j++) { char kk[16]; snprintf_(kk, sizeof kk, "bthsscan%d", j); net_cmd(0, kk, 0); } }
+        } else { hs_scan_st = 4; snprintf_(hs_scan_why, sizeof hs_scan_why, "%s", v); }
+        rad_ui_mark();
+        return 1;
+    }
+    for (const char *q = k + 8; *q; q++) { if (*q < '0' || *q > '9') return 1; i = i * 10 + (*q - '0'); }
+    if (hs_scan_st != 2 || i >= hs_scan_n || (hs_scan_mask >> i & 1)) return 1;
+    {   /* "name,address" (the name may hold a comma: the address is the last 17 characters) */
+        int L = (int)strlen(v), nl = L > 18 ? L - 18 : 0;
+        if (nl > 16) nl = 16;
+        memcpy(hs_net[i].name, v, (size_t)nl); hs_net[i].name[nl] = 0;
+        snprintf_(hs_net[i].bd, sizeof hs_net[i].bd, "%s", L >= 17 ? v + L - 17 : "");
+    }
+    hs_scan_mask |= 1 << i;
+    if (++hs_scan_got >= hs_scan_n) { hs_scan_st = 3; rad_ui_mark(); }
+    return 1;
+}
+static int net_load(const char *k, const char *v)                  /* EV_SETTING of a WLAN / Bluetooth key: 1 = taken */
+{
+    int x = 0;
+    if (streq(k, "wlanstat") || streq(k, "btstat")) { char *d = k[0] == 'w' ? rad_wl_stat : rad_bt_stat; if (!streq(d, v)) { snprintf_(d, 64, "%s", v); rad_ui_mark(); } return 1; }
+    if (streq(k, "bthsstat")) { if (!streq(rad_hs_stat, v)) { snprintf_(rad_hs_stat, sizeof rad_hs_stat, "%s", v); rad_ui_mark(); } return 1; }   /* 20261216v05 */
+    if (hs_scan_load(k, v)) return 1;
+    if (scan_load(k, v)) return 1;
+    if (streq(k, "wlanssid")) { snprintf_(rad_wl_ssid, sizeof rad_wl_ssid, "%s", v); return 1; }
+    if (streq(k, "wlanapssid")) { snprintf_(rad_wl_apssid, sizeof rad_wl_apssid, "%s", v); return 1; }
+    if (streq(k, "btname")) { snprintf_(rad_bt_name, sizeof rad_bt_name, "%s", v); return 1; }
+    if (streq(k, "wlanpass")) { rad_wl_haspass = v[0] != 0; return 1; }       /* ("***": the RT-core never gives it out) */
+    if (streq(k, "wlanappass")) { rad_wl_aphaspass = v[0] != 0; return 1; }
+    if (streq(k, "btpin")) { rad_bt_haspin = v[0] != 0; return 1; }
+    for (unsigned i = 0; i < sizeof net_int / sizeof net_int[0]; i++) {
+        if (!streq(k, net_int[i].key)) continue;
+        if (!v[0]) return 1;                                        /* (not stored: the default stays) */
+        if (net_int[i].v == &rad_wl_sec) { for (x = 0; x < 3 && !streq(v, k_sec[x]); x++) { } if (x == 3) return 1; }
+        else if (net_int[i].v == &rad_wl_apsec) { if (streq(v, "open")) x = 0; else if (streq(v, "wpa2")) x = 1; else return 1; }
+        else { for (const char *q = v; *q; q++) { if (*q < '0' || *q > '9') return 1; x = x * 10 + (*q - '0'); if (x > 65535) return 1; } }
+        *net_int[i].v = net_int[i].sent = x;
+        return 1;
+    }
+    return 0;
+}
+static const char *const net_keys[] = { "wlan", "wlanssid", "wlanpass", "wlansec", "wlanport", "wlanctrl", "wlanptt", "wlanapssid", "wlanappass", "wlanapsec",
+                                        "wlanapch", "bt", "btname", "btpin", "btctrl", "btptt", "wlanstat", "btstat",
+                                        "bthsauto", "bthsaf", "bthslvl", "bthsmic", "bthsptt", "bthstot", "bthsidle" };   /* (20261216v05: the headset) */
+static int choosing(void);
+static int e_k = -1;
+void set_poll(uint32_t t)                   /* (app_poll) the Status row of the group shown: SETTINGS_GET every second; the scan list */
+{
+    if (choosing() && it[e_k].id == I_WLSCAN) {                     /* v04: the scan's state every 0.5 s until the list is in */
+        if (scan_st == 1 && (!scan_t || t - scan_t >= 500u)) { scan_t = t | 1u; net_cmd(0, "wlanscan", 0); }
+        return;
+    }
+    if (choosing() && it[e_k].id == I_HSSCAN) {                     /* 20261216v05: the headset search the same way */
+        if (hs_scan_st == 1 && (!hs_scan_t || t - hs_scan_t >= 500u)) { hs_scan_t = t | 1u; net_cmd(0, "bthsscan", 0); }
+        return;
+    }
+    if (ui_cur != SC_GROUP || (set_grp != G_WLAN && set_grp != G_BT && set_grp != G_BTHS)) return;
+    if (net_stat_t && t - net_stat_t < 1000u) return;
+    net_stat_t = t | 1u;
+    net_cmd(0, set_grp == G_WLAN ? "wlanstat" : set_grp == G_BTHS ? "bthsstat" : "btstat", 0);
+}
+static int wl_shown(int k)                  /* v04: MENU > WLAN shows the rows of the mode only */
+{
+    if (it[k].g != G_WLAN) return 1;
+    switch (it[k].id) {
+    case I_WLON: case I_WLSTAT: return 1;
+    case I_WLSCAN: case I_WLSSID: case I_WLPASS: case I_WLSEC: return rad_wl_on == 1;
+    case I_WLAPSSID: case I_WLAPPASS: case I_WLAPSEC: case I_WLAPCH: return rad_wl_on == 2;
+    default: return rad_wl_on != 0;                                 /* TCP port / control / CI-V PTT */
+    }
+}
+
+/* ---------------------------------------------------------------- values: enum tables, ranges, get / set */
+static const int v_hstot[] = { 30, 60, 120, 180, 300, 600 }, v_hsidle[] = { 0, 1, 2, 3, 5, 10, 30, 60 };   /* 20261216v05: headset PTT time-out / audio off after (s) */
+static const int v_bl[] = { 5, 10, 20, 40, 60, 100 }, v_afl[] = { 32, 64, 128, 255 }, v_step[] = { 10, 100, 1000, 10000, 100000, 1000000 }, v_mstep[] = { 0, 1000, 5000, 10000, 100000 },
+                 v_dial[] = { 1, 2, 4, 8 }, v_edge[] = { -1, 0, 4, 8, 16, 32 }, v_mrate[] = { 0, 2, 4, 8, 10 }, v_tmo[] = { 30, 60, 120, 180, 300, 600 };
+static const char *const l_theme[] = { "DAY", "NIGHT", "PHOSPHOR", "AMBER" }, *const k_theme[] = { "day", "night", "phosphor", "amber" };
+static const char *const l_home[] = { "MAIN", "ANALOG", "DUAL" }, *const k_home[] = { "main", "analog", "dual" };
+static const char *const l_uiset[] = { "built-in only", "SD card first" }, *const k_uiset[] = { "builtin", "sd" };
+static const char *const l_agc[] = { "OFF", "FAST", "MID", "SLOW" }, *const k_agc[] = { "off", "fast", "mid", "slow" };
+static const char *const l_3d[] = { "2D", "3D" }, *const l_rate[] = { "10 /s", "20 /s", "30 /s" };
+static const char *const l_msel[MT_N] = { "S", "Po", "SWR", "ALC", "COMP", "Id", "Vin", "Vd (PA supply)", "Iin" }, *const l_style[] = { "BAR", "NEEDLE" }, *const k_style[] = { "bar", "needle" };
+static const char *const k_dyn[] = { "fast", "analog", "slow" };
+static const int v_rows3d[4] = { 32, 48, 64, 96 }, v_depth3d[4] = { 50, 60, 70, 80 }, v_amp3d[4] = { 30, 40, 50, 60 };
+extern int rad_3d_rows, rad_3d_depth, rad_3d_amp;
+static int idx_of(const int *t, int n, int v) { for (int i = 0; i < n; i++) if (t[i] == v) return i; return 0; }
+#define N(a) (int)(sizeof a / sizeof a[0])
+/* images on the card: [0] = ICOM's (IC553), then *.LDR / *.RBF found in \DIAG and \OPEN705 (or the configured file) */
+static char img_path[2][10][40]; static int img_n[2] = { 1, 1 };
+static void img_scan(int fpga) { img_n[fpga] = 1; }        /* (M1.5: the images are built in; no file system in fw/app) */
+static int img_cur(int fpga) { uint32_t *c; char *cur = rad_cfg_img(fpga, &c); for (int i = 0; i < img_n[fpga]; i++) if (streq(img_path[fpga][i], cur)) return i; return 0; }
+static void enum_info(int id, int *n)
+{
+    switch (id) {
+    case I_BL: *n = N(v_bl); break;
+    case I_THEME: *n = 4; break;
+    case I_HOME: *n = 3; break;
+    case I_UISET: case I_3D: case I_MSTYLE: *n = 2; break;
+    case I_FIL: *n = 3; break;                                      /* v24: FIL1..3 */
+    case I_AFLIMIT: *n = N(v_afl); break;
+    case I_AGC: *n = 4; break;
+    case I_STEP: *n = N(v_step); break;
+    case I_MSTEP: *n = N(v_mstep); break;
+    case I_DIAL: *n = N(v_dial); break;
+    case I_SPAN: *n = RAD_NSPAN; break;                             /* (the value: the zoom level, 0 = 2 MHz .. 8 = 6 kHz) */
+    case I_WFSPEED: case I_3DSPEED: *n = 6; break;
+    case I_SMOOTH: *n = 5; break;
+    case I_WFMAP: *n = 3; break;
+    case I_RANGE: *n = 4; break;
+    case I_RATE: *n = 3; break;
+    case I_EDGE: *n = N(v_edge); break;
+    case I_MSEL: *n = MT_N; break;
+    case I_MDYN: *n = MDYN_N; break;
+    case I_MRATE: *n = N(v_mrate); break;
+    case I_XPROF: *n = 4; break;
+    case I_CWMODE: *n = 4; break;
+    case I_TXTMO: *n = N(v_tmo); break;
+    case I_3DROWS: case I_3DDEPTH: case I_3DAMP: *n = 4; break;
+    case I_DSPIMG: *n = img_n[0]; break;
+    case I_WLSEC: *n = 3; break;
+    case I_WLON: *n = 3; break;                                     /* v04: off / station / access point */
+    case I_WLAPSEC: *n = 2; break;
+    case I_WLSCAN: *n = scan_rows(); break;
+    case I_HSSCAN: *n = hs_scan_rows(); break;                     /* 20261216v05 */
+    case I_HSAF: *n = 3; break;
+    case I_HSPTT: *n = 4; break;
+    case I_HSTOT: *n = N(v_hstot); break;
+    case I_HSIDLE: *n = N(v_hsidle); break;
+    case I_FPGAIMG: *n = img_n[1]; break;
+    default: *n = 2; break;
+    }
+}
+static void int_info(int id, int *lo, int *hi, int *digits)        /* digits > 0: edited digit by digit (cursor) */
+{
+    *digits = 0;
+    switch (id) {
+    case I_AFSTART: *lo = 0; *hi = 255; break;
+    case I_REF: *lo = -30; *hi = 30; break;
+    case I_TIMEH: *lo = 0; *hi = 23; break;
+    case I_TIMEM: *lo = 0; *hi = 59; break;
+    case I_XRFLO: case I_XRFHI: *lo = 0; *hi = 300000000; *digits = 9; break;      /* kHz: up to 300 GHz */
+    case I_XIF: *lo = 0; *hi = 470000; *digits = 6; break;
+    case I_XERR: *lo = -99999; *hi = 99999; *digits = 5; break;
+    case I_XPWR: *lo = 0; *hi = 10000; *digits = 5; break;
+    case I_WLPORT: *lo = 1; *hi = 65535; *digits = 5; break;
+    case I_WLAPCH: *lo = 1; *hi = 13; break;
+    case I_HSLVL: *lo = 0; *hi = 100; break;                       /* 20261216v05 */
+    case I_HSMIC: *lo = 0; *hi = 30; break;                        /* 20261216v07 */
+    case I_CWWPM: *lo = 5; *hi = 50; break;
+    case I_CWWT: *lo = 25; *hi = 75; break;
+    case I_CWRATIO: *lo = 28; *hi = 45; break;
+    case I_CWPITCH: *lo = 300; *hi = 900; break;
+    case I_CWLVL: *lo = 0; *hi = 100; break;
+    case I_TXPWR: case I_MICG: *lo = 0; *hi = 100; break;
+    case I_CWBKIN: *lo = 0; *hi = 100; break;
+    case I_EQTXL: case I_EQTXM: case I_EQTXH: case I_EQRXL: case I_EQRXM: case I_EQRXH: *lo = -10; *hi = 10; break;   /* v21: dB */
+    default: *lo = 0; *hi = 1; break;
+    }
+}
+static uint32_t utc_now(int *ok) { uint32_t e = 0; *ok = !m_gps_rtc_read(&e); return e - (uint32_t)(m_gps_tz() * 60); }
+static int get(int id)
+{
+    int ok;
+    switch (id) {
+    case I_BL: return idx_of(v_bl, N(v_bl), rad_bl);
+    case I_THEME: return rad_theme;
+    case I_HOME: return ui_home == SC_ANALOG ? 1 : ui_home == SC_DUAL ? 2 : 0;
+    case I_UISET: return rad_uiset;
+    case I_KEYS: return rad_keys_on;
+    case I_AA: return rad_aa;
+    case I_AFSTART: return *rad_cfg_int("af");
+    case I_MUTESTART: return *rad_cfg_int("mute");
+    case I_BOOTMUTE: return rad_bootmute;
+    case I_AFLIMIT: return idx_of(v_afl, N(v_afl), rad_aflimit);
+    case I_USBAF: return mif_usb_af_get() != 0;
+    case I_AGC: return rad_agc & 3;
+    case I_STEP: return idx_of(v_step, N(v_step), rad_step);
+    case I_MSTEP: return idx_of(v_mstep, N(v_mstep), rad_mstep);
+    case I_DIAL: return idx_of(v_dial, N(v_dial), rad_dialdiv);
+    case I_PRE: return rfp_preamp() != 0;
+    case I_ATT: return rfp_att() != 0;
+    case I_NB: return rad_nb;
+    case I_NR: return rad_nr;
+    case I_AUTO: case I_RUNALL: case I_PRIME: case I_RESTART: return *rad_cfg_int(id == I_AUTO ? "autostart" : id == I_RUNALL ? "runall" : id == I_PRIME ? "adcprime" : "restart");
+    case I_SCOPE: return rad_scope;
+    case I_SCOPEAUTO: return rad_scopeauto;
+    case I_WFSPEED: return rad_wf_speed;
+    case I_WFMAP: return rad_wfmap;
+    case I_RANGE: return rad_scope_range;
+    case I_3DSPEED: return rad_3d_speed;
+    case I_ACC: return rad_scope_acc;
+    case I_SMOOTH: return rad_scope_smooth;
+    case I_3D: return rad_scope3d;
+    case I_SPAN: return rad_zoom_level(rad_span);
+    case I_REF: return rad_scope_ref;
+    case I_FIL: return (rad_fil >= 1 && rad_fil <= 3 ? rad_fil : 2) - 1;
+    case I_RATE: return rad_scope_rate - 1;
+    case I_EDGE: return idx_of(v_edge, N(v_edge), rad_scope_clip);
+    case I_MSEL: return rad_meter_sel;
+    case I_MSTYLE: return rad_meter_style;
+    case I_MDYN: return rad_meter_dyn;
+    case I_MRATE: return idx_of(v_mrate, N(v_mrate), rad_meter_hz);
+    case I_PEP: return rad_pep;
+    case I_DBM: return rad_dbm;
+    case I_XPROF: return ui_xv_cur;
+    case I_XRFLO: return (int)ui_xv[ui_xv_cur].rf_lo_khz;
+    case I_XRFHI: return (int)ui_xv[ui_xv_cur].rf_hi_khz;
+    case I_XIF: return (int)ui_xv[ui_xv_cur].if_khz;
+    case I_XERR: return ui_xv[ui_xv_cur].lo_err_hz;
+    case I_XPWR: return ui_xv[ui_xv_cur].pwr_mw;
+    case I_TIMEH: return (int)(utc_now(&ok) / 3600u % 24u);
+    case I_TIMEM: return (int)(utc_now(&ok) / 60u % 60u);
+    case I_DSPIMG: return img_cur(0);
+    case I_FPGAIMG: return img_cur(1);
+    case I_TLOG: return touch_log_on;
+    case I_CWPRAC: return app_cwset.practice;
+    case I_WIDESPAN: return rad_widespan;
+    case I_3DROWS: return idx_of(v_rows3d, 4, rad_3d_rows);
+    case I_3DDEPTH: return idx_of(v_depth3d, 4, rad_3d_depth);
+    case I_3DAMP: return idx_of(v_amp3d, 4, rad_3d_amp);
+    case I_CWMODE: return app_cwset.mode;
+    case I_CWWPM: return app_cwset.wpm;
+    case I_CWWT: return app_cwset.weight;
+    case I_CWRATIO: return app_cwset.ratio;
+    case I_CWREV: return app_cwset.reverse;
+    case I_CWPITCH: return app_cwset.pitch;
+    case I_CWLVL: return app_cwset.level;
+    case I_TXEN: return rad_tx_en;
+    case I_TXPWR: return rad_tx_pct;
+    case I_MICG: return rad_mic_gain;
+    case I_TXBW: return rad_tx_bw == 2100 ? 0 : 1;
+    case I_TXTMO: return idx_of(v_tmo, N(v_tmo), rad_tx_tmo);
+    case I_CWBKIN: return rad_bkin;
+    case I_EQTXON: case I_EQRXON: return rad_eq_on[EQ_K(id)];      /* v21 */
+    case I_EQTXL: case I_EQTXM: case I_EQTXH: case I_EQRXL: case I_EQRXM: case I_EQRXH: return rad_eq[EQ_K(id)][EQ_B(id)];
+    case I_MGATE: return rad_gate;
+    case I_WLON: return rad_wl_on;
+    case I_WLAPSEC: return rad_wl_apsec;
+    case I_WLAPCH: return rad_wl_apch;
+    case I_WLSCAN: return -1;
+    case I_WLSEC: return rad_wl_sec;
+    case I_WLPORT: return rad_wl_port;
+    case I_WLCTRL: return rad_wl_ctrl;
+    case I_WLPTT: return rad_wl_ptt;
+    case I_BTON: return rad_bt_on;
+    case I_BTCTRL: return rad_bt_ctrl;
+    case I_BTPTT: return rad_bt_ptt;
+    case I_HSSCAN: return -1;                                       /* 20261216v05: the headset */
+    case I_HSAUTO: return rad_hs_auto;
+    case I_HSAF: return rad_hs_af;
+    case I_HSLVL: return rad_hs_lvl;
+    case I_HSMIC: return rad_hs_mic;
+    case I_HSPTT: return rad_hs_pttm;
+    case I_HSTOT: return idx_of(v_hstot, N(v_hstot), rad_hs_tot);
+    case I_HSIDLE: return idx_of(v_hsidle, N(v_hsidle), rad_hs_idle);
+    default: return 0;
+    }
+}
+static void rtc_set(int h, int m)           /* UTC hour / minute: the date and the time zone kept, seconds 0 */
+{
+    int ok; uint32_t u = utc_now(&ok), r;
+    if (!ok) u = 0;
+    u = u - u % 86400u + (uint32_t)h * 3600u + (uint32_t)m * 60u;
+    r = (uint32_t)m_gps_rtc_write(u + (uint32_t)(m_gps_tz() * 60), 0xAA);
+    rad_say(r ? "RTC not written (%d)" : "RTC set to %02d:%02d UTC", r ? (int)r : h, m);
+}
+static int stored(int id) { for (int i = 0; i < n_it; i++) if (it[i].id == id) return it[i].key != 0; return 0; }
+static void put(int id, int v)
+{
+    int was_night = rad_night;
+    switch (id) {
+    case I_BL: rad_backlight(v_bl[v]); break;
+    case I_THEME: ui_theme_set(v); if (rad_night != was_night) rad_backlight(rad_night ? 10 : 60); break;
+    case I_HOME: ui_home = v == 1 ? SC_ANALOG : v == 2 ? SC_DUAL : SC_MAIN; break;
+    case I_UISET: rad_uiset = v; ui_load(); break;
+    case I_KEYS: rad_keys_on = v; break;
+    case I_AA: rad_aa = v; rad_ui_fresh(); break;
+    case I_AFSTART: *rad_cfg_int("af") = v; break;
+    case I_MUTESTART: *rad_cfg_int("mute") = v; break;
+    case I_BOOTMUTE: rad_bootmute = v; break;
+    case I_AFLIMIT: rad_aflimit = v_afl[v]; if (rad_af > rad_aflimit) rad_set_af(rad_aflimit); break;
+    case I_USBAF: mif_usb_af(v); break;
+    case I_AGC: if (rad_on) { for (int k = 0; k < 4 && (rad_agc & 3) != v; k++) rad_agc_next(); } else rad_agc = v; break;
+    case I_STEP: rad_step = v_step[v]; break;
+    case I_MSTEP: rad_mstep = v_mstep[v]; break;
+    case I_DIAL: rad_dialdiv = v_dial[v]; break;
+    case I_PRE: if (rad_on && (rfp_preamp() != 0) != v) rad_pre_toggle(); break;
+    case I_ATT: if (rad_on && (rfp_att() != 0) != v) rad_att_toggle(); break;
+    case I_NB: if (rad_on && rad_nb != v) rad_nb_toggle(); break;
+    case I_NR: if (rad_on && rad_nr != v) rad_nr_toggle(); break;
+    case I_AUTO: case I_RUNALL: case I_PRIME: case I_RESTART: *rad_cfg_int(id == I_AUTO ? "autostart" : id == I_RUNALL ? "runall" : id == I_PRIME ? "adcprime" : "restart") = v; break;
+    case I_SCOPE: if (rad_on && rad_scope != v) rad_scope_set(v); break;
+    case I_SCOPEAUTO: rad_scopeauto = v; break;
+    case I_WFSPEED: rad_wf_speed = v; break;
+    case I_WFMAP: rad_wfmap = v; rad_ui_fresh(); break;
+    case I_RANGE: rad_scope_range = v; break;
+    case I_3DSPEED: rad_3d_speed = v; break;
+    case I_ACC: rad_scope_acc = v; break;
+    case I_SMOOTH: rad_scope_smooth = v; break;
+    case I_3D: rad_scope3d = v; break;
+    case I_SPAN: rad_span = rad_span_of_level(v); if (rad_scope) mif_scope(rad_scope_rate, rad_span, 1); break;   /* (> 25 MHz: from 250 kHz) */
+    case I_REF: rad_scope_ref = v; break;
+    case I_FIL: for (int k = 0; k < 3 && rad_fil != v + 1 && rad_on; k++) rad_fil_next(); break;   /* (v24: refused while transmitting, as the FIL key) */
+    case I_RATE: rad_scope_rate = v + 1; if (rad_scope) mif_scope(rad_scope_rate, rad_span, 1); break;
+    case I_EDGE: rad_scope_clip = v_edge[v]; break;
+    case I_MSEL: rad_meter_sel = v; rad_view_meter_reset(); break;
+    case I_MSTYLE: rad_meter_style = v; rad_view_meter_reset(); break;
+    case I_MDYN: rad_meter_dyn = v; break;
+    case I_MRATE: rad_meter_hz = v_mrate[v]; break;
+    case I_PEP: rad_pep = v; break;
+    case I_DBM: rad_dbm = v; break;
+    case I_XPROF: ui_xv_cur = v; break;
+    case I_XRFLO: ui_xv[ui_xv_cur].rf_lo_khz = (uint32_t)v; break;
+    case I_XRFHI: ui_xv[ui_xv_cur].rf_hi_khz = (uint32_t)v; break;
+    case I_XIF: ui_xv[ui_xv_cur].if_khz = (uint32_t)v; break;
+    case I_XERR: ui_xv[ui_xv_cur].lo_err_hz = v; break;
+    case I_XPWR: ui_xv[ui_xv_cur].pwr_mw = (uint16_t)v; break;
+    case I_TIMEH: { int ok; rtc_set(v, (int)(utc_now(&ok) / 60u % 60u)); } break;
+    case I_TIMEM: { int ok; rtc_set((int)(utc_now(&ok) / 3600u % 24u), v); } break;
+    case I_DSPIMG: case I_FPGAIMG: {
+        int f = id == I_FPGAIMG; uint32_t *crc; char *p = rad_cfg_img(f, &crc);
+        snprintf_(p, 64, "%s", img_path[f][v]); *crc = 0;
+        break; }
+    case I_TLOG: touch_log_on = v; break;
+    case I_CWPRAC: app_cwset.practice = (uint8_t)v; cw_send(); break;
+    case I_3DROWS: rad_3d_rows = v_rows3d[v & 3]; break;
+    case I_3DDEPTH: rad_3d_depth = v_depth3d[v & 3]; break;
+    case I_3DAMP: rad_3d_amp = v_amp3d[v & 3]; break;
+    case I_WIDESPAN: { char kv[O705_SETTING_MAX]; memset(kv, 0, sizeof kv); rad_widespan = v; snprintf_(kv, (int)sizeof kv, "widespan=%d", v); app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0); if (!rad_span_ok(rad_span)) { rad_span = 0; if (rad_scope) mif_scope(rad_scope_rate, rad_span, 1); } } break;
+    case I_CWMODE: app_cwset.mode = (uint8_t)v; cw_send(); break;
+    case I_CWWPM: app_cwset.wpm = (uint8_t)v; cw_send(); break;
+    case I_CWWT: app_cwset.weight = (uint8_t)v; cw_send(); break;
+    case I_CWRATIO: app_cwset.ratio = (uint8_t)v; cw_send(); break;
+    case I_CWREV: app_cwset.reverse = (uint8_t)v; cw_send(); break;
+    case I_CWPITCH: app_cwset.pitch = (uint16_t)v; cw_send(); break;
+    case I_CWLVL: app_cwset.level = (uint8_t)v; cw_send(); break;
+    case I_TXEN: rad_tx_enable(v); break;
+    case I_TXPWR: rad_tx_pct = v; rad_tx_power_changed(); break;
+    case I_MICG: rad_tx_micgain(v); break;
+    case I_TXBW: rad_tx_ssbbw(v ? 2400 : 2100); break;
+    case I_TXTMO: rad_tx_timeout(v_tmo[v % N(v_tmo)]); break;
+    case I_CWBKIN: rad_bkin = v; break;
+    case I_EQTXON: case I_EQRXON: rad_eq_on[EQ_K(id)] = v != 0; rad_eq_send(EQ_K(id)); break;     /* v21 */
+    case I_EQTXL: case I_EQTXM: case I_EQTXH: case I_EQRXL: case I_EQRXM: case I_EQRXH: rad_eq[EQ_K(id)][EQ_B(id)] = v; rad_eq_send(EQ_K(id)); break;
+    case I_MGATE: rad_tx_gate(v); break;
+    case I_WLON: rad_wl_on = v >= 0 && v <= 2 ? v : 0; break;      /* M4: sent at OK / when the menu is left (net_flush); v04: 0 off, 1 station, 2 AP */
+    case I_WLAPSEC: rad_wl_apsec = v != 0; break;
+    case I_WLAPCH: rad_wl_apch = v; break;
+    case I_WLSCAN: return;
+    case I_WLSEC: rad_wl_sec = v % 3; break;
+    case I_WLPORT: rad_wl_port = v; break;
+    case I_WLCTRL: rad_wl_ctrl = v != 0; break;
+    case I_WLPTT: rad_wl_ptt = v != 0; break;
+    case I_BTON: rad_bt_on = v != 0; break;
+    case I_BTCTRL: rad_bt_ctrl = v != 0; break;
+    case I_BTPTT: rad_bt_ptt = v != 0; break;
+    case I_HSSCAN: return;                                          /* 20261216v05: the headset (sent at OK / when the menu is left: net_flush) */
+    case I_HSAUTO: rad_hs_auto = v != 0; break;
+    case I_HSAF: rad_hs_af = v >= 0 && v <= 2 ? v : 1; break;
+    case I_HSLVL: rad_hs_lvl = v < 0 ? 0 : v > 100 ? 100 : v; break;
+    case I_HSMIC: rad_hs_mic = v < 0 ? 0 : v > 30 ? 30 : v; break;
+    case I_HSPTT: rad_hs_pttm = v >= 0 && v <= 3 ? v : 1; break;
+    case I_HSTOT: rad_hs_tot = v_hstot[v % N(v_hstot)]; break;
+    case I_HSIDLE: rad_hs_idle = v_hsidle[v % N(v_hsidle)]; break;
+    default: return;
+    }
+    if (stored(id) || NET_ID(id)) set_dirty = 1;
+    rad_ui_mark();
+}
+static void label(int id, int v, char *o, int cap)                /* the text of value v */
+{
+    char t[24];
+    switch (id) {
+    case I_BL: snprintf_(o, cap, "%d %%", v_bl[v % N(v_bl)]); return;
+    case I_THEME: snprintf_(o, cap, "%s", l_theme[v & 3]); return;
+    case I_HOME: snprintf_(o, cap, "%s", l_home[v % 3]); return;
+    case I_UISET: snprintf_(o, cap, "%s", l_uiset[v & 1]); return;
+    case I_AFLIMIT: snprintf_(o, cap, "%d", v_afl[v % N(v_afl)]); return;
+    case I_AGC: snprintf_(o, cap, "%s", l_agc[v & 3]); return;
+    case I_STEP: snprintf_(o, cap, "%s", rad_step_text(v_step[v % N(v_step)])); return;
+    case I_MSTEP: if (v_mstep[v % N(v_mstep)]) snprintf_(o, cap, "%s", rad_step_text(v_mstep[v % N(v_mstep)])); else snprintf_(o, cap, "Auto (10x step)"); return;
+    case I_DIAL: snprintf_(o, cap, "1/%d", v_dial[v % N(v_dial)]); return;
+    case I_3D: snprintf_(o, cap, "%s", l_3d[v & 1]); return;
+    case I_SPAN: snprintf_(o, cap, "%s", rad_span_text(rad_span_of_level(v))); return;
+    case I_WFSPEED: case I_3DSPEED: snprintf_(o, cap, "%s lines", rad_speed_text(v)); return;
+    case I_WFMAP: snprintf_(o, cap, "%s", v == 0 ? "classic (strength)" : v == 1 ? "mono" : "theme"); return;
+    case I_RANGE: { static const int r[4] = { 30, 45, 60, 75 }; snprintf_(o, cap, "%d dB", r[v & 3]); } return;
+    case I_ACC: snprintf_(o, cap, "%s", v ? "peak hold" : "average"); return;
+    case I_SMOOTH: if (v) snprintf_(o, cap, "1/%d a frame", 1 << v); else snprintf_(o, cap, "off"); return;
+    case I_RATE: snprintf_(o, cap, "%s", l_rate[v % 3]); return;
+    case I_EDGE: if (v_edge[v % N(v_edge)] < 0) snprintf_(o, cap, "auto"); else snprintf_(o, cap, "%d bins", v_edge[v % N(v_edge)]); return;
+    case I_MSEL: snprintf_(o, cap, "%s", l_msel[v % MT_N]); return;
+    case I_MSTYLE: snprintf_(o, cap, "%s", l_style[v & 1]); return;
+    case I_MDYN: snprintf_(o, cap, "%s", mdyn_name[v % MDYN_N]); return;
+    case I_MRATE: snprintf_(o, cap, "%d /s", v_mrate[v % N(v_mrate)]); return;
+    case I_XPROF: snprintf_(o, cap, "%d  %s", v + 1, ui_xv[v & 3].name); return;
+    case I_REF: snprintf_(o, cap, "%s%d dB", v > 0 ? "+" : "", v); return;
+    case I_FIL: { int was = rad_fil; rad_fil = v + 1; int w = rad_fil_hz(); rad_fil = was; snprintf_(o, cap, "FIL%d %d.%dk", v + 1, w / 1000, w % 1000 / 100); } return;
+    case I_TIMEH: case I_TIMEM: snprintf_(o, cap, "%02d", v); return;
+    case I_DSPIMG: case I_FPGAIMG: { int f = id == I_FPGAIMG; snprintf_(o, cap, "%s", v == 0 ? "ICOM (IC553)" : img_path[f][v % 10]); return; }
+    case I_XRFLO: case I_XRFHI: case I_XIF: snprintf_(t, sizeof t, "%d", v); snprintf_(o, cap, "%s kHz", t); return;
+    case I_XERR: snprintf_(o, cap, "%d Hz", v); return;
+    case I_XPWR: snprintf_(o, cap, "%d mW (not used)", v); return;
+    case I_AFSTART: snprintf_(o, cap, "%d", v); return;
+    case I_CWMODE: { static const char *const m[4] = { "straight", "bug", "iambic A", "iambic B" }; snprintf_(o, cap, "%s", m[v & 3]); } return;
+    case I_CWWPM: snprintf_(o, cap, "%d wpm", v); return;
+    case I_3DROWS: snprintf_(o, cap, "%d lines", v_rows3d[v & 3]); return;
+    case I_3DDEPTH: case I_3DAMP: snprintf_(o, cap, "%d %%", id == I_3DDEPTH ? v_depth3d[v & 3] : v_amp3d[v & 3]); return;
+    case I_CWWT: snprintf_(o, cap, "%d (50 = 1:1)", v); return;
+    case I_CWRATIO: snprintf_(o, cap, "1:1:%d.%d", v / 10, v % 10); return;
+    case I_CWPITCH: snprintf_(o, cap, "%d Hz", v); return;
+    case I_CWLVL: case I_TXPWR: case I_MICG: snprintf_(o, cap, "%d %%", v); return;
+    case I_TXTMO: snprintf_(o, cap, "%d s", v_tmo[v % N(v_tmo)]); return;
+    case I_TXBW: snprintf_(o, cap, "%s", v ? "2.4 kHz (SSB)" : "2.1 kHz (SSB)"); return;
+    case I_CWBKIN: if (v) snprintf_(o, cap, "%d ms", 10 * v); else snprintf_(o, cap, "off (PTT only)"); return;
+    case I_EQTXL: case I_EQTXM: case I_EQTXH: case I_EQRXL: case I_EQRXM: case I_EQRXH: snprintf_(o, cap, "%s%d dB", v > 0 ? "+" : "", v); return;   /* v21 */
+    case I_WLSEC: snprintf_(o, cap, "%s", v == 0 ? "open" : v == 1 ? "WEP" : "WPA / WPA2"); return;
+    case I_WLON: snprintf_(o, cap, "%s", v == 2 ? "access point" : v == 1 ? "station" : "off"); return;
+    case I_WLAPSEC: snprintf_(o, cap, "%s", v ? "WPA2" : "open"); return;
+    case I_WLAPCH: snprintf_(o, cap, "%d", v); return;
+    case I_WLSCAN: scan_label(v, o, cap); return;
+    case I_HSSCAN: hs_scan_label(v, o, cap); return;               /* 20261216v05 */
+    case I_HSAF: snprintf_(o, cap, "%s", v == 1 ? "headset only" : v == 2 ? "headset + speaker" : "off (speaker)"); return;
+    case I_HSLVL: snprintf_(o, cap, "%d %%", v); return;
+    case I_HSMIC: snprintf_(o, cap, "%d", v); return;
+    case I_HSPTT: snprintf_(o, cap, "%s", v == 0 ? "off" : v == 1 ? "auto (follow line)" : v == 2 ? "level (hold)" : "one-touch"); return;
+    case I_HSTOT: snprintf_(o, cap, "%d s", v_hstot[v % N(v_hstot)]); return;
+    case I_HSIDLE: { int s_ = v_hsidle[v % N(v_hsidle)]; if (s_) snprintf_(o, cap, "%d s", s_); else snprintf_(o, cap, "off"); } return;
+    case I_WLPORT: snprintf_(o, cap, "%d", v); return;
+    case I_WLCTRL: case I_BTCTRL: snprintf_(o, cap, "%s", v ? "allowed (lease)" : "read only"); return;
+    case I_WLPTT: case I_BTPTT: snprintf_(o, cap, "%s", v ? "allowed (needs control)" : "off"); return;
+    default: snprintf_(o, cap, "%s", v ? "on" : "off"); return;
+    }
+}
+static void ro_text(int id, char *o, int cap)
+{
+    if (id >= I_STACK && id < I_STACK + RAD_NBAND) {                /* the band's three stack registers */
+        int b = id - I_STACK, n = 0;
+        for (int r = 0; r < RAD_NSTACK; r++) {
+            const struct rad_vfo *v = &rad_stack[b][r];
+            uint32_t f = v->hz ? v->hz : rad_bands[b].def;
+            n += snprintf_(o + n, cap - n, "%s%u.%03u %s", r ? " / " : "", f / 1000000u, f / 1000u % 1000u, rad_mname[v->hz ? v->mode : rad_bands[b].mode]);
+        }
+        return;
+    }
+    if (id >= I_CAL && id < I_CAL + 16) {
+        uint32_t hi; int off, pre, att;
+        if (smeter_cal_get(id - I_CAL, &hi, &off, &pre, &att)) { o[0] = 0; return; }
+        snprintf_(o, cap, "%s%d.%d PRE %s%d.%d ATT %d.%d dB", off < 0 ? "-" : "", (off < 0 ? -off : off) / 10, (off < 0 ? -off : off) % 10,
+                  pre < 0 ? "-" : "+", (pre < 0 ? -pre : pre) / 10, (pre < 0 ? -pre : pre) % 10, att / 10, att % 10);
+        return;
+    }
+    switch (id) {
+    case I_TX: rad_tx_state_text(o, cap); return;
+    case I_XTX: snprintf_(o, cap, "TX inhibit (TX disabled)"); return;
+    case I_CALSRC: snprintf_(o, cap, "IARU R1, docs/SMETER_CAL.md (read only)"); return;
+    case I_FW: snprintf_(o, cap, "%s", app_m.have_hello ? app_m.build : "?"); return;
+    case I_APIV: snprintf_(o, cap, "%d.%d (RT-core %d.%d)", O705API_VERSION_MAJOR, O705API_VERSION_MINOR, app_m.caps.api_version >> 8, app_m.caps.api_version & 255); return;
+    case I_CWTONE: snprintf_(o, cap, "%s", !app_cwset.practice ? "- (practice off)" : rad_stone_cap ? "IF-DSP side tone" : "beep (no DSP side tone)"); return;
+    case I_RESTORE: snprintf_(o, cap, "POWER off; hold POWER at power-on: boot menu"); return;
+    case I_DSPRUN: ui_bind_text(B_DSP_OWN, 0, o, cap); return;
+    case I_UIERR: snprintf_(o, cap, "%s", ui_err[0] ? ui_err : "none"); return;
+    case I_WLSTAT: snprintf_(o, cap, "%s", rad_wl_stat); return;
+    case I_BTSTAT: snprintf_(o, cap, "%s", rad_bt_stat); return;
+    case I_HSSTAT: snprintf_(o, cap, "%s", rad_hs_stat); return;   /* 20261216v05 */
+    case I_CHG: rad_charger_text(o, cap); return;                  /* 20261216 */
+    default: o[0] = 0; return;
+    }
+}
+
+/* ---------------------------------------------------------------- the list widget's view of a group */
+static int item_of(int g, int i)
+{
+    if (g == G_QUICK) return i >= 0 && i < N(quick_ids) ? k_of(quick_ids[i]) : -1;      /* v24: the QUICK list */
+    for (int k = 0, n = 0; k < n_it; k++) if (it[k].g == g && wl_shown(k) && n++ == i) return k;
+    return -1;
+}
+int set_ngroups(void) { return G_N; }
+/* the editor's state (below); the CHOICE screen's list = the choices of the item being edited (08L: enum / on-off / image) */
+static int e_val, e_old, e_cur, g_page, g_sel; static char e_str[66], e_old_str[66];
+/* the text editor (K_STR): the set a character steps through, the length, masked or not (M4: SSID 32, password 63, BT name 16,
+ * PIN 16; the printable ASCII range; the XVTR name keeps its 9 characters without ',' - its stored line is comma-separated) */
+static const char cs_xvtr[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
+static const char cs_ascii[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.!@#$%&*+=/?,:;'\"()[]{}<>^~`|\\";
+static const char cs_digits[] = "0123456789";
+_Static_assert(sizeof cs_ascii - 1 == 95, "every printable ASCII character once");
+static void str_info(int id, int *max, const char **cs, int *mask)
+{
+    *mask = 0;
+    switch (id) {
+    case I_WLSSID: case I_WLAPSSID: *max = 32; *cs = cs_ascii; return;
+    case I_WLAPPASS: *max = 63; *cs = cs_ascii; *mask = 1; return;
+    case I_WLPASS: *max = 63; *cs = cs_ascii; *mask = 1; return;
+    case I_BTNAME: *max = 16; *cs = cs_ascii; return;
+    case I_BTPIN: *max = 16; *cs = cs_digits; *mask = 1; return;
+    default: *max = 9; *cs = cs_xvtr; return;                       /* I_XNAME */
+    }
+}
+static void str_shown(int id, char *o, int cap)                     /* the GROUP row: never the password / PIN */
+{
+    switch (id) {
+    case I_WLSSID: snprintf_(o, cap, "%s", rad_wl_ssid[0] ? rad_wl_ssid : "(none)"); return;
+    case I_WLPASS: snprintf_(o, cap, "%s", rad_wl_haspass ? "***" : "(none)"); return;
+    case I_WLAPSSID: snprintf_(o, cap, "%s", rad_wl_apssid[0] ? rad_wl_apssid : "IC-705"); return;
+    case I_WLAPPASS: snprintf_(o, cap, "%s", rad_wl_aphaspass ? "***" : "(none)"); return;
+    case I_BTNAME: snprintf_(o, cap, "%s", rad_bt_name[0] ? rad_bt_name : "(module's own)"); return;
+    case I_BTPIN: snprintf_(o, cap, "%s", rad_bt_haspin ? "***" : "(none)"); return;
+    default: snprintf_(o, cap, "%s", ui_xv[ui_xv_cur].name); return;
+    }
+}
+static void str_trim(char *t) { int L = (int)strlen(t); while (L && t[L - 1] == ' ') t[--L] = 0; }
+
+/* ---------------------------------------------------------------- 20261216v04: the on-screen keyboard of the text fields (KBD.LAY)
+ * (owner: "wifi password should use KEYBOARD"). 26 character keys = slots of the page shown: letters (SHIFT: one capital; again or
+ * held: caps lock; again: off), "123" and "#+=" (SHIFT switches between them): with SPACE every printable ASCII character (0x20..0x7E),
+ * as SSIDs and WPA2 passphrases allow. A character outside the field's set (str_info: PIN digits only, XVTR name A-Z 0-9 space - / .)
+ * is not taken; the XVTR name's letters are capitals. The text is e_str (wiped when the keyboard is left); a password / PIN is
+ * shown "*" unless SHOW (then HIDE); the other fields have CLR there. OK = set_edit_ok (the limits; refused: the message, the
+ * keyboard stays), CANCEL / EXIT = set_edit_cancel. */
+static const char kbd_pages[3][27] = { "qwertyuiopasdfghjklzxcvbnm", "1234567890-/:;()$&@.,?!'\"_", "[]{}#%^*+=\\|~<>`$&@.,?!'\"_" };
+static int kbd_pg, kbd_shift, kbd_show;     /* page 0 letters 1 "123" 2 "#+="; shift 0 off 1 one capital 2 caps lock; 1 = in clear */
+static void kbd_open(int id) { kbd_pg = id == I_BTPIN; kbd_shift = 0; kbd_show = 0; }   /* (the PIN: on the digits) */
+static int kbd_mask(void) { int max, mask; const char *cs; if (e_k < 0) return 0; str_info(it[e_k].id, &max, &cs, &mask); return mask; }
+static char kbd_char(int slot)
+{
+    char c;
+    if (slot < 0 || slot >= 26) return 0;
+    c = kbd_pages[kbd_pg % 3][slot];
+    if (c >= 'a' && c <= 'z' && (kbd_shift || it[e_k].id == I_XNAME)) c = (char)(c - 'a' + 'A');
+    return c;
+}
+static void kbd_put(char c)
+{
+    int max, mask, L = (int)strlen(e_str); const char *cs, *p;
+    str_info(it[e_k].id, &max, &cs, &mask);
+    for (p = cs; *p && *p != c; p++) { }
+    if (!*p) { rad_say("%s: %s only", it[e_k].name, it[e_k].id == I_BTPIN ? "digits" : "A-Z 0-9 space - / ."); return; }   /* (never the character: it may be a secret's) */
+    if (L >= max || L >= (int)sizeof e_str - 1) { rad_say("%s: at most %d characters", it[e_k].name, max); return; }
+    e_str[L] = c; e_str[L + 1] = 0;
+    if (!kbd_pg && kbd_shift == 1) kbd_shift = 0;                   /* (one capital) */
+}
+int set_editing(void) { return e_k >= 0; }
+int kbd_action(int a, int arg)
+{
+    if (e_k < 0 || it[e_k].kind != K_STR) return 0;
+    switch (a) {
+    case A_KBD_KEY: { char c = kbd_char(arg); if (c) kbd_put(c); break; }
+    case A_KBD_SPACE: kbd_put(' '); break;
+    case A_KBD_DEL: { int L = (int)strlen(e_str); if (L) e_str[L - 1] = 0; break; }
+    case A_KBD_SHIFT: if (kbd_pg) kbd_pg = kbd_pg == 1 ? 2 : 1; else kbd_shift = arg ? 2 : (kbd_shift + 1) % 3; break;   /* (arg 1: held = caps lock) */
+    case A_KBD_PAGE: kbd_pg = kbd_pg ? 0 : 1; break;
+    case A_KBD_SHOW:
+        if (kbd_mask()) kbd_show = !kbd_show;
+        else { volatile char *w = e_str; for (unsigned i = 0; i < sizeof e_str; i++) w[i] = 0; }   /* CLR */
+        break;
+    default: return 0;
+    }
+    rad_ui_mark();
+    return 1;
+}
+int kbd_bind(int b, int arg, char *o, int cap)
+{
+    int max, mask, L = (int)strlen(e_str); const char *cs;
+    o[0] = 0;
+    if (e_k < 0 || it[e_k].kind != K_STR || cap < 4) return 0;
+    str_info(it[e_k].id, &max, &cs, &mask);
+    switch (b) {
+    case B_KBD_KEY: o[0] = kbd_char(arg); o[1] = 0; return 0;
+    case B_KBD_TEXT: {                                              /* the end of the text (what fits), "*" while masked, the cursor "_" */
+        int from = L > 30 ? L - 29 : 0, n = 0;
+        if (from) o[n++] = '<';
+        for (int i = from; i < L && n < cap - 2; i++) o[n++] = mask && !kbd_show ? '*' : e_str[i];
+        o[n++] = '_'; o[n] = 0;
+        return 0; }
+    case B_KBD_COUNT: snprintf_(o, cap, "%d/%d", L, max); return 0;
+    case B_KBD_SHIFT: snprintf_(o, cap, "%s", kbd_pg == 1 ? "#+=" : kbd_pg == 2 ? "123" : kbd_shift == 2 ? "CAPS" : "SHIFT"); return !kbd_pg && kbd_shift;
+    case B_KBD_PAGE: snprintf_(o, cap, "%s", kbd_pg ? "ABC" : "123"); return 0;
+    case B_KBD_SHOW: snprintf_(o, cap, "%s", !mask ? "CLR" : kbd_show ? "HIDE" : "SHOW"); return mask && kbd_show;
+    default: return 0;
+    }
+}
+static int choosing(void) { return ui_cur == SC_CHOICE && e_k >= 0; }
+int rad_menu_cur(int i) { return choosing() && i == e_val; }
+int rad_menu_count(void)
+{
+    int n = 0;
+    build();
+    if (choosing()) { enum_info(it[e_k].id, &n); return n; }
+    if (set_grp == G_QUICK) return N(quick_ids);                     /* v24 */
+    for (int k = 0; k < n_it; k++) n += it[k].g == set_grp && wl_shown(k);
+    return n;
+}
+const char *rad_menu_item(int i)
+{
+    static char lb[48];
+    int k;
+    if (choosing()) { label(it[e_k].id, i, lb, sizeof lb); return lb; }
+    k = item_of(set_grp, i);
+    return k < 0 ? "" : it[k].name;
+}
+void rad_menu_val(int i, char *o, int cap)
+{
+    int k = item_of(set_grp, i);
+    o[0] = 0;
+    if (choosing()) return;                 /* (v08: the current value is marked by colour + bold, view.c) */
+    if (k < 0) return;
+    switch (it[k].kind) {
+    case K_RO: ro_text(it[k].id, o, cap); return;
+    case K_ACT: snprintf_(o, cap, "%s", it[k].id == I_RX ? (rad_on ? "ON - tap: off" : "off - tap: on") : it[k].id == I_HSCONN ? "tap: paired / last headset" : it[k].id == I_HSDISC ? "tap" : "open"); return;
+    case K_STR: str_shown(it[k].id, o, cap); return;
+    case K_INT: case K_ENUM: case K_BOOL: case K_IMG:
+        if (it[k].id == I_WLSCAN || it[k].id == I_HSSCAN) { snprintf_(o, cap, "tap: search"); return; }       /* v04 (20261216v05: the headset) */
+        label(it[k].id, get(it[k].id), o, cap); return;
+    }
+}
+void set_group_text(int g, char *o, int cap)
+{
+    static const char *const sum[G_N] = { "theme, light", "AF at start, limit", "AGC, step, dial", "2D/3D, span", "S, Po, style",
+                                          "stacks, entry", "4 profiles", "S-meter table", "versions, boot", "practice, speed", "TX / RX, mic gate",
+                                          "network, TCP port", "CI-V link, PIN" };   /* (<= 18: a tile) */
+    build();
+    if (g == G_QUICK) { snprintf_(o, cap, "QUICK|common settings"); return; }   /* v24 */
+    if (g == G_BTHS) { snprintf_(o, cap, "Bluetooth > Headset|HFP / HSP headset"); return; }   /* 20261216v05 */
+    snprintf_(o, cap, "%s|%s", g >= 0 && g < G_N ? grp_name[g] : "?", g >= 0 && g < G_N ? sum[g] : "");
+}
+
+/* ---------------------------------------------------------------- v24: QUICK and the MULTI pop-up */
+void rad_quick_open(void)                   /* the QUICK key: the list of the common settings; QUICK again (or EXIT / BACK) leaves it */
+{
+    build();
+    if (ui_cur == SC_GROUP && set_grp == G_QUICK) { ui_action(A_BACK, 0, 0); return; }
+    set_grp = G_QUICK;
+    ui_go(SC_GROUP);
+    rad_sel = 0; rad_menu_page = 0;
+    rad_ui_mark();
+}
+int rad_mpop; uint32_t rad_mpop_t, rad_mpop_opens, rad_mpop_closes, rad_mpop_timeouts, rad_mpop_resets;   /* (v02: counters for the console `app` line) */
+static const uint16_t *mp_ids; static int mp_n, mp_sel;
+int rad_mpop_rows(void) { return rad_mpop ? mp_n : 0; }
+int rad_mpop_sel(void) { return mp_sel; }
+void rad_mpop_row(int i, char *name, char *val, int cap)
+{
+    int k = i >= 0 && i < mp_n && mp_ids ? k_of(mp_ids[i]) : -1;
+    name[0] = val[0] = 0;
+    if (k < 0) return;
+    snprintf_(name, cap, "%s%s", i == mp_sel ? "> " : "  ", it[k].name);
+    label(it[k].id, get(it[k].id), val, cap);
+}
+static void mp_open(void)
+{
+    build();
+    if (ui_cur == SC_SCOPE) { mp_ids = mp_scope; mp_n = N(mp_scope); } else { mp_ids = mp_home; mp_n = N(mp_home); }
+    mp_sel = 0; rad_mpop = 1; rad_mpop_t = ms_now() | 1; rad_mpop_opens++;
+    rad_ui_mark();
+}
+void rad_mpop_close(void)
+{
+    if (!rad_mpop) return;
+    rad_mpop = 0; rad_mpop_closes++;
+    if (set_dirty) {                                                /* kept like a menu change when the menu is left (ui_go) */
+        char why[64];
+        if (set_save(why, sizeof why)) rad_say("settings NOT kept: %s", why); else rad_say("settings saved");
+    }
+    rad_ui_mark();
+}
+void rad_mpop_push(void)                    /* MULTI push: open; then the next row; after the last row closed */
+{
+    if (!rad_mpop) { mp_open(); return; }
+    rad_mpop_t = ms_now() | 1; rad_mpop_resets++;
+    if (++mp_sel >= mp_n) rad_mpop_close(); else rad_ui_mark();
+}
+void rad_mpop_turn(int d)                   /* MULTI turn with the pop-up open: the selected row's value +- d (v02: a turn never opens it) */
+{
+    int k, id, v, lo, hi, dg;
+    if (!rad_mpop || !d) return;            /* (v02: closed = the caller tunes; a zero turn is no activity) */
+    rad_mpop_t = ms_now() | 1; rad_mpop_resets++;
+    if ((k = mp_sel < mp_n ? k_of(mp_ids[mp_sel]) : -1) < 0) return;
+    id = it[k].id; v = get(id) + d;
+    if (it[k].kind == K_INT) { int_info(id, &lo, &hi, &dg); (void)dg; }
+    else { lo = 0; enum_info(id, &hi); hi--; }
+    v = v < lo ? lo : v > hi ? hi : v;
+    if (v != get(id)) put(id, v);
+    rad_ui_mark();
+}
+
+/* ---------------------------------------------------------------- the editor (the type from the item: range -> EDIT with - / +, enum /
+ * on-off / image -> CHOICE: a list of the choices, text -> EDIT with a cursor) */
+void rad_menu_do(int i, int dir)
+{
+    int k = item_of(set_grp, i), id;
+    (void)dir;
+    if (choosing()) {                                               /* CHOICE: this one (taken at once; CANCEL brings the old back) */
+        int n; enum_info(it[e_k].id, &n);
+        if (i < 0 || i >= n) return;
+        e_val = i;
+        if (it[e_k].kind == K_IMG) set_dirty = 1; else put(it[e_k].id, e_val);
+        rad_ui_mark();
+        return;
+    }
+    build();
+    if (k < 0) return;
+    id = it[k].id;
+    switch (it[k].kind) {
+    case K_RO: return;
+    case K_ACT:
+        switch (id) {
+        case I_VFO: ui_action(A_VFO_SWAP, 0, 0); break;
+        case I_VFOCOPY: ui_action(A_VFO_COPY, 0, 0); break;
+        case I_RX: ui_go(ui_home); if (rad_on) rad_ui_stop(); else rad_ui_start(); break;
+        case I_BANDSEL: ui_go(SC_BAND); break;
+        case I_FINP: ui_action(A_FREQ_ENTRY, 0, 0); break;
+        case I_XSCREEN: ui_go(SC_XVTR); break;
+        case I_SAVE: ui_action(A_CFG_SAVE, 0, 0); break;
+        case I_BOOTMENU: app_cmd(O705_MSG_REBOOT_BL, 0, 0, 0); rad_say("restart into the boot menu ..."); break;
+        case I_UIRELOAD: ui_load(); rad_say("layouts reloaded%s", ui_err[0] ? " (errors: see Layout errors)" : ""); break;
+        case I_BTHS: set_grp = G_BTHS; rad_sel = 0; rad_menu_page = 0; net_stat_t = 0; break;     /* 20261216v05: MENU > Bluetooth > Headset */
+        case I_HSCONN: net_put("bthsconn", "1"); rad_say("headset: connecting"); break;
+        case I_HSDISC: net_put("bthsdisc", "1"); rad_say("headset: disconnecting"); break;
+
+        default: break;
+        }
+        rad_ui_mark();
+        return;
+    case K_IMG: img_scan(id == I_FPGAIMG); break;
+    default: break;
+    }
+    e_k = k; e_cur = 0; g_page = rad_menu_page; g_sel = rad_sel;
+    if (it[k].kind == K_STR) {                                      /* (the password / PIN: an empty editor - typed anew) */
+        snprintf_(e_str, sizeof e_str, "%s", id == I_WLSSID ? rad_wl_ssid : id == I_WLAPSSID ? (rad_wl_apssid[0] ? rad_wl_apssid : "IC-705") : id == I_BTNAME ? rad_bt_name : id == I_XNAME ? ui_xv[ui_xv_cur].name : "");
+        snprintf_(e_old_str, sizeof e_old_str, "%s", e_str);
+        kbd_open(id);                                               /* v04: the keyboard (KBD.LAY) */
+    }
+    else if (id == I_WLSCAN) { scan_start(); ui_go(SC_CHOICE); e_val = e_old = -1; rad_sel = 0; rad_menu_page = 0; rad_ui_mark(); return; }   /* v04: the scan list */
+    else if (id == I_HSSCAN) { hs_scan_start(); ui_go(SC_CHOICE); e_val = e_old = -1; rad_sel = 0; rad_menu_page = 0; rad_ui_mark(); return; }   /* 20261216v05: the headset list */
+    else e_val = e_old = get(id);
+    if (it[k].kind == K_ENUM || it[k].kind == K_BOOL || it[k].kind == K_IMG) {   /* a list of the choices, the current one marked */
+        ui_go(SC_CHOICE);
+        rad_sel = e_val; rad_menu_page = e_val / 5;
+    } else ui_go(it[k].kind == K_STR ? SC_KBD : SC_EDIT);          /* (v04: text -> the keyboard) */
+}
+static void back_to_group(void)             /* OK / CANCEL: the group list where it was */
+{
+    ui_action(A_BACK, 0, 0);
+    if (ui_cur == SC_GROUP) { rad_menu_page = g_page; rad_sel = g_sel; rad_ui_mark(); }
+}
+void set_edit_step(int dir)
+{
+    int id, lo, hi, dg, n;
+    if (e_k < 0) return;
+    id = it[e_k].id;
+    switch (it[e_k].kind) {
+    case K_STR: return;                                             /* (v04: text is typed on the keyboard, kbd_action) */
+    case K_INT: {
+        int64_t v;
+        int_info(id, &lo, &hi, &dg);
+        if (dg) { int64_t p = 1; for (int k = 0; k < dg - 1 - e_cur; k++) p *= 10; v = (int64_t)e_val + dir * p; }   /* the cursor's digit */
+        else v = (int64_t)e_val + dir * (id == I_REF || id == I_TXPWR || id == I_MICG ? 5 : id == I_CWPITCH ? 10 : 1);
+        if (v < lo) v = lo;
+        if (v > hi) v = hi;
+        e_val = (int)v; put(id, e_val);
+        return; }
+    case K_BOOL: e_val = !e_val; put(id, e_val); return;
+    default:
+        enum_info(id, &n);
+        if (n < 1) return;
+        e_val = (e_val + dir % n + n) % n;
+        if (it[e_k].kind == K_IMG) { set_dirty = 1; rad_ui_mark(); return; }      /* (an image: taken at OK) */
+        put(id, e_val);
+        return;
+    }
+}
+void set_edit_cursor(int dir)
+{
+    int lo, hi, dg;
+    if (e_k < 0) return;
+    if (it[e_k].kind == K_INT) { int_info(it[e_k].id, &lo, &hi, &dg); if (dg) { e_cur += dir; if (e_cur < 0) e_cur = 0; if (e_cur > dg - 1) e_cur = dg - 1; } }
+    rad_ui_mark();
+}
+void set_edit_ok(void)
+{
+    if (e_k >= 0 && it[e_k].kind == K_IMG) {                        /* the image: CRC-checked now when the receiver is off */
+        int f = it[e_k].id == I_FPGAIMG;
+        put(it[e_k].id, e_val);
+        if (!rad_on && e_val) {
+            char why[96]; uint32_t *crc; char *p = rad_cfg_img(f, &crc);
+            int ok = f ? m_boot_fpga_auto(p, 0, why, sizeof why) : m_boot_dsp_auto(p, 0, why, sizeof why);
+            if (!ok) { put(it[e_k].id, e_old); rad_say("refused: %s", why); }
+            else rad_say("%s checked (allow-list), used from the next start", p);
+        } else if (e_val) rad_say("taken; checked by CRC at the next start");
+    }
+    if (e_k >= 0 && it[e_k].id == I_HSSCAN) {                       /* 20261216v05: a headset picked: pair + connect (the RT-core) */
+        int i = e_val; char v[8];
+        e_k = -1;
+        back_to_group();
+        if (hs_scan_st != 3 || i < 0 || i >= hs_scan_n) return;
+        snprintf_(v, sizeof v, "%d", i); net_put("bthspick", v);
+        rad_say("pairing %s ...", hs_net[i].name);
+        return;
+    }
+    if (e_k >= 0 && it[e_k].id == I_WLSCAN) {                       /* v04: a network picked from the scan */
+        int i = e_val;
+        e_k = -1;
+        back_to_group();
+        if (scan_st != 3 || i < 0 || i >= scan_n) return;
+        if (!scan_net[i].sec) {                                     /* open: no password - set and joined at once */
+            rad_wl_sec = 0; net_put("wlansec", "open"); net_sent(&rad_wl_sec);
+            snprintf_(rad_wl_ssid, sizeof rad_wl_ssid, "%s", scan_net[i].ssid);
+            net_put("wlanssid", rad_wl_ssid);
+            rad_say("joining %s (open)", rad_wl_ssid);
+            return;
+        }
+        snprintf_(pick_ssid, sizeof pick_ssid, "%s", scan_net[i].ssid); pick_sec = scan_net[i].sec; pick_on = 1;
+        e_k = k_of(I_WLPASS); e_cur = 0; e_str[0] = e_old_str[0] = 0;   /* secured: the password keyboard next (OK sets all three) */
+        kbd_open(I_WLPASS);
+        ui_go(SC_KBD);
+        rad_say("the password of %s", pick_ssid);
+        return;
+    }
+    if (e_k >= 0 && it[e_k].kind == K_STR) {                        /* M4: the text to the RT-core (stored + applied there); v04: from the keyboard */
+        int id = it[e_k].id, L, sec = (pick_on ? pick_sec : rad_wl_sec) % 3;
+        if (!kbd_mask()) str_trim(e_str);                           /* (a name / SSID: trailing spaces dropped as before; a password / PIN exactly as typed) */
+        L = (int)strlen(e_str);
+        if ((id == I_WLSSID || id == I_WLAPSSID) && L < 1) { rad_say("SSID: 1..32 chars, not taken"); return; }   /* refused: the keyboard stays */
+        if (id == I_WLAPPASS && L && L < 8) { rad_say("AP password: 8..63 chars, not taken"); return; }
+        if (id == I_WLPASS && sec == 2 && (pick_on || L) && L < 8) { rad_say("WLAN password: 8..63 chars (WPA2), not taken"); return; }
+        if (id == I_XNAME) {                                        /* the transverter's name: in RADIO.CFG (set_save) */
+            if (!streq(e_str, e_old_str)) { snprintf_(ui_xv[ui_xv_cur].name, sizeof ui_xv[0].name, "%s", e_str); set_dirty = 1; }
+        } else if (id == I_WLPASS && pick_on) {                    /* v04: the scan's pick: security, password, SSID (last: the join) */
+            pick_on = 0;
+            rad_wl_sec = pick_sec % 3; net_put("wlansec", k_sec[rad_wl_sec]); net_sent(&rad_wl_sec);
+            if (e_str[0]) { net_put("wlanpass", e_str); rad_wl_haspass = 1; }
+            snprintf_(rad_wl_ssid, sizeof rad_wl_ssid, "%s", pick_ssid);
+            net_put("wlanssid", rad_wl_ssid);
+            rad_say("joining %s", rad_wl_ssid);
+        } else if (id == I_WLAPPASS) {                              /* v04: WPA2 needs 8..63 characters (checked above; empty = unchanged) */
+            if (L) { net_put("wlanappass", e_str); rad_wl_aphaspass = 1; rad_say("AP password set"); }
+        } else if (id == I_WLPASS || id == I_BTPIN) {               /* (empty = unchanged: the old one is never shown) */
+            if (e_str[0]) { net_put(id == I_WLPASS ? "wlanpass" : "btpin", e_str); if (id == I_WLPASS) rad_wl_haspass = 1; else rad_bt_haspin = 1; rad_say("%s set", id == I_WLPASS ? "WLAN password" : "Bluetooth PIN"); }
+        } else if (!streq(e_str, e_old_str)) {
+            char *d = id == I_WLSSID ? rad_wl_ssid : id == I_WLAPSSID ? rad_wl_apssid : rad_bt_name;
+            snprintf_(d, id == I_BTNAME ? (int)sizeof rad_bt_name : (int)sizeof rad_wl_ssid, "%s", e_str);
+            net_put(id == I_WLSSID ? "wlanssid" : id == I_WLAPSSID ? "wlanapssid" : "btname", d);
+        }
+        { volatile char *w = e_str; for (unsigned i = 0; i < sizeof e_str; i++) w[i] = 0; }
+        kbd_show = 0;
+    }
+    if (e_k >= 0 && NET_ID(it[e_k].id)) net_flush();               /* M4: on/off, choice, port: applied at once */
+    e_k = -1;
+    back_to_group();
+}
+void set_edit_cancel(void)
+{
+    pick_on = 0;
+    if (e_k >= 0) {
+        if (it[e_k].kind == K_STR) { volatile char *w = e_str; for (unsigned i = 0; i < sizeof e_str; i++) w[i] = 0; kbd_show = 0; }   /* (v04: nothing was stored while typing) */
+        else if (it[e_k].kind != K_IMG && it[e_k].id != I_WLSCAN && e_val != e_old) put(it[e_k].id, e_old);
+    }
+    e_k = -1;
+    back_to_group();
+}
+void set_edit_texts(char *name, char *val, char *help, int cap)
+{
+    int lo, hi, dg;
+    name[0] = val[0] = help[0] = 0;
+    if (e_k < 0) return;
+    snprintf_(name, cap, "%s > %s", grp_name[it[e_k].g], it[e_k].name);
+    switch (it[e_k].kind) {
+    case K_STR: kbd_bind(B_KBD_TEXT, 0, val, cap); kbd_bind(B_KBD_COUNT, 0, help, cap); return;   /* (v04: the keyboard's; masked unless SHOW) */
+    case K_INT:
+        int_info(it[e_k].id, &lo, &hi, &dg);
+        label(it[e_k].id, e_val, val, cap);
+        if (dg) snprintf_(help, cap, "digit %d of %d (< > move): %d .. %d", e_cur + 1, dg, lo, hi);
+        else snprintf_(help, cap, "%d .. %d: MULTI or -/+, push = OK", lo, hi);
+        return;
+    default:
+        label(it[e_k].id, e_val, val, cap);
+        if (it[e_k].kind == K_IMG) snprintf_(help, cap, "CRC-checked against the allow-list (OK)");
+        else snprintf_(help, cap, "MULTI or - / +; MULTI push = OK");
+        return;
+    }
+}
+void set_xvtr_open(int field)               /* XVTR screen rows: 0 name, 1 RF from, 2 RF to, 3 IF, 4 LO error, 5 power */
+{
+    static const int ids[6] = { I_XNAME, I_XRFLO, I_XRFHI, I_XIF, I_XERR, I_XPWR };
+    build();
+    set_grp = G_XVTR;
+    for (int i = 0; i < rad_menu_count(); i++) if (it[item_of(G_XVTR, i)].id == ids[field % 6]) { rad_menu_do(i, 1); return; }
+}
+
+/* ---------------------------------------------------------------- transverter profiles in RADIO.CFG */
+void set_xvtr_reset(void)
+{
+    for (int i = 0; i < 4; i++) { memset(&ui_xv[i], 0, sizeof ui_xv[i]); snprintf_(ui_xv[i].name, sizeof ui_xv[i].name, "XVTR%d", i + 1); ui_xv[i].txinh = 1; }
+}
+static int field(const char **p, int32_t *v)
+{
+    int neg = **p == '-', any = 0; int64_t x = 0;
+    if (neg) (*p)++;
+    while (**p >= '0' && **p <= '9') { x = x * 10 + (**p - '0'); (*p)++; any = 1; if (x > 2000000000) return -1; }
+    if (!any) return -1;
+    if (**p == ',') (*p)++;
+    *v = (int32_t)(neg ? -x : x);
+    return 0;
+}
+int set_xvtr_parse(int n, const char *v)
+{
+    struct xvtr x; int32_t a[5]; int L = 0;
+    if (n < 0 || n > 3) return -1;
+    memset(&x, 0, sizeof x);
+    while (*v && *v != ',' && L < 9) x.name[L++] = *v++;
+    if (*v != ',') return -1;
+    v++;
+    for (int i = 0; i < 5; i++) if (field(&v, &a[i])) return -1;
+    x.rf_lo_khz = (uint32_t)a[0]; x.rf_hi_khz = (uint32_t)a[1]; x.if_khz = (uint32_t)a[2]; x.lo_err_hz = a[3]; x.pwr_mw = (uint16_t)a[4]; x.txinh = 1;
+    ui_xv[n] = x;
+    return 0;
+}
+
+/* ---------------------------------------------------------------- the settings store (M1.5, docs/API.md 6): every managed key goes
+ * to the RT-core's store with SETTINGS_PUT when the menu is left with a change (or "Keep settings"); at start the application asks
+ * for each with SETTINGS_GET. In this build the store is RAM only (EEP_WRITE_ENABLE=0): the values last until power-off. */
+static const char *const managed[] = { "bl", "theme", "home", "aa", "bootmute", "af", "mute", "aflimit", "agc", "step", "mstep", "dialdiv",
+                                       "scope3d", "scopeauto", "wfmap", "range", "wfspeed", "speed3d", "scopeacc", "smooth", "meterstyle", "meterdyn", "pep",
+                                       "smeterdbm", "widespan", "rows3d", "depth3d", "amp3d", "xvtr1", "xvtr2", "xvtr3", "xvtr4", "cwprac", "cwmode", "cwwpm", "cwweight", "cwratio", "cwrev", "cwpitch", "cwlevel", "txpower", "cwbkin", "micgain", "ssbbw",
+                                       "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate" };   /* (v21: the Equalizer group) */
+static const char *const eq_keys[8] = { "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh" };   /* v21: k = 4 x rx + 0 on / 1..3 band */
+static int eq_key(const char *k) { for (int i = 0; i < 8; i++) if (streq(k, eq_keys[i])) return i; return -1; }
+#define NMAN (int)(sizeof managed / sizeof managed[0])
+static int line_of(int m, char *o, int cap)                         /* "key=value" of managed key m */
+{
+    const char *k = managed[m];
+    if (k[0] == 'x' && k[1] == 'v') {
+        const struct xvtr *x = &ui_xv[k[4] - '1'];
+        return snprintf_(o, cap, "%s=%s,%u,%u,%u,%d,%u", k, x->name, x->rf_lo_khz, x->rf_hi_khz, x->if_khz, x->lo_err_hz, x->pwr_mw);
+    }
+    if (streq(k, "theme")) return snprintf_(o, cap, "theme=%s", k_theme[rad_theme & 3]);
+    if (streq(k, "home")) return snprintf_(o, cap, "home=%s", k_home[get(I_HOME)]);
+    if (streq(k, "agc")) return snprintf_(o, cap, "agc=%s", k_agc[rad_agc & 3]);
+    if (streq(k, "scopeacc")) return snprintf_(o, cap, "scopeacc=%s", rad_scope_acc ? "peak" : "avg");
+    if (streq(k, "wfmap")) return snprintf_(o, cap, "wfmap=%s", rad_wfmap == 1 ? "mono" : rad_wfmap == 2 ? "theme" : "classic");
+    if (streq(k, "range")) { static const int r[4] = { 30, 45, 60, 75 }; return snprintf_(o, cap, "range=%d", r[rad_scope_range & 3]); }
+    if (streq(k, "meterstyle")) return snprintf_(o, cap, "meterstyle=%s", k_style[rad_meter_style & 1]);
+    if (streq(k, "meterdyn")) return snprintf_(o, cap, "meterdyn=%s", k_dyn[rad_meter_dyn % 3]);
+    if (eq_key(k) >= 0) { int e = eq_key(k); return snprintf_(o, cap, "%s=%d", k, e % 4 ? rad_eq[e / 4][e % 4 - 1] : rad_eq_on[e / 4]); }   /* v21 */
+    if (streq(k, "micgate")) return snprintf_(o, cap, "micgate=%d", rad_gate);
+    {
+        int v = streq(k, "bl") ? rad_bl : streq(k, "aa") ? rad_aa : streq(k, "bootmute") ? rad_bootmute : streq(k, "aflimit") ? rad_aflimit
+              : streq(k, "step") ? rad_step : streq(k, "mstep") ? rad_mstep : streq(k, "dialdiv") ? rad_dialdiv : streq(k, "scope3d") ? rad_scope3d : streq(k, "scopeauto") ? rad_scopeauto
+              : streq(k, "wfspeed") ? rad_wf_speed : streq(k, "speed3d") ? rad_3d_speed : streq(k, "smooth") ? rad_scope_smooth : streq(k, "pep") ? rad_pep
+              : streq(k, "smeterdbm") ? rad_dbm : streq(k, "widespan") ? rad_widespan : streq(k, "rows3d") ? rad_3d_rows : streq(k, "depth3d") ? rad_3d_depth : streq(k, "amp3d") ? rad_3d_amp : streq(k, "cwprac") ? app_cwset.practice : streq(k, "cwmode") ? app_cwset.mode : streq(k, "cwwpm") ? app_cwset.wpm
+              : streq(k, "cwweight") ? app_cwset.weight : streq(k, "cwratio") ? app_cwset.ratio : streq(k, "cwrev") ? app_cwset.reverse
+              : streq(k, "cwpitch") ? app_cwset.pitch : streq(k, "cwlevel") ? app_cwset.level : streq(k, "txpower") ? rad_tx_pct : streq(k, "cwbkin") ? rad_bkin : streq(k, "micgain") ? rad_mic_gain : streq(k, "ssbbw") ? rad_tx_bw : *rad_cfg_int(k);
+        return snprintf_(o, cap, "%s=%d", k, v);
+    }
+}
+int set_commits, set_save_count;
+int set_commit(void)
+{
+    char kv[O705_SETTING_MAX];
+    int bad = 0;
+    build();
+    for (int i = 0; i < NMAN; i++) {
+        memset(kv, 0, sizeof kv);
+        line_of(i, kv, (int)sizeof kv);
+        if (app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0)) bad++;
+    }
+    net_flush();                                                    /* M4: WLAN / Bluetooth changes not yet sent (menu left without OK) */
+    set_commits++;
+    if (!bad) set_dirty = 0;
+    return bad ? -1 : 0;
+}
+int set_save(char *why, int cap)            /* (diag's name: the menu's "leave" and "Keep settings") */
+{
+    if (set_commit()) { snprintf_(why, cap, "command queue full"); return -1; }
+    set_save_count++;
+    return 0;
+}
+void set_request_all(void)
+{
+    struct o705_setting s;
+    for (int i = 0; i < NMAN; i++) {
+        memset(&s, 0, sizeof s);
+        snprintf_(s.kv, (int)sizeof s.kv, "%s", managed[i]);
+        app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0);
+    }
+    for (unsigned i = 0; i < sizeof net_keys / sizeof net_keys[0]; i++) {     /* M4: the RT-core's WLAN / Bluetooth keys (shown in the menu) */
+        memset(&s, 0, sizeof s);
+        snprintf_(s.kv, (int)sizeof s.kv, "%s", net_keys[i]);
+        app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0);
+    }
+}
+static int num(const char *s, int lo, int hi, int *v)
+{
+    int x = 0, n = 0, neg = *s == '-';
+    if (neg) s++;
+    if (!*s) return 0;
+    for (; *s; s++) { if (*s < '0' || *s > '9' || ++n > 9) return 0; x = x * 10 + (*s - '0'); }
+    if (neg) x = -x;
+    if (x < lo || x > hi) return 0;
+    *v = x; return 1;
+}
+static int pick(const char *v, const char *const *t, int n) { for (int i = 0; i < n; i++) if (streq(v, t[i])) return i; return -1; }
+int set_loaded;                             /* managed keys taken from the store at start (tests) */
+void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" = not stored: the default stays */
+{
+    char k[16]; const char *v; int n = 0, x;
+    while (kv[n] && kv[n] != '=' && n < 15) { k[n] = kv[n]; n++; }
+    k[n] = 0;
+    if (kv[n] != '=') return;
+    if (net_load(k, kv + n + 1)) return;                            /* M4 (an empty value counts there: "none") */
+    if (!kv[n + 1]) return;
+    v = kv + n + 1;
+    set_loaded++;
+    if (streq(k, "bl") && num(v, 1, 100, &x)) rad_backlight(x);
+    else if (streq(k, "theme") && (x = pick(v, k_theme, 4)) >= 0) ui_theme_set(x);
+    else if (streq(k, "home") && (x = pick(v, k_home, 3)) >= 0) { ui_home = x == 1 ? SC_ANALOG : x == 2 ? SC_DUAL : SC_MAIN; if (ui_cur == SC_MAIN || ui_cur == SC_ANALOG || ui_cur == SC_DUAL) ui_go(ui_home); }
+    else if (streq(k, "aa") && num(v, 0, 1, &x)) { rad_aa = x; rad_ui_fresh(); }
+    else if (streq(k, "bootmute") && num(v, 0, 1, &x)) rad_bootmute = x;
+    else if ((streq(k, "af") && num(v, 0, 255, &x)) || (streq(k, "mute") && num(v, 0, 1, &x))) *rad_cfg_int(k) = x;
+    else if (streq(k, "aflimit") && num(v, 1, 255, &x)) rad_aflimit = x;
+    else if (streq(k, "agc") && ((x = pick(v, k_agc, 4)) >= 0 || num(v, 0, 3, &x))) rad_agc = x;     /* (names; M1 stored 0..3) */
+    else if (streq(k, "step") && num(v, 10, 1000000, &x)) rad_step = x;
+    else if (streq(k, "mstep") && num(v, 0, 100000, &x) && (x == 0 || x == 1000 || x == 5000 || x == 10000 || x == 100000)) rad_mstep = x;
+    else if (streq(k, "dialdiv") && num(v, 1, 8, &x)) rad_dialdiv = x;
+    else if (streq(k, "scope3d") && num(v, 0, 1, &x)) rad_scope3d = x;
+    else if (streq(k, "scopeauto") && num(v, 0, 1, &x)) rad_scopeauto = x;
+    else if (streq(k, "wfmap") && (x = pick(v, (const char *const[]){ "classic", "mono", "theme" }, 3)) >= 0) rad_wfmap = x;
+    else if (streq(k, "range") && (x = pick(v, (const char *const[]){ "30", "45", "60", "75" }, 4)) >= 0) rad_scope_range = x;
+    else if (streq(k, "wfspeed") && num(v, 0, 5, &x)) rad_wf_speed = x;
+    else if (streq(k, "speed3d") && num(v, 0, 5, &x)) rad_3d_speed = x;
+    else if (streq(k, "scopeacc") && (x = pick(v, (const char *const[]){ "avg", "peak" }, 2)) >= 0) rad_scope_acc = x;
+    else if (streq(k, "smooth") && num(v, 0, 4, &x)) rad_scope_smooth = x;
+    else if (streq(k, "meterstyle") && (x = pick(v, k_style, 2)) >= 0) rad_meter_style = x;
+    else if (streq(k, "meterdyn") && (x = pick(v, k_dyn, 3)) >= 0) rad_meter_dyn = x;
+    else if (streq(k, "pep") && num(v, 0, 1, &x)) rad_pep = x;
+    else if (streq(k, "smeterdbm") && num(v, 0, 1, &x)) rad_dbm = x;
+    else if (streq(k, "widespan") && num(v, 0, 1, &x)) rad_widespan = x;
+    else if (streq(k, "rows3d") && num(v, 8, 96, &x)) rad_3d_rows = x;
+    else if (streq(k, "depth3d") && num(v, 20, 90, &x)) rad_3d_depth = x;
+    else if (streq(k, "amp3d") && num(v, 20, 90, &x)) rad_3d_amp = x;
+    else if (k[0] == 'x' && k[1] == 'v' && k[2] == 't' && k[3] == 'r' && k[4] >= '1' && k[4] <= '4' && !k[5]) set_xvtr_parse(k[4] - '1', v);
+    else if (streq(k, "cwprac") && num(v, 0, 1, &x)) { app_cwset.practice = (uint8_t)x; cw_send(); }
+    else if (streq(k, "cwmode") && num(v, 0, 3, &x)) { app_cwset.mode = (uint8_t)x; cw_send(); }
+    else if (streq(k, "cwwpm") && num(v, 5, 50, &x)) { app_cwset.wpm = (uint8_t)x; cw_send(); }
+    else if (streq(k, "cwweight") && num(v, 25, 75, &x)) { app_cwset.weight = (uint8_t)x; cw_send(); }
+    else if (streq(k, "cwratio") && num(v, 28, 45, &x)) { app_cwset.ratio = (uint8_t)x; cw_send(); }
+    else if (streq(k, "cwrev") && num(v, 0, 1, &x)) { app_cwset.reverse = (uint8_t)x; cw_send(); }
+    else if (streq(k, "cwpitch") && num(v, 300, 900, &x)) { app_cwset.pitch = (uint16_t)x; cw_send(); }
+    else if (streq(k, "cwlevel") && num(v, 0, 100, &x)) { app_cwset.level = (uint8_t)x; cw_send(); }
+    else if (streq(k, "txpower") && num(v, 0, 100, &x)) rad_tx_pct = x;          /* v12 */
+    else if (streq(k, "cwbkin") && num(v, 0, 100, &x)) rad_bkin = x;
+    else if (streq(k, "micgain") && num(v, 0, 100, &x)) rad_tx_micgain(x);     /* v15 */
+    else if (streq(k, "ssbbw") && num(v, 2100, 2400, &x)) rad_tx_ssbbw(x);     /* v20: 2100 | 2400 */
+    else if (eq_key(k) >= 0 && num(v, eq_key(k) % 4 ? -10 : 0, eq_key(k) % 4 ? 10 : 1, &x)) {   /* v21: eqtx / eqrx 0|1, the bands -10..+10 */
+        int e = eq_key(k);
+        if (e % 4) rad_eq[e / 4][e % 4 - 1] = x; else rad_eq_on[e / 4] = x;
+        rad_eq_send(e / 4);
+    }
+    else if (streq(k, "micgate") && num(v, 0, 1, &x)) rad_tx_gate(x);
+    else set_loaded--;
+}
+int set_group_back(void)                    /* 20261216v05: BACK / EXIT on MENU > Bluetooth > Headset = MENU > Bluetooth (its Headset row): 1 = done */
+{
+    int n = 0, k = 0;
+    if (ui_cur != SC_GROUP || set_grp != G_BTHS) return 0;
+    set_grp = G_BT;
+    for (int j = 0; j < n_it; j++) if (it[j].g == G_BT && wl_shown(j)) { if (it[j].id == I_BTHS) k = n; n++; }
+    rad_sel = k; rad_menu_page = k / 5; net_stat_t = 0;
+    rad_ui_mark();
+    return 1;
+}

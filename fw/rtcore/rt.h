@@ -1,0 +1,160 @@
+/* open705 product firmware - RT-core declarations (the only layer that touches hardware; PRODUCT_FW_PLAN 1).
+ * The shared sources come unchanged: svc/{util,sdhi,diskio}.c + svc/fatfs (through svc/svc.h, the bootloader's own
+ * header), probes/common/lcd.c (through the pr_* shim in prshim.c) and drv/subcpu.c (sub-CPU link, backlight). */
+#ifndef RT_H
+#define RT_H
+#include "svc.h"
+#include "o705api.h"
+
+/* ---- version (fw/Makefile: FW_VERSION = YYYYMMDDvNN, BUILD_ID = 12-hex source id) ---- */
+#ifndef FW_VERSION
+#define FW_VERSION "unversioned"
+#endif
+#ifndef FW_BUILD_ID
+#define FW_BUILD_ID "unknown"
+#endif
+#define FW_LOAD 0x20100000u
+#define CONFIRM_AFTER_MS 2000u              /* PRODUCT_FW_PLAN 4.1 step 7: confirm() after 2 s of main-loop life */
+
+/* ---- plat.c: time base, watchdog (always on in RUN), LED, POWER key, reset ---- */
+int  timebase_init(void);                   /* 0 = OSTM1, 1 = PMU fallback */
+void wdt_start(void);                       /* longest period (~126 ms), fed by every bounded wait and the main loop */
+void wdt_feed(void);
+int  wdt_running(void);
+void led_init(void);
+void led_set(int on);
+int  pwrk_pressed(void);
+void safe_state(void);                      /* single exit of every fault: nothing switched on in M0, LED off */
+extern uint32_t boot_flags;
+
+/* ---- log.c: RAM log ring (read by the emulation rig: ring / ring_w / ring_n) ---- */
+int  log_printf(const char *fmt, ...);
+
+/* ---- boot.c: bootloader service block + confirm() ---- */
+extern uint32_t boot_r1;
+extern int bl_confirm_result;               /* -100 = not called (yet / no block), else confirm()'s return */
+extern uint32_t bl_version, bl_attempt, bl_streak;
+extern char bl_text[33];
+int  boot_block_read(void);                 /* 1 = valid service block at r1 (read only, copied out) */
+void boot_confirm_poll(uint32_t loop_ms);   /* main loop: calls confirm() once, at loop_ms >= CONFIRM_AFTER_MS */
+int  boot_confirmed(void);                  /* 1 = confirm() was called this start */
+
+/* ---- fault.c ---- */
+struct fw_crumb { uint32_t magic, kind, pc, lr, addr, step; };
+#define FW_CRUMB ((volatile struct fw_crumb *)0x209E0000u)
+#define FW_CRUMB_MAGIC 0x46415554u          /* "FAUT": the last start ended in a fault */
+extern const char *volatile fw_step;        /* boot step running now (fault record) */
+
+/* ---- power.c: wake source (PRODUCT_FW_PLAN 4.1 step 3, M_POWER 6) ---- */
+#define WAKE_ALL 0x2418u                    /* DSSSR / DSFR: /VBUS 2000, POWER 0400, BTDET 0010, DCIN 0008 */
+#define WAKE_KEY 0x0400u
+extern uint16_t wake_flags;
+int  power_wake_read(void);                 /* 1 = woken by a supply source and not by the key: charge-only start */
+const char *power_wake_name(void);
+
+/* ---- hmi.c: LCD + backlight ---- */
+int  hmi_init(void);                        /* 0 = picture running (LCD), backlight through the sub-CPU */
+extern int hmi_lcd_ok, hmi_sub_ok;
+int  hmi_rx_led(int on);                    /* v09: the sub-CPU's RX LED (FC 02 01 FE / FC 02 00 FE); 0 = sent */
+
+/* ---- rtcore.c: the API (rings, checks, ACK, events) ---- */
+void rtcore_init(void);                     /* rings set up, EV_BOOT (+ EV_FAULT of the previous start) queued */
+void rtcore_poll(void);                     /* every main-loop pass: watchdog, POWER key, commands of both ports, receiver */
+int  rtcore_boot_event(void);               /* EV_BOOT: once the card and the settings are known, again when confirm() returned */
+void rt_fault_take(void);                   /* previous start's fault record -> EV_FAULT, record cleared */
+int  rt_event(uint16_t type, const void *payload, uint16_t n);     /* to the application's event ring; 0 = ring full (counted) */
+const char *rt_version(void);               /* "fw <YYYYMMDDvNN> <id>" */
+extern uint32_t rt_cmds, rt_bad, rt_acks, rt_ev_drops;
+
+/* ---- rx.c: the receiver (M1.2) ---- */
+#define RX_HZ_MIN 30000u
+#define RX_HZ_MAX 470000000u
+int  rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail);   /* the receive commands of o705api.h: an O705_* status */
+int  rx_running(void);
+void rx_poll(void);                         /* main loop: meter, lock watch, EV_STATE on change */
+void rx_safe(void);                         /* safe_state(): receive path idle, FPGA / DSP in reset (rails dropped by the caller) */
+int  rx_describe(char *o, int cap);           /* one line for the service console */
+/* M1.5: scope stream, CW side tone */
+int  rx_scope_cfg(const struct o705_scope_cfg *c);
+int  rx_scope_open(const struct o705_stream_open *o);
+int  rx_scope_close(void);
+void rx_after_tx(void);                     /* v05: tx.c give_back: the receiver is back - meter / squelch / PAVG settle first (RX_SETTLE_MS) */
+extern uint32_t rx_settles;                 /* v05: settle windows completed (tests) */
+int  rx_scope_tx(int on);               /* v22: the panorama while transmitting (IF-DSP 23Y: the transmit output); 1 = done */
+void rx_scope_tx_poll(uint32_t t);      /* v22: its frames into the scope ring (tx_poll, while keyed) */
+extern uint32_t rx_scope_tx_frames;     /* v22: frames forwarded while transmitting */
+extern uint32_t rx_scope_tx_dropped;    /* v23: frames read and dropped (`tx scope nodraw`) */
+extern uint8_t rx_scope_tx_drop;        /* v23: 1 = drop the transmit monitor frames (`tx scope nodraw`) */
+int  rx_cw_stone(void);                     /* 1 = the side tone is the IF-DSP's own (capability bit 7, practice on) */
+int  rx_cw_tone(int on, unsigned pitch_hz); /* 0 = sent */
+void rx_cw_level(unsigned pct);
+int  rx_scope_describe(char *o, int cap);     /* the console's `scope` line */
+int  rx_caps_bits(void);                    /* the running program's 7E 00 capability bits, -1 = none / not running */
+
+/* ---- panel.c: POWER key, panel keys, knobs, touch -> EV_KEY / EV_KNOB / EV_TOUCH (M1.5) */
+void input_init(void);
+void input_poll(void);
+void input_sample(void);                    /* the encoders: every pass, bg_poll, api_sample() */
+void input_dialdiv_set(int d);
+extern int input_dialdiv;
+
+/* ---- cw.c: CW keyer practice (M1.5) */
+int  cw_set(const struct o705_cw *s);
+void cw_sample(void);
+void cw_poll(void);
+int  cw_on(void);
+void cw_safe(void);
+int  cw_describe(char *o, int cap);
+void cw_practice(int on);
+int  rx_restart(int why);
+
+/* ---- power.c: Vin / Vd (M1.5) + the gated charge manager (20261216, from diag/m_power.c) */
+void power_poll(void);                      /* main loop: sub-CPU analog report in steps; after confirm() the charge manager (one I2C transaction a pass) */
+void power_off(const char *why);           /* v08: deep standby, wake by the POWER key; the charger left inhibited first; never returns */
+int  pw_describe(char *o, int cap);         /* the console's `charger` lines ('\n' separated) */
+int  pw_console(const char *arg, char *o, int cap);     /* `charger [status] | events | on | off | tick <min>` */
+extern uint32_t pw_cycles, pw_poll_us_max;
+void power_sub_seen(const uint8_t *rep, int n);     /* panel.c: a sub-CPU report it read (the analog one the power module waits for goes to it) */
+int  hmi_temp_pws(int on);                  /* hmi.c: the sub-CPU's TEMP_PWS (command byte 02 bit 2) kept in every byte-02 frame; 0 = sent */
+
+/* ---- console.c: the USB CDC service console ---- */
+void console_init(void);
+void console_poll(void);
+
+/* ---- eepcfg.c: the settings store (EEPROM block S, docs/EEPROM_PRODUCT_SETTINGS.md) ---- */
+int  eepcfg_source(void);                   /* enum o705_settings_src */
+int  eepcfg_active(void);                   /* 1 = the EEPROM store is in use (EEP_WRITE_ENABLE build, block read) */
+int  eepcfg_get(struct o705_setting *s);    /* "key" -> "key=value" ("key=" when unknown): O705_OK */
+int  eepcfg_put(const char *kv, int *detail);   /* "key=value": an O705_* status */
+void eepcfg_poll(void);                     /* main loop: a commit deferred while keyed (20261216v03) */
+void eepcfg_init(void);                     /* at start: the block read (EEP_WRITE_ENABLE build) or the built-in text */
+
+/* ---- sd.c ---- */
+int  sd_mount(void);                        /* 0 mounted, 1 no card, <0 error */
+extern int sd_mounted;
+
+/* ---- M3 (docs/M3_PLAN.md WP0) ---- */
+/* iq.c (WP2): the IQ stream from the IF-DSP (SSIF5 DMA -> struct o705_iqring at O705_IQ_AREA) */
+void iq_init(void);                         /* rtcore_init: ring header set up (magic, sizes), stream closed */
+int  iq_open(const struct o705_stream_open *o);     /* STREAM_OPEN kind IQ: an O705_* status */
+int  iq_close(void);                        /* STREAM_CLOSE(O705_RING_IQ) */
+void iq_poll(void);                         /* rtcore_poll: DMA sets -> ring */
+uint32_t iq_cap_flags(void);                /* O705_CAP_IQ when the running program offers the stream, else 0 */
+void iq_safe(void);                         /* safe_state / RX stop: DMA stopped, stream closed */
+int  iq_console(const char *args, char *o, int cap);   /* `iq stat|...` lines ('\n' separated) */
+/* utc.c (WP2): UTC base for api_utc_get (RTC seed, TIME_SET) */
+void utc_init(void);
+int  utc_set(const struct o705_time *t);    /* TIME_SET: an O705_* status */
+void utc_poll(void);                        /* 1 Hz: RTC re-read / quality */
+int  utc_console(const char *args, char *o, int cap);
+/* mmu.c (WP1): flat map + D-cache, enabled once after confirm() (MMU=0 build: never) */
+void mmu_after_confirm(void);
+int  mmu_on(void);
+/* plat.c (WP1): free-running microseconds, wraps at 2^32 (digi_set_clock) */
+uint32_t rt_us_now(void);
+/* M3-B (WP2): rx.c <-> iq.c / utc.c */
+int  rx_iq_word(uint32_t w);                /* 7E 00 / 7E 01 / 7E 03 to the IF-DSP through the receive guard: an O705_* status */
+void iq_rx_stopped(void);                   /* rx.c stop(): the SSIF5 DMA off (rx_restart keeps the stream wanted) */
+void iq_rx_started(void);                   /* rx.c start() done: 7E 01 02 00 again when the stream is open, epoch + 1 */
+int  utc_setting(const char *kv, int put, char *out, int cap);   /* utc_off=<minutes> (RAM): 1 handled, -status refused, 0 not this key */
+#endif

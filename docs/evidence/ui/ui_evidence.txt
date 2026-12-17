@@ -1,0 +1,465 @@
+open705 UI probes - emulation evidence (emu/uimodel/test_ui.py)
+
+===== stock LCD sequence (from inputs/705E140.dat, stockref.py) =====
+stock layer: format 5 (RGB565), frame buffer 208ae000, stride 960
+steps: {'init': 129, 'layer': 25, 'start': 12}
+probes/common/lcd_seq.h identical to a fresh extraction: True
+init  w     fcfe0438 size 1 mask 00000002 value 00000000
+init  w     fcfe0034 size 1 mask 00000020 value 00000000
+init  wait0 fcfe0044 size 1 mask 00000020 value 00000000
+init  w     PBDC6    size 2 mask 0000ff00 value 00000000
+init  w     PFC6     size 2 mask 0000ff00 value 0000ff00
+init  w     PFCE6    size 2 mask 0000ff00 value 00000000
+init  w     PFCAE6   size 2 mask 0000ff00 value 0000ff00
+init  w     PIPC6    size 2 mask 0000ff00 value 0000ff00
+init  w     PMC6     size 2 mask 0000ff00 value 0000ff00
+init  w     PBDC10   size 2 mask 0000ff00 value 00000000
+init  w     PFC10    size 2 mask 0000ff00 value 00000000
+init  w     PFCE10   size 2 mask 0000ff00 value 00000000
+init  w     PFCAE10  size 2 mask 0000ff00 value 0000ff00
+init  w     PIPC10   size 2 mask 0000ff00 value 0000ff00
+init  w     PMC10    size 2 mask 0000ff00 value 0000ff00
+init  w     PBDC11   size 2 mask 0000f000 value 00000000
+init  w     PFC11    size 2 mask 0000f000 value 00000000
+init  w     PFCE11   size 2 mask 0000f000 value 00000000
+init  w     PFCAE11  size 2 mask 0000f000 value 0000f000
+init  w     PIPC11   size 2 mask 0000f000 value 0000f000
+init  w     PMC11    size 2 mask 0000f000 value 0000f000
+init  w     PSR6     size 4 mask ffffffff value 00800080
+init  w     fcff7a98 size 2 mask 00000100 value 00000000
+init  w     fcff7404 size 4 mask 00100000 value 00000000
+init  w     fcff7a98 size 2 mask 0000ffff value 00003007
+init  w     fcff7a98 size 2 mask 0000ffff value 00003107
+init  w     fcff7a8c size 4 mask ffffffff value 00000000
+init  w     fcff7a90 size 4 mask ffffffff value 00000000
+init  w     fcff7a94 size 4 mask ffffffff value 00000000
+init  w     fcff7504 size 4 mask 00000001 value 00000000
+init  w     fcff7c04 size 4 mask 00000001 value 00000000
+init  w     fcff7508 size 4 mask 00000001 value 00000000
+init  w     fcff7508 size 4 mask ffff0001 value ffff0000
+init  w     fcff7c08 size 4 mask 00000001 value 00000000
+init  w     fcff7c08 size 4 mask ffff0001 value ffff0000
+init  w     fcff7e84 size 4 mask 00000001 value 00000000
+init  w     fcff7e88 size 4 mask 00000001 value 00000000
+init  w     fcff7510 size 4 mask ffffffff value 00000212
+init  w     fcff7c10 size 4 mask ffffffff value 00000212
+init  w     fcff7e90 size 4 mask ffffffff value 00000212
+init  w     fcff750c size 4 mask 00000001 value 00000001
+init  w     fcff7c0c size 4 mask 00000001 value 00000001
+init  w     fcff7510 size 4 mask ffffffff value 00000212
+init  w     fcff7510 size 4 mask ffffffff value 011f0212
+init  w     fcff7c10 size 4 mask ffffffff value 00000212
+init  w     fcff7c10 size 4 mask ffffffff value 011f0212
+init  w     fcff7e8c size 4 mask 00000001 value 00000000
+init  w     fcff750c size 4 mask 00000101 value 00000001
+init  w     fcff7c0c size 4 mask 00000101 value 00000101
+init  w     fcff7514 size 4 mask 000000ff value 00000000
+init  w     fcff7514 size 4 mask 000000ff value 00000000
+init  w     fcff7c14 size 4 mask 000000ff value 00000000
+init  w     fcff7c14 size 4 mask 000000ff value 00000000
+init  w     fcff7e94 size 4 mask 000000ff value 00000000
+init  w     fcff7e94 size 4 mask 000000ff value 00000001
+init  w     fcff7518 size 4 mask ffffffff value 000c0110
+init  w     fcff7c18 size 4 mask ffffffff value 000c0110
+init  w     fcff7e98 size 4 mask ffffffff value 000c0110
+init  w     fcff751c size 4 mask ffffffff value 002301e0
+init  w     fcff7c1c size 4 mask ffffffff value 002301e0
+init  w     fcff7e9c size 4 mask ffffffff value 002301e0
+init  w     fcff7500 size 4 mask 00000110 value 00000110
+init  w     fcff7c00 size 4 mask 00000110 value 00000110
+init  w     fcff7e80 size 4 mask 00000110 value 00000110
+init  w     fcff7d20 size 4 mask 10000000 value 10000000
+init  w     fcff7d00 size 4 mask 00000100 value 00000100
+init  w     fcff7e20 size 4 mask 00001000 value 00000000
+init  w     fcff7e20 size 4 mask 00001004 value 00000004
+init  w     fcff7e20 size 4 mask 00001007 value 00000004
+init  w     fcff7e20 size 4 mask 00001007 value 00000005
+init  w     fcff7e34 size 4 mask 01ff00ff value 00000000
+init  w     fcff7e38 size 4 mask 00ff0000 value 00ff0000
+init  w     fcff7e00 size 4 mask 00000110 value 00000110
+init  w     fcff7984 size 4 mask ffffffff value 01090000
+init  w     fcff7984 size 4 mask ffffffff value 01090000
+init  w     fcff7a24 size 4 mask 0000007f value 00000000
+init  w     fcff7988 size 4 mask ffffffff value 00000000
+init  w     fcff7988 size 4 mask ffffffff value 00000014
+init  w     fcff798c size 4 mask 00000010 value 00000010
+init  w     fcff798c size 4 mask 00000017 value 00000010
+init  w     fcff798c size 4 mask 00000017 value 00000010
+init  w     fcff7990 size 4 mask ffffffff value 00180000
+init  w     fcff7990 size 4 mask ffffffff value 00180220
+init  w     fcff7994 size 4 mask 00000010 value 00000000
+init  w     fcff7998 size 4 mask ffffffff value 00000000
+init  w     fcff7998 size 4 mask ffffffff value 00000002
+init  w     fcff799c size 4 mask 00000110 value 00000000
+init  w     fcff799c size 4 mask 00000110 value 00000010
+init  w     fcff7994 size 4 mask 00000017 value 00000000
+init  w     fcff7994 size 4 mask 00000017 value 00000002
+init  w     fcff79a0 size 4 mask ffffffff value 00230000
+init  w     fcff79a0 size 4 mask ffffffff value 002301e0
+init  w     fcff79a4 size 4 mask 00000110 value 00000000
+init  w     fcff79c0 size 4 mask ffffffff value 00000000
+init  w     fcff799c size 4 mask 00000117 value 00000010
+init  w     fcff799c size 4 mask 00000117 value 00000017
+init  w     fcff7a04 size 4 mask 11003313 value 00000000
+init  w     fcff7a04 size 4 mask 11003313 value 00002000
+init  w     fcff7a14 size 4 mask 00030000 value 00000000
+init  w     fcff7a14 size 4 mask 00030000 value 00020000
+init  w     fcff7a04 size 4 mask 11003313 value 00002000
+init  w     fcff7a24 size 4 mask 0000017f value 00000000
+init  w     fcff774c size 4 mask ffffffff value 00000000
+init  w     fcff7700 size 4 mask 00000010 value 00000010
+init  w     fcff77cc size 4 mask ffffffff value 00000000
+init  w     fcff7780 size 4 mask 00000010 value 00000010
+init  w     fcff7e4c size 4 mask ffffffff value 00000000
+init  w     fcff7e00 size 4 mask 00000110 value 00000110
+init  w     fcff7fcc size 4 mask ffffffff value 00000000
+init  w     fcff7f80 size 4 mask 00000010 value 00000010
+init  w     fcff7eec size 4 mask ffffffff value 00000000
+init  w     fcff7e80 size 4 mask 00000110 value 00000110
+init  w     fcff7620 size 4 mask 00000003 value 00000000
+init  w     fcff7620 size 4 mask 00000003 value 00000000
+init  w     fcff7600 size 4 mask 00000010 value 00000010
+init  w     fcff7d20 size 4 mask 10000003 value 10000000
+init  w     fcff7d20 size 4 mask 10000003 value 10000001
+init  w     fcff7d00 size 4 mask 00000110 value 00000110
+init  w     fcff7720 size 4 mask 00000003 value 00000000
+init  w     fcff7720 size 4 mask 00000003 value 00000001
+init  w     fcff7700 size 4 mask 00000010 value 00000010
+init  w     fcff77a0 size 4 mask 00000003 value 00000000
+init  w     fcff77a0 size 4 mask 00000003 value 00000001
+init  w     fcff7780 size 4 mask 00000010 value 00000010
+init  w     fcff7fa0 size 4 mask 00000003 value 00000000
+init  w     fcff7fa0 size 4 mask 00000003 value 00000000
+init  w     fcff7f80 size 4 mask 00000010 value 00000010
+init  w     fcff7980 size 4 mask 00000001 value 00000001
+init  w     fcff7a00 size 4 mask 00000001 value 00000001
+layer w     fcff7708 size 4 mask 00010301 value 00000000
+layer w     fcff7708 size 4 mask 00010301 value 00000100
+layer w     fcff770c size 4 mask ffffffff value 208ae000
+layer w     fcff7710 size 4 mask 7fff03ff value 00000000
+layer w     fcff7710 size 4 mask 7fff03ff value 03c00000
+layer w     fcff7718 size 4 mask ffffffff value 000007ff
+layer w     fcff7718 size 4 mask ffffffff value 010f07ff
+layer w     fcff771c size 4 mask f7ff1c3f value 00000000
+layer w     fcff771c size 4 mask f7ff1c3f value 00000000
+layer w     fcff771c size 4 mask f7ff1c3f value 01df0000
+layer w     fcff771c size 4 mask f7ff1c3f value 01df1800
+layer w     fcff771c size 4 mask f7ff1c3f value 01df1800
+layer w     fcff7720 size 4 mask 00000003 value 00000000
+layer w     fcff7720 size 4 mask 00000003 value 00000001
+layer w     fcff7724 size 4 mask ffffffff value 000c0000
+layer w     fcff7724 size 4 mask ffffffff value 000c0110
+layer w     fcff7728 size 4 mask ffffffff value 00230000
+layer w     fcff7728 size 4 mask ffffffff value 002301e0
+layer w     fcff7720 size 4 mask 0000d003 value 00000001
+layer w     fcff772c size 4 mask ffffffff value 000c0110
+layer w     fcff7730 size 4 mask ffffffff value 002301e0
+layer w     fcff7734 size 4 mask 01ff00ff value 00000000
+layer w     fcff7738 size 4 mask 00ff0000 value 00ff0000
+layer w     fcff7738 size 4 mask 00ff0001 value 00ff0000
+layer w     fcff7700 size 4 mask 00000111 value 00000111
+start w     fcff7720 size 4 mask 0000d003 value 00000000
+start w     fcff7720 size 4 mask 0000d003 value 00000003
+start w     fcff7700 size 4 mask 00000111 value 00000111
+start w     fcff7704 size 4 mask 00000001 value 00000001
+start w     fcff7580 size 4 mask 00100011 value 00100011
+start w     fcff7c80 size 4 mask 00100011 value 00100011
+start w     fcff7f00 size 4 mask 00000011 value 00000011
+start w     fcff7600 size 4 mask 00000011 value 00000011
+start w     fcff7d00 size 4 mask 00000111 value 00000111
+start w     fcff7700 size 4 mask 00000111 value 00000111
+start w     fcff7780 size 4 mask 00000011 value 00000011
+start w     fcff7f80 size 4 mask 00000011 value 00000011
+
+===== display_id (a0 = 0, then a0 = 1) =====
+go 0x20100000 0x0
+probe display_id: start a0=0 a1=0 a2=0 a3=0 (limit 20 s, watchdog on)
+== display_id: register snapshot (nothing is changed) ==
+clocks: FRQCR 7035 FRQCR2 0001 (boot stage: 7035 -> CPU 384, P1 64, P0 32 MHz)
+module stop: STBCR3 ff (bit3 MTU2)  STBCR4 ff (bit4 SCIF3)  STBCR9 ff (bit1 VDC5 ch0)
+port   P    PM   PMC  PFC  PFCE PFCAE PIBC PPR
+P3   0000 ffff 0000 0000 0000 0000  0000 0000
+P4   0000 ffff 0000 0000 0000 0000  0000 0000
+P5   0000 ffff 0000 0000 0000 0000  0000 0000
+P6   0000 ffff 0000 0000 0000 0000  0000 0000
+P7   2000 dfff 0000 0000 0000 0000  0000 2000
+P8   0000 ffff 0000 0000 0000 0000  0080 0080
+P9   0000 ffff 0000 0000 0000 0000  0000 0000
+P10  0000 fff7 0000 0000 0000 0000  0000 0000
+P11  0008 fff7 03b0 03b0 0000 0000  0000 0008
+P 7_15 PWRS    switched rails         input  -  expected: 0 (SVC keeps the radio's RF/PA/DSP rails off)
+P 8_15 LCD_PWS LCD + backlight supply input  -  expected: 0
+P 6_7  LCD_ON  panel DISP             input  -  expected: 0
+P 7_13 UPWS    USB hub rail           OUTPUT 1  expected: 1 (the console you are reading)
+P11_3  SDPWS   SD card rail           OUTPUT 1  expected: 1
+P10_3  PWRDS   power LED              OUTPUT 0  expected: blinks
+P10_7  SCRES   sub-CPU reset          input  -  expected: input (R938 pull-up: sub-CPU runs)
+P 7_11 SCTRG   sub-CPU request        input  -  expected: input (R937 pull-up)
+P 4_9  SCTXS   sub-CPU TX request     input  -  expected: input (R939 pull-DOWN)
+VDC5 ch0 clock is stopped (expected before the first display_lcd run)
+[POWER] key P8_7: released
+probe display_id: end, result 00000000 (ok), stopped by: done
+=RET r0=00000000 r1=201016f8
+svc> 
+go 0x20100000 0x1
+probe display_id: start a0=1 a1=0 a2=0 a3=0 (limit 20 s, watchdog on)
+== display_id: register snapshot (nothing is changed) ==
+clocks: FRQCR 7035 FRQCR2 0001 (boot stage: 7035 -> CPU 384, P1 64, P0 32 MHz)
+module stop: STBCR3 ff (bit3 MTU2)  STBCR4 ff (bit4 SCIF3)  STBCR9 ff (bit1 VDC5 ch0)
+port   P    PM   PMC  PFC  PFCE PFCAE PIBC PPR
+P3   0000 ffff 0000 0000 0000 0000  0000 0000
+P4   0000 ffff 0000 0000 0000 0000  0000 0000
+P5   0000 ffff 0000 0000 0000 0000  0000 0000
+P6   0000 ffff 0000 0000 0000 0000  0000 0000
+P7   2000 dfff 0000 0000 0000 0000  0000 2000
+P8   0000 ffff 0000 0000 0000 0000  0080 0080
+P9   0000 ffff 0000 0000 0000 0000  0000 0000
+P10  0000 fff7 0000 0000 0000 0000  0000 0000
+P11  0008 fff7 03b0 03b0 0000 0000  0000 0008
+P 7_15 PWRS    switched rails         input  -  expected: 0 (SVC keeps the radio's RF/PA/DSP rails off)
+P 8_15 LCD_PWS LCD + backlight supply input  -  expected: 0
+P 6_7  LCD_ON  panel DISP             input  -  expected: 0
+P 7_13 UPWS    USB hub rail           OUTPUT 1  expected: 1 (the console you are reading)
+P11_3  SDPWS   SD card rail           OUTPUT 1  expected: 1
+P10_3  PWRDS   power LED              OUTPUT 0  expected: blinks
+P10_7  SCRES   sub-CPU reset          input  -  expected: input (R938 pull-up: sub-CPU runs)
+P 7_11 SCTRG   sub-CPU request        input  -  expected: input (R937 pull-up)
+P 4_9  SCTXS   sub-CPU TX request     input  -  expected: input (R939 pull-DOWN)
+VDC5 ch0 clock is stopped (expected before the first display_lcd run)
+== input levels (buffers were on for 2 ms, now restored) ==
+SCACK P7_9 = 1  (1 = sub-CPU IC901 runs and is ready for a request)
+SCRXD P5_4 = 1  (1 = idle; 0 = sub-CPU has a report waiting)
+TWPIRQ P3_12 = 0  TWBUSY P3_11 = 0  TWDRX P3_6 = 0  (touch controller is unpowered now: 0 0 0 expected)
+[POWER] key P8_7: released
+probe display_id: end, result 00000000 (ok), stopped by: done
+=RET r0=00000000 r1=201016f8
+svc> 
+port writes a0=0: []
+port writes a0=1: [('PIBC', 3, 6208), ('PIBC', 5, 16), ('PIBC', 7, 512), ('PIBC', 3, 0), ('PIBC', 5, 0), ('PIBC', 7, 0)]
+watchdog: 6 starts, 6 feeds, longest gap 0.0 ms
+
+===== display_lcd step 0 =====
+go 0x20100000 0x0
+probe display_lcd: start a0=0 a1=0 a2=0 a3=0 (limit 60 s, watchdog on)
+display_lcd: LCD_PWS (P8_15) on - LCD3R3V + backlight converter input
+display_lcd: VDC5 running, LCD_ON (P6_7) high, frame buffer 20900000
+VDC5: PANEL_CLK 3107 TCON_TIM 01090000 GR2_FLM2 20900000 GR2_FLM6 01df1800 GR2_AB1 00000003
+step 0: no backlight - look at the panel under a strong lamp, at an angle
+picture is on. keys: p = pattern, q = end ([POWER] 2 s also ends)
+display_lcd: LCD off, LCD_PWS off, all pins released
+probe display_lcd: end, result 00000000 (ok), stopped by: console key
+=RET r0=00000000 r1=20103be0
+svc> 
+picture state while running: {'power': True, 'disp': True, 'pins': True, 'scanning': True, 'backlight': 0}
+layer: {'fb': 546308096, 'stride': 960, 'lines': 272, 'width': 480, 'fmt': 0, 'swap': 6, 'vs': 12, 'vw': 272, 'hs': 35, 'hw': 480}
+VDC5 vs stock (reset 0): identical
+VDC5 vs stock (reset all-ones): identical
+VDC5 writes: 148, watchdog longest gap 5.2 ms (limit 131), pins after exit: all released
+
+===== display_lcd step 1 =====
+go 0x20100000 0x1 0x0 0x0 0x37
+probe display_lcd: start a0=1 a1=0 a2=0 a3=37 (limit 60 s, watchdog on)
+display_lcd: LCD_PWS (P8_15) on - LCD3R3V + backlight converter input
+display_lcd: VDC5 running, LCD_ON (P6_7) high, frame buffer 20900000
+VDC5: PANEL_CLK 3107 TCON_TIM 01090000 GR2_FLM2 20900000 GR2_FLM6 01df1800 GR2_AB1 00000003
+sub-CPU link open: SCACK 1 SCRXD 1 (1 1 = idle and ready)
+wake frame FB A4 A4 FE: ok
+backlight frame FC 00 00 37 FE: ok
+sub-CPU report: 3 bytes at +33
+sub-CPU key bytes 00 00, status 00
+sub-CPU report: 39 bytes at +00
+sub-CPU identity '120E00101E00' (E 1.40 ships 120E00101E00), matrix 00 10 02
+sub-CPU key ladders raw KI0..KI3: 0 0 0 0 (0 = unpowered: their pull-ups are on the PWRS rail)
+sub-CPU report: 12 bytes at +27
+sub-CPU analog: ALC 0 VDL 0 THML 300 BTSENC 0 VIN 612 TEMP 420 (10-bit raw)
+picture is on. keys: + / - = backlight, p = pattern, q = end ([POWER] 2 s also ends)
+backlight 65: ok
+backlight 55: ok
+backlight 45: ok
+backlight off: ok
+sub-CPU back to standby (FB A3 A3 FE): ok
+display_lcd: LCD off, LCD_PWS off, all pins released
+probe display_lcd: end, result 00000000 (ok), stopped by: console key
+=RET r0=00000000 r1=20103be0
+svc> 
+frames to the sub-CPU: ['fba4a4fe', 'fc000037fe', 'fc0d0afe', 'fc0c3ffe', 'fc000041fe', 'fc000037fe', 'fc00002dfe', 'fc000000fe', 'fba3a3fe']
+events: [(0.4472, 'sub-CPU mode 2'), (0.4589, 'backlight 55'), (0.5238, 'backlight 65'), (0.5266, 'backlight 55'), (0.5294, 'backlight 45'), (0.5322, 'backlight 0'), (0.533, 'sub-CPU standby')]
+
+===== display_lcd: bad arguments, sub-CPU already awake =====
+go 0x20100000 0x1
+probe display_lcd: start a0=1 a1=0 a2=0 a3=0 (limit 60 s, watchdog on)
+display_lcd: LCD_PWS (P8_15) on - LCD3R3V + backlight converter input
+display_lcd: VDC5 running, LCD_ON (P6_7) high, frame buffer 20900000
+VDC5: PANEL_CLK 3107 TCON_TIM 01090000 GR2_FLM2 20900000 GR2_FLM6 01df1800 GR2_AB1 00000003
+sub-CPU link open: SCACK 1 SCRXD 0 (1 1 = idle and ready)
+wake frame FB A4 A4 FE: ok
+backlight frame FC 00 00 28 FE: ok
+sub-CPU report: 3 bytes at +33
+sub-CPU key bytes 00 00, status 00
+sub-CPU report: 39 bytes at +00
+sub-CPU identity '120E00101E00' (E 1.40 ships 120E00101E00), matrix 00 10 02
+sub-CPU key ladders raw KI0..KI3: 0 0 0 0 (0 = unpowered: their pull-ups are on the PWRS rail)
+sub-CPU report: 12 bytes at +27
+sub-CPU analog: ALC 0 VDL 0 THML 300 BTSENC 0 VIN 612 TEMP 420 (10-bit raw)
+picture is on. keys: + / - = backlight, p = pattern, q = end ([POWER] 2 s also ends)
+backlight off: ok
+sub-CPU back to standby (FB A3 A3 FE): ok
+display_lcd: LCD off, LCD_PWS off, all pins released
+probe display_lcd: end, result 00000000 (ok), stopped by: console key
+=RET r0=00000000 r1=20103be0
+svc> 
+
+===== display_lcd step 1 with a silent sub-CPU =====
+go 0x20100000 0x1
+probe display_lcd: start a0=1 a1=0 a2=0 a3=0 (limit 60 s, watchdog on)
+display_lcd: LCD_PWS (P8_15) on - LCD3R3V + backlight converter input
+display_lcd: VDC5 running, LCD_ON (P6_7) high, frame buffer 20900000
+VDC5: PANEL_CLK 3107 TCON_TIM 01090000 GR2_FLM2 20900000 GR2_FLM6 01df1800 GR2_AB1 00000003
+sub-CPU link open: SCACK 0 SCRXD 1 (1 1 = idle and ready)
+wake frame FB A4 A4 FE: SCACK (P7_9) not high: sub-CPU not ready
+backlight frame FC 00 00 28 FE: SCACK (P7_9) not high: sub-CPU not ready
+identity request: SCACK (P7_9) not high: sub-CPU not ready
+analog request: SCACK (P7_9) not high: sub-CPU not ready
+no report from the sub-CPU (frames were NOT accepted)
+picture is on. keys: + / - = backlight, p = pattern, q = end ([POWER] 2 s also ends)
+backlight off: SCACK (P7_9) not high: sub-CPU not ready
+sub-CPU back to standby (FB A3 A3 FE): SCACK (P7_9) not high: sub-CPU not ready
+display_lcd: LCD off, LCD_PWS off, all pins released
+probe display_lcd: end, result bad00004 (FAILED/refused), stopped by: console key
+=RET r0=bad00004 r1=20103be0
+svc> 
+
+===== panel step 0 =====
+go 0x20100000 0x0
+probe panel: start a0=0 a1=0 a2=0 a3=0 (limit 120 s, watchdog on)
+panel: LCD_PWS on, picture running, touch controller pins ready (PENIRQ 1)
+running: touch the screen; q = end
+EV touch down raw 3016 2842 -> x 99 y 49
+EV touch up
+EV touch down raw 956 1355 -> x 399 y 199
+EV touch up
+EV [POWER] pressed
+EV [POWER] released
+EV [POWER] pressed
+panel: 7 events (2 touches); LCD off, LCD_PWS off, pins released
+probe panel: end, result 00000000 (ok), stopped by: [POWER] held 2 s
+=RET r0=00000000 r1=201046d8
+svc> 
+touch controller commands seen: ['90', 'd0'], conversions: 15
+
+===== panel step 1 =====
+go 0x20100000 0x1
+probe panel: start a0=1 a1=0 a2=0 a3=0 (limit 120 s, watchdog on)
+panel: LCD_PWS on, picture running, touch controller pins ready (PENIRQ 1)
+sub-CPU link open: SCACK 1 SCRXD 1
+wake frame FB A4 A4 FE: ok
+backlight 40: ok
+running: touch the screen; q = end
+EV sub-CPU report 3 bytes at +33, key bytes 00 00
+EV ladders raw KI0..3: 0 0 0 0
+panel: 2 events (0 touches); LCD off, LCD_PWS off, pins released
+probe panel: end, result 00000000 (ok), stopped by: console key
+=RET r0=00000000 r1=201046d8
+svc> 
+frames: ['fba4a4fe', 'fc000028fe', 'fc0d0afe', 'fc0c3ffe', 'fc0b0cfe', 'fc0d0afe', 'fc000000fe', 'fba3a3fe']
+
+===== panel step 2 (PWRS) =====
+go 0x20100000 0x2
+probe panel: start a0=2 a1=0 a2=0 a3=0 (limit 120 s, watchdog on)
+Step 2 switches PWRS (P7_15) ON: 3R3V/5VA/1R2V/1R8V rails, RF unit, FPGA, DSPs and the PA
+unit's 5 V regulator get power. Control pins are put into the stock idle state first
+(serial bus low, RESL low, DSP resets low, no TX request). Nothing is configured or keyed.
+Dummy load or antenna connected is good practice. Type PWRS + Enter within 30 s:
+PWRSpanel: LCD_PWS on, picture running, touch controller pins ready (PENIRQ 1)
+sub-CPU link open: SCACK 1 SCRXD 1
+wake frame FB A4 A4 FE: ok
+backlight 40: ok
+panel: switching PWRS ON now (control pins in the stock idle state first)
+panel: PWRS ON (switched rails up, control pins in the stock idle state)
+key-ladder thresholds (stock E6 CC B9 8D 74 48 35 19): ok
+running: touch the screen, press keys, turn the knobs and the dial; q = end
+EV sub-CPU report 3 bytes at +33, key bytes 00 00
+EV sub-CPU read: clocked bytes in, but no FC..FE frame (10 raw bytes)
+EV sub-CPU read: clocked bytes in, but no FC..FE frame (10 raw bytes)
+EV sub-CPU read: clocked bytes in, but no FC..FE frame (10 raw bytes)
+EV sub-CPU read: clocked bytes in, but no FC..FE frame (10 raw bytes)
+EV ladders raw KI0..3: 1023 1023 1023 1023
+EV key MENU pressed
+EV ladder KI1 raw 1023 -> 48
+EV key XFC pressed
+EV key MENU released
+EV key XFC released
+EV DIAL-A (P8_0/1) + -> 1
+EV DIAL-B (P8_8/9) + -> 1
+EV DIAL-C (P8_10/11) + -> 1
+EV DIAL-A (P8_0/1) - -> 0
+EV main dial 7 -> count 7
+EV main dial -3 -> count 4
+EV touch down raw 2055 1990 -> x 239 y 135
+EV touch up
+panel: PWRS off
+panel: 19 events (1 touches); LCD off, LCD_PWS off, pins released
+probe panel: end, result 00000000 (ok), stopped by: console key
+=RET r0=00000000 r1=201046d8
+svc> 
+pin state while PWRS was on: {'MDAT': 0, 'MCK': 0, 'RFSTB': 0, 'PASTB': 0, 'RESL': 0, 'DRESD': 0, 'DSP_PD': 0, 'DRESDD': 0, 'SCTXS': 0, 'TRAS': 0, 'RXS': 0, 'VRXS': 0, 'URXS': 0, 'PSVS': 1, 'PWRS': 1}
+events: [(0.8433, 'sub-CPU mode 2'), (0.8549, 'backlight 40'), (0.8566, 'PWRS on'), (4.2477, 'PWRS off'), (4.3502, 'backlight 0'), (4.3509, 'sub-CPU standby')]
+frames: ['fba3a3fe', 'fba4a4fe', 'fc000000fe', 'fc000028fe', 'fc0b0cfe', 'fc0c3ffe', 'fc0d0afe', 'fc0ee6ccb98d74483519fe']
+
+===== watchdog =====
+--- hang (pr_poll replaced by an endless loop) ---
+) on - LCD3R3V + backlight converter input
+display_lcd: VDC5 running, LCD_ON (P6_7) high, frame buffer 20900000
+VDC5: PANEL_CLK 3107 TCON_TIM 01090000 GR2_FLM2 20900000 GR2_FLM6 01df1800 GR2_AB1 00000003
+step 0: no backlight - look at the panel under a strong lamp, at an angle
+picture is on. key
+watchdog reset 132.2 ms after the fault was planted (period 131 ms)
+--- crash (undefined instruction in pr_poll) ---
+R2_AB1 00000003
+step 0: no backlight - look at the panel under a strong lamp, at an angle
+picture is on. keys: p = pattern, q = end ([POWER] 2 s also ends)
+FAULT undef in uploaded code: pc=20101540 cpsr=600001df lr=201004f0
+=STOP undef pc=20101540 (monitor alive; `regs` shows the context)
+svc> 
+watchdog reset 132.3 ms after the fault was planted (period 131 ms)
+
+===== SVC build mismatch =====
+go 0x20100000 0x2
+=RET r0=bad00001 r1=201046d8
+svc> 
+
+===== stock replay =====
+stock port set-up FUN_2011c458 leaves: {'PWRS': 1, 'PSVS': 1, 'LCD_PWS': 1, 'LCD_ON': 0, 'MDAT': 0, 'MCK': 0, 'RFSTB': 0, 'PASTB': 0, 'RESL': 0, 'DRESD': 0, 'DSP_PD': 0, 'DRESDD': 0, 'SCTXS': 0, 'TRAS': 0, 'RXS': 0, 'VRXS': 0, 'URXS': 0, 'SCTRG': 1, 'SCTXD': 1, 'TWCS': 1, 'TWDCLC': 0, 'TWDTX': 0, 'SCRES': None}
+stock SCIF3 init FUN_20120ec4: [('SCSPTR', '3'), ('SCSCR', '0'), ('SCFCR', '6'), ('SCFSR', '0'), ('SCSMR', '80'), ('SCBRR', '7'), ('SCFCR', '30')]
+probe sub_open():              [('SCSPTR', '3'), ('SCSCR', '0'), ('SCFCR', '6'), ('SCFSR', '0'), ('SCSMR', '80'), ('SCBRR', '7'), ('SCFCR', '30')]
+stock FUN_2006b350(FC 0C 3F FE) -> model received ['fba4a4fe', 'fc0c3ffe']
+  port writes:  [('PSR7', '8000000'), ('PBDC5', '0'), ('PFC5', '0'), ('PFCE5', '0'), ('PFCAE5', '8'), ('PIPC5', '8'), ('PMC5', '8'), ('PSR5', '80008'), ('PM5', '0'), ('PMC5', '0'), ('PBDC5', '0'), ('PFC5', '0'), ('PFCE5', '0'), ('PFCAE5', '0'), ('PIPC5', '0'), ('PSR7', '8000800')]
+  SCIF3 writes: [('SCSCR', '20'), ('SCFTDR', 'fc'), ('SCFSR', '0'), ('SCFTDR', 'c'), ('SCFSR', '0'), ('SCFTDR', '3f'), ('SCFSR', '0'), ('SCFTDR', 'fe'), ('SCFSR', '0'), ('SCSCR', '0')]
+probe transmit windows identical to the stock one: ports True, SCIF3 True
+stock FUN_2006b4e8 x 6 read the model's report: True
+  fc33000000fe
+stock main-dial set-up FUN_2008cd54 + module stop bits: {'STBCR3': 247, 'STBCR4': 239, 'TMDR_1': 4, 'TSTR': 2, 'PFC10': 3, 'PMC10': 3, 'PIPC10': 3}
+stock touch command tables 0x202e55bc / 0x202e55ec, first five bits: {'X': [1, 1, 0, 1, 0], 'Y': [1, 0, 0, 1, 0]} (+ 000 = D0 / 90)
+frames the stock application composes (from its DMA transmit buffer):
+  cold-start mode (FUN_20120bdc)                       fba4a4fe
+  operate mode (FUN_20120b50)                          fba1a1fe
+  power-down mode (FUN_20120b80)                       fba3a3fe
+  report request (FUN_201214f8)                        fc0c3ffe
+  first data frame (FUN_20121c24(0) + FUN_20121c88)    fc0204fe
+  backlight 40 (FUN_20121c88)                          fc0128fe
+  operate-init, whole struct with key thresholds (FUN_201211b4) fc0000000400000000000000000c3f03e6ccb98d74483519fe
+frames the probe sent in display_lcd step 1: ['fba3a3fe', 'fba4a4fe', 'fc000000fe', 'fc000028fe', 'fc0c3ffe', 'fc0d0afe']  (never: fb a1 / fb a2, command bytes 2..0x0A)
+
+===== summary =====
+stockref    PASS
+id          PASS
+lcd0        PASS
+lcd1        PASS
+lcdargs     PASS
+lcddead     PASS
+panel0      PASS
+panel1      PASS
+panel2      PASS
+wdt         PASS
+mismatch    PASS
+stockreplay PASS

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Direct frequency entry</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 960px; height: 544px; box-sizing: border-box; background: #0B0F14; color: #E8EEF4; font-family: 'IBM Plex Sans Condensed', sans-serif; display: flex; flex-direction: column">
+
+<div style="height: 48px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 16px; border-bottom: 1px solid #243040; font-size: 22px">
+<span style="font-weight: 600">F-INP</span>
+<span style="color: #93A1B2">Direct frequency entry · VFO A</span>
+<span style="flex-grow: 1"></span>
+<span style="font-size: 20px; color: #93A1B2">range <span style="font-family: 'IBM Plex Mono', monospace; color: #E8EEF4">0.030 – 300 000.000.00</span></span>
+</div>
+
+<div style="height: 496px; display: flex">
+
+<div style="width: 492px; box-sizing: border-box; padding: 20px 16px; display: flex; flex-direction: column; gap: 14px; border-right: 1px solid #243040">
+<span style="font-size: 20px; color: #93A1B2">TYPED</span>
+<div style="height: 84px; box-sizing: border-box; padding: 0 14px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; background: #121923; border: 2px solid #FFB224; border-radius: 6px">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 56px; font-weight: 500">241.92015</span>
+<span style="width: 4px; height: 52px; background: #FFB224"></span>
+<span style="font-size: 26px; font-weight: 600; color: #FFB224">GHz</span>
+</div>
+
+<span style="font-size: 20px; color: #93A1B2; margin-top: 6px">WILL TUNE TO</span>
+<div style="display: flex; justify-content: flex-end; font-family: 'IBM Plex Mono', monospace; font-weight: 500; font-size: 48px; line-height: 52px">
+<span style="color: #FFB224">241</span><span style="width: 14px"></span><span>920</span><span style="color: #93A1B2">.</span><span>150</span><span style="color: #93A1B2">.</span><span style="color: #B9C4D0">00</span>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: #121923; border: 1px solid #243040; border-radius: 6px; font-size: 20px">
+<div style="display: flex; justify-content: space-between"><span style="color: #93A1B2">ROUTE</span><span style="font-weight: 600; color: #FFB224">XVTR 241G (profile 8)</span></div>
+<div style="display: flex; justify-content: space-between"><span style="color: #93A1B2">RADIO IF</span><span style="font-family: 'IBM Plex Mono', monospace">144.150.00</span></div>
+<div style="display: flex; justify-content: space-between"><span style="color: #93A1B2">LO</span><span style="font-family: 'IBM Plex Mono', monospace">241 776.000.00</span></div>
+</div>
+
+<span style="font-size: 18px; color: #93A1B2">Unit key ends the entry. A frequency outside every profile is refused, not rounded.</span>
+</div>
+
+<div style="flex-grow: 1; box-sizing: border-box; padding: 12px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(0, 1fr)); gap: 10px">
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">7</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">8</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">9</button>
+<button style="background: #121923; color: #FFB224; border: 2px solid #FFB224; border-radius: 6px; font: 600 26px 'IBM Plex Sans Condensed', sans-serif">GHz</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">4</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">5</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">6</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 26px 'IBM Plex Sans Condensed', sans-serif">MHz</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">1</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">2</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">3</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 26px 'IBM Plex Sans Condensed', sans-serif">kHz</button>
+<button aria-label="Decimal point" style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">.</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 500 40px 'IBM Plex Mono', monospace">0</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 24px 'IBM Plex Sans Condensed', sans-serif">DEL</button>
+<button style="background: #121923; color: #E8EEF4; border: 1px solid #243040; border-radius: 6px; font: 600 24px 'IBM Plex Sans Condensed', sans-serif">CANCEL</button>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":544}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
