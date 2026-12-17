@@ -1,4 +1,4 @@
-# Module WLAN: CC3120 host driver (`diag/m_wlan*.c`)
+# Module WLAN: CC3120 host driver (`main/diag/m_wlan*.c`)
 
 Host-side driver for the TI CC3120MOD network processor (IC1101, RSPI1) in the Open705 diagnostic firmware:
 scan, station connect (open / WPA2 passphrase, profile from the SD card), DHCP read-back, access-point role,
@@ -13,11 +13,11 @@ emulator's device (`qemu-machine/src/cc3120.c`). It has not been run on the shar
 
 | file | content |
 |---|---|
-| `diag/m_wlan.h` | driver API, error codes, `struct wl_info wl` |
-| `diag/m_wlan.c` | pins + RSPI1, transport, events, device start / stop / restart, scan, connect, AP role, sockets, DNS |
-| `diag/m_wlan_app.h`, `m_wlan_app.c` | profile file, `wlan_http_get()`, TCP console service |
-| `diag/m_wlan_cmd.c` | console command `wlan ...`, firmware tests of group `m_wlan` |
-| `diag/m_wlan_rows.h` | the five rows of the test table |
+| `main/diag/m_wlan.h` | driver API, error codes, `struct wl_info wl` |
+| `main/diag/m_wlan.c` | pins + RSPI1, transport, events, device start / stop / restart, scan, connect, AP role, sockets, DNS |
+| `main/diag/m_wlan_app.h`, `m_wlan_app.c` | profile file, `wlan_http_get()`, TCP console service |
+| `main/diag/m_wlan_cmd.c` | console command `wlan ...`, firmware tests of group `m_wlan` |
+| `main/diag/m_wlan_rows.h` | the five rows of the test table |
 | `emu/diag/models/cc3120_net.py` | harness model (network simulated inside the harness) |
 | `emu/diag/test_m_wlan.py` | 13 emulation tests |
 
@@ -227,8 +227,8 @@ test requires it to stay empty. Options the QEMU device does not have: `scan_eag
 Everything the module, a TCP peer or the profile file delivers is length-checked (test `hostile`); SSIDs from
 the air are printed with unprintable bytes as `?`.
 
-    ./build_diag.sh
-    ./dk.sh test python3 emu/diag/test_m_wlan.py      # onoff scan connect profile ap tcp udp dns http console robust hostile fwtests
+    scripts/build_diag.sh
+    scripts/dk.sh test python3 emu/diag/test_m_wlan.py      # onoff scan connect profile ap tcp udp dns http console robust hostile fwtests
 
 ### On the shared QEMU machine (expected, not run)
 
@@ -289,9 +289,9 @@ puts it back. A flash file with stored profiles and connection policy AUTO makes
 
 ## Registration lines in existing files
 
-- `diag/main.c`: `#include "m_wlan.h"`; one help line (`wlan on|off|...`); `else if (streq(line, "wlan")) wlan_cmd(arg);`
-- `diag/plat.c`: `#include "m_wlan.h"`; in `bg_poll()`: `n = wlan_con_merge(c, n, (int)sizeof c);` and `wlan_bg();`
-- `diag/out.c`: prototype `void wlan_con_tee(const char *s, uint32_t n);`; in `cq_put()`: `wlan_con_tee(s, n);`
-- `diag/t_radio.c`: `#include "m_wlan.h"`; first line of `t_wlan()`: `if (wlan_active()) return t_skip(...)`
-- `diag/tests.c`: `#include "m_wlan_rows.h"` twice (prototypes, table rows)
-- `diag/Makefile`: none (`$(wildcard *.c)`); version not bumped.
+- `main/diag/main.c`: `#include "m_wlan.h"`; one help line (`wlan on|off|...`); `else if (streq(line, "wlan")) wlan_cmd(arg);`
+- `main/diag/plat.c`: `#include "m_wlan.h"`; in `bg_poll()`: `n = wlan_con_merge(c, n, (int)sizeof c);` and `wlan_bg();`
+- `main/diag/out.c`: prototype `void wlan_con_tee(const char *s, uint32_t n);`; in `cq_put()`: `wlan_con_tee(s, n);`
+- `main/diag/t_radio.c`: `#include "m_wlan.h"`; first line of `t_wlan()`: `if (wlan_active()) return t_skip(...)`
+- `main/diag/tests.c`: `#include "m_wlan_rows.h"` twice (prototypes, table rows)
+- `main/diag/Makefile`: none (`$(wildcard *.c)`); version not bumped.

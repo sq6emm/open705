@@ -1,6 +1,6 @@
 # Module AUDIO - the audio path as the main CPU sees it
 
-Code `diag/m_audio.h`, `m_audio.c` (stream), `m_audio_dsp.c` (DSP words), `m_audio_wav.c` (files),
+Code `main/diag/m_audio.h`, `m_audio.c` (stream), `m_audio_dsp.c` (DSP words), `m_audio_wav.c` (files),
 `m_audio_cmd.c` (console + tests), `m_audio_page.c` (LCD page), `m_audio_rows.h` (test rows).
 Emulation: `emu/diag/m_audio_rig.py`, `emu/diag/test_m_audio.py`.
 
@@ -58,7 +58,7 @@ What follows from it:
 
 (*) the two documents at hand name these two nets the other way round; open question 6.
 
-Registers, all values those of the stock driver (`probes/audio_common/aud.c`, reused unchanged):
+Registers, all values those of the stock driver (`main/probes/audio_common/aud.c`, reused unchanged):
 SSICR0 slave, 2 channels, 32-bit system word, 24-bit data (0x3C2B0033 running, 0x022B0030 stopped);
 SCUX SSIPMD_CIM = 0x4101; module clocks STBCR11 (SSIF) and STBCR8 (SCUX).
 DMAC ch 3 = SSIF0 receive: DMARS 0xE2, CHCFG 0x61122263. DMAC ch 4 = SSIF0 transmit: DMARS 0xE1,

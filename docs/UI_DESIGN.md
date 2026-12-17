@@ -1,7 +1,7 @@
 # open705 operator UI: research, design, phased plan
 
 Status 2026-12-09:
-- **Phase 1** is implemented in diag 0.8: `diag/m_radio_ui.c` (the page) and `diag/m_radio.c` (the control part).
+- **Phase 1** is implemented in diag 0.8: `main/diag/m_radio_ui.c` (the page) and `main/diag/m_radio.c` (the control part).
 - Emulator suite `emu/diag/test_m_radio.py` passes.
 - Installed on the live emulator :8099 through the bootloader (`out/live08/`). Not yet on the radio.
 - **TX stays BANNED**: every transmit element is shown disabled and calls nothing.
@@ -199,7 +199,7 @@ y 208 | A/B   | AGC   | PRE/ATT| NB/NR  | MENU |  keys 92 x 62 px
 
 ## 2a. Meters with a mechanical movement (0.8G; owner request: simulate the behaviour of a mechanical meter movement for all meters)
 
-**Model.** One reusable movement for every meter (`diag/m_meter.c`): θ'' = ω0²(target − θ) − 2ζω0·θ'.
+**Model.** One reusable movement for every meter (`main/diag/m_meter.c`): θ'' = ω0²(target − θ) − 2ζω0·θ'.
 - It is integrated at a fixed 100 Hz (semi-implicit Euler) in the main loop, independent of how often a reading arrives:
   each reading is a step target (the S-meter is polled 8 times a second).
 - Every meter has its own needle state; all use the same dynamics, as a multi-function movement in a real rig does.
@@ -302,10 +302,10 @@ Goal: a panorama centred on the receive frequency, sent over the existing RSPI3 
 
 ## 5. Files
 
-- Code: `diag/m_radio_ui.c` (page), `diag/m_radio.c` (control), `diag/m_radio_int.h` (interface between them).
+- Code: `main/diag/m_radio_ui.c` (page), `main/diag/m_radio.c` (control), `main/diag/m_radio_int.h` (interface between them).
 - ui.c: the page owns the whole screen.
 - m_power.c: `pw_bl_full`.
-- Docs: `diag/M_RADIO.md` section 0.
+- Docs: `main/diag/M_RADIO.md` section 0.
 - Tests: `emu/diag/test_m_radio.py`: phase-1 tests `vfo_ab`, `band_grid`, `digit_step`, `agc_nb_nr_knob`, `menu_theme`,
   plus the earlier tests adapted.
 - Live evidence: `out/live08/` (install transcript, demo transcript, screenshots).

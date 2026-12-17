@@ -19,7 +19,7 @@ passes: top 46, own16 11, duc 7, link 61, scope_wide 10, and the rest.
     08=00 09=01 0B=00 0D=00 10=00 14=81 15=00 16=00 17=00 2A=01 101=01 FF=01 08=00 FF=01
 
 Each word is a 16-bit address plus 8-bit data, MSB first, SPI mode 0 (AD9266 p.25). The values
-are decoded against the datasheet in `ifdsp/CONVERTERS.md` 8.3. The one that matters for us is
+are decoded against the datasheet in `dsp/CONVERTERS.md` 8.3. The one that matters for us is
 0x14 = 0x81: two's complement, 1.8 V CMOS.
 
 **The wiring is not known:**
@@ -146,7 +146,7 @@ drops to S0 for good):
   - its own route state (route 2 = DSP running).
 - The FPGA drives:
   - DAC_D[11:0]: banks 4/5, IC401 (an AD9706 per the owner's board photo); 64.512 MS/s, offset
-    binary, as ICOM writes the DAC register 0x02 = 00 (`ifdsp/CONVERTERS.md` 8.4);
+    binary, as ICOM writes the DAC register 0x02 = 00 (`dsp/CONVERTERS.md` 8.4);
   - AMS (AM transmit) and NASBS (always low).
 
 ### 2.2 Gate in OWN16 (`ic705_core.v`)
@@ -236,7 +236,7 @@ HSK0, no replies), and there is no RF.
 **(1) Who clocks SPORT2 A (DFX_TXIF).** The FPGA, always, in RX and TX alike.
 - Stock DSP 3.06 routes every SPORT's CLK to DAI_P04 (BCLK) and FS to DAI_P14 (FRM). All SPORTs
   are clock / frame slaves; SPCTL 0x24189F0 for the transmitters, i.e. MSTR = 0
-  (`ifdsp/docs/ref/sharc.md` "DAI", FUN_sw_0012d949). SPORT2 A transmits on DAI_P03 = DFX_TXIF.
+  (`dsp/docs/ref/sharc.md` "DAI", FUN_sw_0012d949). SPORT2 A transmits on DAI_P03 = DFX_TXIF.
 - Schematic: BCLK B3 → R544 → IC202 L14 DAI_P04 via R246; FRM A3 → R536 → N14 DAI_P14 via R244
   (p.83, p.81). DFX_TXIF G1 ← DAI_P03 (SPEC 1).
 - OWN18T: BCLK and FRM come from `timing.v`, free-running from clk_sys. DFX_TXIF is a pure FPGA
@@ -340,8 +340,8 @@ about 0.13 W**. Marks: [SM p.N] = PDF page of the service manual (extracts in `o
 | 160 m | 1 (1.6..2 MHz) | L1 | TXF3S | g0, sub-band 0 | TXS |
 | 4 m (70.2 MHz) | 24 (60..74.8 MHz) | L7 "50M/70M" | TXF2S (HPF fc 50 MHz), "LPF fc=75MHz (25~75MHz TX)" | g2 (70 MHz: corr = d[6], DRIV from cal 0xF4..0xF6, no frequency interpolation) | TXS |
 
-[RE fw/rtcore/tx_tab.c rows 0, 1, 24; diag/M_TX.md 3-4; SM p.76, p.95]. Rows 0 and 1 differ only in the receive band-pass
-select. Row 24 equals the stock trace at 70.2 MHz (all frames and D/A words, diag/M_TX.md 3) and its labels agree with the
+[RE main/firmware/rtcore/tx_tab.c rows 0, 1, 24; main/diag/M_TX.md 3-4; SM p.76, p.95]. Rows 0 and 1 differ only in the receive band-pass
+select. Row 24 equals the stock trace at 70.2 MHz (all frames and D/A words, main/diag/M_TX.md 3) and its labels agree with the
 SM: **the 4 m band-table row is correct; nothing changed.** The sub-CPU selects nothing band-specific below 1.6 MHz or at
 70 MHz (TXS only below 74.8 MHz; `FC 0D 07` below 25 MHz, `03` above).
 
@@ -370,7 +370,7 @@ SM: **the 4 m band-table row is correct; nothing changed.** The sub-CPU selects 
 
 1. **630 m: never into an antenna without an external 630 m low-pass filter** (2f only 12 dB down; IARU / legal limits
    need ~-43 dBc or better). v17 default: below 1 MHz the power is **capped at 25 %** (= the measured ~40 mW, whatever the
-   RF power setting says; `fw/rtcore/tx.c` TX630_PCT), MENU > Receiver > "630 m TX" reads "max 25 % ~40 mW: no LPF, dummy load
+   RF power setting says; `main/firmware/rtcore/tx.c` TX630_PCT), MENU > Receiver > "630 m TX" reads "max 25 % ~40 mW: no LPF, dummy load
    only", the application says so at every 630 m key-up, the console `tx tune|key` answer and the log say "630 m: capped to 25 %".
    Options for the owner: (a) keep this (dummy load / external LPF only), (b) disable 630 m TX entirely until an external LPF
    is declared (one line: remove 472-479 kHz from `hamb[]`), (c) with an external LPF, a later build could raise the cap after a
@@ -385,7 +385,7 @@ SM: **the 4 m band-table row is correct; nothing changed.** The sub-CPU selects 
   itself never blocked during `tx key` (fw-tx/tone sends `tx tone on` during `tx key 5`); the radio test's block was in the
   host-side console client waiting for the key to end. Test fw-tx/tone_key.
 - Microphone monitor: 23O offers only E000001C (|IN_MIC| peak since the key, raw codec input, reset only at the key) and
-  E000001D (since power-up) - **no mean / RMS word** (ifdsp/src/board.inc p18_dbg 1C..4D). v17 reads E000001C at key + 300 ms
+  E000001D (since power-up) - **no mean / RMS word** (dsp/src/board.inc p18_dbg 1C..4D). v17 reads E000001C at key + 300 ms
   (= peak of the first 300 ms) and at every 200 ms refresh after it; a higher value later = a new maximum after 300 ms (value,
   time, count). If the first 300 ms already read 0.999 the later window cannot be separated by the peak alone; then the
   voice-detector flag (class-0 bit 5) count after 300 ms tells continuous level (hum / clipping: ON in most polls) from a
@@ -394,9 +394,9 @@ SM: **the 4 m band-table row is correct; nothing changed.** The sub-CPU selects 
 - Stock order checked: MICBS (IC111 DA4 = 0xFF iff st+0x360 == 1, FUN_2011b538 / 2011b488) is written in the refresh pass
   of a TX change, i.e. together with the key-up, not before it (705-qemu research tx_jacks.md: SEND -> TX, RXS low, MICBS on)
   - the product does the same (MICBS 255 just before SCTXS). The stock CPU neither ramps the mic gain nor mutes the mic after
-  the key: the state-2 word is 00800102 (bit 2 clear from the start, diag/M_TXMOD.md 2). The only ramps are inside the DSP:
+  the key: the state-2 word is 00800102 (bit 2 clear from the start, main/diag/M_TXMOD.md 2). The only ramps are inside the DSP:
   the audio soft start 1/240 per sample (5 ms, ICOM 12e5cf, also in 23O tx.inc) and the RF ramp of word 00 bit 4. ICOM's DSP
-  also has a MIC1 soft mute on word 02 bit 12 (ifdsp/ICOM_FINDINGS.md 12), not used by the stock key sequence and not in 23O.
+  also has a MIC1 soft mute on word 02 bit 12 (dsp/ICOM_FINDINGS.md 12), not used by the stock key sequence and not in 23O.
   So nothing to copy; no mute / ramp added.
 
 v18 (2026-12-13): IF-DSP 23Q (codec IC251 mono, robust R-slot reader) replaces 23O; the radio showed v17's constant 0.999 peak was 23O reading the open LIN1 (L) slot after a slipped word, not a MICBS transient or hum. The monitor adds 23Q's E0000056 (mean) / E0000057 (mean square) as RMS and dBFS (`tx status`, un-key log).
@@ -408,7 +408,7 @@ v18 (2026-12-13): IF-DSP 23Q (codec IC251 mono, robust R-slot reader) replaces 2
 Tone 1460 Hz at full PEP, carrier -40 dBc, opposite side band -55 dBc, 2nd audio harmonic -34 dBc, 3rd -47 dBc; mic monitor RMS
 -7.5 dBFS (raw codec, E57), peak 1.000, mic gain 50 % (word 58 byte 0 = 0x80 = x 4). Silence: DC 0.0172 FS (E56), RMS -35 dBFS.
 
-What the model says about the causes (ifdsp/tools/txcheck.py, 23Q and 23S):
+What the model says about the causes (dsp/tools/txcheck.py, 23Q and 23S):
 - The DC alone does **not** make a carrier in our DSP: every voice mode already has a high pass in front of the modulator (SSB:
   4th-order Butterworth >= 100 Hz, AM 200 Hz, FM ICOM's 80 Hz set); 23Q with a full-scale DC on the microphone gave the carrier
   126 dB below a tone (group mic). The DC did, however, sit in front of the speech compressor and the soft start.
@@ -421,7 +421,7 @@ What the model says about the causes (ifdsp/tools/txcheck.py, 23Q and 23S):
 - The microphone level (E56 / E57) is measured on the RAW codec sample, before word 58: the mic gain does NOT change it. The level
   that the gain changes is the modulator input: new word E5A (7.2).
 
-### 7.2 IF-DSP 23S (ifdsp/src/tx.inc, board.inc; radio file O705RX23S, crc32 7fe538cb, 107136 B)
+### 7.2 IF-DSP 23S (dsp/src/tx.inc, board.inc; radio file O705RX23S, crc32 7fe538cb, 107136 B)
 
 - **DC block** on IN_MIC: one pole, -3 dB at 100 Hz, unity at Nyquist (y = a y' + (1 + a)/2 (x - x'), a = exp(-2 pi 100 / 48000));
   runs every frame (also in receive), so it is settled at the key. The filtered sample IN_MICH replaces IN_MIC in ICOM's mix;
@@ -456,7 +456,7 @@ What the model says about the causes (ifdsp/tools/txcheck.py, 23Q and 23S):
 
 - The RT-core refuses nothing by frequency any more: no "armed band" check (TX_ARM's band edges are informational), no drop when
   the frequency leaves the band while ARMED, no 25 % cap below 1 MHz (v17), no MENU "630 m TX" item.
-- ONE table of standard bands in `fw/rtcore/tx.c` hamb[] (IARU Region 1 + Poland): 472-479 kHz, 1810-2000, 3500-3800,
+- ONE table of standard bands in `main/firmware/rtcore/tx.c` hamb[] (IARU Region 1 + Poland): 472-479 kHz, 1810-2000, 3500-3800,
   5351.5-5366.5, 7000-7200, 10100-10150, 14000-14350, 18068-18168, 21000-21450, 24890-24990, 28000-29700 kHz, 50-52 MHz,
   70.0-70.3 MHz (was 70.5), 144-146 MHz, 430-440 MHz.
 - Outside it (any key: PTT, mic PTT, CW break-in, TUNE, console): log `tx: WARNING <Hz>: OUTSIDE the standard bands (TX POZA
@@ -487,7 +487,7 @@ What the model says about the causes (ifdsp/tools/txcheck.py, 23Q and 23S):
   to ~17 dB. txcheck blank reproduces it: a 0.99 FS DC until key + 25 ms gives E1C 1.0, E5C -23 dB and the following speech tone
   held 19.9 dB down by the release; with the 23U blank E5C stays 1.0 and the tone is at its full level 50 ms after the key.
 
-### 8.2 IF-DSP 23U (ifdsp/src/tx.inc, board.inc, gen_tx_tables.py; radio file O705RX23U, crc32 12936d7e, 107944 B)
+### 8.2 IF-DSP 23U (dsp/src/tx.inc, board.inc, gen_tx_tables.py; radio file O705RX23U, crc32 12936d7e, 107944 B)
 
 - **SSB low pass after the limiter** (tr_cta -> `lm_nlp`): USB / LSB, the mic mix (7E 02 00 xx) only, a 7th-order elliptic low pass
   (0.2 dB ripple, 60 dB stop band; closed-form design in gen_tx_tables.py, the generator refuses tables that miss the mask), 4 bq4
@@ -539,7 +539,7 @@ What the model says about the causes (ifdsp/tools/txcheck.py, 23Q and 23S):
   zero in every model run): it is audio on the mic line - 50 Hz harmonics (200 / 250 Hz) of the supply / mic bias - above the 100 Hz high
   pass. At 25 % mic gain it is about -68 dBFS at the codec (v20 scale).
 
-### 9.2 IF-DSP 23W (ifdsp/src/tx.inc, board.inc, dsp_rx.asm, gen_tx_tables.py; radio file O705RX23W, crc32 c6077d6f, 111076 B)
+### 9.2 IF-DSP 23W (dsp/src/tx.inc, board.inc, dsp_rx.asm, gen_tx_tables.py; radio file O705RX23W, crc32 c6077d6f, 111076 B)
 
 - **Codec mic amp +12 dB** (IC251 02 = 04, 84 in the speaker-on list; 23U +18, ICOM +21): 6 dB more ADC headroom. **Make-up x 2.0**
   (+6.02 dB) in floating point on the DC-blocked sample, the first step of the mic term: the modulator drive is the 23U drive, mic gain 25 %
@@ -584,7 +584,7 @@ What the model says about the causes (ifdsp/tools/txcheck.py, 23Q and 23S):
 ### 9.4 CW element timing (fw-tx/breakin)
 
 - Root cause: the keyer stamped its edges in the 1 kHz tick, but the key words went out only when the main loop called `tx_cw_pump`
-  (fw/rtcore/tx.c); those calls were 2..9 ms apart (UI drawing, the rest of `tx_poll`), so every element got a random 0..10 ms error (v20 at
+  (main/firmware/rtcore/tx.c); those calls were 2..9 ms apart (UI drawing, the rest of `tx_poll`), so every element got a random 0..10 ms error (v20 at
   start offset 0: 61.1 / 60.1 / 59.3 / 62.1 / **70.3** / 58.4 ms). Not CW code that changed in v20 - the bigger image only moved the phase.
 - Fix: the 1 kHz interrupt sends the key word itself on the tick the edge is due (`tx_irq` -> `cw_pump(1)`, break-in delay included), unless
   the main loop is inside its own IF-DSP link exchange (`tx_link_main`), a reply is pending (HSK0) or the key-up is not complete; then the
@@ -617,7 +617,7 @@ What the model says about the causes (ifdsp/tools/txcheck.py, 23Q and 23S):
   255 in TX (FUN_2011b538, st+0x360). Switching it at the key steps the supply contact of the microphone; with an electret / amplifier
   microphone that step reaches IC251 RIN1 through the microphone and C252 1 uF - the key-up transient.
 
-### 10.2 IF-DSP 23Y (ifdsp/src/tx.inc, scope.inc, board.inc, iq_hook.h; tools/txcheck.py, cosim.py)
+### 10.2 IF-DSP 23Y (dsp/src/tx.inc, scope.inc, board.inc, iq_hook.h; tools/txcheck.py, cosim.py)
 
 - **Adaptive blank** (`7E 06 mm bb`, mm bit 7; the default before any 7E 06 and the product's word `7E 06 82 18`): the DC-blocked mic
   term stays 0 after the key until the codec input has SETTLED: |raw - DC0| < 0.5 and |DC-blocked| < 0.5 of the codec word (-6 dBFS: no

@@ -1,3 +1,5 @@
+> **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
+
 # Own FPGA design: why `run ifdsp` failed, fixed (2026-12-08)
 
 - **2026-12-08**: the full design's `run ifdsp` FAIL ("HSK0 stays high") was our command snooper: the CPU's RSPI3

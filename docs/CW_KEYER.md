@@ -1,14 +1,14 @@
 # CW keyer: KEY jack, keyer, side tone, practice mode (design + first version)
 
 Status 2026-12-09: **design + diag first version (practice only). TX is BANNED: nothing here transmits.**
-Code: `diag/cw_keyer.[ch]` (portable keyer core, meant to move unchanged into `fw/rtcore/`), `diag/m_cw.[ch]`
-(diag module: sampling, side tone, console, settings file), `diag/m_cw_rows.h` (test row `cwkeyer`),
-one call each in `diag/main.c` / `diag/plat.c` / `diag/tests.c`, `mif_set_tone_level()` in `diag/m_ifdsp.[ch]`.
-Tests: `diag/host/run_cw_tests.sh` (host unit tests, Docker gcc:13), `emu/diag/test_m_cw.py` (emulator rig).
-`fw/` is still the M0 skeleton (no receiver, no DSP link), so the first version lives in diag (task rule).
+Code: `main/diag/cw_keyer.[ch]` (portable keyer core, meant to move unchanged into `main/firmware/rtcore/`), `main/diag/m_cw.[ch]`
+(diag module: sampling, side tone, console, settings file), `main/diag/m_cw_rows.h` (test row `cwkeyer`),
+one call each in `main/diag/main.c` / `main/diag/plat.c` / `main/diag/tests.c`, `mif_set_tone_level()` in `main/diag/m_ifdsp.[ch]`.
+Tests: `main/diag/host/run_cw_tests.sh` (host unit tests, Docker gcc:13), `emu/diag/test_m_cw.py` (emulator rig).
+`main/firmware/` is still the M0 skeleton (no receiver, no DSP link), so the first version lives in diag (task rule).
 
 Evidence tags as elsewhere: [SM pNN] = service manual page (read with `tools/smview.sh`), [RE] = stock firmware
-decompilation (local RE notes, not published), [I] = `ifdsp/ICOM_FINDINGS.md`, [EMU] = emulation only.
+decompilation (local RE notes, not published), [I] = `dsp/ICOM_FINDINGS.md`, [EMU] = emulation only.
 
 ---
 
@@ -24,20 +24,20 @@ decompilation (local RE notes, not published), [I] = `ifdsp/ICOM_FINDINGS.md`, [
 | Protection / pull-up | MAIN 1/8 (CONNECT sheet): dual diode D151 (DOT) / D152 (DASH), LRB706F; pull-ups R151 / R152 2.2 kΩ to **3R3V**; series R153 / R154 2.2 kΩ -> nets **SKYS** (dot) / **DSHK** (dash). Drawn: one diode from ground to the node, one between the node and the jack line (cathode toward the jack): a closed contact pulls the node to about one diode drop; the jack line is not driven by the radio. | [SM p80] crops `p80_30_620_660_200_300`, `p80_470_690_160_70_600` |
 | Filter at the CPU | C803 0.01 µF on SKYS, C802 0.01 µF on DSHK (C801 0.1 µF on BTVIN_) to ground: with the 2.2 kΩ series resistor a 22 µs RC. **No contact debounce in hardware** (µs, not ms): debounce is software. | [SM p85] crop `p85_220_620_340_110_300` |
 | CPU pins | **SKYS = ball AB19, P1_12 = AN4; DSHK = ball Y18, P1_13 = AN5** of the main CPU (RZ/A1H ADC). | [SM p85] word positions (label / ball / port rows 241-248 pt) |
-| Sub-CPU / DSP | **Neither.** SKYS / DSHK go only to the main CPU (MAIN 8/8 sheet, analog group with PHOTOL, IDL, FORL, REFL, MUDL, BTVIN). The sub-CPU protocol has no key bits (`subcpu/subfw/PROTOCOL.md`: "Not on the sub-CPU at all ... PTT / SEND / key jacks"). The IF-DSP only gets keying as command-word bits from the main CPU. | [SM p85], [SM p77 block diagram: SKYS/DASHK into the main-CPU "A/D port IN"] |
+| Sub-CPU / DSP | **Neither.** SKYS / DSHK go only to the main CPU (MAIN 8/8 sheet, analog group with PHOTOL, IDL, FORL, REFL, MUDL, BTVIN). The sub-CPU protocol has no key bits (`sub/subfw/PROTOCOL.md`: "Not on the sub-CPU at all ... PTT / SEND / key jacks"). The IF-DSP only gets keying as command-word bits from the main CPU. | [SM p85], [SM p77 block diagram: SKYS/DASHK into the main-CPU "A/D port IN"] |
 | Levels | 10-bit ADC: closed < 373, open ≥ 920 (≈ 3.0 V of 3.3 V). Between them stock decodes **four resistor-ladder levels** (412-514, 576-669, 700-781, 809-880) on each line: an external keypad on the KEY jack (stock: keyer memory buttons). | [RE] `FUN_2008de40` |
 
 Docs cross-check: `docs/HW_INVENTORY.md` row "KEY jack" (SKYS AN4 P1_12, DSHK AN5 P1_13, <373 / ≥920, FUN_2008de40)
 agrees. `docs/UI_PHYSICAL_KEYS.md` row 22 says "SKYS/DSHK AN4/AN5, EKEY": **EKEY is not the morse key** - it is the
 TUNER jack's KEY line (J52 pin 2 "KEY" -> D161 / R162 -> inverter IC161 SN74LVC3G04 -> EKEY, P4_13) [SM p80 right part,
 crop `p80_640_600_460_200_250`], used by an external antenna tuner (AH-705) - a naming trap worth keeping in mind.
-`docs/PROBES.md` has no key probe; `diag/t_adc.c` `t_jacks` reads AN4 / AN5 (display only).
+`docs/PROBES.md` has no key probe; `main/diag/t_adc.c` `t_jacks` reads AN4 / AN5 (display only).
 
 ### 1.2 Mic connector
 
 J251 `[MIC]` (MAIN 2/8 IF-DSP sheet) [SM p81, crop `p81_790_105_400_130_250`]: mic audio with bias, **PTT detected as
 a DC change on the mic line** (Q251 "PTT CTRL" in the block diagram [SM p77], net MICPTT -> P5_5, ball C10 [SM p85]),
-and the UP / DN keys as a resistor ladder on MUDL (AN6) per `diag/t_adc.c` / [SM p81] net list (the MUDL path from the
+and the UP / DN keys as a resistor ladder on MUDL (AN6) per `main/diag/t_adc.c` / [SM p81] net list (the MUDL path from the
 jack pin was not traced to the end). **No separate CW key line.** Stock can use the mic UP / DN keys as a paddle
 ("mic up/down keyer"): `FUN_2005fd28` merges bits of `DAT_200601f8+4` into the paddle byte when setting `+0x6b6` is 1
 or 2 [RE, inferred - the setting name is from the ICOM manual, not from the code].
@@ -87,7 +87,7 @@ or 2 [RE, inferred - the setting name is from the ICOM manual, not from the code
 
 ## 3. Keyer modes and timing
 
-Core: `diag/cw_keyer.c`, no hardware, no globals; time in µs; element ends are **absolute deadlines** (a late sample
+Core: `main/diag/cw_keyer.c`, no hardware, no globals; time in µs; element ends are **absolute deadlines** (a late sample
 processes every phase that ended; no drift; host test `late`: 7 ms sampling, 20th dot still on the 2u grid).
 
 | Setting | Range | Default | Meaning |
@@ -100,7 +100,7 @@ processes every phase that ended; no drift; host test `late`: 7 ms sampling, 20t
 | dot memory / dash memory | off / on | on / on | below |
 | debounce | 0..10 ms | 2 | section 2 |
 
-Definitions (tested in `diag/host/cw_keyer_test.c`):
+Definitions (tested in `main/diag/host/cw_keyer_test.c`):
 - **Straight:** key = tip, debounced. The ring is ignored (stock: key type 0 uses bit 7 only).
 - **Bug:** dot paddle = automatic dots (repeat while held, each completed); dash paddle = key by hand for as long as held.
 - **Iambic:** from idle the first closed paddle starts at once (both in one sample: dot first). The paddles are watched
@@ -118,9 +118,9 @@ Definitions (tested in `diag/host/cw_keyer_test.c`):
 
 | Path | ICOM's IF-DSP program | our IF-DSP 22B (radio now, TX_ENABLE 0) | our 23A / 23B (TX_ENABLE 1, simulation) |
 |---|---|---|---|
-| word 00 bit 21 + word 43 + word 50 byte 1 (shaped side tone) | yes [I 4.1] | **no**: `tx_stone` runs only with TX_ENABLE = 1; TONE_ST stays 0.0 (`ifdsp/src/dsp_rx.asm` hook contract, `src/tx.inc` `tx_stone`) | yes, also in receive |
+| word 00 bit 21 + word 43 + word 50 byte 1 (shaped side tone) | yes [I 4.1] | **no**: `tx_stone` runs only with TX_ENABLE = 1; TONE_ST stays 0.0 (`dsp/src/dsp_rx.asm` hook contract, `src/tx.inc` `tx_stone`) | yes, also in receive |
 | word 44 beep (on / off, 10 Hz steps, level word 50 byte 2) | yes [I 4.2] | yes (`c_beep`) | yes |
-| main-CPU receive guard | **refuses word 00 bit 21** (`diag/m_ifdsp.c` `mif_allowed`: mask 0x00B98418; `probes/audio_common/dsplink.c` allows it) | | |
+| main-CPU receive guard | **refuses word 00 bit 21** (`main/diag/m_ifdsp.c` `mif_allowed`: mask 0x00B98418; `main/probes/audio_common/dsplink.c` allows it) | | |
 
 Owner rule 2026-12-09: no ICOM code runs; the radio runs IF-DSP 22B. So the only side tone that works on the
 radio today is the **beep oscillator, word 44** - the diag first version uses it:
@@ -227,7 +227,7 @@ MENU group **"CW / Keyer"**, editors per the menu's kinds (K_ENUM list, K_INT ra
 - **Sent text:** decoded from the keyer's own key output (`cw_dec_feed()` in `cw_keyer.c`: mark > 2u = dash, key-up
   > 2u ends a character, > 5u a word; u = the keyer's unit). No DSP needed. diag: `cw text`, `cw status`, `cw echo on`
   (console). Product: a "sent" line in the CW screen, and the same characters into the QSO log / memory-keyer editor.
-- **Received text:** `digi/`'s CW decoders on the receive IQ / audio stream (M3). While the key is down (practice or
+- **Received text:** `main/digi/`'s CW decoders on the receive IQ / audio stream (M3). While the key is down (practice or
   TX), the decoder's input should be marked "own transmission" so it does not decode the side tone (the side tone is
   mixed only into the speaker outputs, not into DCX_FMT / IQ, per [I 4.3]: mixers 0..2 only; check with the M3 stream).
 - Hook API (product): `cw_event(kind, data)` from the RT-core to the app ring: KEY_DOWN / KEY_UP with timestamps,
@@ -246,7 +246,7 @@ receiver; receiver off -> keyer runs, no side tone, said so. Test row `run cwkey
 simulated time; TF_NOAUTO: `run all` keeps its row count).
 
 Tests:
-- `diag/host/run_cw_tests.sh`: 10 groups, 369 checks, ASan + UBSan, **10/10 pass**: speeds (5, 13, 20, 35, 50 WPM,
+- `main/diag/host/run_cw_tests.sh`: 10 groups, 369 checks, ASan + UBSan, **10/10 pass**: speeds (5, 13, 20, 35, 50 WPM,
   A and B: dot = u, dash = 3u, start grid without drift), squeeze A / B (13, 20, 30, 45 WPM; "C" held squeeze),
   dot / dash memory on / off, weight / ratio, bug, straight with contact bounce, reverse, closed-at-start block,
   late sampling, ADC classes, decoder ("CQ DE SP6", "H5" from paddles).

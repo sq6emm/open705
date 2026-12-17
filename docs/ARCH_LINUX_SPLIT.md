@@ -97,7 +97,7 @@ GR-Peach.
 | XIP kernel data, bss, page tables, slab, page cache, init + busybox | 2.5-4.5 MiB | 4.5 MB with all drivers [W6]; a trimmed kernel is less [estimate] |
 | GUI process (LVGL or similar on fbdev) and control logic | 0.5-1 MiB | estimate |
 | Frame buffer, 1 or 2 x 255 KiB (CMA or reserved) | 0.25-0.5 MiB | 480x272x2 |
-| Decoder region (one period decoder + one stream decoder) | 1.27 MiB (2 MiB reservation) | digi/MEMORY_PLAN.md §1 |
+| Decoder region (one period decoder + one stream decoder) | 1.27 MiB (2 MiB reservation) | main/digi/MEMORY_PLAN.md §1 |
 | Audio + IQ DMA rings, scope | 0.1-0.3 MiB | MEMORY_PLAN.md §1 (38.4 KB per 50 ms double set) |
 | The RT layer, if it is not a Linux driver (§3) | 0.3-1 MiB | today's diag image is 0.55 MiB of code + 1.36 MiB of bss, mostly test stores |
 | **Total** | **~5-8.5 MiB of 10** | |
@@ -132,7 +132,7 @@ about 3-5 MiB and **does not fit** next to the GUI and decoders.
 | Touch | `ads7846` driver exists | over `spi-gpio` on the bit-banged pins (SM p78) plus calibration from EEPROM |
 | SD card | `renesas,sdhi-r7s72100` exists | DT only |
 | USB device | `renesas_usbhs` with `rza1-usbhs` | gadget CDC-ACM / UAC / ECM at **full speed** (hub TUSB2046) |
-| Audio / IQ (SSIF0/3/5 from the IF-DSP) | **no SSIF node or driver for RZ/A1** | new ASoC CPU-DAI driver; the IQ format of ifdsp/CONTRACT.md §6 needs a custom capture path |
+| Audio / IQ (SSIF0/3/5 from the IF-DSP) | **no SSIF node or driver for RZ/A1** | new ASoC CPU-DAI driver; the IQ format of dsp/CONTRACT.md §6 needs a custom capture path |
 | RSPI to FPGA, DSPs | `rspi-rz` exists | the IF-DSP boot and word protocol, FPGA configuration and FP link would all be new kernel or user-space code |
 | Sub-CPU link (SCIF3 + SCTRG/SCACK handshake) | SCIF exists; the handshake does not | custom driver |
 | CC3120 WLAN | no Linux netdev; it is a network processor with TI's host driver | user-space SimpleLink over spidev, no Linux IP stack |
@@ -140,11 +140,11 @@ about 3-5 MiB and **does not fit** next to the GUI and decoders.
 | L2 cache, MMU, NEON | yes | the decoders gain from caches being on (today the MMU is off, MEMORY_PLAN.md §4) |
 
 **Net:** about half of the radio-specific I/O would have to be rewritten as Linux drivers. That code already exists
-as bare-metal in `diag/`: IF-DSP, FPGA, sub-CPU, TX chain, SSIF audio, IQ.
+as bare-metal in `main/diag/`: IF-DSP, FPGA, sub-CPU, TX chain, SSIF audio, IQ.
 
 ### 2.5 CPU budget
 
-Decoder load at 192 MIPS (estimate, digi/INTEGRATION.md): FT8 14-34 %, **FT4 24-85 %**, Q65 about 0.4-2.3 s per decode.
+Decoder load at 192 MIPS (estimate, main/digi/INTEGRATION.md): FT8 14-34 %, **FT4 24-85 %**, Q65 about 0.4-2.3 s per decode.
 Linux running XIP from one quad-SPI device has instruction fetches miss to slow flash. The L2 helps, but the kernel's
 own overhead (timer tick, scheduler, page faults, context switches) comes out of the same budget. FT4 would probably
 miss its periods. GUI redraws on a 384 MHz A9 without a GPU are fine at 480x272 with LVGL; X11, Wayland or Qt are out of the question.
@@ -188,7 +188,7 @@ Scores: + good, 0 acceptable, - poor. Times and sizes are estimates unless cited
 | Boot time | -: about 2-5 s on top of the bootloader [estimate] | - | +: under 0.5 s | +: radio as E; the host app starts separately | +: today's |
 | RAM | -: 5-8.5 of 10 MiB | - | +: about 3-4 MiB | +: the radio holds no decoders or GUI (optional) | +: about 3-4 MiB |
 | CPU for decoders | -: kernel overhead + XIP | - | 0: small RTOS overhead | +: phone/PC CPU, wideband possible | +: all of it |
-| Effort | -: XIP build, simplefb, 4-6 new drivers, port of IF-DSP/FPGA/sub/TX code | --: plus a secure monitor | 0: port the loop to tasks, IRQ-driven drivers | 0: protocol, streaming, a host app or a WSJT-X/CI-V bridge | +: refactor inside `diag/`, no new platform |
+| Effort | -: XIP build, simplefb, 4-6 new drivers, port of IF-DSP/FPGA/sub/TX code | --: plus a secure monitor | 0: port the loop to tasks, IRQ-driven drivers | 0: protocol, streaming, a host app or a WSJT-X/CI-V bridge | +: refactor inside `main/diag/`, no new platform |
 | Restorability risk | 0: new XIP package type; Linux must never write QSPI | 0 | +: same package type as today | +: none | +: none |
 | Who benefits | GUI developers who want Linux tools | - | team | operators with a phone/PC; WSJT-X users | everybody, and it is the base for C and D |
 
@@ -204,7 +204,7 @@ SSIF, FPGA, DSP, the sub-CPU link and the TX chain.
 |---|---|
 | Session | `HELLO(api_version)`, `CAPS?`, `LEASE(ctrl, ttl_ms)` (one controller at a time; the lease ends without a heartbeat) |
 | Receiver | `SET_FREQ(vfo, Hz)`, `SET_MODE(mode, filter)`, `SET_AGC`, `SET_NB/NR/notch`, `SET_ATT/PREAMP`, `SET_SQL`, `SET_AF/RF gain`, `SELECT_ANT/BAND` |
-| Streams | `STREAM_OPEN(kind, rate, format, ring_id)`, `STREAM_CLOSE`; kinds: RX audio (48/12/8 kS/s), IQ (`7E 01` modes 1/2/3, ifdsp/CONTRACT.md §6), scope, TX audio/IQ |
+| Streams | `STREAM_OPEN(kind, rate, format, ring_id)`, `STREAM_CLOSE`; kinds: RX audio (48/12/8 kS/s), IQ (`7E 01` modes 1/2/3, dsp/CONTRACT.md §6), scope, TX audio/IQ |
 | Transmit | `TX_ARM(band, power_max, mode)`, `PTT(on, heartbeat_ms)`, `TX_HEARTBEAT`, `TX_ABORT`. The RT-core refuses with a reason code (ban, band, unlock, Vd, THML, SWR, timeout) |
 | HMI pass-through | `LCD_SURFACE(addr)` (app draws; RT-core only flips), `BACKLIGHT(level)`, `LED`, `BEEP` |
 | System | `POWER_OFF`, `REBOOT_TO_BOOTLOADER`, `TIME_SET`, `SETTINGS_GET/PUT` (EEPROM writes only through the RT-core and only where the owner allows them) |
@@ -265,7 +265,7 @@ Id, Vd, THML)` at 10-20 Hz, `STATE(rx/tx, band, freq, mode)` on change, `TX_STAT
 | Phase | Work | Gate |
 |---|---|---|
 | P0 (now) | Write the API spec (`docs/API.md`): message IDs, structs, version, error codes, ring layout. No code change | owner review |
-| P1 | In `diag/` or the operator firmware: create the `rtcore/` module boundary. Move pin, RSPI, SCIF3 and SSIF ownership behind it; TX state machine and interlocks driven by timer interrupt; in-chip rings; the app loop uses only the API. Static check: no app file includes hardware headers | Unicorn tests green; QEMU on the live emulator :8099; then the radio (TX ban stands) |
+| P1 | In `main/diag/` or the operator firmware: create the `rtcore/` module boundary. Move pin, RSPI, SCIF3 and SSIF ownership behind it; TX state machine and interlocks driven by timer interrupt; in-chip rings; the app loop uses only the API. Static check: no app file includes hardware headers | Unicorn tests green; QEMU on the live emulator :8099; then the radio (TX ban stands) |
 | P2 | External transport: framed protocol over the second CDC function; stream IQ and audio; a host reference client (Python in Docker) and a CI-V bridge | QEMU and USB loopback; XRUN counters zero for 10 min |
 | P3 | Sub-CPU keep-alive guard and FPGA TX-path lock as the hardware second layer | sub-CPU emulation, then the radio, in receive mode only |
 | P4 (optional) | App domain on FreeRTOS if the cooperative loop is too limiting | latency tests |

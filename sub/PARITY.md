@@ -110,7 +110,7 @@ Each item: ICOM behaviour, then a test for `emu/test_stock_compare.py` style (sa
 | Function | ICOM | Ours | Status | Notes |
 |---|---|---|---|---|
 | FP_STB pulse (PA10) | high from the USART1 TC interrupt (0x0800289A) to the next main-loop pass (0x08002834): ~30 us in emulation | board.c fpga_word: 40 us (2.00: 2 us) | done (test_operate.ReceiveLines) | every other sub-driven line identical to ICOM for receive at 0.475 .. 433 MHz (same test). The RF front end (IC152..IC156) is loaded by the MAIN CPU (RFSTB/MCK/MDAT/RESL, p85 -> J161 -> p89) |
-| TEMP divider | byte 02 bit 2 only; not fed = full scale | same | done | emulator models the divider (unfed 4095, RC settle); diag/m_power.c re-feeds on full scale |
+| TEMP divider | byte 02 bit 2 only; not fed = full scale | same | done | emulator models the divider (unfed 4095, RC settle); main/diag/m_power.c re-feeds on full scale |
 | Watchdogs | none (HardFault = endless loop) | IWDG from the first run mode, link watchdog, reset-to-updater (PROTOCOL §10) | ours extra | test_safety |
 
 Items 1-4 and 6 of the list above are implemented (2.10); 5, 7, 8, 9 stay as described (PROTOCOL §9).

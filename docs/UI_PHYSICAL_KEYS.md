@@ -14,9 +14,9 @@ front-panel drawing in the service manual, not from notes. Written 2026-12-09, r
   - p79 [11-2] DIAL-A/B/C units (encoder S1 with push contact); p46/p47 parts lists (S101..S109 LS8J2M-T push switches; key pads "3-KEY" and "6-KEY"; encoders RE1107CM1-V03-5391 on A/B, -4673 on C).
   - p85 main CPU: MAINDAK/MAINDBK = P10_0/P10_1, PWRK = P8_7, DIALAA/AB = P8_0/P8_1, DIALBA/BB = P8_8/P8_9, DIALCA/CB = P8_10/P8_11.
   - p86 sub-CPU: KI0 = PA0, KI1 = PA1, KI2 = PC4, KI3 = PC5, XFCK = PC15.
-- Code: `diag/subcpu.c:43` (`sub_key_names`), `diag/t_sub.c:84` (`sub_keys`), `diag/t_sub.c:209-214` (`knobs_enc`, `knobs_dial`),
-  `diag/m_radio_ui.c:30-32, 386-435` (RADIO UI), `diag/plat.c:138-152` + `diag/ui.c:132-133` + `diag/main.c:166` (POWER),
-  `subcpu/subfw/main.c:48-87` (`keys_scan`, `status_scan`: ladder code -> bit). Docs: `docs/HW_INVENTORY.md` §2/§4, `subcpu/PARITY.md`.
+- Code: `main/drivers/subcpu.c:43` (`sub_key_names`), `main/diag/t_sub.c:84` (`sub_keys`), `main/diag/t_sub.c:209-214` (`knobs_enc`, `knobs_dial`),
+  `main/diag/m_radio_ui.c:30-32, 386-435` (RADIO UI), `main/diag/plat.c:138-152` + `main/diag/ui.c:132-133` + `main/diag/main.c:166` (POWER),
+  `sub/subfw/main.c:48-87` (`keys_scan`, `status_scan`: ladder code -> bit). Docs: `docs/HW_INVENTORY.md` §2/§4, `sub/PARITY.md`.
 
 Ladder decode (sub-CPU, `keys_scan`): the lowest series resistance gives code 1. KI0: code 1..3 -> bits 0..2; KI1: 1..4 -> bits 3..6;
 KI2: 1..4 -> bits 7..10; KI3: 1..4 -> bits 11..14; XFC (PC15 low) -> bit 15. The SM resistor chains on p78 give the same order for
@@ -30,7 +30,7 @@ not stated in the SM: marked "(conv.)".
 
 ## Table
 
-Keys and knobs with no label in the SM are marked UNVERIFIED. "Now" = what `diag/m_radio_ui.c` (RADIO page) does today.
+Keys and knobs with no label in the SM are marked UNVERIFIED. "Now" = what `main/diag/m_radio_ui.c` (RADIO page) does today.
 
 | # | Printed label(s), exact | Position (p22) | Firmware input | Now (RADIO UI) | Recommended action | SM | Verified |
 |---|---|---|---|---|---|---|---|
@@ -79,9 +79,9 @@ Not panel keys: S701 on p85 (push switch next to the IC703 voltage detector, mai
    inconsistent: p77 `[A.TUNE/RX>CS]` vs p78 `[AUTOTUNE/RX>CS]`; the panel print (p22) says AUTOTUNE.
 8. TWIN PBT push = SHIFT/WIDTH toggle and AF/RF/SQL push = AF/RF/SQL cycle match their labels; the main dial matches.
 
-## Product firmware (`fw/app`, v24, 2026-12-14)
+## Product firmware (`main/firmware/app`, v24, 2026-12-14)
 
-The table above describes the diag RADIO UI (`diag/m_radio_ui.c`). The product firmware binds the keys in `fw/app/input.c`
+The table above describes the diag RADIO UI (`main/diag/m_radio_ui.c`). The product firmware binds the keys in `main/firmware/app/input.c`
 (`pkeys[16]`). The codes are `O705_EV_KEY` = 0x10 + bit (PRESS / HOLD at 600 ms / RELEASE). A short press acts on RELEASE, a long
 press on HOLD. Since v24 the bindings are:
 

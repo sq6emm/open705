@@ -1,12 +1,12 @@
 # Implementation Plan: open705 product firmware (firmware-main)
 
 Date: 2026-12-09. Status: **plan only.** No code was changed and nothing ran on the radio or on an emulator for this plan.
-Inputs read: docs/ARCH_LINUX_SPLIT.md, docs/BOOTLOADER.md, docs/STATUS.md (entries up to the first real TX of 2026-12-09), docs/MORNING_2026-12-09.md, docs/UI_LAYOUT_FORMAT.md, docs/UI_PHYSICAL_KEYS.md, docs/EEPROM_SETTINGS_NOTES.md, diag/README.md, diag/M_RADIO.md, diag/M_POWER.md, diag/M_TX.md §9, diag/main.c, diag/Makefile, diag/link.ld, digi/MEMORY_PLAN.md, fpga/STATUS.md (guessed balls), test_all.sh.
+Inputs read: docs/ARCH_LINUX_SPLIT.md, docs/BOOTLOADER.md, docs/STATUS.md (entries up to the first real TX of 2026-12-09), docs/MORNING_2026-12-09.md, docs/UI_LAYOUT_FORMAT.md, docs/UI_PHYSICAL_KEYS.md, docs/EEPROM_SETTINGS_NOTES.md, main/diag/README.md, main/diag/M_RADIO.md, main/diag/M_POWER.md, main/diag/M_TX.md §9, main/diag/main.c, main/diag/Makefile, main/diag/link.ld, main/digi/MEMORY_PLAN.md, fpga/STATUS.md (guessed balls), test_all.sh.
 
 ## Summary
 
-- **Structure:** a new `fw/` tree with three layers. `fw/rtcore/` is the only code that touches the hardware, together with the TX interlocks. `fw/app/` is the RADIO UI, menu, settings, meters and decoders. `fw/api/` is the messages and rings from ARCH_LINUX_SPLIT §4. Drivers go into a shared `drv/`, used by both `fw/` and `diag/`, without copying. Tests, `subflash`, `ic553`, `fpga disc`, `peek`/`dbg` and the whole `m_tx` on the ICOM chain stay only in the service image.
-- **Diagnostics:** `diag/` stays as the **service image** (`SERVICE.FWM`). Stage 1: switching via `fwinstall` from the card, with no bootloader change. Stage 2: a bootloader command that runs the image from SD in RAM without flashing (needs `blupdate`, so only with the owner present). The product also has a hidden service menu, read-only.
+- **Structure:** a new `main/firmware/` tree with three layers. `main/firmware/rtcore/` is the only code that touches the hardware, together with the TX interlocks. `main/firmware/app/` is the RADIO UI, menu, settings, meters and decoders. `main/firmware/api/` is the messages and rings from ARCH_LINUX_SPLIT §4. Drivers go into a shared `main/drivers/`, used by both `main/firmware/` and `main/diag/`, without copying. Tests, `subflash`, `ic553`, `fpga disc`, `peek`/`dbg` and the whole `m_tx` on the ICOM chain stay only in the service image.
+- **Diagnostics:** `main/diag/` stays as the **service image** (`SERVICE.FWM`). Stage 1: switching via `fwinstall` from the card, with no bootloader change. Stage 2: a bootloader command that runs the image from SD in RAM without flashing (needs `blupdate`, so only with the owner present). The product also has a hidden service menu, read-only.
 - **Start:** no console, everything in MENU. The FPGA and DSP images are embedded in the `.fwm` (CRC). Settings live on SD (`RADIO.CFG` + `STATE.CFG`, atomic write). The EEPROM is not written until the owner decides otherwise. `confirm()` happens after 2 s of main-loop operation.
 - **Milestones:** M0 is the tree split with no behaviour change. M1 is RX-only; the condition is no ICOM code, i.e. ADC configuration from our FPGA. M2 is TX on our FPGA/DSP with interlocks on the timer interrupt and a guard in the sub-CPU. M3 is the digital decoders (needs MMU and cache). M4 is the CI-V/USB/WLAN API.
 - **Risks:** ADC configuration without ICOM, guessed DAC balls for TX, the move from polling to interrupts, a full return to stock including the sub-CPU, MMU/cache for the decoders.
@@ -23,8 +23,8 @@ Inputs read: docs/ARCH_LINUX_SPLIT.md, docs/BOOTLOADER.md, docs/STATUS.md (entri
 | IF-DSP | our 22B (f133bbca), loaded from SD | STATUS.md 1028 |
 | Bootloader | 0.2: one firmware-main at 0x100000, payload ≤ 9 MiB in RAM 0x20100000, `confirm()`, 3 unconfirmed starts send the radio to the menu, Restore ICOM | BOOTLOADER.md |
 | RX dependency on ICOM | **every first RADIO start primes the AD9266 with ICOM's FPGA and DSP program from IC553 (`adcprime=1`)** | M_RADIO §4 "ADC priming" |
-| TX | only `m_tx`/`m_txmod` on ICOM's FPGA/DSP; first real carrier 2026-12-09, after which the owner banned ICOM code. Our FPGA has `TX_EN = 0`; our DSP has `dsp_rx` (TX inert) and `dsp_trx` (emulator only) | STATUS.md 1030, fpga/STATUS.md, ifdsp/STATUS.md 78 |
-| Execution model | single polled main loop, **IRQ/FIQ masked**, MMU and D-cache off, watchdog only while PWRS is on | diag/README "Start", MEMORY_PLAN §2 |
+| TX | only `m_tx`/`m_txmod` on ICOM's FPGA/DSP; first real carrier 2026-12-09, after which the owner banned ICOM code. Our FPGA has `TX_EN = 0`; our DSP has `dsp_rx` (TX inert) and `dsp_trx` (emulator only) | STATUS.md 1030, fpga/STATUS.md, dsp/STATUS.md 78 |
+| Execution model | single polled main loop, **IRQ/FIQ masked**, MMU and D-cache off, watchdog only while PWRS is on | main/diag/README.md "Start", MEMORY_PLAN §2 |
 | Size | image ~0.55 MiB, bss 1.36 MiB (mostly test stores) | MEMORY_PLAN §2 |
 | Tests | 21 diag suites (m_radio 42/42), 13 bootloader, 9 sub; live :8099 "report 56/0" | test_all.sh, STATUS.md |
 
@@ -57,47 +57,47 @@ Inputs read: docs/ARCH_LINUX_SPLIT.md, docs/BOOTLOADER.md, docs/STATUS.md (entri
 ### 1.1 Tree
 
 ```
-drv/            hardware drivers shared by fw/ and diag/ (moved from diag/, not copied)
-fw/
+main/drivers/            hardware drivers shared by main/firmware/ and main/diag/ (moved from main/diag/, not copied)
+main/firmware/
   rtcore/       RT-core: owns every pin, bus and DMA; TX state machine + interlocks; stream rings
   app/          operator application: RADIO screens, MENU, settings, meters, scope, decoders glue
   api/          o705api.h (message IDs, structs, error codes, version), ring.c, in-chip transport
-  ui/           *.LAY / THEME_*.PAL (moved from diag/ui/)
+  ui/           *.LAY / THEME_*.PAL (moved from main/diag/ui/)
   images/       embedded FPGA .rbf and IF-DSP .ldr chosen for the release (+ manifest with CRCs)
   start.S, link.ld, Makefile, main.c (boot sequence + main loop only)
-diag/           becomes the SERVICE image: test runner, console commands, debug pages; links drv/
-digi/           unchanged library; linked into fw/app from M3
+main/diag/           becomes the SERVICE image: test runner, console commands, debug pages; links main/drivers/
+main/digi/           unchanged library; linked into main/firmware/app from M3
 emu/fw/         product suites (see §5)
 ```
 
-Why `drv/` and not "fw uses diag files": every module in diag today carries test hooks and console code, and `svc/` must not change because that changes the bootloader's build id (STATUS.md "One source tree"). Moving the hardware parts into `drv/` once, with `diag/Makefile` VPATH updated and diag's own md5 re-proven equivalent (same method as STATUS.md "Proof that the code is the same"), keeps a single copy of each driver.
+Why `main/drivers/` and not "fw uses diag files": every module in diag today carries test hooks and console code, and `main/bootloader/core/` must not change because that changes the bootloader's build id (STATUS.md "One source tree"). Moving the hardware parts into `main/drivers/` once, with `main/diag/Makefile` VPATH updated and diag's own md5 re-proven equivalent (same method as STATUS.md "Proof that the code is the same"), keeps a single copy of each driver.
 
-### 1.2 What becomes an RT-core driver (`drv/` + `fw/rtcore/`)
+### 1.2 What becomes an RT-core driver (`main/drivers/` + `main/firmware/rtcore/`)
 
 | Function | diag sources today | Product driver | Notes / changes |
 |---|---|---|---|
-| CPU start, time base, faults, watchdog, safe state | `start.S`, `plat.c`, `fw.c` (`safe_state`, panic/setjmp), `bootconf.c` | `drv/plat.c`, `drv/fault.c`, `rtcore/boot.c` | Watchdog in RUN always (not only with PWRS). `safe_state()` is the single exit of every fault |
-| QSPI read-only (header/version info) | `qspi.c` | `drv/qspi_ro.c` | Product never programs QSPI. Only the bootloader's `confirm()` writes |
-| RF path (RX frames, BPF/LPF, preamp/att, RESL rules) | `rf_bus.c`, `rf_path.c` (+ `RF_PATH.md`) | `drv/rf_bus.c`, `rtcore/rfpath.c` | Keep the `rf_bus.c` refusals (TXIFS/HFTXFS/HTX coil). TX frames come only in M2, through `rtcore/tx.c` |
-| FPGA load + FP link (tuning word) | `m_boot.c` (fpga part), `t_dsp.c` helpers, `probes/dsp_boot` | `drv/fpga.c` | Load **only from the embedded image** (CRC-checked). Remove the IC553/ICOM source from the product build |
-| IF-DSP boot + word link + replies/frames | `m_boot.c` (dsp part), `dsp_link_inc.c`, `m_ifdsp.c` (driver half: boot, words, hold, PLL-lock wait ≥ 25 MHz, status poll, scope frame reader) | `drv/ifdsp.c`, `rtcore/rx.c` | Split `m_ifdsp.c`: the driver goes to rtcore, the policy (mode/filter/AGC choice) goes to app through the API |
+| CPU start, time base, faults, watchdog, safe state | `start.S`, `plat.c`, `fw.c` (`safe_state`, panic/setjmp), `bootconf.c` | `main/drivers/plat.c`, `main/drivers/fault.c`, `rtcore/boot.c` | Watchdog in RUN always (not only with PWRS). `safe_state()` is the single exit of every fault |
+| QSPI read-only (header/version info) | `qspi.c` | `main/drivers/qspi_ro.c` | Product never programs QSPI. Only the bootloader's `confirm()` writes |
+| RF path (RX frames, BPF/LPF, preamp/att, RESL rules) | `rf_bus.c`, `rf_path.c` (+ `RF_PATH.md`) | `main/drivers/rf_bus.c`, `rtcore/rfpath.c` | Keep the `rf_bus.c` refusals (TXIFS/HFTXFS/HTX coil). TX frames come only in M2, through `rtcore/tx.c` |
+| FPGA load + FP link (tuning word) | `m_boot.c` (fpga part), `t_dsp.c` helpers, `main/probes/dsp_boot` | `main/drivers/fpga.c` | Load **only from the embedded image** (CRC-checked). Remove the IC553/ICOM source from the product build |
+| IF-DSP boot + word link + replies/frames | `m_boot.c` (dsp part), `dsp_link_inc.c`, `m_ifdsp.c` (driver half: boot, words, hold, PLL-lock wait ≥ 25 MHz, status poll, scope frame reader) | `main/drivers/ifdsp.c`, `rtcore/rx.c` | Split `m_ifdsp.c`: the driver goes to rtcore, the policy (mode/filter/AGC choice) goes to app through the API |
 | ADC (AD9266) set-up | none of our own (ICOM DSP primes it) | `rtcore/adc.c` via our FPGA | **D1 blocker** |
-| Sub-CPU link (SCIF3 + SCTRG/SCACK, allow-list, identity, keys, analog report, backlight, standby) | `subcpu.c`, parts of `t_sub.c` (`sub_keys`, `knobs_*`) | `drv/subcpu.c`, `rtcore/panel.c` | Frame allow-list kept. Add a keep-alive frame for the M2 TX guard |
+| Sub-CPU link (SCIF3 + SCTRG/SCACK, allow-list, identity, keys, analog report, backlight, standby) | `subcpu.c`, parts of `t_sub.c` (`sub_keys`, `knobs_*`) | `main/drivers/subcpu.c`, `rtcore/panel.c` | Frame allow-list kept. Add a keep-alive frame for the M2 TX guard |
 | Sub-CPU update | `subflash.c`, `subprog*.c` | `rtcore/subupd.c` (from M1, behind a confirm screen) | Only 0x2000-0xFFFF, never the boot block (as today). Needed for releases that require a matching sub version (§6.3) |
-| Power: sensing, gated charger, charge-while-off, deep standby, low battery | `m_power.c` (+ the gate in `i2c.c`) | `drv/charger.c`, `rtcore/power.c` | **All M_POWER §1 rules carried over unchanged**: no charger write while the manager is off; `power_charger_write_allowed()` inside `i2c_write()`; ICOM's values only; HIZS/PSVS/BAT_* never driven; "no temperature, no charge". Open question: should the product start with the manager ON (needed for charging during operation)? M_POWER §6 wake rules apply |
-| I2C buses (EEPROM read-only, RTC, charger, accel, MAX14656) | `i2c.c` | `drv/i2c.c` | The EEPROM bus stays write-refused (D3) |
-| Audio (SSIF DMA, USB AF gate, beep, AF words) | `m_audio.c`, `m_audio_dsp.c`, `dsp_aud_inc.c`, `probes/audio_common` | `drv/ssif.c`, `rtcore/audio.c` | RX audio and IQ go into stream rings (§2). WAV play/record stays in service |
-| SD card + FAT + log | `svc/sdhi.c`, `svc/diskio.c`, `svc/fatfs`, `out.c` (`sd_use`, `sd_poll`, hot-plug) | used as is + `drv/sdlog.c` | The rule "no SD writes while the switched rails are on" (diag, INPUTS page) must be re-checked: the product writes settings with PWRS on. **Verify on the radio** (§9) |
-| USB CDC console | `lib/usb0.c` via `con_inc.c` | `drv/usbcdc.c` | M1: one CDC with a small read-mostly console. M4: second CDC function for the binary API |
-| Keys, knobs, touch, POWER key | `plat.c` (PWRK), `t_sub.c` knobs (MTU2 ch1, P8/P10 encoders), `probes/panel/touch.c`, sub-CPU ladder keys | `rtcore/input.c` → `KEY`/`KNOB`/`TOUCH` events | Encoders are sampled from the timer tick (today they are also sampled while frames are drawn: M_RADIO 0.8E) |
-| LCD | `probes/common/lcd.c` (VDC5), backlight via the sub-CPU | `drv/lcd.c` | RT-core owns VDC5 and backlight. The app draws into its back buffer and asks for a flip (`LCD_SURFACE`). `m_gfx.c` drawing stays in the app |
-| GPS / RTC | `m_gps.c`, `m_gps_nmea.c`, RTC parts | `drv/gps.c` (UART), `drv/rtc.c` | Time selection (`m_ntp*`, `m_time_lf.c`) is app-level, from M3 |
-| WLAN CC3120 / BT HRM1016 | `m_wlan*.c`, `m_bt.c` | `drv/cc3120.c`, `drv/bt.c` | M4 only. The drivers stay in service until then |
+| Power: sensing, gated charger, charge-while-off, deep standby, low battery | `m_power.c` (+ the gate in `i2c.c`) | `main/drivers/charger.c`, `rtcore/power.c` | **All M_POWER §1 rules carried over unchanged**: no charger write while the manager is off; `power_charger_write_allowed()` inside `i2c_write()`; ICOM's values only; HIZS/PSVS/BAT_* never driven; "no temperature, no charge". Open question: should the product start with the manager ON (needed for charging during operation)? M_POWER §6 wake rules apply |
+| I2C buses (EEPROM read-only, RTC, charger, accel, MAX14656) | `i2c.c` | `main/drivers/i2c.c` | The EEPROM bus stays write-refused (D3) |
+| Audio (SSIF DMA, USB AF gate, beep, AF words) | `m_audio.c`, `m_audio_dsp.c`, `dsp_aud_inc.c`, `main/probes/audio_common` | `main/drivers/ssif.c`, `rtcore/audio.c` | RX audio and IQ go into stream rings (§2). WAV play/record stays in service |
+| SD card + FAT + log | `main/bootloader/core/sdhi.c`, `main/bootloader/core/diskio.c`, `main/bootloader/core/fatfs`, `out.c` (`sd_use`, `sd_poll`, hot-plug) | used as is + `main/drivers/sdlog.c` | The rule "no SD writes while the switched rails are on" (diag, INPUTS page) must be re-checked: the product writes settings with PWRS on. **Verify on the radio** (§9) |
+| USB CDC console | `lib/usb0.c` via `con_inc.c` | `main/drivers/usbcdc.c` | M1: one CDC with a small read-mostly console. M4: second CDC function for the binary API |
+| Keys, knobs, touch, POWER key | `plat.c` (PWRK), `t_sub.c` knobs (MTU2 ch1, P8/P10 encoders), `main/probes/panel/touch.c`, sub-CPU ladder keys | `rtcore/input.c` → `KEY`/`KNOB`/`TOUCH` events | Encoders are sampled from the timer tick (today they are also sampled while frames are drawn: M_RADIO 0.8E) |
+| LCD | `main/probes/common/lcd.c` (VDC5), backlight via the sub-CPU | `main/drivers/lcd.c` | RT-core owns VDC5 and backlight. The app draws into its back buffer and asks for a flip (`LCD_SURFACE`). `m_gfx.c` drawing stays in the app |
+| GPS / RTC | `m_gps.c`, `m_gps_nmea.c`, RTC parts | `main/drivers/gps.c` (UART), `main/drivers/rtc.c` | Time selection (`m_ntp*`, `m_time_lf.c`) is app-level, from M3 |
+| WLAN CC3120 / BT HRM1016 | `m_wlan*.c`, `m_bt.c` | `main/drivers/cc3120.c`, `main/drivers/bt.c` | M4 only. The drivers stay in service until then |
 | TX chain (new) | **not** `m_tx*.c` / `m_txmod.c` (ICOM chain, frozen) | `rtcore/tx.c` | Written new for our FPGA/DSP in M2. Reuses only the protection rules of M_TX §9 (thresholds as data, D2) |
 
-### 1.3 Application layer (`fw/app/`)
+### 1.3 Application layer (`main/firmware/app/`)
 
-From diag: `m_radio.c` (control part, through the API instead of `mif_*`/`rfp_*` calls), `m_radio_ui.c`, `m_radio_view.c`, `m_ui_lay.c`, `m_settings.c`, `m_meter.c` (needle physics), `m_gfx.c`, `m_aa.c`, `m_font.c`, layouts and themes, and the S-meter calibration table (`smcal[]` from `m_meter.c`, docs/SMETER_CAL.md). Later: `digi/` (M3) and the time module (M3).
+From diag: `m_radio.c` (control part, through the API instead of `mif_*`/`rfp_*` calls), `m_radio_ui.c`, `m_radio_view.c`, `m_ui_lay.c`, `m_settings.c`, `m_meter.c` (needle physics), `m_gfx.c`, `m_aa.c`, `m_font.c`, layouts and themes, and the S-meter calibration table (`smcal[]` from `m_meter.c`, docs/SMETER_CAL.md). Later: `main/digi/` (M3) and the time module (M3).
 
 What is removed from the app when it moves:
 - console coupling (`hooks_and_exec`, `diag_exec` autostart typing `radio on`): the app sends API commands directly;
@@ -105,11 +105,11 @@ What is removed from the app when it moves:
 - the diag strip, RE-RUN ALL and "Diagnostics" menu tile pages (they become the hidden service menu, §3);
 - the `adcprime`, `restart`, raw-0 retry and `keys=` bisect aids. They are only kept, as rtcore start rules, if the radio still needs them after D1.
 
-### 1.4 Diagnostics-only (stay in `diag/` = service image)
+### 1.4 Diagnostics-only (stay in `main/diag/` = service image)
 
 Test runner and all `t_*.c` and `tests.c`; `inputs.c` (INPUTS page); `t_watch.c`; `m_dbg.c` (`peek`, `dbg`, `i2c` raw, `blmenu`); `m_touchlog.c`; `t_subdiag.c` (FD commands); `ic553 backup/extract`; `fpga disc|dbg|opt|dcdc|adcreplay`; `dsp word|pins|load … keep`; `m_dvdsp*.c` (DV-DSP, until a D-STAR milestone exists); `m_audio_cmd.c`/`m_audio_wav.c`/`m_audio_page.c`; `m_tx*.c`/`m_txmod.c` (ICOM chain; frozen and never built into the product); `prshim.c`; `subflash` console commands (the product has its own guarded updater); `m_shot.c` (also linked into the product, read-only, as a developer aid: screenshots are needed for UI tests and owner reports).
 
-### 1.5 Memory map (product, `fw/link.ld`)
+### 1.5 Memory map (product, `main/firmware/link.ld`)
 
 Keep the bootloader contract (0x20000000-0x20004FFF untouched until `confirm` returns; payload inside 0x20100000-0x209FFFFF). Proposal, final numbers from the M0 link map:
 
@@ -128,7 +128,7 @@ Keep the bootloader contract (0x20000000-0x20004FFF untouched until `confirm` re
 
 ### 2.1 Deliverable
 
-`docs/API.md` + `fw/api/o705api.h` (ARCH §7 phase P0). One message set and three transports: in-chip (M1), USB CDC (M4), and WLAN TCP (M4).
+`docs/API.md` + `main/firmware/api/o705api.h` (ARCH §7 phase P0). One message set and three transports: in-chip (M1), USB CDC (M4), and WLAN TCP (M4).
 
 ### 2.2 Message set (M1 subset marked *)
 
@@ -151,7 +151,7 @@ Keep the bootloader contract (0x20000000-0x20004FFF untouched until `confirm` re
 
 - M1: rtcore functions are called by the app through a thin in-chip shim (`api_cmd()` puts a message in the command ring; `rtcore_poll()` runs in the same loop). This proves the boundary with no timing change.
 - Before M2: OSTM0 periodic IRQ at 1 kHz (GIC) for the TX state machine, interlocks, heartbeat, encoder sampling and meter sampling. Everything else stays polled. **Risk:** the bit-banged touch, the SCIF3 handshake and SPI word timing in today's code assume no interrupts. Each driver is audited and each critical section is marked.
-- Static boundary check (CI): no file under `fw/app/` includes `drv/*.h`, `svc/hw.h` or register macros (`REG8/16/32`). A grep in the Makefile fails the build if one does.
+- Static boundary check (CI): no file under `main/firmware/app/` includes `main/drivers/*.h`, `main/bootloader/core/hw.h` or register macros (`REG8/16/32`). A grep in the Makefile fails the build if one does.
 
 ---
 
@@ -204,7 +204,7 @@ Failure screens show a short code and text plus "Hold POWER 3 s at power-on for 
 
 ## 5. Test strategy
 
-### 5.1 Emulator suites (Unicorn rig, Docker, `./test_all.sh fw`)
+### 5.1 Emulator suites (Unicorn rig, Docker, `scripts/test_all.sh fw`)
 
 - Reuse `emu/diag/rig.py` and the device models (sub-CPU, DSP `ScopeSharc`, charger with `iin_ma`, touch, LCD, SD). New group `fw` in `test_all.sh`:
   - `fw-boot`: hand-over state; `confirm()` exactly once after 2 s; crash-loop → 3 unconfirmed; no access to 0x20000000-0x20004FFF before `confirm` returns; charge-only boot path; no SD → defaults.
@@ -288,13 +288,13 @@ Proposal: a single "Full restore to ICOM" in the service image that runs `subfla
 
 ### M0: tree split, no behaviour change (emulator + :8099)
 
-1. Create `drv/` and move the driver files listed in §1.2 out of `diag/`; update `diag/Makefile` VPATH. Gate: diag suites green and DIAG08K behaviour unchanged on :8099 (report 56/0). Risk: medium (big move); mitigate with one commit per driver.
-2. `docs/API.md` + `fw/api/o705api.h` (ARCH P0). Gate: owner review.
-3. `fw/` skeleton: start.S, link.ld, main loop, boot sequence §4.1 steps 1-7, app home screen showing "RX not started". Gate: `fw-boot` green, :8099 boot + confirm.
+1. Create `main/drivers/` and move the driver files listed in §1.2 out of `main/diag/`; update `main/diag/Makefile` VPATH. Gate: diag suites green and DIAG08K behaviour unchanged on :8099 (report 56/0). Risk: medium (big move); mitigate with one commit per driver.
+2. `docs/API.md` + `main/firmware/api/o705api.h` (ARCH P0). Gate: owner review.
+3. `main/firmware/` skeleton: start.S, link.ld, main loop, boot sequence §4.1 steps 1-7, app home screen showing "RX not started". Gate: `fw-boot` green, :8099 boot + confirm.
 
 ### M1: product shell, RX only
 
-1. `rtcore/rx.c` + `drv/ifdsp.c` + `drv/fpga.c` from `m_ifdsp.c`/`m_boot.c`, embedded images only.
+1. `rtcore/rx.c` + `main/drivers/ifdsp.c` + `main/drivers/fpga.c` from `m_ifdsp.c`/`m_boot.c`, embedded images only.
 2. App ported from `m_radio*.c`, `m_ui_lay.c`, `m_settings.c`, meters, scope, over the API shim.
 3. `rtcore/power.c` from `m_power.c` with the gate unchanged; charge-while-off screen.
 4. `STATE.CFG`, settings schema, MENU > System and Service (S3), service swap (S1).
@@ -320,7 +320,7 @@ Work:
 
 ### M3: digital modes and decoders
 
-1. MMU/cache map (MEMORY_PLAN §4) + digi arena; FPU enabled (`softfp`, digi/INTEGRATION §2).
+1. MMU/cache map (MEMORY_PLAN §4) + digi arena; FPU enabled (`softfp`, main/digi/INTEGRATION §2).
 2. IQ/audio stream rings; `digi` time-sliced `step(budget)` in the app loop; UTC from GPS/NTP/DCF77/e-CzasPL (ported from `m_ntp*`, `m_lftime*`).
 3. Screens: FT8 (default profile), FT4, Q65 (all message types, decision 2026-12-08), WSPR, JT4, PI4, CW decoder.
 4. Encoders for TX after M2.
@@ -350,7 +350,7 @@ Dependencies: M0 → M1 → (M2 ∥ M3 RX-only part) → M4. M3 decoder-TX waits
 | `confirm()` timing: too early hides crash loops, too late sends good radios to the menu | Medium | confirm after 2 s of main loop, independent of RF; test both cases |
 | SD writes with PWRS on (diag avoided them) | Medium | radio test; if a problem exists, buffer the state and write it at power-off with PWRS dropped |
 | No card → no settings | Low-Medium | defaults + banner; D3 EEPROM later |
-| `drv/` move changes diag behaviour | Medium | equivalence proof by build id (as STATUS.md did) and the full diag suites |
+| `main/drivers/` move changes diag behaviour | Medium | equivalence proof by build id (as STATUS.md did) and the full diag suites |
 | RAM: image + embedded images + decoders + 2 framebuffers | Low-Medium | link-map check in CI (fail at 90 %); test stores gone from the product |
 | CPU for FT4/Q65 with UI and scope | Medium | PMU measurement before M3 commit; scope rate drops while decoding |
 | `blupdate` brick window (needed for S2) | Medium | only with the owner and the external programmer; S2 optional |

@@ -21,7 +21,7 @@ real radio in this project; nothing here was checked on hardware.**
 
 Sources (local RE notes, not published): `settings-store-eeprom-at24c-on-riic0.md` (its DAT bindings are
 swapped: `DAT_20078a10` = 0x3FCC0, `DAT_20078a20` = 0x3D430), `adjust_mode.md`,
-`diag/m_tx.c` (reads the adjust block with the formula above).
+`main/diag/m_tx.c` (reads the adjust block with the formula above).
 
 ## 2. Stock layout (logical offsets) and checks
 

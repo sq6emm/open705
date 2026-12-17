@@ -1,7 +1,7 @@
 # M_TX - the transmit chain as ICOM's stock firmware operates it, and the `tx` module
 
-Module files: `diag/m_tx.c` (engine, console, protections, LCD page), `diag/m_tx_tab.c` (stock band table and
-stock default calibration block, generated), `diag/m_tx_dsp.c` (raw IF-DSP word sender), `diag/m_tx.h`,
+Module files: `main/diag/m_tx.c` (engine, console, protections, LCD page), `main/diag/m_tx_tab.c` (stock band table and
+stock default calibration block, generated), `main/diag/m_tx_dsp.c` (raw IF-DSP word sender), `main/diag/m_tx.h`,
 tests `emu/diag/test_m_tx.py` (group `m_tx`).
 
 Everything here was worked out and tested in emulation only (Unicorn harness of this tree; the stock firmware
@@ -286,24 +286,24 @@ than "ok" names the missing element ("LPF", "TX drive filter", "TXS off", ...). 
 
 ## 12. Changes to existing files (registration only)
 
-For the open sub firmware 2.00: `diag/subcpu.c` (allow-list: FD 15, 33..35 free, FD 30 / 31 armed only, `FC 02 04`
-to the open firmware; `sub_open_version()`), `diag/sub_diag.h` (command numbers), `diag/m_ifdsp.c` (FD 15),
-`diag/m_power.c` (analog report of the open firmware), `diag/sub_diag_image.bin` (the 2.00 image),
+For the open sub firmware 2.00: `main/drivers/subcpu.c` (allow-list: FD 15, 33..35 free, FD 30 / 31 armed only, `FC 02 04`
+to the open firmware; `sub_open_version()`), `main/drivers/sub_diag.h` (command numbers), `main/diag/m_ifdsp.c` (FD 15),
+`main/diag/m_power.c` (analog report of the open firmware), `main/diag/sub_diag_image.bin` (the 2.00 image),
 `emu/diag/subemu/couple.py` + `stm32l0.py`.
 
-- `diag/main.c`: `#include "m_tx.h"`; `else if (streq(line, "tx")) m_tx_cmd(arg);`;
+- `main/diag/main.c`: `#include "m_tx.h"`; `else if (streq(line, "tx")) m_tx_cmd(arg);`;
   `m_tx_before_cmd(lbuf);` before `exec_line(lbuf);`; `m_tx_poll();` after `ui_poll();`; one help line.
-- `diag/fw.c`: prototype `void m_tx_abort(void);` and the call `m_tx_abort();` in `safe_state()`.
-- `diag/t_tx.c`: `#include "m_tx.h"`; `if (m_tx_frame_ok(f, n)) return 1;` at the top of `diag_tx_frame_ok()`.
-- `diag/ui.c`: `#include "m_tx.h"`; `&& ui_page != m_tx_page()` in the page wrap test; the branch for the page TX (7 lines).
+- `main/diag/fw.c`: prototype `void m_tx_abort(void);` and the call `m_tx_abort();` in `safe_state()`.
+- `main/diag/t_tx.c`: `#include "m_tx.h"`; `if (m_tx_frame_ok(f, n)) return 1;` at the top of `diag_tx_frame_ok()`.
+- `main/diag/ui.c`: `#include "m_tx.h"`; `&& ui_page != m_tx_page()` in the page wrap test; the branch for the page TX (7 lines).
   The page is kept out of the NEXT PAGE cycle (results, SUB-CPU, INPUTS, GPS, first page); its number is INPUTS + 3 (GPS + 1, POWER + 2,
   AUDIO + 4): `ui_out_of_cycle()` in ui.c.
 - Module AUDIO (merge): `m_tx_active()` (new, m_tx.c / m_tx.h); `start()` calls `m_audio_suspend()` before anything else, so an audio
   session (page AUDIO) is closed before the first transmit step; `audio_open()` refuses while this module is on. An `audio ...` console
   line typed while transmit is on ends transmit like every other line and is itself refused (M_AUDIO.md section 10).
-- `diag/t_dsp.c`: appended `m_tx_dsp_boot()` / `m_tx_dsp_quit()` (they use that file's static boot helpers).
-- Transmit from receive (section 14): `diag/m_ifdsp.c` / `.h` (`mif_lend`, `mif_return`, `mif_lend_abort`, `mif_freq`, `mif_describe`,
-  `MIF_E_BUSY`), `diag/rf_path.c` + `diag/diag.h` (`rfp_lend`, `rfp_resume`, `rfp_lent_moved`, `rfp_row`), `diag/m_audio_dsp.c` (text for
+- `main/diag/t_dsp.c`: appended `m_tx_dsp_boot()` / `m_tx_dsp_quit()` (they use that file's static boot helpers).
+- Transmit from receive (section 14): `main/diag/m_ifdsp.c` / `.h` (`mif_lend`, `mif_return`, `mif_lend_abort`, `mif_freq`, `mif_describe`,
+  `MIF_E_BUSY`), `main/diag/rf_path.c` + `main/diag/diag.h` (`rfp_lend`, `rfp_resume`, `rfp_lent_moved`, `rfp_row`), `main/diag/m_audio_dsp.c` (text for
   `MIF_E_BUSY`).
 
 ## 13. Not known / not verified

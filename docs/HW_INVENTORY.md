@@ -239,7 +239,7 @@ TXS/VTXS/UTXS rise only with all of: mode 0, 0x0D bit 0, a frequency in 0x06–0
 6. RIIC1 read-only: RTC time and 1 Hz IRQ0, BQ25703A IDs and ADC, MAX14656 ID. RIIC0 EEPROM read-only.
 7. Main ADC AN0..AN7 and the supply-sense pins (DCIN, BTDET, VBUS, CHG_OK).
 8. Sub link with the stock sub in mode 2 (A4): identity, backlight ramp, raw ladders, six analogs, EXTSPK. Then the own sub firmware (USART2 console, LEDs, ADC, matrix, backlight, PC6–8 held low), loaded in QEMU by `RZA1H_SUB_FW`.
-9. Encoders and main dial, front keys (needs PWRS for the pull-ups) — first step with PWRS; use the stock idle pin set (RESL low, DAC strobes idle, SCTXS low; probes/common/rails.c).
+9. Encoders and main dial, front keys (needs PWRS for the pull-ups) — first step with PWRS; use the stock idle pin set (RESL low, DAC strobes idle, SCTXS low; main/probes/common/rails.c).
 10. GPS power-up and NMEA; WLAN/BT power-up and version only.
 11. IC553 ID, FPGA configuration, DSP identity; later a beep and a receive-only RF bus pattern.
 12. Last, and only after an independent second analysis: the main-driven sub reprogramming (§3).

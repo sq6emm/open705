@@ -1,9 +1,9 @@
 # Datasheets
 
-The design notes (`fpga/`, `ifdsp/`) cite these vendor documents. Their copyright stays with the vendors, so they are
+The design notes (`fpga/`, `dsp/`) cite these vendor documents. Their copyright stays with the vendors, so they are
 **not stored in this repository**. Get them from the manufacturer and put them, under the file names below, in
-`fpga/docs/datasheets/` and `ifdsp/docs/datasheets/` (both folders are git-ignored). The `.txt` files in
-`ifdsp/docs/datasheets/` are plain-text extractions of the PDFs (`pdftotext`).
+`fpga/docs/datasheets/` and `dsp/docs/datasheets/` (both folders are git-ignored). The `.txt` files in
+`dsp/docs/datasheets/` are plain-text extractions of the PDFs (`pdftotext`).
 
 | File | Part | Manufacturer |
 |---|---|---|

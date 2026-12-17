@@ -1,7 +1,7 @@
 # RADIO screen layouts and themes: the file format (diag 0.8I)
 
 The RADIO screens are not hard-coded. Each screen is a text file of widgets. The firmware draws the widgets
-(`diag/m_radio_view.c`) and the parser lives in `diag/m_ui_lay.c`. Colours come from theme files. You can change a screen
+(`main/diag/m_radio_view.c`) and the parser lives in `main/diag/m_ui_lay.c`. Colours come from theme files. You can change a screen
 by editing a file on the SD card: no recompiling.
 
 ## Files
@@ -20,7 +20,7 @@ by editing a file on the SD card: no recompiling.
 | `\OPEN705\UI\FREQ.LAY` | direct frequency entry | 06 FreqEntry (`FreqEntry.dc.html`) |
 | `\OPEN705\UI\THEME_DAY.PAL`, `_NIGHT`, `_PHOSPHOR`, `_AMBER` | the four themes | Main / N1 Night red; Phosphor and Amber colours are estimates (their designs are not in docs/ui_ref yet) |
 
-The built-in copies are `diag/ui/*.LAY` / `*.PAL`. They are compiled into the firmware unchanged (`tools/lay2c.py`).
+The built-in copies are `main/diag/ui/*.LAY` / `*.PAL`. They are compiled into the firmware unchanged (`tools/lay2c.py`).
 `ui export` writes them to `\OPEN705\UI\` as a starting point for editing.
 
 **Fallback.** A file that is missing is replaced by its built-in copy. So is a file with any error. The UI therefore always
@@ -139,7 +139,7 @@ colour. Names: `bg text dim line accent cyan key keyb scope wf hz barbg fill sha
 `wf` -> `cyan` -> `wfhi`; the meter bar is `cyan` on `barbg` with the peak in `accent`; the spectrum is `cyan` over `fill`
 with the pass band in `shade`.
 
-## The settings menu (0.8J, `diag/m_settings.c`)
+## The settings menu (0.8J, `main/diag/m_settings.c`)
 
 Every setting can be changed on the screen; RADIO.CFG is only the storage (and a backup / import format).
 
@@ -165,7 +165,7 @@ Every setting can be changed on the screen; RADIO.CFG is only the storage (and a
 
 ## Fonts, anti-aliasing, drawing (0.8K)
 
-- **Fonts.** Nunito (SIL Open Font License 1.1, `fonts/nunito/OFL.txt`; rounded forms, a weight axis), rasterized at build
+- **Fonts.** Nunito (SIL Open Font License 1.1, `main/fonts/nunito/OFL.txt`; rounded forms, a weight axis), rasterized at build
   time by FreeType (`tools/fontgen.py` in the `o705-fonttool` container) to 4-bit alpha glyphs.
   - The vertical metrics come from the font: ascent / descent and the cap height of "H". The descenders g j p q y hang below
     the common baseline (`ui fonts check`).
@@ -175,7 +175,7 @@ Every setting can be changed on the screen; RADIO.CFG is only the storage (and a
   and ticks; rounded keys / tiles / rows (radius 3-4) with blended corners; a soft top on the spectrum fill and on the 3D
   traces. 16 blend levels; fonts always anti-aliased.
 - **No flicker.** RADIO draws into a RAM back buffer and copies only finished rectangles to the visible frame buffer
-  (`diag/m_gfx.c`).
+  (`main/diag/m_gfx.c`).
 
 ## Scope settings (0.8J / 0.8K)
 

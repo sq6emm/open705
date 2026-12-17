@@ -78,7 +78,7 @@ adapted. Screenshots: `out/radio_ui_*.png`.
 - Allow-list 23M c52ccd63 (dsp_trxconv) / 23N 85190440 (dsp_trx), 105780 bytes. TX pairs: OWN18T + 23M (first), and OWN18T + 23K
   (kept).
 - Voice modes on the own chain (`tx mode usb|lsb|am|fm`): 7E 02 00 00 (normal TX sources, i.e. the microphone) before the key,
-  as the product (fw/rtcore/tx.c). USB gives the stock words 00800102 / 58000080 / 00800512 and MICBS 255.
+  as the product (main/firmware/rtcore/tx.c). USB gives the stock words 00800102 / 58000080 / 00800512 and MICBS 255.
 - `tx tone on|off` while keyed in a voice mode: 7E 02 03 00 = the IF-DSP's internal 1 kHz test tone (0.25) as the TX source,
   7E 02 00 00 = back to normal. It is switched off at the un-key, and refused when not keyed or in carrier mode.
   `tx tone <Hz>` is still m_txmod's CPU tone.
@@ -264,7 +264,7 @@ adapted. Screenshots: `out/radio_ui_*.png`.
 
 - **Screens are data** (`docs/UI_LAYOUT_FORMAT.md`):
   - code: `m_ui_lay.c` (parser, binds, actions, `ui` console), `m_radio_view.c` (widget renderers), `m_font.c` (5x7 glyphs at any pixel and scale);
-  - screens MAIN / SCOPE / ANALOG / DUAL / BAND / MENU / XVTR / FREQ come from `diag/ui/*.LAY` (built in), and `\OPEN705\UI\*.LAY` replace them unless a file has an error;
+  - screens MAIN / SCOPE / ANALOG / DUAL / BAND / MENU / XVTR / FREQ come from `main/diag/ui/*.LAY` (built in), and `\OPEN705\UI\*.LAY` replace them unless a file has an error;
   - themes DAY / NIGHT / PHOSPHOR / AMBER (`THEME_*.PAL`);
   - only changed widgets are redrawn;
   - the old overlays (band grid, menu) are screens now; `rad_overlay` stays as the screen number for the tests.
@@ -352,7 +352,7 @@ In the scope view:
   - the scope area is 480 x 158 px and the keys are at least 32 px.
 - The knobs are also sampled while a frame is read and drawn, so no MULTI edge is lost.
 - Test `scope_zoom`.
-- Own allow-list: O705RX21A 6bdb574f and 21B 15f18e43 (75404 bytes, panorama frames; ifdsp/RADIO_TEST.md). With 21B as the
+- Own allow-list: O705RX21A 6bdb574f and 21B 15f18e43 (75404 bytes, panorama frames; dsp/RADIO_TEST.md). With 21B as the
   source the scope gate opens; the frame format is checked against that file (`6C rr ss aa`, `Cs qq 3C ff` + 60 words).
 - With the scope on and no frame for 1 s, the word 6C is sent again: the 21A/B note says a word sent in the ~5 us before a
   frame's HSK0 rise is lost, and the scope words are idempotent.
@@ -364,7 +364,7 @@ In the scope view:
   uses the real file.
 - **WIDTH / SHIFT (PBT)** on the PBT knob (DIAL-A):
   - turning = SHIFT, 25 Hz a count; PBT push switches to WIDTH, 50 Hz a count;
-  - word 20 = the -6 dB edges lo..hi in 25 Hz steps (ifdsp/RADIO_TEST.md), from the filter's stock edges (SSB FIL1/2/3
+  - word 20 = the -6 dB edges lo..hi in 25 Hz steps (dsp/RADIO_TEST.md), from the filter's stock edges (SSB FIL1/2/3
     0..3000 / 300..2700 / 650..2400, AM ±4500 / ±3000 / ±1500);
   - SSB and AM only; CW (word 21) and FM later;
   - MODE / FILTER / band changes go back to the filter's edges, and a restart keeps the setting;

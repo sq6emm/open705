@@ -8,8 +8,8 @@ page GPS, track log on the SD card.
 `emu/diag/models/gps.py` = port of the shared QEMU model) plus the stock firmware analysis quoted below
 (image 705E140, base 0x20005000, decompile corpus: local RE notes, not published).
 
-    ./build_diag.sh
-    ./dk.sh test python3 emu/diag/test_m_gps.py        # 14 tests
+    scripts/build_diag.sh
+    scripts/dk.sh test python3 emu/diag/test_m_gps.py        # 14 tests
 
 ## Files
 | file | content |
@@ -146,7 +146,7 @@ The GPX file is closed properly after every batch (the end tags are rewritten), 
 moment. Written from the main loop once a second, only while the switched rails are off (rule of `out.c`:
 an SD write can exceed the 131 ms watchdog period that guards PWRS); queue 4 KiB, overflow is counted
 ("dropped"). Card removed or a write error: the log stops, `gps status` says why. File times are the fixed
-`get_fattime()` of `svc/diskio.c`.
+`get_fattime()` of `main/bootloader/core/diskio.c`.
 
 ## What the shared QEMU emulator should show
 Its model (`qemu-machine/src/scif.c`, FP705_GPS) acknowledges every command, sends GP-talker GGA GLL GSA GSV RMC

@@ -26,7 +26,7 @@ copy (exception since 2026-12-07: `docs/ref/sharc.md`, `sharc_core.md`, `ak4951.
 corrections from the schematic audit) (same relative paths, modification times kept) from the emulator repository
 (a local checkout of the 705-qemu emulator), commit `6c34fb9589fa2fb621f9f52b8de8d28e64be7c29` (2026-12-06), copied
 2026-12-07. That repository stays the source of truth; `PROVENANCE.sha256` holds the SHA-256 of
-every copied file (`sha256sum -c PROVENANCE.sha256`, run in `ifdsp/`, shows what has been changed here since).
+every copied file (`sha256sum -c PROVENANCE.sha256`, run in `dsp/`, shows what has been changed here since).
 The tree layout is kept so that the tools' relative paths work without edits.
 
 | Here | From (705-qemu) | What |

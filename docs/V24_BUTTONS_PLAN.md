@@ -1,6 +1,6 @@
 # v24 plan: front-panel MULTI / FUNCTION / QUICK / M.SCOPE (owner request 2026-12-14)
 
-Map from a read-only investigation. The paths are in fw/.
+Map from a read-only investigation. The paths are in main/firmware/.
 
 ## Key codes (O705_EV_KEY = 0x10+bit)
 
@@ -16,7 +16,7 @@ Map from a read-only investigation. The paths are in fw/.
 
 ## Dispatch
 
-- fw/app/input.c:188-205 is the pkeys[] table and input.c:207-232 is pkey_act.
+- main/firmware/app/input.c:188-205 is the pkeys[] table and input.c:207-232 is pkey_act.
 - Short press acts on RELEASE, long press on HOLD.
 - MULTI outside list screens shows "MULTI menu not available yet" (input.c:220, 306).
 - FUNCTION and QUICK show "not available yet" (input.c:196, 198).
@@ -24,9 +24,9 @@ Map from a read-only investigation. The paths are in fw/.
 
 ## Reuse
 
-- Screen layouts: fw/ui/*.LAY, built in (ui_builtin.h). Screen enum: ui.h:76. Screen switch: ui_go at lay.c:244.
+- Screen layouts: main/firmware/ui/*.LAY, built in (ui_builtin.h). Screen enum: ui.h:76. Screen switch: ui_go at lay.c:244.
 - W_LIST, 5 rows (GROUP.LAY, CHOICE.LAY). MULTI already drives selection/apply there.
-- Settings engine: fw/app/menu.c. Items: {group, kind, id, name, cfg}. get/put are static.
+- Settings engine: main/firmware/app/menu.c. Items: {group, kind, id, name, cfg}. get/put are static.
   - A quick list should be a list of item IDs inside menu.c, plus an in-place put(id, get(id)±1).
 - POPUP.LAY: knob value pop-up with a 1.8 s timeout. Good as the value display while MULTI turns.
 

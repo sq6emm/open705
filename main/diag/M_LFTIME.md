@@ -7,8 +7,8 @@ failed with "second marks not found, depth 0 %": a 32-bit overflow in the DCF77 
 puts on DCX_REC (-6 dBFS). Cause, fix and the measurements on the DSP program are section 5a. The fixed image has
 not run on that machine yet.
 
-Files: `diag/m_lftime.c/.h` (session, RTC, console, API), `diag/m_lftime_dcf.c/.h` (DCF77 decoder),
-`diag/m_lftime_ecz.c/.h` + `m_lftime_ecz_{cfg.h,dsp.c/.h,frame.c/.h,tk.c/.h}` + `m_lftime_sintab.c` (e-CzasPL),
+Files: `main/diag/m_lftime.c/.h` (session, RTC, console, API), `main/diag/m_lftime_dcf.c/.h` (DCF77 decoder),
+`main/diag/m_lftime_ecz.c/.h` + `m_lftime_ecz_{cfg.h,dsp.c/.h,frame.c/.h,tk.c/.h}` + `m_lftime_sintab.c` (e-CzasPL),
 tests `emu/diag/test_m_lftime.py`, generator `emu/diag/m_lftime_gen.py`, host tools `emu/diag/m_lftime_ref/`.
 
 ## 1. What it does

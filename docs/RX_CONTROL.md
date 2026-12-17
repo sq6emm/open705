@@ -267,7 +267,7 @@ only through word 01 bit 11; no squelch level goes to the DSP [C].
 Worked examples: 7.074 MHz USB -> `13011454 11000000 22000013 020001A4`; 7.030 MHz CW (pitch 600)
 -> `1301129C 11000258 22020213 020001A6`; 145.500 FM -> `131633B8 21000027 220C0C13 020001A2`.
 
-### 4.3 The receive sequence the probes send (`probes/audio_common/dsplink.c`)
+### 4.3 The receive sequence the probes send (`main/probes/audio_common/dsplink.c`)
 
 V = verbatim from the stock trace, D = derived.
 

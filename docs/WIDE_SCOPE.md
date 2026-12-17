@@ -11,7 +11,7 @@ down-converts and decimates.
 - **FPGA:** a second DDC, separate from the receiver DDC, centred on the scope centre (the FP-link
   frequency plus the offset of opcode 0x12). It decimates to fs = 3.072 MHz / D, with
   D = trunc(1536 / span_kHz) taken from CPU opcode 0x31 bits 8..0. Span 1000 kHz (±500 kHz)
-  gives D = 1, fs = 3.072 MS/s. Sources: `fpga/SPEC.md` 4.2a and `ifdsp/docs/ref/sharc_core.md`
+  gives D = 1, fs = 3.072 MS/s. Sources: `fpga/SPEC.md` 4.2a and `dsp/docs/ref/sharc_core.md`
   6.2, both [C] from ICOM's DSP program 3.06.
 - **FPGA to DSP link:** two complex 24-bit samples per 48 kHz frame (96 kS/s of link capacity).
   - Pair 0: DFR_SCIF L and R (SPORT3 A).

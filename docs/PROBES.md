@@ -91,14 +91,14 @@ Precondition for every row: service image entered by the cold T2 toggle; never h
 
 **Exception (2026-12-13): probe `xipcheck` writes flash** - the scratch block 0xFF0000 only, through the
 running bootloader's own `ll_erase` / `ll_program` and its write window, after the word `SCRATCH` is typed.
-It is the XIP-after-write experiment of bootloader 0.3's `flash xipcheck` (svc/xipchk.c) for a radio that
+It is the XIP-after-write experiment of bootloader 0.3's `flash xipcheck` (main/bootloader/core/xipchk.c) for a radio that
 still runs bootloader 0.2; built against the kept 0.2 build (`build/stale_bl02_70f2a8882957/probes/xipcheck.bin`).
 See docs/BOOTLOADER.md "XIP view after a flash write". Every other probe keeps the rule "never flash".
 
 ## 1. How a probe is built, loaded and run (all probes)
 
-A probe is a directory `probes/<name>/` with a `probe.mk` and C sources. `./build.sh` (Docker on the
-build host) links each one with `probes/common/` to `build/probes/<name>.bin`, load and entry address
+A probe is a directory `main/probes/<name>/` with a `probe.mk` and C sources. `scripts/build.sh` (Docker on the
+build host) links each one with `main/probes/common/` to `build/probes/<name>.bin`, load and entry address
 `0x20100000` (start of the monitor's user RAM). A probe is tied to the SVC build it was compiled
 with: at entry it compares a CRC-32 of the service image's read-only part with the value recorded at
 build time and returns `bad00001` without touching anything if they differ. **Build the image and
@@ -160,7 +160,7 @@ count).
 
 Two service-image calls can block for longer than the watchdog period: a line to the SD log, and a
 console write when the host does not read (the service image gives up after 0.5 s). How the runtime
-(`probes/common/probe.c`) deals with them depends on PWRS:
+(`main/probes/common/probe.c`) deals with them depends on PWRS:
 
 - **PWRS off:** the watchdog is stopped around those two calls. A fault or stall inside them is
   then not covered - with no switched rail on.
@@ -177,7 +177,7 @@ step that can switch PWRS refuses it** (`bad00002`, nothing switched): `panel` 2
 is capped at 600 s while PWRS is on. `display_id` switches nothing and always runs without the
 watchdog, so that a fault in it is reported in full.
 
-Shared code in `probes/common/`: `probe.h` (runtime), `lcd.h` (LCD + frame-buffer text), `subcpu.h`
+Shared code in `main/probes/common/`: `probe.h` (runtime), `lcd.h` (LCD + frame-buffer text), `subcpu.h`
 (sub-CPU link with a frame allow-list), `rails.h` (PWRS with the one stock idle pin set that every
 PWRS step of every probe uses).
 
@@ -185,7 +185,7 @@ PWRS step of every probe uses).
 
 ## 2. UI probes: display, backlight, front panel
 
-Scope: `probes/display_id`, `probes/display_lcd`, `probes/panel`, models and tests in `emu/uimodel/`.
+Scope: `main/probes/display_id`, `main/probes/display_lcd`, `main/probes/panel`, models and tests in `emu/uimodel/`.
 Sources: `IC-705_SM.pdf` ("SM pNN" = PDF page) and the stock application E 1.40 (function addresses
 are RAM addresses of the main image).
 
@@ -238,7 +238,7 @@ Why the transmitter cannot be keyed:
    never strobed** (the pins stay inputs, as stock has them at that point) and **SCTXS low**.
 2. The sub-CPU is only ever put into its mode 2 (`FB A4`), in which its firmware does not run the
    transmit gate at all; TXS/VTXS/UTXS need mode 0 (`FB A1`) plus four further conditions (table
-   above). `sub_tx()` in `probes/common/subcpu.c` transmits only: `FB A4 A4 FE`, `FB A3 A3 FE`,
+   above). `sub_tx()` in `main/probes/common/subcpu.c` transmits only: `FB A4 A4 FE`, `FB A3 A3 FE`,
    `FC 00 00 LL FE` (LL <= 100, the stock maximum), `FC 0B 0C FE`, `FC 0C 3F FE`, `FC 0D 02 FE`
    (report requests with the TX-request and PLL-init bits zero) and `FC 0E E6 CC B9 8D 74 48 35 19 FE`
    (stock key thresholds). Everything else is refused in code: `FB A1`, `FB A2`, command bytes
@@ -254,7 +254,7 @@ Why the transmitter cannot be keyed:
    raises PWRS only if, **in the same run**, the wake frame was accepted and the sub-CPU answered
    the identity request with `120E00101E00` - otherwise `PWRS REFUSED`, `bad00004`, nothing on the
    switched rails touched. Then `rails_pwrs_on()` drives the ONE stock idle pin set that all probes
-   share (table in `probes/common/rails.h`, each level = what the stock port set-up FUN_2011c458
+   share (table in `main/probes/common/rails.h`, each level = what the stock port set-up FUN_2011c458
    writes): MDAT, MCK, RFSTB, PASTB low (serial bus of all shift registers and DACs idle), RESL low
    (bias DAC and RF/PA logic in reset), DRESD, DRESDD, DSP_PD low (DSPs in reset), nCONFIG low
    (FPGA in reset), SCTXS low (no TX request; read back on the pin - if it does not read low, PWRS
@@ -474,7 +474,7 @@ have shown).
 | U3 | Scan direction, colour order and exact position of the picture | mirrored / swapped colours / shifted frame | the test picture is built to show each of these |
 | U4 | STBREQ/STBACK pair at 0xFCFE0034 / 0xFCFE0044 (bit 5) as used by the stock VDC5 callback | `VDC5 sequence stopped at step 3` | register dump with `md.b 0xfcfe0030 0x20` |
 | U5 | LCD power-down order (the probe's own: DISP low, 40 ms, layer off, clock off, pins released, LCD_PWS off) | a flash or a slowly fading picture at exit | cosmetic; adjust the delays |
-| U6 | Touch controller details: BUSY pulse, PENIRQ pull-up, settle time, axis orientation | see step 5 table | adjust `probes/panel/touch.c` |
+| U6 | Touch controller details: BUSY pulse, PENIRQ pull-up, settle time, axis orientation | see step 5 table | adjust `main/probes/panel/touch.c` |
 | U7 | Real ladder voltages per key against the stock thresholds; whether a partial write of command bytes 0x0E..0x15 is enough for the key decoder (firmware reading says yes) | `ladder KIn raw` events without `key` events in step 7 | the raw values are printed for exactly this |
 | U8 | Encoder count per detent and direction; whether the pull-ups make P8 inputs readable without further set-up | missing or doubled encoder events | adjust the decode table |
 | U9 | TXS/VTXS/UTXS really low with the sub-CPU in mode 2 and PWRS on (firmware: outputs low, gate not running) | TX LED / current draw in step 7 | measure TXS (J51-20) with a scope before or during step 7 if in doubt |
@@ -500,14 +500,14 @@ any probe.
 ### 2.6 Emulation evidence
 
 `emu/uimodel/` holds register-level models (ports with a safety policy, CPG, watchdog, VDC5 + panel
-picture, SCIF3 + sub-CPU, touch controller, encoders, MTU2) and `test_ui.py`. `./run_tests.sh` runs
+picture, SCIF3 + sub-CPU, touch controller, encoders, MTU2) and `test_ui.py`. `scripts/run_tests.sh` runs
 it after the SVC tests. The stock application from the user's own `inputs/705E140.dat` is used as the
 reference in the same harness (`stockfw.py`: its scatter-loader is run, then single stock functions
 are called with every register access recorded).
 
 | Test | Proves |
 |---|---|
-| `stockref` | `probes/common/lcd_seq.h` equals a fresh extraction of the stock LCD sequence (166 read-modify-write steps with masks) |
+| `stockref` | `main/probes/common/lcd_seq.h` equals a fresh extraction of the stock LCD sequence (166 read-modify-write steps with masks) |
 | `id` | display_id step 0 writes no port register except the LED; step 1 only PIBC, restored |
 | `lcd0` | VDC5 registers, write order and LCD pin functions identical to stock, for registers resetting to 0 and to all-ones; picture pixels; no sub-CPU contact; everything released |
 | `lcd1` | wake, backlight, three reports decoded, level follows + / -, standby frame last; only allow-listed frames |
@@ -532,7 +532,7 @@ report groups, key-threshold rule) and the main-CPU side of the protocol.
 ## FPGA / DSP probes: `fpga_cfg`, `dsp_boot`
 
 Background, stock sequences with function addresses and schematic pages, the rail analysis and the
-emulation: `docs/DSP_FPGA_BOOT.md`. Shared code: `probes/dsp_common/dspfpga.h` (header-only).
+emulation: `docs/DSP_FPGA_BOOT.md`. Shared code: `main/probes/dsp_common/dspfpga.h` (header-only).
 
 **In short:** `fpga_cfg` checks the IC553 flash (read only: ID, headers, region CRCs) and
 configures the FPGA with the stock Passive Serial sequence; `dsp_boot` does the same and then starts the C5517
@@ -546,7 +546,7 @@ itself resets the FPGA/DSPs and switches the rails off. A dummy load is recommen
 
 IC553, the FPGA and both DSPs are all behind PWRS (SM p80, p81, p83, p84): even the JEDEC ID read
 needs it. Only step 0 works without. The pin state set before PWRS rises and the reasons why it
-cannot transmit are in `docs/DSP_FPGA_BOOT.md` section 4 (it is the state of `probes/common/rails.c`
+cannot transmit are in `docs/DSP_FPGA_BOOT.md` section 4 (it is the state of `main/probes/common/rails.c`
 plus: FPGA nCONFIG low, WLAN and Bluetooth power/reset low, SEND output low).
 
 ### Steps (`go 0x20100000 <step> <seconds> <options> <a3>`)
@@ -578,7 +578,7 @@ lets the stream finish therefore ends with `SHARC NOT started` and the rails off
 
 On the PC, next to the radio's own official file:
 
-    probes/dsp_common/dspprobe.py expect 705E140.dat          # what steps 1 and 2 should print
+    main/probes/dsp_common/dspprobe.py expect 705E140.dat          # what steps 1 and 2 should print
     tools/gdbtool/svc705.py put build/probes/fpga_cfg.bin 0x20100000
     tools/gdbtool/svc705.py console
 
@@ -652,21 +652,21 @@ hold refused; HSK1 low before the first word is not a boot; 512 bytes of DCLK af
 The SCTXS wire is modelled with its R939 pull-down.
 Evidence: `docs/evidence/dspfpga_tests.txt`, `docs/evidence/dspfpga_trace_compare.txt`, and the full
 console text + model trace of the three session steps in `docs/evidence/dspfpga_console.txt`.
-A dry run of any step: `./dk.sh dsp python3 emu/dspfpga/run_probe.py dsp_boot 1`.
+A dry run of any step: `scripts/dk.sh dsp python3 emu/dspfpga/run_probe.py dsp_boot 1`.
 
 ---
 
 ## 4. Audio and receive probes: audio_capture, audio_tone, rx_tune
 
 Background, every register value and the command words: `docs/RX_CONTROL.md`. Sources:
-`probes/audio_capture/`, `probes/audio_tone/`, `probes/rx_tune/`, shared code `probes/audio_common/`
+`main/probes/audio_capture/`, `main/probes/audio_tone/`, `main/probes/rx_tune/`, shared code `main/probes/audio_common/`
 (`aud.c` SSIF + DMAC, `dsplink.c` IF-DSP command link + receive word set + guard, `boot.h` FPGA/DSP
-boot through the code of `probes/dsp_boot`).
+boot through the code of `main/probes/dsp_boot`).
 
 ### 4.1 What they need and how they get it
 
 All three work on the audio link between the IF-DSP and the main CPU, so they need the switched
-rails on, the FPGA configured and the IF-DSP running. `probes/dsp_boot` switches everything off when
+rails on, the FPGA configured and the IF-DSP running. `main/probes/dsp_boot` switches everything off when
 it returns, therefore each audio probe **looks first** (is there a 48 kHz word clock on P2_9?) and,
 if not, offers to run the same boot itself: it prints what it will do and waits for the typed words
 `PWRS` and then `DSP` (the confirmations of dsp_boot; any other input = nothing switched, result
@@ -724,7 +724,7 @@ changes with mute / volume / retuning.
 | SSIF0 / 3 / 5, DMAC channels 3, 4, 8, 12, their DMARS halves | capture, tone, rx_tune | stock values; one-shot transfers (no REN/RSW) that end by themselves |
 | port 3 function registers bits 0..3 (RSPI3), STBCR10 bit 4, RSPI3 | rx_tune, tone mode 3 | the IF-DSP command link; only guarded words (below); pins back to port inputs, module stopped |
 | PIBC7 bit 6 (input buffer of HSK0) | rx_tune, tone mode 3 | input; restored |
-| everything `probes/dsp_boot` touches (PWRS rails, FPGA configuration pins, RSPI4 read of IC553, RSPI0, resets) | all, only when they boot | that probe's code, unchanged, with its confirmations; see its section |
+| everything `main/probes/dsp_boot` touches (PWRS rails, FPGA configuration pins, RSPI4 read of IC553, RSPI0, resets) | all, only when they boot | that probe's code, unchanged, with its confirmations; see its section |
 
 Not touched by any of them: P6 (MCK / MDAT / RFSTB / DMSTB / PASTB / DPSTB), RESL (P10_6), RXS / VRXS /
 URXS (kept low by the boot code), SCTXS (P4_9, kept low by the boot code), TRAS, SCIF3 and the
@@ -749,7 +749,7 @@ clock / data side of the link), `ifdsp.py` (RSPI3 + a behavioural IF-DSP: HSK0, 
 identity, per-opcode latches, a carrier "on the air"), `stockrun.py` (runs functions of the stock
 application from the user's `inputs/705E140.dat` against the same models), `rig.py` (service image +
 console + models; optionally the FPGA / DSP board model of `emu/dspfpga`), `test_audio.py`
-(`./run_tests.sh` runs it; log `out/test_audio.log`).
+(`scripts/run_tests.sh` runs it; log `out/test_audio.log`).
 
 | Test | Proves |
 |---|---|

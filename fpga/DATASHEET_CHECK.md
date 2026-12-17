@@ -390,7 +390,7 @@ pull-downs load the pin with 33 / 66 µA.
 ### 7.3 What Icom most plausibly drives: no evidence, only inference
 
 Searched: `docs/` (RX_CONTROL.md, DSP_FPGA_BOOT.md, HW_FACTS.md, STATUS.md,
-BOARD_PHOTOS.md), `ifdsp/docs/ref/dsp_mock.md`, `sharc_core.md`, the local RE notes (not published),
+BOARD_PHOTOS.md), `dsp/docs/ref/dsp_mock.md`, `sharc_core.md`, the local RE notes (not published),
 the 705-qemu emulator tree (`docs/`, `re/`) for DCCLK, sync, switching frequency, spur, TPS62, ADP2370.
 
 - **Nothing in the firmware notes selects a sync frequency.** The words the CPU sends on the bus

@@ -1,13 +1,13 @@
-# digi - integration into firmware-main (`diag/`)
+# digi - integration into firmware-main (`main/diag/`)
 
 Written 2026-12-07, refreshed 2026-12-08 (deframer, Q65 budget / deadline, sizes, line numbers checked against today's
-`diag/`) for the owner of `diag/`; `diag/` and `ifdsp/` were read, not changed. Marks: **[V file:line]** read in
+`main/diag/`) for the owner of `main/diag/`; `main/diag/` and `dsp/` were read, not changed. Marks: **[V file:line]** read in
 that source (paths relative to the repository root, line numbers of today's tree); **[M]** measured here, with the
 method; **[A]** assumption / proposal, not verified. Nothing was run on a radio. CPU times are instruction counts under
 Unicorn / 192 MIPS (estimates). Memory: `MEMORY_PLAN.md`. API: `include/digi.h`, `digi_cw.h`, `digi_lftime.h`, `digi_mem.h`.
 
 **The four things that decide whether it works at all:** (1) build the library with VFP/NEON, softfp (section 1);
-(2) enable the FPU in `diag/start.S` before the first call (section 2); (3) give the decoders cached data memory -
+(2) enable the FPU in `main/diag/start.S` before the first call (section 2); (3) give the decoders cached data memory -
 firmware-main runs with the MMU and the D-cache off today (`MEMORY_PLAN.md` 4); (4) let opcode 7E through the two
 receive guards, and write the SSIF5 DMA driver for the IQ stream; the word deframer now exists in the library
 (`digi_deframe.h`, section 5).
@@ -16,12 +16,12 @@ receive guards, and write the SSIF5 DMA driver for the IQ stream; the word defra
 
 | Item | Statement | Mark |
 |---|---|---|
-| diag today | `-mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections` | [V `diag/Makefile:17`] |
-| library | the same plus `-O2 -mfpu=neon-vfpv3 -mfloat-abi=softfp -fbuiltin -fno-math-errno -ffp-contract=off -std=gnu11` | [V `digi/tools/arm_build.sh:4-6,42`] |
-| CPU | Cortex-A9 of the RZ/A1H: VFPv3-D32 + NEON, **no VFPv4, no fused multiply-add**. `-mfpu=neon-vfpv4` must not be used: GCC would emit `vfma` / `vfms` (also from NEON intrinsics and contraction), which are undefined instructions on the A9 -> undef exception = `fault_c` | [A: core feature set from ARM's A9 documentation, not read from the chip; `diag/start.S:149` for the fault path] |
+| diag today | `-mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections` | [V `main/diag/Makefile:17`] |
+| library | the same plus `-O2 -mfpu=neon-vfpv3 -mfloat-abi=softfp -fbuiltin -fno-math-errno -ffp-contract=off -std=gnu11` | [V `main/digi/tools/arm_build.sh:4-6,42`] |
+| CPU | Cortex-A9 of the RZ/A1H: VFPv3-D32 + NEON, **no VFPv4, no fused multiply-add**. `-mfpu=neon-vfpv4` must not be used: GCC would emit `vfma` / `vfms` (also from NEON intrinsics and contraction), which are undefined instructions on the A9 -> undef exception = `fault_c` | [A: core feature set from ARM's A9 documentation, not read from the chip; `main/diag/start.S:149` for the fault path] |
 | `-mfloat-abi` | softfp passes floats in core registers = the same calling convention as diag's `soft` objects: they link and call each other. `hard` objects would not link with diag (different `Tag_ABI_VFP_args`) | [M: `digi_check.elf` of softfp objects linked with a `-mfloat-abi=soft` link line: 0 undefined symbols, `out/digi/integ_arm.sh`] |
 | libgcc | toolchain image `svc705-tools:1`, gcc 12.2.1. Multilib chosen by the LINK line: `-mfloat-abi=soft` -> `thumb/v7-a/nofp/libgcc.a` (diag today, `build/diag/diag.map`); `-mfpu=neon-vfpv3 -mfloat-abi=softfp` -> `thumb/v7-a+simd/softfp/libgcc.a`; hard -> `.../hard`. Both are Thumb-2 (interworking calls from ARM code are fine). Both export the same `__aeabi_*` entry points; the softfp one executes VFP instructions inside them, the nofp one never does | [M `arm-none-eabi-gcc -print-multi-lib`, `-print-libgcc-file-name`, `nm`, `objdump` in the image] |
-| which to link | **keep diag's link line** (`diag/Makefile:33`, nofp libgcc): diag's own objects stay soft-float and unchanged; the library then gets `__aeabi_ldivmod`, `_udivsi3`, `_fixsfdi`, `_fixdfdi`, `_fixunsdfdi`, `_fixunssfdi`, `_popcountsi2` ... from the nofp libgcc - float -> 64-bit integer conversions are emulated there (correct, slower; not in a hot loop [A]). Linking the softfp libgcc instead is equally valid once the FPU is on | [M: member list of the two links] |
+| which to link | **keep diag's link line** (`main/diag/Makefile:33`, nofp libgcc): diag's own objects stay soft-float and unchanged; the library then gets `__aeabi_ldivmod`, `_udivsi3`, `_fixsfdi`, `_fixdfdi`, `_fixunsdfdi`, `_fixunssfdi`, `_popcountsi2` ... from the nofp libgcc - float -> 64-bit integer conversions are emulated there (correct, slower; not in a hot loop [A]). Linking the softfp libgcc instead is equally valid once the FPU is on | [M: member list of the two links] |
 | diag's objects | may stay `-mfloat-abi=soft`. Only files that hold `float` / `double` arguments of library calls in their own code need nothing special either (same ABI) | [V ABI] |
 | must not be used | `-ffast-math` / `-funsafe-math-optimizations` (NaN / infinity tests and the evaluation order of the host-tested code are relied on [A: no build with it was tried]), `-mfpu=neon-vfpv4`, `-mfpu=vfpv3-d16` with the NEON kernels, `-mthumb` for `digi_pdec.c` (the context switch is ARM-state assembly; in Thumb the library falls back to run-to-completion decodes, `digi_pdec.c:18`), `-fshort-enums`, `-mfloat-abi=hard` | [V `digi_pdec.c:18`; A for the rest] |
 | the library assumes | `-fno-math-errno` (inline `vsqrt`), `-ffp-contract=off`, 8-byte aligned arenas, little endian, `-fbuiltin` (memcpy inlining; `-fno-builtin` works too) | [V `Makefile:5`, `arm_build.sh`] |
@@ -36,11 +36,11 @@ What must be on before the first library call (`test/arm/arm_main.c:_start` [V],
     mov r0, #0x40000000 ; vmsr fpexc, r0                                                       @ FPEXC.EN
     vmrs r0, fpscr ; orr r0, r0, #0x03000000 ; vmsr fpscr, r0                                  @ recommended: FZ + DN ("RunFast")
 
-- **Where:** `diag/start.S`, in `reset_h` after the I-cache block (after line 71, before the PMU set-up) or directly
+- **Where:** `main/diag/start.S`, in `reset_h` after the I-cache block (after line 71, before the PMU set-up) or directly
   before `bl fw_main` (line 82). r0 is free there (`mov r0, r8` at line 81 reloads it). The assembler needs
   `.fpu vfpv3` (or `-mfpu=vfpv3` for `start.S`) for `vmsr`; `mcr p10, 7, r0, cr8, cr0, 0` is the encoding without it. [V start.S:31-83]
-- **NSACR:** only matters when the code runs in the non-secure state; the RZ/A1H starts secure and nothing in `boot/`,
-  `svc/`, `diag/` leaves it (no SCR / NSACR write found by grep) -> not applicable. [V grep; A that the mask ROM does not]
+- **NSACR:** only matters when the code runs in the non-secure state; the RZ/A1H starts secure and nothing in `main/bootloader/start/`,
+  `main/bootloader/core/`, `main/diag/` leaves it (no SCR / NSACR write found by grep) -> not applicable. [V grep; A that the mask ROM does not]
 - **FPSCR:** reset value 0 = IEEE, subnormals and NaN payloads honoured. Recommendation FZ (bit 24) + DN (bit 25):
   (a) NEON arithmetic on ARMv7 always behaves as flush-to-zero / default NaN whatever FPSCR says, so with FZ + DN the
   scalar VFP code (`-DDIGI_NO_NEON`, and everything GCC does not vectorise) gives the same results for tiny values as the
@@ -51,7 +51,7 @@ What must be on before the first library call (`test/arm/arm_main.c:_start` [V],
   writes FPSCR and does not depend on a rounding mode other than round-to-nearest.
 - **Interrupts:** firmware-main is polled; it has no interrupt handlers. `reset_h` masks A, I, F (`start.S:32`) and the
   IRQ / FIQ vectors lead to `exc_common` -> `fault_c` like every exception (`start.S:154-155,157-185`); the USB
-  console is "polled, no interrupts" (`diag/lib/usb0.c:3`), its GIC line is only enabled while uploaded code runs
+  console is "polled, no interrupts" (`main/diag/lib/usb0.c:3`), its GIC line is only enabled while uploaded code runs
   (`usb0.c:473-475`). So **no exception entry has to save VFP state today**. [V]
 - **If interrupts are added later:** a handler compiled with diag's flags (`-mfloat-abi=soft`) cannot contain VFP / NEON
   instructions: with the soft ABI GCC has no FPU registers to allocate and the vectoriser has no NEON (it is not
@@ -70,18 +70,18 @@ What must be on before the first library call (`test/arm/arm_main.c:_start` [V],
   pops the same. d0-d7 and d16-d31 are caller-saved under AAPCS (also with NEON: q4-q7 = d8-d15 is the whole
   callee-saved set), FPSCR is shared and never changed. Correct. The frame is 8-byte aligned (`CTX_ALIGN 8`), the
   private stack is `DIGI_STACK_BYTES` (32 KiB) inside the arena with a fill pattern for the peak figure
-  (`stats.stack_peak`). The soft-float build has no d8-d15 push (`CTX_VPUSH` empty). [V digi_pdec.c:109-133; line numbers of `digi/` move, other agents edit it]
+  (`stats.stack_peak`). The soft-float build has no d8-d15 push (`CTX_VPUSH` empty). [V digi_pdec.c:109-133; line numbers of `main/digi/` move, other agents edit it]
 
 ## 3. Link order, sections, symbols, size
 
-- Link line: firmware objects, then `libdigi.a`, then `-lgcc` last: `$(OBJS) libdigi.a -lgcc` in `diag/Makefile:33`
+- Link line: firmware objects, then `libdigi.a`, then `-lgcc` last: `$(OBJS) libdigi.a -lgcc` in `main/diag/Makefile:33`
   (an archive is searched once, left to right). `-Wl,--gc-sections` is already there and the library is built
   `-ffunction-sections -fdata-sections`: unused modes cost nothing. [V]
 - Undefined symbols of the library: **none** beyond libgcc. `tools/arm_build.sh:23-24` links a freestanding image that
   references every public entry point with `-nostdlib ... -lgcc` and fails on any `nm -u` output. `memcpy`, `memset`,
   `memmove` (owner's `digi_util.c`) and `stpcpy` (`digi_libc.c`) are weak fall-backs: diag's own versions win. [V; M:
   0 undefined in `out/digi/arm_vfp_integ` built from today's tree including the 32-bit front end and `digi_mem`]
-- `diag/link.ld` needs no new input section for code: `.text*`, `.rodata*`, `.data*`, `.bss*` patterns catch
+- `main/diag/link.ld` needs no new input section for code: `.text*`, `.rodata*`, `.data*`, `.bss*` patterns catch
   everything (`link.ld:22-29`). `.ARM.exidx` is kept by `link.ld:27`. [V] The arena: `MEMORY_PLAN.md` 3.
 - Size, all modes, `-O2` softfp + NEON [M `out/digi/arm_vfp/size.txt`, final tree of 2026-12-08 incl. the deframer]:
   library objects text + rodata 278 790, data 428, bss 9 584 bytes (deframer 4 092); the check image after
@@ -172,14 +172,14 @@ called from every bounded wait, also from inside console output, so: **result an
 
 ## 5. IQ stream from the IF-DSP
 
-Source: `ifdsp/CONTRACT.md` section 6 ("OUR extension", format version 1, checked in the DSP's runner only).
+Source: `dsp/CONTRACT.md` section 6 ("OUR extension", format version 1, checked in the DSP's runner only).
 
 | Item | Statement | Mark |
 |---|---|---|
 | discovery | send `7E 00 00 00`; reply `FE 4F vv cc`, cc bit 2 = IQ stream present (dsp_rx: `FE4F0105`); ICOM's program gives no reply | [V CONTRACT 6.2, 7] |
 | select | `7E 01 mm xx`: mm 0 off, 1 raw 48 kS/s, 2 decimated 12 kS/s, 3 channel-filtered `u` 48 kS/s; xx 0 = `DCX_FMT` (SSIF5, P7_10), 1 `DCX_LAN`, 2 `DCX_REC`. Query `7E 01 FF xx` -> `FE 49 vm sc` | [V 6.2] |
-| **guards** | **both receive guards refuse opcode 7E today**: `mif_allowed` (`diag/m_ifdsp.c:212-217`) and `dl_allowed` (`probes/audio_common/dsplink.c:73-76`) have no 0x7E in their lists. Add it with a rule: `7E 00`, `7E 01` (mm 0..3 or FF, xx 0..2) and `7E 03` only - **never `7E 02`** (transmit data source) | [V] |
-| CPU receiver | the SSIF5 driver does not exist in `diag/`: slave mode with 32-bit data (`SSICR` 0x0C330031 [G in the contract]), DMA ping-pong like `m_audio.c`. The word deframer (CONTRACT 6.6 `rx12` / `Rx48`, both formats) is in the library: `include/digi_deframe.h`, `src/core/digi_deframe.c` (4.2 KB code, state 168 B), `test/test_deframe.c` | [V 6.7 item 1; M test_deframe] |
+| **guards** | **both receive guards refuse opcode 7E today**: `mif_allowed` (`main/diag/m_ifdsp.c:212-217`) and `dl_allowed` (`main/probes/audio_common/dsplink.c:73-76`) have no 0x7E in their lists. Add it with a rule: `7E 00`, `7E 01` (mm 0..3 or FF, xx 0..2) and `7E 03` only - **never `7E 02`** (transmit data source) | [V] |
+| CPU receiver | the SSIF5 driver does not exist in `main/diag/`: slave mode with 32-bit data (`SSICR` 0x0C330031 [G in the contract]), DMA ping-pong like `m_audio.c`. The word deframer (CONTRACT 6.6 `rx12` / `Rx48`, both formats) is in the library: `include/digi_deframe.h`, `src/core/digi_deframe.c` (4.2 KB code, state 168 B), `test/test_deframe.c` | [V 6.7 item 1; M test_deframe] |
 | identity | `digi_dfr_parse_cap(w, &c)`: `FE 4F vv cc`; the stream is usable when `c.iq` (cc bit 2) and `c.known_version` (vv = 1). The owner's note gives `FE4F0105` (rx + IQ); CONTRACT section 7 now lists `FE4F0165` for dsp_rx (bits 5 / 6 added) - both are accepted, only bit 2 and the version decide. `digi_dfr_parse_query` reads `FE 49 vm sc` | [V CONTRACT 7; M test_deframe] |
 | mode 2 word format | group of 8 words per sample: `A5 seq16 00`, `5A v mode flags 00`, **Q**, **I**, 4 x 0. Lock on the markers at stride 8; `seq` detects loss; flag bit 9 SETTLING (first 20 samples), bit 8 TX: do not decode | [V 6.3.2] |
 | modes 1 / 3 format | frame = L word **Q**, R word **I**, 24 bit left-justified, bits 7..0 = tag (frame counter / check / TX / kind) | [V 6.3.1, 6.3.3] |
@@ -300,7 +300,7 @@ back to automatic when `c.clipped` grows. [A: not tried with the decoders; the c
 
 ## 7. Console commands (proposal in diag's style)
 
-Style read from `diag/main.c:77-139` (one word per module, dispatched to `<module>_cmd(arg)`), `m_lftime.c:635-700`
+Style read from `main/diag/main.c:77-139` (one word per module, dispatched to `<module>_cmd(arg)`), `m_lftime.c:635-700`
 (tokens split at blanks, `streq`, replies as `dprintf("<module>: ...")`, refusals start with `refused:` / say why), the
 hooks `m_lftime_before_cmd` (`main.c:156`: any other console line ends background decoding) and `=DONE` after every
 line (`main.c:164`). Add `else if (streq(line, "digi")) m_digi_cmd(arg);` to `exec_line`, `m_digi_before_cmd(lbuf)` to

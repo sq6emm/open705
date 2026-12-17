@@ -2,11 +2,11 @@
 
 Nothing was downloaded for this library. Everything below was copied from trees that already exist on
 the build machine in the owner's local work area (the owner's own work; paths below such as `p6_apps/digi` are relative to that
-work area and are not published), or was written new in `digi/`.
+work area and are not published), or was written new in `main/digi/`.
 
 ## Copied from the owner's trees
 
-| Files in `digi/` | Source | Licence (SPDX header of the file) | Changes |
+| Files in `main/digi/` | Source | Licence (SPDX header of the file) | Changes |
 |---|---|---|---|
 | `src/owner/ft8dec.[ch]` | `p6_apps/digi` | MIT | 10 added lines marked `digi:` (keep-alive poll points in long loops); stage 2 (agent ft8, 2026-12-08): `ft8dec.c` 888 added or changed lines and 14 original lines changed against `out/digi/ft8dec.c.orig`, `ft8dec.h` 35 added lines, every block marked `digi:` - new fine stage written here (per-candidate downconversion, Costas sync with coherent time/frequency refinement, 1/2/3-symbol metrics, guarded OSD, a-priori decoding, in-place subtraction, plausibility class of a payload, profile table, `ft8_decode_ex`); the multi-symbol metric and the a-priori idea follow the published description of the WSJT-X FT8 decoder, no code copied. `ft8_decode()` and the legacy profile give the same decodes as before (off-air 1271 of 1489, unchanged) |
 | `src/owner/wsprdec.[ch]` | `p6_apps/digi` | GPL-3.0-or-later (port of WSJT-X `wsprd`, K1JT / K9AN) | 14 added lines marked `digi:` (keep-alive poll points; subtraction polls every 256 samples instead of 4096). Stage 2 (speed, 2026-12-08), blocks marked `digi:`: 512-point FFT by `digi_fft` instead of the scalar radix-2; tone tables and symbol correlations of `sync_and_demod` / `noncoh_detect` by `ds_rot4` / `ds_corr4_s16` (same bits as the scalar loops); coarse search with the square roots and band rows taken out of the inner loop (same sums, same order); noise percentile by quickselect instead of a full sort; subtraction FIR by `ds_dot2`; a poll per `k0`. Texts, SNR, frequency and dt unchanged on 72 scenes + 3 captures (`out/digi/perf_same_before.txt` / `perf_same_after.txt`); pre-change file: `out/digi/wsprdec.c.stage1` |
@@ -16,7 +16,7 @@ work area and are not published), or was written new in `digi/`.
 | `src/owner/pi4enc.[ch]`, `txsynth.[ch]` | `p6_apps/digi` | MIT | none |
 | `src/owner/ft8/ft8/*` (constants, crc, message, text, encode, decode.h, debug.h) | vendored copy in `p6_apps/digi/ft8` of kgoba/ft8_lib, commit 9fec6ca39886edbf96f4f5e71edc76da5074e871, see `src/owner/ft8/UPSTREAM` and `LICENSE` | MIT, (c) 2018 Karlis Goba | none |
 | `src/owner/ft8/ft8_port.[ch]` | `p6_apps/digi/ft8` | owner's port layer | none |
-| `src/modes/digi_lft_ecz_frame.[ch]`, `digi_lft_ecz_tk.[ch]`, `digi_lft_ecz_cfg.h` | open705 `diag/` copies of sq6emm/eCzasPL-TimeReceiver225kHz (`ref_eczas_dcf/repo`, commit cf12b5d) | MIT, (c) 2024 e-CzasPL | see the file headers |
+| `src/modes/digi_lft_ecz_frame.[ch]`, `digi_lft_ecz_tk.[ch]`, `digi_lft_ecz_cfg.h` | open705 `main/diag/` copies of sq6emm/eCzasPL-TimeReceiver225kHz (`ref_eczas_dcf/repo`, commit cf12b5d) | MIT, (c) 2024 e-CzasPL | see the file headers |
 
 The unmodified originals of the two patched decoders are kept for comparison in
 `out/digi/ft8dec.c.orig` and `wsprdec.c.orig`.
@@ -33,7 +33,7 @@ Fuzz findings fixed 2026-12-08 (takeover agent, sanitizer run of 00:07): `src/ow
 out-of-range float -> int in `q16`, NaN centre), `digi_math.c` (NaN in `sc`, `dm_expf`), `digi_tx.c` (inf / NaN `bt`,
 `ramp_s`), `digi_cw_tx.c` (inf sample rate, unclamped audio), `q65dec.c` (negative search edge cast to unsigned).
 
-## Written new in `digi/`
+## Written new in `main/digi/`
 
 `include/*.h`, `src/core/*` (math, FFT, front end / resamplers, waterfall, queue, period-decoder engine
 with the coroutine switch, encoder wrappers and the GFSK/MFSK modulator), `src/modes/digi_{ft8,wspr,jt4,pi4}.c`
@@ -44,7 +44,7 @@ the DCF77 phase-code and the IQ front ends are new, frame logic follows the owne
 `test/*`, `tools/*`. The 32-bit IQ front end in `src/core/digi_fe.c` (Kaiser-window designs computed at init),
 `include/digi_mem.h`, `src/core/digi_mem.c`, `test/test_fe32.c`, `test/test_mem.c`: written new, nothing copied.
 `include/digi_deframe.h`, `src/core/digi_deframe.c`, `test/test_deframe.c` (IF-DSP IQ stream receiver, 2026-12-08): written
-new from `ifdsp/CONTRACT.md` section 6 (the contract's own pseudo-code `rx12` and `tools/iqcheck.py` were read as the
+new from `dsp/CONTRACT.md` section 6 (the contract's own pseudo-code `rx12` and `tools/iqcheck.py` were read as the
 specification); MIT. The Q65 plausibility check of 2026-12-08 (`q65_plausible`, which called `ft8_msg_class`) was
 removed the same day; see "Q65 message unpacking" below for what replaced it.
 
@@ -85,7 +85,7 @@ Not new work: a C port. Chain of origin, all read from trees on this machine, no
   files contain.
 - **Nothing was downloaded during the night of 2026-12-07/08** as far as the file system shows: no `.crate`, `.tar.gz`,
   `.tgz`, `.zip` or `.whl` in the local work area is newer than 2026-12-07 12:00; the Docker images used (`gcc:13`, created
-  2026-12-05; `svc705-tools:1`, tagged 2026-12-05 21:52) predate the night; no script in `digi/tools` or `out/digi`
+  2026-12-05; `svc705-tools:1`, tagged 2026-12-05 21:52) predate the night; no script in `main/digi/tools` or `out/digi`
   fetches anything. Network traffic itself was not logged, so this is file-system evidence, not proof.
 
 New in the C port: the generalisation to the other periods and sub-modes, the work-area carving, the poll points,

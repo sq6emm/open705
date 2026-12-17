@@ -412,7 +412,7 @@ Configuration and dedicated pins (not user I/O; state in this bitstream [Q]):
 
 ### 2.6 What the main CPU must hold while this bitstream is loaded
 
-The pin set of `probes/common/rails.c` / `df_rails_on()` (= stock `FUN_2011c458(0)`,
+The pin set of `main/probes/common/rails.c` / `df_rails_on()` (= stock `FUN_2011c458(0)`,
 DSP_FPGA_BOOT 4), unchanged, plus the read-out pins:
 
 | Pin | State | Why |
@@ -861,8 +861,8 @@ which is the state these data were taken in.
 
 ### 11.4 The 64.466 MHz reading is a gate-length effect, not a time-base error
 
-The gate is timed with `pr_ms()` (`diag/m_boot_glue.h` disc_gate: open, loop `while (pr_ms() - t0
-< ms)`, close; `diag/plat.c` ms_now() on CCNT at 384 MHz from the 48 MHz crystal X701): t0 is read
+The gate is timed with `pr_ms()` (`main/diag/m_boot_glue.h` disc_gate: open, loop `while (pr_ms() - t0
+< ms)`, close; `main/diag/plat.c` ms_now() on CCNT at 384 MHz from the 48 MHz crystal X701): t0 is read
 at a random point inside a millisecond, so the real gate is between ms - 1 and ms milliseconds
 (plus the ~25 us of the bit-banged close frame). With 64.512 MHz the counts give 999.291 ms and
 99.403 ms: both inside that window. The 1 s count therefore bounds the clock to 64.466 .. 64.531

@@ -1,6 +1,6 @@
 # Module DV-DSP (IC602, TMS320C5517) - host-side interface
 
-Code: `diag/m_dvdsp.h`, `diag/m_dvdsp.c` (driver), `diag/m_dvdsp_t.c` (tests + console), `diag/m_dvdsp_rows.h`.
+Code: `main/diag/m_dvdsp.h`, `main/diag/m_dvdsp.c` (driver), `main/diag/m_dvdsp_t.c` (tests + console), `main/diag/m_dvdsp_rows.h`.
 Tests: `emu/diag/test_m_dvdsp.py`, models `emu/diag/m_dvdsp_model.py`, reference link `emu/diag/m_dvdsp_ref/`.
 
 **Nothing here has run on a radio.** The vocoder (AMBE), the GMSK modem, header FEC and the on-air slow-data

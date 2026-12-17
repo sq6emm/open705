@@ -5,11 +5,11 @@ It replaces every programmable part of the radio with its own code:
 
 | Part | Chip | open705 component |
 |---|---|---|
-| Bootloader | main CPU, Renesas RZ/A1H, flash `0x000000-0x0FFFFF` | `boot/` + `svc/` |
-| Main firmware | main CPU, flash `0x100000-` | `fw/` (product firmware), `diag/` (diagnostics) |
-| Sub-CPU firmware | STM32L0 on the front unit | `subcpu/` |
+| Bootloader | main CPU, Renesas RZ/A1H, flash `0x000000-0x0FFFFF` | `main/bootloader/start/` + `main/bootloader/core/` |
+| Main firmware | main CPU, flash `0x100000-` | `main/firmware/` (product firmware), `main/diag/` (diagnostics) |
+| Sub-CPU firmware | STM32L0 on the front unit | `sub/` |
 | FPGA | Intel Cyclone 10 LP 10CL025 (IC521) | `fpga/` |
-| IF-DSP program | Analog Devices SHARC ADSP-21478 (IC202) | `ifdsp/` |
+| IF-DSP program | Analog Devices SHARC ADSP-21478 (IC202) | `dsp/` |
 
 The radio receives and transmits on all of its bands with its own receiver, transmitter, DSP and FPGA signal path.
 It also has digital-mode decoders on board, a touch UI, WLAN, USB and Bluetooth.
@@ -46,26 +46,34 @@ Everything builds in Docker; the host needs only `sh`, `docker` and coreutils. *
 The few format bytes of ICOM's SD update container are RE-derived constants in `tools/icom_format.py`.
 
 ```sh
-ci/build.sh release      # the release in release.conf (v0.1); fails unless it reproduces the recorded SHA-256
+ci/build.sh release      # the release in release.conf; fails unless it reproduces the recorded SHA-256
 ci/build.sh nightly      # today's sources as version <date>v00
 ci/build.sh bootloader   # the bootloader from source (a check)
 ```
 
 Output: `dist/open705_<tag>_<version>.zip`, plus the `.dat` packages and SHA-256 sums.
 
-Release builds are **reproducible byte for byte**: tag `v0.1` rebuilds `OPEN705_20261217v01.dat` with the same
-SHA-256 as the copy installed on radios. Two inputs of a release are pinned binaries in `prebuilt/` and `diag/`:
+Release builds are **reproducible byte for byte**: a checkout of tag `v0.1` rebuilds `OPEN705_20261217v01.dat` with the same
+SHA-256 as the copy installed on radios. Two inputs of a release are pinned binaries in `prebuilt/` and `main/diag/`:
 - the bootloader, because every installed radio checks the bootloader build id;
 - the sub-CPU image.
 
-Development builds and tests (they use the full tools image from `Dockerfile`):
+Development builds and tests (they use the full tools image from `Dockerfile`). The scripts live in `scripts/` and
+can be started from any directory; they work on the repository they belong to:
 
 ```sh
-./build_fw.sh            # product firmware  -> out/fw/OPEN705_<version>.FWM
-./build.sh               # bootloader        -> out/open705_bootloader.bin
-./build_diag.sh          # diagnostics       -> out/open705_diag.fwm
-./build_all.sh && ./test_all.sh               # everything + every emulator suite
+scripts/build_fw.sh            # product firmware  (main/firmware/)         -> out/fw/OPEN705_<version>.FWM
+scripts/build.sh               # bootloader        (main/bootloader/)       -> out/open705_bootloader.bin
+scripts/build_diag.sh          # diagnostics       (main/diag/)             -> out/open705_diag.fwm
+tools/sync_sub_image.sh        # sub-CPU firmware  (sub/) + check of the copy embedded in main/diag/
+dsp/docker.sh build sh build.sh   # IF-DSP programs (dsp/)                  -> out/ifdsp/
+scripts/build_all.sh && scripts/test_all.sh   # everything + every emulator suite (scripts/test_all.sh fw: the product firmware suites)
+scripts/dk.sh <task> <command>    # any command in the tools container
 ```
+
+`BUILD_ID_OVERRIDE=<id>` builds with a fixed build id instead of the hash of the sources (`scripts/build.sh`,
+`scripts/build_fw.sh`, `scripts/build_diag.sh`, `tools/build_release.sh`): two trees whose sources differ only in
+file locations or comments then give byte-identical images.
 
 The emulator test suites (`emu/`) run the real images on models of the radio's hardware. Some reference
 tests compare against ICOM's original firmware; they need `inputs/705E140.dat`, which you must supply
@@ -79,29 +87,41 @@ yourself. Without it they are skipped.
 | [`release`](.github/workflows/release.yml) | a pushed tag `vX.Y` | builds the release defined in `release.conf` and checks its SHA-256; only then publishes the GitHub release, with notes from `docs/releases/<tag>.md` |
 
 To make a release:
-1. Set `TAG`, `FW_VERSION`, `REL_VERSION` and the expected SHA-256 in `release.conf`.
+1. Set `TAG`, `FW_VERSION` and `REL_VERSION` in `release.conf`. Leave the `EXPECT_SHA256_*` empty for the first
+   build of a new release: `ci/build.sh release` then skips the comparison and prints the SHA-256 of the packages
+   (`NEW <file> <sum>`). Record those sums in `release.conf`; from then on every build of that tag must reproduce them.
 2. Add `docs/releases/<tag>.md`.
 3. Commit, then push the tag.
 
+While `TAG` is empty (as now: the next release is not defined yet), `ci/build.sh release` refuses to run and the
+`release` workflow fails with that message. The `v0.1` values are kept in `release.conf` as a comment: after the
+2026-12-17 restructure (new source paths, so new build ids) only a checkout of tag `v0.1` reproduces v0.1's packages.
+
 ## Repository layout
 
-| Path | Content |
-|---|---|
-| `boot/`, `svc/` | bootloader: start code in flash block 0; bootloader body (SD, flash, menu, USB console, install / Restore ICOM) |
-| `fw/` | product firmware (firmware-main): `rtcore/` hardware layer, `app/` UI, `api/` API, `images/` built-in FPGA + IF-DSP images |
-| `drv/` | drivers shared by the firmware and the diagnostics (sub-CPU link, DSP/FPGA boot, RF bus, I²C) |
-| `digi/` | digital-mode library (FT8, FT4, WSPR, JT4, Q65, PI4, CW, time signals) |
-| `diag/` | diagnostics firmware: every hardware function with PASS / FAIL / SKIP |
-| `inst/` | the installer that package A / B carries |
-| `subcpu/` | sub-CPU firmware (STM32L0), its programmer and models |
-| `fpga/` | FPGA design (Verilog, Quartus project, simulation) |
-| `ifdsp/` | IF-DSP program (SHARC assembly), assembler / simulator tools, notes |
-| `probes/` | small hardware probes run from the bootloader console |
-| `emu/` | emulator and test suites (bootloader, firmware, diagnostics, UI, audio, DSP/FPGA) |
-| `tools/` | packaging (`mkrelease.py`, `fwmpack.py`, `icom_format.py`), PC console tools |
-| `ci/`, `.github/` | CI build script, build image, workflows |
-| `prebuilt/` | pinned release inputs (bootloader 0.3) |
-| `docs/` | design documents: [`BOOTLOADER.md`](docs/BOOTLOADER.md), [`RELEASE_PACKAGES.md`](docs/RELEASE_PACKAGES.md), [`API.md`](docs/API.md), [`HW_FACTS.md`](docs/HW_FACTS.md), [`STATUS.md`](docs/STATUS.md) (history) |
+One top-level directory per chip: everything under `main/` runs on the main CPU, `sub/` on the sub-CPU, `fpga/` in the
+FPGA and `dsp/` on the IF-DSP. The rest is host-side: emulator, tools, build scripts, documents.
+
+| Path | Runs on | Content |
+|---|---|---|
+| `main/bootloader/start/` | main CPU (RZ/A1H) | bootloader start code in flash block 0 (vectors, XIP part, RAM part) |
+| `main/bootloader/core/` | main CPU | bootloader body: SD, flash, menu, USB console, install / Restore ICOM (symbols and outputs still say `svc`, its historical name) |
+| `main/firmware/` | main CPU | product firmware (firmware-main): `rtcore/` hardware layer, `app/` UI, `api/` API, `dg/` decoder glue, `ui/` layouts, `images/` built-in FPGA + IF-DSP images |
+| `main/diag/` | main CPU | diagnostics firmware: every hardware function with PASS / FAIL / SKIP |
+| `main/installer/` | main CPU | the installer that package A / B carries |
+| `main/drivers/` | main CPU | drivers shared by the firmware, the diagnostics and the installer (sub-CPU link and programmer, DSP/FPGA boot, RF bus, I²C) |
+| `main/digi/` | main CPU | digital-mode library (FT8, FT4, WSPR, JT4, Q65, PI4, CW, time signals) |
+| `main/probes/` | main CPU | small hardware probes run from the bootloader console |
+| `main/fonts/` | (data) | the Nunito UI font, rasterized at build time |
+| `sub/` | sub-CPU (STM32L0) | sub-CPU firmware, its bootloader, the programmer the main CPU runs, models and tests |
+| `fpga/` | FPGA (Cyclone 10 LP) | FPGA design (Verilog, Quartus project, simulation) |
+| `dsp/` | IF-DSP (SHARC ADSP-21478) | IF-DSP program (SHARC assembly), assembler / simulator tools, notes |
+| `emu/` | host | emulator and test suites (bootloader, firmware, diagnostics, UI, audio, DSP/FPGA) |
+| `tools/` | host | packaging (`mkrelease.py`, `fwmpack.py`, `icom_format.py`, `build_release.sh`), PC console tools |
+| `scripts/` | host | development build and test scripts (`build.sh`, `build_fw.sh`, `build_diag.sh`, `test_all.sh`, `dk.sh`, ...) |
+| `ci/`, `.github/` | host | CI build script (the entry point), build image, workflows |
+| `prebuilt/` | | pinned release inputs (bootloader 0.3) |
+| `docs/` | | design documents: [`BOOTLOADER.md`](docs/BOOTLOADER.md), [`RELEASE_PACKAGES.md`](docs/RELEASE_PACKAGES.md), [`API.md`](docs/API.md), [`HW_FACTS.md`](docs/HW_FACTS.md), [`STATUS.md`](docs/STATUS.md) (history) |
 
 ## Legal
 

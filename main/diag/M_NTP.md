@@ -1,4 +1,4 @@
-# Module time: NTP over WLAN, chrony-style client, one time-source selector (`diag/m_ntp*.c`)
+# Module time: NTP over WLAN, chrony-style client, one time-source selector (`main/diag/m_ntp*.c`)
 
 Status: **emulation only** (Unicorn rig, `emu/diag/test_m_ntp.py`). Never run on a radio, never run on the
 shared QEMU machine by this module's author. Both network modes are **clients only**: nothing listens on
@@ -12,12 +12,12 @@ which of them sets the RTC by itself.
 
 | file | content |
 |---|---|
-| `diag/m_ntp.h` | interface of the whole module |
-| `diag/m_ntp_pkt.c` | NTP packet layer (RFC 4330), timestamp / era / offset arithmetic, built-in vectors (test `ntpself`) |
-| `diag/m_ntp.c` | software clock, one request / answer over the WLAN module's UDP sockets, server names, SNTP client (`ntp ...`), RTC writing, time-source record, the selector, `time status` |
-| `diag/m_ntp_chrony.c` | chrony-style client and the `time ...` console |
-| `diag/m_time_lf.c` | the long-wave sources DCF77 / e-CzasPL in the selector: when a run starts, who may write, `time lf ...` |
-| `diag/m_ntp_rows.h` | test-table rows, group `m_ntp` |
+| `main/diag/m_ntp.h` | interface of the whole module |
+| `main/diag/m_ntp_pkt.c` | NTP packet layer (RFC 4330), timestamp / era / offset arithmetic, built-in vectors (test `ntpself`) |
+| `main/diag/m_ntp.c` | software clock, one request / answer over the WLAN module's UDP sockets, server names, SNTP client (`ntp ...`), RTC writing, time-source record, the selector, `time status` |
+| `main/diag/m_ntp_chrony.c` | chrony-style client and the `time ...` console |
+| `main/diag/m_time_lf.c` | the long-wave sources DCF77 / e-CzasPL in the selector: when a run starts, who may write, `time lf ...` |
+| `main/diag/m_ntp_rows.h` | test-table rows, group `m_ntp` |
 | `emu/diag/test_m_ntp.py`, `emu/diag/models/ntp_srv.py` | rig tests and the NTP server model behind the WLAN model |
 
 ## The selector: `time source off|gps|ntp|chrony|auto [ntp|chrony]` and `time source dcf77|eczas`
@@ -214,7 +214,7 @@ the sources, there is no kernel frequency to steer. Slew rate fixed at 83333 ppm
 Firmware, group `m_ntp`: `ntpself` (packet / era / offset vectors, no hardware, part of `run all`), `ntpsync`
 (one query over WLAN, nothing written; TF_NOAUTO: nothing in the automatic run transmits on WLAN).
 
-Rig (`./dk.sh t python3 -u emu/diag/test_m_ntp.py [name ...]`, suite `diag-m_ntp` of `test_all.sh`):
+Rig (`scripts/dk.sh t python3 -u emu/diag/test_m_ntp.py [name ...]`, suite `diag-m_ntp` of `test_all.sh`):
 `selftest`, `sync`, `name`, `reject`, `timeout`, `wlan_down`, `era`, `auto`, `gps_coexist`, `selector`,
 `selector_lf` (the long-wave words, profile lines, source lines, a run that cannot start; the runs with a signal are
 `fw_time_*` of `emu/diag/test_m_lftime.py`), `chrony_select`, `chrony_drift`, `chrony_step`, `chrony_holdover`, `chrony_gps`, `ap_rule`. The server model
@@ -270,14 +270,14 @@ the rig; not looked at.
 
 ## Registration lines in existing files
 
-- `diag/main.c`: `#include "m_ntp.h"`; one help line; `else if (streq(line, "ntp")) m_ntp_cmd(arg);` and
+- `main/diag/main.c`: `#include "m_ntp.h"`; one help line; `else if (streq(line, "ntp")) m_ntp_cmd(arg);` and
   `else if (streq(line, "time")) m_time_cmd(arg);`; `m_time_shutdown();` in the `reboot` line; `m_ntp_poll();`
   in the main loop after `m_gps_poll();`
-- `diag/tests.c`: `#include "m_ntp_rows.h"` twice
-- `diag/m_gps.c` / `m_gps.h`: wrappers `m_gps_rtc_read/_write/_errtext`, `m_gps_tz/_tz_set`; source note and
+- `main/diag/tests.c`: `#include "m_ntp_rows.h"` twice
+- `main/diag/m_gps.c` / `m_gps.h`: wrappers `m_gps_rtc_read/_write/_errtext`, `m_gps_tz/_tz_set`; source note and
   correction in `rtc_set_from_gps()`; `source ...` appended to the `gps rtc:` status line; `gps rtc auto on|off`
   goes through `m_time_alias()`
-- `diag/m_power.c`: `#include "m_ntp.h"`; `m_time_shutdown();` first thing in `deep_standby()`
-- `diag/m_wlan_app.c` / `.h`: `wlan_profile_get()` / `wlan_profile_put()` (one value of the profile file)
+- `main/diag/m_power.c`: `#include "m_ntp.h"`; `m_time_shutdown();` first thing in `deep_standby()`
+- `main/diag/m_wlan_app.c` / `.h`: `wlan_profile_get()` / `wlan_profile_put()` (one value of the profile file)
 - `test_all.sh`: suite line `diag-m_ntp`
-- `diag/Makefile`: none; version not bumped.
+- `main/diag/Makefile`: none; version not bumped.

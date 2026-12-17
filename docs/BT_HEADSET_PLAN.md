@@ -4,7 +4,7 @@ Date 2026-12-16. Analysis only: no firmware was changed, nothing ran on the radi
 Marks: **[V]** verified (the schematic page or the function address is given), **[I]** inferred (the reason is given),
 **[?]** unknown. Abbreviations: SM = the service manual (`tools/smview.sh`, PDF page numbers); stock = ICOM main firmware
 1.40 (stock image, a local copy, at 0x20005000; decompilation in the local RE notes, not published); DSP words =
-the IF-DSP word protocol (`ifdsp/ICOM_FINDINGS.md`, `docs/RX_CONTROL.md`). No ICOM code is copied here: the facts below are
+the IF-DSP word protocol (`dsp/ICOM_FINDINGS.md`, `docs/RX_CONTROL.md`). No ICOM code is copied here: the facts below are
 addresses, register values and bit meanings only.
 
 ## 1. Audio path: analogue between the module and codec IC301, digital from there to the IF-DSP
@@ -22,15 +22,15 @@ IF-DSP SPORT0A DAR_MIC2 <- IC301 SDTO <- IC301 LIN1 (pin 7) <- BT_MOD <- R1135 1
   * The 600 dpi crop `out/sm/p87_410_420_40_30_600-87.png` shows the wiring: BT_AF turns up to R1131 and BT_MOD to R1135.
 * **[V] SM p87:** the BT_AF and BT_MOD nets go "To MAIN UNIT 2/8 (IF-DSP)". **[V] SM p81:** BT_MOD goes to **IC301
   (AK4951) pin 7 LIN1**, and **IC301 pin 20 SPP/LOUT** goes through C306 to BT_AF (R312 22 k is a load to ground).
-  USB_MOD/USB_AF use the right channel (RIN1, pin 19 ROUT) of the same codec. `ifdsp/SCHEMATIC_AUDIT.md` 3 agrees.
+  USB_MOD/USB_AF use the right channel (RIN1, pin 19 ROUT) of the same codec. `dsp/SCHEMATIC_AUDIT.md` 3 agrees.
 * **No analogue switch, mux or GPIO selects Bluetooth against the speaker or mic [V, SM p81/p87].** The module's
   audio is the left I2S channel of IC301. All routing is digital, inside the IF-DSP:
   * BT AF = DAX_DET2 slot 0 (L);
   * BT MOD = DAR_MIC2 slot 0 (L).
   The speaker (IC251, IC273) and the internal mic (IC251 RIN1) are separate parts.
 * **[V, I]** IC301 is set up by the DSP over TWI SCL2/SDAT2 (ICOM's list: 00=C7 01=01 02=80 01=03 03=00 04=24 05=5B 06=0B
-  07=00 0D/0E=91 12=80 13/14=18, `ifdsp/docs/ref/ak4951.md` 1). Our `dsp_rx` already sends the same list
-  (`ifdsp/CONTRACT.md` "Codec IC301"). The line out is at 0 dB (2.26 Vpp at 0 dBFS), the input at MGAIN 0 dB.
+  07=00 0D/0E=91 12=80 13/14=18, `dsp/docs/ref/ak4951.md` 1). Our `dsp_rx` already sends the same list
+  (`dsp/CONTRACT.md` "Codec IC301"). The line out is at 0 dB (2.26 Vpp at 0 dBFS), the input at MGAIN 0 dB.
   The electrical path is therefore live with our DSP program today **[I]**: board.inc writes slot 0 as zero.
 * **[I]** The module's analogue gains (its microphone pre-amplifier, its speaker DAC level) are set by the module's own
   firmware. The CPU has no command for them that we know of.
@@ -68,7 +68,7 @@ Stock BT settings at 0x203EAA49 **[V offsets, I names]**:
 | 0x461 | Auto Disconnect | 0 = OFF | |
 | 0x462 / 0x463 / 0x6CF / 0x6D0 | beep and side-tone levels, also those of the BT output | | FUN_2000e9d8 / 2000ea10 |
 
-**Correction to `diag/M_BT.md`:** 0x446 is **One-Touch PTT**, not Power Save. FUN_201094E0 reads `0x446 == 1` as
+**Correction to `main/diag/M_BT.md`:** 0x446 is **One-Touch PTT**, not Power Save. FUN_201094E0 reads `0x446 == 1` as
 one-touch. The manual's Icom-headset items in order are One-Touch PTT, PTT Beep and Custom Key Beep, so 09 = One-Touch PTT,
 0A = PTT Beep and 24 = Custom Key Beep **[I]**. Power Save (0x445) never goes to the module: the CPU applies it through 1B.
 
@@ -139,11 +139,11 @@ one-touch. The manual's Icom-headset items in order are One-Touch PTT, PTT Beep 
 
 ## 7. Our firmware today
 
-* `fw/rtcore/btsvc.c`, `bt_inc.c`, `btcfg.c`: power, INIT (0F, 12, 0C, 13, 01 01, 28 00), pairing reception, **SPP data link
+* `main/firmware/rtcore/btsvc.c`, `bt_inc.c`, `btcfg.c`: power, INIT (0F, 12, 0C, 13, 01 01, 28 00), pairing reception, **SPP data link
   only** (one ext.h session, CI-V). There is no inquiry, no headset connect, no 1A/1B and no BTPTT.
-* `fw/rtcore/rx.c` build(): word 52 = a copy of word 50; word 01 base `0x01841650` (bit 10 = BT MOD muted; bits 21/22 clear);
+* `main/firmware/rtcore/rx.c` build(): word 52 = a copy of word 50; word 01 base `0x01841650` (bit 10 = BT MOD muted; bits 21/22 clear);
   gate() handles bits 11 and 14 only.
-* `fw/rtcore/tx.c`: MICPTT P5_5 is sampled in the 1 kHz tick (mic_irq) with a 20 ms debounce. EV_KEY MICPTT goes to
+* `main/firmware/rtcore/tx.c`: MICPTT P5_5 is sampled in the 1 kHz tick (mic_irq) with a 20 ms debounce. EV_KEY MICPTT goes to
   `rad_mic_ptt`, which keys only through the API lease with PTT source MIC. P5_6 is not read.
 * **IF-DSP (ours) [V source]:**
   * `board.inc` usb_out writes DAX_DET2 **slot 0 = 0**: "word 52 channel, not driven".
@@ -165,7 +165,7 @@ Steps in order; each is tested on the emulator before the next.
    * Input: SPORT0A L (BT MOD) into the mm=0 mix, x (word 01 bit 10 ? 0 : 1).
    * Word 00 bit 5: BT MOD replaces MIC1 as the source of the TX audio and of the VOX detector.
    * Add a debug read-back word with BT MOD peak/RMS (like E56/E57) so the level can be measured.
-   * Contract entry in `ifdsp/CONTRACT.md`. Test with `sharc_run --ak` on the IC301 L stream (`SHARC_ST_BTAF` exists).
+   * Contract entry in `dsp/CONTRACT.md`. Test with `sharc_run --ak` on the IC301 L stream (`SHARC_ST_BTAF` exists).
 2. **rx.c:**
    * A `rx_bt_route(on, with_speaker)` call. With the headset audio on, set bits 21/22 (bit 21 follows the same
      sq_open/!muted as bit 11).

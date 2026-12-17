@@ -1,7 +1,7 @@
 # Module POWER (m_power)
 
-Files: `diag/m_power.h` (API), `diag/m_power.c` (sensing, charger, state machine, power-off, console),
-`diag/m_power_ui.c` (LCD page POWER, tests of group `m_power`), `diag/m_power_rows.h` (test table rows),
+Files: `main/diag/m_power.h` (API), `main/diag/m_power.c` (sensing, charger, state machine, power-off, console),
+`main/diag/m_power_ui.c` (LCD page POWER, tests of group `m_power`), `main/diag/m_power_rows.h` (test table rows),
 `emu/diag/test_m_power.py` (emulation suite).
 
 Everything here was developed and run **in emulation only** (Unicorn rig `emu/diag/rig.py`). Nothing was run on

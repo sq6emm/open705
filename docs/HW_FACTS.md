@@ -18,15 +18,15 @@ Sources: `IC-705_SM.pdf` (service manual, "SM pNN" = PDF page), the stock firmwa
 | VBUS sense | P3_9 | input, low = USB VBUS present | stock FUN_2011c158 / FUN_2011d6ec |
 | USB0 DP0/DM0 | AA12/AB12 | hub port 2 -> native RZ/A1H USB function ch0 (0xE8010000), full speed | SM p87, p85; stock HAL FUN_20245bd4 |
 | SPIBSC0 | P9_2..P9_7 | IS25LP128F IC704 (already muxed by the boot stage) | SM p85; boot stage |
-| `LCD_PWS`, `LCD_ON` | P8_15, P6_7 | boot screen (since 1.1): LCD3R3V + backlight converter input from the hold rails; panel DISP | SM p78, p85; `probes/common/lcd.h` |
-| LCD pixel bus | P6_8..15, P10_8..15, P11_12..15 | VDC5 channel 0, stock register sequence (`probes/common/lcd_seq.h`) | stock FUN_2019971c / 20199058 / 2019931c |
-| sub-CPU link | P5_2..P5_4 (SCIF3), P7_11 SCTRG, P7_9 SCACK | backlight only: frames `FB A4 A4 FE`, `FC 00 00 LL FE`, `FB A3 A3 FE` | `probes/common/subcpu.h` (allow-list in `sub_tx`) |
+| `LCD_PWS`, `LCD_ON` | P8_15, P6_7 | boot screen (since 1.1): LCD3R3V + backlight converter input from the hold rails; panel DISP | SM p78, p85; `main/probes/common/lcd.h` |
+| LCD pixel bus | P6_8..15, P10_8..15, P11_12..15 | VDC5 channel 0, stock register sequence (`main/probes/common/lcd_seq.h`) | stock FUN_2019971c / 20199058 / 2019931c |
+| sub-CPU link | P5_2..P5_4 (SCIF3), P7_11 SCTRG, P7_9 SCACK | backlight only: frames `FB A4 A4 FE`, `FC 00 00 LL FE`, `FB A3 A3 FE` | `main/probes/common/subcpu.h` (allow-list in `sub_tx`) |
 
 Never driven or accessed: `PWRS` P7_15 (switched rails, RF, PA), `SCRES` P10_7 (sub-CPU reset), `SCTXS` P4_9
 (TX request to the sub-CPU), RIIC (EEPROMs IC705/IC706 GT24C1024 = calibration; RTC; MAX14656; BQ25703A
 charger), all RSPI buses (FPGA / DSPs / WLAN), BT, GPS.
 
-Boot screen (image 1.1, `svc/disp.c`): the image compiles the UI probes' own files `probes/common/lcd.c`
+Boot screen (image 1.1, `main/bootloader/core/disp.c`): the image compiles the UI probes' own files `main/probes/common/lcd.c`
 and `subcpu.c` (one copy of the register values and of the frame allow-list) and does what the
 `display_lcd` probe does: LCD_PWS, 100 ms, the stock VDC5 sequence, sub-CPU wake + backlight level 40;
 on every exit backlight 0, sub-CPU standby, LCD off. Differences to the probe: the frame buffer is in
@@ -80,7 +80,7 @@ STBCR7 (0xFCFE0430) &= 0xFD + dummy read; BUSWAIT=3; SUSPMODE=0; SYSCFG0 = UPLLE
 D+ pull-up (DPRPU) gated by INTSTS0.VBSTS; SET_ADDRESS handled by the controller; FIFO access 32-bit.
 The stock device is two CDC-ACM functions (descriptor tables in the .data image, IDs possibly patched at run time); the service image
 enumerates as its own single CDC-ACM device. MAX14656 (IC1251, in the D+/D- path) is only ever READ
-by stock, so enumeration works with it at power-on defaults. Details: `svc/usb/`.
+by stock, so enumeration works with it at power-on defaults. Details: `main/bootloader/core/usb/`.
 
 ## Stock SD updater (what an install writes, and its pre-flight)
 
@@ -93,7 +93,7 @@ block 0, of the **inactive** slot (selector 0x2038089d) and of the shared area, 
 The service image therefore carries the official 32-byte ID block at +0x40 (taken from the user's
 own .dat at build time). Model: `tools/install_regions.py`.
 
-## Raw-write deny-list of the debug monitor (`svc/sec.c`)
+## Raw-write deny-list of the debug monitor (`main/bootloader/core/sec.c`)
 
 Always refused: `0x18000000-0x1FFFFFFF` (XIP windows) and the whole mirror of the low gigabyte
 `0x40000000-0x7FFFFFFF` (XIP mirror 0x58000000, RAM mirror 0x60000000, SPIBSC registers 0x7FEFA000;

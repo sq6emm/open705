@@ -114,13 +114,13 @@ Memory map in use:
 - Straps:
   - `BOOT_CFG0` = 0 (R213 47k to GND), `BOOT_CFG1` = 0 (R205), `BOOT_CFG2` = 0 (R232): **SPI slave
     boot**.
-  - `CLK_CFG1` = 1 (R208 47k to 3.3 V), `CLK_CFG0` = 0 (R214 47k to GND, ball D4) [C: SM p.81 crop 100 230 180 130; was [G], (corrected 2026-12-07, ifdsp/SCHEMATIC_AUDIT.md + CONVERTERS.md)].
+  - `CLK_CFG1` = 1 (R208 47k to 3.3 V), `CLK_CFG0` = 0 (R214 47k to GND, ball D4) [C: SM p.81 crop 100 230 180 130; was [G], (corrected 2026-12-07, dsp/SCHEMATIC_AUDIT.md + CONVERTERS.md)].
   - `CLKIN` = `MCLK` from the FPGA.
 - `RESET` (B5) = `DRESD` (CPU P7_5).
 - `RBT_DO_IF`/`RBT_DI_IF`/`RBT_CK_IF`/`RBT_CS_IF` go to DPI_P01/P02/P03/P04, the primary SPI
   MOSI/MISO/SCK/SPIDS. `RBT_CS_IF` is also on AMI `ADDR0`
   (balls K2 and B1 on one net [C: SM p.81 crops 370 640 110 130 and 365 252 140 100]; `RBT_DO_IF` and `RBT_CK_IF`
-  also go to sheet 3/8, the hidden ADC / DAC blocks [C: p.81 crop 790 676 310 70] (corrected 2026-12-07, ifdsp/SCHEMATIC_AUDIT.md + CONVERTERS.md)).
+  also go to sheet 3/8, the hidden ADC / DAC blocks [C: p.81 crop 790 676 310 70] (corrected 2026-12-07, dsp/SCHEMATIC_AUDIT.md + CONVERTERS.md)).
 
 ### CPU side (`FUN_2011d3e0`, after `FUN_2011d1d4` configured the FPGA)
 
@@ -143,7 +143,7 @@ After boot the program reconfigures the primary SPI as **master** on the same DP
 - PB01 = SPI_MOSI_O (enable HIGH), PB02 → SPI_MISO_I, PB03 = SPI_CLK_O (enable SPICLK_PBEN_O), PB04 = code 39 =
   FLAG8_O (enable HIGH) [D: HWR tables A-113 / A-114]: the flash select is FLAG8, driven from both balls
   (HWR p.24-31). (The port symbol of RBT_DI_IF on SM p.81 is drawn as a DSP output, p.83 draws it towards the
-  DSP: a drawing inconsistency, the direction here is from the code (corrected 2026-12-07, ifdsp/SCHEMATIC_AUDIT.md + CONVERTERS.md).)
+  DSP: a drawing inconsistency, the direction here is from the code (corrected 2026-12-07, dsp/SCHEMATIC_AUDIT.md + CONVERTERS.md).)
 
 It reads the flash with:
 - `SPICTL` 0x1306 / 0x41306 / 0x1205: 32-bit, MSB first, master, DMA;
@@ -218,11 +218,11 @@ the SRU read-modify-writes), checked against the p.81 nets.
       DATA6 `SCS_DAC`, DATA7 `SCS_ADC`.
   - `AFOS` = ball E3 (ADDR5 = FLAG13), R204 4.7k to GND, direct to IC273 TPA0211 pin 2 SHUTDOWN [C: SM p.81
     crops 120 350 200 135 and 850 345 260 115]; low = amplifier shut down [D: TPA0211 SLOS275E p.3 pin table,
-    9.4.1] (corrected 2026-12-07, ifdsp/SCHEMATIC_AUDIT.md + CONVERTERS.md).
+    9.4.1] (corrected 2026-12-07, dsp/SCHEMATIC_AUDIT.md + CONVERTERS.md).
   - HSK0 / HSK1 pull-ups R331 / R332 220k, RTD R209 100k [C: p.81 crops 960 470 150 110, 390 190 130 110]; the
     dedicated FLAG0..3 balls are not connected [C: p.81 crop 120 350 200 135 for FLAG2 E14].
   - The FLAGn ↔ pin map needs the 2147x HRM pin-multiplexing table. The SCS_* lines suggest the
-    DSP also controls the ADC, DAC and attenuator over the SPI master [G]. Settled (corrected 2026-12-07, ifdsp/SCHEMATIC_AUDIT.md + CONVERTERS.md): [I] the
+    DSP also controls the ADC, DAC and attenuator over the SPI master [G]. Settled (corrected 2026-12-07, dsp/SCHEMATIC_AUDIT.md + CONVERTERS.md): [I] the
     transfers are in CONVERTERS.md section 2; `SCS_ADC` goes to the FPGA sheet, not to sheet 3/8 [C: p.81 crop
     790 676 310 70]; TXFS / RXTHRUS / RXATTS go to the RF switches IC441 / IC442 NJG1650HB6 [C: SM p.82 crop
     60 640 300 110 and the audit's 70 545 320 190].
@@ -264,7 +264,7 @@ the nets on the schematic.
   - `SCL/SDAT` = P13/P14, codec IC251 (`FUN_sw_0012dbbd`).
 
   Target 0x12 (AK4951AEN: the address is fixed, the drawn part has no CAD0 pin [C: SM p.81, audit section 3;
-  D: ak4951.md 1] (corrected 2026-12-07, ifdsp/SCHEMATIC_AUDIT.md + CONVERTERS.md); both codecs) and 0x18 (a codec of another board variant, sharc_core.md; nothing with
+  D: ak4951.md 1] (corrected 2026-12-07, dsp/SCHEMATIC_AUDIT.md + CONVERTERS.md); both codecs) and 0x18 (a codec of another board variant, sharc_core.md; nothing with
   that address is drawn on either bus). Registers: `TWIDIV` 0x6464,
   `TWIMITR` 0x94, `TWIMCTL`, `TWIFIFOCTL`, `TWIIMASK` 0x50.
 - `PSVS` = DPI_P12 → SRU2_INPUT4 (a FLAG/MISC input). DPI interrupts via `DPI_IRPTL`/`_RE`.

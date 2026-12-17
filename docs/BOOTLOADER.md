@@ -1,7 +1,7 @@
 # open705 bootloader (version 0.3)
 
 Status: **emulation + live QEMU :8099, never on a radio.** 0.3 (build 2236e436080f, image md5 f2d66d1c...) passed the
-bootloader suites (`./test_all.sh boot`, 15 suites incl. `boot-xipcache` and `boot-icomscan`) and on :8099 (2026-12-13):
+bootloader suites (`scripts/test_all.sh boot`, 15 suites incl. `boot-xipcache` and `boot-icomscan`) and on :8099 (2026-12-13):
 probe `xipcheck` on 0.2, `blupdate` 0.2 -> 0.3 (3 + 1 blocks, window 0.37 s emulated), product firmware v15 started and
 confirmed by 0.3, `flash xipcheck`, refusals, Restore ICOM (flash = ICOM 1.41's end state byte for byte), then back to the
 owner-mirror (bootloader 0.2 + v15 + sub 2.11) by package A through ICOM's updater. Evidence: out/bl03_live/.
@@ -19,14 +19,14 @@ gone; documents that still describe it are marked obsolete (see docs/STATUS.md).
 | `0x100000-0xFFFFFF` | firmware-main (15 MiB) | `fwinstall`, `recovery`, Restore ICOM |
 | `0xFF0000-0xFFFFFF` | last block of the firmware-main region, used as scratch by `flash selftest` | selftest (a firmware-main payload can never reach it: maximum payload is 9 MiB, see below) |
 
-Inside the bootloader region (`boot/blhdr.h`, `tools/mkbl.py`):
+Inside the bootloader region (`main/bootloader/start/blhdr.h`, `tools/mkbl.py`):
 
 | Offset | Content |
 |---|---|
-| `0x000000` | vectors + start code executed in place (`boot/start.S`) |
+| `0x000000` | vectors + start code executed in place (`main/bootloader/start/start.S`) |
 | `0x000400` | header `struct blhdr` (0x44 bytes): magic `OPEN705B`, format, body offset, body length, CRC-32 of the decompressed body, load address, compressed size, version text, header CRC-32 |
 | `0x000444` | CRC-32 of block 0 (this word taken as `FFFFFFFF`): checked by `blupdate` before it writes, not by the start code |
-| `0x000800` | the part of the start code that runs from RAM `0x20004000` (`boot/stage.c`, `boot/cpu.S`) |
+| `0x000800` | the part of the start code that runs from RAM `0x20004000` (`main/bootloader/start/stage.c`, `main/bootloader/start/cpu.S`) |
 | `0x004F00` | must stay `FF` (ICOM's updater looks for `SX4075 V0.10-000` here to choose its A/B path) |
 | `0x010000` | body = the bootloader program in the format of an ICOM main image: `u32 csz, u32 osz`, LZSS stream |
 | `0x0F0000` | state block (above) |
@@ -191,7 +191,7 @@ which a power cut leaves nothing startable is the write of block 0 itself (14 of
 commands in the emulated run; before it our bootloader still starts and the restore can be repeated,
 after it ICOM's firmware starts). Writing block 0 last would leave ICOM's region `0x010000-0x0FFFFF`
 over our still-present start code for the whole time of 15 block writes. If the owner prefers the
-literal order, it is a change of the step list in `svc/icom.c`.
+literal order, it is a change of the step list in `main/bootloader/core/icom.c`.
 
 ## `blupdate`
 
@@ -211,7 +211,7 @@ programmer. In the emulated run that window is every one of the 300 flash comman
 - Nothing below `0x100000` is erased or programmed except by `blupdate` and Restore ICOM after their
   token (and the program-only attempt bits in the state block). `fwinstall`, `recovery` with a
   firmware-main package, `flash erase main` and the self-test cannot address it (checked in
-  `svc/flash.c` at the lowest level and by the emulator's flash model in every test).
+  `main/bootloader/core/flash.c` at the lowest level and by the emulator's flash model in every test).
 - Flash id must be `9D6018` and the status register must show no block protection and QE set, else no write.
 - Before the first write of a session the flash self-test runs on the scratch block `0xFF0000`.
 
@@ -231,18 +231,18 @@ programmer. In the emulated run that window is every one of the 300 flash comman
 ## Bootloader 0.3: what changed against 0.2 (owner decision 2026-12-13: no ICOM code at all)
 
 Everything else is bit-for-bit the 0.2 contract: flash map, `.fwm` format, service block layout and
-`confirm()` (svc/blsvc.c unchanged; only the `bl_version` word says `0x300`), menu, `recovery.dat`,
+`confirm()` (main/bootloader/core/blsvc.c unchanged; only the `bl_version` word says `0x300`), menu, `recovery.dat`,
 Restore ICOM, `blupdate` (0.2 accepts a 0.3 image and the other way round), image format
 (`tools/mkbl.py`), vectors. The installer of a release that bundles 0.2 refuses to run on a 0.3 radio
-("package bootloader is OLDER", inst/main.c) - release packages must bundle 0.3 from now on.
+("package bootloader is OLDER", main/installer/main.c) - release packages must bundle 0.3 from now on.
 
 ### Start code: own code only
 
 | 0.2 | 0.3 |
 |---|---|
-| `cache_setway` = ICOM's routine (the ARM reference loop, byte-identical, 172 bytes) | `dcache_all()` in `boot/stage.c`, own C written from the ARM ARM description (CLIDR / CSSELR / CCSIDR fields, set/way operand format, B4.2.1); same order of the set/way operations (sets high->low, ways high->low), so the CP15 trace is unchanged |
+| `cache_setway` = ICOM's routine (the ARM reference loop, byte-identical, 172 bytes) | `dcache_all()` in `main/bootloader/start/stage.c`, own C written from the ARM ARM description (CLIDR / CSSELR / CCSIDR fields, set/way operand format, B4.2.1); same order of the set/way operations (sets high->low, ways high->low), so the CP15 trace is unchanged |
 | `pwrk_poll` = ICOM's compiled loop (counter on the stack, 56 bytes) "so that the time is the same" | `pwrk_still_down()`: own loop, counter in a register, explicit bound = at most `0x4E000` pin reads (the sample count is RE data), the first high sample ends it. On the radio the GPIO read dominates each sample, so the window is close to the stock one; the trace (number and order of reads) is identical |
-| CP15 helpers as separate functions in ICOM's order (60 bytes identical) | inline functions (`boot/cp15.h`), placed by the compiler |
+| CP15 helpers as separate functions in ICOM's order (60 bytes identical) | inline functions (`main/bootloader/start/cp15.h`), placed by the compiler |
 | reset handler: ICOM's instruction pattern | a table `{register, value, width}` walked by one loop, one SCTLR mask, one shared exception park |
 | port 9 / SPIBSC sequences as statements, literal pools in ICOM's order | the register sequences are tables of `{register, op, keep, set}` (RE data: what is written) run by one interpreter `run_ops()` (ours: how) |
 
@@ -272,7 +272,7 @@ the CPU's L1 D-cache (off in the bootloader: MMU + D-cache off, so XIP data read
 L2 controller is never enabled). Hypothesis: `enter_manual()` reads XIP 0x18010000 as its dummy read with
 DRCR = 0 and that read-cache entry survives the RCF flush of `leave_manual()`.
 
-Fix (`svc/flash.c fl_xip_refresh`, used before every XIP look at flash that manual mode has just
+Fix (`main/bootloader/core/flash.c fl_xip_refresh`, used before every XIP look at flash that manual mode has just
 changed: block compare, header erase check, state word): RCF flush, then 64 KiB of ANOTHER block
 (8 MiB away) streamed through XIP - this replaces every entry of a read cache of up to 64 KiB whatever its
 flush behaviour - RCF again, then the CPU's D-cache lines of the range if the D-cache is on. If the XIP
@@ -280,8 +280,8 @@ view still differs it is refreshed once more and the result logged (`flash: 0x..
 stale view is reported as such; the manual-mode read-back (03) stays the primary check. Cost: a few ms per
 block.
 
-**`flash xipcheck YES-SCRATCH`** (svc/xipchk.c; 0.3) and the **probe `xipcheck`** (the same code for a
-radio still on 0.2: `probes/xipcheck`, built against the kept 0.2 build `build/stale_bl02_70f2a8882957`)
+**`flash xipcheck YES-SCRATCH`** (main/bootloader/core/xipchk.c; 0.3) and the **probe `xipcheck`** (the same code for a
+radio still on 0.2: `main/probes/xipcheck`, built against the kept 0.2 build `build/stale_bl02_70f2a8882957`)
 prove or kill the hypothesis on the scratch block 0xFF0000 only (unused: flash map above, all FF in the
 factory dump inputs/dump1.bin, ICOM's "user opening picture" area that Restore ICOM erases; a firmware-main
 payload ends at 0xA00100 at most). Four writes, then the original content back:
@@ -361,4 +361,4 @@ never on a radio.
 **Obsolete:** `out/open705_install.dat` (`tools/mkbl.py`): the official `705E140.dat` with block 0 and the main
 image replaced and everything from body `0x262000` on left as ICOM's bytes (aux table, graphics, fonts at
 `0xC00000`, sub-CPU and component groups). It carries ICOM's data bodies and left no firmware-main; do not use it.
-`tools/mkbl.py` still writes it as a by-product of `./build.sh`.
+`tools/mkbl.py` still writes it as a by-product of `scripts/build.sh`.

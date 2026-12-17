@@ -8,17 +8,17 @@ Files:
 
 | Path | What |
 |---|---|
-| `subcpu/subbl/start.S`, `core.c`, `upd.c`, `ram.c`, `bl.ld`, `bl_A.ld`, `bl_B.ld` | the bootloader ("subbl"), 8 KiB boot region; reset core in slot A or B |
-| `subcpu/subbl/bbw/` | boot-region writer (BBW): an application image that carries out a replacement on the sub-CPU |
-| `subcpu/tools/mkbl.py` | finishes the bootloader image (fixed-address checks, boot path mask, descriptor CRC) |
-| `subcpu/tools/mkbbw.py` | reference job builder (BBW code + job for old region -> new region) |
-| `subcpu/subprog/subbl_job.c/.h` | the same job builder in C for the main CPU (byte-identical to mkbbw.py, tested) |
-| `subcpu/emu/test_subbl.py` | emulator tests (STM32L051 model `emu/stm32l0.py`, main-CPU model `emu/rza1.py`) |
-| `subcpu/out/open705_subbl_A.bin`, `open705_subbl_B.bin`, `open705_subbbw.bin` | build outputs (`subcpu/dk.sh build make subbl`) |
+| `sub/subbl/start.S`, `core.c`, `upd.c`, `ram.c`, `bl.ld`, `bl_A.ld`, `bl_B.ld` | the bootloader ("subbl"), 8 KiB boot region; reset core in slot A or B |
+| `sub/subbl/bbw/` | boot-region writer (BBW): an application image that carries out a replacement on the sub-CPU |
+| `sub/tools/mkbl.py` | finishes the bootloader image (fixed-address checks, boot path mask, descriptor CRC) |
+| `sub/tools/mkbbw.py` | reference job builder (BBW code + job for old region -> new region) |
+| `sub/subprog/subbl_job.c/.h` | the same job builder in C for the main CPU (byte-identical to mkbbw.py, tested) |
+| `sub/emu/test_subbl.py` | emulator tests (STM32L051 model `emu/stm32l0.py`, main-CPU model `emu/rza1.py`) |
+| `sub/out/open705_subbl_A.bin`, `open705_subbl_B.bin`, `open705_subbbw.bin` | build outputs (`sub/dk.sh build make subbl`) |
 
-Evidence used: ICOM's boot block disassembly `subcpu/ref/sub_stock.dis` (from the SWD dump of a real radio,
+Evidence used: ICOM's boot block disassembly `sub/ref/sub_stock.dis` (from the SWD dump of a real radio,
 a local dump of the stock sub-CPU flash (not published), mounted as `/in/sub_stock.bin`), ICOM's RAM stub
-`subcpu/ref/aux1.dis` (from 705E140.dat), the decompiled main-CPU updater FUN_2006b78c
+`sub/ref/aux1.dis` (from 705E140.dat), the decompiled main-CPU updater FUN_2006b78c
 (local RE notes, not published), register traces of the real boot block in
 the model (`stm32l0.py` `trace_io`), and the service manual (`tools/smview.sh`, PDF page 86). ICOM's code was
 only run inside the emulator as a reference; none of it is in the bootloader (test `Static.test_no_icom_content_besides_the_interface_words`).
@@ -347,7 +347,7 @@ the sub-CPU is dead (no identity, no 55 after SCRES): CP901 recovery (section 3.
 6. Is it acceptable that the job (step 4) needs the TODO tools first (`subflash dump`, option-byte read in the open
    stub, `subflash bootloader`)? They are main-CPU side only; the sub-CPU side is complete.
 
-## 8. Tests (`subcpu/emu/test_subbl.py`, 54 tests; `subcpu/run_tests.sh test_subbl`)
+## 8. Tests (`sub/emu/test_subbl.py`, 54 tests; `sub/run_tests.sh test_subbl`)
 
 | Class | What |
 |---|---|
@@ -361,5 +361,5 @@ the sub-CPU is dead (no identity, no 55 after SCRES): CP901 recovery (section 3.
 | IcomRestore (4) | ICOM main-firmware model (FUN_2006b78c) + ICOM's stub: stock block untouched; over subbl A and B and over an empty application -> ICOM's dump byte for byte; ICOM's brick window measured |
 | IcomToOpen / OpenToIcom / OpenAToOpenB (6 each) | job completes, only region + BBW's last page written, switch page written once, power cut after each sampled operation, SCRES storm, application installed through the new region |
 
-Run in Docker only (`subcpu/dk.sh`, image svc705-tools:1). The replacement classes take 3..5 minutes each.
-Not added to the top-level `test_all.sh` (shared with other work); `subcpu/run_tests.sh` runs it.
+Run in Docker only (`sub/dk.sh`, image svc705-tools:1). The replacement classes take 3..5 minutes each.
+Not added to the top-level `test_all.sh` (shared with other work); `sub/run_tests.sh` runs it.

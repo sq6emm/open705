@@ -237,8 +237,8 @@ Not repeated for 1.41: the per-site bound reasoning of §1.4 (the code shifted).
 ### 1.8 Real-radio read of 2026-12-10: why it does not show the block, and the re-read needed
 
 **What the dump shows.** `out/radio2/eeprom_sblock_read.txt` has 256 lines `i2c 0 rd <51|53> reg <f400..fbf0>: <16 B>`.
-The command was the diag console's `i2c rd <ch> <addr> <reg> <n> [reglen]` (`diag/m_dbg.c:7`, line 162).
-- **Without the trailing `2`, `reglen` is 1.** `i2c_read()` (`drv/i2c.c`) then sends one pointer byte, `(uint8_t)reg`:
+The command was the diag console's `i2c rd <ch> <addr> <reg> <n> [reglen]` (`main/diag/m_dbg.c:7`, line 162).
+- **Without the trailing `2`, `reglen` is 1.** `i2c_read()` (`main/drivers/i2c.c`) then sends one pointer byte, `(uint8_t)reg`:
   0x00, 0x10, … 0xF0.
 - The GT24C1024 takes a 2-byte address, so it received only the high address byte. Each line therefore came from
   memory `(reg & 0xFF) << 8 | (whatever the chip's address counter held)`, not from 0xF400 + n.
@@ -435,7 +435,7 @@ wins.
 
 ### 4.3 Key set (S)
 
-The S keys are RADIO.CFG's managed keys (`diag/m_settings.c:592`), grouped like the MENU groups (`grp_name`, line 29),
+The S keys are RADIO.CFG's managed keys (`main/diag/m_settings.c:592`), grouped like the MENU groups (`grp_name`, line 29),
 plus the product additions of PRODUCT_FW_PLAN §4.2:
 
 | Group | Keys |
@@ -485,7 +485,7 @@ Bluetooth keys at their longest = **1004 of 1008 bytes** (`eeporig` included). T
 
 ## 5. I2C access rules
 
-1. **`i2c_write()` keeps its gate unchanged.** `diag/i2c.c:251`, product `drv/i2c.c`:
+1. **`i2c_write()` keeps its gate unchanged.** `main/drivers/i2c.c:251`, product `main/drivers/i2c.c`:
    ```c
    if (ch == 0 || (addr == 0x6B && !(ch == 1 && power_charger_write_allowed(reg, buf, n))) || (addr >= 0x50 && addr <= 0x57)) return I2C_DENIED;
    ```

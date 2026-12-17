@@ -2,15 +2,15 @@
 
 # Integration notes (core <-> USB/monitor)
 
-Ownership: `svc/usb/`, `svc/mon/`, `emu/usbmodel/`, `tools/gdbtool/` belong to the USB/monitor
-side; everything else to the core side. The contract is `svc/include/con.h` (+ `plat.h`).
+Ownership: `main/bootloader/core/usb/`, `main/bootloader/core/mon/`, `emu/usbmodel/`, `tools/gdbtool/` belong to the USB/monitor
+side; everything else to the core side. The contract is `main/bootloader/core/include/con.h` (+ `plat.h`).
 
-Build: `svc/Makefile` compiles every `*.c` / `*.S` in `svc/`, `svc/usb/`, `svc/mon/` and
-`svc/fatfs/` with `-I svc/include -I svc`. Until the USB side lands, `svc/stubs_con.c` provides weak
+Build: `main/bootloader/core/Makefile` compiles every `*.c` / `*.S` in `main/bootloader/core/`, `main/bootloader/core/usb/`, `main/bootloader/core/mon/` and
+`main/bootloader/core/fatfs/` with `-I main/bootloader/core/include -I svc`. Until the USB side lands, `main/bootloader/core/stubs_con.c` provides weak
 `con_*` / `mon_*` implementations; strong definitions replace them automatically.
-`./build.sh` (repo root) runs the build + tests in Docker on the remote host.
+`scripts/build.sh` (repo root) runs the build + tests in Docker on the remote host.
 
-Boot order (`svc/main.c`): plat/LED -> SD + FAT + log (never fatal) -> flash probe (never fatal) ->
+Boot order (`main/bootloader/core/main.c`): plat/LED -> SD + FAT + log (never fatal) -> flash probe (never fatal) ->
 `con_init()` (never fatal) -> `\SVC\CMD.TXT` -> `for (;;) { bg_poll(); mon_poll(); }`
 (`bg_poll()` calls `con_poll()`).
 

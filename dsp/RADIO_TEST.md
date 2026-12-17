@@ -1089,7 +1089,7 @@ Model (check.sh 13, cosim probe10): `0:a5c 1:ffb 2:004 3:004 4:000 5:003 6:001 7
 A frame is 34 edges, 70..110 ms. `dsp pins` prints only the first 64 edges, so one capture shows 1..2 frames: repeat `dsp pins 300`
 until all 16 indices were seen (about 20 times), or with the diag change below `dsp pins 2000` once.
 
-Diag change that would help (diag/m_boot.c edges_print): print all stored edges (`i < n && i < max`, drop the `i < 64u` limit),
+Diag change that would help (main/diag/m_boot.c edges_print): print all stored edges (`i < n && i < max`, drop the `i < 64u` limit),
 same format, six per line; 512 stored edges = ~15 frames of 10P per capture.
 
 | File | Size | CRC-32 | allow-list line |
@@ -1106,7 +1106,7 @@ Procedure: `fpga load icom`; `dsp load O705RX10P.LDR LOAD-OWN-IMAGE keep` (expec
 
 **08P on the radio** (`out/radio2/dsp_08P_probe.txt`): `FAILED ... HSK1 not high within 2 s of boot select 2, 0xe468 bytes, 6 pauses`;
 `dsp pins` 300 / 1000 / 300 ms: HSK0 = 1, HSK1 = 0, 0 edges; `dsp word 0x020000a0`: 0 edges.
-- Pauses: the loader (diag/m_boot_glue.h mb_sharc_ram) counts every HSK0 low it samples before HSK1 low. Our kernel drops HSK0 only
+- Pauses: the loader (main/diag/m_boot_glue.h mb_sharc_ram) counts every HSK0 low it samples before HSK1 low. Our kernel drops HSK0 only
   for zero-fill blocks, and the stream has none (tags 5 / 4 only); 06P's single pause was board_init's HSK0 drop, which 08P skips.
   So 6 pauses = all six 08P stages, the last one directly before `p8_arm`, then HSK1 low (seen).
 - After HSK1 low 08P executes only `BIT SET MODE1 IRPTEN; JUMP p8_main` and p8_main's loop, whose first frame needs nothing but
@@ -1226,7 +1226,7 @@ P / L / M / S = 1 marks what 03..07 started with.
 **Why 06 (2026-12-08 night)**: O705RX05A on the radio (`out/radio2/dsp_05A.txt`): `b858 bytes ..., 1 HSK0 pauses, HSK1 went low
 (boot accepted)`, then `FAILED: IF-DSP boot: HSK1 not high within 2 s of boot select 2, 0xb858 bytes, 1 pauses`. 05 reached the
 end of its start-up with interrupts on, but the word `020000A0` never arrived. Cause: the CPU link's word length.
-- The CPU's RSPI3 runs SPCMD0 = 0xE70C (ICOM fw FUN_20119304, `diag/../probes/dsp_common/dspfpga.h:412`, docs/DSP_FPGA_BOOT.md 3.5):
+- The CPU's RSPI3 runs SPCMD0 = 0xE70C (ICOM fw FUN_20119304, `main/probes/dsp_common/dspfpga.h:412`, docs/DSP_FPGA_BOOT.md 3.5):
   8-bit frames, SSLKP = 0, so SSL = DSPCS is negated after every byte.
 - Pins [C SM p81 crop 390 600 110 170, port symbols crop 900 560 200 50]: DSPCS = DPI_P06 (ball L4), DSPCK = DPI_P05 (K3),
   DSPR = DPI_P08 (L3), DSPX = DPI_P07. They go straight to the main-unit CPU sheet.
@@ -1329,7 +1329,7 @@ re-checked in the AD9266 / AD970x data sheets (CONVERTERS.md 10). B differs from
 byte 0 goes out in route 2 (ICOM: before HSK1 low) and the flash tags are not read. If the list cannot finish (no FPGA frame
 clock), B raises HSK1 after 0.5 s anyway and `7E 04` answers `fe4303..` (state 3).
 
-## Plan (console of firmware-main; commands as in `diag/m_boot.c`, `diag/M_IFDSP.md` 7)
+## Plan (console of firmware-main; commands as in `main/diag/m_boot.c`, `main/diag/M_IFDSP.md` 7)
 
 | # | Step | Expected | Abort if |
 |---|---|---|---|
@@ -1367,12 +1367,12 @@ After any abort: `ifdsp off`, `dsp load icom`, power cycle, check that ICOM's pr
 
 Not part of this test: transmit (`dsp_trx`), the IQ stream on the CPU side, C code.
 
-## Diag instrumentation if 06 also fails (proposal for the diag agent; NOT implemented here, diag/ is another agent's)
+## Diag instrumentation if 06 also fails (proposal for the diag agent; NOT implemented here, main/diag/ is another agent's)
 
 Today a failed `dsp load` puts the DSP back into reset at once, so nothing can be seen after the 2 s.
 
-1. `dsp load <file> LOAD-OWN-IMAGE keep`: in `diag/m_boot_glue.h` `mb_sharc_ram()` (and its caller `dsp_ifboot`,
-   `diag/t_dsp.c:255-264`), on a failure after "boot accepted" leave DRESD high, PWRS on and the FPGA configured. Record
+1. `dsp load <file> LOAD-OWN-IMAGE keep`: in `main/diag/m_boot_glue.h` `mb_sharc_ram()` (and its caller `dsp_ifboot`,
+   `main/diag/t_dsp.c:255-264`), on a failure after "boot accepted" leave DRESD high, PWRS on and the FPGA configured. Record
    that state, so that `dsp release` or the end of the session restores reset and rails. Only the reset at the failure
    path changes.
 2. `dsp pins <ms>`: sample P7_6 (HSK0) and P7_7 (HSK1) every 10 us for <ms> ms and print the edges with times. Read only,

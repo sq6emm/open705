@@ -4,7 +4,7 @@ Built by `tools/build_release.sh` into `out/release/<version>/`. Version scheme 
 Releases: 20261213v14 (first), 20261213v15 (review fixes, "Changes in 20261213v15"), **20261213v17** (last one run on
 :8099), **20261215v06** (built; compressed parts + size rule, see below; not yet on :8099). v17:
 product firmware 20261213v17 (IF-DSP 23O) + **bootloader 0.3 2236e436080f** (no ICOM code, XIP-verify fix,
-docs/BOOTLOADER.md "Bootloader 0.3") + the v15 installer (now built with the XIP fix of `svc/flash.c` too).
+docs/BOOTLOADER.md "Bootloader 0.3") + the v15 installer (now built with the XIP fix of `main/bootloader/core/flash.c` too).
 GPL-3: `NOTICE.txt` and `LICENSE-GPL-3.txt` lie next to the packages, and the same notice is inside both packages
 (installer text + NOTICE part).
 
@@ -34,8 +34,8 @@ gain + fixes + the charge manager; IF-DSP 25Q, FPGA OWN18T), sub-CPU 2.11 (crc `
 
 Two changes were needed to build it:
 1. **Size rule**: package B came out 25984 bytes over ICOM's verified aux_len 0x110000. The BOOTLDR part is now stored
-   LZSS-compressed too (142844 -> 96189 B; package B 1093584 B): `inst/policy.c pkg_check()` accepts PKG_T_LZSS on
-   BOOTLDR, `inst/main.c` decodes it straight into the 1 MiB image (rest FF) before every check it had; `mkrelease.py`
+   LZSS-compressed too (142844 -> 96189 B; package B 1093584 B): `main/installer/policy.c pkg_check()` accepts PKG_T_LZSS on
+   BOOTLDR, `main/installer/main.c` decodes it straight into the 1 MiB image (rest FF) before every check it had; `mkrelease.py`
    LZ_TYPES. Tests: rel-policy 128/128 (a compressed synthetic BOOTLDR accepted and decoded, the real bundle's BOOTLDR
    decodes to 'bootloader 0.3 2236e436080f'), rel-check 23/23 (BOOTLDR decoded == out/open705_bootloader.bin trimmed).
    The bootloader itself never reads the bundle (only the installer does), so radios on 0.3 are not affected.
@@ -84,7 +84,7 @@ never used. Fix:
    stays as it is (its body is already compressed); package A still carries the bootloader both in range 1 and inside
    package B (package B stays one self-contained file, identical in A and on its own).
 
-The installer change (inst/policy.c `pkg_part_get`, inst/main.c step 1) is covered by the host tests (rel-policy: real
+The installer change (main/installer/policy.c `pkg_part_get`, main/installer/main.c step 1) is covered by the host tests (rel-policy: real
 v06 bundle decoded under ASan, crafted and fuzzed compressed parts) and the release test; **it has not run on the target
 CPU yet**. Before v06 goes to the radio: on :8099 at least T1 (package B over the 0.3 mirror) and T5b (package A through
 ICOM 1.41's SD update), as for v17.
@@ -140,7 +140,7 @@ bootloader back), it has no console. Both paths were run on :8099 (T3d and M0-M2
 - `bl_min` compared with the running bootloader (was a tautology, review 2).
 - `stay()` dead end replaced by an endless retry loop with POWER short = retry, POWER 3 s = old bootloader back ->
   bootloader menu; a CPU fault during the write uses the same loop (review B4).
-- `check_bundle` -> `inst/policy.c pkg_check`: every part bounded inside the bundle, NUL-terminated texts, no duplicate
+- `check_bundle` -> `main/installer/policy.c pkg_check`: every part bounded inside the bundle, NUL-terminated texts, no duplicate
   parts; host fuzz tests under ASan (review 2, header parsing).
 - Release scan also over the decompressed bootloader body; MD5 public table reported apart (review 7).
 - Accurate ICOM statement instead of "contains NO ICOM code" (review 7); pre-install hash in README / manifest.
@@ -181,9 +181,9 @@ Both carry the same installer and the same parts:
 | firmware-main | `OPEN705_20261213v17.FWM` (`fw 20261213v17 34b4da2a27ab`, md5 `65206e46cdb6965e23964ba31a33b070`, IF-DSP 23O) [v15: `fw 20261213v15 d3bc25f73edc`, md5 `2cae55e53cf14a9061938c8c45ed6eae`]: TX_BUILD=1, EEP_WRITE_ENABLE=0, FPGA + IF-DSP built in |
 | sub-CPU firmware | open sub-CPU firmware 2.11 (`O705D1211D01`, CRC word `1955d083`, md5 `154dc04e57a2cfd817edb95f007fddc0`), flash 0x2000-0xFFFF of IC901 (STM32L051R8H6, service manual PDF p. 86) |
 | notice | GPL-3 notice, versions, source ids |
-| installer | `inst/` (this work): checks, writes what differs, restarts |
+| installer | `main/installer/` (this work): checks, writes what differs, restarts |
 
-The FPGA and IF-DSP images are not separate parts: they live inside firmware-main (`fw/images`) and the product loads
+The FPGA and IF-DSP images are not separate parts: they live inside firmware-main (`main/firmware/images`) and the product loads
 them from there at every receiver start. Nothing else is needed for a radio that comes up fully working: the EEPROM is
 not written by this firmware (EEP_WRITE_ENABLE=0), IC553 and the other chips are not touched.
 
@@ -233,9 +233,9 @@ image copies, fonts) byte for byte as ICOM's updater leaves it; ICOM's firmware 
 sub-CPU application by itself** because it finds a sub-CPU that is not `1.20-E00` (stock behaviour, see "Restore
 rule" below). From then on ICOM's own updater works again and accepts any official file.
 
-## What the installer does (inst/main.c)
+## What the installer does (main/installer/main.c)
 
-1. **Package check** - `inst/policy.c pkg_check()`: bundle header CRC, 3..6 parts, version / model texts
+1. **Package check** - `main/installer/policy.c pkg_check()`: bundle header CRC, 3..6 parts, version / model texts
    NUL-terminated, every part 16-aligned and **inside the bundle** (512 <= off, off + len <= bundle length, no 32-bit
    wrap), BOOTLDR / FWMAIN / SUBAPP once each, CRC-32 + SHA-256 of every part; then the firmware-main header (CRC-32 +
    SHA-256 of its payload; firmware-main / sub-CPU parts stored compressed - `PKG_T_LZSS`, since 20261215v06 - are first
@@ -252,7 +252,7 @@ rule" below). From then on ICOM's own updater works again and accepts any offici
    - flash 0x000000-0x0EFFFF identical to the package's image: nothing to write (the normal case);
    - otherwise the full build ids (`bootloader 0.2 70f2a8882957` -> `70f2a8882957`, not just "X.Y") are compared, and
      the bootloader is written **only** if (a) the build ids differ, (b) the package header carries the flag
-     `PKG_F_BL_UPDATE` "bootloader update allowed" (inst/pkg.h; **off in every normal release**, set only by
+     `PKG_F_BL_UPDATE` "bootloader update allowed" (main/installer/pkg.h; **off in every normal release**, set only by
      `BL_UPDATE_ALLOWED=1 tools/build_release.sh` / `mkrelease.py --allow-bl-update`, and `mkrelease.py check` fails a
      package with the flag unless it is given `--allow-bl-update` too), (c) the card holds `\OPEN705\ALLOW_BL.TXT`
      whose text (blanks / CR / LF around it ignored) is **exactly** the package's bootloader build id, and (d) the
@@ -262,7 +262,7 @@ rule" below). From then on ICOM's own updater works again and accepts any offici
 3. **Safety copy** - writes itself (its `.fwm` as it lies in flash) to the card as `\recovery.dat`, reads it back.
    An existing different `recovery.dat` (e.g. an ICOM file) is moved to `\recovery.sav` and put back at the end.
 4. **Sub-CPU** - reads the identity; if the open firmware with the package's CRC already runs: nothing. Otherwise the
-   update through the stock updater path (drv/subprog.c: FB A1/A2, `ICOM4075S`, our open RAM stub, only flash
+   update through the stock updater path (main/drivers/subprog.c: FB A1/A2, `ICOM4075S`, our open RAM stub, only flash
    0x2000-0xFFFF; ICOM's boot block 0x0000-0x1FFF is never written), two attempts, then identity + CRC checked.
 5. **Bootloader** - only when step 2 decided "write": the old region is copied to RAM (0x20600000) and compared,
    then the package's image is written as `blupdate` writes it (0x010000-0x0FFFFF, then block 0, 1 MiB compare;
@@ -360,11 +360,11 @@ refused). What it covers:
 
 ## Build
 
-    ./build_fw.sh                      # product firmware (if changed)
+    scripts/build_fw.sh                      # product firmware (if changed)
     tools/build_release.sh             # REL_VERSION=YYYYMMDDvNN for another number
 
 Inputs: `out/fw/OPEN705_<fwver>.FWM`, `out/open705_bootloader.bin` (= the radio's bootloader; BL_IMAGE= for another),
-`subcpu/out/open705_sub_diag.bin` (SUB_VERSION=0211), `inputs/705E140.dat` (header format + trailer only).
+`sub/out/open705_sub_diag.bin` (SUB_VERSION=0211), `inputs/705E140.dat` (header format + trailer only).
 `tools/mkrelease.py check A B ref` re-checks finished packages (also run by the build): structure, both re-decoded,
 modelled ICOM write over `inputs/dump1.bin`, and the scan for ICOM data (below).
 
@@ -379,9 +379,9 @@ public constant table (`PUBLIC_TABLES`: the RFC 1321 MD5 table) are listed as `p
 | Part | Bytes equal to ICOM data | What it is | Status |
 |---|---|---|---|
 | installer code | 0 | - | clean |
-| firmware-main | 784 | `tx_band` + `hamb` (fw/rtcore/tx_tab.c): stock band table data | RE data, allowed (owner rule 2026-12-09) |
-| sub-CPU | 224 | `lo_tab` (subcpu/subfw): PLL LO register table | RE data, allowed |
-| bootloader (region, body compressed) | 288 | start code RAM part (`boot/cpu.S`, flash 0x808-0x994): 172 bytes ARM's reference `cache_setway` loop, 60 bytes CP15 idioms (`tlb_inval`, `bp_inval`, `icache_inval`), **56 bytes the compiled loop of ICOM's `pwrk_poll`** (copied for identical timing) | **open item for the owner**: the 56 bytes are ICOM's compiled code; the statement in the packages names them. Present since bootloader 0.2 (on the radio since 2026-12-07); replacing them means a new bootloader build + `blupdate` |
+| firmware-main | 784 | `tx_band` + `hamb` (main/firmware/rtcore/tx_tab.c): stock band table data | RE data, allowed (owner rule 2026-12-09) |
+| sub-CPU | 224 | `lo_tab` (sub/subfw): PLL LO register table | RE data, allowed |
+| bootloader (region, body compressed) | 288 | start code RAM part (`main/bootloader/start/cpu.S`, flash 0x808-0x994): 172 bytes ARM's reference `cache_setway` loop, 60 bytes CP15 idioms (`tlb_inval`, `bp_inval`, `icache_inval`), **56 bytes the compiled loop of ICOM's `pwrk_poll`** (copied for identical timing) | **open item for the owner**: the 56 bytes are ICOM's compiled code; the statement in the packages names them. Present since bootloader 0.2 (on the radio since 2026-12-07); replacing them means a new bootloader build + `blupdate` |
 | bootloader body (decompressed) | 0 (+ 212 public) | 212 bytes inside the MD5 T table (`md5.o .rodata.T`, body 0x18dc0-0x18e94): public RFC 1321 constants | clean |
 | package A header | 0x38 bytes | ICOM's header format fields (version texts) | format, allowed |
 
@@ -399,7 +399,7 @@ JSON in `out/release_test_v17/scan/`):
 | bootloader 0.3 region (start code + decompressed body, with build/boot.sym, svc.sym, svc.map) | **CLEAN**, 0 findings | vectors 2, icom_id 1 (model key / tag = format data), public 3, fatfs 3, text 7, idiom 23 |
 | installer code (`--control`, no symbols) | 1 run | the ARM vector table `ldr pc, [pc, #0x18]` x 8 (+0x20, 33 bytes) = the vectors idiom (the tool allows it only at offset 0); idiom 15, text 3 |
 | firmware-main (`--control`; mapped to build/fw/fw.sym by hand) | 18 runs | vector table (1); `ldr r0, [pc]; bx lr` getters (`power_wake_name`, 16 B) and a `str r5, [r4, #n]` x 4 sequence (`dsp_ifboot`, 16 B) = compiler idioms; RE data tables `tx_band` 696 B, `hamb` 89 B, `cal_default` 404 B, `ax_t` 16 B, `xs` 22 B; power-of-2 / power-of-10 constant tables (`v_edge`, `v_dial`, 18-27 B, and two 18-23 B linear tables in the built-in image area); 6 runs of 16-18 B inside our font bitmap `ufb_dig_l` matching ICOM bitmap data by coincidence (mostly 00 / FF) |
-| sub-CPU 2.11 (`--control`; mapped to subcpu/build/subfw.elf) | 7 runs | RE data: `lo_tab` 224 B, `pll_tab` (3 runs, descending index tables), `range` 20 B, and two literal pools of STM32 register addresses / masks (`board_gpio_standby`, `spi_reset`, 16-21 B) |
+| sub-CPU 2.11 (`--control`; mapped to sub/build/subfw.elf) | 7 runs | RE data: `lo_tab` 224 B, `pll_tab` (3 runs, descending index tables), `range` 20 B, and two literal pools of STM32 register addresses / masks (`board_gpio_standby`, `spi_reset`, 16-21 B) |
 | NOTICE, package A header [0:0x64] | CLEAN | (the header's ICOM format fields are shorter than 16 B windows of ICOM's images) |
 
 Result: no ICOM instruction sequence anywhere in the package; what matches is format data, public tables, compiler
@@ -492,15 +492,15 @@ about 25 s there; plan 1-2 minutes on the radio).
 
 ### Offline suite
 
-**20261215v06** (2026-12-15): `./dk.sh t-rel-check python3 -u emu/test_release.py out/release/20261215v06` **23/23 PASS**
+**20261215v06** (2026-12-15): `scripts/dk.sh t-rel-check python3 -u emu/test_release.py out/release/20261215v06` **23/23 PASS**
 (19 + `a_layout_verified`, `size_rule_pack_refuses_oversize_b`, `size_rule_check_refuses_34_blocks`, `b_parts_compressed`;
-the first v06 build without the fix: 16/19). `./test_all.sh rel-policy` **123/123 PASS** (+ `t_lzss`: decoder, crafted
+the first v06 build without the fix: 16/19). `scripts/test_all.sh rel-policy` **123/123 PASS** (+ `t_lzss`: decoder, crafted
 compressed parts - flag on BOOTLDR / NOTICE, wrong magic, osz 0 / > 4 MiB / larger than the RAM buffer / longer or shorter
 than the stream, truncated stream, trailing bytes; the real v06 bundle's FWMAIN and SUBAPP decoded and checked by their
 own format, cut by one byte and osz + 1 refused; 50 000 fuzz runs seeded with a compressed part; every accepted fuzzed
 bundle also goes through `pkg_part_get` under ASan).
 
-`./test_all.sh rel-check` (`emu/test_release.py`, 16 tests; default = the newest `out/release/<ver>`): every build
+`scripts/test_all.sh rel-check` (`emu/test_release.py`, 16 tests; default = the newest `out/release/<ver>`): every build
 rule (`mkrelease.py check`), the `sdcard/` copy, package B as bootloader 0.2 checks it, the parts, corrupt part
 (re-sealed) / corrupt outer / corrupt container MD5 / wrong model key, the header fields equal to 705E141's, ICOM's
 write over the owner's dump (`model_untagged`), the block-0-first order that makes the package-A brick window; since
@@ -510,7 +510,7 @@ bootloader body in the ICOM scan (`scan_covers_decompressed_body`), the pre-inst
 (`manifest_bootloader_check`), crafted bundles refused by `parse_bundle` (`crafted_bundles_python`).
 20261213v15: **16/16 PASS** (the five new tests failed against v14 / the old tools first: 10/16).
 
-`./test_all.sh rel-policy` (`emu/inst/test_policy.c` + `inst/policy.c`, host gcc:13 with ASan + UBSan, 94 checks):
+`scripts/test_all.sh rel-policy` (`emu/inst/test_policy.c` + `main/installer/policy.c`, host gcc:13 with ASan + UBSan, 94 checks):
 build-id parsing; `bl_decide` (identical / flag off with and without token / no token / wrong, partial, upper-case,
 two-line, "X.Y" tokens / same id other bytes / older X.Y / the bl_min case the v14 tautology let through / unreadable
 versions); `bl_write_loop` (500 failed rounds without giving up, POWER held -> old image back, failed put-back -> new
@@ -528,7 +528,7 @@ heap-buffer-overflow, i.e. the fuzz does see the bound the review found missing.
 2. Package A's brick window: ICOM's updater writes our block 0 first; a power cut until blocks 1-2 (the bootloader
    body) are written as well leaves a radio that does not start (programmer). 3 blocks, about 1-2 s. DC + battery.
 3. The installer has run only on the emulator. On the radio its pieces have run in other images (bootloader flash
-   code `svc/flash.c`, the sub-CPU updater `drv/subprog.c` in the diagnostics, `lcd.c`), not this combination.
+   code `main/bootloader/core/flash.c`, the sub-CPU updater `main/drivers/subprog.c` in the diagnostics, `lcd.c`), not this combination.
 4. Bootloader write by the installer: since 20261213v15 only with the package flag (off in normal releases) + the
    token file + different build ids. When it happens: one copy, power cut = programmer; the unexplained "verify (XIP)
    mismatch" of the first `blupdate` on the radio (docs/STATUS.md 2026-12-07; review: dummy XIP read at 0x18010000 =
@@ -552,7 +552,7 @@ heap-buffer-overflow, i.e. the fuzz does see the bound the review found missing.
     ran (its card mount is not refreshed): use POWER 3 s at power-on in that case.
 11. A cut at the very end of step 6/7 can leave `recovery.dat` (= package B) on the card. Harmless (the bootloader
     only uses it on a missing firmware-main or POWER 10 s); delete it or let the next install retire it.
-12. Code review of `inst/main.c` (2026-12-13): five low-severity items. Fixed in 20261213v15: the `h->len` bound in
+12. Code review of `main/installer/main.c` (2026-12-13): five low-severity items. Fixed in 20261213v15: the `h->len` bound in
     safety_copy (`FWM_REGION_LEN - 256`), the NUL guard of the bootloader `version[32]` field (and of the package
     version on the screen), `in_log` set in fault_c. Still open (practically unreachable):
     - when safety_copy is skipped, safety_retire can still rename someone else's `recovery.dat`;
@@ -561,12 +561,12 @@ heap-buffer-overflow, i.e. the fuzz does see the bound the review found missing.
     run, through 0.2's `blupdate` - the very code that failed 10/10 at block 0x010000 on the radio on 2026-12-07 ("verify
     (XIP) mismatch"; 0.2 has no XIP fix, the fix is in 0.3 and in the v17 installer). If that happens again: the region
     may be mixed - do NOT power off, run `blupdate` again in the same session (it skips identical blocks; the second run
-    passed on 2026-12-07). The diagnostic `probes/xipcheck` for 0.2 (docs/BOOTLOADER.md) can prove the cause on the
+    passed on 2026-12-07). The diagnostic `main/probes/xipcheck` for 0.2 (docs/BOOTLOADER.md) can prove the cause on the
     scratch block first. The `_UPD_WITH_BL03` path uses the 0.3 flash code (with the fix) but has no console retry.
 15. The 0.3 start code's POWER-key window (`pwrk_still_down`) is bounded by the stock sample count, not by time; on the
     radio it should be close to stock (docs/BOOTLOADER.md) - check that "POWER 3 s = menu" still works after step 1.
 13. **Open item (reviewer recommendation, not changed - the bootloader stays as it is in this work): Restore ICOM
-    accepts non-official files.** `svc/icom.c:157-159` only logs whether the container MD5 is on the built-in list
+    accepts non-official files.** `main/bootloader/core/icom.c:157-159` only logs whether the container MD5 is on the built-in list
     (`official_md5.h`; 705E141 is not on it). Any container with a valid MD5, the A/B tag, the 0x9C0000 / 0xC00000 /
     0x3C0000 layout and the right model key passes - e.g. `out/705_SVC_v1.dat` (built from 705E140 with the tag kept)
     would be written over the bootloader as an "ICOM file". Recommendation for the next bootloader build: refuse a
@@ -578,7 +578,7 @@ heap-buffer-overflow, i.e. the fuzz does see the bound the review found missing.
 
 The radio runs open705 already, so: **package B**, from the bootloader menu, with the owner watching, on DC +
 battery. Only firmware-main differs (sub-CPU 2.11 and bootloader 70f2a8882957 are identical and are skipped), so
-the flash writes are the same kind as every `fwinstall` since 2026-12-10, done by the same `svc/flash.c` code. The
+the flash writes are the same kind as every `fwinstall` since 2026-12-10, done by the same `main/bootloader/core/flash.c` code. The
 new element is the installer itself; if it refuses or faults, the radio ends in the bootloader menu with the
 installer as firmware-main, and `\recovery.dat` = the previous `OPEN705_20261213v14.FWM` + item 2 brings the
 product back. Package A should be tried on hardware only when a stock radio has to be converted - and if the owner

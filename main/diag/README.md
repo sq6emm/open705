@@ -9,14 +9,14 @@ USB CDC console and `\DIAG\REPORT.TXT` (driver trace: `\DIAG\LOG.TXT`).
 bootloader 0.2: 34 PASS, 2 FAIL that are QEMU model limits and are WARN since 0.3). Everything else is evidence
 from the Unicorn harness (`emu/diag/`), whose device models were written from the QEMU device sources.
 
-    ./build_diag.sh                          # Docker; prints the md5 of out/open705_diag.fwm (always a clean build)
-    ./test_all.sh diag                       # the 19 suites of emu/diag/ in parallel; logs in out/test_all/
-    ./dk.sh t python3 emu/diag/test_diag.py  # one suite by hand (test_subdiag: ~12 min)
+    scripts/build_diag.sh                          # Docker; prints the md5 of out/open705_diag.fwm (always a clean build)
+    scripts/test_all.sh diag                       # the 19 suites of emu/diag/ in parallel; logs in out/test_all/
+    scripts/dk.sh t python3 emu/diag/test_diag.py  # one suite by hand (test_subdiag: ~12 min)
 
-Shared code comes from the bootloader's tree unchanged (`svc/`, `probes/`); the two files kept in the
-diagnostics' own variant are in `diag/lib/` (see `lib/README.md`). The sub-CPU firmware embedded for
-`subflash diag` (`sub_diag_image.bin`) is built from `subcpu/`; `tools/sync_sub_image.sh` checks that the
-two are the same and `tools/sync_sub_image.sh --update` refreshes the copy here after a change in `subcpu/`.
+Shared code comes from the bootloader's tree unchanged (`main/bootloader/core/`, `main/probes/`); the two files kept in the
+diagnostics' own variant are in `main/diag/lib/` (see `lib/README.md`). The sub-CPU firmware embedded for
+`subflash diag` (`sub_diag_image.bin`) is built from `sub/`; `tools/sync_sub_image.sh` checks that the
+two are the same and `tools/sync_sub_image.sh --update` refreshes the copy here after a change in `sub/`.
 
 ## Start and console
 Entry = load address, ARM state; any mode (it masks IRQ/FIQ itself and sets its own stacks), so both the
@@ -77,7 +77,7 @@ the automatic run is skipped once.
 Rails other than PWRS are in use by the image itself (console, SD, LCD), so they are reported, not toggled.
 
 ### Receive path (0.6): `band`, `bpf`, `lpf`, `preamp`, `att`, `rfpath`, `rfoff`
-Bit map, sources, confidence and the frames of every row: **`diag/RF_PATH.md`**. Code: `diag/rf_path.c`.
+Bit map, sources, confidence and the frames of every row: **`main/diag/RF_PATH.md`**. Code: `main/diag/rf_path.c`.
 
     band 7.074          stock receive frames of the row that holds 7.074 MHz (a decimal point = MHz)
     band 6              table row 6 (a plain number 0..28 = row)
@@ -107,10 +107,10 @@ The frame `FC 1A 01 FE` (TX enable byte) is an ASSUMPTION: the stock frame that 
 
 ### Sub-CPU firmware: `subflash` (never part of `run all`)
 `subflash check` reports the embedded image, the identity and (open firmware) version + flash CRC; it writes nothing.
-`subflash diag REPLACE-SUB-FIRMWARE` installs the embedded open sub-CPU diagnostic firmware (`diag/sub_diag_image.bin`,
-built from `subcpu/` of this tree), `subflash icom <path.dat> REPLACE-SUB-FIRMWARE [openstub]` puts ICOM's application back
+`subflash diag REPLACE-SUB-FIRMWARE` installs the embedded open sub-CPU diagnostic firmware (`main/diag/sub_diag_image.bin`,
+built from `sub/` of this tree), `subflash icom <path.dat> REPLACE-SUB-FIRMWARE [openstub]` puts ICOM's application back
 from an official firmware file on the SD card (default: with ICOM's own RAM stub from that file). Both go through ICOM's
-boot block updater (`diag/subprog.c`); only 0x2000-0xFFFF is programmed (checked in `subflash.c` and again in
+boot block updater (`main/drivers/subprog.c`); only 0x2000-0xFFFF is programmed (checked in `subflash.c` and again in
 `subprog.c`), the boot block is never written. Without the exact word nothing is sent. The same on the LCD page
 SUB-CPU (buttons CHECK / INSTALL DIAG / RESTORE ICOM = `\DIAG\SUB.DAT`; the two installs need a second touch within 5 s).
 After a failure the text says whether the application is still there; if not, the boot block updater stays reachable
@@ -122,25 +122,25 @@ Emulation: `emu/diag/test_subdiag.py` (main firmware against the real boot block
 EEPROM writes, charger writes, flash program/erase of any flash (except the sub-CPU application by `subflash`), SCTXS/TRAS high or DMSTB/DPSTB driven
 LOW outside group tx (0.6: both are held HIGH = inactive while the receive path has RESL high), ESTA low, RESL high outside
 group tx and the receive path, a DAC word outside group tx, sub-CPU frames outside the allow-list
-(`diag/subcpu.c`), HIZS / SCRES (except inside `subflash`) / MD_BOOT2 / REFV / WLAN-flash pins. The harness flags each as a violation.
+(`main/drivers/subcpu.c`), HIZS / SCRES (except inside `subflash`) / MD_BOOT2 / REFV / WLAN-flash pins. The harness flags each as a violation.
 
 ### UNKNOWN - not tested (listed after every `run all`)
 fan/thermal actuator, fuel gauge (BAT_TX/RX), HIZS, PSVS, SCEN, MD_BOOT2, USB_INT, REFV trim, PCM2901.
-(Closed 2026-12-08, `subcpu/PARITY.md`: sub-CPU report bytes 0x0F-0x1E are always zero in ICOM's application
+(Closed 2026-12-08, `sub/PARITY.md`: sub-CPU report bytes 0x0F-0x1E are always zero in ICOM's application
 (0x0800328C); command bytes 0x16-0x19 do not exist - its command struct is 22 bytes and a higher offset drops the frame.)
 
 ## Sources reused
-Unchanged, compiled in: `svc/{util,sha256,sdhi,diskio}.c`, `svc/fatfs`, `svc/usb/usb0.c` (by inclusion),
-`probes/common/{lcd,rails}.c`, `probes/panel/touch.c`, `probes/dsp_boot/main.c` + `dsp_common/dspfpga.h`,
-`probes/audio_common/{dsplink,aud}.c` (by inclusion).
-Copied and changed: `diag/subcpu.c` (from `probes/common/subcpu.c`: allow-list also takes `FC 0D 08 FE` and,
-in an armed tx test only, the frames `diag_tx_frame_ok()` accepts); `diag/qspi.c` (read-only part of
-`svc/flash.c`); `diag/start.S` (from `svc/start.S`). New from the notes: `diag/rf_bus.c` (RX_CONTROL 5.2).
+Unchanged, compiled in: `main/bootloader/core/{util,sha256,sdhi,diskio}.c`, `main/bootloader/core/fatfs`, `main/bootloader/core/usb/usb0.c` (by inclusion),
+`main/probes/common/{lcd,rails}.c`, `main/probes/panel/touch.c`, `main/probes/dsp_boot/main.c` + `dsp_common/dspfpga.h`,
+`main/probes/audio_common/{dsplink,aud}.c` (by inclusion).
+Copied and changed: `main/drivers/subcpu.c` (from `main/probes/common/subcpu.c`: allow-list also takes `FC 0D 08 FE` and,
+in an armed tx test only, the frames `diag_tx_frame_ok()` accepts); `main/drivers/qspi.c` (read-only part of
+`main/bootloader/core/flash.c`); `main/diag/start.S` (from `main/bootloader/core/start.S`). New from the notes: `main/drivers/rf_bus.c` (RX_CONTROL 5.2).
 
 Since milestone M0 of the product firmware (docs/PRODUCT_FW_PLAN.md 1.2, 2026-12-09/10) the hardware drivers live in
-`../drv/`, shared with the product firmware `../fw/`: `bootconf.c`, `qspi.c`, `subcpu.c` + `sub_diag.h`, `subprog*.{c,h}`
+`../drivers/` (main/drivers/), shared with the product firmware `../firmware/`: `bootconf.c`, `qspi.c`, `subcpu.c` + `sub_diag.h`, `subprog*.{c,h}`
 + `subprog_stub_blob.h`, `rf_bus.{c,h}`, `i2c.{c,h}`, `dsp_link_inc.c`, `dsp_aud_inc.c` (moved, not copied; the paths
-`diag/<file>` above mean `drv/<file>` now). `Makefile` compiles them exactly as before (VPATH / -I../drv, link order by
+`main/diag/<file>` above mean `main/drivers/<file>` now). `Makefile` compiles them exactly as before (VPATH / -I../drivers, link order by
 file name); proof: the tree after the move built with DIAG08L's ids gives DIAG08L byte for byte (md5 05e4e82c...).
 
 ## Changes in 0.2 / 0.3
@@ -168,7 +168,7 @@ file name); proof: the tree after the move built with DIAG08L's ids gives DIAG08
 
 - **`subflash icom <path>` failed with "FatFs error 1: card not readable"** and left the SD side dead until a reboot
   (`run sd`: "create SDTEST.BIN: FatFs error 1"). Cause: `subflash.c` used FatFs without `fsg.h`, so its `f_open` /
-  `f_lseek` / `f_read` did not arm the 20 s call deadline of `svc/diskio.c`; with the last SD call more than 20 s ago the
+  `f_lseek` / `f_read` did not arm the 20 s call deadline of `main/bootloader/core/diskio.c`; with the last SD call more than 20 s ago the
   first sector read hit the stale deadline and latched `fs_timed_out`. Fixed by the include. Emulation test `realpath`
   (`emu/diag/test_subdiag.py`): 1 GiB FAT32 card with 4 KiB clusters, `/IC-705/705E140/705E140.dat` (12279020 bytes,
   fragmented), 25 s pause before each command; a missing file leaves the card usable.
@@ -186,7 +186,7 @@ file name); proof: the tree after the move built with DIAG08L's ids gives DIAG08
   Every SD user (`run sd`, `subflash icom`, the file writer) calls `sd_use()` first; it also re-initialises when the
   last transfer failed or timed out (card state unknown). `sd` retries once after such a failure. Without a card
   `sd` is SKIP "no card in the slot" at once. If a card works at start-up while card-detect reads "absent",
-  card-detect is ignored for the session (logged). No change in `svc/`.
+  card-detect is ignored for the session (logged). No change in `main/bootloader/core/`.
 - **LCD page INPUTS** (`inputs.c`; the page after SUB-CPU - since the merge GPS follows it in the cycle; NEXT PAGE / POWER short / console `page inputs`, `page <n>`): live
   key bitmap + names, the four ladders, POWER key, encoders A/B/C and main dial (counts since the page was
   entered), touch position and pen state, PTT / SEND-in / TCON / EKEY levels, key dot / dash and mic U/D (ADC).
@@ -212,14 +212,14 @@ file name); proof: the tree after the move built with DIAG08L's ids gives DIAG08
 - The stock DAC words after RESL (set-up `009` / `FFC` / `FFF`, zero to 16 channels) are **not** sent: the DACs stay in
   their reset state and are never selected.
 - `rfbus` is unchanged (RESL low) and now starts from `rfoff`, like every test.
-- Renamed for the merge into the main tree (clash with `svc/svc.h` names there): `led_mode` -> `diag_led_mode`,
+- Renamed for the merge into the main tree (clash with `main/bootloader/core/svc.h` names there): `led_mode` -> `diag_led_mode`,
   `key_since` -> `diag_key_since`. No behaviour change.
 
 ## Merged tree `open705_all` (still 0.6)
 
-(Since 2026-12-06 this is `diag/` + `emu/diag/` of the one open705 tree, next to the bootloader and the
-sub-CPU firmware (`subcpu/`); `open705_all` and `open705_sub` were the work trees before. Where sources and documents
-say `open705_sub` (the former sub-CPU work tree), read `subcpu/`. Source comments were left as they are: some of them
+(Since 2026-12-06 this is `main/diag/` + `emu/diag/` of the one open705 tree, next to the bootloader and the
+sub-CPU firmware (`sub/`); `open705_all` and `open705_sub` were the work trees before. Where sources and documents
+say `open705_sub` (the former sub-CPU work tree), read `sub/`. Source comments were left as they are: some of them
 are text inside the image.)
 
 One tree from three: diagnostics 0.6 with the modules bt, dvdsp, ifdsp, wlan, gps, power, tx and the open sub-CPU firmware 2.00

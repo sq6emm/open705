@@ -1,4 +1,4 @@
-# ifdsp/selache: can the open SHARC+ toolchain "Selache" compile C for our ADSP-21478?
+# dsp/selache: can the open SHARC+ toolchain "Selache" compile C for our ADSP-21478?
 
 Time-boxed assessment with an experiment, 2026-12-07. Offline only; nothing here has run on a radio.
 
@@ -14,7 +14,7 @@ scaling done by SHARC+ hardware) is spread through the whole compiler.
 | File | What |
 |---|---|
 | `Dockerfile`, `docker.sh` | image `open705-selache:1` (= `rust:1-slim` + label `owner=claude`, 929 MB); `./docker.sh <task> <cmd>`: throw-away container, no network, cargo home / target under `out/ifdsp/selache` |
-| `tests/` | `fir.c sm.c extra.c main.c` (unchanged copies of `ifdsp/cc/tests`; C99 needed no change), `fir2.c` (code-quality probes) |
+| `tests/` | `fir.c sm.c extra.c main.c` (unchanged copies of `dsp/cc/tests`; C99 needed no change), `fir2.c` (code-quality probes) |
 | `dump.sh`, `discmp.py` | compile for both encodings, dump code sections (`seldump`), decode every word with OUR `sdis.py` and compare with Selache's text |
 | `fix2147x.py` | EXPERIMENT: rewrites selcc's assembly text for a word-addressed core ("sparse byte model", below) |
 | `sel2sht.py` | EXPERIMENT: minimal linker, ISA `.doj` objects -> `sharc_run` SHT1 file + map |
@@ -33,7 +33,7 @@ scaling done by SHARC+ hardware) is spread through the whole compiler.
 
 Output: `out/ifdsp/selache/` (`src/` upstream clone, `target/` 117 MB,
 `cargo-home/`, `cargo-test.log`, `t/isa`, `t/visa`, `t/run`, `t/quality`, own copy of `sharc_run`).
-Nothing under `ifdsp/` outside this directory was written.
+Nothing under `dsp/` outside this directory was written.
 
 ## 1. The project (verified)
 
@@ -79,7 +79,7 @@ Nothing under `ifdsp/` outside this directory was written.
 
 ## 3. Selache's output against our disassembler and emulator
 
-Same three test programs as `ifdsp/cc` (no source change). 757 instructions.
+Same three test programs as `dsp/cc` (no source change). 757 instructions.
 
 **(a) `sdis.py` against Selache's own listing** (`out/ifdsp/selache/t/discmp_isa.txt`, `discmp_visa.txt`):
 
@@ -160,7 +160,7 @@ Nothing was posted.
 
 ## 6. Recommendation
 
-1. **Now: stay with g21k for control code** (`ifdsp/cc`): it has the chip's own data model, its
+1. **Now: stay with g21k for control code** (`dsp/cc`): it has the chip's own data model, its
    pointers are our kernels' pointers, and it runs today. Signal kernels stay hand-written.
 2. **Do not port Selache now.** The cost is months, the gain for control code is about 30 % fewer
    instructions and C99; the signal kernels would stay in assembly either way.

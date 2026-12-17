@@ -1,4 +1,4 @@
-# M_TXMOD - modulated transmit (`diag/m_txmod.c`)
+# M_TXMOD - modulated transmit (`main/diag/m_txmod.c`)
 
 Module `m_txmod` gives the transmit module (`m_tx.c`, `M_TX.md`) what a real transmission needs per mode: the IF-DSP
 words of USB / LSB / CW / AM / FM (RTTY: derived, see 9), a modulation source (microphone through the DSP, or audio made by

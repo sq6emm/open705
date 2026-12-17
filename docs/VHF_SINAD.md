@@ -27,7 +27,7 @@ at 64.512 − IF = 25.16..26.16 MHz) → our DDC (NCO = 25.162 MHz + f mod 1 MHz
 | **Output word** (24 bit; ×2 ×0.562) | quantisation floor at about −140 dBFS | not the limit |
 | **IF position on the filter edge** | with 1 MHz LO steps, f mod 1 MHz = 0 puts the IF at 39.35 MHz (LPF fc) and f mod 1 MHz → 1 MHz puts it at 38.35 MHz (HPF fc): up to 3 dB less signal at the edges. Noise after the filter drops too, so SINAD loses about 0..3 dB at a high level and more only near the sensitivity limit | small; measurable (M2) |
 | **ADC sample-clock phase noise** | the IF is undersampled: clock phase noise transfers to the signal scaled by 20 log(IF / fs) = −4.4 dB at 38.85 MHz (on HF at 7 MHz: −19 dB). So the TCXO / IC416 clock path weighs about 15 dB more at VHF than on HF | possible contributor; same hardware as ICOM |
-| **First LO (LMX2571)** | the sub firmware writes ICOM's register set (subcpu/PARITY.md: start table, LO registers, "done (compared)"); loop filter and VCO are hardware. Fractional-N spurs and near-in phase noise grow with N: +9.5 dB from 144 to 432 MHz (20 log 3) | the most likely limit at 432 MHz, identical to stock |
+| **First LO (LMX2571)** | the sub firmware writes ICOM's register set (sub/PARITY.md: start table, LO registers, "done (compared)"); loop filter and VCO are hardware. Fractional-N spurs and near-in phase noise grow with N: +9.5 dB from 144 to 432 MHz (20 log 3) | the most likely limit at 432 MHz, identical to stock |
 | **Clock combs** (docs/BIRDIES.md: CPU 10 / 12 / 48 MHz families, DC-DC) | only on specific frequencies | exclude by choosing test frequencies off the combs |
 | **DC-DC sync** | with sync on: 3.072 MHz, and from OWN18 1.152 MHz | power-save sidebands are gone (31.8 → 57.5 dB on HF) |
 

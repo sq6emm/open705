@@ -1,8 +1,8 @@
 # USB console, debug monitor and GDB stub of the service image
 
-Scope: `svc/usb/` (USB0 function driver + CDC-ACM), `svc/mon/` (console, memory access, block
+Scope: `main/bootloader/core/usb/` (USB0 function driver + CDC-ACM), `main/bootloader/core/mon/` (console, memory access, block
 transfer, load-and-run, GDB remote stub, fault recovery), `emu/usbmodel/` (controller model, host,
-tests), `tools/gdbtool/` (PC side). Contract with the core: `svc/include/con.h`, `plat.h`.
+tests), `tools/gdbtool/` (PC side). Contract with the core: `main/bootloader/core/include/con.h`, `plat.h`.
 
 Status: verified in emulation only (`emu/usbmodel/test_usbmon.py`, 9 tests; evidence of the last
 run in `emu/usbmodel/evidence/usbmon_evidence.txt`, a new run writes `out/usbmon_evidence.txt`).

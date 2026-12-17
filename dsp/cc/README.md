@@ -1,4 +1,4 @@
-# ifdsp/cc: g21k (GCC 2.3.3 for the ADSP-21k) as a C compiler for the ADSP-21478
+# dsp/cc: g21k (GCC 2.3.3 for the ADSP-21k) as a C compiler for the ADSP-21478
 
 Experiment of 2026-12-07. Offline only; nothing here has run on a radio.
 
@@ -30,7 +30,7 @@ kernels themselves.
 
 Output: `out/ifdsp/cc/` (`bin/`, `build/` = patched tree and objects,
 `t/` = `.s`, `cprog.inc`, `prog.lst`, `prog.dis`, `run.txt`, `ref.txt`; own copy of `sharc_run`).
-Nothing under `ifdsp/` outside `cc/` is written; the tools and core sources are only read.
+Nothing under `dsp/` outside `cc/` is written; the tools and core sources are only read.
 
 ## 1. Build
 
@@ -165,7 +165,7 @@ treatment; sasm is case-insensitive (`Foo` and `foo` collide: reported); compile
 "believed", not verified, by its own README: keep C modules covered by host-compared tests as
 here; no debugger support (`.def` lines are dropped).
 
-To make it a routine optional step of `ifdsp/build.sh` (done 2026-12-07, see section 8; kept for the record):
+To make it a routine optional step of `dsp/build.sh` (done 2026-12-07, see section 8; kept for the record):
 1. `build.sh`: if `out/ifdsp/cc/bin/cc1` exists, run `cpp | cc1 | g21k2sasm.py` for `src/*.c`
    into `out/ifdsp/rx/c_code.inc`, included by `dsp_rx.asm`; skip otherwise.
 2. `cc_init` from `rt/crt0.asm` into the program start; a `CALL_C` stub and an ISR wrapper;

@@ -1,7 +1,7 @@
 # Module m_ifdsp: IF-DSP + FPGA signal chain in RECEIVE
 
-Files: `diag/m_ifdsp.c`, `m_ifdsp.h` (API), `m_ifdsp_rows.h` (test rows), `drv/ifdsp.c` (the command link: word sender + resend insurance, block the DSP has, status poll, scope
-frame reader, 7E 00 query, PLL-lock wait / watch; M1.2), `drv/dspfpga.c` (bring-up entry points `mif_bringup` / `mif_teardown`), tests `emu/diag/test_m_ifdsp.py`. Console prefix `ifdsp`, test group `m_ifdsp`.
+Files: `main/diag/m_ifdsp.c`, `m_ifdsp.h` (API), `m_ifdsp_rows.h` (test rows), `main/drivers/ifdsp.c` (the command link: word sender + resend insurance, block the DSP has, status poll, scope
+frame reader, 7E 00 query, PLL-lock wait / watch; M1.2), `main/drivers/dspfpga.c` (bring-up entry points `mif_bringup` / `mif_teardown`), tests `emu/diag/test_m_ifdsp.py`. Console prefix `ifdsp`, test group `m_ifdsp`.
 
 State before this module: FPGA configured, SHARC booted with ICOM's DSP image, identity read, one beep
 (tests `fpga`, `ifdsp`, `beep`). This module adds the receiver control: everything the main CPU sends to make the
@@ -22,7 +22,7 @@ Confidence marks: **V** value seen on the wire from ICOM's firmware (boot trace 
 | mode tables | 0x2030C02D (word 22 code per mode), 0x2030C038 (rows: base mode, flags) |
 | words stepped per control over CI-V with ICOM's firmware | `dsp_mock.md` 4, 8, 10.1 (local RE notes, not published) |
 | earlier write-up of the receive words | `docs/RX_CONTROL.md` |
-| FPGA tuning word rule | stock sub-CPU firmware 0x0800247A; open sub firmware command FD 14 (`diag/sub_diag.h`) |
+| FPGA tuning word rule | stock sub-CPU firmware 0x0800247A; open sub firmware command FD 14 (`main/drivers/sub_diag.h`) |
 
 ## 2. Link
 
@@ -40,7 +40,7 @@ Reply class = top nibble. [V, C]
 
 ## 3. Start-up sequence (what `ifdsp on` sends) [V: identical to the trace except where noted]
 
-1. FPGA configuration and SHARC boot (`drv/dspfpga.c`; boot-select words `02000030 02000090 020000A0`).
+1. FPGA configuration and SHARC boot (`main/drivers/dspfpga.c`; boot-select words `02000030 02000090 020000A0`).
 2. Default block, 27 words: `00000000 01000200 020000A0 11000000 13000000 20000000 22000000 2300FF00 24000000
    25000000 27000000 4007BDEF 41000000 42000000 43000000 44000000 45000000 46000000 50000000 51000000 52000000
    57000000 58000000 59000000 61000000 62000000 71000000`.

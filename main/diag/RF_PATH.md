@@ -1,6 +1,6 @@
 # IC-705 receive path: RF-unit and PA-unit shift registers (diag 0.6)
 
-What `diag/rf_path.c` sends, where every value comes from, and how sure it is. **Emulation only: nothing here
+What `main/diag/rf_path.c` sends, where every value comes from, and how sure it is. **Emulation only: nothing here
 has run on a radio.** Receive only: no transmit function is described or implemented here.
 
 ## 1. Sources and what "confirmed" means

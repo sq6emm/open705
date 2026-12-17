@@ -112,7 +112,7 @@ stock code. Residual risks are stated in section 5 - read them before starting.
 
 1. **Observe only:** the console works (`info`) or `\SVC\LOG.TXT` has the expected lines (section 7).
    Then run the USB acceptance check on the PC: `python3 tools/hw_usb_check.py --wait 60 -o usb_check.txt`
-   (needs pyserial and access to the port, see `svc/usb/README.md`). It writes only user RAM and tells
+   (needs pyserial and access to the port, see `main/bootloader/core/usb/README.md`). It writes only user RAM and tells
    whether the link itself can be trusted (packet tails, 64-byte multiples, a 100 kB transfer checked
    by the radio's CRC). `WARN` on `link` = the D+ pull-up was forced (VBUS0 sense path); `FAIL` =
    do not rely on USB transfers, keep the report and the `usb:` lines of `LOG.TXT`.

@@ -4,21 +4,21 @@ Condensed from the planning agent's report. PRODUCT_FW_PLAN §7 M4 is the parent
 
 ## Facts
 
-- **USB:** fw/rtcore/usbcon.c includes diag/lib/usb0.c (polled, FS, one CDC ACM on pipes 1/2/6). No composite, no IAD, no isochronous.
+- **USB:** main/firmware/rtcore/usbcon.c includes main/diag/lib/usb0.c (polled, FS, one CDC ACM on pipes 1/2/6). No composite, no IAD, no isochronous.
   - USB audio is the separate PCM2901 codec on hub port 4; our IF-DSP already sends RX audio to it (R.usb_af=1).
   - TX USB MOD is muted (word 58 byte 2 = 0 in tx.c).
 - **emu/usbmodel:** maps any endpoint to any pipe. host.py assumes EP1/EP2 and interface 0.
 - **API:**
   - LEASE is h_notimpl, and rt_event() feeds only api_app.
   - SETTINGS_PUT writes the EEPROM block, so external ports must be refused it.
-  - **SAFETY HOLE:** fw/app/radio.c:442 sends TX_HEARTBEAT whenever rad_tx_st==2 && !rad_tx_src. The RT-core must tie the PTT lease to the port that keyed.
-- **WLAN:** diag/m_wlan.c is self-contained.
+  - **SAFETY HOLE:** main/firmware/app/radio.c:442 sends TX_HEARTBEAT whenever rad_tx_st==2 && !rad_tx_src. The RT-core must tie the PTT lease to the port that keyed.
+- **WLAN:** main/diag/m_wlan.c is self-contained.
   - Its static power_off() clashes with rt.h, so the including file must not include rt.h.
   - wlan_connect() blocks until DHCP is done.
   - m_wlan_app.c refuses the SD card while PWRS is on.
   - Emulator model: emu/diag/models/cc3120_net.py.
   - On the radio only power-up and the version read have run.
-- **BT:** diag/m_bt.c, emulator only. SPP carries FE FE..FD = native CI-V, but needs pairing. Stretch goal.
+- **BT:** main/diag/m_bt.c, emulator only. SPP carries FE FE..FD = native CI-V, but needs pairing. Stretch goal.
 
 ## USB decision
 
@@ -30,7 +30,7 @@ Condensed from the planning agent's report. PRODUCT_FW_PLAN §7 M4 is the parent
 
 ## Step 0 (coordinator)
 
-- fw/rtcore/ext.h:
+- main/firmware/rtcore/ext.h:
   - `struct ext_link{name, up, read, write, space}`
   - `struct ext_sess{link, proto, api_port*, lease_until, keyed, last_rx, policy}`
   - ext_open/ext_cmd/ext_event/ext_poll, civ_rx/civ_poll, usbcdc_read/write/space/connected(fn), usbcdc_rts(fn)
@@ -39,7 +39,7 @@ Condensed from the planning agent's report. PRODUCT_FW_PLAN §7 M4 is the parent
 
 ## WP-A: USB composite + CI-V engine
 
-**Files:** fw/rtcore/usbcdc.c (fork of usb0.c; diag/svc unchanged), usbcon.c, civ.c, emu/usbmodel/host.py (backward-compatible defaults), test_fw_usb2.py, test_fw_civ.py.
+**Files:** main/firmware/rtcore/usbcdc.c (fork of usb0.c; main/diag and main/bootloader/core unchanged), usbcon.c, civ.c, emu/usbmodel/host.py (backward-compatible defaults), test_fw_usb2.py, test_fw_civ.py.
 
 **USB:**
 - Pipes: 1 = EP1 OUT, 2 = EP2 IN, 6 = EP3 INT (function 0); 3 = EP4 OUT, 4 = EP5 IN, 7 = EP6 INT (function 1).
@@ -70,7 +70,7 @@ Condensed from the planning agent's report. PRODUCT_FW_PLAN §7 M4 is the parent
 
 ## WP-B: external ports, lease, TX ownership, framed API
 
-**Files:** fw/rtcore/extport.c (own .rings section), rtcore.c (hooks), o705api.h (append), console.c (civ on, ext status), docs/API.md §14, tools/o705client.py, test_fw_ext.py.
+**Files:** main/firmware/rtcore/extport.c (own .rings section), rtcore.c (hooks), o705api.h (append), console.c (civ on, ext status), docs/API.md §14, tools/o705client.py, test_fw_ext.py.
 
 **Rules:**
 - Without a lease only HELLO, CAPS_GET, PING, SETTINGS_GET, LEASE, PTT off and TX_ABORT are accepted.
@@ -83,7 +83,7 @@ Condensed from the planning agent's report. PRODUCT_FW_PLAN §7 M4 is the parent
 ## WP-C: WLAN station + TCP; BT stretch
 
 **Files:**
-- fw/rtcore/wlan_inc.c: includes diag/m_wlan.c, non-blocking join, TCP service; no rt.h.
+- main/firmware/rtcore/wlan_inc.c: includes main/diag/m_wlan.c, non-blocking join, TCP service; no rt.h.
 - wlansvc.c: join with back-off 10/30/60 s, listen on port 50705, one client; the first byte picks CI-V or API.
 - wlancfg.c: **MENU > WLAN** (owner 2026-12-16, decision D1: every setting in the MENU, none in a file - WLAN.TXT and BT.TXT
   are gone). Settings-store keys (EEPROM block S, eepcfg.c), loaded after eepcfg_init and after every SETTINGS_PUT of one:

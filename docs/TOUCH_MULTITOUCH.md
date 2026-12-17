@@ -58,14 +58,14 @@ indicates a dual-touch feature. The controllers that do offer two-touch / pinch 
 SX8651/SX8653, ROHM BU21024, ADI AD7879 + external op-amps) need extra measurement modes (plate
 current / IX-IY, triplets, Z) that an ADS7843-type chip does not have.
 
-## 3. Our driver (probes/panel/touch.c, used by diag/ui.c, svc/menu.c, diag/t_watch.c)
+## 3. Our driver (main/probes/panel/touch.c, used by main/diag/ui.c, main/bootloader/core/menu.c, main/diag/t_watch.c)
 
 - `touch_pen()`: reads TWPIRQ (P3_12), low = pressed.
 - `touch_read()`: two 12-bit differential conversions, command **0xD0** (X) and **0x90** (Y), each
   preceded by 0.3 ms settling, the same as the stock driver (per our RE notes in
   docs/HW_INVENTORY.md: stock uses only 0xD0 / 0x90).
 - `touch_to_screen()`: linear calibration to 480 x 272 (stock DEFAULT constants, axes inverted).
-- diag/ui.c polls every 40 ms (25 Hz); diag/m_radio_ui.c: a tap on the scope tunes there; SPAN
+- main/diag/ui.c polls every 40 ms (25 Hz); main/diag/m_radio_ui.c: a tap on the scope tunes there; SPAN
   key cycles 48/24/12/6 kHz (long = scope rate).
 
 Data available per sample: one (X, Y) pair and a pen-down bit. Nothing else.
@@ -89,7 +89,7 @@ touch resistance that drops with a second contact; that is a weak, pressure-depe
 
 1. **MULTI knob (DIAL-C) while the scope is shown** = zoom (span 48 -> 24 -> 12 -> 6 kHz and back),
    centred on the tuned frequency. Most precise, no screen wear. Push MULTI = back to the default span.
-   Note: diag/m_radio_ui.c currently uses MULTI for band down/up; in the panorama view it would
+   Note: main/diag/m_radio_ui.c currently uses MULTI for band down/up; in the panorama view it would
    be remapped to zoom (band change stays on the BAND key).
 2. **Tap-and-hold then vertical drag on the waterfall** (one-finger zoom, like Google Maps
    double-tap-drag): hold ~400 ms to arm (beep), drag up = zoom in, down = zoom out, release

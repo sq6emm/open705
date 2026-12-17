@@ -288,22 +288,22 @@ for one beyond the series resistor R734).
 ### 7.1 Contradicted by the drawing
 
 1. `docs/RX_CONTROL.md` 57: "3/8 = p83 (FPGA)". p83 is MAIN UNIT **4/8**; 3/8 is p82 (ADC / DAC).
-2. `ifdsp/docs/ref/sharc.md` 251 and `sharc_core.md` 1060: "AK4951 CAD0 = 0". The drawn AK4951AEN has no
+2. `dsp/docs/ref/sharc.md` 251 and `sharc_core.md` 1060: "AK4951 CAD0 = 0". The drawn AK4951AEN has no
    CAD0 pin (`ak4951.md` 14 already says the address is fixed).
-3. `ifdsp/docs/ref/sharc_core.md` 1062: "pull-ups on the PDN lines [G]". No pull resistor is drawn on
+3. `dsp/docs/ref/sharc_core.md` 1062: "pull-ups on the PDN lines [G]". No pull resistor is drawn on
    PDN_CODEC1 or PDN_CODEC2 (only the 1 k series resistors R253 / R301). If ICOM's program reads them
    high as straps, that level comes from inside IC202 (data sheet), not from the board.
-4. `ifdsp/CONTRACT.md` 67: SCS_ADC is listed with the lines that reach the converters. As drawn it goes
+4. `dsp/CONTRACT.md` 67: SCS_ADC is listed with the lines that reach the converters. As drawn it goes
    to the FPGA (C14) and not to sheet 3/8.
-5. `ifdsp/tools/sharc/examples/boot_kernel.asm` 40 (`BIT SET FLAGS 0x30`, "FLAG2 output, high: ready
+5. `dsp/tools/sharc/examples/boot_kernel.asm` 40 (`BIT SET FLAGS 0x30`, "FLAG2 output, high: ready
    for the stream") and 95 / 99: the kernel drives FLAG2 without having written SYSCTL. The FLAG2 ball
    (E14) is not connected; HSK0 is on DATA2 (A13), which is a flag only after SYSCTL 0x600000. Unless the
    boot ROM leaves the flags on the AMI pins (data sheet / hardware reference), the kernel's HSK0 pacing
    does not reach the CPU. Harmless today: R331 holds HSK0 high ("go on") and mkldr.py emits no zero-fill
    block; it is wrong as soon as one is emitted.
-6. `diag/M_AUDIO.md` 29-30 and `ifdsp/docs/ref/ak4951.md` 27-28: "R311 22k -> USB_AF", "R312 22 k ->
+6. `main/diag/M_AUDIO.md` 29-30 and `dsp/docs/ref/ak4951.md` 27-28: "R311 22k -> USB_AF", "R312 22 k ->
    BT_AF" read as series parts; both are loads to ground.
-7. `ifdsp/docs/ref/sharc.md` 139 ("PB02 -> SPI_MISO_I") against the port symbol of RBT_DI_IF on p81
+7. `dsp/docs/ref/sharc.md` 139 ("PB02 -> SPI_MISO_I") against the port symbol of RBT_DI_IF on p81
    (drawn as a DSP output): the drawing contradicts itself here (p83 draws it towards the DSP), so this
    is a drawing error, not ours.
 
@@ -331,7 +331,7 @@ for one beyond the series resistor R734).
 - `CONTRACT.md` 22, 23, 117-118; `sharc_core.md` 761: HSK0, HSK1, RTD pull-ups: R331, R332 220 k, R209
   100 k, all to 3R3V.
 - `CONTRACT.md` 102: the converter serial bus = primary SPI data / clock (DPI_P01 / P03).
-- `diag/M_AUDIO.md` 56-57, 206: P2_6 = DCX_LAN, P7_10 = DCX_FMT.
+- `main/diag/M_AUDIO.md` 56-57, 206: P2_6 = DCX_LAN, P7_10 = DCX_FMT.
 
 ## 8. Verdict
 

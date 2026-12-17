@@ -1,4 +1,4 @@
-# M_BT - Bluetooth module driver (`diag/m_bt.c`, console `bt ...`, test group `m_bt`)
+# M_BT - Bluetooth module driver (`main/diag/m_bt.c`, console `bt ...`, test group `m_bt`)
 
 Host-side driver for the IC-705 Bluetooth module IC1131 = HRM1016 (Bluetooth 4.2, Icom firmware on a
 Qualcomm/CSR audio SoC) as ICOM's main firmware 1.40 drives it over SCIF4.

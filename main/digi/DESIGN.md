@@ -1,7 +1,7 @@
 # digi - digital-mode decoder / encoder library for the open705 main CPU
 
 Self-contained C (C99 + a few GCC builtins), host-testable, later linked into firmware-main
-(RZ/A1H, Cortex-A9). Nothing here touches hardware. Owner of this tree: `digi/`, build
+(RZ/A1H, Cortex-A9). Nothing here touches hardware. Owner of this tree: `main/digi/`, build
 products and measurements: `out/digi/`.
 
 ## Constraints (all met by construction, checked by `tools/arm.sh`)

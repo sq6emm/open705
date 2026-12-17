@@ -1,6 +1,6 @@
 # Module m_boot: IC553 backup, FPGA / IF-DSP boot from the SD card, discovery read-out
 
-Files: `m_boot.c` (commands, files, guards), `drv/dspfpga.c` (pin side; until M1.2 `m_boot_glue.h` inside `t_dsp.c`), `drv/bootimg.c` (CRC, allow-list look-up, the no-ICOM rule), `m_boot.h`.
+Files: `m_boot.c` (commands, files, guards), `main/drivers/dspfpga.c` (pin side; until M1.2 `m_boot_glue.h` inside `t_dsp.c`), `main/drivers/bootimg.c` (CRC, allow-list look-up, the no-ICOM rule), `m_boot.h`.
 Tests: `emu/diag/test_m_boot.py` (suite `diag-m_boot`), models in `emu/diag/bootrig.py`.
 State 2026-12-08: **emulator only. None of these commands has run on a radio.**
 
@@ -81,7 +81,7 @@ Built-in list of ICOM's images (the only ones that count as ICOM's): FPGA 348 81
 Format checks. `.rbf`: 65 536 .. 524 280 bytes; 32 x ff, then `6a f7 f7 f7 f7 f7 f7` (both ICOM's stream and the
 streams Quartus writes for the 10CL025 start so). DSP stream: at least 1 024 bytes after the trailing ff; not 8
 ASCII digits at the offset (a region image: the message names the right `addr`); not `09 aa` (C5517 table); not
-16 x ff; the first 256 bytes not all 00. ICOM's stream and the streams of `ifdsp/` share no other head.
+16 x ff; the first 256 bytes not all 00. ICOM's stream and the streams of `dsp/` share no other head.
 
 ## 3. FPGA from RAM
 
@@ -183,7 +183,7 @@ differs (counters can tear by one). Afterwards every pin, PIBC / PMC / PM and RS
   ICOM's program 3.06 takes whatever arrives there as 4-byte command records. A plain A9 frame is 16 + 32 n clocks
   (4 n + 2 bytes): it shifted the record alignment for good, and its data phase gave the DSP 00000000 records (word 00
   with the receive bit 22 clear) - radio: after one `fpga dbg` the USB audio stayed dead until `ifdsp off / on`. Now
-  (`dbg_frame()`, drv/dspfpga.c) every A9 frame of `fpga dbg` and of the automatic read in test `ifdsp` (also the frames
+  (`dbg_frame()`, main/drivers/dspfpga.c) every A9 frame of `fpga dbg` and of the automatic read in test `ifdsp` (also the frames
   at 32 and 64) has 16 more clocks after the data (a multiple of 32), and DSPR carries `00 00` after the header and then
   `a9 00 00 00` records: the DSP sees `a9 aa 00 00`, `a9000000`, ... (an opcode it does not act on); our design ignores
   DSPR after the header. `fpga disc` keeps its frames: there both DSP resets are DRIVEN low for the whole read-out, so no
@@ -215,14 +215,14 @@ optional): `fpga opt 0312` = `fpga opt 0xa8000312`. A decoded line says what was
 (RSPI3 as `dl_init` set it: 8-bit frames, SPCMD0 e70c; HSK0 low first; 5 us idle before, 30 us after - more than the
 2.6 us the FPGA's strict commit needs). Only when the FPGA's boot source is our own image (ICOM's FPGA would take A8 as
 an unknown command) AND the receiver is on (the FPGA configured, the link set up). This is a separate path in
-drv/dspfpga.c `mb_opt_send()` that takes the A8 byte with bits 0..3 and nothing else; the receiver's word guard
+main/drivers/dspfpga.c `mb_opt_send()` that takes the A8 byte with bits 0..3 and nothing else; the receiver's word guard
 (`mif_allowed` / `dl_allowed`) is NOT widened. Test: test_m_boot.py `fpga_opt`.
 
 ### 4a. A program that is taken but does not start: `keep`, `dsp pins`, `dsp word` (2026-12-08)
 
 Radio: own programs 05A / 06A are taken by the SHARC ("HSK1 went low (boot accepted)"), but HSK1 never rises after
 boot select 2 (`020000a0`), so the trial reset everything at once and nothing could be looked at
-(proposal: ifdsp/RADIO_TEST.md, last section). Read-only / receive-only instruments:
+(proposal: dsp/RADIO_TEST.md, last section). Read-only / receive-only instruments:
 
 - `dsp load <file> [addr] [LOAD-OWN-IMAGE] keep`: a failure AFTER the SHARC took the stream (HSK1 went low after at
   least one word: boot select 2 not answered, or the identity words not answered) leaves it RUNNING - DRESD high,
@@ -246,7 +246,7 @@ boot select 2 (`020000a0`), so the trial reset everything at once and nothing co
   20 tone, 19, 16 CW key, 15 FSK key, 10 routing, 4 TX modulation, 3 tone key (mask 00B98418 = the receive guard's
   00998418 plus bit 21 of m_txmod's W00_KEY); 58 / 59 (TX audio level / monitor) not zero; A8 (our FPGA's option word:
   `fpga opt`). With an OWN program kept (its CRC not in the allow list) every other 32-bit word goes (the probe words of
-  ifdsp/RADIO_TEST.md 06P: 7e000000, 22001300, ...); with ICOM's program kept only what the receiver's guard
+  dsp/RADIO_TEST.md 06P: 7e000000, 22001300, ...); with ICOM's program kept only what the receiver's guard
   (`mif_allowed`, M_IFDSP.md 7) lets through or one of the boot-select words `020000x0` of df_mux (select 1..3, flag
   0/1). The receive guard itself is unchanged. Sent exactly as df_mux sends:
   `df_rspi3_setup()` (8-bit frames, SPCMD0 e70c, 2 Mbit/s), four bytes, no HSK0 wait; then 5 ms of HSK0 / HSK1 edges;
@@ -303,7 +303,7 @@ bytes, CRC; (layout 2, 2692 bytes) lost (bit 0 CONF_DONE low, bit 1 nSTATUS low)
 Not done by this command (session steps 7..9 of `fpga/STATUS.md`): correlator runs on chosen pairs, the pair
 sampler per ADC pin, the run with a generator.
 
-## 6. Tests (`./test_all.sh diag-m_boot`)
+## 6. Tests (`scripts/test_all.sh diag-m_boot`)
 
 backup, backup_refused, extract, fpga_load, fpga_guards, dsp_load, dsp_guards, disc_table, disc, disc_wrong_id,
 disc_criteria, disc_guards, q_live, tx_boot_refuses_ram, fresh_start, fpga_tail, disc_lost, disc_region3, dsp_addr,

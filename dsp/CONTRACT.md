@@ -1,8 +1,8 @@
 # Contract between firmware-main and the IF-DSP program
 
-Written 2026-12-07 by reading, not changing: `diag/m_ifdsp.c`, `diag/t_dsp.c`,
-`probes/dsp_boot/main.c`, `probes/audio_common/dsplink.c`, `docs/DSP_FPGA_BOOT.md`,
-`docs/RX_CONTROL.md`, `diag/M_IFDSP.md`, `diag/M_AUDIO.md` (open705) and
+Written 2026-12-07 by reading, not changing: `main/diag/m_ifdsp.c`, `main/diag/t_dsp.c`,
+`main/probes/dsp_boot/main.c`, `main/probes/audio_common/dsplink.c`, `docs/DSP_FPGA_BOOT.md`,
+`docs/RX_CONTROL.md`, `main/diag/M_IFDSP.md`, `main/diag/M_AUDIO.md` (open705) and
 `tools/sharc/examples/*.asm`, `docs/ref/*.md` (here). "dsp_radio" = `dsp_radio.asm` +
 `ic705_dsp.inc` + `boot_kernel.asm`; dsp_min has the same boot, link and identity and no audio.
 Nothing in this file was measured on a radio. Since 2026-12-07 (later) there is a second program,
@@ -17,7 +17,7 @@ section 4 documents its laws and decisions. Marks: **OK** no gap known in emulat
 
 | Item | firmware-main (open705 diag) | ICOM's program | dsp_radio today | Gap |
 |---|---|---|---|---|
-| Where the stream comes from | IC553 region 1. READ address `0x040008` is hard-coded (`SHARC_ADDR`, `probes/dsp_boot/main.c:105`, included by `diag/t_dsp.c`); region start `REG_SHARC 0x040000` (`t_dsp.c:64`). The region is only refused when its first 16 bytes are all FF or all 00; tag and content are not checked | tag `30601120`, stream of 0x233E4 bytes | `dsp_radio_r1.bin`: tag `00010000` + 8824-byte stream, same format | **GAP (delivery)**: firmware-main only reads IC553 (opcodes 03 / 9F). Nothing in open705 can write region 1, back it up or restore ICOM's. A RAM-fed boot is not possible on the known wiring (the SHARC hears the flash output, not the CPU) |
+| Where the stream comes from | IC553 region 1. READ address `0x040008` is hard-coded (`SHARC_ADDR`, `main/probes/dsp_boot/main.c:105`, included by `main/diag/t_dsp.c`); region start `REG_SHARC 0x040000` (`t_dsp.c:64`). The region is only refused when its first 16 bytes are all FF or all 00; tag and content are not checked | tag `30601120`, stream of 0x233E4 bytes | `dsp_radio_r1.bin`: tag `00010000` + 8824-byte stream, same format | **GAP (delivery)**: firmware-main only reads IC553 (opcodes 03 / 9F). Nothing in open705 can write region 1, back it up or restore ICOM's. A RAM-fed boot is not possible on the known wiring (the SHARC hears the flash output, not the CPU) |
 | Boot select | RSPI3 word `02000090` (select 1, flag 1), 1 ms; RSPI4 32-bit frames 16 MHz, word `03040008`; DRESD high; 0.5 ms; then `FFFFFFFF` words | boot ROM takes 384 words (kernel) by DMA, kernel takes the blocks | same path, own kernel; in the runner: 2206 words by DMA, 0 lost (modelled boot ROM, no ROM dump exists) | **HW**: real boot ROM behaviour, 16 MHz into the slave, delay after reset (0.5 ms here; `docs/ref/sharc.md` says 500 ms for stock) |
 | HSK0 during the stream | after every word: HSK0 low = pause (up to 2 s per pause, at most 0x4000 pauses, each resumes with one uncounted word); HSK0 high = go on | kernel paces the CPU with HSK0 | kernel drives HSK0 high at its start, low only during zero-fill blocks (mkldr.py emits none). Since 2026-12-07 `src/boot_kernel.asm` writes SYSCTL = 0x600000 first: without it FLAG2 is the unconnected ball E14, not DATA2 = HSK0 [C p81 120 350 200 135, 365 252 140 100; D HWR p.24-30; I ICOM kernel 8C095] | settled: HSK0 has R331 220 k to 3R3V [C p81 960 470 150 110], so it reads high ("go on") while the pin is an input |
 | End of the stream | stops when HSK1 reads low (checked before HSK0), or after 0x40000 counted bytes (then waits 500 ms more for HSK1 low), or 10 s. HSK1 low before the first word = "no boot" | HSK1 low when the program has started | `board_init` writes FLAGS once: HSK1 low and HSK0 low together, right after the PLL write | OK in emulation. HSK1 has R332 220 k to 3R3V [C p81 960 470 150 110]: high while the pin is an input. dsp_rx (src/board.inc) keeps it an input until the link listens, then drives it low |
@@ -485,7 +485,7 @@ section 9 holds.
   of the FPGA frame clock: a core-timer interrupt polls the link until the frame interrupt is seen alive.
 - **Reply to a status poll** is a block as ICOM builds it [I 125c85, 125d2e]: the class-0 word if it changed, class
   7, F, A if they changed, then the main word (class 1 / 9 receive, 2 transmit). firmware-main's `reply()`
-  (`diag/m_ifdsp.c:244-252`) takes classes 1 / 9 and skips the others. No unsolicited identity word.
+  (`main/diag/m_ifdsp.c:244-252`) takes classes 1 / 9 and skips the others. No unsolicited identity word.
 - **Class 0** bits: 25 side tone, 15 TX envelope, 6 beep running, 5 VOX voice, 4 anti-VOX. **Class A**: FM loop
   value `A00000vv`. ICOM's DSP has no tone detector and takes no VOX decision: both are the CPU's.
 - Status word: class bits 27..26 in every mode; the noise byte is real in FM and AM (AM x 1.1; off with 7E 03 bit 2
@@ -503,7 +503,7 @@ section 9 holds.
   through `conv_att` (latch, then strobe, ICOM's order [I 12d0be]) and only there. CONV_ENABLE = 0: nothing reaches
   the pins; the same attenuation is applied digitally in front of the AGC and capability bit 6 says so.
 - **AFOS** follows the route of word 02 (amplifier on only for bits 9..8 = 1); `board_init` no longer raises it.
-  firmware-main must therefore send word 02 with route 1 to hear anything (it does: `020001A0` at `diag/m_ifdsp.c:470-471`, `020001A4..A6` per mode).
+  firmware-main must therefore send word 02 with route 1 to hear anything (it does: `020001A0` at `main/diag/m_ifdsp.c:470-471`, `020001A4..A6` per mode).
 - Receiver on = word 00 bit 22; hold zeroes the input and the AGC state, release 10 ms silence + 10 ms fade-in;
   a change of filter class starts the filters from rest; the low 8 bits of the FPGA's words are masked (side
   channels); WFM (mode 0F) takes its audio from DFR_WFM (SPORT4 B) and its meter from the FPGA's level number.

@@ -54,7 +54,7 @@ layout; `docs/research/fpga_scope.md`, `dsp_mock.md`, `pin_map.md`, `adjust_mode
 - TX DAC = **Analog Devices AD9706BCP** (TxDAC, 12-bit, 175 MSPS, 32-LFCSP), read from the board
   by the user, next to the AD9266 [C: board marking, user]. 2026-12-08 the owner gave the marking
   verbatim as **"TxDAC 97068"**, and confirmed the ADC as AD9266 from a photo [O]. Reading "97068" as
-  AD9706 + a further character is our interpretation, consistent with ICOM's DAC words (ifdsp/CONVERTERS.md
+  AD9706 + a further character is our interpretation, consistent with ICOM's DAC words (dsp/CONVERTERS.md
   section 8). Its 12 parallel CMOS inputs match the
   12 stubs of the 3.3 V banks 4/5 exactly (section 3) [C count, G order].
 - Clock: **X411 = 64.512 MHz TCXO** (Icom part CR-1089, VCONT from `REFV`). The frequency is
@@ -461,7 +461,7 @@ what each mode must achieve]:
 
 **Release of the IF side in route 1 (2026-12-08).** ICOM's program 3.06 enables its SPI-master
 pins (RBT_DO_IF / CK_IF / CS_IF) early in its init (12cde1, before HSK1 low at 128bbe,
-ifdsp/CONVERTERS.md 2.3) while the CPU keeps clocking in route 1 until it sees HSK1 low (stock: the
+dsp/CONVERTERS.md 2.3) while the CPU keeps clocking in route 1 until it sees HSK1 low (stock: the
 CPU counted 0x2d240 bytes against a stream of about 0x233f0, i.e. ~10 000 words = ~20 ms more).
 What ICOM's FPGA does in that window is **not in any document or trace** we have; HSK1 does not
 reach the FPGA and RBT_CS rises only after HSK1 low, so neither can be the release. Ours follows the
@@ -535,7 +535,7 @@ Sample on DSPCK rising, word after the 32nd bit. It keeps:
 Send it only to our own bitstream; ICOM's FPGA was never asked what A8 means to it.
 
 **Debug read-out A9** (`rtl/dbg_port.v`). The framing of the M2 discovery read-out
-(M2_DISCOVERY 5; `diag/m_boot_glue.h` `disc_frame()` / `disc_word_in()` unchanged, magic 0xA9
+(M2_DISCOVERY 5; `main/diag/m_boot_glue.h` `disc_frame()` / `disc_word_in()` unchanged, magic 0xA9
 instead of 0xA7):
 - DSPCK P3_0 / DSPCS P3_1 / DSPR P3_2 as port outputs, bit-banged (CK idle low, CS idle high,
   RSPI3 off).
@@ -617,7 +617,7 @@ A8 word `A8 00 cc oo`:
 
 ADC format: automatic per 4096 samples from D15 / D14 (adc_capture.v); x = 0 until the first
 decision after reset. ICOM's DSP writes register 0x14 = 0x81 (two's complement) and 0x17 = 00 (no
-DCO delay) [I, ifdsp/CONVERTERS.md 8.3].
+DCO delay) [I, dsp/CONVERTERS.md 8.3].
 
 Frame hold: from the 8th DSPCK bit of an A9 frame until DSPCS rises, the frame counters stop, so
 BCLK, FRM and the link data stand still; FRM is borrowed only inside that time. No SPORT or codec

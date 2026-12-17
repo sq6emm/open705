@@ -30,8 +30,8 @@ addresses; decompilation in the local RE notes, not published). "SM pNN" = PDF p
   Without PWRS not even the flash ID can be read. The probes switch PWRS on with the pin state that stock
   sets at start-up (`FUN_2011c458`), with the transmit request line SCTXS held low; the
   keying lines TXS/VTXS/UTXS belong to the sub-CPU, to which the probes send nothing.
-- **Probes:** `probes/fpga_cfg` (IC553 read: ID, headers, CRC; FPGA configuration from IC553 or from
-  an image in RAM) and `probes/dsp_boot` (FPGA + C5517 + SHARC + identification). Every step with rails
+- **Probes:** `main/probes/fpga_cfg` (IC553 read: ID, headers, CRC; FPGA configuration from IC553 or from
+  an image in RAM) and `main/probes/dsp_boot` (FPGA + C5517 + SHARC + identification). Every step with rails
   requires a word to be typed on the console; nothing is written. Usage: `docs/PROBES.md`.
 - **Emulation:** the same board model (`emu/dspfpga`) executes the probes and **the original stock code**
   (its own loader functions). The event traces (pins, RSPI configuration, flash commands, RSPI3
@@ -254,8 +254,8 @@ pins stay inputs: nothing can be latched into a DAC), and **SCTXS low** (no TX r
 sub-CPU). All three are properties of the pin set below; none of them is ever changed by a probe.
 
 What the probes switch, in this order, and why. It is ONE pin set for every probe step that raises
-PWRS (`rails_pwrs_on()` in `probes/common/rails.c`, used by `panel` step 2 and by `df_rails_on()`
-in `probes/dsp_common/dspfpga.h`): the levels the stock port set-up FUN_2011c458(0) writes, pin for
+PWRS (`rails_pwrs_on()` in `main/probes/common/rails.c`, used by `panel` step 2 and by `df_rails_on()`
+in `main/probes/dsp_common/dspfpga.h`): the levels the stock port set-up FUN_2011c458(0) writes, pin for
 pin. Two tests execute the stock function and compare every pin with the table compiled into the
 probes (`idle_set` in `emu/dspfpga`, `stockreplay` in `emu/uimodel`):
 
@@ -299,7 +299,7 @@ Why this cannot key the transmitter or drive the PA:
 5. Exit: FPGA and both DSPs back to reset, PWRS low and the pins that were high released in the
    same instant, the low ones 100 ms later (`df_rails_off()` -> `rails_pwrs_off()`). If a probe
    hangs or faults, the common runtime's watchdog resets the CPU within about 0.13 s; reset makes
-   every pin an input and PWRS drops (pull-down, see `probes/common/rails.h`). The watchdog is
+   every pin an input and PWRS drops (pull-down, see `main/probes/common/rails.h`). The watchdog is
    mandatory and never stopped while PWRS is on: a step that can switch PWRS refuses to run
    without it (options bit 0 -> `bad00002`); SD-log lines are kept in RAM and written after the
    rails are off; a console line is written only when it fits the service image's queue as a
@@ -314,7 +314,7 @@ TXS there is no powered TX chain behind it. Use a dummy load for `dsp_boot`.
 
 ## 5. Probes
 
-`probes/fpga_cfg` and `probes/dsp_boot`, usage and expected output in `docs/PROBES.md`. Never
+`main/probes/fpga_cfg` and `main/probes/dsp_boot`, usage and expected output in `docs/PROBES.md`. Never
 written: IC553 (the only opcodes in the code are 0x03 and 0x9F, checked in `df_flash_begin()`), the
 main flash, the boot stage, the EEPROMs. Differences from stock, all deliberate:
 
@@ -377,7 +377,7 @@ in the next read; replies appear on the FFFFFFFF word.
 ## 7. What the hardware session should record
 
 `fpga_cfg` step 1 and 2, then `dsp_boot` step 1 (commands in `docs/PROBES.md`). Compare with
-`probes/dsp_common/dspprobe.py expect inputs/705E140.dat`:
+`main/probes/dsp_common/dspprobe.py expect inputs/705E140.dat`:
 JEDEC `9d6015`; region CRCs as in section 2 (regions 0-3 differ if the radio's DSP parts are from
 another firmware version: then the tags tell which); `CONF_DONE=1 after 348816 bytes` (348,812
 rounded up to the 8-byte burst) and the CRC printed by `expect ... --clocked 348816`.
