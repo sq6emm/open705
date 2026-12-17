@@ -3,9 +3,11 @@
 # No ICOM file is needed (tools/icom_format.py carries the format bytes of ICOM's SD update container).
 #
 #   ci/build.sh release     the release defined in release.conf; fails unless the packages match its EXPECT_SHA256_*
+#                           (an empty EXPECT_SHA256_* - the first build of a new release - is printed instead of compared)
 #   ci/build.sh nightly     today's sources as version <UTC date>v00, same pinned bootloader + sub-CPU images
 #   ci/build.sh bootloader  build the bootloader from source (a check: its id differs from the pinned one when
-#                           main/bootloader/core/, main/bootloader/start/ or the shared panel/LCD sources changed since that bootloader was released)
+#                           main/bootloader/, the shared panel/LCD sources or their paths changed since that bootloader
+#                           was released)
 #
 # Output: dist/ (zip of the release folder + SHA256SUMS). Images: DK_IMAGE (default svc705-tools:1, ci/Dockerfile).
 set -e
@@ -20,7 +22,7 @@ images() {
 }
 
 case "$MODE" in
-  release) ;;
+  release) [ -n "$TAG" ] && [ -n "$FW_VERSION" ] && [ -n "$REL_VERSION" ] || { echo "release.conf defines no release yet (TAG, FW_VERSION, REL_VERSION are empty): nothing to build"; exit 2; } ;;
   nightly) FW_VERSION="$(date -u +%Y%m%d)v00"; REL_VERSION="$FW_VERSION" ;;
   bootloader) images; mkdir -p out build; scripts/build.sh; exit 0 ;;
   *) echo "unknown mode $MODE"; exit 2 ;;
@@ -37,7 +39,9 @@ R="out/release/$REL_VERSION"
 cp docs/TESTER_README.txt "$R/TESTER_README.txt" 2>/dev/null || true
 if [ "$MODE" = release ]; then
     rc=0
-    chk() { got=$(sha256sum "$R/$2" | cut -c1-64); if [ "$got" = "$1" ]; then echo "REPRODUCED $2 $got"; else echo "MISMATCH   $2 $got (expected $1)"; rc=1; fi; }
+    # an empty EXPECT_SHA256_* = the first build of this release: the sum is printed, not compared (record it in release.conf)
+    chk() { got=$(sha256sum "$R/$2" | cut -c1-64); if [ -z "$1" ]; then echo "NEW        $2 $got (no expected sum in release.conf: not compared)";
+            elif [ "$got" = "$1" ]; then echo "REPRODUCED $2 $got"; else echo "MISMATCH   $2 $got (expected $1)"; rc=1; fi; }
     chk "$EXPECT_SHA256_A" "OPEN705_$REL_VERSION.dat"
     chk "$EXPECT_SHA256_B" "OPEN705_${REL_VERSION}_UPD.dat"
     chk "$EXPECT_SHA256_B_BL" "OPEN705_${REL_VERSION}_UPD_WITH_BL03.dat"

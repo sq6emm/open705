@@ -1,5 +1,7 @@
 # Release: pushing a tag vX.Y builds the release defined in release.conf and publishes it as a GitHub release.
-# The build must reproduce the SHA-256 recorded in release.conf byte for byte, or nothing is published.
+# The build must reproduce the SHA-256 recorded in release.conf byte for byte, or nothing is published. A release
+# whose EXPECT_SHA256_* are still empty (its first build) is built and published with its sums printed in the log;
+# record them in release.conf afterwards.
 name: release
 
 on:
@@ -19,6 +21,7 @@ jobs:
       - name: The tag must be the one release.conf defines
         run: |
           . ./release.conf
+          if [ -z "$TAG" ]; then echo "release.conf defines no release yet (TAG is empty) - define it in the tagged commit"; exit 1; fi
           if [ "${{ github.event_name }}" = push ] && [ "$TAG" != "${GITHUB_REF_NAME}" ]; then
             echo "tag ${GITHUB_REF_NAME} but release.conf defines TAG=$TAG - update release.conf in the tagged commit"; exit 1
           fi
