@@ -59,7 +59,9 @@ def b_parts():
     assert b["version"] == VER and b["model"] == "IC-705"
     assert fwmpack.check(b["parts"][M.T_FWMAIN]["data"])["version"].startswith("fw " + VER)
     bl = b["parts"][M.T_BOOTLOADER]["data"].ljust(0x100000, b"\xff")
-    assert mkbl.parse(bl)["version"].startswith("bootloader 0.3"), "release bootloader must be 0.3 (no ICOM code)"
+    blv = mkbl.parse(bl)["version"].split()          # "bootloader 0.4 a08131a6ce15"
+    assert blv[0] == "bootloader" and tuple(map(int, blv[1].split("."))) >= (0, 3), \
+        "release bootloader must be 0.3 or later (no ICOM code), got %r" % " ".join(blv)
     sub = b["parts"][M.T_SUBAPP]
     assert len(sub["data"]) == 0xE000 and sub["args"][0] == 0x2000 and sub["ver"] == 0x0211
     assert struct.unpack_from("<I", sub["data"], 0xDFF0)[0] == sub["args"][1] == M.crc(sub["data"][:0xDFF0])

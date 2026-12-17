@@ -234,8 +234,9 @@ Only texts. The boot screen's title line is now `open705` (scale 3, y 28) with t
 `https://github.com/sq6emm/open705` under it (scale 2, y 60; 33 characters do not fit the 480 px screen at scale 3);
 the author line is gone. The project name is written in lowercase everywhere (menu item `2 Install open705`, the
 confirmation dialog, the hint line, the log's start line `==== open705 bootloader 0.4 build ... ====`). Version word
-`0x400`. Built and emulated only; releases still carry the pinned bootloader 0.3 (`release.conf` `BL_IMAGE`,
-`prebuilt/`) until the owner decides to ship a bootloader update. Note: the installer refuses to put an OLDER
+`0x400`. Shipped from release v0.2 on (owner decision 2026-12-17; pinned as
+`prebuilt/bootloader/OPEN705_BOOTLOADER_0.4_a08131a6ce15.bin`, `release.conf` `BL_IMAGE`). A radio on 0.3 moves to
+0.4 by `blupdate` and then package B, or by the `_UPD_WITH_BL04` package with the token. Note: the installer refuses to put an OLDER
 bootloader on a radio, so a radio running 0.4 takes only packages that bundle 0.4 or later.
 
 ## Bootloader 0.3: what changed against 0.2 (owner decision 2026-12-13: no ICOM code at all)

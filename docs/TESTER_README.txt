@@ -1,4 +1,4 @@
-open705 20261217v01 - TEST RELEASE for an ICOM IC-705 running ICOM firmware 1.40 or 1.41
+open705 20261217v02 - TEST RELEASE for an ICOM IC-705 running ICOM firmware 1.40 or 1.41
 =====================================================================================
 
 What it is
@@ -27,12 +27,12 @@ What you need
 
 Installing (about 3 minutes)
 ----------------------------
-1. Copy  OPEN705_20261217v01.dat  into the folder  IC-705  on the card (the folder where ICOM's updater looks).
+1. Copy  OPEN705_20261217v02.dat  into the folder  IC-705  on the card (the folder where ICOM's updater looks).
    Also copy the content of the folder  sdcard/  of this release to the card ROOT (the file recovery.dat: the repair
    file if anything is interrupted).
 2. On the radio: MENU > SET > SD Card > Firmware Update.
    Two warning pages: scroll, YES. "Make a backup on the SD Card first?": as you like.
-   In the file list choose  OPEN705_20261217v01 , then HOLD the YES button on "Do you want to start updating?"
+   In the file list choose  OPEN705_20261217v02 , then HOLD the YES button on "Do you want to start updating?"
    (a short tap does nothing). ICOM's updater shows "Updating MAIN CPU firmware" and restarts.
 3. The radio then starts the open705 installer by itself: screen with steps 1-7, LED blinking fast = do NOT switch
    off. It writes the open sub-CPU firmware (about 30 s) and the open705 firmware, then restarts into open705.
@@ -72,6 +72,6 @@ Going back to ICOM's firmware
    ICOM's own updater works as before.
 Shortcut instead of 2-3: hold POWER 10 s at power-on, release, press POWER again within 5 s.
 
-Files: OPEN705_20261217v01.dat (install from ICOM's firmware), OPEN705_20261217v01_UPD.dat (update a radio that
-already runs open705 with bootloader 0.3: card root as recovery.dat, bootloader menu item 2), sdcard/recovery.dat
+Files: OPEN705_20261217v02.dat (install from ICOM's firmware), OPEN705_20261217v02_UPD.dat (update a radio that
+already runs open705 with bootloader 0.4: card root as recovery.dat, bootloader menu item 2), sdcard/recovery.dat
 (the same file), MD5SUMS / SHA256SUMS, README.txt (technical details), NOTICE.txt, LICENSE-GPL-3.txt.

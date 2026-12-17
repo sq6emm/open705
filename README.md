@@ -17,7 +17,7 @@ It also has digital-mode decoders on board, a touch UI, WLAN, USB and Bluetooth.
 > **Experimental.** open705 runs on real radios, but it is young. It has a test-release status: read the risks in
 > [`docs/TESTER_README.txt`](docs/TESTER_README.txt) before installing. You can always go back to ICOM's firmware.
 
-## Features (release v0.1, firmware 20261217v01)
+## Features (release v0.2, firmware 20261217v02)
 
 - **Receive and transmit:** SSB, CW (with keyer and break-in), AM, FM and data modes. All bands; transmit at any
   frequency, with a warning outside the amateur bands.
@@ -53,7 +53,7 @@ ci/build.sh bootloader   # the bootloader from source (a check)
 
 Output: `dist/open705_<tag>_<version>.zip`, plus the `.dat` packages and SHA-256 sums.
 
-Release builds are **reproducible byte for byte**: a checkout of tag `v0.1` rebuilds `OPEN705_20261217v01.dat` with the same
+Release builds are **reproducible byte for byte**: a checkout of tag `v0.2` rebuilds `OPEN705_20261217v02.dat` with the same
 SHA-256 as the copy installed on radios. Two inputs of a release are pinned binaries in `prebuilt/` and `main/diag/`:
 - the bootloader, because every installed radio checks the bootloader build id;
 - the sub-CPU image.
@@ -93,9 +93,9 @@ To make a release:
 2. Add `docs/releases/<tag>.md`.
 3. Commit, then push the tag.
 
-While `TAG` is empty (as now: the next release is not defined yet), `ci/build.sh release` refuses to run and the
-`release` workflow fails with that message. The `v0.1` values are kept in `release.conf` as a comment: after the
+`release.conf` holds the latest release (now `v0.2`). Earlier releases are kept there as comments: since the
 2026-12-17 restructure (new source paths, so new build ids) only a checkout of tag `v0.1` reproduces v0.1's packages.
+If `TAG` is empty, `ci/build.sh release` refuses to run and the `release` workflow fails with that message.
 
 ## Repository layout
 
@@ -120,7 +120,7 @@ FPGA and `dsp/` on the IF-DSP. The rest is host-side: emulator, tools, build scr
 | `tools/` | host | packaging (`mkrelease.py`, `fwmpack.py`, `icom_format.py`, `build_release.sh`), PC console tools |
 | `scripts/` | host | development build and test scripts (`build.sh`, `build_fw.sh`, `build_diag.sh`, `test_all.sh`, `dk.sh`, ...) |
 | `ci/`, `.github/` | host | CI build script (the entry point), build image, workflows |
-| `prebuilt/` | | pinned release inputs (bootloader 0.3) |
+| `prebuilt/` | | pinned release inputs (bootloader 0.4 for v0.2, 0.3 for v0.1) |
 | `docs/` | | design documents: [`BOOTLOADER.md`](docs/BOOTLOADER.md), [`RELEASE_PACKAGES.md`](docs/RELEASE_PACKAGES.md), [`API.md`](docs/API.md), [`HW_FACTS.md`](docs/HW_FACTS.md), [`STATUS.md`](docs/STATUS.md) (history) |
 
 ## Legal

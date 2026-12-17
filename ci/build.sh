@@ -44,7 +44,10 @@ if [ "$MODE" = release ]; then
             elif [ "$got" = "$1" ]; then echo "REPRODUCED $2 $got"; else echo "MISMATCH   $2 $got (expected $1)"; rc=1; fi; }
     chk "$EXPECT_SHA256_A" "OPEN705_$REL_VERSION.dat"
     chk "$EXPECT_SHA256_B" "OPEN705_${REL_VERSION}_UPD.dat"
-    chk "$EXPECT_SHA256_B_BL" "OPEN705_${REL_VERSION}_UPD_WITH_BL03.dat"
+    # the variant name carries the pinned bootloader's version (0.4 -> BL04), as tools/build_release.sh names it
+    BLXX=$(dd if="$BL_IMAGE" bs=1 skip=1056 count=32 2>/dev/null | tr -d '\000' | cut -d' ' -f2 | tr -d .)
+    [ ${#BLXX} -lt 2 ] && BLXX=0$BLXX
+    chk "$EXPECT_SHA256_B_BL" "OPEN705_${REL_VERSION}_UPD_WITH_BL${BLXX}.dat"
     [ $rc = 0 ] || { echo "the build does not reproduce release $TAG"; exit 1; }
     NAME="open705_${TAG}_${REL_VERSION}"
 else
