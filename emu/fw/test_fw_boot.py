@@ -11,7 +11,7 @@ Cases: hand-over state and home screen; confirm() exactly once after 2 s of main
 stall before 2 s) never confirms, so three starts in a row reach the bootloader's limit of 3 unconfirmed; the charge-only
 start; no SD card -> built-in defaults. Every case also checks: no violation of the board policy, PWRS never raised, no
 SPI-flash command, no I2C (so no EEPROM) access at all."""
-import json, os, struct, sys, time, zlib
+import json, os, re, struct, sys, time, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
 sys.path.insert(0, os.path.join(EMU, "diag"))
 import rig, svcemu
@@ -176,11 +176,11 @@ def t_handover():
     bad = []
     s = session()
     log = s.ram_log()
-    ok(s.hdr["version"].startswith("fw 20261217v01 ") and len(s.hdr["version"]) == 27, "header version text %r" % s.hdr["version"], bad)
+    ok(re.match(r"fw 20[0-9]{6}v[0-9]{2} ", s.hdr["version"]) and len(s.hdr["version"]) == 27, "header version text %r" % s.hdr["version"], bad)
     ok(s.hdr["load"] == 0x20100000 and s.hdr["entry"] == 0x20100000, "load/entry %x %x" % (s.hdr["load"], s.hdr["entry"]), bad)
     ok(s.m.mem(0x20100004, 8) == b"O705MAIN", "image magic", bad)
     ok(s.u32("boot_r1") == SVB, "r1 not kept: %08x" % s.u32("boot_r1"), bad)
-    for t in ("open705 20261217v01", "boot: bootloader open705 boot 0.2 (200), start 5, 0 unconfirmed before", "hmi: LCD running",
+    for t in ("open705 20", "boot: bootloader open705 boot 0.2 (200), start 5, 0 unconfirmed before", "hmi: LCD running",
               "sd: card ok", "built-in defaults", "main loop: running, splash until the receiver runs"):
         ok(t in log, "log lacks %r" % t, bad)
     ok(s.board.wdt.running(), "watchdog not running in RUN", bad)

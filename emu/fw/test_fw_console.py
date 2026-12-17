@@ -10,7 +10,7 @@ buffer, help, an unknown command, `bootmenu` (writes \\OPEN705\\CMD.TXT = "stay-
 then the REAL BOOTLOADER (emu/testlib Machine, out/open705_bootloader.bin) started on that card with this product installed: it
 stays in its menu (CMD.ERR) instead of starting firmware-main - and without the file it hands over; `bootmenu` without a card
 refuses and does not reset; `reboot`. No EEPROM write, no transmit, in every case."""
-import json, os, struct, sys, time
+import json, os, re, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "tools"))
 import test_fw_boot as tb, rxrig
@@ -51,7 +51,7 @@ def t_commands():
     ok("touch: last sample raw X" in res["touch"] and "app's last touch-down" in res["touch"], "touch %r" % res["touch"][-300:], bad)   # (v08)
     ok("sent " in res["dsp words"] and "refused 0" in res["dsp words"] and "ifdsp peek" in res["dsp report"], "dsp words / report %r %r" % (res["dsp words"][-300:], res["dsp report"][-300:]), bad)   # (v06)
     ok("polling OFF" in res["panel off"] and "PAUSED" in res["app pause"] and "running" in res["app run"], "panel / app switches", bad)
-    ok("open705 fw 20261217v01 " in res["ver"] and "EEP_WRITE_ENABLE=1" in res["ver"] and "API 0.8" in res["ver"], "ver %r" % res["ver"], bad)
+    ok(re.search(r"open705 fw 20[0-9]{6}v[0-9]{2} ", res["ver"]) and "EEP_WRITE_ENABLE=1" in res["ver"] and "API 0.8" in res["ver"], "ver %r" % res["ver"], bad)
     st = res["status"]
     ok("rx: RUNNING, 7074000 Hz USB FIL2" in st and "S-meter -" in st and "dBm" in st and "tuned" in st and "confirm() 0" in st, "status %r" % st, bad)
     ok("main loop: running" in res["log"] and "rx: on 7074000 Hz" in res["log"], "log tail %r" % res["log"][-300:], bad)

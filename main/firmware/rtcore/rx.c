@@ -140,6 +140,32 @@ static unsigned af_chan(unsigned af)                /* word 50 / 52 bytes 2, 1 a
         if (af <= x[i]) return (unsigned)((int)y[i - 1] + ((int)y[i] - (int)y[i - 1]) * (int)(af - x[i - 1]) / (int)(x[i] - x[i - 1]));
     return y[5];
 }
+/* 20261217v03: the tone bytes of word 50 / 52 are capped so a tone stays CLEAN at every AF. The speaker mixer multiplies the tone vector by
+ * the fixed factor and level law B of byte 0 BEFORE its limiter (dsp/src/dsp_rx.asm s_bt3: x 3.0, clip 0.7026 on route 1; x 4.11, clip 0.9615
+ * otherwise - the same ratio 4.27; the Bluetooth mixer 4.11 / 0.999 is below it). With af_chan alone the side tone (6.0 x trunc(0.7 x byte)
+ * / 255) hit the limiter from AF ~100 on: at AF 128..255 a clipped, almost square tone, 3rd harmonic -15..-10 dBc ("CW side tone rasps",
+ * owner 2026-12-17; IF-DSP simulation). Cap: peak <= 71 % of the limiter (-3 dB):
+ *   side tone  trunc(0.7 x b) <= 0.71 x 255 / (6.0 x 4.27 x law) = 7.066 / law
+ *   beep       b <= 0.71 x 255 / (2.1 x 4.27 x law) = 20.19 / law        (BAMP = 2.1 x byte / 255, dsp_rx.asm)
+ * law B in Q16 (gen_rx_tables.py law_b): v <= 187: 0.03 v / 255 + 1.8 (v / 255)^3; above: 0.7319 + (v - 187) x 5 / 255. */
+static uint32_t lawb_q16(unsigned v)
+{
+    if (v <= 1u) return 0;
+    if (v <= 187u) { uint32_t c = v * v * v / 255u; return (1966u * v) / 255u + c * 117965u / 65025u; }   /* c x 117965 <= 3.03e9: 32 bits */
+    return 47966u + (v - 187u) * 1285u;
+}
+static unsigned tone_byte(unsigned af, unsigned pct, int beep)
+{
+    unsigned b = af_chan(af);
+    uint32_t law = lawb_q16(af);
+    if (law) {
+        uint32_t cap;
+        if (beep) cap = 1323188u / law;                                 /* 20.19 x 65536 */
+        else { uint32_t t = 463086u / law; cap = (t * 10u + 6u) / 7u; } /* 7.066 x 65536; the smallest byte with trunc(0.7 x byte) = t */
+        if (b > cap) b = cap;
+    }
+    return b * pct / 100u;
+}
 static uint32_t w_filter(const struct rxset *s)     /* word 20 (edges) or 21 (narrow / FM); 0 = the mode has none */
 {
     const struct mdef *m = &MD[s->mode];
@@ -163,7 +189,7 @@ static unsigned agc_index(const struct rxset *s) { return s->agc == AGC_OFF ? 0u
 static void build(const struct rxset *s, uint32_t t[NWORDS], const uint32_t *prev)
 {
     const struct mdef *m = &MD[s->mode];
-    unsigned fl = m->flags, code = (s->mode == M_FM && s->fil != 1) ? 0x0Bu : m->code, ch = af_chan(s->af) * s->tone_pct / 100u;
+    unsigned fl = m->flags, code = (s->mode == M_FM && s->fil != 1) ? 0x0Bu : m->code, cb = tone_byte(s->af, s->tone_pct, 1), cs = tone_byte(s->af, s->tone_pct, 0);
     int bfo = s->mode == M_CW ? s->pitch : s->mode == M_CWR ? -(int)s->pitch
             : s->mode == M_RTTY ? RTTY_MARK : s->mode == M_RTTYR ? -(RTTY_MARK + RTTY_SHIFT) : 0;
     uint32_t f = w_filter(s);
@@ -186,11 +212,11 @@ static void build(const struct rxset *s, uint32_t t[NWORDS], const uint32_t *pre
     t[15] = 0x44000000u;
     t[16] = 0x45800000u;
     t[17] = ((fl & 0x10) && s->nr) ? 0x46000000u | (s->nr_level & 0xFu) : prev[17];
-    t[18] = 0x50000000u | ch << 16 | ch << 8 | s->af;
+    t[18] = 0x50000000u | cb << 16 | cs << 8 | s->af;
     t[19] = 0x51808064u;
-    if (BTR.route == 1) { unsigned ba = W.muted ? 0u : (BTR.lvl * 255u + 50u) / 100u, bc = af_chan(ba) * s->tone_pct / 100u;   /* 20261216v05: Headset Only */
-                          t[20] = 0x52000000u | bc << 16 | bc << 8 | ba; }
-    else t[20] = 0x52000000u | ch << 16 | ch << 8 | s->af;
+    if (BTR.route == 1) { unsigned ba = W.muted ? 0u : (BTR.lvl * 255u + 50u) / 100u, bb = tone_byte(ba, s->tone_pct, 1), bs = tone_byte(ba, s->tone_pct, 0);   /* 20261216v05: Headset Only */
+                          t[20] = 0x52000000u | bb << 16 | bs << 8 | ba; }
+    else t[20] = 0x52000000u | cb << 16 | cs << 8 | s->af;
     t[21] = 0x572B2B00u;
     t[22] = 0x58000000u; t[23] = 0x59000000u; t[24] = 0x61000000u; t[25] = 0x62000000u; t[26] = 0x71000000u;
 }

@@ -10,7 +10,7 @@ ranges, TX ban); a fuzz run of random messages that must never fault and must ge
 application's own pair (HELLO, EV_BOOT twice, LCD_FLIP into the front buffer, nothing dropped); the layer boundary (grep of
 main/firmware/app, the undefined symbols of the app objects, and `make boundary` failing on a planted include). Every case also checks:
 no violation of the board policy, no CPU exception, the watchdog never fired."""
-import json, os, random, struct, subprocess, sys, time
+import json, os, random, re, struct, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import test_fw_boot as tb
@@ -104,7 +104,7 @@ def t_ping_ack():
     ok(st == F.OK and caps and caps[0] == 30000 and caps[1] == 470000000 and caps[3] == 0x0008, "CAPS: %s %s" % (st, caps), bad)
     st, d, ans = p.call(F.HELLO, F.hello())
     h = ans[0][2] if ans and ans[0][0] == F.EV_HELLO else b""
-    ok(st == F.OK and h[:4] == struct.pack("<HH", 0x0008, 1) and h[4:].startswith(b"fw 20261217v01 "), "HELLO: %s %r" % (st, h), bad)
+    ok(st == F.OK and h[:4] == struct.pack("<HH", 0x0008, 1) and re.match(rb"fw 20[0-9]{6}v[0-9]{2} ", h[4:]), "HELLO: %s %r" % (st, h), bad)
     seqs = [sq for ty, sq, pl in p.events]
     ok(seqs == sorted(seqs) and len(set(seqs)) == len(seqs), "event seqs not increasing: %s" % seqs, bad)
     sane(s, bad)
@@ -230,7 +230,7 @@ def t_app_pair():
     boots = struct.unpack("<i", s.m.mem(a + 48, 4))[0]
     build = s.m.mem(a + 52, 33).split(b"\0")[0].decode(errors="replace")
     have_hello = struct.unpack("<i", s.m.mem(a + 88, 4))[0]
-    ok(have_hello == 1 and build.startswith("fw 20261217v01 "), "app HELLO: %d %r" % (have_hello, build), bad)
+    ok(have_hello == 1 and re.match(r"fw 20[0-9]{6}v[0-9]{2} ", build), "app HELLO: %d %r" % (have_hello, build), bad)
     ok(boots == 2, "EV_BOOT seen %d times (want 2: start + after confirm)" % boots, bad)
     fb = s.m.mem(0x20900000, 480 * 2)
     title = len(set(struct.unpack_from("<480H", s.m.mem(0x20900000 + 480 * 2 * 110, 480 * 2))))  # 20261215v06: the splash until the receiver is up ("open705", row 110)

@@ -179,9 +179,9 @@ def t_modes_controls():
     for (mode, fil), words, hold in MODES:
         want = ([G_HOLDW] + words + [G_CLOSED, G_OPEN]) if hold else words
         step(s, p, F.SET_MODE, F.mode(mode, fil), want, bad, "mode %d fil %d" % (mode, fil))
-    for what, ty, pl, want in (
-            ("AF 0", F.SET_AF, F.u8(0), [0x50808000, 0x52808000]), ("AF 200", F.SET_AF, F.u8(200), [0x502e2ec8, 0x522e2ec8]),
-            ("AF 128", F.SET_AF, F.u8(128), [0x50656580, 0x52656580]), ("AF 51", F.SET_AF, F.u8(51), [0x50808033, 0x52808033]),
+    for what, ty, pl, want in (                  # 20261217v03: tone bytes capped against level law B (rx.c tone_byte): side 42 / beep 83 at AF 128, 10 / 20 at AF 200
+            ("AF 0", F.SET_AF, F.u8(0), [0x50808000, 0x52808000]), ("AF 200", F.SET_AF, F.u8(200), [0x50140ac8, 0x52140ac8]),
+            ("AF 128", F.SET_AF, F.u8(128), [0x50532a80, 0x52532a80]), ("AF 51", F.SET_AF, F.u8(51), [0x50808033, 0x52808033]),
             ("RF 128", F.SET_RF, F.u8(128), [0x23008007]), ("RF 255", F.SET_RF, F.u8(255), [0x2300ff07]),
             ("AGC fast", F.SET_AGC, F.u8(1), [0x2300ff02]), ("AGC slow", F.SET_AGC, F.u8(3), [0x2300ff0c]),
             ("AGC off", F.SET_AGC, F.u8(0), [0x00400006, 0x2300ff00]), ("AGC mid", F.SET_AGC, F.u8(2), [0x00400106, 0x2300ff07]),
@@ -319,7 +319,7 @@ def t_squelch_mute():
     b.rxm.stations = [(7075000, -100.0)]; m = mark(s); s.run_for(1.0)
     ok(wire(s, m) == [G_CLOSED], "weak station: %s" % hx(wire(s, m)), bad)
     b.rxm.stations = [(7075000, -73.0)]; s.run_for(0.5)
-    step(s, p, F.SET_AF, F.u8(200), [0x502e2ec8, 0x522e2ec8], bad, "AF 200")      # (51 is the start AF since 20261215v06: no change)
+    step(s, p, F.SET_AF, F.u8(200), [0x50140ac8, 0x52140ac8], bad, "AF 200")      # (20261217v03: tone bytes capped, rx.c tone_byte) (51 is the start AF since 20261215v06: no change)
     m = mark(s); step(s, p, F.SET_MUTE, F.u8(1), None, bad, "mute"); s.run_for(0.5)
     ok(wire(s, m) == [0x50808000, 0x52808000, G_CLOSED] and rxrig.app_state(s)["raw"] > 200, "mute: %s raw %d" % (hx(wire(s, m)), rxrig.app_state(s)["raw"]), bad)
     m = mark(s); step(s, p, F.SET_MUTE, F.u8(0), None, bad, "unmute"); s.run_for(0.3)
