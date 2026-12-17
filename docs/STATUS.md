@@ -2825,3 +2825,13 @@ other agent's; this goes into the next image).
 - **First charge on the radio (with the owner)**: see docs/MORNING_2026-12-16.md: `charger` -> manager=on state=FAST (PRE on an
   empty pack), temp=ok, ichg_set=192, iin_set=2800, chip=40/78, hold=-; CHARGE LED on; unplug / `charger off` on temp=hot, vbat_mv > 8400,
   a warm pack, a blinking LED or anything unexpected; done at state=FULL (LED off).
+
+## 2026-12-17: release v0.2 (bootloader 0.4) on the radio
+
+- Tag v0.2 = firmware 20261217v02 (build b51538603d15), bootloader 0.4 a08131a6ce15, sub-CPU 2.11.
+- Rehearsed first on the :8099 emulator from the radio's state (v0.1 on bootloader 0.3): `blupdate` to 0.4, then package B.
+- On the radio (DC 13.4 V, pack full), over the USB console:
+  - `blupdate \BL04.BIN YES-BLUPDATE-03fe8377` completed in about 5 s on the first run. The radio restarted into v0.1 on bootloader 0.4. The stale-XIP failure of the 0.2 era did not occur.
+  - `flash sha256 0 0xF0000` printed a4c34748…, the value in the release README.
+  - Package B was copied as `\recovery.dat` (sha256 c1204dfd…). `recovery` wrote 17 blocks and verified them. `boot` started the installer, and the radio came up on v0.2 within about 30 s.
+- The radio was muted afterwards.
