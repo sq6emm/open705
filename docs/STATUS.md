@@ -2835,3 +2835,25 @@ other agent's; this goes into the next image).
   - `flash sha256 0 0xF0000` printed a4c34748…, the value in the release README.
   - Package B was copied as `\recovery.dat` (sha256 c1204dfd…). `recovery` wrote 17 blocks and verified them. `boot` started the installer, and the radio came up on v0.2 within about 30 s.
 - The radio was muted afterwards.
+
+## 2026-12-17: 20261217v09 on the radio - CW side tone and FM no longer rasp (IF-DSP 25S), VHF tune fix
+
+- **Speaker dropouts (CW side tone rasped, owner).** 20261217v03's level cap did not help: the radio showed SPORT2 B (speaker) running
+  empty ~110 times a second in receive (SPCTL2 DERR_B set, debug word E000000B +110/s, steady, independent of the app and panel; frames
+  exactly 96000 SPORT4 words/s). The 2-word hardware buffer was refilled only at the end of each frame's sample(); a frame delayed by
+  the previous one's tail (the S-meter every 480 frames runs after the speaker write) reached it after the next frame clock. 25S
+  flushes the speaker queue at the start of every receive frame (dsp_rx.asm isr_r): radio 0 drops/s (v05, v08). Flushing per link byte
+  or after link command words (v04) changed nothing on the radio and was dropped. Not in transmit: cosim txpoll span0+stall60 failed
+  (B fed ahead of A under FS_BOTH). Receive budget limit 1250 -> 1260 instructions (RX EQ case 1255).
+- **FM rasped (owner, 2 m / 70 cm).** The FM channel filters were the 8th-order Butterworth classes; their group-delay peak distorted
+  FM (model and DSP model agree: 1 kHz tone, FIL2 2.5 kHz deviation 5.5 % THD, FIL1 5 kHz 6 %, FIL3 2.5 kHz 20 %). FM / DV now use
+  8th-order Bessel classes at the same -6 dB points (gen_rx_tables.py BQF at 0xB76B0; recalc in asm and in src/c): 0.4-0.6 %. Cost:
+  adjacent-channel rejection of FIL2 at +12.5 kHz -75 -> -48 dB. rxcheck filters: FM stop band <= -20 dB at 1.9 x the half width
+  (was -40), new FM distortion checks.
+- `cw` prints a second line: the practice side-tone latency (keyer edge -> tone word sent by the main loop), for the "keyer weak" report.
+- **VHF / UHF receiver held after a retune (found by fw-rx smeter_pavg_vhf on v08).** tune() asked the sub-CPU for its version (FD 01)
+  before every FD 15; when that answer was missed it sent FD 14 (tuning word WITHOUT the first LO): from 25 MHz up the LMX2571 was
+  not programmed and the receiver stayed HELD until the next retune (emulator: 14.074 -> 144.174 MHz). v09 caches the version while
+  the sub-CPU link is up and fails the tune visibly when it is unknown (rx.c sub_ver_cache). Possibly part of the owner's VHF trouble.
+- Tests: ifdsp check.sh 136/136; fw suites 191/191 on v09. Emulator :8099 then the radio; radio muted after the install.
+- Open: VHF / UHF S-meter calibration (reads high, owner) - Siglent TG or the HP 8642B; FM with real modulation on the HP.

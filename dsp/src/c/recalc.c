@@ -72,6 +72,8 @@ void cc_recalc(void)
             break;
     }
     MEM(COEFP) = BQC + 20 * i;
+    if (dem == 2)                                /* (25S) FM / DV: the Bessel classes (gen_rx_tables.py BQF): 32 = FIL3, 34 = FIL2, above = FIL1 */
+        MEM(COEFP) = i <= 32 ? BQF : i <= 34 ? BQF + 20 : BQF + 40;
     s1 = c;
     s2 = c;
     if (dem != 0) {

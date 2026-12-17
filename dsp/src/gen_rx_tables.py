@@ -59,6 +59,47 @@ for fc in CUTOFFS:
         b = [(1 - c) / 2 / a0, (1 - c) / a0, (1 - c) / 2 / a0]
         a = [-2 * c / a0, (1 - alpha) / a0]
         lines.append(".float %s   # %.1f Hz section %d, Q %.4f" % (", ".join("%.9e" % v for v in b + a), fc, k, q))
+# (25S) FM channel filters: 8th-order BESSEL low-pass classes (same 4-biquad form, b0 b1 b2 a1 a2, unity DC gain), used by FM / DV
+# instead of the Butterworth classes. Why: the Butterworth's group-delay peak at the band edge turns FM into audio distortion
+# (owner 2026-12-17 "FM rasps"; model of the 1 kHz tone, THD re the tone: Butterworth FIL2 2.5 kHz dev -29 dB, FIL1 5 kHz -27 dB,
+# FIL3 2.5 kHz -20 dB; Bessel at the SAME -6 dB points -49 / -39 / -42 dB; adjacent-channel loss: +12.5 kHz -75 -> -48 dB for FIL2).
+# -6 dB points 4000 / 5700 / 8500 Hz = today's Butterworth classes 3747 / 5352 / 8028 x 1.0703 / K6 (FIL3 / FIL2 / FIL1).
+# Poles: the delay-normalised Bessel polynomial of order 8, scaled to -3 dB at 1 rad/s; bilinear transform with prewarping.
+BESSEL8 = [(-0.8928697188471731, 1.9983258436413156), (-1.3738412176371306, 1.3883565758775451),
+           (-1.6369394181272507, 0.8227956251395389), (-1.7574084004014765, 0.27286757510250215)]
+FM_BQF_ADDR = 0xB76B0             # 3 classes x 20 words: free block-1 words after the speaker ring SPK_Q (0xB76A0..0xB76AF)
+FM_FC = [2905.822, 4188.291, 6419.650]  # -3 dB cut-offs giving -6 dB at 4000 / 5700 / 8500 Hz (checked below)
+
+
+def bessel_sections(fc):
+    wc = 2 * FS * math.tan(math.pi * fc / FS)
+    out = []
+    for re_, im_ in BESSEL8:
+        p = complex(re_, im_) * wc
+        zd = (1 + p / (2 * FS)) / (1 - p / (2 * FS))
+        a1, a2 = -2 * zd.real, abs(zd) ** 2
+        g = (1 + a1 + a2) / 4
+        out.append([g, 2 * g, g, a1, a2])
+    return out
+
+
+def resp_db(secs, f):
+    import cmath
+    z = cmath.exp(-2j * math.pi * f / FS)
+    h = 1
+    for b0, b1, b2, a1, a2 in secs:
+        h *= (b0 + b1 * z + b2 * z * z) / (1 + a1 * z + a2 * z * z)
+    return 20 * math.log10(abs(h))
+
+
+lines.append("# (25S) FM: 8th-order Bessel classes (-6 dB at 4000 / 5700 / 8500 Hz)")
+lines.append(".equ BQF, 0x%X" % FM_BQF_ADDR)
+lines.append(".data 0x%X" % FM_BQF_ADDR)
+for fc, f6 in zip(FM_FC, (4000, 5700, 8500)):
+    secs = bessel_sections(fc)
+    assert abs(resp_db(secs, f6) + 6.02) < 0.05 and abs(resp_db(secs, 10)) < 0.01, (fc, resp_db(secs, f6))
+    for k, s in enumerate(secs):
+        lines.append(".float %s   # FM Bessel %.1f Hz (-6 dB at %d Hz) section %d" % (", ".join("%.9e" % v for v in s), fc, f6, k))
 lines.append(".data 0x%X" % CLS_ADDR)
 lines.append(".word " + ", ".join(str(h * 19) for h in HALFW))
 lines.append("# cos(2 pi k / 256)")

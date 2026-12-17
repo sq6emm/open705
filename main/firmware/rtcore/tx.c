@@ -117,7 +117,7 @@ static const uint16_t thml_level[5] = { 0, 371, 531, 598, 1023 };
 uint8_t tx_mon_keyed;                       /* v05: 0 = no monitor batch while keyed (default; global: the tests turn it on) */
 static uint32_t dsp_ms = DSP_MS;            /* v05: the word-00 refresh period (50 .. 600 ms; < DSP_DEAD) */
 #define FPGA_T_CRC 0x1B367EA5u
-#define DSP_T_CRC  0xE6370B05u              /* 20261216v07: IF-DSP 25Q (25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
+#define DSP_T_CRC  0xC07758F4u              /* 20261217v09: IF-DSP 25S (25Q e6370b05 until 20261217v03, 25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
 #define W_RX  0x00400902u
 #define W_TX2 0x00800902u
 #define W_TX3 0x00800912u
@@ -788,7 +788,7 @@ static int ready(char *why, int cap)        /* the checks before arming and befo
     int caps;
     if (!X.enable) { snprintf_(why, cap, "TX not enabled (MENU > Transmit > TX enable)"); return O705_TXR_BAN; }
     if (!rx_running() || !ifd_alive()) { snprintf_(why, cap, "the receiver is not running"); return O705_TXR_STATE; }
-    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN18T + 25O", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
+    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN18T + 25S", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
     if (!hmi_sub_ok || sub_link_dead() || sub_fw_open != 1 || sub_open_version(300) < SUB_OPEN_V2) { snprintf_(why, cap, "the sub-CPU is not the open firmware 2.00 or later"); return O705_TXR_SUBCPU; }
     caps = rx_caps_bits();
     if (caps >= 0 && !(caps & 2)) { snprintf_(why, cap, "the IF-DSP reports no transmit (7E 00 caps %04x)", (unsigned)caps); return O705_TXR_DSP; }

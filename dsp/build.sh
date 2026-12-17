@@ -235,7 +235,12 @@ done
 # DC block, before the mix and on the VOX detector's BT input, never MIC1; readbacks E0000071 (80000000 | gg), E0000072 (the BT term's
 # mean square at the mix = E6F x gain^2) (CONTRACT.md 7.1, tools/btcheck.py group gain). 25O / 25P stay as delivered (radio-tested,
 # 20261216v05 / v06; 25O = main/firmware/images/O705RX25O.LDR).
-for v in 25Q:dsp_trxconv 25R:dsp_trx; do
+# 25S (dsp_trxconv, the product image, product 20261217v08) / 25T (dsp_trx) = 25Q / 25R + the speaker queue flushed at the start of every
+# frame (src/dsp_rx.asm isr_r). Radio 20261217v03 (25Q): SPORT2 B ran empty ~110 times a second in receive (SPCTL2 DERR_B set,
+# E000000B +110/s, steady): the CW side tone rasped; 25S on the radio (20261217v05, its first form): 0 a second; receive only since 20261217v07 (cosim txpoll); from 20261217v08 also the FM / DV channel filters 8th-order Bessel instead of
+# Butterworth at the same -6 dB points (gen_rx_tables.py BQF; owner: FM rasps; model THD of a 1 kHz tone FIL2 2.5 kHz dev 5.5 % -> < 1 %). 25Q / 25R stay
+# as delivered (radio-tested, 20261216v07 .. 20261217v03; 25Q = main/firmware/images/O705RX25Q.LDR, rebuilt bit for bit from these sources without the isr_r flush).
+for v in 25S:dsp_trxconv 25T:dsp_trx; do
     n=O705RX${v%%:*}
     # (no pipe: a pipe's status is that of its last command, a failing mkradio.py would leave the old file and exit 0)
     $PY "$HERE/tools/mkradio.py" "$OUT/rx/${v#*:}.ldr" -o "$OUT/radio/$n.LDR.tmp" > "$OUT/radio/$n.txt.tmp" || exit 1

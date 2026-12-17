@@ -319,7 +319,7 @@ static void run(char *l)
     else if (streq(l, "bootmenu") || streq(l, "blmenu")) c_bootmenu();
     else if (streq(l, "reboot")) leave("reboot");
     else if (streq(l, "touch")) c_touch();
-    else if (streq(l, "cw")) { char d[300]; if (streq(a, "on") || streq(a, "off")) cw_practice(streq(a, "on")); cw_describe(d, sizeof d); say("cw: %s", d); }
+    else if (streq(l, "cw")) { char d[300]; if (streq(a, "on") || streq(a, "off")) cw_practice(streq(a, "on")); cw_describe(d, sizeof d); say("cw: %s", d); cw_lat_describe(d, sizeof d); say("cw: %s", d); }
     else if (streq(l, "rx") && streq(a, "restart")) { if (!rx_running()) say("rx: not running"); else { int r; tx_link_main++; r = rx_restart(4); tx_link_main--; say("rx: restarted, status %d", r); } }
     else if (streq(l, "rx") && (streq(a, "mute on") || streq(a, "mute off"))) {   /* v07: the speaker from the console (night rule of the bench; the app's MUTE state is not changed) */
         uint8_t v = streq(a, "mute on"); int d = 0, r = rx_command(O705_MSG_SET_MUTE, &v, 1, &d);

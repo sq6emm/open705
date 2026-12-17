@@ -784,11 +784,14 @@ def group_filters():
                 if not (elo <= hdb <= ehi):
                     bad.append("edge %.0f Hz %+.1f dB" % (f, hdb))
             else:
-                if not hdb <= -40:
+                # (25S) FM / DV run 8th-order Bessel classes (src/gen_rx_tables.py BQF: the Butterworth distorted FM): the same -6 dB
+                # points, a gentler skirt - at 1.9 x the half width <= -20 dB (Bessel -21..-34 dB), from 2.6 x on <= -40 dB as the rest
+                lim = -20 if (name == "FM" and f < 2.2 * h) else -40
+                if not hdb <= lim:
                     bad.append("%.0f Hz %+.1f dB" % (f, hdb))
         flt = "centre %.0f Hz, half width %.0f Hz" % (c, h)
-        check(not bad, "filters", "%s FIL%d (%s): pass band -3.5..+1.5 dB, edge %.1f..%.1f dB, stop band <= -40 dB; %s" % (
-            name, fil, flt, elo, ehi, ("outside: " + ", ".join(bad)) if bad else "swept " + " ".join("%.0f:%+.0f" % (f, d) for f, d, _ in res)))
+        check(not bad, "filters", "%s FIL%d (%s): pass band -3.5..+1.5 dB, edge %.1f..%.1f dB, stop band %s; %s" % (
+            name, fil, flt, elo, ehi, "<= -20 dB at 1.9 x, <= -40 dB at 2.6 x the half width (Bessel)" if name == "FM" else "<= -40 dB", ("outside: " + ", ".join(bad)) if bad else "swept " + " ".join("%.0f:%+.0f" % (f, d) for f, d, _ in res)))
     passband_words()
 
 
@@ -823,8 +826,19 @@ def passband_words():
         k = math.sin(math.pi * f / FS) / math.sin(math.pi * 300.0 / FS)
         return c, db(amp(x, f)) - db(amp(x, 300.0)) - 10 - db(k)
     for (w, f, inside), r in pmap(fmw, cases):
-        ok = (-3.5 <= r <= 1.5) if inside else (r <= -6)
-        check(ok, "filters", "FM, word 21 W = %d: tone at %d Hz %+.1f dB (%s; want %s)" % (w, f, r, "inside the half width %d Hz" % (3500 if w <= 23 else 5000 if w <= 29 else 7500) if inside else "outside the half width", "-3.5..+1.5" if inside else "<= -6"))
+        # (25S) Bessel classes: a tone at 0.91..0.96 x the half width is -3.7..-4.1 dB down, and 1.12 x is -5.8 dB (the -6 dB point of the
+        # 10 kHz filter is 5700 Hz as before): inside -4.5..+1.5, outside <= -5 (it still tells the 7 / 10 / 15 kHz filters apart)
+        ok = (-4.5 <= r <= 1.5) if inside else (r <= -5)
+        check(ok, "filters", "FM, word 21 W = %d: tone at %d Hz %+.1f dB (%s; want %s)" % (w, f, r, "inside the half width %d Hz" % (3500 if w <= 23 else 5000 if w <= 29 else 7500) if inside else "outside the half width", "-4.5..+1.5" if inside else "<= -5"))
+    # (25S) FM distortion (owner 2026-12-17 "FM rasps"): a 1 kHz tone through FIL1 at 5 kHz and FIL2 at 2.5 kHz deviation, share of
+    # the power not at 1 kHz (thd). Butterworth classes gave 0.0039 / 0.0030 (6 % / 5.5 % THD), the Bessel classes < 0.0002.
+    def fmd(c):
+        fil, dev = c
+        x = tail(run(fm_iq(-40, 1000, dev), mode_words("FM", fil) + [w50(TEST_AF), GATE_OPEN], secs=0.4)[0])
+        return c, thd(x, 1000)
+    for (fil, dev), t in pmap(fmd, [(1, 5000), (2, 2500), (3, 1500)]):
+        check(t <= 0.001, "filters", "FM FIL%d, 1 kHz tone at %.1f kHz deviation: %.5f of the power off 1 kHz (THD %.1f %%; want <= 0.001 = 3.2 %%)" % (
+            fil, dev / 1000.0, t, 100 * t ** 0.5))
 
 
 # ---------------------------------------------------------------------------------------------

@@ -287,12 +287,19 @@ static void lock_watch(void)
 }
 
 /* ------------------------------------------------------------------ tuning through the sub-CPU (open sub-CPU firmware only) */
+/* 20261217v09: the open sub firmware's version, asked ONCE (it was asked with every tune: FD 01 before each FD 15). A version query
+ * that failed - no answer in 300 ms, or another frame of the shared link taken for it - made tune() send FD 14 (the tuning word
+ * WITHOUT the first LO, sub firmware 1.x): below 25 MHz harmless, from 25 MHz up the LMX2571 was never programmed and the receiver
+ * stayed HELD until the next retune (fw-rx smeter_pavg_vhf with 25S: 14.074 -> 144.174 MHz held for good, FD 01 then FD 14 in the
+ * sub-CPU model). Now: cached while the sub-CPU link is up; unknown -> asked; still unknown -> this tune fails visibly (NOT tuned,
+ * the next tune asks again) instead of a wrong command. */
+static int sub_ver_cache = -1;
 static int tune(uint32_t hz)
 {
     static uint8_t rep[SUB_REPLY];
-    char id[13]; uint8_t a[4], d[12], st = 0xFF, c; int k;
+    char id[13]; uint8_t a[4], d[12], st = 0xFF, c; int k, v;
     R.tune_ok = 0; R.tune_word = 0;
-    if (!hmi_sub_ok) { snprintf_(R.tune_why, sizeof R.tune_why, "the sub-CPU link is not up"); return 0; }
+    if (!hmi_sub_ok) { sub_ver_cache = -1; snprintf_(R.tune_why, sizeof R.tune_why, "the sub-CPU link is not up"); return 0; }
     if (sub_fw_open != 1) {
         id[0] = 0;
         if (sub_fw_open < 0) sub_read_ident(rep, id, 300);
@@ -302,7 +309,9 @@ static int tune(uint32_t hz)
         }
     }
     a[0] = (uint8_t)(hz >> 24); a[1] = (uint8_t)(hz >> 16); a[2] = (uint8_t)(hz >> 8); a[3] = (uint8_t)hz;
-    c = sub_open_version(300) >= SUB_OPEN_V2 ? SD_TUNE : SD_FPGA_FREQ;     /* 2.00 and later: tuning word AND first LO (FD 15) */
+    if ((v = sub_ver_cache) < 0 && (v = sub_open_version(300)) >= 0) sub_ver_cache = v;
+    if (v < 0) { snprintf_(R.tune_why, sizeof R.tune_why, "FD 01: the sub-CPU did not report its version"); return 0; }
+    c = v >= SUB_OPEN_V2 ? SD_TUNE : SD_FPGA_FREQ;                         /* 2.00 and later: tuning word AND first LO (FD 15) */
     k = sub_diag(c, a, 4, d, sizeof d, &st, 300);
     if (k < 0) { snprintf_(R.tune_why, sizeof R.tune_why, "FD %02x: %s", c, k == SUB_E_NOREQ ? "no answer from the sub-CPU" : sub_err(k)); return 0; }
     if (st || k < 4) { snprintf_(R.tune_why, sizeof R.tune_why, "FD %02x: status %02x, %d data bytes", c, st, k); return 0; }

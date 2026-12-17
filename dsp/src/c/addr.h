@@ -13,6 +13,7 @@
 #define MODETAB  0xB2C00        /* mode code -> demodulator | kind << 4 (17 words) */
 #define BQC      0xB2D00        /* rx_tables.inc: low-pass coefficients, 20 words per class */
 #define CLS20    0xB2600        /* 19 x -6 dB half width per class (20) */
+#define BQF      0xB76B0        /* (25S) rx_tables.inc: FM Bessel low-pass classes, 3 x 20 words */
 #define NCLS     38
 
 #define MEM(a)   (*(volatile int *)(a))

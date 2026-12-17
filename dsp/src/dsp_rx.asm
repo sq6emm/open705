@@ -324,6 +324,23 @@ sp4_isr:                        # every word in the SPORT4 receive buffer: L = Q
 isr_r:
     DM(XI_RAW) = R0
     DM(LR) = R13
+    # (25S) the speaker queue FIRST, then the frame's work. SPORT2 B's hardware buffer holds one frame (2 words) and is emptied at
+    # every frame clock; it was refilled only at the END of sample() (the frame's own words, or the queue behind them). On the chip
+    # (slower than the model) a frame whose start was delayed by the previous one's tail - the S-meter every 480 frames is AFTER
+    # the speaker write - reached that write after the next frame clock: B ran empty (SPCTL2 DERR_B), the queue kept one frame
+    # more, and with the queue full every such slip dropped a frame (SPK_DROP). Radio 20261217v03 (25Q): ~110 slips + drops a
+    # second, steady, whatever the CPU did - a pure tone (the CW side tone) came out rasping. Flushing here refills B as soon as
+    # the frame is seen, from the slack the queue holds; radio 20261217v05: 0 drops a second (was ~110). Model cost +6
+    # instructions a frame (the queue is empty in the model: no call). Tried and dropped: a flush per link
+    # byte (+9) or after every link command word (+2) - no change on the radio. Receive only (TXF: the last frame transmitted):
+    # while transmitting B is fed after A on purpose (src/tx.inc SPK_PRE; with FS_BOTH, B ahead of A let a late frame's A run
+    # empty: cosim txpoll span0+stall60).
+    R1 = DM(SPK_N)
+    R2 = DM(TXF)
+    COMP(R2, R13)
+    IF NE R1 = PASS R13
+    COMP(R1, R13)
+    IF NE CALL spk_flush
     CALL sample
     JUMP sp4_isr
 isrx:
@@ -1363,6 +1380,19 @@ rc_f:
     R4 = R4 + R5
     R5 = BQC
     R4 = R4 + R5
+    R5 = 2                      # (25S) FM / DV: the Bessel classes instead (gen_rx_tables.py BQF: the Butterworth's group-delay
+    COMP(R10, R5)               # peak distorted FM, owner 2026-12-17). Class 32 (3747 Hz) = FIL3, 34 (5352) = FIL2, above = FIL1
+    IF NE JUMP rc_fc
+    R4 = BQF
+    R5 = 32
+    COMP(R1, R5)
+    IF LE JUMP rc_fc
+    R4 = BQF + 20
+    R5 = 34
+    COMP(R1, R5)
+    IF LE JUMP rc_fc
+    R4 = BQF + 40
+rc_fc:
     DM(COEFP) = R4
     # NCO steps: USB (c, c), LSB (-c, -c), CW (c - bfo, c), CW-R (-c - bfo, -c); AM / FM (0, 0)
     R6 = PASS R8                # s1 = c

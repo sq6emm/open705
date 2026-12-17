@@ -19,7 +19,7 @@ extern const uint8_t img_fpga[], img_fpga_end[], img_dsp[], img_dsp_end[];
 /* the only images this firmware loads */
 #if TX_BUILD                                 /* M2: the transmit pair (receives as OWN18 + 24D) */
 const struct img_allow fw_allow_fpga[] = { { 0x1B367EA5u, 385753u, "open705 FPGA OWN18T" } };
-const struct img_allow fw_allow_dsp[]  = { { 0xE6370B05u, 127392u, "open705 IF-DSP 25Q" } };   /* 20261216v07: 25Q = 25O + the BT MOD gain 7E 0A (dsp/CONTRACT.md 7.1); 25O (efa5ecde) 20261216v05..v06 = 25M + the Bluetooth headset audio; 25M until 20261216v04 */
+const struct img_allow fw_allow_dsp[]  = { { 0xC07758F4u, 127752u, "open705 IF-DSP 25S" } };   /* 20261217v09: 25S = 25Q + the speaker queue flushed at the start of every frame (the CW side tone rasped: SPORT2 B ran empty ~110 times a second) + FM / DV Bessel channel filters (FM rasped); 25Q (e6370b05) 20261216v07..20261217v03: 25Q = 25O + the BT MOD gain 7E 0A (dsp/CONTRACT.md 7.1); 25O (efa5ecde) 20261216v05..v06 = 25M + the Bluetooth headset audio; 25M until 20261216v04 */
 #else
 const struct img_allow fw_allow_fpga[] = { { 0x047E888Du, 370173u, "open705 FPGA OWN18" } };
 const struct img_allow fw_allow_dsp[]  = { { 0xC56BCD3Cu, 104568u, "open705 IF-DSP 24D" } };

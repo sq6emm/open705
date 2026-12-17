@@ -105,6 +105,7 @@ void cw_poll(void);
 int  cw_on(void);
 void cw_safe(void);
 int  cw_describe(char *o, int cap);
+int  cw_lat_describe(char *o, int cap);
 void cw_practice(int on);
 int  rx_restart(int why);
 

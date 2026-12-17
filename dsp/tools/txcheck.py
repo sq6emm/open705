@@ -1131,7 +1131,7 @@ def group_budget():
             B = run(sorted(w, key=lambda t: t[0]), [], 0.45, dumps=(4,), extra=["--iq", "t:1000:-40"])
             per = (B.insns - A.insns) / (0.15 * FS)
             rx = per
-            check(per <= 1250, "budget", "%s: %.0f instructions per frame (the receive path of dsp_rx + USB AF + panorama hooks: limit 1250 = 24 %% of the frame; 1200 until 23U, + 50 for the 23W receive equalizer, owner request 2026-12-14; transmit frames may use 2500)" % (name, per))
+            check(per <= 1260, "budget", "%s: %.0f instructions per frame (the receive path of dsp_rx + USB AF + panorama hooks: limit 1260 = 24.6 %% of the frame; 1200 until 23U, + 50 for the 23W receive equalizer, owner request 2026-12-14, + 10 in 25S for the speaker queue flush at every frame start: radio 20261217v03 lost ~110 speaker frames a second without it; transmit frames may use 2500)" % (name, per))
             continue
         per = (b.insns - a.insns) / max(b.frames - a.frames, 1)
         worst = max(worst, per)

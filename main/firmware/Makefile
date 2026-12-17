@@ -9,7 +9,7 @@ BUILD_ID ?= unknown
 FW_VERSION ?= 20261213v18
 # EEP_WRITE_ENABLE = 1: the settings store writes block S of the EEPROM (only when the coordinator enables it; emulator builds)
 EEP_WRITE_ENABLE ?= 0
-# TX_BUILD = 1: the transmitter (M2, rtcore/tx.c + the 1 kHz tick) and the transmit pair OWN18T + 25Q (25O until 20261216v06, 25M until 20261216v04, 25K until 20261216v01, 25I until 20261215v06, 25G until 20261215v05, 25E until 20261215v03, 25C until 20261215v02, 25A until 20261215v01, 23Y until v22, 23W until v21, 23U until v20, 23S until v19, 23Q until v18, 23O until v17, 23K until v15, 23J until v11) built in; 0 = M1 behaviour
+# TX_BUILD = 1: the transmitter (M2, rtcore/tx.c + the 1 kHz tick) and the transmit pair OWN18T + 25S (25Q until 20261217v03; 25S from 20261217v09, 25O until 20261216v06, 25M until 20261216v04, 25K until 20261216v01, 25I until 20261215v06, 25G until 20261215v05, 25E until 20261215v03, 25C until 20261215v02, 25A until 20261215v01, 23Y until v22, 23W until v21, 23U until v20, 23S until v19, 23Q until v18, 23O until v17, 23K until v15, 23J until v11) built in; 0 = M1 behaviour
 TX_BUILD ?= 1
 TOP   := main.c
 RT    := rtcore/plat.c rtcore/log.c rtcore/boot.c rtcore/fault.c rtcore/power.c rtcore/hmi.c rtcore/sd.c rtcore/prshim.c rtcore/rtcore.c rtcore/rx.c rtcore/rfpath.c rtcore/cal.c rtcore/images.c rtcore/drvglue.c rtcore/eepcfg.c rtcore/console.c rtcore/usbcon.c rtcore/panel.c rtcore/cw.c rtcore/cw_keyer.c rtcore/tx.c rtcore/tx_tab.c rtcore/tick.c
@@ -59,7 +59,7 @@ clean:
 # the built-in images (main/firmware/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
 imgcheck:
 	@python3 images/imgcheck.py
-$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN18T.RBF images/O705RX25Q.LDR
+$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN18T.RBF images/O705RX25S.LDR
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
 .PHONY: imgcheck

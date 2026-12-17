@@ -49,6 +49,10 @@ static struct {
     uint32_t words, word_err;
     /* v12: key edges for tx.c - written by the sampler (the 1 kHz interrupt when the tick runs), taken by the main loop */
     volatile uint32_t q_t[NQ]; volatile uint8_t q_k[NQ], q_last; volatile uint32_t q_head, q_tail, q_drops;
+    /* 20261217v09: practice side-tone latency = keyer edge (sampler) -> the tone word sent by the main loop (cw_poll), in microseconds
+     * of cw_us(): the owner found the keyer "weak" in practice, where the main loop - not the 1 kHz interrupt - keys the tone */
+    volatile uint32_t edge_us;
+    uint32_t lat_n, lat_sum, lat_max, lat_gt5, lat_gt20;
 } C = { .c = { CW_IAMBIC_B, 20, 50, 30, 0, 1, 1, 2 }, .pitch = 600, .level = 60 };
 uint32_t cw_samples(void) { return C.samples; }
 uint32_t cw_q_drops;
@@ -87,6 +91,7 @@ static void step(uint32_t now, int a4, int a5)
     if (a4 < 0 || a5 < 0) C.conv_err++;
     C.tip = level_of(cw_line_class(a4), C.tip); C.ring = level_of(cw_line_class(a5), C.ring);
     key = cw_step(&C.k, now, C.tip, C.ring);
+    if (key != C.key) C.edge_us = now;
     C.key = (uint8_t)key;
     if (C.tx && key != C.q_last) { q_push(now, key); C.q_last = (uint8_t)key; }
     ch = cw_dec_feed(&C.d, cw_unit_us(&C.k.c), now, key);
@@ -123,7 +128,13 @@ void cw_poll(void)                          /* main loop: side tone words, EV_CW
     struct o705_cw_ev e;
     if (!(C.on || C.tx)) return;
     cw_sample();
-    if (C.on && C.key != C.tone && rx_running() && !tx_rx_busy()) tone(C.key);     /* (v12: never while the transmitter holds the IF-DSP) */
+    if (C.on && C.key != C.tone && rx_running() && !tx_rx_busy()) {               /* (v12: never while the transmitter holds the IF-DSP) */
+        uint32_t lat = cw_us() - C.edge_us;
+        tone(C.key);
+        C.lat_n++; C.lat_sum += lat; if (lat > C.lat_max) C.lat_max = lat;
+        if (lat > 5000u) C.lat_gt5++;
+        if (lat > 20000u) C.lat_gt20++;
+    }
     if (C.key != C.sent_key || C.ch) {
         e.key = C.key; e.ch = C.ch; e.practice = (uint8_t)C.on; e.tone = (uint8_t)(C.tone ? (rx_cw_stone() ? 2 : 1) : 0);
         if (rt_event(O705_EV_CW, &e, sizeof e)) { C.sent_key = C.key; C.ch = 0; }
@@ -140,6 +151,7 @@ static void keyer_start(void)               /* the keyer from rest: lines blocke
     cw_dec_init(&C.d, cw_us());
     C.t_s = us_now() - 1000u; C.samples = 0; C.tip = C.ring = 0; C.key = 0; C.tone = 0; C.sent_key = 0; C.ch = 0;
     C.q_tail = C.q_head; C.q_last = 0;
+    C.edge_us = cw_us(); C.lat_n = C.lat_sum = C.lat_max = C.lat_gt5 = C.lat_gt20 = 0;
     C.adc_ok = 1;
     irq_restore(i);
 }
@@ -196,5 +208,10 @@ int cw_describe(char *o, int cap)
                      C.on ? "ON" : "off", C.tx ? " (keyer armed for CW transmit)" : "", cw_mode_name(C.c.mode), C.c.wpm, C.c.weight, C.c.ratio, C.c.reverse ? " reversed" : "", C.pitch, C.level,
                      C.tip, C.ring, C.samples, C.conv_err, C.key, C.k.marks, C.k.dots, C.k.dashes, C.k.edges, C.tone ? "ON" : "off",
                      rx_cw_stone() ? "the IF-DSP side tone (word 00 bit 21, level words 50 / 52)" : "the beep (word 44)", C.words, C.word_err, rx_cw_last);
+}
+int cw_lat_describe(char *o, int cap)       /* 20261217v09: the practice tone latency (a second console line: the first is full) */
+{
+    return snprintf_(o, cap, "practice tone latency (keyer edge -> tone word): %u edges, mean %u us, max %u us, over 5 ms %u, over 20 ms %u",
+                     C.lat_n, C.lat_n ? C.lat_sum / C.lat_n : 0u, C.lat_max, C.lat_gt5, C.lat_gt20);
 }
 void cw_practice(int on) { practice(on); }
