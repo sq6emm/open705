@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later   (digi: header added 2026-12-08, the licence of the owner's PI4 decoder
- * repository /data/claude/pi4decoder, see PROVENANCE.md)
+ * repository (pi4decoder, not published), see PROVENANCE.md)
  * pi4dec.c - PI4 beacon decoder, portable freestanding C (no libc, no malloc).
  *
  * Spec: https://rudius.net/oz2m/ngnb/pi4.htm (OZ2M / DJ5HG).

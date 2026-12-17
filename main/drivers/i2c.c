@@ -14,7 +14,7 @@
  *   byte n-3 / n-2 received                        RDRF        -> MR3 = 50 (WAIT) / 58 (WAIT, NACK next), read DRR
  *   last byte received                             RDRF        -> CR2 = SP, read DRR, MR3 = 10
  *                                                  STOP flag   -> flags off
- * This is also the bare-metal driver /data/claude/705-qemu/tools/baremetal/riic.c that runs on the QEMU machine
+ * This is also the bare-metal driver tools/baremetal/riic.c of the QEMU machine tree (not published) that runs on the QEMU machine
  * on RIIC2 (KX123), same init values. Every wait is bounded (20 ms): a missing flag ends in I2C_TIMEOUT.
  *
  * Where an event comes from. The RIIC has every event as a flag in ICSR2 (TDRE TEND RDRF NACKF STOP START) and

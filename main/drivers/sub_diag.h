@@ -1,6 +1,6 @@
 /* open705 diagnostic firmware - additions to the sub-CPU link (main/drivers/subcpu.c) for the open sub-CPU
  * diagnostic firmware (identity "O705..", frames FD <cmd> <args> FE -> FD <cmd> <status> <data> FE,
- * /data/claude/open705_sub subfw/diag.c) and the sub-CPU firmware updater (main/diag/subflash.c). */
+ * sub/subfw/diag.c) and the sub-CPU firmware updater (main/diag/subflash.c). */
 #ifndef SUB_DIAG_H
 #define SUB_DIAG_H
 #include <stdint.h>

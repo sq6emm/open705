@@ -1,5 +1,5 @@
 # v24: the FUNCTION key - one-tap functions (tap a tile, or MULTI turn = select + MULTI push = run); FUNCTION again / EXIT / BACK = back
-# 20261216v05 (owner: "w FUNCTION napisy powinny byc wieksze na kaflach"): the tiles font=big = the name big, the state in the label font
+# 20261216v05 (owner: in FUNCTION the tile labels should be bigger): the tiles font=big = the name big, the state in the label font
 screen FUNC
 label  title  0   0  480 24 text="FUNCTION   (tap here: back)" fg=accent tap=back
 sep    s1     0   24 480 1

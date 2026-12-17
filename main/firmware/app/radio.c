@@ -663,7 +663,7 @@ void radio_rx_started(void)                 /* RX_START answered OK */
     if (!rad_bootmute) { rad_af = start_af(); rad_muted = cfg_mute != 0; log_printf("radio: power-on: AF %d%s (bootmute=0)", rad_af, cfg_mute ? " and MUTE (mute=1)" : ""); }   /* (sent before RX_START: wanted) */
     else { rad_af = 0; rad_muted = 1; log_printf("radio: power-on: AF 0 and MUTE (bootmute=1, the night rule)"); }
     if (rad_width || rad_shift) rad_pbt(rad_width, rad_shift);
-    {   /* 20261216v03 (owner 2026-12-16 "wylacz tx disabled"): TX enabled at every power-on, once; MENU > TX enable still turns it off */
+    {   /* 20261216v03 (owner 2026-12-16: switch off 'tx disabled'): TX enabled at every power-on, once; MENU > TX enable still turns it off */
         static int txboot_done;
         if (rad_txboot && !txboot_done) { setting_put("txenable=%d", 1); rad_tx_en = 1; log_printf("radio: power-on: TX enabled (txboot=1)"); }
         txboot_done = 1;

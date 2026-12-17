@@ -195,7 +195,7 @@ static const struct pkey pkeys[16] = {
     { "TWIN PBT push", A_NONE, A_NONE, 0 },                         /* 0: shift <-> width; held: PBT clear (below) */
     { "MULTI", A_NONE, A_NA, "CLR" },                               /* 1: lists: apply; FUNCTION: the selected tile; else the MULTI pop-up (v24); held CLR */
     { "RIT", A_NA, A_NA, "dTX" },                                   /* 2: RIT; held dTX (v12: not yet; TX key = the status bar's TX) */
-    { "MENU", A_MENU, A_MENU, 0 },                                  /* 3: held = the menu too (20261216v05, owner: "MENU przytrzymany ma tylko otwierac menu";
+    { "MENU", A_MENU, A_MENU, 0 },                                  /* 3: held = the menu too (20261216v05, owner: holding MENU only opens the menu;
                                                                      * v04 had held = receiver off / on: reverted; receiver off / on = MENU > Receiver) */
     { "AF/RF/SQL push", A_KNOB_NEXT, A_KNOB_NEXT, 0 },               /* 4 */
     { "CALL", A_TX, A_NA, "DR" },                                   /* 5: v04 MOX (owner): transmit in the receiver's mode / back to receive (TX enable and every interlock apply); held DR */
@@ -332,7 +332,7 @@ void rad_ui_input(uint32_t t)
 
 /* ------------------------------------------------------------------ meters (m_meter.h): every needle integrated at a fixed 100 Hz */
 int rad_meter_sel = MT_S, rad_meter_style, rad_meter_dyn = MDYN_ANALOG, rad_pep;
-/* 20261216v05 (owner, radio v04: "s-meter sie nie przelaczyl na power meter"): the meter SHOWN - while transmitting (EV_TX_STATE 2) the
+/* 20261216v05 (owner, radio v04: the S-meter did not switch to the power meter): the meter SHOWN - while transmitting (EV_TX_STATE 2) the
  * S-meter choice shows Po (ICOM's behaviour), any other choice its own TX meter; back to S at the un-key. rad_meter_sel (the operator's
  * choice) is never changed for it: every drawing / text path reads this. */
 int rad_meter_shown(void) { return rad_tx_st == 2 && rad_meter_sel == MT_S ? MT_PO : rad_meter_sel; }
@@ -410,7 +410,7 @@ static int scope_prepare(uint8_t *bins, unsigned fl)
 {
     static uint16_t h[256];
     int clip = clip_bins(), med = 0, n = 0, half = (MIF_SCOPE_BINS - clip) / 2;
-    if ((fl & 8u) || rad_tx_st == 2) {      /* 20261216v05 (owner, radio v04 keyed in 3D: "scope zrobil sie caly czerwony"): EVERY frame while
+    if ((fl & 8u) || rad_tx_st == 2) {      /* 20261216v05 (owner, radio v04 keyed in 3D: the scope turned all red): EVERY frame while
                                              * transmitting gets the transmit scale, flagged or not (a frame without bit 3 - the wide spans' FPGA
                                              * path / one in flight at the key - took the receiver's median floor: all bins far above the top);
                                              * the receiver's median (sc_med16) is not touched, so its floor is the same again after the un-key.

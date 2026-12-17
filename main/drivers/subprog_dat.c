@@ -1,5 +1,5 @@
 /* open705 - take the sub-CPU parts out of ICOM's IC-705 .dat update container at run time.
- * Format: /data/claude/705/publish/IC705_DAT_FORMAT.md. Header 0x64 bytes (magic 44 00 77 55),
+ * Format: docs/RELEASE_PACKAGES.md and tools/icom_format.py. Header 0x64 bytes (magic 44 00 77 55),
  * LE32 fields: 0x38 main stored size, 0x44/0x48 aux1 stored/decoded, 0x4C/0x50 aux2 stored/decoded.
  * The aux group follows the main domain and its 16-byte MD5; it is one autokey domain
  * (plain = stored ^ (prev_plain + counter), counter from 0x4B, first plain byte 0xFF), followed by

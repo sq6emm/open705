@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * q65dec.c - Q65 batch decoder, see q65dec.h.
  *
- * C port of the owner's Rust decoder "q65beacon" v4 (/data/claude/p6_apps/q65/decoder_patches/705: lib.rs, bp.rs,
+ * C port of the owner's Rust decoder "q65beacon" v4 (not published; files lib.rs, bp.rs,
  * fft.rs - Q65-60D only), generalised to the 15 / 30 / 60 s periods and sub-modes A..E:
  *
  *   1. sync      one forward pass over the PCM: an nsps-point real FFT every 1/8 symbol gives the row of sync-tone

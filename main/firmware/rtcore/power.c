@@ -5,7 +5,7 @@
  *    woken by DC / USB / pack and not by the POWER key = a charge-only start (main.c: the charge-only screen, nothing else started -
  *    the charge manager does NOT run there: charging while "off" is a follow-up, see docs/STATUS.md 2026-12-16 late).
  *
- * 2. The charge manager, ported from main/diag/m_power.c (owner 2026-12-16: "Tak, przenies menedzer ladowania!"). Same state machine
+ * 2. The charge manager, ported from main/diag/m_power.c (owner decision 2026-12-16: port the charge manager). Same state machine
  *    (IDLE / WAIT / PRE / FAST / FULL / TIMEOUT + the chip fault), same guards, and ONLY ICOM's register values (stock 705E 1.40,
  *    main/diag/M_POWER.md, the function / table addresses below) - nothing new is written to the charger:
  *     - it starts by itself once confirm() has returned (boot_confirmed(), as the EEPROM commits and utc.c: no RIIC access before),

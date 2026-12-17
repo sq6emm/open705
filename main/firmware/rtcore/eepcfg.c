@@ -229,7 +229,7 @@ static int save_orig(int step)
     FIL f; UINT bw; FILINFO fi; FRESULT fr;
     if (step == 0) {
         eep_orig_crc = crc32_upd(0, orig, sizeof orig);
-        /* owner 2026-12-16: "Krytyczne jest zeby nie dotykac danych kalibracyjnych.... reszta nie ma znaczenia": the copy on the card is
+        /* owner 2026-12-16: critical - never touch the calibration data; the rest does not matter. So the copy on the card is
          * best effort now - no card / another file / a card error: logged, the settings are written anyway (block S only, as always) */
         if (!sd_mounted) { log_printf("eepcfg: EEPORIG: no card - the original block not saved (best effort): writing anyway"); return 0; }
         f_mkdir("/OPEN705");
