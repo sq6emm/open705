@@ -1,0 +1,19 @@
+{"v":3,"createdOnFiles":{"v":1,"at":"2026-12-17T21:00:00Z"},"title":"open705 main screen proposal","launch":{"view":"canvas"},"pages":[],
+"boards":{
+"Rules.dc.html":{"x":0,"y":0,"w":960,"h":1900,"title":"Design rules and open questions"},
+"Main.dc.html":{"x":1040,"y":0,"w":960,"h":544,"title":"A: 2D waterfall (480 x 272 at 2x)"},
+"VariantB.dc.html":{"x":2080,"y":0,"w":960,"h":544,"title":"B: 3D waterfall"},
+"VariantC.dc.html":{"x":3120,"y":0,"w":960,"h":544,"title":"C: outdoor, high contrast"},
+"BandMenu.dc.html":{"x":1040,"y":664,"w":960,"h":544,"title":"Tap the MHz digit: BAND menu"},
+"ModePicker.dc.html":{"x":2080,"y":664,"w":960,"h":544,"title":"Tap USB: mode picker"},
+"FilterPicker.dc.html":{"x":3120,"y":664,"w":960,"h":544,"title":"Tap 2.4k: filter picker"},
+"Transmit.dc.html":{"x":1040,"y":1328,"w":960,"h":544,"title":"A while transmitting"},
+"Current.dc.html":{"x":2080,"y":1328,"w":960,"h":544,"title":"Current screen, for comparison"},
+"Freq10GHz.dc.html":{"x":3120,"y":1328,"w":960,"h":544,"title":"A at 10.368 GHz (44 px digits)"},
+"Freq999GHz.dc.html":{"x":1040,"y":1992,"w":960,"h":544,"title":"A, worst case 999.999.999.999"},
+"Freq999GHzB.dc.html":{"x":2080,"y":1992,"w":960,"h":544,"title":"B, worst case 999.999.999.999"},
+"Freq999GHzC.dc.html":{"x":3120,"y":1992,"w":960,"h":544,"title":"C, worst case 999.999.999.999 (62 px)"}
+},
+"order":["Main.dc.html","VariantB.dc.html","VariantC.dc.html","BandMenu.dc.html","ModePicker.dc.html","FilterPicker.dc.html","Transmit.dc.html","Current.dc.html","Freq10GHz.dc.html","Freq999GHz.dc.html","Freq999GHzB.dc.html","Freq999GHzC.dc.html","Rules.dc.html"],
+"notes":{"t1":{"x":0,"y":-320,"text":"open705 main screen proposal","kind":"title1","maxW":4080}},
+"designSystems":[]}

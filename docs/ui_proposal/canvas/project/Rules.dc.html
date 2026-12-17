@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Design rules and open questions</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap">
+<style>
+body{margin:0;background:#0B0F14}
+a{color:#5CC8F5}a:hover{color:#E8EEF4}
+h1,h2,p,ul{margin:0}
+ul{padding-left:18px}
+li{margin-bottom:6px}
+</style>
+</helmet>
+<div style="width: 960px; min-height: 1900px; box-sizing: border-box; padding: 48px; background: #0B0F14; color: #E8EEF4; font-family: Nunito, 'Segoe UI', Arial, sans-serif; font-size: 15px; line-height: 22px; display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<h1 style="font-size: 34px; line-height: 40px; font-weight: 800">Every control is its own value</h1>
+<p style="color: #93A1B2; max-width: 720px">Proposal for the open705 home screen, 480 x 272 px on the 4-wire resistive panel. Mock-ups only: nothing is implemented. All boards to the right are 1:1 pixels shown at 2x.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px">
+<div style="display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="font-size: 19px; font-weight: 800; color: #FFB224">What changes</h2>
+<ul>
+<li>The BAND, MODE and FILTER keys are gone. The bottom key row goes to the waterfall.</li>
+<li>Tap the amber digits (MHz, or GHz.MHz from 1 GHz up): the BAND menu opens. No band name and no VFO tag on the home screen.</li>
+<li>The mode chip reads USB, LSB, CW and so on. The filter chip reads 2.4k, 1.8k, 500.</li>
+<li>No control without a live value. A chip is its value; tapping it opens the choices.</li>
+<li>What a knob or a physical key already does gets no touch key: step, RIT, AF, PBT, MENU, FUNCTION, M.SCOPE, EXIT.</li>
+</ul>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="font-size: 19px; font-weight: 800; color: #FFB224">Palette: 5 neutrals, 1 accent, 1 data colour, 1 alarm</h2>
+<div style="display: grid; grid-template-columns: 28px 78px minmax(0, 1fr); column-gap: 12px; row-gap: 8px; align-items: center; font-size: 14px; line-height: 18px">
+<div style="width: 28px; height: 28px; border-radius: 6px; background: #0B0F14; border: 1px solid #93A1B2; box-sizing: border-box"></div><div style="font-weight: 700">#0B0F14</div><div>Background, about 60 % of the screen</div>
+<div style="width: 28px; height: 28px; border-radius: 6px; background: #18212C; border: 1px solid #93A1B2; box-sizing: border-box"></div><div style="font-weight: 700">#18212C</div><div>Surface: chips and tiles</div>
+<div style="width: 28px; height: 28px; border-radius: 6px; background: #2B3848; border: 1px solid #93A1B2; box-sizing: border-box"></div><div style="font-weight: 700">#2B3848</div><div>Lines, meter track</div>
+<div style="width: 28px; height: 28px; border-radius: 6px; background: #E8EEF4"></div><div style="font-weight: 700">#E8EEF4</div><div>Values. 16.4:1 on the background</div>
+<div style="width: 28px; height: 28px; border-radius: 6px; background: #93A1B2"></div><div style="font-weight: 700">#93A1B2</div><div>Secondary text, scales. 7.3:1</div>
+<div style="width: 28px; height: 28px; border-radius: 6px; background: #FFB224"></div><div style="font-weight: 700">#FFB224</div><div>Accent: where you are tuned and what is selected. 10.7:1</div>
+<div style="width: 28px; height: 28px; border-radius: 6px; background: #5CC8F5"></div><div style="font-weight: 700">#5CC8F5</div><div>Data: spectrum trace, meter bar, waterfall ramp. 10.1:1</div>
+<div style="width: 28px; height: 28px; border-radius: 6px; background: #FF5A4F"></div><div style="font-weight: 700">#FF5A4F</div><div>Transmit and faults only, always with the word TX. 6.2:1</div>
+</div>
+<p style="color: #93A1B2">The waterfall is one hue from background to near white, so the amber marker is the only warm thing on the scope. Variant C swaps the neutrals for pure black and white (21:1) and keeps amber and red.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="font-size: 19px; font-weight: 800; color: #FFB224">Frequency up to 999.999.999.999</h2>
+<ul>
+<li>Always 1 Hz resolution, groups of three: GHz, MHz, kHz, Hz. The Hz group is smaller and dim.</li>
+<li>A and B: the frequency owns x 8 to 328, left of the two chips. Below 1 GHz the digits are 52 px (Hz 34 px), at most 268 px wide. From 1 GHz they are 44 px (Hz 28 px): the 12-digit worst case is 316 px.</li>
+<li>C: one size for every frequency, 62 px (Hz 40 px). The worst case is 447 px of the 464 available.</li>
+<li>The size follows the number of groups, so it never changes while tuning inside a band.</li>
+<li>Band target = every digit left of the kHz group, drawn amber: 7 at 7.074.000, 10.368 at 10.368.100.000. The kHz and Hz digits set the tuning step.</li>
+<li>From 1 GHz the scope scale shows offsets from the dial instead of absolute frequencies.</li>
+</ul>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="font-size: 19px; font-weight: 800; color: #FFB224">Type, grid, touch</h2>
+<ul>
+<li>One family (Nunito, already in the firmware), tabular digits. Sizes: 11, 14, 19, 34 px and the frequency digits. Weight 800 for values, 600 for secondary text.</li>
+<li>Smallest text is 10 to 11 px (about 2 mm) and only for scales; every value is 14 px or more.</li>
+<li>4 px grid, 8 px screen margin, 4 to 6 px gaps. One corner radius: 6 px.</li>
+<li>Touch targets: chips 64 x 44 px (12.7 x 8.7 mm), band tiles 88 x 56 (17 x 11 mm), mode tiles 88 x 87, the band target is never narrower than 45 x 76 px (one MHz digit, from the screen edge to the first dot, status row included). The panel has 5.05 px per mm.</li>
+<li>State is never colour alone: selected = amber text and an amber frame; transmit = a filled tag with the word TX.</li>
+<li>No blur, no transparency, no gradients. Every fill is a solid colour.</li>
+</ul>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="font-size: 19px; font-weight: 800; color: #FFB224">Three variants and what they cost to draw</h2>
+<p><span style="font-weight: 800">A, 2D waterfall.</span> Spectrum 48 px and 112 waterfall rows. Per history line: scroll 480 x 112 px (about 107 kB at 16 bit) and write one row. Per scope frame: redraw 480 x 48 px. The firmware does this today on a smaller strip.</p>
+<p><span style="font-weight: 800">B, 3D waterfall.</span> 60 history rows, back to front, each column one sample, one vertical fill and one pixel. About 23 000 columns a frame, no blending, no z-buffer. The current 3D view already draws 64 rows at up to 10 frames a second. The S-meter and the span sit in the empty corners the perspective leaves.</p>
+<p><span style="font-weight: 800">C, outdoor.</span> Black, white, amber. 62 px digits at every frequency, two 150 x 52 px chips with the S-meter beside them, a 76-row waterfall. The cheapest of the three and the easiest to hit with gloves.</p>
+<p style="color: #93A1B2">Sheets (band, mode, filter) are static: drawn once when opened, they replace the scope while the frequency stays visible.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="font-size: 19px; font-weight: 800; color: #FFB224">Where the rules come from</h2>
+<ul>
+<li><a href="https://m3.material.io/styles/color/roles">Material Design 3, colour roles</a>: name colours by role (surface, on-surface, primary, error, outline), not by hue; 48 dp touch targets; a 4 dp spacing grid; a small fixed type scale.</li>
+<li><a href="https://developer.apple.com/design/human-interface-guidelines/dark-mode">Apple HIG, Dark Mode</a>: contrast never below 4.5:1, aim for 7:1 on small text; a dimmer base and a brighter elevated background.</li>
+<li><a href="https://developer.apple.com/design/human-interface-guidelines/accessibility">Apple HIG, Accessibility</a>: controls 44 x 44 pt, spacing matters as much as size, convey information with more than colour.</li>
+<li><a href="https://spectrum.adobe.com/page/color-fundamentals/">Adobe Spectrum, colour fundamentals</a>: use colour sparingly, to create hierarchy and signal meaning; grey layers carry the structure; never colour alone.</li>
+<li><a href="https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html">WCAG 2.2, 1.4.3</a> and <a href="https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html">2.5.8</a>: text 4.5:1, large text 3:1, targets at least 24 px, 44 px for the enhanced level.</li>
+<li>The 60-30-10 split is a designers' rule of thumb from interior design. Adobe does not publish it as a rule of its own; it is used here only as a proportion check.</li>
+</ul>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="font-size: 19px; font-weight: 800; color: #FFB224">Open questions for the owner</h2>
+<ul>
+<li>Which variant is the default home screen: A, B or C? Or A with B on M.SCOPE and C as the outdoor theme?</li>
+<li>Mode and filter chips: does a tap open the picker (drawn here), or step to the next value with hold for the picker?</li>
+<li>Transverter bands, memories and direct entry: a second page of the BAND menu, and hold on the digits for direct entry?</li>
+<li>S-meter: the S value alone, or dBm as well, as in variant B?</li>
+<li>The TX tag stays small on purpose (v04: hold 1 s for TUNE). Is that still wanted?</li>
+<li>Waterfall colours: one cool hue as drawn, or the classic multi-colour map?</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":1900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
