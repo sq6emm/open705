@@ -3080,3 +3080,43 @@ other agent's; this goes into the next image).
   chosen. fw-input keys_touch (RED before: FM FIL1 after USB FIL1).
 - Suites on the merged build: fw-state, fw-settings, fw-input, fw-ui, fw-boot, fw-rx, fw-civ (11/11), fw-digi, fw-wlan, fw-power,
   fw-console, fw-api, fw-tx 43/43, fw-time. Emulator :8099 and the owner's radio on fw 20261218v31 1cff8c4dc884.
+
+## 2026-12-18: transverters - profiles typed on the keyboard, then full operation as extra bands (fw 20261218v30 build)
+
+- Owner 2026-12-18: "frequency entry in MENU > Transverters must be from the keyboard, not +/-"; "no lower range - only IF (e.g.
+  144000 kHz) and TRV RF (e.g. 10368000)"; "TX delay up to 500 ms, minimum 10 ms, typed"; then "full transverter operation;
+  transverters are additional BANDS selectable with the BAND key". Details: docs/API.md 21.
+- MENU > Transverters (menu.c): a profile = Radio IF + Transverter RF (kHz), LO derived (RF - IF), LO error (Hz), TX delay (0 or
+  10..500 ms), Power limit (mW). New item kind K_NUM: typed on KBD.LAY's digits page with the current value, OK checks the range
+  (refused: the message, the keyboard stays), CANCEL keeps the old value. Stored `xvtrN=v2,name,if,rf,loerr,txdelay,pwr`; the old
+  6-field line still loads (RF = the old RF from). The profiles' defaults (XVTR1..4) were never set at start (empty names): now
+  set before the stored lines load.
+- New `main/firmware/app/xvtr.c`: a configured profile is a band (BAND sheet: 4 tile rows, tiles 16..19 = the profiles that are
+  bands; MULTI / band.next step through them). Active: the radio tunes the IF, the screen shows and the FREQ entry takes the RF
+  (RF = IF dial + (RF - IF) + LO error), its own register; a normal band leaves it. TX allowed, RF power capped at the power limit
+  (1 % = 100 mW of the 10 W scale; limit 0 = TX inhibited, the default; < 100 mW refused); txdelayx (RT-core key, another change)
+  sent on activation / 0 on leaving. DIGI: the decoders' dial = the RF (dg dial / rf_hz now 64 bit; PSKReporter skips lines above
+  4.29 GHz: its frequency is u32). CI-V keeps the IF. Hooks xvtr_active() / xvtr_activate() for the radio state persistence (rstate).
+- Tests (RED first on the v28 sources): fw-ui xvtr_kbd (old line loads, IF / RF / TX delay / LO error typed, letters, RF = IF, 400 GHz,
+  TX delay 5 / 501 refused, CANCEL, the stored v2 lines in block S), fw-input xvtr_band (10G band: IF 144 MHz, 10.368.000.000 shown,
+  dial, typed 10368.2 -> IF 144.2, 10900 refused, 40 m restores its stack, MULTI skips unused profiles, LO error +150, DIGI dial = RF),
+  fw-tx xvtr_tx (limit 0 / 50 mW refused, 3000 mW keys at 30 %). Goldens regenerated on purpose: xvtr (the profile screen without the
+  RF range), band (4 tile rows); new xvtr_10g.
+- Not on the radio yet; no transverter connected anywhere. Limits: a PC program's CI-V PTT keys at the RT-core's own power (not capped);
+  sideband-inverting transverters not supported.
+- Suites on the 20261218v30 build (source id 4a8e09d2965b): fw-ui 10/10, fw-input 10/10, fw-settings 10/10, fw-console 5/5, fw-tx 44/44,
+  fw-civ 10/10, fw-rx 17/17, fw-wlan 22/22 (budget: the v2 xvtr lines), fw-digi 17/19 + spot_psk / spot_wspr after the tests call
+  dg_set_dial with a 64-bit argument (r0 low, r1 high) = 19/19. Baseline v28 sources: the same except fw-tx meter_release once (timing).
+
+## 2026-12-18 night: fw 20261218v37 - transverter bands merged; the active TRV band kept over power-off
+
+- Merge of the transverter work (docs/API.md 22): keyboard entry, profile = IF + RF, TX delay 0 / 10..500 ms, transverters as extra
+  BANDs (RF shown / tuned / typed, own register, TX capped by the power limit, txdelayx), decoders / spots on the RF (64-bit dial).
+- The state persistence now keeps the active TRV band (rstate ";x=N", optional; app/xvtr.c xvtr_resume on the restored IF dial).
+  fw-state trv (6/6).
+- fw-power chg_fast_full: a test race (the charger manager decides in one pass and writes ChargeOption0 a pass later, ~2 ms; the
+  0.25 s sampling could land between); the test now waits for the manager cycle (settle). Firmware unchanged; 13/13.
+- State persistence confirmed on the owner's radio (14.074 USB-D, then 18.130 USB came back after POWER off / on).
+- Suites: fw-state 6/6, fw-settings, fw-input 10/10, fw-ui 10/10, fw-boot, fw-rx, fw-civ 11/11, fw-digi, fw-wlan, fw-power 13/13,
+  fw-console, fw-api, fw-tx 44/44, fw-time. Emulator :8099 and the owner's radio on fw 20261218v37 e3bb6f69af26 (muted, TX off:
+  antenna connected overnight).

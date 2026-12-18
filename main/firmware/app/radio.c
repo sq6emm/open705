@@ -96,6 +96,11 @@ const char *rad_step_text(int st)
     return st == 10 ? "10 Hz" : st == 100 ? "100 Hz" : st == 1000 ? "1 kHz" : st == 10000 ? "10 kHz" : st == 100000 ? "100 kHz" : "1 MHz";
 }
 void rad_freq_text(uint32_t hz, char *o, int cap) { snprintf_(o, cap, "%u.%03u.%02u", hz / 1000000u, hz / 1000u % 1000u, hz % 1000u / 10u); }   /* (v08: 10 Hz resolution, owner rule; Hz inside) */
+void rad_freq_text64(uint64_t hz, char *o, int cap)   /* 20261218v30: the same for a transverter's RF ("10368.200.00": MHz up to 999999) */
+{
+    uint32_t k = (uint32_t)(hz / 1000u), h = (uint32_t)(hz % 1000u);
+    snprintf_(o, cap, "%u.%03u.%02u", k / 1000u, k % 1000u, h / 10u);
+}
 void rad_say(const char *fmt, ...)          /* the screen's message line (5 s) + the application's log */
 {
     va_list ap;
@@ -113,8 +118,10 @@ static uint8_t switching;                   /* band_go between its mode and freq
 static void note_band(void)
 {
     int b = rad_band_of(rad_hz);
-    rad_band = b;
-    if (b >= 0 && !switching) { struct rad_vfo *v = &rad_stack[b][rad_stack_pos[b]]; v->hz = rad_hz; v->mode = (uint8_t)rad_mode; v->fil = (uint8_t)rad_fil; }
+    rad_band = b;                           /* (20261218v30: on a TRV band the IF's band - the transmitter's band row; the register is the TRV band's) */
+    if (switching) return;
+    if (xvtr_act >= 0) { struct rad_vfo *v = xvtr_reg(xvtr_act); v->hz = rad_hz; v->mode = (uint8_t)rad_mode; v->fil = (uint8_t)rad_fil; return; }
+    if (b >= 0) { struct rad_vfo *v = &rad_stack[b][rad_stack_pos[b]]; v->hz = rad_hz; v->mode = (uint8_t)rad_mode; v->fil = (uint8_t)rad_fil; }
 }
 static void span_check(void);
 int rad_set_freq(uint32_t hz)
@@ -248,29 +255,41 @@ void rad_mode_next(void)
 }
 void rad_fil_next(void) { if (rad_tx_st == 2) return; rad_pbt_reset(); rad_fil = rad_fil % 3 + 1; mode_cmd(rad_mode, rad_fil); note_band(); }
 void rad_step_next(void) { rad_step = rad_step >= 10000 ? 10 : rad_step * 10; }
-static void goto_reg(int b)
+void rad_goto_vfo(const struct rad_vfo *v)
 {
-    const struct rad_vfo *v = &rad_stack[b][rad_stack_pos[b]];
+    struct rad_vfo r = *v;                  /* (a copy: set_mode / rad_set_freq write the register v may be) */
     switching = 1;
-    if (v->mode != rad_mode || v->fil != rad_fil) set_mode(v->mode, v->fil);
+    if (r.mode != rad_mode || r.fil != rad_fil) set_mode(r.mode, r.fil);
     switching = 0;
-    rad_set_freq(v->hz);
+    rad_set_freq(r.hz);
 }
+static void goto_reg(int b) { rad_goto_vfo(&rad_stack[b][rad_stack_pos[b]]); }
+/* 20261218v30: b = a BAND sheet index - the radio's bands 0..RAD_NBAND-1, then the transverter bands (xvtr.c); a normal band leaves
+ * an active TRV band (its register kept), a TRV band is activated (the band left keeps its register) */
 void rad_band_pick(int b)
 {
-    int cur = rad_band_of(rad_hz);
-    if (b < 0 || b >= RAD_NBAND || !rad_on) return;
+    int cur = xvtr_band_cur();
+    if (b < 0 || b >= XVTR_NSHEET || !rad_on) return;
+    if (b >= XVTR_BAND0) {
+        if (!xvtr_ok(b - XVTR_BAND0)) return;
+        note_band();
+        xvtr_activate(b - XVTR_BAND0);
+        return;
+    }
     if (cur >= 0) note_band();
-    if (b == cur) rad_stack_pos[b] = (rad_stack_pos[b] + 1) % RAD_NSTACK;
+    if (xvtr_act >= 0) xvtr_activate(-1);
+    else if (b == cur) rad_stack_pos[b] = (rad_stack_pos[b] + 1) % RAD_NSTACK;
     goto_reg(b);
     rad_say("%s register %d/%d", rad_bands[b].name, rad_stack_pos[b] + 1, RAD_NSTACK);
 }
 void rad_band_go(int dir)
 {
-    int cur = rad_band_of(rad_hz), b;
-    if (cur >= 0) { note_band(); b = (cur + dir + RAD_NBAND) % RAD_NBAND; }
+    int cur = xvtr_band_cur(), b;
+    if (cur >= 0) { note_band(); b = xvtr_sheet_next(cur, dir); }
     else if (dir > 0) { b = 0; while (b < RAD_NBAND && rad_bands[b].lo <= rad_hz) b++; if (b == RAD_NBAND) b = 0; }
     else { b = RAD_NBAND - 1; while (b >= 0 && rad_bands[b].hi >= rad_hz) b--; if (b < 0) b = RAD_NBAND - 1; }
+    if (b >= XVTR_BAND0) { xvtr_activate(b - XVTR_BAND0); return; }
+    if (xvtr_act >= 0) xvtr_activate(-1);
     goto_reg(b);
 }
 void rad_set_af(int af)
@@ -329,9 +348,9 @@ static void tx_arm(int mode)                /* mode = an O705_MODE_* or O705_TXM
     struct o705_tx_arm a;
     /* v19: TX at any frequency (owner 2026-12-14): outside the standard bands the "band" sent is the frequency itself; the RT-core warns, never refuses */
     memset(&a, 0, sizeof a);
-    a.band_lo_hz = b >= 0 ? rad_bands[b].lo : rad_hz; a.band_hi_hz = b >= 0 ? rad_bands[b].hi : rad_hz; a.power_max_pct = (uint8_t)rad_tx_pct; a.mode = (uint8_t)mode;
+    a.band_lo_hz = b >= 0 ? rad_bands[b].lo : rad_hz; a.band_hi_hz = b >= 0 ? rad_bands[b].hi : rad_hz; a.power_max_pct = (uint8_t)xvtr_tx_pct(rad_tx_pct); a.mode = (uint8_t)mode;   /* (20261218v30: capped on a TRV band) */
     a.rsv[0] = (uint8_t)((mode == O705_MODE_CW || mode == O705_MODE_CWR) ? rad_bkin : 0);
-    TX.arm_mode = mode; TX.arm_band = b; TX.arm_pct = rad_tx_pct; TX.arm_bkin = a.rsv[0]; TX.armed_ok = 0; TX.arm_refused = 0; TX.t_arm = ms_now();
+    TX.arm_mode = mode; TX.arm_band = b; TX.arm_pct = xvtr_tx_pct(rad_tx_pct); TX.arm_bkin = a.rsv[0]; TX.armed_ok = 0; TX.arm_refused = 0; TX.t_arm = ms_now();
     app_cmd(O705_MSG_TX_ARM, &a, sizeof a, &TX.arm_seq);
 }
 static void tx_ptt(int on, int src)
@@ -347,6 +366,7 @@ static void tx_start(int tune, int src)
     ts_tx_guard();
     w = tx_why(tune);
     if (w) { rad_say("TX disabled: %s", w); return; }
+    if ((w = xvtr_tx_refusal())) { rad_say("%s", w); return; }   /* 20261218v30: the active TRV band's power limit */
     tx_arm(tune ? (int)O705_TXMODE_TUNE : (int)to_api[rad_mode]);
     tx_ptt(1, src);
     rad_tx_tune = tune; rad_tx_src = src == O705_PTT_SRC_MIC ? 2 : src == O705_PTT_SRC_BT ? 3 : 1;   /* (20261216v05: 3 = the Bluetooth headset) */
@@ -479,7 +499,7 @@ static int tx_ack(uint32_t seq, int status, int detail)    /* 1 = the ACK of a T
 }
 static void tx_poll(uint32_t t)
 {
-    int bk = rad_tx_en && rad_bkin && is_cw() && rad_on;     /* (v19: at any frequency) */
+    int bk = rad_tx_en && rad_bkin && is_cw() && rad_on && !xvtr_tx_refusal();     /* (v19: at any frequency; 20261218v30: not on a TRV band whose limit inhibits TX) */
     if ((TX.ptt_req || (rad_tx_st == 2 && !TX.stop_pend && !rad_tx_src) || (bk && rad_tx_st == 1)) && t - TX.t_hb >= TX_HB_EVERY) { TX.t_hb = t; app_cmd(O705_MSG_TX_HEARTBEAT, 0, 0, 0); }   /* (v04: not after a stop; CW break-in keyed by the paddle: src 0) */
     if (TX.stop_pend) {                     /* v04: the stop again every 200 ms until the RT-core reports the transmission off */
         if (rad_tx_st != 2 && !TX.ptt_req) TX.stop_pend = 0;
@@ -487,7 +507,7 @@ static void tx_poll(uint32_t t)
     }
     if (bk && rad_tx_st != 2 && !TX.ptt_req && !TX.arm_seq) {    /* CW semi break-in: ARMED in the receiver's CW mode with the delay */
         int mode = to_api[rad_mode], b = rad_band_of(rad_hz);
-        int same = TX.arm_mode == mode && TX.arm_band == b && TX.arm_pct == rad_tx_pct && TX.arm_bkin == rad_bkin;
+        int same = TX.arm_mode == mode && TX.arm_band == b && TX.arm_pct == xvtr_tx_pct(rad_tx_pct) && TX.arm_bkin == rad_bkin;
         if ((!same || (rad_tx_st == 0 && !TX.arm_refused)) && t - TX.t_arm >= 500u) tx_arm(mode);
     }
 }
@@ -576,7 +596,8 @@ static void say_split(void)
     if (rad_split) rad_say("SPLIT ON: TX %s %s (VFO %c)", f, rad_mname[rad_other.mode % MIF_NMODES], rad_vfo ? 'A' : 'B');   /* (v31: + the TX mode) */
     else rad_say("SPLIT off");
 }
-static uint8_t split_note;                  /* v31 (a tester: SPLIT left on by WSJT-X, FM on 145.5 sent nothing): restored ON = said once the receiver runs */
+static uint8_t split_note;
+static int xv_pend = -1; static uint32_t xv_pend_t;   /* v37: the restored TRV band waiting for its profile (set_load_key xvtrN) */                  /* v31 (a tester: SPLIT left on by WSJT-X, FM on 145.5 sent nothing): restored ON = said once the receiver runs */
 void rad_split_set(int on)
 {
     if (vfo_busy()) return;
@@ -827,7 +848,8 @@ static void rs_compose(int k, char *o, int cap)
         if (n < cap) n += snprintf_(o + n, cap - n, ";b=");
         if (n < cap) n += rs_vfo_text(o + n, cap - n, b);
         if (n < cap) snprintf_(o + n, cap - n, ";sel=%c;split=%d;step=%d;af=%d;fv=%u;fd=%u", rad_vfo ? 'b' : 'a', rad_split != 0, rad_step,
-                               rad_on && !rad_bootmute ? rad_af : start_af(), fil_voice, fil_data);   /* (af: the level now; before the receiver runs, or
+                               rad_on && !rad_bootmute ? rad_af : start_af(), fil_voice, fil_data);
+        if (n < cap && xvtr_active() >= 0) { int m = (int)strlen(o); snprintf_(o + m, cap - m, ";x=%d", xvtr_active() + 1); }   /* (v37: the TRV band) */   /* (af: the level now; before the receiver runs, or
                                                                                                       * with bootmute=1 (AF 0 at every start), the one it starts with) */
     }
 }
@@ -899,7 +921,7 @@ static int rs_stk_parse(const char *p, int *pos, struct rad_vfo r[RAD_NSTACK])
     for (int i = 0; i < RAD_NSTACK; i++) if (!rs_lit(&p, ";") || !rs_vfo_parse(&p, &r[i])) return 0;
     return !*p;
 }
-struct rs_state { struct rad_vfo a, b; uint32_t sel, split, step, af, fv, fd; };
+struct rs_state { struct rad_vfo a, b; uint32_t sel, split, step, af, fv, fd, x; };   /* (v37: x = TRV profile + 1, 0 = none) */
 static const char *rs_parse(const char *p, struct rs_state *s)     /* 0 = good, else why not */
 {
     if (p[0] != 'v' || p[1] != '1' || p[2] != ';') return "another version";
@@ -914,6 +936,8 @@ static const char *rs_parse(const char *p, struct rs_state *s)     /* 0 = good, 
     if (!rs_lit(&p, ";af=") || !rs_num(&p, 0, 255, &s->af)) return "af";
     if (!rs_lit(&p, ";fv=") || !rs_num(&p, 0, 3, &s->fv)) return "fv";
     if (!rs_lit(&p, ";fd=") || !rs_num(&p, 1, 3, &s->fd)) return "fd";
+    s->x = 0;
+    if (*p == ';') { if (!rs_lit(&p, ";x=") || !rs_num(&p, 0, 4, &s->x)) return "x"; }   /* (v37, optional: a TRV band; older texts have none) */
     return *p ? "text after fd" : 0;
 }
 static void rs_other(const struct rad_vfo *v)       /* the RT-core's unselected VFO (SET_FREQ vfo 1, SET_MODE rsv[0] 1) */
@@ -945,7 +969,8 @@ static void rs_apply(const char *no_answer)
         rad_hz = cur->hz; rad_mode = cur->mode; rad_fil = cur->fil; rad_other = *oth; rad_vfo = (int)s.sel; rad_split = (int)s.split;
         rad_step = (int)s.step; rad_cfg_af = (int)s.af; fil_voice = (uint8_t)s.fv; fil_data = (uint8_t)s.fd;
         rad_band = rad_band_of(rad_hz); tx_hz_guess(); span_check();
-        if (s.split) split_note = 1;                                /* v31: restored SPLIT ON is shown at start (owner: kept, but visible) */
+        if (s.split) split_note = 1;
+        if (s.x) { xv_pend = (int)s.x - 1; xv_pend_t = ms_now(); }  /* v37: the TRV band, once its profile has loaded (radio_poll) */                                /* v31: restored SPLIT ON is shown at start (owner: kept, but visible) */
         log_printf("state: restored %u.%06u %s FIL%d (VFO %c)", rad_hz / 1000000u, rad_hz % 1000000u, rad_mname[rad_mode % MIF_NMODES], rad_fil, rad_vfo ? 'B' : 'A');
     } else
         log_printf("state: %s%s%s - defaults (%u.%06u %s FIL%d)", streq(why, "none stored") ? "" : "not restored (", why, streq(why, "none stored") ? "" : ")",
@@ -1076,6 +1101,7 @@ static const char *const st_name[] = { "OK", "EINVAL", "EUNKNOWN", "EVERSION", "
 void radio_ack(uint32_t seq, int status, int detail)
 {
     if (tx_ack(seq, status, detail)) return;                         /* v12: TX_ARM / PTT of ours */
+    xvtr_ack(seq, status);                                          /* 20261218v30: txdelayx */
     if (seq == app_m.rx_seq && app_m.rx_seq) {
         app_m.rx_status = status; rx_pending = 0;
         if (status == O705_OK) radio_rx_started();
@@ -1090,6 +1116,10 @@ void radio_poll(uint32_t t)
     if (!rad_stack[0][0].hz) stack_init();
     rs_poll(t);                                                     /* 20261218v25: the operating state into the store (2 s after a change) */
     tx_poll(t);                                                     /* v12: heartbeat, CW break-in arming */
+    if (xv_pend >= 0 && (xvtr_resume(xv_pend) == 0 || t - xv_pend_t > 10000u)) {   /* v37: the restored TRV band (profiles load at start) */
+        if (xvtr_active() != xv_pend) log_printf("state: TRV band %d not resumed (profile not configured)", xv_pend + 1);
+        xv_pend = -1;
+    }
     if (split_note && rad_on && tuned) { split_note = 0; if (rad_split) say_split(); }   /* v31: the restored SPLIT, once the receiver runs */
     if (vfo_reask && t - t_vfo_own >= VFO_OWN_MS) { vfo_reask = 0; vfo_ask(); }   /* 20261218: the VFO pair once our own changes settled */
     if (rad_on && !tuned && t - t_retune >= 2000u) { t_retune = t; freq_cmd(rad_hz); }    /* (deaf without its tuning word: once more) */
@@ -1131,8 +1161,8 @@ void rad_ui_poll(uint32_t t)
 
 /* ------------------------------------------------------------------ 20261218: home screen B (docs/ui_proposal/README.md)
  * The frequency as the screen shows it: 64 bit, so that a transverter's RF (up to 999.999.999.999 Hz) fits. rad_disp_off is the
- * offset added to the receiver's dial for the display: 0 today (the transverter display path is not part of this change; the UI
- * tests set it to draw 10 GHz / 999 GHz). */
+ * offset added to the receiver's dial for the display: 0, or RF - IF of the active transverter band (20261218v30, xvtr.c; the UI
+ * tests also write it to draw 10 GHz / 999 GHz). */
 int64_t rad_disp_off;
 uint64_t rad_disp_hz(void) { int64_t v = (int64_t)rad_hz + rad_disp_off; return v < 0 ? 0u : (uint64_t)v; }
 /* "7.074.000" / "10.368.100.000": groups of three at 1 Hz, the leading group without leading zeros; returns the number of groups */

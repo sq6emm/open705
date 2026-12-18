@@ -715,7 +715,7 @@ def t_spot_psk():
     s, st, bad2 = setup(1, 0, ("ft8a", "ft8b"), pre_s=3.0, s=s); bad += bad2
     s.m.call("dg_servo", 0)
     DIAL = 14074000
-    s.m.call("dg_set_dial", DIAL)
+    s.m.call("dg_set_dial", DIAL & 0xFFFFFFFF, DIAL >> 32)     # (20261218v30: dg_set_dial(uint64_t): r0 low, r1 high)
     L = Lines(s); per = st.per
     first = (st.u0 + per - 1) // per * per
     meta = G.meta()
@@ -816,7 +816,7 @@ def t_spot_wspr():
     s, W, bad = spot_session([("wsprnet", "1"), ("mycall", MYCALL), ("mygrid", "jo81LC")], {"wsprnet.org": WSPRNET_IP})
     s, st, bad2 = setup(3, 0, ("wspr",), pre_s=3.0, s=s); bad += bad2
     DIAL = 14095600
-    s.m.call("dg_set_dial", DIAL)
+    s.m.call("dg_set_dial", DIAL & 0xFFFFFFFF, DIAL >> 32)     # (20261218v30: dg_set_dial(uint64_t): r0 low, r1 high)
     L = Lines(s); per = st.per
     first = (st.u0 + per - 1) // per * per
     tag = hhmmss(first)

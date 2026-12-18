@@ -448,6 +448,115 @@ def t_kbd():
     return dict(passed=not bad, bad=bad, goldens=res, xvtr_name=name, emu_s=round(s.m.t() - t0, 1))
 
 
+# ---------------------------------------------------------------- 20261218v30: MENU > Transverters on the keyboard (owner 2026-12-18)
+XV_FMT, XV_SIZE = "<10s2xIIiHH", 28                     # struct xvtr (app/ui.h): name, if_khz, rf_khz, lo_err_hz, txdelay_ms, pwr_mw
+def xv(s, i):
+    n, f_if, f_rf, err, txd, pwr = struct.unpack(XV_FMT, s.m.mem(s.syms["ui_xv"] + XV_SIZE * i, XV_SIZE))
+    return dict(name=n.split(b"\0")[0].decode(), if_khz=f_if, rf_khz=f_rf, err=err, txd=txd, pwr=pwr)
+def cfg_copy(text, seq=1, flags=1):
+    """one copy of block S as the store writes it (2 KiB: header O7CF v1, the text, 0xFF to the end)"""
+    import zlib
+    t = text.encode(); h = struct.pack("<4sBBHI", b"O7CF", 1, flags, len(t), seq)
+    return h + struct.pack("<I", zlib.crc32(h + t)) + t + b"\xff" * (0x800 - 16 - len(t))
+XROW = {k: U.centre(160, 30 + 25 * i, 316, 23) for i, k in enumerate(("name", "if", "rf", "lo", "err", "txd", "tx", "pwr"))}   # XVTR.LAY value cells
+def kbd_num(s, text):
+    """the open numeric keyboard: CLR, then the digits (and '-') typed on the 123 page"""
+    U.tap(s, *U.KBD_SHOW); U.kbd_type(s, text)
+def store_get(s, key):
+    import fwrig as F
+    st, d, ans = F.Port(s).call(F.SETTINGS_GET, F.setting(key))
+    return ans[0][2].split(b"\0")[0].decode() if st == F.OK and ans else None
+
+@test
+def t_xvtr_kbd():
+    """20261218v30 (owner: "frequency entry in MENU > Transverters from the keyboard, not +/-"; "no lower range - only IF and TRV RF";
+    TX delay 10..500 ms typed): the EEPROM holds an OLD 6-field line xvtr2=OLD,1296000,1300000,144000,-150,500 (RF from, RF to, IF,
+    LO error, power): it loads (RF = the old RF from, TX delay 0). MENU > Transverters: Radio IF opens the keyboard on the digits page
+    with the current value; CLR, 144000, OK -> 144000; RF 10368000; the LO row shows 10224000 kHz (RF - IF); a letter on the RF keyboard
+    is refused (digits only, text unchanged), CANCEL keeps the value; RF = IF and RF 400 GHz refused (the keyboard stays). XVTR screen:
+    TX delay 5 and 501 refused (message, the keyboard stays), 300 taken; LO error -150; golden xvtr_10g (the profile screen: IF, RF,
+    LO, LO error, TX delay, power); leaving the menu commits xvtr1=v2,XVTR1,144000,10368000,-150,300,0 and xvtr2 in the new format"""
+    import eeprom_model as E, test_fw_settings as TS, rig
+    fwm0, b0 = rig.FWM, rig.BUILD
+    rig.FWM, rig.BUILD = TS.EEPW
+    bad = []; res = {}; kv = kv2 = None
+    try:
+        halves = E.default_image()
+        halves[1][0xF400:0xFC00] = cfg_copy("cfgver=1\nxvtr2=OLD,1296000,1300000,144000,-150,500\n")
+        box = {}
+        def after(s): box["pair"] = E.Gt24Pair(s.board, halves).attach(s.board.riic[0])
+        s = U.session(settle=1.0, after=after); t0 = s.m.t()
+        x2 = xv(s, 1)
+        ok(x2 == dict(name="OLD", if_khz=144000, rf_khz=1296000, err=-150, txd=0, pwr=500), "the old 6-field line loaded as %r" % x2, bad)
+        U.menu_key(s); U.tap(s, *U.MENU_TILE[6])
+        r = U.rows(s)
+        ok(U.screen(s) == "GROUP" and r[0] == "MENU > Transverters (1/2)" and r[3] == "Radio IF (kHz) 0 kHz" and r[4] == "Transverter RF (kHz) 0 kHz",
+           "Transverters rows %r" % r[:6], bad)
+        # Radio IF: the keyboard on the digits page with the current value
+        U.tap(s, *U.list_row(2))
+        r = U.rows(s)
+        ok(U.screen(s) == "KBD" and r[0] == "KBD Transverters > Radio IF (kHz)" and r[1] == "0_" and r[3] == U.KBD_PAGES[1] and r[4] == "#+= ABC CLR",
+           "IF keyboard %s %r" % (U.screen(s), r[:5]), bad)
+        kbd_num(s, "144000")
+        ok(U.row(s, 1) == "144000_", "IF typed %r" % U.row(s, 1), bad)
+        U.tap(s, *U.KBD_OK)
+        ok(U.screen(s) == "GROUP" and U.row(s, 3) == "Radio IF (kHz) 144000 kHz" and xv(s, 0)["if_khz"] == 144000, "IF OK: %s %r" % (U.screen(s), U.rows(s)[:5]), bad)
+        # Transverter RF; the LO derived
+        U.tap(s, *U.list_row(3))
+        ok(U.screen(s) == "KBD" and U.row(s, 1) == "0_", "RF keyboard %r" % U.rows(s)[:3], bad)
+        kbd_num(s, "10368000"); U.tap(s, *U.KBD_OK)
+        r = U.rows(s)
+        ok(U.screen(s) == "GROUP" and r[4] == "Transverter RF (kHz) 10368000 kHz" and r[5] == "LO (kHz) 10224000 kHz (RF - IF)" and xv(s, 0)["rf_khz"] == 10368000,
+           "RF OK: %s %r" % (U.screen(s), r[:6]), bad)
+        # a letter: refused (digits only); CANCEL keeps the value
+        U.tap(s, *U.list_row(3)); U.tap(s, *U.KBD_DEL); U.tap(s, *U.KBD_PAGE)
+        ok(U.kbd_page(s) == 0, "letters page: %d" % U.kbd_page(s), bad)
+        U.tap(s, *U.KBD_SLOT[U.KBD_PAGES[0].index("a")])
+        m = U.msg(s)
+        ok(U.row(s, 1) == "1036800_" and "digits" in m, "a letter on the RF keyboard: text %r msg %r" % (U.row(s, 1), m), bad)
+        U.tap(s, *U.KBD_CANCEL)
+        ok(U.screen(s) == "GROUP" and xv(s, 0)["rf_khz"] == 10368000 and U.row(s, 4) == "Transverter RF (kHz) 10368000 kHz", "CANCEL: %r" % U.rows(s)[:5], bad)
+        # RF = IF, RF above 300 GHz: refused, the keyboard stays
+        U.tap(s, *U.list_row(3)); kbd_num(s, "144000"); U.tap(s, *U.KBD_OK)
+        ok(U.screen(s) == "KBD" and "IF" in U.msg(s) and xv(s, 0)["rf_khz"] == 10368000, "RF = IF: %s msg %r" % (U.screen(s), U.msg(s)), bad)
+        kbd_num(s, "400000000"); U.tap(s, *U.KBD_OK)
+        ok(U.screen(s) == "KBD" and "300000000" in U.msg(s) and xv(s, 0)["rf_khz"] == 10368000, "RF 400 GHz: %s msg %r" % (U.screen(s), U.msg(s)), bad)
+        U.tap(s, *U.KBD_CANCEL)
+        # the profile screen: TX delay, LO error
+        U.tap(s, *U.KEYS6[0]); U.tap(s, *U.KEYS6[4])
+        ok(U.screen(s) == "XVTR", "XVTR: %s" % U.screen(s), bad)
+        U.tap(s, *XROW["txd"])
+        r = U.rows(s)
+        ok(U.screen(s) == "KBD" and r[0] == "KBD Transverters > TX delay (ms)" and r[1] == "0_" and r[3] == U.KBD_PAGES[1], "TX delay keyboard %r" % r[:4], bad)
+        kbd_num(s, "5"); U.tap(s, *U.KBD_OK)
+        m = U.msg(s)
+        ok(U.screen(s) == "KBD" and "TX delay: 0 (off) or 10..500 ms" in m and xv(s, 0)["txd"] == 0, "TX delay 5: %s msg %r" % (U.screen(s), m), bad)
+        kbd_num(s, "501"); U.tap(s, *U.KBD_OK)
+        ok(U.screen(s) == "KBD" and xv(s, 0)["txd"] == 0, "TX delay 501: %s" % U.screen(s), bad)
+        kbd_num(s, "300"); U.tap(s, *U.KBD_OK)
+        ok(U.screen(s) == "XVTR" and xv(s, 0)["txd"] == 300, "TX delay 300: %s %r" % (U.screen(s), xv(s, 0)), bad)
+        U.tap(s, *XROW["err"])
+        ok(U.screen(s) == "KBD" and U.row(s, 0) == "KBD Transverters > LO error (Hz)", "LO error keyboard %r" % U.rows(s)[:2], bad)
+        kbd_num(s, "-150"); U.tap(s, *U.KBD_OK)
+        ok(U.screen(s) == "XVTR" and xv(s, 0)["err"] == -150, "LO error -150: %r" % xv(s, 0), bad)
+        s.run_for(MSG_GONE)
+        golden(s, "xvtr_10g", bad, res)
+        # leaving the menu commits the new format
+        n0 = s.u32("eep_commit_runs")
+        U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); U.key(s, U.K_EXIT)
+        for _ in range(40):
+            if s.u32("eep_commit_runs") != n0: break
+            s.run_for(0.1)
+        kv, kv2 = store_get(s, "xvtr1"), store_get(s, "xvtr2")
+        ok(kv == "xvtr1=v2,XVTR1,144000,10368000,-150,300,0", "stored xvtr1 %r" % kv, bad)
+        ok(kv2 == "xvtr2=v2,OLD,144000,1296000,-150,0,500", "stored xvtr2 (rewritten in the new format) %r" % kv2, bad)
+        ok(s.u32("gfx_flips") > 0, "no LCD_FLIP at all", bad)       # (U.sane does not know the EEPROM pair model: TS.end checks it, faults included)
+        s.pair = box["pair"]; TS.end(s, bad)
+    finally:
+        rig.FWM, rig.BUILD = fwm0, b0
+    return dict(passed=not bad, bad=bad, goldens=res, xvtr1=kv, xvtr2=kv2)
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)
     res = {}

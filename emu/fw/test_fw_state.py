@@ -170,6 +170,41 @@ def t_restore():
 
 
 @test
+def t_trv():
+    """v37 (transverter bands + the state): a TRV band (10G: IF 144000 kHz, RF 10368000 kHz) active on IF 144.200 MHz at the POWER-key
+    power-off comes back active after the start: the IF dial 144200000, the TRV profile active (xvtr_act 0, the display offset
+    10224000 kHz), the stored rstate has ";x=1"; the log says the TRV band was resumed"""
+    bad = []; press = []
+    key = lambda t: 0 if any(a <= t < z for a, z in press) else 1
+    s = rx_session(pwrk=key)
+    r = s.port.call(F.SETTINGS_PUT, F.setting("xvtr1=v2,10G,144000,10368000,0,300,0"))
+    ok(r[0] == F.OK, "xvtr1 put: %s" % (r,), bad)
+    s.run_for(1.5)
+    press.append((s.m.t() + 0.1, s.m.t() + 2.7))
+    ok(to_standby(s, 8), "power-off 1: no deep standby", bad)
+    end(s, bad)
+    s2 = rx_session(halves=s.pair.halves_mem, card=s.card, pwrk=key); press.clear()
+    s2.m.call("xvtr_activate", 0); s2.run_for(0.8)
+    con(s2, "rad_console_freq", "144200000"); s2.run_for(3.0)
+    ok(i32(s2, "xvtr_act") == 0 and s2.u32("rad_hz") == 144200000, "TRV before the power-off: act %d hz %d" % (i32(s2, "xvtr_act"), s2.u32("rad_hz")), bad)
+    press.append((s2.m.t() + 0.1, s2.m.t() + 2.7))
+    ok(to_standby(s2, 8), "power-off 2: no deep standby", bad)
+    txt = current_copy(s2.pair) or ""
+    ok(";x=1" in txt, "stored rstate with the TRV band: %r" % txt[-300:], bad)
+    end(s2, bad)
+    s3 = rx_session(halves=s2.pair.halves_mem, card=s2.card)
+    for _ in range(30):
+        if i32(s3, "xvtr_act") == 0: break
+        s3.run_for(0.5)
+    off = struct.unpack("<q", s3.m.mem(s3.syms["rad_disp_off"], 8))[0] if "rad_disp_off" in s3.syms else None
+    ok(i32(s3, "xvtr_act") == 0 and s3.u32("rad_hz") == 144200000 and off == 10224000000,
+       "after the start: act %d hz %d offset %s (want TRV 0 on 144200000, 10224000000)" % (i32(s3, "xvtr_act"), s3.u32("rad_hz"), off), bad)
+    ok(app_lines(s3, "xvtr: TRV 10G resumed"), "log: %s" % (app_lines(s3, "xvtr:") + app_lines(s3, "state:")), bad)
+    end(s3, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
 def t_hook():
     """VFO B selected (21.074 USB on A); 3 s later VFO B tuned to 18.101 MHz and POWER_OFF from a client 0.5 s after it - before the
     application's 2 s update: power_off() asks the application for its state first (app_state_save), so the tune is kept"""

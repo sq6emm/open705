@@ -123,7 +123,7 @@ enum { B_NONE, B_TEXT, B_MODE, B_MODE_SUB, B_FILTER, B_FIL_SUB, B_AGC, B_PAMP, B
        B_HOME, B_MSG, B_SMETER, B_MUTE, B_NB, B_NR, B_PRE, B_ATT, B_SCOPE_ON, B_3D, B_NIGHT, B_ON, B_SELBAND,
        B_MENU_TILE, B_MENU_PATH, B_EDIT_NAME, B_EDIT_VALUE, B_EDIT_HELP, B_SAVED, B_DSP_OWN, B_VDPA, B_IIN, B_KNOB, B_POP_NAME, B_POP_VALUE, B_POP_LEVEL, B_TX,
        B_FN_TILE, B_MPOP_TITLE, B_MPOP_NAME, B_MPOP_VALUE, B_DG_MODE, B_DG_FREQ, B_DG_INFO, B_DG_UTC,
-       B_KBD_KEY, B_KBD_TEXT, B_KBD_COUNT, B_KBD_SHIFT, B_KBD_PAGE, B_KBD_SHOW, B_FILW, B_BATT, B_TXPWR, B_SCOPE_TICK, B_MODETILE, B_FILTILE, B_BANDSHEET, B_VFOIND, B_DGTILE, B_DGSUB, B_N };   /* (B_VD = "vin": the DC jack; B_VDPA = "vd": the PA supply; v04: B_KBD_* the keyboard, menu.c) */
+       B_KBD_KEY, B_KBD_TEXT, B_KBD_COUNT, B_KBD_SHIFT, B_KBD_PAGE, B_KBD_SHOW, B_FILW, B_BATT, B_TXPWR, B_SCOPE_TICK, B_MODETILE, B_FILTILE, B_BANDSHEET, B_VFOIND, B_DGTILE, B_DGSUB, B_XVTR_TXD, B_N };   /* (B_VD = "vin": the DC jack; B_VDPA = "vd": the PA supply; v04: B_KBD_* the keyboard, menu.c) */
 
 /* the renderer (m_radio_view.c) */
 void ui_draw_widget(const struct uiw *w, int full);  /* full: whatever it showed before */
@@ -168,13 +168,16 @@ int  kbd_action(int a, int arg);
 int  kbd_bind(int b, int arg, char *o, int cap);
 int  set_editing(void);
 int  set_save(char *why, int cap);          /* 0 = RADIO.CFG written (old one as RADIO.BAK) */
-void set_xvtr_open(int field);              /* XVTR screen: edit field 0 name .. 5 power of the shown profile */
-/* transverter profiles (stored as xvtr1..4= in RADIO.CFG; TX is banned anyway: TX inhibit is fixed, the power limit inert) */
-struct xvtr { char name[10]; uint32_t rf_lo_khz, rf_hi_khz, if_khz; int32_t lo_err_hz; uint8_t txinh; uint16_t pwr_mw; };
+void set_xvtr_open(int field);              /* XVTR screen: edit field 0 name, 1 IF, 2 RF, 3 LO error, 4 TX delay, 5 power of the shown profile */
+/* transverter profiles (20261218v30, owner 2026-12-18): stored as xvtr1..4 = "v2,name,if_khz,rf_khz,loerr_hz,txdelay_ms,pwr_mw" (the old
+ * 6-field "name,rflo_khz,rfhi_khz,if_khz,loerr_hz,pwr_mw" still loads: RF = the old RF from). A profile is a band when IF and RF are set
+ * and differ (xvtr.c, declared at the end of this file): selected on the BAND sheet it is ACTIVE - the radio tunes the IF, the operator
+ * sees and enters the RF. */
+struct xvtr { char name[10]; uint32_t if_khz, rf_khz; int32_t lo_err_hz; uint16_t txdelay_ms, pwr_mw; };
 extern struct xvtr ui_xv[4];
 extern int ui_xv_cur;
 void set_xvtr_reset(void);
-int  set_xvtr_parse(int n, const char *v);  /* "name,rflo_khz,rfhi_khz,if_khz,loerr_hz,pwr_mw"; 0 ok */
+int  set_xvtr_parse(int n, const char *v);  /* the stored line (either format); 0 ok */
 /* touch log (m_touchlog.c): `touch log on|off`, raw x / y / pen (+ z1 z2 if IC41 answers ADS7846 0xB0 / 0xC0) at 25 Hz */
 void m_touch_cmd(char *arg);
 void m_touch_log_poll(void);
@@ -470,11 +473,32 @@ void rad_mode_set(int mode);                /* radio.c: a MIF_* mode as the MODE
 #define UF_D44 9
 #define UF_H34 10
 #define UF_H28 11
-extern int64_t rad_disp_off;                /* radio.c: display offset added to the dial (0; transverter path not yet) */
+extern int64_t rad_disp_off;                /* radio.c: display offset added to the dial (xvtr.c: RF - IF of the active TRV band, else 0) */
 uint64_t rad_disp_hz(void);
 int  rad_freq_groups(uint64_t hz, char *o, int cap);
 int  rad_batt(int *pct, int *chg, int *src);
 int  ui_freq_band_edge(const struct uiw *w);
 int  rad_fil_edges(int mode, int fil, int *lo, int *hi);
 int  ui_sheet(int s);                       /* 1 = s is one of the home screen B sheets (BAND, MODE, FILTER) */
+/* ---- xvtr.c (20261218v30, owner 2026-12-18): transverter operation - the configured profiles are extra bands */
+#define XVTR_BAND0 RAD_NBAND                /* BAND sheet indices XVTR_BAND0 .. XVTR_BAND0 + 3 = profiles 1..4 */
+#define XVTR_NSHEET (RAD_NBAND + 4)
+#define XVTR_MIN_MW 100                     /* the lowest power limit that transmits: 1 % of the 10 W scale (pct 1, the radio's minimum step) */
+extern int xvtr_act, xvtr_txd_sent;         /* the active profile (-1 none); the last txdelayx sent (-1 never) */
+int  xvtr_ok(int p);                        /* 1 = profile p is a band (IF and RF set, IF != RF, IF within the radio) */
+int  xvtr_active(void);                     /* the active profile, -1 = none (for the state persistence, rstate) */
+int  xvtr_resume(int p);                    /* v37: the restored state's TRV band on the dial as it is (0 ok, -1 not a band (yet)) */
+void xvtr_activate(int p);                  /* p >= 0: that TRV band (its own register); -1: leave it (the offset 0, txdelayx 0) */
+void xvtr_sync(void);                       /* a profile edited: the display offset and txdelayx again (a profile no band any more: left) */
+int  xvtr_txdelay_ms(void);                 /* the active profile's TX delay, ms (0 = none active / off) */
+int64_t xvtr_offset_hz(int p);              /* displayed (RF) = radio dial + this */
+const char *xvtr_tx_refusal(void);          /* 0 = TX allowed; else why not (the active profile's power limit) */
+int  xvtr_tx_pct(int pct);                  /* the RF power % capped by the active profile's power limit */
+int  xvtr_band_cur(void);                   /* the BAND sheet index in use: XVTR_BAND0 + p while active, else rad_band */
+int  xvtr_sheet_next(int from, int dir);    /* the next BAND sheet index (radio bands + configured profiles), wrapping */
+struct rad_vfo *xvtr_reg(int p);            /* the TRV band's register (hz = the IF dial, 0 = never used; mode, filter) */
+int  xvtr_rf_to_if(uint64_t rf, uint32_t *if_hz);   /* the active band: 0 = the IF dial for RF; -1 outside the radio */
+void xvtr_ack(uint32_t seq, int status);    /* radio_ack: a refused txdelayx PUT logged once */
+void rad_freq_text64(uint64_t hz, char *o, int cap);   /* rad_freq_text for the RF of a transverter ("10368.200.00") */
+void rad_goto_vfo(const struct rad_vfo *v); /* radio.c: mode / filter / frequency of a register (the band switch) */
 #endif

@@ -217,7 +217,7 @@ void spot_cfg_load(void)
 
 /* ---------------------------------------------------------------- state */
 struct pspot { char call[SPOT_CALL_MAX + 1], grid[7]; uint8_t mode; int8_t snr; uint32_t hz, t; };
-struct wspot { char call[SPOT_CALL_MAX + 1], grid[7]; int16_t snr, dt_cs; int8_t dbm; uint32_t hz, dial, t; };
+struct wspot { char call[SPOT_CALL_MAX + 1], grid[7]; int16_t snr, dt_cs; int8_t dbm; uint64_t hz, dial; uint32_t t; };   /* (20261218v30: 64 bit - a transverter RF) */
 struct dd { char call[SPOT_CALL_MAX + 1]; uint32_t mhz, t; };   /* t: ms_now() | 1 of the last report, 0 = free */
 enum { P_IDLE, P_DNS };
 enum { W_IDLE, W_DNS, W_CONN, W_SEND, W_RECV };
@@ -288,7 +288,7 @@ static void dd_put(const char *call, uint32_t mhz, uint32_t now)
 static void psk_take(const struct dg_line *l, const char *call, const char *grid, uint32_t now)
 {
     int recent;
-    uint32_t mhz = l->rf_hz / 1000000u;
+    uint32_t mhz = (uint32_t)(l->rf_hz / 1000000u);
     struct dd *e = dd_find(call, mhz, now, &recent);
     if (e || recent) {                                              /* reported (or queued) already: a locator for a queued one */
         if (grid[0]) for (int i = 0; i < S.p_n; i++)
@@ -299,7 +299,7 @@ static void psk_take(const struct dg_line *l, const char *call, const char *grid
     {
         struct pspot *p = &S.pq[S.p_n++];
         snprintf_(p->call, sizeof p->call, "%s", call); snprintf_(p->grid, sizeof p->grid, "%s", grid);
-        p->mode = l->mode; p->snr = (int8_t)(l->snr < -128 ? -128 : l->snr > 127 ? 127 : l->snr); p->hz = l->rf_hz; p->t = l->utc_s;
+        p->mode = l->mode; p->snr = (int8_t)(l->snr < -128 ? -128 : l->snr > 127 ? 127 : l->snr); p->hz = (uint32_t)l->rf_hz; p->t = l->utc_s;   /* (lines() passes only rf_hz < 2^32 here) */
     }
     dd_put(call, mhz, now);
 }
@@ -318,7 +318,7 @@ static void lines(uint32_t now)
     for (int i = 0; i < n; i++) {
         const struct dg_line *l = &b[i];
         char call[SPOT_CALL_MAX + 1], grid[7];
-        int dbm, p = psk_active(), w = wn_active() && l->mode == DG_WSPR;
+        int dbm, p = psk_active() && l->rf_hz <= 0xFFFFFFFFull, w = wn_active() && l->mode == DG_WSPR;   /* (20261218v30: PSKReporter's frequency is u32: a transverter RF above 4.29 GHz is not sent there) */
         S.seq_seen = l->seq;
         if ((!p && !w) || !l->rf_hz || !l->utc_s || !mode_name(l->mode)) continue;
         if (!spot_sender(l->text, l->mode, call, grid, &dbm) || streq(call, spot_cfg.call)) continue;
@@ -462,7 +462,7 @@ static int wn_request(const struct wspot *w)
     urlenc(tc, sizeof tc, w->call); urlenc(rc, sizeof rc, spot_cfg.call); snprintf_(vs, sizeof vs, "open705-%s", FW_VERSION);
     n = snprintf_(body, sizeof body, "function=wspr&date=%02d%02d%02d&time=%02d%02d&sig=%d&dt=%s%d.%d&drift=0&tqrg=%u.%06u&tcall=%s&tgrid=%s&dbm=%d"
                   "&version=%s&rcall=%s&rgrid=%s&rqrg=%u.%06u&mode=2", y % 100, mo, d, h, mi, (int)w->snr, dt < 0 ? "-" : "", adt / 10, adt % 10,
-                  w->hz / 1000000u, w->hz % 1000000u, tc, w->grid, (int)w->dbm, vs, rc, S.loc, w->dial / 1000000u, w->dial % 1000000u);
+                  (uint32_t)(w->hz / 1000000u), (uint32_t)(w->hz % 1000000u), tc, w->grid, (int)w->dbm, vs, rc, S.loc, (uint32_t)(w->dial / 1000000u), (uint32_t)(w->dial % 1000000u));
     if (n >= (int)sizeof body) return -1;
     n = snprintf_(S.w_req, sizeof S.w_req, "POST /post/ HTTP/1.1\r\nHost: " WN_HOST "\r\nUser-Agent: open705/%s\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                   "Content-Length: %d\r\nConnection: close\r\n\r\n%s", FW_VERSION, n, body);

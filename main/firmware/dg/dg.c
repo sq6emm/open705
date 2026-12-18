@@ -114,7 +114,7 @@ static int lib_init(void)
 
 int dg_start(int mode, int sub)
 {
-    int rc;
+    int rc; char db[24];
     if (mode <= DG_OFF || mode >= DG_NMODES) return -1;
     if (mode == DG_JT4 && (sub < 0 || sub > 6)) return -1;
     if (mode == DG_Q65 && !dg_q65_ok(sub)) return -1;
@@ -135,8 +135,8 @@ int dg_start(int mode, int sub)
     api_iq_ring()->tail_set = api_iq_ring()->head_set;  /* start from now: old sets are not ours */
     dg_g.last_set_ms = api_time_ms();
     stream_open();
-    log_printf("digi: %s sub %d on: arena %u K, region %u K, centre 0 Hz (USB dial %u)", dg_mode_name(mode), sub,
-               dg_g.w->mem.arena_bytes / 1024u, dg_g.arena_bytes / 1024u, dg_g.dial_hz);
+    log_printf("digi: %s sub %d on: arena %u K, region %u K, centre 0 Hz (USB dial %s)", dg_mode_name(mode), sub,
+               dg_g.w->mem.arena_bytes / 1024u, dg_g.arena_bytes / 1024u, dg_u64(dg_g.dial_hz, db));
     return 0;
 }
 
@@ -159,7 +159,7 @@ void dg_fault(void)                     /* no library call: its state is undefin
     dg_g.fault_ms = api_time_ms();
 }
 
-void dg_set_dial(uint32_t hz) { dg_g.dial_hz = hz; }
+void dg_set_dial(uint64_t hz) { dg_g.dial_hz = hz; }
 void dg_servo(int on) { dg_g.servo_on = on != 0; }       /* the decode-dt time servo on / off (console `digi servo`, tests) */
 
 /* ---- results -> lines */
@@ -175,7 +175,7 @@ static void put_line(const digi_result_t *r)
     l->snr = (int16_t)(snr < 0 ? snr - 0.5f : snr + 0.5f);
     l->dt_cs = (int16_t)(dt < 0 ? dt - 0.5f : dt + 0.5f);
     l->audio_hz = (uint16_t)(f > 0 ? f + 0.5f : 0.0f);
-    l->rf_hz = dg_g.dial_hz ? dg_g.dial_hz + l->audio_hz : 0u;
+    l->rf_hz = dg_g.dial_hz ? dg_g.dial_hz + l->audio_hz : 0u;     /* (64 bit: a transverter RF) */
     l->mode = dg_g.mode;
     for (i = 0; i < sizeof l->text - 1u && r->text[i]; i++) l->text[i] = r->text[i];
     l->utc_s = known ? dg_utc_day_s(tod) : 0u;

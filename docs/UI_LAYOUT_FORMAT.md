@@ -92,7 +92,7 @@ screen MAIN                                   (optional; the file name decides t
 | `scope.lo`, `scope.hdr`, `scope.hi` | the frequency scale: left edge, SPAN . 2D/3D . REF, right edge |
 | `page` | the menu page |
 | `entry`, `entry.tune` | frequency entry: typed text, the frequency it gives in MHz |
-| `xvtr.n`, `xvtr.name`, `xvtr.rf`, `xvtr.if`, `xvtr.lo`, `xvtr.err`, `xvtr.tx`, `xvtr.pwr` | the transverter profile shown (TX inhibit is fixed: TX is banned; the power limit is shown, not used) |
+| `xvtr.n`, `xvtr.name`, `xvtr.if`, `xvtr.rf`, `xvtr.lo`, `xvtr.err`, `xvtr.txd`, `xvtr.tx`, `xvtr.pwr` | the transverter profile shown (20261218v30: IF, the RF it stands for, the LO derived, LO error, TX delay, transmit state (on = TX inhibited by the power limit), power limit) |
 | `band.tile:N` | band N's tile: name, frequency, mode and stack register |
 | `theme`, `home` | theme name, home screen |
 | `menu.tile:N`, `menu.path`, `saved` | group N's tile (name, summary; MULTI selection highlighted), "MENU > group", saved / changed |
@@ -118,7 +118,7 @@ screen MAIN                                   (optional; the file name decides t
 | `band.go:N`, `band.next`, `band.prev`, `band.stack` | bands (a tile's `band.go` takes its own band) |
 | `entry.digit:N`, `entry.dot`, `entry.del`, `entry.clr`, `entry.unit:HZ`, `entry.enter`, `freq.entry` | frequency entry (`entry.unit:1000000` = MHz, `:1000` = kHz, enter = MHz) |
 | `menu.prev`, `menu.next`, `xvtr.prev`, `xvtr.next`, `theme.next`, `home.next`, `radio` | pages, profiles, theme, home screen, receiver on/off |
-| `group.open:N`, `edit.dec`, `edit.inc`, `edit.left`, `edit.right`, `edit.ok`, `edit.cancel`, `cfg.save`, `xvtr.edit:F` | the settings menu (below); `xvtr.edit:F` edits field F of the shown transverter profile (0 name, 1 RF from, 2 RF to, 3 IF, 4 LO error, 5 power) |
+| `group.open:N`, `edit.dec`, `edit.inc`, `edit.left`, `edit.right`, `edit.ok`, `edit.cancel`, `cfg.save`, `xvtr.edit:F` | the settings menu (below); `xvtr.edit:F` edits field F of the shown transverter profile on the keyboard (20261218v30: 0 name, 1 IF, 2 RF, 3 LO error, 4 TX delay, 5 power) |
 | `kbd.key:N`, `kbd.shift`, `kbd.del`, `kbd.page`, `kbd.space`, `kbd.show` | the keyboard (20261216v04): type slot N, SHIFT (one capital; again = caps lock, `kbd.shift:1` = caps lock; on the symbol pages 123 <-> #+=), backspace (held: repeats), letters <-> symbols, a space, SHOW / HIDE (CLR for a field that is not secret). `edit.ok` checks the field's limits (refused: a message, the keyboard stays), `edit.cancel` (and EXIT) leaves it unchanged |
 | `sheet:NAME`, `mode.set:N`, `fil.set:N` | 20261218, home screen B: open the sheet BAND / MODE / FILTER (the same again = closed, another = replaces it); take mode tile N / filter N (1..3) and close the sheet |
 | `scope.speed` | the shown view's history speed (2D or 3D): 20 -> 10 -> 5 -> 2 -> 1 -> 0.5 lines a second (SCOPE.LAY: SPAN held) |
@@ -166,8 +166,8 @@ Every setting can be changed on the screen; RADIO.CFG is only the storage (and a
   - A card error never counts as "no file": the save stops instead of writing a file without the owner's lines.
 - Managed keys: `bl theme home uiset keys af mute aflimit usbaf agc step dialdiv autostart runall adcprime restart scope3d
   meterstyle meterdyn meter pep smeterdbm dsp dspcrc fpga fpgacrc xvtr1..xvtr4`.
-- Transverter profiles: `xvtrN=name,rf_from_kHz,rf_to_kHz,if_kHz,lo_error_Hz,power_mW`. TX inhibit is fixed (TX is banned); the
-  power limit is stored, not used.
+- Transverter profiles (20261218v30, docs/API.md 21): `xvtrN=v2,name,if_kHz,rf_kHz,lo_error_Hz,txdelay_ms,power_mW` (the old `xvtrN=name,rf_from_kHz,rf_to_kHz,if_kHz,lo_error_Hz,power_mW` still loads). The power limit caps TX on an active TRV band (0 = TX inhibited); the
+  numbers are typed on the keyboard.
 
 ## Fonts, anti-aliasing, drawing (0.8K)
 

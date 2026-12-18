@@ -34,7 +34,7 @@ struct dg_g {
     uint8_t  mode, sub, state, inited;      /* enum dg_mode / sub as started; enum dg_state; library set up */
     uint8_t  utc_src, servo_on, have_ref, wf_on;
     uint32_t faults, reinits;
-    uint32_t dial_hz;
+    uint64_t dial_hz;                       /* (20261218v30: 64 bit) */
     /* stream */
     uint32_t epoch, sets, sets_lost_ring0, ring_lost_seen, lost_pairs, last_set_ms, open_ms, opens;
     uint32_t ref_ms, ref_n, pairs;          /* filtered arrival clock (1/12 ms units) of pair 0 since the reset, creep counter, pairs since */
@@ -65,6 +65,7 @@ extern struct dg_g dg_g;
 
 #define DG_SG(v) ((v) < 0 ? "-" : "+"), (int)((v) < 0 ? -(v) : (v))    /* "%s%d" with an explicit sign (snprintf_ has no %+d) */
 int  dg_fmt(char *o, int cap, const char *fmt, ...);   /* main/bootloader/core/util.c snprintf_ (the only libc of the image) */
+const char *dg_u64(uint64_t v, char b[24]);              /* 20261218v30: decimal text of a 64-bit value (snprintf_ has no %llu) */
 const char *dg_mode_name(int mode);
 /* dg_time.c */
 int  dg_time_ms_of_day(uint32_t *ms_of_day);           /* 1 = UTC known: ms of day now */

@@ -18,7 +18,7 @@ struct dg_line {
     int16_t  snr;               /* dB in 2500 Hz */
     int16_t  dt_cs;             /* time offset, centiseconds */
     uint16_t audio_hz;          /* audio frequency in the pass band */
-    uint32_t rf_hz;             /* dial + audio_hz */
+    uint64_t rf_hz;             /* dial + audio_hz (20261218v30: 64 bit - the RF of a transverter band) */
     uint8_t  mode;              /* enum dg_mode */
     char     text[40];          /* NUL terminated */
     uint32_t seq;               /* +1 per line, never 0 */
@@ -28,7 +28,7 @@ struct dg_status {
     uint8_t  state;             /* enum dg_state */
     uint8_t  mode, sub;         /* running mode / submode (Q65 period etc.) */
     uint8_t  utc_source;        /* enum o705_utc_src of the time in use */
-    uint32_t dial_hz;           /* dial the decodes are referred to */
+    uint64_t dial_hz;           /* dial the decodes are referred to (20261218v30: 64 bit) */
     uint32_t lines;             /* lines produced (= seq of the newest) */
     uint32_t periods, skipped, aborted, damaged;    /* digi_pstats_t */
     uint32_t iq_sets, iq_lost, iq_epoch;            /* sets taken from the ring, lost (ring + deframer), restarts seen */
@@ -51,7 +51,7 @@ uint32_t dg_band_dial(int mode, int band_row);         /* the standard dial of a
 int  dg_q65_ok(int sub);                /* 1 = a Q65 sub (below) the library decodes: 15A..C, 30A..D, 60A..E */
 int  dg_selftest(char *o, int cap);     /* `digi selftest` (dg_selftest.c, M3-LEAD): NEON FFT check + time, one line */
 /* WP3 additions (M3-C) */
-void dg_set_dial(uint32_t hz);          /* the dial the lines' rf_hz refer to (the UI calls it on every tune while DIGI runs) */
+void dg_set_dial(uint64_t hz);          /* (20261218v30: 64 bit, the RF of a transverter band) the dial the lines' rf_hz refer to (the UI calls it on every tune while DIGI runs) */
 void dg_servo(int on);                  /* the decode-dt time servo on / off (default on) */
 extern volatile uint8_t dg_in_poll;     /* 1 while dg_poll runs: a CPU fault then belongs to the decoders (fault.c may call
                                          * dg_fault() and longjmp back to the main loop instead of a reset) */

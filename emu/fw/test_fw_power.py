@@ -208,6 +208,12 @@ def until(s, states, limit=10.0):
     while d.get("state") not in states and s.m.t() < t_end:
         s.run_for(0.25); d, t = pw(s)
     return d, t
+def settle(s, limit=1.0):
+    """let the manager cycle that changed the state finish its register writes (one I2C transaction per power_poll pass: the
+    decision and the writes are separate passes, a few ms apart) -> (dict, text); pw_cycles moves at the cycle's end"""
+    a = s.syms["pw_cycles"]; c0 = s.m.mem(a, 4); t_end = s.m.t() + limit
+    while s.m.mem(a, 4) == c0 and s.m.t() < t_end: s.run_for(0.01)
+    return pw(s)
 def led(s): return s.board.gpio.driven(10, 5)          # BATTDS P10_5 (SM p85 pin N20 -> p78 CHARGE LED)
 def app_i32(s, fn):
     r = s.m.call(fn); return r - (1 << 32) if r is not None and r & 0x80000000 else r
@@ -236,11 +242,11 @@ def t_chg_fast_full():
     8320 mV with ICHG <= 64 mA after one minute (inhibit, LED off); charge again below count 879"""
     bad = []; res = {}
     s = chg(an7=640, bts=700, vbat=6500); b = s.board
-    d, t = until(s, ("PRE",)); res["pre"] = t[:300]
+    until(s, ("PRE",)); d, t = settle(s); res["pre"] = t[:300]
     ok(d.get("state") == "PRE" and dm.reg16(s, 0x02) == 64 and not dm.reg16(s, 0) & 1, "pre-charge below 0x28b: %s ichg %d opt0 %04x" % (t[:300], dm.reg16(s, 0x02), dm.reg16(s, 0)), bad)
     s.run_for(0.6); ok(led(s) == 1, "CHARGE LED while PRE: %s" % led(s), bad)
     b.adc.an[7] = 800; b.ana["bts"] = 832
-    d, t = until(s, ("FAST",))
+    until(s, ("FAST",)); d, t = settle(s)
     ok(d.get("state") == "FAST" and d.get("ichg_set") == "192" and d.get("vchg_set") == "8384" and d.get("iin_set") == "2800" and d.get("src") == "DC", "fast: %s" % t[:400], bad)
     ok(dm.reg16(s, 0x02) == 0x00C0 and dm.reg16(s, 0x04) == 0x20C0 and dm.reg16(s, 0x0E) == 0x3800 and dm.reg16(s, 0x0C) == 0x1800 and dm.reg16(s, 0x0A) == 0,
        "registers: ichg %04x vchg %04x iin %04x vsysmin %04x vin %04x" % tuple(dm.reg16(s, r) for r in (2, 4, 0xE, 0xC, 0xA)), bad)
@@ -252,11 +258,11 @@ def t_chg_fast_full():
     b.bq.vbat_mv = 8400; b.adc.an[7] = 885; b.ana["bts"] = 920; s.run_for(1.5)
     d, t = pw(s); ok(d.get("state") == "FAST", "full needs one minute of the charge clock first: %s" % d.get("state"), bad)
     res["tick"] = pwc(s, "tick 1")
-    d, t = until(s, ("FULL",))
+    until(s, ("FULL",)); d, t = settle(s)
     ok(d.get("state") == "FULL" and dm.reg16(s, 0) & 1, "full: %s opt0 %04x" % (t[:300], dm.reg16(s, 0)), bad)
     s.run_for(0.6); ok(led(s) in (0, None), "CHARGE LED after FULL: %s" % led(s), bad)
     b.adc.an[7] = 870; b.ana["bts"] = 905; b.bq.vbat_mv = 8000
-    d, t = until(s, ("FAST",))
+    until(s, ("FAST",)); d, t = settle(s)
     ok(d.get("state") == "FAST" and not dm.reg16(s, 0) & 1, "again below count 879: %s" % d.get("state"), bad)
     ev = pwc(s, "events")
     ok("FAST -> FULL" in ev and "manager on" in ev and "PRE -> FAST" in ev, "events: %s" % ev[-600:], bad)

@@ -1,23 +1,26 @@
-# 05 Transverter profile editor - docs/ui_ref/Xvtr.dc.html halved. Tap a value to edit it (RF range: tap = from, hold = to).
-# TX stays banned: the TX inhibit is fixed, the power limit is stored but not used.
+# 05 Transverter profile editor - docs/ui_ref/Xvtr.dc.html halved. Tap a value to edit it on the keyboard.
+# 20261218v30 (owner 2026-12-18): a profile = the radio IF + the transverter RF it stands for (no RF range); LO derived; TX delay 0 / 10..500 ms;
+# the power limit caps TX while the profile is the active band (0 = TX inhibited, the default).
 screen XVTR
 label  title  0   0  200 24 text="MENU > XVTR >" fg=accent tap=back
 label  prof   200 0  276 24 bind=xvtr.n align=r
 sep    s1     0   24 480 1
-label  l1     8   30 150 24 text=Name fg=dim
-label  v1     160 30 316 24 bind=xvtr.name bd=line tap=xvtr.edit:0
-label  l2     8   58 150 24 text="RF range" fg=dim
-label  v2     160 58 316 24 bind=xvtr.rf bd=line tap=xvtr.edit:1 hold=xvtr.edit:2
-label  l3     8   86 150 24 text="Radio IF" fg=dim
-label  v3     160 86 316 24 bind=xvtr.if bd=line tap=xvtr.edit:3
-label  l4     8   114 150 24 text="LO (RF - IF)" fg=dim
-label  v4     160 114 316 24 bind=xvtr.lo fg=dim
-label  l5     8   142 150 24 text="LO error" fg=dim
-label  v5     160 142 316 24 bind=xvtr.err bd=line tap=xvtr.edit:4
-label  l6     8   170 150 24 text=Transmit fg=dim
-label  v6     160 170 316 24 bind=xvtr.tx fg=accent
-label  l7     8   198 150 24 text="Power limit" fg=dim
-label  v7     160 198 316 24 bind=xvtr.pwr fg=dim bd=line tap=xvtr.edit:5
+label  l1     8   30  150 23 text=Name fg=dim
+label  v1     160 30  316 23 bind=xvtr.name bd=line tap=xvtr.edit:0
+label  l2     8   55  150 23 text="Radio IF" fg=dim
+label  v2     160 55  316 23 bind=xvtr.if bd=line tap=xvtr.edit:1
+label  l3     8   80  150 23 text="Transverter RF" fg=dim
+label  v3     160 80  316 23 bind=xvtr.rf bd=line tap=xvtr.edit:2
+label  l4     8   105 150 23 text="LO (derived)" fg=dim
+label  v4     160 105 316 23 bind=xvtr.lo fg=dim
+label  l5     8   130 150 23 text="LO error" fg=dim
+label  v5     160 130 316 23 bind=xvtr.err bd=line tap=xvtr.edit:3
+label  l6     8   155 150 23 text="TX delay" fg=dim
+label  v6     160 155 316 23 bind=xvtr.txd bd=line tap=xvtr.edit:4
+label  l7     8   180 150 23 text=Transmit fg=dim
+label  v7     160 180 316 23 bind=xvtr.tx
+label  l8     8   205 150 23 text="Power limit" fg=dim
+label  v8     160 205 316 23 bind=xvtr.pwr bd=line tap=xvtr.edit:5
 sep    s2     0   234 480 1
 key    k1     4   238 75 32 text=BACK tap=back
 key    k2     83  238 75 32 text="< PROF" tap=xvtr.prev

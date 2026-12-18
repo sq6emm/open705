@@ -445,7 +445,7 @@ plus the product additions of PRODUCT_FW_PLAN §4.2:
 | Receiver | `agc`, `step`, `dialdiv` (RT-core owned), `autostart`, `runall`, `adcprime`, `restart` |
 | Scope | `scope3d`, `scopeauto`, `wfmap`, `range`, `wfspeed`, `speed3d`, `scopeacc`, `smooth` |
 | Meters | `meterstyle`, `meterdyn`, `meter`, `pep`, `smeterdbm` |
-| Transverters | `xvtr1`..`xvtr4` (name, RF lo/hi, IF, LO error, power limit on one line) |
+| Transverters | `xvtr1`..`xvtr4` (20261218v30: `v2,name,IF,RF,LO error,TX delay,power limit` on one line; the old name, RF lo/hi, IF, LO error, power line still loads) |
 | DIGI (2026-12-18) | `dgq65`: the DIGI screen's Q65 period and submode, `15A`..`15C`, `30A`..`30D`, `60A`..`60E` (default `60A`); written by `main/firmware/app/dgview.c` on every change, asked for at the first DIGI entry (taken back by `dgv_load_key` once `menu.c` set_load_key passes it unknown keys) |
 | System | `dsp`, `dspcrc`, `fpga`, `fpgacrc` (Service only), `cfgver`, `eeporig` |
 | WLAN (M4, RT-core owned) | `wlan`, `wlanssid` (≤ 32), `wlanpass` (≤ 63; `SETTINGS_GET` answers `***`), `wlansec`, `wlanport`, `wlanctrl`, `wlanptt`; `wlanstat` read only, never stored |
