@@ -126,7 +126,7 @@ def t_scope():
     the screen's MAIN key k6 = scope.3d) with its 12 history lines full (2 lines a second); back to MAIN by M.SCOPE; goldens
     scope_2d, scope_3d"""
     s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
-    U.key(s, U.K_MSCOPE); s.run_for(10.5)
+    U.key(s, U.K_MSCOPE); s.run_for(11.0)                         # (20261218v33: 11.0 s, was 10.5: the larger FPGA image OWN19T is clocked in ~0.15 s longer by the emulator, the waterfall filled its last row inside the stability window)
     r = U.rows(s)
     ok(U.screen(s) == "SCOPE" and s.u32("rad_view") == 1 and r[3] == "BAND USB FILTER SPAN MAIN" and r[2] == "SPAN 48 kHz . 2D . REF 0 dB", "SCOPE: %s rows %r" % (U.screen(s), r[:4]), bad)
     d0 = s.u32("rad_scope_drawn"); s.run_for(0.5)

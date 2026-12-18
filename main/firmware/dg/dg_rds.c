@@ -100,8 +100,8 @@ void dg_rds_poll(void)
 {
     struct o705_iqring *r = api_iq_ring();
     uint32_t n = 0, now = api_time_ms();
+    if (others()) { stop(0); return; }                          /* (first: a decoder started this pass has opened the stream for itself) */
     if (!R.want) { stop(1); return; }
-    if (others()) { stop(0); return; }
     if (!R.on) { start(); if (!R.on) return; }
     if (r->magic != O705_IQ_MAGIC || r->set_words != O705_IQ_SET_WORDS) return;
     if (r->epoch != R.epoch) { R.epoch = r->epoch; if (R.pairs) { R.restarts++; digi_rds_drop(&R.w->d, 1u); } digi_dfr_init(&R.w->dfr, 0); }
