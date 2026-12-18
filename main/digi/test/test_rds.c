@@ -145,12 +145,15 @@ static void on_group(void *u, const digi_rds_group_t *g) { (void)u; if (g->ok ==
 
 static void t_code(void)
 {
-    /* syndromes of the offset words (IEC 62106 annex B, table B.1 / redsea): A 3D8, B 3D4, C 25C, C' 3CC, D 258 */
-    CHECK(digi_rds_check(0x0FC) == 0x3D8, "syndrome A %03x", digi_rds_check(0x0FC));
-    CHECK(digi_rds_check(0x198) == 0x3D4, "syndrome B %03x", digi_rds_check(0x198));
-    CHECK(digi_rds_check(0x168) == 0x25C, "syndrome C %03x", digi_rds_check(0x168));
-    CHECK(digi_rds_check(0x350) == 0x3CC, "syndrome C' %03x", digi_rds_check(0x350));
-    CHECK(digi_rds_check(0x1B4) == 0x258, "syndrome D %03x", digi_rds_check(0x1B4));
+    /* x^10 d(x) mod g(x) of the offset words d(x) = the "syndrome" table of gr-rds (block_sync: syndrome[] = {383, 14, 303,
+     * 663, 748} for A, B, C, D, C'; offset_word[] = {252, 408, 360, 436, 848}), whose check is calc_syndrome(data, 16) xor the
+     * offset = the received check word: an implementation that decodes real stations, independent of this one. (The IEC annex B
+     * syndromes 3D8 / 3D4 / 25C / 3CC / 258 use the reversed bit order of the parity-check matrix.) */
+    CHECK(digi_rds_check(0x0FC) == 0x17F, "syndrome A %03x", digi_rds_check(0x0FC));
+    CHECK(digi_rds_check(0x198) == 0x00E, "syndrome B %03x", digi_rds_check(0x198));
+    CHECK(digi_rds_check(0x168) == 0x12F, "syndrome C %03x", digi_rds_check(0x168));
+    CHECK(digi_rds_check(0x350) == 0x2EC, "syndrome C' %03x", digi_rds_check(0x350));
+    CHECK(digi_rds_check(0x1B4) == 0x297, "syndrome D %03x", digi_rds_check(0x1B4));
     CHECK(digi_rds_block(0x0000, 0) == 0x0FCu, "block A of 0: %07x", digi_rds_block(0, 0));
     CHECK(strcmp(digi_rds_pty_name(10), "Pop Music") == 0 && strcmp(digi_rds_pty_name(0), "None") == 0, "PTY names");
 }

@@ -74,6 +74,8 @@ typedef struct digi_rds {
     uint8_t ok;
     /* group data */
     uint16_t pi_last;
+    uint8_t rt_ver, rt_done;     /* the text in rt_buf: 0 = 2A, 1 = 2B, 0xFF = none; complete (counted)  */
+    uint32_t settle;             /* samples left without decisions after a gap */
     char ps_buf[8];
     uint8_t ps_seen;
     char rt_buf[64];
