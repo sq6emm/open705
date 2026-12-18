@@ -40,9 +40,20 @@ uint32_t con_cmds;                          /* (tests) */
 static char line[96];
 static int ln;
 
+static int src;                             /* 20261218: where the running command came from: 0 USB, 1 the WLAN console (tcp 50706) - its
+                                             * answer goes there */
 static void out(const char *s, int n)
 {
     uint32_t t0 = ms_now();
+    if (src == 1) {                         /* the WLAN console: queued; a long answer sent while written; 2 s without progress: the rest dropped */
+        while (n > 0) {
+            int k;
+            if (!wlancon_connected()) return;
+            k = wlancon_write(s, n); s += k; n -= k;
+            if (n > 0) { wlancon_pump(); wdt_feed(); if (k) t0 = ms_now(); else if (ms_now() - t0 > 2000u) return; }
+        }
+        return;
+    }
     if (!con_up || !con_connected()) return;
     while (con_space() < n) {               /* the host takes it, or 2 s without progress: the rest is dropped */
         con_poll(); wdt_feed();
@@ -370,9 +381,10 @@ static void run(char *l)
         else { n = utc_console(a, d, sizeof d); if (n < (int)sizeof d - 2) { d[n++] = '\n'; ts_console("", d + n, (int)sizeof d - n); } }
         for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; }
     }
+    else if (streq(l, "civ") && streq(a, "on") && src == 1) say("civ on: on the USB console only (it turns that port over)");
     else if (streq(l, "civ") && streq(a, "on")) { say(usbcon_civ_on() ? "civ: this port is now the CI-V / framed API port (address A4) until DTR drops; a non-protocol byte gives the console back" : "civ: FAILED: no session slot"); }   /* M4 fallback */
     else if (streq(l, "ext")) { char d[1200]; char *s0 = d; ext_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4: `ext status` */
-    else if (streq(l, "wlan")) { char d[900]; char *s0 = d; wlansvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 WP-C: `wlan status` (never a secret) */
+    else if (streq(l, "wlan")) { char d[1200]; char *s0 = d; wlansvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 WP-C: `wlan status` (never a secret) */
     else if (streq(l, "bt")) { char d[1600]; char *s0 = d; btsvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 BT: `bt status|on|off|discoverable` (RAM only, never the PIN) */
     else if (streq(l, "app") && (streq(a, "pause") || streq(a, "run"))) { app_paused = streq(a, "pause"); say("app: %s", app_paused ? "PAUSED (no events taken, nothing drawn)" : "running"); }
     else if (streq(l, "help") || streq(l, "?")) say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | vfo | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop]   (service console)");
@@ -386,7 +398,7 @@ void console_init(void)
     con_up = con_init() == 0;
     log_printf("console: USB CDC service console %s", con_up ? "up (ver, status, log, screenshot, bootmenu, reboot)" : "NOT up (USB0 controller)");
 }
-void console_poll(void)
+static void usb_poll(void)
 {
     char c[64]; int n;
     static int was;
@@ -400,4 +412,38 @@ void console_poll(void)
         else if (c[i] == 0x7F || c[i] == 0x08) { if (ln) { ln--; out("\b \b", 3); } }
         else if (c[i] >= 0x20 && c[i] < 0x7F && ln < (int)sizeof line - 1) { line[ln++] = c[i]; out(&c[i], 1); }
     }
+}
+/* 20261218 (owner): the same console over WLAN (wlansvc.c, tcp 50706): no echo (the client's own line editing - nc / telnet),
+ * CR LF = one line end, telnet negotiation (IAC ...) skipped */
+static char wline[96];
+static int wln;
+static void wlan_poll(void)
+{
+    char c[64]; int n;
+    static int was, cr;
+    static uint8_t iac;                     /* 1: after IAC, 2: skip one option byte, 3: inside a sub-negotiation until IAC SE */
+    if (wlancon_connected() != was) {
+        was = wlancon_connected(); wln = 0; iac = 0; cr = 0;
+        if (was) { src = 1; say("open705 %s service console over WLAN (help)", rt_version()); prompt(); src = 0; }
+    }
+    if (!was) return;
+    n = wlancon_read(c, sizeof c);
+    for (int i = 0; i < n; i++) {
+        uint8_t b = (uint8_t)c[i];
+        if (iac == 1) { iac = b >= 251u && b <= 254u ? 2 : b == 250u ? 3 : 0; continue; }
+        if (iac == 2) { iac = 0; continue; }
+        if (iac == 3) { if (b == 0xFFu) iac = 4; continue; }
+        if (iac == 4) { iac = b == 240u ? 0 : 3; continue; }
+        if (b == 0xFFu) { iac = 1; continue; }
+        if (b == '\n' && cr) { cr = 0; continue; }
+        cr = b == '\r';
+        if (b == '\r' || b == '\n') { wline[wln] = 0; wln = 0; src = 1; run(wline); src = 0; }
+        else if (b == 0x7F || b == 0x08) { if (wln) wln--; }
+        else if (b >= 0x20 && b < 0x7F && wln < (int)sizeof wline - 1) wline[wln++] = (char)b;
+    }
+}
+void console_poll(void)
+{
+    usb_poll();
+    wlan_poll();
 }

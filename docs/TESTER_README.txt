@@ -68,8 +68,8 @@ After the installation - good to know
   PI4 / CW; MODE cycles the decoder, BAND steps the band); AF/RF-SQL held: MUTE.
 * All settings are in MENU and are stored in the radio (also WLAN and Bluetooth). Text fields use a touch keyboard.
 * WLAN: MENU > WLAN, Mode "station" (Search networks, pick one, password) or "access point" (SSID "IC-705",
-  address 192.168.59.1). TCP port 50705: CI-V (hamlib model 3085) and the open705 API; read only unless
-  "TCP control" is on.
+  address 192.168.59.1). TCP port 50705: CI-V (hamlib model 3085) and the open705 API (control always allowed).
+  TCP port 50706: the service console (the same commands as on USB), e.g. `nc <radio address> 50706`.
 * USB: two serial ports - the service console (115200 8N1: ver, status, log, help) and CI-V / API.
 * Bluetooth: CI-V over the serial profile; headsets (HFP) under MENU > Bluetooth > Headset - headset audio works,
   headset PTT and mic gain are new and experimental.

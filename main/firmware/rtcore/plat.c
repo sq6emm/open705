@@ -49,9 +49,10 @@ uint32_t rt_us_now(void)
 }
 
 /* ---- watchdog: watchdog mode, reset enabled, P0/16384 = the longest period (~126 ms) ---- */
-static uint8_t wdt_on;
+static uint8_t wdt_on, wdt_held;
 int wdt_running(void) { return wdt_on; }
-void wdt_feed(void) { if (wdt_on) REG16(WDT_WTCNT) = 0x5A00; }
+void wdt_feed(void) { if (wdt_on && !wdt_held) REG16(WDT_WTCNT) = 0x5A00; }
+void wdt_hold_off(void) { wdt_held = 1; }   /* 20261218: the hang detector (tick.c): no more feeding - the watchdog resets */
 void wdt_start(void)
 {
     if (wdt_on) return;

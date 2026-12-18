@@ -107,6 +107,12 @@ int  wlansvc_sta_up(void);      /* 20261218 (wlansvc.c): 1 = station mode, joine
 /* ---- wlansvc.c */
 void wlansvc_poll(void);        /* rtcore_poll: the state machine (non-blocking) */
 int  wlansvc_describe(char *o, int cap);                    /* `wlan status` lines ('\n' separated): never a secret */
+/* 20261218 (owner): the service console over WLAN, tcp port 50706 (wlansvc.c, one client; console.c reads / writes through these) */
+int  wlancon_connected(void);
+int  wlancon_read(void *buf, int max);
+int  wlancon_space(void);
+int  wlancon_write(const void *buf, int n);
+void wlancon_pump(void);       /* sends what is queued (a long answer while it is written) */
 int  wlansvc_console(const char *arg, char *o, int cap);    /* `wlan ...` */
 extern uint32_t wlansvc_poll_us_max;                        /* longest wlansvc_poll() pass (us) since start (tests: the stall) */
 #endif

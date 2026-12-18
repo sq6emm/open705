@@ -50,11 +50,26 @@ static void tick_advance(void)              /* the millisecond clock from OSTM1 
     last_cnt = c; frac += d;
     if (frac >= 32000u) { uint32_t k = frac / 32000u; tick_ms += k; frac %= 32000u; if (k > 1u) tick_skips += k - 1u; }   /* (20261216v01: ms the interrupt came late by) */
 }
+volatile uint32_t irq_pc;                   /* 20261218: start.S irq_entry stores the interrupted PC */
+volatile uint32_t rt_passes;                /* rtcore_poll: +1 a pass */
+static uint32_t hg_seen, hg_ms;
+static uint8_t hg_n;
+static void hang_tick(void)                 /* (rt.h FW_HANG_PCS) */
+{
+    volatile struct fw_crumb *c = FW_CRUMB;
+    if (rt_passes != hg_seen || !rt_passes) { hg_seen = rt_passes; hg_ms = 0; hg_n = 0; return; }
+    if (hg_n > 8u) return;
+    if (++hg_ms < HANG_MS + 12u * hg_n) return;
+    if (hg_n < 8u) { FW_HANG_PCS[hg_n++] = irq_pc; return; }
+    c->magic = FW_CRUMB_MAGIC; c->kind = EXC_HANG; c->pc = FW_HANG_PCS[0]; c->lr = FW_HANG_PCS[7]; c->addr = 0; c->step = rt_prof_cur;
+    hg_n = 9u;
+    wdt_hold_off();                         /* the watchdog resets the radio ~126 ms later */
+}
 void irq_c(void)
 {
     uint32_t ack = REG32(GICC + 0x0C), id = ack & 0x3FFu;
     if (id == 1023u) { tick_spurious++; return; }
-    if (id == ID_OSTM0) { tick_advance(); input_irq(); cw_irq(tick_ms); tx_irq(tick_ms); bti_irq(); gps_irq(); }     /* (20261218: SCIF2 = the GPS receiver, as SCIF4) (v12: the KEY jack, then the interlocks + mic PTT; 20261216v07: the Bluetooth module's receive FIFO into its ring) */
+    if (id == ID_OSTM0) { tick_advance(); hang_tick(); input_irq(); cw_irq(tick_ms); tx_irq(tick_ms); bti_irq(); gps_irq(); }     /* (20261218: SCIF2 = the GPS receiver, as SCIF4) (v12: the KEY jack, then the interlocks + mic PTT; 20261216v07: the Bluetooth module's receive FIFO into its ring) */
     else tick_other++;
     REG32(GICC + 0x10) = ack;
 }

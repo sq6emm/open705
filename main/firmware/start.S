@@ -163,6 +163,10 @@ read_ifar: mrc p15, #0, r0, c6, c0, #2
 irq_entry:
     sub   lr, lr, #4
     push  {r0-r3, r12, lr}
+#if TX_BUILD                                /* (the installer builds this file with TX_BUILD=0 and no tick.c) */
+    ldr   r0, =irq_pc                   /* 20261218: the interrupted PC (rtcore/tick.c hang_tick) */
+    str   lr, [r0]
+#endif
     mrs   r0, spsr
     push  {r0, r1}
     bl    irq_c

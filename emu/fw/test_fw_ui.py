@@ -99,7 +99,7 @@ def t_home():
     ok(s.u32("rad_theme") == 0, "theme back to DAY: %d" % s.u32("rad_theme"), bad)
     # ANALOG, DUAL: the home screen setting
     c0 = s.u32("set_commits")
-    for which, name, keys in ((1, "ANALOG", "BAND MODE FILTER XVTR METER"), (2, "DUAL", "BAND MODE M<>S XVTR")):
+    for which, name, keys in ((1, "ANALOG", "BAND USB FILTER XVTR METER"), (2, "DUAL", "BAND USB M<>S XVTR")):
         was = U.screen(s)
         go_home_screen(s, which)
         # FW BUG (main/firmware/app/lay.c ui_action A_BACK + ui_go's back stack): the menu was entered from the old home screen, so BACK out
@@ -128,7 +128,7 @@ def t_scope():
     s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
     U.key(s, U.K_MSCOPE); s.run_for(10.5)
     r = U.rows(s)
-    ok(U.screen(s) == "SCOPE" and s.u32("rad_view") == 1 and r[3] == "BAND MODE FILTER SPAN MAIN" and r[2] == "SPAN 48 kHz . 2D . REF 0 dB", "SCOPE: %s rows %r" % (U.screen(s), r[:4]), bad)
+    ok(U.screen(s) == "SCOPE" and s.u32("rad_view") == 1 and r[3] == "BAND USB FILTER SPAN MAIN" and r[2] == "SPAN 48 kHz . 2D . REF 0 dB", "SCOPE: %s rows %r" % (U.screen(s), r[:4]), bad)
     d0 = s.u32("rad_scope_drawn"); s.run_for(0.5)
     ok(s.u32("rad_scope_drawn") - d0 >= 5, "frames drawn in 0.5 s: %d" % (s.u32("rad_scope_drawn") - d0), bad)
     golden(s, "scope_2d", bad, res)
@@ -331,14 +331,18 @@ def t_digi():
     ok(a["hz"] == 7074000 and a["mode"] == 1, "DIGI: %d Hz mode %d (want 7074000 USB)" % (a["hz"], a["mode"]), bad)
     s.run_for(MSG_GONE)
     golden(s, "digi", bad, res, mask=((356, 0, 124, 22),))
-    U.tap(s, *U.centre(83, 238, 75, 32), after=1.0)
-    ok(rxrig.app_state(s)["hz"] == 7047500, "MODE: FT4 dial %d" % rxrig.app_state(s)["hz"], bad)
-    for k in range(5): U.tap(s, *U.centre(83, 238, 75, 32), after=0.5)     # WSPR JT4 PI4 Q65 CW (owner 2026-12-16: CW in the cycle)
+    # (owner 2026-12-18) MODE = the decoder picker (DGMODE.LAY): a tile = that decoder, back on DIGI
+    U.tap(s, *U.DG_MODEKEY, after=0.5)
+    ok(s.u32("ui_cur") == U.SC["DGMODE"], "MODE: screen %d (want the decoder picker)" % s.u32("ui_cur"), bad)
+    golden(s, "digi_picker", bad, res, mask=((356, 0, 124, 22),))
+    U.tap(s, *U.DG_TILE[1], after=1.0)
+    ok(s.u32("ui_cur") == SCD and rxrig.app_state(s)["hz"] == 7047500, "FT4 tile: screen %d dial %d" % (s.u32("ui_cur"), rxrig.app_state(s)["hz"]), bad)
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.tap(s, *U.DG_TILE[6], after=0.8)  # CW (owner 2026-12-16: CW among the decoders)
     a = rxrig.app_state(s)
-    ok(a["mode"] == 3 and s.u32("dgv_running") == 1, "MODE x6: CW decoder in CW mode (API CW = 3): mode %d running %d" % (a["mode"], s.u32("dgv_running")), bad)
-    U.tap(s, *U.centre(83, 238, 75, 32), after=0.5)
+    ok(a["mode"] == 3 and s.u32("dgv_running") == 1, "CW tile: CW decoder in CW mode (API CW = 3): mode %d running %d" % (a["mode"], s.u32("dgv_running")), bad)
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.tap(s, *U.DG_TILE[0], after=0.8)  # FT8
     a = rxrig.app_state(s)
-    ok(a["hz"] == 7074000 and a["mode"] == 1, "MODE x7: back to FT8 %d mode %d" % (a["hz"], a["mode"]), bad)
+    ok(a["hz"] == 7074000 and a["mode"] == 1, "FT8 tile: back to FT8 %d mode %d" % (a["hz"], a["mode"]), bad)
     U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)
     ok(rxrig.app_state(s)["hz"] == 10136000, "BAND: 30 m FT8 %d" % rxrig.app_state(s)["hz"], bad)
     U.tap(s, *U.centre(320, 238, 75, 32), after=0.5)

@@ -6,8 +6,8 @@
 
 struct regs exc_regs;
 const char *volatile fw_step = "entry";
-static const char *const names[] = { "?", "undefined instruction", "svc", "prefetch abort", "data abort", "reserved", "irq", "fiq" };
-const char *exc_name(int kind) { return (kind >= 1 && kind <= 7) ? names[kind] : names[0]; }
+static const char *const names[] = { "?", "undefined instruction", "svc", "prefetch abort", "data abort", "reserved", "irq", "fiq", "main loop hang" };
+const char *exc_name(int kind) { return (kind >= 1 && kind <= 8) ? names[kind] : names[0]; }
 
 int fault_dg_recover(struct regs *r, int kind);     /* M3: below */
 void fault_c(struct regs *r, int kind)

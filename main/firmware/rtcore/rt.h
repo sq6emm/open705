@@ -43,6 +43,15 @@ int  boot_confirmed(void);                  /* 1 = confirm() was called this sta
 struct fw_crumb { uint32_t magic, kind, pc, lr, addr, step; };
 #define FW_CRUMB ((volatile struct fw_crumb *)0x209E0000u)
 #define FW_CRUMB_MAGIC 0x46415554u          /* "FAUT": the last start ended in a fault */
+/* 20261218: the main-loop hang detector (tick.c hang_tick): no rtcore_poll pass for HANG_MS while the 1 kHz tick runs (a loop that
+ * keeps feeding the watchdog: owner's radio stuck in the FT8 screen, audio on, UI / keys / console dead) -> 8 PCs the tick interrupted,
+ * 12 ms apart, in FW_HANG_PCS, the crumb with kind EXC_HANG (pc = the first sample, step = rt_prof_cur), then the watchdog no longer
+ * fed: reset, the next start logs it */
+#define EXC_HANG 8
+#define FW_HANG_PCS ((volatile uint32_t *)0x209E0040u)
+#define HANG_MS 30000u
+extern volatile uint32_t rt_passes, irq_pc;
+void wdt_hold_off(void);
 extern const char *volatile fw_step;        /* boot step running now (fault record) */
 
 /* ---- power.c: wake source (PRODUCT_FW_PLAN 4.1 step 3, M_POWER 6) ---- */

@@ -8,7 +8,7 @@
 #include "ui_builtin.h"
 
 struct uiscr ui_scr[SC_N];
-const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER" };
+const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE" };
 int ui_cur = SC_MAIN, ui_home = SC_MAIN, rad_theme, rad_uiset = 1;
 uint16_t ui_pal[K_N];
 char ui_err[160];
@@ -17,7 +17,7 @@ static const char *const theme_name[4] = { "DAY", "NIGHT", "PHOSPHOR", "AMBER" }
 static int stack[4], sp;                    /* the screens to go back to */
 static uint8_t loaded;
 static const uint8_t sheet_mode[MIF_NMODES] = { MIF_LSB, MIF_USB, MIF_CW, MIF_CWR, MIF_RTTY, MIF_RTTYR, MIF_AM, MIF_FM, MIF_WFM, MIF_DV };   /* MODE.LAY tiles 0..9 */
-int ui_sheet(int s) { return s == SC_BAND || s == SC_MODE || s == SC_FIL; }
+int ui_sheet(int s) { return s == SC_BAND || s == SC_MODE || s == SC_FIL || s == SC_DGMODE; }   /* (20261218: + DGMODE, the decoder picker of DIGI) */
 
 static const char *const type_name[W_NTYPE] = { "box", "sep", "label", "freq", "vfotag", "meter", "needle", "scope", "key", "tile", "list", "bar", "deco", "wfall" };
 static const char *const font_name[F_N] = { "small", "label", "big", "dig_l", "dig_m", "dig_s", "huge", "seg_l", "seg_m", "seg_s" };
@@ -29,7 +29,7 @@ static const char *const act_name[A_N] = { "none", "menu", "screen", "back", "mo
     "entry.digit", "entry.dot", "entry.del", "entry.clr", "entry.unit", "entry.enter", "menu.prev", "menu.next", "xvtr.prev", "xvtr.next",
     "theme.next", "home.next", "na", "freq.entry", "group.open", "edit.dec", "edit.inc", "edit.ok", "edit.cancel", "edit.left", "edit.right",
     "cfg.save", "xvtr.edit", "scope.speed", "tune", "function", "quick", "fn.go", "multi", "dg.mode", "dg.band", "dg.clr", "dg.time",
-    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set" };
+    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set" };
 static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", "filter", "filter.sub", "agc", "pamp", "flags", "vin", "utc",
     "rx", "vfo", "vfo.sub", "step", "rit", "band", "info", "meter.value", "meter.name", "freq.main", "freq.sub", "scope.lo", "scope.hdr",
     "scope.hi", "page", "entry", "entry.tune", "xvtr.name", "xvtr.rf", "xvtr.if", "xvtr.lo", "xvtr.err", "xvtr.tx", "xvtr.pwr", "xvtr.n",
@@ -37,7 +37,7 @@ static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", 
     "menu.tile", "menu.path", "edit.name", "edit.value", "edit.help", "saved", "dsp.own", "vd", "iin", "knob", "pop.name", "pop.value", "pop.level", "tx",
     "fn.tile", "mpop.title", "mpop.name", "mpop.value", "dg.mode", "dg.freq", "dg.info", "dg.utc",
     "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show",
-    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind" };
+    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile" };
 const char *ui_action_name(int a) { return a >= 0 && a < A_N ? act_name[a] : "?"; }
 
 uint16_t ui_col(int32_t c) { return c & UI_RGB ? (uint16_t)c : c >= 0 && c < K_N ? ui_pal[c] : ui_pal[K_BG]; }
@@ -271,11 +271,12 @@ void ui_go(int s)
     }
     if (from_dg != s) dgv_screen(from_dg, s);                       /* M3: the decoder starts / stops with the DIGI screen (dgview.c) */
     rad_view = s == SC_SCOPE;
-    rad_overlay = s == SC_BAND ? 1 : s == SC_MENU ? 2 : s == SC_FREQ ? 3 : s == SC_XVTR ? 4 : s == SC_GROUP ? 5 : s == SC_EDIT ? 6 : s == SC_CHOICE ? 7 : s == SC_FUNC ? 8 : s == SC_KBD ? 9 : s == SC_MODE ? 10 : s == SC_FIL ? 11 : 0;   /* (v24: FUNCTION 8: the dial does not tune there; v04: the keyboard 9) */
+    rad_overlay = s == SC_BAND ? 1 : s == SC_MENU ? 2 : s == SC_FREQ ? 3 : s == SC_XVTR ? 4 : s == SC_GROUP ? 5 : s == SC_EDIT ? 6 : s == SC_CHOICE ? 7 : s == SC_FUNC ? 8 : s == SC_KBD ? 9 : s == SC_MODE ? 10 : s == SC_FIL ? 11 : s == SC_DGMODE ? 12 : 0;   /* (v24: FUNCTION 8: the dial does not tune there; v04: the keyboard 9) */
     if (s == SC_FUNC) rad_sel = 0;
     if (s == SC_BAND) rad_sel = rad_band >= 0 ? rad_band : 0;
     if (s == SC_MODE) { rad_sel = 0; for (int i = 0; i < MIF_NMODES; i++) if (sheet_mode[i] == rad_mode) rad_sel = i; }
     if (s == SC_FIL) rad_sel = rad_fil >= 1 && rad_fil <= 3 ? rad_fil - 1 : 1;
+    if (s == SC_DGMODE) rad_sel = dgv_mode_index();                     /* (20261218: the decoder in use) */
     if (ui_err[0] && (s == SC_MAIN || s == SC_ANALOG || s == SC_DUAL || s == SC_SCOPE)) rad_say("%s", ui_err);
     rad_ui_fresh();
 }
@@ -465,7 +466,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         return 1;
     case B_SAVED: snprintf_(o, cap, "%s", set_dirty ? "changed - SAVE or leave the menu" : "saved"); return set_dirty;
     case B_HOME: snprintf_(o, cap, "%s", ui_scr_name[ui_home]); return 0;
-    case B_DG_MODE: case B_DG_FREQ: case B_DG_INFO: case B_DG_UTC: return dgv_bind(b, arg, o, cap);  /* M3 (dgview.c) */
+    case B_DG_MODE: case B_DG_FREQ: case B_DG_INFO: case B_DG_UTC: case B_DGTILE: return dgv_bind(b, arg, o, cap);  /* M3 (dgview.c) */
     case B_KBD_KEY: case B_KBD_TEXT: case B_KBD_COUNT: case B_KBD_SHIFT: case B_KBD_PAGE: case B_KBD_SHOW: return kbd_bind(b, arg, o, cap);   /* v04 (menu.c) */
     case B_FILW: width_text(rad_fil_hz(), o, cap); return 0;                   /* 20261218: the filter chip "2.4k" (always, as the mode chip) */                      /* 20261218: the filter chip "2.4k" */
     case B_TXPWR: snprintf_(o, cap, "RF %d%%", rad_tx_pct); return 0;                       /* the RF power setting (MENU > RF power, %) */
@@ -589,7 +590,7 @@ int ui_action(int a, int arg, int is_long)
     case A_QUICK: rad_quick_open(); return 1;                       /* v24 */
     case A_MPOP: rad_mpop_push(); return 1;                         /* v24: the MULTI push */
     case A_FN_GO: rad_fn_go(arg); return 1;                         /* v24: a FUNCTION tile */
-    case A_DG_MODE: case A_DG_BAND: case A_DG_CLR: case A_DG_TIME: return dgv_action(a, arg);     /* M3: the DIGI screen (dgview.c) */
+    case A_DG_MODE: case A_DG_BAND: case A_DG_CLR: case A_DG_TIME: case A_DG_SET: return dgv_action(a, arg);     /* M3: the DIGI screen (dgview.c) */
     case A_KBD_KEY: case A_KBD_SHIFT: case A_KBD_DEL: case A_KBD_PAGE: case A_KBD_SPACE: case A_KBD_SHOW: return kbd_action(a, arg);   /* v04 (menu.c) */
     case A_EDIT_DEC: set_edit_step(-1); rad_ui_mark(); return 1;
     case A_EDIT_INC: set_edit_step(1); rad_ui_mark(); return 1;
@@ -643,11 +644,13 @@ int ui_action(int a, int arg, int is_long)
     case A_BAND_GO: ui_go(ui_home); rad_band_pick(arg); break;
     case A_SHEET:                                                   /* 20261218: a home screen B sheet (BAND / MODE / FILTER): the same again = closed,
                                                                      * another one = replaces the one shown (the header stays) */
-        if (ui_cur == arg) { ui_go(ui_home); break; }
-        if (ui_sheet(ui_cur)) ui_go(ui_home);
+        /* (owner 2026-12-18: the MODE key of every screen opens the MODE sheet: closing a sheet goes back to the screen it was
+         * opened from - home, SCOPE, ANALOG, DUAL - by the screen stack, as EXIT) */
+        if (ui_cur == arg) { ui_action(A_BACK, 0, 0); break; }
+        if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0);
         ui_go(arg); break;
-    case A_MODE_SET: if (arg >= 0 && arg < MIF_NMODES) { rad_mode_set(sheet_mode[arg]); rad_sel = arg; } if (ui_sheet(ui_cur)) ui_go(ui_home); break;
-    case A_FIL_SET: for (int k = 0; k < 3 && (rad_fil != arg || rad_width); k++) rad_fil_next(); if (ui_sheet(ui_cur)) ui_go(ui_home); break;
+    case A_MODE_SET: if (arg >= 0 && arg < MIF_NMODES) { rad_mode_set(sheet_mode[arg]); rad_sel = arg; } if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0); break;
+    case A_FIL_SET: for (int k = 0; k < 3 && (rad_fil != arg || rad_width); k++) rad_fil_next(); if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0); break;
     case A_BAND_NEXT: rad_band_go(1); break;
     case A_BAND_PREV: rad_band_go(-1); break;
     case A_ENTRY_UNIT: case A_ENTRY_ENTER: {

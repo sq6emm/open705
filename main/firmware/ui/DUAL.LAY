@@ -31,6 +31,7 @@ sep    s4     0   234 480 1
 # 20261216v04 (owner): no MENU / SCOPE keys (the physical MENU and M.SCOPE keys are just below); four keys over the width,
 # 4 x 115 px, 4 px margins and gaps, y 236..271
 key    k2     4   236 115 36 text=BAND tap=screen:BAND hold=band.stack
-key    k3     123 236 115 36 text=MODE tap=mode.next hold=mode.prev
+# (owner 2026-12-18) the MODE key shows the mode in use and opens the MODE sheet (as everywhere)
+key    k3     123 236 115 36 text= bind=mode tap=sheet:MODE
 key    k4     242 236 115 36 text="M<>S" tap=vfo.swap hold=vfo.copy style=ctx
 key    k5     361 236 115 36 text=XVTR tap=screen:XVTR

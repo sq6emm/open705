@@ -1,0 +1,17 @@
+# Decoder picker of the DIGI screen (owner 2026-12-18: the MODE key shows the decoder in use and opens this list, as MODE everywhere).
+# 7 tiles (the decoder in use marked). Tap = that decoder and back to DIGI (the new decoder starts there); MODE again, EXIT = closed;
+# MULTI moves, push = take. Q65's tile shows the period / submode in use (changed on the DIGI header label).
+screen DGMODE
+label  dgm    4   0  58 22 bind=dg.mode fg=accent font=small
+label  frq    64  0  122 22 bind=dg.freq font=small
+label  inf    186 0  170 22 bind=dg.info fg=dim font=small
+label  utc    356 0  120 22 bind=dg.utc align=r font=small
+sep    s1     0   22 480 1
+tile   d0    8   40  88  87 bind=dg.tile:0 bg=sel bd=none style=chip tap=dg.set:0
+tile   d1    102 40  88  87 bind=dg.tile:1 bg=sel bd=none style=chip tap=dg.set:1
+tile   d2    196 40  88  87 bind=dg.tile:2 bg=sel bd=none style=chip tap=dg.set:2
+tile   d3    290 40  88  87 bind=dg.tile:3 bg=sel bd=none style=chip tap=dg.set:3
+tile   d4    384 40  88  87 bind=dg.tile:4 bg=sel bd=none style=chip tap=dg.set:4
+tile   d5    8   133 88  87 bind=dg.tile:5 bg=sel bd=none style=chip tap=dg.set:5
+tile   d6    102 133 88  87 bind=dg.tile:6 bg=sel bd=none style=chip tap=dg.set:6
+key    k2     83  238 75 32 text= bind=dg.mode tap=sheet:DGMODE

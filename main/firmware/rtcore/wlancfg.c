@@ -15,8 +15,8 @@
  *   wlanapch=<n>      channel 1..13, default 6
  *   both:
  *   wlanport=<n>      1..65535, default 50705
- *   wlanctrl=0|1      1: the TCP session may take the control lease (LEASE ctrl=1); default 0 = read only
- *   wlanptt=0|1       1: CI-V 1C 00 01 may key the transmitter (needs wlanctrl=1); default 0
+ *   wlanctrl=0|1      accepted, IGNORED since 2026-12-18 (owner: TCP control always on; the TCP session may always take the lease)
+ *   wlanptt=0|1       1: CI-V 1C 00 01 may key the transmitter; default 0
  *   not stored:
  *   wlanstat          read only: the live state for MENU > WLAN > Status ("joined X, IP ...", "AP X, IP 192.168.59.1", "off", ...)
  *   wlanscan          PUT wlanscan=1 starts a network scan (station mode only, else ESTATE); GET: "busy", the count, "" (none
@@ -120,8 +120,8 @@ void wlancfg_load(void)
     v = value(&s, "wlanapsec"); if ((x = apsec_of(v)) >= 0) c->ap_sec = (uint8_t)x;
     v = value(&s, "wlanapch"); if ((x = num_of(v, 1, 13)) > 0) c->ap_ch = (uint8_t)x;
     v = value(&s, "wlanport"); if ((x = port_of(v)) > 0) c->tcp_port = (uint16_t)x;
-    v = value(&s, "wlanctrl"); c->tcp_ctrl = streq(v, "1");
-    v = value(&s, "wlanptt"); c->civ_ptt = streq(v, "1") && c->tcp_ctrl;   /* PTT by CI-V needs the control policy */
+    c->tcp_ctrl = 1;                        /* (owner 2026-12-18: TCP control always on; a stored wlanctrl is accepted but ignored) */
+    v = value(&s, "wlanptt"); c->civ_ptt = streq(v, "1");
     if (!c->net_on) c->why = 0;
     else if (c->mode == WLAN_AP) {
         if (c->ap_sec && !c->ap_has_pass) c->why = "AP password not set (8..63 characters, or AP security open)";

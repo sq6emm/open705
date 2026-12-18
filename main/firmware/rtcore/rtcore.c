@@ -67,6 +67,11 @@ void rt_fault_take(void)
     if (c->magic == FW_CRUMB_MAGIC) {
         have_fault = 1; last_fault.code = (uint16_t)c->kind; last_fault.pc = c->pc; last_fault.addr = c->addr;
         log_printf("boot: the previous start ended in a fault: %s pc=%08x addr=%08x", exc_name((int)c->kind), c->pc, c->addr);
+        if (c->kind == EXC_HANG) {           /* 20261218: the hang detector's samples (build/fw/fw.sym: the function) */
+            volatile uint32_t *h = FW_HANG_PCS;
+            log_printf("boot: main loop hung for %u s in profile section %u; PCs the tick interrupted: %08x %08x %08x %08x %08x %08x %08x %08x",
+                       HANG_MS / 1000u, c->step, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        }
     }
     c->magic = 0;
 }
@@ -352,6 +357,7 @@ int rt_prof_describe(char *o, int cap)
 
 void rtcore_poll(void)
 {
+    rt_passes++;                            /* 20261218: the hang detector (tick.c) */
     wdt_feed();
     api_clock_ms = ms_now();
     PROF(RT_P_INPUT, input_poll(); cw_sample(); tx_cw_pump());             /* v12: CW key words of a keyed CW transmission */

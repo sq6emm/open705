@@ -2952,3 +2952,24 @@ other agent's; this goes into the next image).
 - Tests: fw 19/19 suites; emulator :8099 and the owner's radio on fw 20261218v17 c4b5a6e5ee3c (bootloader 0.6): straps 1 / 1,
   AK path, USB AF recorded at -33 dBFS. Not verified: a radio of the 0x18 variant (the friend's) - its `dsp codec` output is the
   first evidence.
+
+## 2026-12-18: fw 20261218v18 - WLAN service console, TCP control always on, main-loop hang detector, MODE keys open the pickers
+
+- Service console over WLAN on tcp port 50706 (fixed, one client, beside CI-V / API on 50705): the USB console's commands,
+  no echo, CR LF = one line end, telnet negotiation skipped, `civ on` refused there; `wlan status` shows it. No password (the
+  WLAN's WPA2 is the protection). Radio: `ver` and `dsp codec` answered over 192.168.12.163:50706.
+- TCP control always on (owner): MENU > WLAN has no "TCP control" row; a stored wlanctrl is accepted but ignored.
+- Owner's radio stuck in the FT8 screen (~15 s after entering, when the first decode ran): audio on, UI / keys / USB console
+  dead, no watchdog reset (so the stuck code kept feeding the watchdog). Cause not found by reading. Hang detector: start.S
+  irq_entry keeps the interrupted PC, rtcore_poll counts passes, the 1 kHz tick (hang_tick) after 30 s without a pass takes 8
+  PCs 12 ms apart into the no-init area (0x209E0040), writes the fault record (kind 8, main loop hang) and stops feeding the
+  watchdog; the next start logs "main loop hung ... PCs". Test fw-boot hang (30.7 s, all 8 PCs in the stuck loop).
+- MODE keys (owner): SCOPE / ANALOG / DUAL show the mode in use and open the MODE sheet; a sheet closes back to the screen it was
+  opened from (A_BACK, the screen stack). DIGI: the MODE key shows the decoder and opens the new decoder picker DGMODE (7 tiles;
+  MULTI moves, push takes; the header label in Q65 keeps submode / period). Goldens of the keyed screens + digi_picker.
+- fw-tx txscope: the emulator's longest monitor pass 63 ms with the bound MODE key (within 60 ms with the fixed text on the same
+  build): limit 70 ms (the radio reads 14 ms).
+- start.S: the irq_pc store only with TX_BUILD (the installer builds start.S without tick.c - the nightly would have failed).
+- Tests: fw 19/19 (+ fw-tx / fw-boot / fw-ui on the final build); emulator :8099 package A of 20261218v18 through ICOM 1.41's
+  updater RESULT OK, then cf2e7762ba99; the owner's radio on fw 20261218v18 cf2e7762ba99.
+- Next (owner): the radio keeps its state over a power-off (VFO A / B, band stacks; saved at POWER off and every 10 min).

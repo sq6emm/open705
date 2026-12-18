@@ -13,15 +13,15 @@ them with SETTINGS_PUT through the image's aux ring pair (as the application's m
              on the console, in a SETTINGS_GET answer ("***") or in `wlan status`; wlanstat = "joined QEMU-AP, IP ..."; TCP CI-V
              through the session: 03 frequency read, 05 set, a second client is closed at once, client gone -> session ended;
              the longest main-loop gap and the longest wlansvc_poll() pass while the module starts, joins and serves
-  readonly   wlanctrl=0 (default): CI-V 05 -> FA (the frequency stays), 03 answered; framed API on a new connection: HELLO OK,
-             SET_FREQ -> ENOLEASE, LEASE(ctrl 1) -> EDENIED
+  readonly   (owner 2026-12-18: TCP control always on) wlanctrl=0 stored: CI-V 05 -> FB (the frequency changes), 03 answered;
+             framed API on a new connection: HELLO OK, SET_FREQ -> ENOLEASE (no lease yet), LEASE(ctrl 1) -> OK
   civptt_off wlanctrl=1, wlanptt=0, transmitter enabled on a TX band: CI-V 1C 00 01 -> FA, nothing keyed
   ap_loss    wlanptt=1: CI-V keys the transmitter; the access point disappears -> TX dropped at once (TX_ABORT from ext_close), state
              BACKOFF; the AP back -> joined again with WPA2 (the passphrase stays in the settings: the old LOST-until-restart is gone)
   client_gone wlanptt=1: keyed by CI-V, the TCP client closes -> TX dropped at once; listening again, a new client is served
   backoff    a wrong passphrase: the AP refuses, attempts after 10 s, then 30 s (back-off), never a stall
   rejoin     an open network: AP lost and back -> joined again after the 10 s back-off, CI-V served again
-  apply      changes while UP take effect at once: another port (the client ended, listening on the new one), wlanctrl=0 (05 -> FA),
+  apply      changes while UP take effect at once: another port (the client ended, listening on the new one), wlanctrl=0 (ignored),
              a wrong password (joined again: refused, BACKOFF) and the right one (UP), wlan=0 (module powered down, OFF), wlan=1 (UP);
              bad values refused (ERANGE / EDENIED) and nothing changed
   menu       MENU > WLAN by touch + MULTI (v04: Mode off / station / access point, the rows of the mode only): Mode station, the SSID
@@ -319,29 +319,73 @@ def t_join():
 
 @test
 def t_readonly():
-    """tcp_ctrl absent (default 0): CI-V 05 -> FA and the frequency stays, 03 answered; a framed-API client: HELLO OK, PING OK, SET_FREQ
-    ENOLEASE, LEASE(ctrl 1) EDENIED"""
+    """(owner 2026-12-18: TCP control always on, MENU row removed) no wlanctrl in the store and even wlanctrl=0: CI-V 05 -> FB and the
+    frequency changes, 03 answered; a framed-API client: HELLO OK, PING OK, SET_FREQ ENOLEASE (no lease yet), LEASE(ctrl 1) OK"""
+    bad = []
+    s = rx_session(profile(tcp_ctrl=0))
+    w = s.w
+    ok(wait_up(s), "not UP: %s" % state(s), bad)
+    c = w.net_connect(PORT)
+    r = civ(s, c, fe(0x03)); ok(r[:5] == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0x03]), "CI-V 03: %s" % r.hex(), bad)
+    r = civ(s, c, fe(0x05, *freq_bcd(7100000)), wait=0.6)
+    ok(r == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0xFB, 0xFD]), "CI-V 05 with control always on: %s" % r.hex(), bad)
+    s.run_for(0.3); ok(rxrig.app_state(s)["hz"] == 7100000, "frequency not changed: %d" % rxrig.app_state(s)["hz"], bad)
+    c.close(); s.run_for(0.5)
+    c = w.net_connect(PORT); de = oc.Deframer(); res = {}
+    for i, (name, ty, pl) in enumerate((("hello", oc.HELLO, oc.hello()), ("ping", oc.PING, b""), ("set_freq", oc.SET_FREQ, oc.set_freq(7110000)),
+                                        ("lease", oc.LEASE, oc.lease(1, 3000)), ("caps", oc.CAPS_GET, b""))):
+        st, msgs = api_call(s, c, de, ty, pl, seq=100 + i)
+        res[name] = oc.ST_NAME[st] if st is not None else None
+    ok(res == dict(hello="OK", ping="OK", set_freq="ENOLEASE", lease="OK", caps="OK"), "API answers %s" % res, bad)
+    t = con(s, "wlan status"); ok("policy control" in t, "status %r" % t[-400:], bad)
+    stall_ok(s, bad); common(s, bad)
+    return dict(passed=not bad, bad=bad, api=res, **stats(s))
+
+
+CON_PORT = 50706
+
+
+@test
+def t_console():
+    """(owner 2026-12-18) the service console over WLAN on tcp port 50706, beside CI-V / API on 50705: a greeting with the prompt;
+    `ver` answered with =DONE; telnet negotiation bytes (IAC WILL / DO) skipped and CR LF taken as one line end (`wlan status`
+    shows the console port and its client); `log` (long) arrives whole up to its =DONE; a second console client closed at once;
+    the USB console answers meanwhile; the client's end logged, a new client greeted"""
     bad = []
     s = rx_session(profile())
     w = s.w
     ok(wait_up(s), "not UP: %s" % state(s), bad)
-    c = w.net_connect(PORT)
-    hz0 = rxrig.app_state(s)["hz"]
-    r = civ(s, c, fe(0x03)); ok(r[:5] == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0x03]), "CI-V 03: %s" % r.hex(), bad)
-    r = civ(s, c, fe(0x05, *freq_bcd(7100000)), wait=0.6)
-    ok(r == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0xFA, 0xFD]), "CI-V 05 read only: %s" % r.hex(), bad)
-    s.run_for(0.3); ok(rxrig.app_state(s)["hz"] == hz0, "frequency changed to %d" % rxrig.app_state(s)["hz"], bad)
-    c.close(); s.run_for(0.5)
-    c = w.net_connect(PORT); de = oc.Deframer(); res = {}
-    for i, (name, ty, pl) in enumerate((("hello", oc.HELLO, oc.hello()), ("ping", oc.PING, b""), ("set_freq", oc.SET_FREQ, oc.set_freq(7100000)),
-                                        ("lease", oc.LEASE, oc.lease(1, 3000)), ("caps", oc.CAPS_GET, b""))):
-        st, msgs = api_call(s, c, de, ty, pl, seq=100 + i)
-        res[name] = oc.ST_NAME[st] if st is not None else None
-    ok(res == dict(hello="OK", ping="OK", set_freq="ENOLEASE", lease="EDENIED", caps="OK"), "API answers %s" % res, bad)
-    ok(rxrig.app_state(s)["hz"] == hz0, "frequency changed by the API", bad)
-    t = con(s, "wlan status"); ok("policy read only" in t, "status %r" % t[-400:], bad)
+    s.run_for(1.5)
+    c = w.net_connect(CON_PORT)
+    ok(c is not None, "nothing listens on tcp %d" % CON_PORT, bad)
+    if c is None:
+        common(s, bad); return dict(passed=False, bad=bad)
+    s.run_for(0.5); g = c.take().decode(errors="replace")
+    ok("service console over WLAN" in g and "fw> " in g, "greeting %r" % g[-200:], bad)
+
+    def wcmd(raw, limit=8.0):
+        c.send(raw); t = b""; t0 = s.m.t()
+        while s.m.t() - t0 < limit:
+            s.run_for(0.2); t += c.take()
+            if b"=DONE" in t and t.rstrip().endswith(b"fw>"): break
+        return t.decode(errors="replace")
+    t = wcmd(b"ver\r\n")
+    ok("open705 fw" in t and "=DONE" in t, "ver over WLAN %r" % t[-300:], bad)
+    t = wcmd(b"\xff\xfb\x01\xff\xfd\x03wlan status\r\n")
+    ok("console tcp %d" % CON_PORT in t and "=DONE" in t and t.count("=DONE") == 1, "wlan status over WLAN %r" % t[-400:], bad)
+    t = wcmd(b"log\r\n", limit=15.0)
+    ok("wlan: service console listening on tcp port %d" % CON_PORT in t and "=DONE" in t, "log over WLAN: %d bytes, tail %r" % (len(t), t[-200:]), bad)
+    c2 = w.net_connect(CON_PORT, peer=("192.168.1.51", 40001)); s.run_for(0.5)
+    ok(c2 is None or c2.guest_closed, "a second console client was not closed", bad)
+    u = con(s, "ver")
+    ok("open705 fw" in u, "USB console meanwhile %r" % u[-200:], bad)
+    c.close(); s.run_for(0.8)
+    ok("wlan: console client ended" in s.ram_log(), "client end not logged", bad)
+    c3 = w.net_connect(CON_PORT); s.run_for(0.6)
+    g3 = c3.take().decode(errors="replace") if c3 else ""
+    ok("service console over WLAN" in g3, "new client greeting %r" % g3[-200:], bad)
     stall_ok(s, bad); common(s, bad)
-    return dict(passed=not bad, bad=bad, api=res, **stats(s))
+    return dict(passed=not bad, bad=bad, **stats(s))
 
 
 def keyed_rig(bad, **kv):
@@ -469,7 +513,7 @@ def t_rejoin():
 @test
 def t_apply():
     """MENU > WLAN changes while UP take effect at once (SETTINGS_PUT -> the RT-core stores, loads and applies): bad values refused
-    (nothing changes), wlanport (the client ended, the new port listens, the old one not), wlanctrl=0 (05 -> FA), a wrong password
+    (nothing changes), wlanport (the client ended, the new port listens, the old one not), wlanctrl=0 (ignored: 05 -> FB), a wrong password
     (joined again: refused -> BACKOFF), the right one (UP again at once, not after the back-off), wlan=0 (module powered down, OFF),
     wlan=1 (UP again)"""
     bad = []; res = {}
@@ -494,11 +538,11 @@ def t_apply():
        "port change: old client closed %s, new port %s, old port %s, state %s" % (c and c.guest_closed, c2 is not None, c_old is not None, state(s)), bad)
     r = civ(s, c2, fe(0x05, *freq_bcd(7100000)), wait=0.6) if c2 else b""
     ok(r == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0xFB, 0xFD]), "05 with wlanctrl=1 on the new port: %s" % r.hex(), bad)
-    # read only from now on (the session's policy at once)
+    # (owner 2026-12-18: TCP control always on) wlanctrl=0 is still accepted from old stores but changes nothing
     ok(put(s, "wlanctrl", "0") == F.OK, "wlanctrl", bad)
     s.run_for(0.3)
     r = civ(s, c2, fe(0x05, *freq_bcd(7110000)), wait=0.6) if c2 else b""
-    ok(r == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0xFA, 0xFD]), "05 after wlanctrl=0: %s" % r.hex(), bad)
+    ok(r == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0xFB, 0xFD]), "05 after wlanctrl=0 (control always on): %s" % r.hex(), bad)
     # a wrong password: joined again, refused; the right one: UP again at once
     t0 = s.m.t()
     ok(put(s, "wlanpass", "wrong-fixture-key") == F.OK, "wlanpass", bad)
@@ -548,7 +592,7 @@ def choose(s, row, bad, what):
 def t_menu():
     """MENU > WLAN by touch and MULTI (20261216v04: Mode off / station / access point; the rows of the mode only): Mode off shows
     Mode + Status; Mode station (CHOICE + OK) -> rows Mode station / Search networks / SSID (none) / Password (none) / Security WPA /
-    WPA2, page 2 TCP port 50705 / TCP control read only / CI-V PTT off / Status; the SSID typed on the keyboard (shown as typed), a
+    WPA2, page 2 TCP port 50705 / CI-V PTT off / Status; the SSID typed on the keyboard (shown as typed), a
     password of 3 characters refused (WPA2: 8..63, nothing sent, the keyboard stays), the password typed on the keyboard (mixed case,
     symbols of both symbol pages, a space; shown all "*"), OK -> "Password ***" -> joined with that password; the Status row
     shows the address; the password never in a screen row, the log, the application's log, a message, the console or a SETTINGS_GET
@@ -567,8 +611,8 @@ def t_menu():
     want = ["MENU > WLAN (1/2)", "Mode station", "Search networks tap: search", "SSID (none)", "Password (none)", "Security WPA / WPA2"]
     ok(U.screen(s) == "GROUP" and r[:6] == want, "WLAN rows (station) %r" % r[:6], bad)
     U.tap(s, *U.GROUP_NEXT); r2 = U.rows(s)
-    want2 = ["MENU > WLAN (2/2)", "TCP port 50705", "TCP control read only", "CI-V PTT off"]
-    ok(r2[:4] == want2 and r2[4].startswith("Status "), "WLAN page 2 rows %r" % r2[:5], bad)
+    want2 = ["MENU > WLAN (2/2)", "TCP port 50705", "CI-V PTT off"]           # (owner 2026-12-18: no "TCP control" row, always on)
+    ok(r2[:3] == want2 and r2[3].startswith("Status "), "WLAN page 2 rows %r" % r2[:5], bad)
     U.tap(s, *U.GROUP_PREV)
     # the SSID
     U.tap(s, *U.list_row(2))
@@ -595,7 +639,7 @@ def t_menu():
     ok(wait_up(s, 15.0), "not UP with the menu's settings: %s %s" % (state(s), wlog(s, 5)), bad)
     U.tap(s, *U.GROUP_NEXT); s.run_for(2.5)
     r3 = U.rows(s)
-    ok(r3[4] == "Status joined QEMU-AP, IP 192.168.1.70", "Status row %r" % r3[:5], bad)
+    ok(r3[3] == "Status joined QEMU-AP, IP 192.168.1.70", "Status row %r" % r3[:5], bad)
     seen.extend(r3)
     c = s.w.net_connect(PORT); rr = civ(s, c, fe(0x03)) if c else b""
     ok(rr[:5] == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0x03]), "CI-V through the menu's WLAN: %s" % rr.hex(), bad)
@@ -683,7 +727,7 @@ def t_menu_ap():
     ok(wait_up(s, 15.0), "access point not UP: %s %s" % (state(s), wlog(s)), bad)
     U.tap(s, *U.GROUP_NEXT); s.run_for(2.5)
     r2 = U.rows(s)
-    ok(r2[4] == "Status AP IC-705, IP 192.168.59.1", "Status row %r" % r2[:5], bad)
+    ok(r2[3] == "Status AP IC-705, IP 192.168.59.1", "Status row %r" % r2[:5], bad)
     w = s.w
     ok(w.role == 2 and w.ap_ssid == "IC-705" and w.ap_key == MENU_PASS and w.ap_sec == 2 and w.ap_chan == 6, "module: %s" % w.ap_info(), bad)
     c = w.net_connect(PORT, peer=("192.168.59.10", 40000)); rr = civ(s, c, fe(0x03)) if c else b""

@@ -28,7 +28,8 @@ It also has digital-mode decoders on board, a touch UI, WLAN, USB and Bluetooth.
   filter chips show the current values, and tapping a chip opens its menu. The S-meter reads in S units.
   The touch UI has an on-screen keyboard.
 - **Settings:** every setting lives in MENU and is stored in the radio's EEPROM. ICOM's calibration data is never written.
-- **WLAN:** station or access point (DHCP server). CI-V (hamlib model 3085) and the open705 API on TCP port 50705.
+- **WLAN:** station or access point (DHCP server). CI-V (hamlib model 3085) and the open705 API on TCP port 50705; the
+  service console (the USB console's commands) on TCP port 50706.
 - **USB:** two serial ports — the service console and CI-V / API.
 - **Bluetooth:** CI-V over the serial profile; headsets over HFP (experimental).
 - **Battery:** charged while the radio is on.

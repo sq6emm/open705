@@ -296,6 +296,35 @@ def t_crash_loop():
     return dict(passed=not bad, bad=bad, starts=res)
 
 
+@test
+def t_hang():
+    """(20261218, the owner's radio stuck in the FT8 screen: audio on, UI / keys / console dead, no reset) the main loop stuck in a
+    loop that keeps feeding the watchdog (app_poll replaced by `bl wdt_feed; b .-4`): the hang detector (tick.c hang_tick) takes 8
+    PCs the 1 kHz tick interrupted after 30 s without an rtcore_poll pass, writes the fault record (kind 8, main loop hang) and stops
+    feeding: watchdog reset; the next start logs the hang with its PCs. Before 30 s: no reset"""
+    bad = []; res = {}
+    blk, code = block(attempt=10, streak=0)
+    s = session(blk, code, boot=False)
+    a = s.syms["app_poll"]; f = s.syms["wdt_feed"]
+    bl = 0xEB000000 | (((f - (a + 8)) >> 2) & 0xFFFFFF)
+    s.m.uc.mem_write(a, struct.pack("<II", bl, 0xEAFFFFFD))
+    s.m.run(until=lambda: s.wdt_reset_at is not None or s.m.t() > 25.0, chunk=20000, max_seconds=1200)
+    ok(s.wdt_reset_at is None, "reset before 30 s (%s)" % s.wdt_reset_at, bad)
+    s.m.run(until=lambda: s.wdt_reset_at is not None or s.m.t() > 40.0, chunk=20000, max_seconds=1200)
+    crumb = s.m.mem(0x209E0000, 24)
+    kind, pc = struct.unpack_from("<II", crumb, 4)
+    pcs = struct.unpack("<8I", s.m.mem(0x209E0040, 32))
+    near = [p for p in pcs if a <= p < a + 8 or f <= p < f + 64]
+    res.update(reset_at=s.wdt_reset_at, kind=kind, pcs=["%08x" % p for p in pcs], app_poll="%08x" % a, wdt_feed="%08x" % f)
+    ok(s.wdt_reset_at is not None and 30.0 <= s.wdt_reset_at - s.u32("main_loop_t0") / 1000.0 <= 31.0, "no reset ~30 s after the stall: %s" % s.wdt_reset_at, bad)
+    ok(crumb[:4] == b"TUAF" and kind == 8, "hang record: %r kind %d" % (crumb[:4], kind), bad)
+    ok(len(near) == 8, "the 8 samples are not in the stuck loop: %s" % res["pcs"], bad)
+    s2 = session(crumb=crumb + bytes(40) + s.m.mem(0x209E0040, 32)); s2.run_for(2.5)
+    log = s2.ram_log()
+    ok("the previous start ended in a fault: main loop hang" in log and "main loop hung for 30 s" in log, "next start's log: %s" % [l for l in log.splitlines() if "fault" in l or "hung" in l], bad)
+    return dict(passed=not bad, bad=bad, **res)
+
+
 BXLR = struct.pack("<I", 0xE12FFF1E)
 
 @test

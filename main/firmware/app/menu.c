@@ -122,7 +122,7 @@ static void build(void)
     add(G_WLAN, K_STR, I_WLSSID, "SSID", 0); add(G_WLAN, K_STR, I_WLPASS, "Password", 0); add(G_WLAN, K_ENUM, I_WLSEC, "Security", 0);
     add(G_WLAN, K_STR, I_WLAPSSID, "AP SSID", 0); add(G_WLAN, K_STR, I_WLAPPASS, "AP password", 0); add(G_WLAN, K_ENUM, I_WLAPSEC, "AP security", 0);
     add(G_WLAN, K_INT, I_WLAPCH, "AP channel", 0);
-    add(G_WLAN, K_INT, I_WLPORT, "TCP port", 0); add(G_WLAN, K_BOOL, I_WLCTRL, "TCP control", 0);
+    add(G_WLAN, K_INT, I_WLPORT, "TCP port", 0);     /* (owner 2026-12-18: no "TCP control" row, always on) */
     add(G_WLAN, K_BOOL, I_WLPTT, "CI-V PTT", 0); add(G_WLAN, K_RO, I_WLSTAT, "Status", 0);
     add(G_BT, K_BOOL, I_BTON, "Bluetooth", 0); add(G_BT, K_STR, I_BTNAME, "Name", 0); add(G_BT, K_STR, I_BTPIN, "PIN", 0);
     add(G_BT, K_BOOL, I_BTCTRL, "Control", 0); add(G_BT, K_BOOL, I_BTPTT, "CI-V PTT", 0); add(G_BT, K_RO, I_BTSTAT, "Status", 0);                       /* v24: the MULTI pop-up's FIL1..3 (the mode's filter, as the FIL key) */

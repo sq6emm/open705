@@ -134,14 +134,24 @@ void dgv_screen(int from, int to)
     }
 }
 
+int dgv_mode_index(void) { return dg_mode_cur >= DG_FT8 && dg_mode_cur <= DG_CW ? dg_mode_cur - DG_FT8 : 0; }
 int dgv_action(int a, int arg)
 {
     switch (a) {
     case A_DG_MODE:                         /* arg 0: MODE key; 1 / 2: the header label tapped / held (Q65: submode / period) */
         if (dg_mode_cur == DG_Q65 && (arg == 1 || arg == 2)) { q65_set(arg == 1 ? q65_next_sub(dgv_q65) : q65_next_per(dgv_q65), 1); return 1; }
-        dg_mode_cur = dg_mode_cur >= DG_CW ? DG_FT8 : dg_mode_cur + 1;   /* FT8 FT4 WSPR JT4 PI4 Q65 CW */
-        if (dgv_running) dg_stop();
-        dgv_running = 0; start(); rad_ui_mark();
+        ui_action(A_SHEET, SC_DGMODE, 0);   /* (owner 2026-12-18: the MODE key opens the decoder picker, as MODE everywhere) */
+        return 1;
+    case A_DG_SET:                          /* 20261218: a DGMODE tile (0..6 = FT8 FT4 WSPR JT4 PI4 Q65 CW): that decoder, back to DIGI */
+        if (arg < 0 || arg > DG_CW - DG_FT8) return 1;
+        if (dg_mode_cur != DG_FT8 + arg) {
+            if (dgv_running) dg_stop();
+            dgv_running = 0; dg_mode_cur = DG_FT8 + arg;
+        }
+        rad_sel = arg;
+        if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0);                 /* (DIGI again: start() runs there) */
+        if (ui_cur == SC_DIGI && !dgv_running) start();
+        rad_ui_mark();
         return 1;
     case A_DG_BAND: {
         int r = band_row(), dir = arg < 0 ? -1 : 1;
@@ -170,6 +180,12 @@ int dgv_bind(int b, int arg, char *o, int cap)
     (void)arg;
     take();
     switch (b) {
+    case B_DGTILE:                          /* 20261218: DGMODE tile arg: "FT8" / "Q65|60A" / "CW|decoder"; state 1 in use, 2 selected */
+        if (arg < 0 || arg > DG_CW - DG_FT8) return 0;
+        if (DG_FT8 + arg == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65|%s", t); }
+        else if (DG_FT8 + arg == DG_CW) snprintf_(o, cap, "CW|decoder");
+        else snprintf_(o, cap, "%s", mname[DG_FT8 + arg]);
+        return DG_FT8 + arg == dg_mode_cur ? 1 : arg == rad_sel ? 2 : 0;
     case B_DG_MODE:
         if (dg_mode_cur == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65-%s", t); }
         else snprintf_(o, cap, "%s", mname[dg_mode_cur]);

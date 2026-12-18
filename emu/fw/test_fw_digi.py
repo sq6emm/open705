@@ -456,10 +456,12 @@ def q65_started(s):
 
 
 def digi_q65(s, bad):
-    """M.SCOPE held = DIGI (FT8), MODE x5 = Q65"""
+    """M.SCOPE held = DIGI (FT8), MODE = the decoder picker (owner 2026-12-18), the Q65 tile = Q65, back on DIGI"""
     import uirig as U
     U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
-    for k in range(5): U.tap(s, *U.centre(83, 238, 75, 32), after=0.5)        # FT8 -> FT4 WSPR JT4 PI4 Q65
+    U.tap(s, *U.DG_MODEKEY, after=0.5)
+    ok(s.u32("ui_cur") == U.SC["DGMODE"], "DIGI MODE key: screen %d (want the decoder picker)" % s.u32("ui_cur"), bad)
+    U.tap(s, *U.DG_TILE[5], after=0.8)                                       # Q65
     ok(s.u32("ui_cur") == U.SC["DIGI"] and s.u32("dgv_running") == 1, "DIGI Q65: screen %d running %d" % (s.u32("ui_cur"), s.u32("dgv_running")), bad)
 
 
@@ -501,11 +503,18 @@ def t_q65_ui():
     ans = F.Port(s).call(F.SETTINGS_GET, F.setting("dgq65"))
     kv = ans[2][0][2].split(b"\0")[0].decode() if ans[0] == F.OK and ans[2] else None
     ok(kv == "dgq65=15C", "the store: %r" % kv, bad)
-    U.tap(s, *U.centre(83, 238, 75, 32), after=0.8)                           # MODE: CW
+    U.tap(s, *U.DG_MODEKEY, after=0.5)                                       # MODE: the decoder picker (owner 2026-12-18)
+    ok(s.u32("ui_cur") == U.SC["DGMODE"], "MODE in Q65: screen %d (want the decoder picker)" % s.u32("ui_cur"), bad)
+    U.tap(s, *U.DG_TILE[6], after=0.8)                                       # CW
+    ok(s.u32("ui_cur") == U.SC["DIGI"], "CW tile: screen %d (want DIGI again)" % s.u32("ui_cur"), bad)
     a = rxrig.app_state(s)
     ok(a["mode"] == 3 and s.u32("dgv_q65") == 0x12, "MODE after Q65: CW (mode %d), the Q65 choice kept 0x%02x" % (a["mode"], s.u32("dgv_q65")), bad)
-    U.tap(s, *U.centre(*DGM), after=0.8)                                      # the label outside Q65 = MODE: FT8
-    ok(rxrig.app_state(s)["mode"] == 1 and s.u32("dgv_q65") == 0x12, "label tap in CW = the next mode (FT8 USB): mode %d" % rxrig.app_state(s)["mode"], bad)
+    U.tap(s, *U.centre(*DGM), after=0.5)                                      # the label outside Q65 = MODE: the picker
+    ok(s.u32("ui_cur") == U.SC["DGMODE"], "label tap in CW: screen %d (want the decoder picker)" % s.u32("ui_cur"), bad)
+    U.key(s, U.K_EXIT, after=0.5)
+    ok(s.u32("ui_cur") == U.SC["DIGI"] and rxrig.app_state(s)["mode"] == 3, "EXIT on the picker: screen %d mode %d (want DIGI, CW kept)" % (s.u32("ui_cur"), rxrig.app_state(s)["mode"]), bad)
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.tap(s, *U.DG_TILE[0], after=0.8)   # FT8
+    ok(rxrig.app_state(s)["mode"] == 1 and s.u32("dgv_q65") == 0x12, "FT8 tile: mode %d (want FT8 USB), the Q65 choice kept" % rxrig.app_state(s)["mode"], bad)
     U.sane(s, bad)
     return dict(passed=not bad, bad=bad, cycle=seen, store=kv)
 

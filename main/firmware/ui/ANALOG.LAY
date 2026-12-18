@@ -1,6 +1,6 @@
 # L1 Analog - docs/ui_ref/AnalogMain.dc.html halved: the needle meter beside the frequency (tap the meter: the next meter)
 screen ANALOG
-label  mode   4   0  34 22 bind=mode tap=mode.next hold=mode.prev font=small
+label  mode   4   0  34 22 bind=mode tap=sheet:MODE font=small
 label  fil    38  0  62 22 bind=filter fg=dim tap=fil.next hold=fil.prev font=small
 label  agc    100 0  44 22 bind=agc fg=dim tap=agc.next hold=agc.off font=small
 label  pamp   144 0  70 22 bind=pamp fg=dim on=pre tap=pre hold=att font=small
@@ -26,7 +26,8 @@ sep    s3     0   234 480 1
 # 20261216v04 (owner): no MENU key (the physical MENU key is just below); five keys over the width, 4 x 91 + 92 px, 4 px margins
 # and gaps, y 236..271
 key    k2     4   236 91 36 text=BAND tap=screen:BAND hold=band.stack
-key    k3     99  236 91 36 text=MODE tap=mode.next hold=mode.prev
+# (owner 2026-12-18) the MODE key shows the mode in use and opens the MODE sheet (as everywhere)
+key    k3     99  236 91 36 text= bind=mode tap=sheet:MODE
 key    k4     194 236 91 36 text=FILTER tap=fil.next hold=fil.prev
 key    k5     289 236 91 36 text=XVTR tap=screen:XVTR style=ctx
 key    k6     384 236 92 36 text=METER tap=meter.next hold=meter.style

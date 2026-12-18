@@ -220,6 +220,25 @@ def t_keys_touch():
 
 
 @test
+def t_mode_key():
+    """(owner 2026-12-18: the MODE key works the same everywhere) on SCOPE the MODE key shows the mode in use and opens the MODE sheet;
+    a tile = that mode and back to SCOPE (the screen it was opened from, not home); the mode label at the top opens it too; EXIT
+    closes it back to SCOPE"""
+    s = U.session(settle=1.0); bad = []
+    U.key(s, U.K_MSCOPE); s.run_for(0.5)
+    ok(U.screen(s) == "SCOPE", "M.SCOPE: %s" % U.screen(s), bad)
+    U.tap(s, *U.centre(99, 236, 91, 36))
+    ok(U.screen(s) == "MODE", "SCOPE MODE key: %s (want the MODE sheet)" % U.screen(s), bad)
+    U.tap(s, *U.MODE_TILE[2]); s.run_for(0.2)
+    ok(U.screen(s) == "SCOPE" and s.u32("rad_mode") == 2, "a tile: %s mode %d (want SCOPE, CW)" % (U.screen(s), s.u32("rad_mode")), bad)
+    U.tap(s, *U.centre(4, 0, 34, 22))
+    ok(U.screen(s) == "MODE", "SCOPE mode label: %s (want the MODE sheet)" % U.screen(s), bad)
+    U.key(s, U.K_EXIT)
+    ok(U.screen(s) == "SCOPE", "EXIT on the sheet: %s (want SCOPE)" % U.screen(s), bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
 def t_cw_practice():
     """SET_CW (o705_cw, 0x0120) through the aux ring: ACK OK for a valid keyer; EINVAL for every field out of range (mode 4, wpm 4 /
     51, weight 24, ratio 46, debounce 11, practice 2, level 101, pitch 299 / 901, reverse / dot_mem / dash_mem 2); practice on: the KEY jack's tip (AN4)

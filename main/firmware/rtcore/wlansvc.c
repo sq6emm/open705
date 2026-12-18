@@ -73,6 +73,7 @@ static struct {
     struct wli_net net[SCAN_MAX];
 } SCN;
 static struct wli_net scan_raw[20];
+static void wcon_reset(const char *why, int close_it);   /* (20261218: the service console, below) */
 
 /* ---- the session's byte pipe (ext.h: non-blocking, main loop only) */
 static int l_up(void) { return W.client; }
@@ -131,6 +132,7 @@ static void backoff(int err, const char *why)
 }
 static void link_down(const char *why)
 {
+    wcon_reset(why, 1);
     client_end(why);
     if (W.lsd >= 0) wli_close(W.lsd);
     W.lsd = -1;
@@ -143,10 +145,98 @@ static void power_down(void)                /* the module off (the stock sequenc
                                              * (wli_power_down; each pass wlansvc_poll -> wli_down_step), was ~200..300 ms in one pass */
 {
     uint32_t c0 = ccnt_read(), us;
+    wcon_reset("module powered down", 0);
     wli_power_down();
     us = (ccnt_read() - c0) / (CPU_HZ / 1000000u);
     if (us > wlansvc_off_us_max) wlansvc_off_us_max = us;
 }
+
+/* ---- 20261218 (owner): the service console over WLAN on tcp port 50706 (fixed), beside CI-V / API on wlanport: the USB console's
+ * commands (console.c reads / writes through wlancon_*), ONE client (a second is closed at once). Listening while S_UP; every
+ * end of the link / the module / the listening socket ends it too. */
+#define CON_PORT 50706u
+#define CRXQ 512u
+#define CTXQ 8192u
+static struct { int lsd, csd; uint8_t client, failed; uint32_t t_try, rq_r, rq_w, tq_r, tq_w, clients, refused, cip; uint16_t cport; } C = { .lsd = -1, .csd = -1 };
+static uint8_t crq[CRXQ], ctq[CTXQ];
+static void wcon_end(const char *why, int close_it)
+{
+    if (C.csd >= 0 && close_it) wli_close(C.csd);
+    if (C.client) log_printf("wlan: console client ended: %s", why);
+    C.csd = -1; C.client = 0; C.rq_r = C.rq_w; C.tq_r = C.tq_w;
+}
+static void wcon_reset(const char *why, int close_it)   /* the client and the listening socket (close_it 0: the module is gone) */
+{
+    wcon_end(why, close_it);
+    if (C.lsd >= 0 && close_it) wli_close(C.lsd);
+    C.lsd = -1;
+}
+static void wcon_send(void)
+{
+    uint8_t b[512];
+    uint32_t n = C.tq_w - C.tq_r;
+    int r;
+    if (!C.client || !n || !wli_send_room()) return;
+    if (n > sizeof b) n = sizeof b;
+    for (uint32_t i = 0; i < n; i++) b[i] = ctq[(C.tq_r + i) % CTXQ];
+    r = wli_send(C.csd, b, (int)n);
+    if (r > 0) C.tq_r += (uint32_t)r;
+    else if (r < 0 && r != WLI_E_TXPOOL) wcon_end("tcp send error", 1);
+}
+static void wcon_poll(void)
+{
+    uint32_t ip = 0; uint16_t port = 0;
+    int r;
+    if (C.lsd < 0) {
+        if (C.t_try && ms_now() - C.t_try < LISTEN_RETRY_MS) return;
+        C.t_try = ms_now() | 1u;
+        r = wli_listen(CON_PORT);
+        if (r < 0) { if (!C.failed) log_printf("wlan: console listen on tcp %u failed (%d %s): again every 1 s", CON_PORT, r, wli_errstr(r)); C.failed = 1; return; }
+        C.lsd = r; C.failed = 0;
+        log_printf("wlan: service console listening on tcp port %u (one client)", CON_PORT);
+    }
+    r = wli_accept(C.lsd, &ip, &port);
+    if (r >= 0) {
+        char a[16]; ipstr(a, sizeof a, ip);
+        if (C.client) { wli_close(r); C.refused++; log_printf("wlan: console %s:%u refused (one client at a time)", a, port); }
+        else {
+            C.csd = r; C.client = 1; C.cip = ip; C.cport = port; C.clients++;
+            C.rq_r = C.rq_w = 0; C.tq_r = C.tq_w = 0;
+            log_printf("wlan: console client %s:%u", a, port);
+        }
+    } else if (r != WLI_E_AGAIN) {
+        log_printf("wlan: console listening socket failed (%d %s): listening again", r, wli_errstr(r));
+        wcon_reset("console listen error", 1);
+        return;
+    }
+    if (C.client) {
+        uint32_t room = CRXQ - (C.rq_w - C.rq_r);
+        if (room >= 64u) {
+            uint8_t b[128];
+            r = wli_recv(C.csd, b, (int)(room < sizeof b ? room : sizeof b));
+            if (r > 0) { for (int i = 0; i < r; i++) crq[C.rq_w++ % CRXQ] = b[i]; }
+            else if (r == 0) { wcon_end("closed by the client", 1); return; }
+            else if (r != WLI_E_AGAIN) { wcon_end(r == WLI_E_CLOSED ? "tcp connection lost" : "tcp receive error", 1); return; }
+        }
+        wcon_send();
+    }
+}
+/* the console's side (console.c; main loop only) */
+int wlancon_connected(void) { return C.client; }
+int wlancon_read(void *buf, int max)
+{
+    uint8_t *b = buf; int n = 0;
+    while (n < max && C.rq_r != C.rq_w) b[n++] = crq[C.rq_r++ % CRXQ];
+    return n;
+}
+int wlancon_space(void) { return C.client ? (int)(CTXQ - (C.tq_w - C.tq_r)) : 0; }
+int wlancon_write(const void *buf, int n)
+{
+    const uint8_t *b = buf; int k = 0, room = wlancon_space();
+    while (k < n && k < room) ctq[C.tq_w++ % CTXQ] = b[k++];
+    return k;
+}
+void wlancon_pump(void) { if (C.client) { (void)wli_pump(8); wcon_send(); } }   /* a long answer (log, screenshot): sent while it is written */
 
 static void up_poll(void)
 {
@@ -353,6 +443,7 @@ static void step(void)
         return;
     case S_UP:
         up_poll();
+        if (W.st == S_UP) wcon_poll();         /* (20261218: the service console on tcp 50706) */
         return;
     case S_LOST:
         return;
@@ -373,6 +464,7 @@ static uint32_t apkey_of(const struct wlan_cfg *c)
 static void snap(void) { A.sec = wlan_cfg.sec; A.pol = (uint8_t)policy(); A.port = wlan_cfg.tcp_port; A.key = key_of(&wlan_cfg); A.apkey = apkey_of(&wlan_cfg); A.mode = wlan_cfg.mode; }
 static void listen_end(const char *why)
 {
+    wcon_reset(why, 1);
     client_end(why);
     if (W.lsd >= 0) wli_close(W.lsd);
     W.lsd = -1;
@@ -455,8 +547,8 @@ void wlansvc_poll(void)
         int r = wli_pump(8);
         int busy = W.st != S_POWER && W.st != S_BACKOFF && W.st != S_LOST;
         if ((r < 0 || wli_fatal()) && W.st == S_IDLE) { scan_fail("module error"); power_down(); go(S_OFF); }
-        else if (r < 0 && busy) { client_end("wlan module error"); scan_fail("module error"); W.lsd = -1; W.repower = 1; W.losses++; backoff(r, "module transport error"); }
-        else if (wli_fatal() && busy) { client_end("wlan module fatal error"); scan_fail("module error"); W.lsd = -1; W.repower = 1; W.losses++; backoff(WLI_E_DEVICE, "module fatal error"); }
+        else if (r < 0 && busy) { wcon_reset("wlan module error", 0); client_end("wlan module error"); scan_fail("module error"); W.lsd = -1; W.repower = 1; W.losses++; backoff(r, "module transport error"); }
+        else if (wli_fatal() && busy) { wcon_reset("wlan module fatal error", 0); client_end("wlan module fatal error"); scan_fail("module error"); W.lsd = -1; W.repower = 1; W.losses++; backoff(WLI_E_DEVICE, "module fatal error"); }
     }
     step();
     scan_poll();
@@ -489,6 +581,11 @@ int wlansvc_describe(char *o, int cap)
     if (n < cap) n += snprintf_(o + n, cap - n, "\nwlan: tcp port %u %s, client %s, policy %s", c->tcp_port, W.st == S_UP ? "listening" : "closed",
                                W.client ? ci : "none", policy() & EXT_POL_CTRL ? (policy() & EXT_POL_CIVPTT ? "control + CI-V PTT" : "control") : "read only");
     if (n < cap && W.client) n += snprintf_(o + n, cap - n, " (client port %u)", W.cport);
+    if (n < cap) {                                      /* (20261218) the service console */
+        char cc[16]; ipstr(cc, sizeof cc, C.cip);
+        if (C.client) n += snprintf_(o + n, cap - n, "\nwlan: console tcp %u listening, client %s:%u (clients %u, refused %u)", CON_PORT, cc, C.cport, C.clients, C.refused);
+        else n += snprintf_(o + n, cap - n, "\nwlan: console tcp %u %s, client none (clients %u, refused %u)", CON_PORT, C.lsd >= 0 ? "listening" : "closed", C.clients, C.refused);
+    }
     if (n < cap) n += snprintf_(o + n, cap - n, "\nwlan: joins %u (failed %u), AP starts %u, link losses %u, clients %u (refused %u), tcp rx %u B tx %u B, module cmds %u msgs %u unknown %u, poll max %u us (ext_close max %u us)",
                                W.joins, W.join_fail, W.ap_starts, W.losses, W.clients, W.refused, W.rx_bytes, W.tx_bytes, cmds, msgs, unk, wlansvc_poll_us_max, wlansvc_close_us_max);
     if (n < cap && (SCN.done || SCN.busy || SCN.req)) n += snprintf_(o + n, cap - n, "\nwlan: network scan %s, %u networks (scans %u, longest step %u us)",
