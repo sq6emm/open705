@@ -30,7 +30,21 @@ uint32_t dgv_q65_puts;                      /* (tests) SETTINGS_PUT dgq65 sent *
 int dgv_running;                            /* (tests) */
 uint32_t dgv_lines_taken, dgv_wf_taken;     /* (tests) */
 
-static const char *const mname[DG_NMODES] = { "OFF", "FT8", "FT4", "WSPR", "JT4", "PI4", "Q65", "CW" };
+static const char *const mname[DG_NMODES] = { "OFF", "FT8", "FT4", "WSPR", "JT4", "PI4", "Q65", "CW", "RTTY", "NAVTEX", "ACARS", "PSK31", "SSTV" };
+#define NTILE (DG_NMODES - DG_FT8)                /* DGMODE tiles: FT8 .. SSTV (20261218: + RTTY NAVTEX ACARS PSK31 SSTV) */
+int dgv_rtty = 0;                                 /* RTTY dg_start sub: profile 0..3 (45.45/170, 50/170, 50/850, 75/170) | 8 reverse */
+int dgv_navtex = 0;                               /* NAVTEX sub: 0 NAVTEX, 1 SITOR-B text only */
+static int dg_chan;                               /* NAVTEX / ACARS: the channel in use (dg_chan_dial) */
+static int is_chan(int m) { return m == DG_NAVTEX || m == DG_ACARS; }
+static int sub_of(int m) { return m == DG_Q65 ? dgv_q65 : m == DG_RTTY ? dgv_rtty : m == DG_NAVTEX ? dgv_navtex : 0; }
+static uint32_t chan_hz(int m, int i) { uint32_t c = dg_chan_dial(m, i); return c && m == DG_NAVTEX ? dg_navtex_dial(c) : c; }
+static void mode_text(char *o, int cap, int m)    /* the header / tile label of a decoder with its choice */
+{
+    static const char *const rp[4] = { "45", "50", "50W", "75" };
+    if (m == DG_RTTY) snprintf_(o, cap, "RTTY-%s%s", rp[dgv_rtty & 3], dgv_rtty & 8 ? "R" : "");
+    else if (m == DG_NAVTEX) snprintf_(o, cap, "%s", dgv_navtex ? "SITOR-B" : "NAVTEX");
+    else snprintf_(o, cap, "%s", mname[m]);
+}
 static uint32_t h32(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 
 static int q65_per(int sub) { int p = (sub >> 4) & 3; return p == 1 ? 15 : p == 2 ? 30 : 60; }
@@ -68,14 +82,19 @@ static void tune_dial(int mode, int row)
 }
 static void run(void)                       /* the decoder on the dial as it is */
 {
-    dgv_running = dg_start(dg_mode_cur, dg_mode_cur == DG_Q65 ? dgv_q65 : 0) == 0;    /* (Q65: the chosen period / submode) */
+    dgv_running = dg_start(dg_mode_cur, sub_of(dg_mode_cur)) == 0;    /* (Q65: the chosen period / submode; RTTY: the profile; NAVTEX / SITOR-B) */
     if (dgv_running) { dial_sent = rad_hz; dg_set_dial(rad_hz); }
     if (!dgv_running) rad_say("%s decoder: not started", mname[dg_mode_cur]);
 }
 static void start(void)
 {
-    rad_mode_set(dg_mode_cur == DG_CW ? MIF_CW : MIF_USBD);      /* (owner 2026-12-16: CW in the MODE cycle; CW keeps the dial; 20261218: USB-D = the data profile, FIL1) */
-    tune_dial(dg_mode_cur, band_row() >= 0 ? band_row() : 4);       /* (off band: 40 m) */
+    rad_mode_set(dg_mode_cur == DG_CW ? MIF_CW : dg_mode_cur == DG_ACARS ? MIF_AM : MIF_USBD);   /* (owner 2026-12-16: CW in the MODE cycle; CW keeps the dial; 20261218: USB-D = the data profile, FIL1; ACARS: AM) */
+    if (is_chan(dg_mode_cur)) {                                     /* (20261218) NAVTEX / ACARS: a channel of the list, the one in use if the dial is on one */
+        int k;
+        for (k = 0; chan_hz(dg_mode_cur, k) && chan_hz(dg_mode_cur, k) != rad_hz; k++) { }
+        dg_chan = chan_hz(dg_mode_cur, k) ? k : 0;
+        rad_set_freq(chan_hz(dg_mode_cur, dg_chan));
+    } else tune_dial(dg_mode_cur, band_row() >= 0 ? band_row() : 4);   /* (off band: 40 m) */
     run();
 }
 /* the Q65 choice (2026-12-18): tap = submode, hold = period; only what dg_q65_ok() takes */
@@ -137,17 +156,25 @@ void dgv_screen(int from, int to)
 /* v27 (owner 2026-12-18: holding the decoder key in Q65 = pick Q65-30D, 60E ... directly): the DGSUB picker, rows by period */
 static const uint8_t q65_tab[12] = { 0x10, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23, 0x00, 0x01, 0x02, 0x03, 0x04 };   /* 15A-C 30A-D 60A-E */
 int dgv_sub_index(void) { for (int i = 0; i < 12; i++) if (q65_tab[i] == dgv_q65) return i; return 7; }
-int dgv_mode_index(void) { return dg_mode_cur >= DG_FT8 && dg_mode_cur <= DG_CW ? dg_mode_cur - DG_FT8 : 0; }
+int dgv_mode_index(void) { return dg_mode_cur >= DG_FT8 && dg_mode_cur < DG_NMODES ? dg_mode_cur - DG_FT8 : 0; }
+int dgv_mode_count(void) { return NTILE; }
+static void restart(void) { if (dgv_running) dg_stop(); dgv_running = 0; run(); rad_ui_mark(); }
 int dgv_action(int a, int arg)
 {
     switch (a) {
     case A_DG_MODE:                         /* arg 0: MODE key; 1 / 2: the header label tapped / held (Q65: submode / period) */
         if (dg_mode_cur == DG_Q65 && (arg == 1 || arg == 2)) { q65_set(arg == 1 ? q65_next_sub(dgv_q65) : q65_next_per(dgv_q65), 1); return 1; }
         if (arg == 3 && dg_mode_cur == DG_Q65) { ui_action(A_SHEET, SC_DGSUB, 0); return 1; }   /* v27: the key held in Q65 = the submode picker */
+        if (dg_mode_cur == DG_RTTY && (arg == 1 || arg == 2)) {    /* (20261218) RTTY: tap = the next profile, hold = reverse */
+            dgv_rtty = arg == 1 ? (dgv_rtty & 8) | (((dgv_rtty & 3) + 1) & 3) : dgv_rtty ^ 8;
+            { char t[16]; mode_text(t, sizeof t, DG_RTTY); rad_say("%s (tap: 45.45/170, 50/170, 50/850, 75/170 Bd/Hz; hold: reverse)", t); }
+            restart(); return 1;
+        }
+        if (dg_mode_cur == DG_NAVTEX && (arg == 1 || arg == 2)) { dgv_navtex ^= 1; rad_say("%s", dgv_navtex ? "SITOR-B: text only" : "NAVTEX: messages"); restart(); return 1; }
         ui_action(A_SHEET, SC_DGMODE, 0);   /* (owner 2026-12-18: the MODE key opens the decoder picker, as MODE everywhere) */
         return 1;
-    case A_DG_SET:                          /* 20261218: a DGMODE tile (0..6 = FT8 FT4 WSPR JT4 PI4 Q65 CW): that decoder, back to DIGI */
-        if (arg < 0 || arg > DG_CW - DG_FT8) return 1;
+    case A_DG_SET:                          /* 20261218: a DGMODE tile (0..11 = FT8 FT4 WSPR JT4 PI4 Q65 CW RTTY NAVTEX ACARS PSK31 SSTV): that decoder, back to DIGI */
+        if (arg < 0 || arg >= NTILE) return 1;
         if (dg_mode_cur != DG_FT8 + arg) {
             if (dgv_running) dg_stop();
             dgv_running = 0; dg_mode_cur = DG_FT8 + arg;
@@ -168,6 +195,13 @@ int dgv_action(int a, int arg)
         return 1;
     case A_DG_BAND: {
         int r = band_row(), dir = arg < 0 ? -1 : 1;
+        if (is_chan(dg_mode_cur)) {                              /* (20261218) NAVTEX / ACARS: the next / previous channel */
+            int nc = 0;
+            while (chan_hz(dg_mode_cur, nc)) nc++;
+            if (nc) { dg_chan = (dg_chan + dir + nc) % nc; rad_set_freq(chan_hz(dg_mode_cur, dg_chan)); }
+            rad_ui_mark();
+            return 1;
+        }
         for (int k = 0; k < RAD_NBAND; k++) {
             r = r < 0 ? (dir > 0 ? 0 : RAD_NBAND - 1) : (r + dir + RAD_NBAND) % RAD_NBAND;
             if (dg_band_dial(dg_mode_cur, r)) { tune_dial(dg_mode_cur, r); break; }
@@ -193,10 +227,15 @@ int dgv_bind(int b, int arg, char *o, int cap)
     (void)arg;
     take();
     switch (b) {
-    case B_DGTILE:                          /* 20261218: DGMODE tile arg: "FT8" / "Q65|60A" / "CW|decoder"; state 1 in use, 2 selected */
-        if (arg < 0 || arg > DG_CW - DG_FT8) return 0;
+    case B_DGTILE:                          /* 20261218: DGMODE tile arg: "FT8" / "Q65|60A" / "CW|decoder" / "RTTY|45.45 Bd"; state 1 in use, 2 selected */
+        if (arg < 0 || arg >= NTILE) return 0;
         if (DG_FT8 + arg == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65|%s", t); }
         else if (DG_FT8 + arg == DG_CW) snprintf_(o, cap, "CW|decoder");
+        else if (DG_FT8 + arg == DG_RTTY) { static const char *const rp[4] = { "45.45/170", "50/170", "50/850", "75/170" }; snprintf_(o, cap, "RTTY|%s%s", rp[dgv_rtty & 3], dgv_rtty & 8 ? " R" : ""); }
+        else if (DG_FT8 + arg == DG_NAVTEX) snprintf_(o, cap, "NAVTEX|%s", dgv_navtex ? "SITOR-B" : "518 kHz");
+        else if (DG_FT8 + arg == DG_ACARS) snprintf_(o, cap, "ACARS|VHF AM");
+        else if (DG_FT8 + arg == DG_PSK31) snprintf_(o, cap, "PSK|31");
+        else if (DG_FT8 + arg == DG_SSTV) snprintf_(o, cap, "SSTV|picture");
         else snprintf_(o, cap, "%s", mname[DG_FT8 + arg]);
         return DG_FT8 + arg == dg_mode_cur ? 1 : arg == rad_sel ? 2 : 0;
     case B_DGSUB: {                         /* v27: DGSUB tile arg: "Q65|30D"; state 1 in use, 2 selected; a choice the library refuses: "-" */
@@ -208,9 +247,9 @@ int dgv_bind(int b, int arg, char *o, int cap)
         return q65_tab[arg] == dgv_q65 && dg_mode_cur == DG_Q65 ? 1 : arg == rad_sel ? 2 : 0; }
     case B_DG_MODE:
         if (dg_mode_cur == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65-%s", t); }
-        else snprintf_(o, cap, "%s", mname[dg_mode_cur]);
+        else mode_text(o, cap, dg_mode_cur);
         return dgv_running;
-    case B_DG_FREQ: { char f[24]; rad_freq_text(rad_hz, f, sizeof f); snprintf_(o, cap, "%s %s", f, MIF_SSB_USB(rad_mode) ? rad_mname[rad_mode] : "(not USB)"); return 0; }
+    case B_DG_FREQ: { char f[24]; rad_freq_text(rad_hz, f, sizeof f); snprintf_(o, cap, "%s %s", f, MIF_SSB_USB(rad_mode) || (dg_mode_cur == DG_ACARS && rad_mode == MIF_AM) ? rad_mname[rad_mode] : dg_mode_cur == DG_ACARS ? "(not AM)" : "(not USB)"); return 0; }
     case B_DG_INFO: {
         static const char *const sn[5] = { "off", "wait IQ", "wait time", "decoding", "FAULT" };
         dg_status(&st);

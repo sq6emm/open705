@@ -9,7 +9,10 @@
 #define DG_H
 #include <stdint.h>
 
-enum dg_mode { DG_OFF = 0, DG_FT8, DG_FT4, DG_WSPR, DG_JT4, DG_PI4, DG_Q65, DG_CW, DG_NMODES };
+enum dg_mode { DG_OFF = 0, DG_FT8, DG_FT4, DG_WSPR, DG_JT4, DG_PI4, DG_Q65, DG_CW,
+               DG_RTTY, DG_NAVTEX, DG_ACARS, DG_PSK31, DG_SSTV,   /* 20261218: the own stream decoders (dgx.h) */
+               DG_NMODES };
+#define DG_IS_X(m) ((m) >= DG_RTTY && (m) < DG_NMODES)          /* an own stream decoder (dgx*.c): no period, no time servo, never spotted */
 enum dg_state { DG_ST_OFF = 0, DG_ST_WAIT_IQ, DG_ST_WAIT_TIME, DG_ST_RUN, DG_ST_FAULT };
 
 /* one decoded line (FT8 etc.: one message of a period; CW: a chunk of text) */
@@ -48,6 +51,9 @@ int  dg_wf_take(uint8_t row[256]);      /* 1 = a new waterfall row (0..4 kHz, 0.
 int  dg_console(const char *args, char *o, int cap);   /* `digi ...` service console: lines '\n' separated, length */
 void dg_fault(void);                    /* forget every instance (library state undefined after a fault): re-init on next start */
 uint32_t dg_band_dial(int mode, int band_row);         /* the standard dial of a mode on an o705_state.band_row, 0 = none */
+uint32_t dg_chan_dial(int mode, int i);                 /* 20261218: NAVTEX / ACARS channel i (carrier Hz), 0 = past the list / not a channel mode */
+uint32_t dg_navtex_dial(uint32_t carrier_hz);           /* the USB-D dial for a NAVTEX carrier (1700 Hz below it) */
+int  dg_sstv_lsb(uint32_t dial_hz);                     /* 1 = SSTV is LSB on this dial (below 10 MHz, by custom) */
 int  dg_q65_ok(int sub);                /* 1 = a Q65 sub (below) the library decodes: 15A..C, 30A..D, 60A..E */
 int  dg_selftest(char *o, int cap);     /* `digi selftest` (dg_selftest.c, M3-LEAD): NEON FFT check + time, one line */
 /* WP3 additions (M3-C) */

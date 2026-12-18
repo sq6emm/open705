@@ -34,6 +34,8 @@ RT    += rtcore/gps_inc.c rtcore/ntp.c
 # 20261218: the spot reporter - the radio's own decodes to PSKReporter (UDP) and WSPRnet (HTTP) over the WLAN station
 RT    += rtcore/spot.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
+# 20261218: the own stream decoders of the DIGI screen (dg/dgx.h: RTTY, NAVTEX, ACARS, PSK31, SSTV)
+DGOBJS += $(B)/dg/dgx.o $(B)/dg/dgx_fsk.o $(B)/dg/dgx_rtty.o $(B)/dg/dgx_navtex.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
 VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel
@@ -109,7 +111,7 @@ $(DGOBJS): $(B)/dg/%.o: dg/%.c $(wildcard dg/*.h api/*.h ../digi/include/*.h)
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DGFLAGS) -c $< -o $@
 # main/firmware/dg includes only api/ + main/digi/ headers and its own (dg.h, dg_priv.h); app/ may include dg.h (boundary rule above)
 dgboundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h)"|<(stdint|stdarg|stddef|string)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|dgx\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h)"|<(stdint|stdarg|stddef|string)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' dg/*.c dg/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: main/firmware/dg reaches past api/ + main/digi/:"; echo "$$bad"; exit 1; fi
 boundary: dgboundary

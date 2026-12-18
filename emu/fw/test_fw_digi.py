@@ -609,6 +609,144 @@ def t_cw():
     return dict(passed=not bad, bad=bad, tones=res, lines=len(L.seen), stats={k: v for k, v in d.items() if k != "raw"})
 
 
+# ================================================================ 20261218: the own stream decoders (main/firmware/dg/dgx*.c) - signals of
+# known content from emu/fw/dgxgen.py (pure Python, seeded; the generator checked against minimodem / multimon-ng in a container)
+import dgxgen as X
+DG_RTTY, DG_NAVTEX, DG_ACARS, DG_PSK31, DG_SSTV = 8, 9, 10, 11, 12
+
+
+class XStream(Stream):
+    """a finite signal (12 kS/s IQ pairs) instead of the period fixtures: sample k at UTC u0 + k / 12000, zeros after the end"""
+    def __init__(self, s, pairs, u_start_ms):
+        self.s = s; self.per = 15000; self.fx = None; self.px = pairs
+        self.u0 = u_start_ms; self.t0 = s.m.t()
+        self.n = 0; self.seq = 0; self.skip = set(); self.pushed = 0; self.hold = 0
+        self.head = struct.unpack("<I", s.m.mem(IQ + 16, 4))[0]
+        self.cal_t = s.m.t(); self.cal_ms = s.m.call("ms_now")
+
+    def set_pairs(self, n):
+        k = n * 600; p = self.px; L = len(p)
+        return [p[k + j] if k + j < L else (0, 0) for j in range(600)]
+
+    def secs(self): return len(self.px) / 12000.0
+
+
+def xsetup(mode, sub, pairs, boot_settle=2.5):
+    """boot, UTC by TIME_SET, the decoder on, the signal streamed from now"""
+    s = tb.session(); bad = []
+    run_until_t(s, s.m.t() + boot_settle)
+    st = XStream(s, pairs, DAY0 * 1000 + 12 * 3600 * 1000)
+    ok(time_set(s, st.utc_ms()) == F.OK, "TIME_SET", bad)
+    r = s.m.call("dg_start", mode, sub)
+    ok(r == 0, "dg_start %d %d: %d" % (mode, sub, r - (1 << 32) if r >> 31 else r), bad)
+    return s, st, bad
+
+
+def xrun(mode, sub, pairs, extra_s=3.0):
+    s, st, bad = xsetup(mode, sub, pairs)
+    L = Lines(s); w0 = time.time()
+    st.run(st.secs() + extra_s); L.poll()
+    return s, st, bad, L, time.time() - w0
+
+
+def char_ratio(sent, got):
+    """character similarity of the decoded text to the sent one (difflib ratio over the texts with single spaces: 1 - ~CER)"""
+    import difflib
+    return difflib.SequenceMatcher(None, " ".join(sent.split()), " ".join(got.split()), autojunk=False).ratio()
+
+
+def words_cover(sent, got):
+    """share of the sent words found in the decoded text (as a multiset, in any order)"""
+    from collections import Counter
+    a, b = Counter(sent.split()), Counter(got.split())
+    return sum(min(v, b[k]) for k, v in a.items()) / max(1, sum(a.values()))
+
+
+def x_common(s, bad, d, pass_us=25000):
+    """the CPU budget: no dg_poll pass over pass_us (the main loop keeps feeding: rtcore/tick.c late_tick 80 ms), no fault"""
+    ok(d.get("faults") == 0 and d.get("reinits") == 0, "faults %s" % d, bad)
+    ok(d.get("pass_max_us", 1 << 30) < pass_us, "longest dg_poll pass %s us >= %d" % (d.get("pass_max_us"), pass_us), bad)
+    ok(s.wdt_reset_at is None, "watchdog reset", bad)
+    tb.common(s, bad)
+
+
+def rtty_case(snr, cover_min, baud=45.45, shift=170.0, sub=0, fc=1500.0, exact=False):
+    audio = X.rtty(X.RTTY_TEXT, baud=baud, shift=shift, fc=fc, snr_db=snr, seed=int(snr * 10) + 7)
+    s, st, bad, L, wall = xrun(DG_RTTY, sub, G.iq12(audio))
+    got = [x for x in L.seen if x["mode"] == "rtty"]
+    text = " ".join(x["text"] for x in got)
+    cov = char_ratio(X.RTTY_TEXT, text); wcov = words_cover(X.RTTY_TEXT, text)
+    ok(got, "no rtty lines (%s)" % L.other[-4:], bad)
+    if exact: ok(" ".join(X.RTTY_TEXT.split()) == " ".join(text.split()), "text %r" % text, bad)
+    ok(cov >= cover_min, "characters %.0f %% (words %.0f %%) %r" % (cov * 100, wcov * 100, text), bad)
+    ok(all(abs(x["freq"] - fc) < 15 for x in got), "audio Hz %s" % [x["freq"] for x in got], bad)
+    if snr >= 5: ok(all(abs(x["snr"] - snr) <= 3 for x in got), "SNR %s (sent %+d dB)" % ([x["snr"] for x in got], snr), bad)
+    ok(all(x["aux"] == int(round(baud * 100)) for x in got), "aux (baud x 100) %s" % [x["aux"] for x in got], bad)
+    cons = console(s, "digi lines 4", "digi stat")
+    ok("rtty" in cons["digi lines 4"] and "mode rtty" in cons["digi stat"], "console %s" % cons, bad)
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, chars=round(cov, 3), words=round(wcov, 2), lines=[(x["snr"], x["freq"], x["text"]) for x in got], wall_s=round(wall),
+                stats={k: v for k, v in d.items() if k != "raw"})
+
+@test
+def t_rtty():
+    """RTTY 45.45 Bd / 170 Hz at +10 dB (2500 Hz): the whole text exactly (lines at CR LF / word wrap), the audio frequency within 15 Hz,
+    SNR within 3 dB, aux = 4545, the console's `digi lines` / `digi stat`; the longest pass under 25 ms"""
+    return rtty_case(10, 1.0, exact=True)
+
+@test
+def t_rtty_weak():
+    """RTTY 45.45 / 170 at -6 dB (2500 Hz; minimodem copies about as well): character similarity >= 80 % (minimodem copies about as well; the words are 60..85 %)"""
+    return rtty_case(-6, 0.8)
+
+@test
+def t_rtty_850():
+    """RTTY 50 Bd / 850 Hz (sub 2, the DWD weather profile) at +5 dB, tones at 1800 +- 425 Hz: character similarity >= 98 %"""
+    return rtty_case(5, 0.98, baud=50, shift=850, sub=2, fc=1800.0)
+
+
+def navtex_case(snr, ratio_min, exact=False):
+    audio = X.navtex(snr_db=snr, seed=int(snr * 10) + 11)
+    s, st, bad, L, wall = xrun(DG_NAVTEX, 0, G.iq12(audio))
+    got = [x for x in L.seen if x["mode"] == "navtex"]
+    texts = [x["text"] for x in got]
+    (id1, body1), (id2, body2) = X.NAVTEX_MSGS
+    hdr = [t for t in texts if t.startswith("ZCZC ")]
+    want_hdr = ["ZCZC %s navigational warning" % id1, "ZCZC %s navigational warning (repeat)" % id1, "ZCZC %s weather forecast" % id2]
+    ok(hdr == want_hdr, "headers %s" % hdr, bad)
+    def body(mid):                                            # the lines after the header of mid (the first copy) up to its NNNN
+        i = texts.index("ZCZC %s" % mid + (" navigational warning" if mid == id1 else " weather forecast")) if any(t.startswith("ZCZC " + mid) for t in texts) else -1
+        if i < 0: return "", ""
+        out = []
+        for t in texts[i + 1:]:
+            if t.startswith("NNNN"): return " ".join(out), t
+            out.append(t)
+        return " ".join(out), ""
+    res = {}
+    for mid, b in ((id1, body1), (id2, body2)):
+        txt, end = body(mid); r = char_ratio(b.replace("\r\n", " "), txt); res[mid] = (round(r, 3), end)
+        if exact: ok(" ".join(b.split()) == txt and end.startswith("NNNN %s " % mid) and end.endswith(" ch 0 err"), "%s: %r / %r" % (mid, txt, end), bad)
+        ok(r >= ratio_min, "%s: characters %.0f %% %r" % (mid, r * 100, txt), bad)
+    ok(all(abs(x["freq"] - 1700) < 15 for x in got), "audio Hz %s" % [x["freq"] for x in got], bad)
+    cons = console(s, "digi msgs")["digi msgs"]
+    ok(re.search(r"%s weather forecast: \d+ ch \d+ err, seen 1" % id2, cons) and re.search(r"%s navigational warning: \d+ ch \d+ err, seen 2" % id1, cons),
+       "digi msgs %r" % cons, bad)
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, bodies=res, lines=texts, msgs=cons, wall_s=round(wall), stats={k: v for k, v in d.items() if k != "raw"})
+
+@test
+def t_navtex():
+    """NAVTEX (SITOR-B FEC, 100 Bd / 170 Hz at 1700 Hz audio = the 518 kHz carrier on the USB-D dial 516.3 kHz) at +10 dB: two messages,
+    the first sent twice: the headers "ZCZC SA42 navigational warning", the repeat marked and not shown again, "ZCZC SE07 weather
+    forecast"; the texts exact, NNNN with 0 errors; `digi msgs` lists both (SA42 seen twice)"""
+    return navtex_case(10, 1.0, exact=True)
+
+@test
+def t_navtex_weak():
+    """NAVTEX at -3 dB (2500 Hz): the three headers, the message texts >= 97 % of the characters"""
+    return navtex_case(-3, 0.97)
+
+
 # ================================================================ 20261218: spot reporting (rtcore/spot.c) - PSKReporter (UDP / IPFIX) and
 # WSPRnet (HTTP POST) of the radio's own decodes over the WLAN station of the emulator's network model (emu/diag/models/cc3120_net.py:
 # nothing leaves the harness; report.pskreporter.info / wsprnet.org are names of the model's DNS table)

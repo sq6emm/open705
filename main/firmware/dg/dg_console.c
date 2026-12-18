@@ -4,6 +4,7 @@
  *   digi <mode> [sub]           ft8 [profile 0..3] | ft4 | wspr | jt4 [A..G] | pi4 | q65 [15|30|60][A..E] | cw
  *   digi off                    decoder off, IQ stream closed
  *   digi lines [n]              the newest n (default 10) decoded lines
+ *   digi msgs                   (20261218) the NAVTEX message list (id, subject, characters, errors, times seen, age)
  *   digi dial <hz>              the dial the RF frequencies of the lines refer to
  *   digi budget <us>            step budget per pass (>= 1000; adaptive x2 / x4 late in a period)
  *   digi servo on|off           the decode-dt time servo
@@ -16,6 +17,13 @@
 
 int vsnprintf_(char *b, int cap, const char *fmt, va_list ap);     /* main/bootloader/core/util.c */
 int dg_fmt(char *o, int cap, const char *fmt, ...)
+{
+    va_list ap; int n;
+    if (cap <= 0) return 0;
+    va_start(ap, fmt); n = vsnprintf_(o, cap, fmt, ap); va_end(ap);
+    return n < 0 ? 0 : n >= cap ? cap - 1 : n;
+}
+int dgx_fmt(char *o, int cap, const char *fmt, ...)            /* (dgx.h: the own decoders' snprintf) */
 {
     va_list ap; int n;
     if (cap <= 0) return 0;
@@ -97,6 +105,7 @@ int dg_console(const char *args, char *o, int cap)
         }
         return n;
     }
+    if (eq(w, "msgs")) return dg_x_msgs(o, cap);                 /* (20261218) the NAVTEX message list */
     if (eq(w, "dial")) { word(rest, w2, sizeof w2); v = num(w2, &ok); if (!ok) return dg_fmt(o, cap, "usage: digi dial <hz>"); dg_set_dial(v); return dg_fmt(o, cap, "digi: dial %u", v); }
     if (eq(w, "budget")) {
         word(rest, w2, sizeof w2); v = num(w2, &ok);
@@ -115,6 +124,6 @@ int dg_console(const char *args, char *o, int cap)
         dg_g.inject = eq(w2, "guard") ? 2u : 1u;
         return dg_fmt(o, cap, "digi: inject %s at the next pass", dg_g.inject == 2u ? "guard" : "fault");
     }
-    return dg_fmt(o, cap, "usage: digi [stat] | ft8 [0..3] | ft4 | wspr | jt4 [a..g] | pi4 | q65 [15|30|60][a..e] | cw | off | lines [n] | dial <hz> | "
+    return dg_fmt(o, cap, "usage: digi [stat] | ft8 [0..3] | ft4 | wspr | jt4 [a..g] | pi4 | q65 [15|30|60][a..e] | cw | rtty [0..3, +8 reverse] | navtex [0|1] | off | lines [n] | msgs | dial <hz> | "
                           "budget <us> | servo on|off | wf on|off | inject fault|guard");
 }

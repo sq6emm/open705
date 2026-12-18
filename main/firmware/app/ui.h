@@ -453,7 +453,8 @@ extern int cw_key_down, cw_tone_kind; extern char cw_text[24];
 /* ==== M3: the decoder screen SC_DIGI (dgview.c, main/firmware/dg/dg.h behind it) ==== */
 void dgv_widget(struct uiw *w, int full);  /* W_DECO / W_WFALL */
 int  dgv_sub_index(void);                   /* dgview.c (20261218v27): the Q65 period / submode in use as a DGSUB tile 0..11 */
-int  dgv_mode_index(void);                  /* dgview.c (20261218): the decoder in use as a DGMODE tile index 0..6 */
+int  dgv_mode_index(void);                  /* dgview.c (20261218): the decoder in use as a DGMODE tile index 0..11 */
+int  dgv_mode_count(void);                  /* dgview.c (20261218): DGMODE tiles (FT8 .. SSTV) */
 int  dgv_bind(int b, int arg, char *o, int cap);   /* B_DG_*: the text, returns the state (on=) */
 int  dgv_action(int a, int arg);            /* A_DG_*: 1 = done */
 void dgv_screen(int from, int to);          /* ui_go: entering SC_DIGI starts the decoder (FT8 default, USB, the band's dial), leaving to a home screen stops it */

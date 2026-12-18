@@ -20,12 +20,13 @@ struct dg_g dg_g;
 volatile uint8_t dg_in_poll;                    /* 1 while dg_poll runs (fault.c: a fault inside the decoders) */
 extern uint8_t __dg_arena_start[], __dg_arena_end[];
 
-static const char *const mode_names[DG_NMODES] = { "off", "ft8", "ft4", "wspr", "jt4", "pi4", "q65", "cw" };
+static const char *const mode_names[DG_NMODES] = { "off", "ft8", "ft4", "wspr", "jt4", "pi4", "q65", "cw", "rtty", "navtex", "acars", "psk31", "sstv" };
 const char *dg_mode_name(int mode) { return mode >= 0 && mode < DG_NMODES ? mode_names[mode] : "?"; }
 
 static digi_mode_t lib_mode(int m)
 {
     switch (m) {
+    case DG_RTTY: case DG_NAVTEX: case DG_ACARS: case DG_PSK31: case DG_SSTV: return DIGI_FT8;   /* (the large arena slot) */
     case DG_FT8: return DIGI_FT8;  case DG_FT4: return DIGI_FT4;  case DG_WSPR: return DIGI_WSPR;
     case DG_JT4: return DIGI_JT4;  case DG_PI4: return DIGI_PI4;  case DG_Q65: return DIGI_Q65;
     default:     return DIGI_CW;
@@ -40,6 +41,31 @@ int dg_q65_ok(int sub)
     int p = (sub >> 4) & 3, m = sub & 7;
     if (sub < 0 || (sub & ~0x37) || p == 3) return 0;
     return m <= (p == 1 ? 2 : p == 2 ? 3 : 4);
+}
+
+/* ---- 20261218: the own stream decoders (dgx.h). Their results go to the library's queue as every other decoder's. */
+static int x_init(union dgx_any *x, int mode, int sub, digi_queue_t *q)
+{
+    switch (mode) {
+    case DG_RTTY:   return dgx_rtty_init(&x->rtty, sub, digi_queue_put, q);
+    case DG_NAVTEX: return dgx_navtex_init(&x->navtex, sub, digi_queue_put, q);
+    default:        return DIGI_ERR_ARG;
+    }
+}
+static void x_feed_audio(union dgx_any *x, int mode, const int16_t *pcm, uint32_t n)
+{
+    if (mode == DG_RTTY) dgx_rtty_feed(&x->rtty, pcm, n);
+    else if (mode == DG_NAVTEX) dgx_navtex_feed(&x->navtex, pcm, n);
+}
+int dg_x_msgs(char *o, int cap)                         /* (dg_console `digi msgs`): the NAVTEX message list */
+{
+    if (dg_g.mode != DG_NAVTEX || !dg_g.x) return dgx_fmt(o, cap, "digi: msgs: NAVTEX is not running");
+    if (!dg_g.x->navtex.nlist) return dgx_fmt(o, cap, "digi: msgs: none yet");
+    return dgx_navtex_list(&dg_g.x->navtex, o, cap);
+}
+static void x_feed_iq(union dgx_any *x, int mode, const int32_t *iq, uint32_t npairs)
+{
+    (void)x; (void)mode; (void)iq; (void)npairs;
 }
 
 static void wf_row(void *user, const uint8_t *row, uint32_t nbins, uint32_t idx)   /* only stores (INTEGRATION.md 4) */
@@ -84,9 +110,13 @@ static int lib_init(void)
     if ((rc = digi_wf_init(&fx->wf, DG_WF_HOP, -110.0f, wf_row, 0))) return rc;
     arena = digi_mem_acquire(&w->mem, lm, &bytes);
     if (!arena) return DIGI_ERR_ARENA;
-    dg_g.w = w; dg_g.fe = &fx->fe; dg_g.wf = &fx->wf; dg_g.q = &fx->queue; dg_g.pd = 0; dg_g.cw = 0;
+    dg_g.w = w; dg_g.fe = &fx->fe; dg_g.wf = &fx->wf; dg_g.q = &fx->queue; dg_g.pd = 0; dg_g.cw = 0; dg_g.x = 0;
     dg_g.arena_bytes = (uint32_t)((uintptr_t)__dg_arena_end - a0);
-    if (dg_g.mode == DG_CW) {
+    if (DG_IS_X(dg_g.mode)) {               /* 20261218: an own stream decoder (dgx.h) in the arena slot */
+        if (bytes < sizeof(union dgx_any)) return DIGI_ERR_ARENA;
+        dg_g.x = (union dgx_any *)arena;
+        rc = x_init(dg_g.x, dg_g.mode, dg_g.sub, &fx->queue);
+    } else if (dg_g.mode == DG_CW) {
         digi_cw_cfg_t cc; memset(&cc, 0, sizeof cc);
         cc.on_result = digi_queue_put; cc.user = &fx->queue;
         dg_g.cw = (digi_cw_t *)arena;
@@ -105,7 +135,7 @@ static int lib_init(void)
         default:      pc.period_s = dg_q65_period(dg_g.sub); rc = digi_q65_init(dg_g.pd, &pc, arena, bytes); break;
         }
     }
-    if (rc) { dg_g.pd = 0; dg_g.cw = 0; return rc; }
+    if (rc) { dg_g.pd = 0; dg_g.cw = 0; dg_g.x = 0; return rc; }
     dg_time_reset();
     dg_g.decoding = 0; dg_g.sv_n = 0; dg_g.sv_hold_until = 0;
     dg_g.inited = 1;
@@ -118,6 +148,8 @@ int dg_start(int mode, int sub)
     if (mode <= DG_OFF || mode >= DG_NMODES) return -1;
     if (mode == DG_JT4 && (sub < 0 || sub > 6)) return -1;
     if (mode == DG_Q65 && !dg_q65_ok(sub)) return -1;
+    if (mode == DG_RTTY && ((sub & 7) >= DGX_RTTY_NPROF || (sub & ~0x0F))) return -1;
+    if (mode == DG_NAVTEX && (sub & ~0x09)) return -1;
     dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
     if (dg_g.mode != DG_OFF) dg_stop();
     dg_g.mode = (uint8_t)mode; dg_g.sub = (uint8_t)sub;
@@ -147,14 +179,14 @@ void dg_stop(void)
         log_printf("digi: %s off: %u periods, %u lines, %u skipped", dg_mode_name(dg_g.mode), s ? s->periods : 0u, dg_g.seq, s ? s->skipped : 0u);
         stream_close();
     }
-    dg_g.mode = DG_OFF; dg_g.state = DG_ST_OFF; dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0;
+    dg_g.mode = DG_OFF; dg_g.state = DG_ST_OFF; dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_g.x = 0;
 }
 
 void dg_fault(void)                     /* no library call: its state is undefined after a fault */
 {
     dg_g.faults++;
     dg_lf_fault();                                       /* (20261218) */
-    dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_in_poll = 0;
+    dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_g.x = 0; dg_in_poll = 0;
     dg_g.state = dg_g.mode ? DG_ST_FAULT : DG_ST_OFF;
     dg_g.fault_ms = api_time_ms();
 }
@@ -231,7 +263,8 @@ void dg_status(struct dg_status *st)
 static void feed_audio(const int16_t *pcm, uint32_t n)
 {
     if (!n) return;
-    if (dg_g.pd) digi_pdec_feed(dg_g.pd, pcm, n); else digi_cw_feed(dg_g.cw, pcm, n);
+    if (dg_g.x) x_feed_audio(dg_g.x, dg_g.mode, pcm, n);
+    else if (dg_g.pd) digi_pdec_feed(dg_g.pd, pcm, n); else digi_cw_feed(dg_g.cw, pcm, n);
     if (dg_g.wf_on) digi_wf_feed(dg_g.wf, pcm, n);
 }
 
@@ -252,6 +285,7 @@ static void pump_set(const uint32_t *w, uint32_t nw)
             if (dg_g.pd) digi_pdec_drop(dg_g.pd, a);
         }
         dg_g.pairs += o.nframes + ((o.events & (DIGI_DFR_EV_RESTART | DIGI_DFR_EV_FORMAT)) ? 0u : o.lost);   /* dg_time.c reference */
+        if (o.nframes && o.mode == 2 && dg_g.x) x_feed_iq(dg_g.x, dg_g.mode, k->iq, o.nframes);   /* (ACARS: the IQ itself) */
         if (o.nframes && o.mode == 2) feed_audio(k->pcm, digi_fe_run32(dg_g.fe, k->iq, o.nframes, k->pcm));
         if (!used && !o.nframes) break;                  /* (cannot happen with max_frames >= nwords / 2 + 12) */
     }
@@ -308,6 +342,7 @@ static void step(void)
 {
     int rc;
     uint32_t b = dg_g.budget_us, now = api_time_ms();
+    if (dg_g.x) return;                                  /* (the own decoders work in their feed) */
     if (dg_g.cw) {
         uint32_t t0 = api_time_us();
         do rc = digi_cw_step(dg_g.cw, 4); while (rc == DIGI_BUSY && api_time_us() - t0 < b);
@@ -372,9 +407,35 @@ static const uint32_t dial_wspr[15] = { 474200u, 1836600u, 3568600u, 5364700u, 7
  * ionoscatter / meteor scatter dial; 50.211 = the EME one), 2 m 144.116, 70 cm 432.065 MHz. WSJT-X has no Q65 dial on
  * HF and none on 4 m: those rows are 0 (BAND skips them, entering Q65 there keeps the dial). */
 static const uint32_t dial_q65[15]  = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 50275000u, 0u, 144116000u, 432065000u };
+/* 20261218, the own decoders (IARU region 1 band plans; signals 0 .. 3 kHz above the USB-D dial, as FT8): RTTY the start of the RTTY
+ * segment (14.080 / 7.040 ...), PSK31 the customary PSK31 dials (14.070 / 7.040 / 3.580 ...), SSTV the calling frequencies (3.735 and
+ * 7.165 are LSB by custom: the DIGI screen tunes LSB-D there, dg_sstv_lsb) */
+static const uint32_t dial_rtty[15]  = { 0u, 0u, 3580000u, 0u, 7040000u, 10140000u, 14080000u, 18100000u, 21080000u, 24920000u,
+                                         28080000u, 0u, 0u, 0u, 0u };
+static const uint32_t dial_psk[15]   = { 0u, 1838000u, 3580000u, 0u, 7040000u, 10142000u, 14070000u, 18097000u, 21070000u, 24920000u,
+                                         28120000u, 50290000u, 0u, 144138000u, 0u };
+static const uint32_t dial_sstv[15]  = { 0u, 0u, 3735000u, 0u, 7165000u, 0u, 14230000u, 0u, 21340000u, 0u, 28680000u, 50510000u, 0u, 144500000u, 0u };
+/* the channel modes (no amateur band row): NAVTEX 518 kHz (international, English) / 490 kHz (national) / 4209.5 kHz (HF NAVTEX);
+ * ACARS VHF: 131.725 (Europe primary), 131.525 (Europe secondary), 131.825, 131.550 (world primary), 129.125, 130.025, 130.450 MHz */
+static const uint32_t chan_navtex[] = { 518000u, 490000u, 4209500u, 0u };
+static const uint32_t chan_acars[]  = { 131725000u, 131525000u, 131825000u, 131550000u, 129125000u, 130025000u, 130450000u, 0u };
+uint32_t dg_chan_dial(int mode, int i)
+{
+    const uint32_t *t = mode == DG_NAVTEX ? chan_navtex : mode == DG_ACARS ? chan_acars : 0;
+    int k;
+    if (!t || i < 0) return 0;
+    for (k = 0; k < i && t[k]; k++) { }
+    return t[k];
+}
+/* the NAVTEX dial: the receiver in USB-D, the dial 1700 Hz below the carrier (the SITOR-B tones at 1615 / 1785 Hz audio) */
+uint32_t dg_navtex_dial(uint32_t carrier_hz) { return carrier_hz - 1700u; }
+int dg_sstv_lsb(uint32_t dial_hz) { return dial_hz < 10000000u; }
 uint32_t dg_band_dial(int mode, int band_row)
 {
     if (band_row < 0 || band_row >= 15) return 0;
+    if (mode == DG_RTTY) return dial_rtty[band_row];
+    if (mode == DG_PSK31) return dial_psk[band_row];
+    if (mode == DG_SSTV) return dial_sstv[band_row];
     if (mode == DG_FT8) return dial_ft8[band_row];
     if (mode == DG_FT4) return dial_ft4[band_row];
     if (mode == DG_WSPR) return dial_wspr[band_row];
