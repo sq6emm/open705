@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 enum dg_mode { DG_OFF = 0, DG_FT8, DG_FT4, DG_WSPR, DG_JT4, DG_PI4, DG_Q65, DG_CW,
-               DG_RTTY, DG_NAVTEX, DG_ACARS, DG_PSK31, DG_SSTV,   /* 20261218: the own stream decoders (dgx.h) */
+               DG_RTTY, DG_NAVTEX, DG_ACARS, DG_PSK31, DG_SSTV, DG_WEFAX,   /* 20261218: the own stream decoders (dgx.h) */
                DG_NMODES };
 #define DG_IS_X(m) ((m) >= DG_RTTY && (m) < DG_NMODES)          /* an own stream decoder (dgx*.c): no period, no time servo, never spotted */
 enum dg_state { DG_ST_OFF = 0, DG_ST_WAIT_IQ, DG_ST_WAIT_TIME, DG_ST_RUN, DG_ST_FAULT };
@@ -51,9 +51,23 @@ int  dg_wf_take(uint8_t row[256]);      /* 1 = a new waterfall row (0..4 kHz, 0.
 int  dg_console(const char *args, char *o, int cap);   /* `digi ...` service console: lines '\n' separated, length */
 void dg_fault(void);                    /* forget every instance (library state undefined after a fault): re-init on next start */
 uint32_t dg_band_dial(int mode, int band_row);         /* the standard dial of a mode on an o705_state.band_row, 0 = none */
-uint32_t dg_chan_dial(int mode, int i);                 /* 20261218: NAVTEX / ACARS channel i (carrier Hz), 0 = past the list / not a channel mode */
+uint32_t dg_chan_dial(int mode, int i);                 /* 20261218: NAVTEX / ACARS / WEFAX channel i (carrier / assigned Hz), 0 = past the list / not a channel mode */
 uint32_t dg_navtex_dial(uint32_t carrier_hz);           /* the USB-D dial for a NAVTEX carrier (1700 Hz below it) */
+uint32_t dg_wefax_dial(uint32_t assigned_hz);          /* the USB-D dial of a WEFAX station (1.9 kHz below its assigned frequency) */
 int  dg_sstv_lsb(uint32_t dial_hz);                     /* 1 = SSTV is LSB on this dial (below 10 MHz, by custom) */
+/* 20261218: the picture of the image decoders (SSTV, WEFAX) for the DIGI picture view; saved to \OPEN705\IMG\ by the RT-core when
+ * complete (O705_MSG_IMG_SAVE). sub of dg_start: SSTV 0x10 = LSB; WEFAX bit 0 = IOC 288 (else 576), 0x10 = LSB. */
+struct dg_image {
+    const uint16_t *px;         /* RGB565, w x h (rows of them written so far) */
+    uint16_t w, h, rows;
+    uint8_t  done, busy;        /* complete; being received */
+    uint32_t seq, changed;      /* +1 a picture; +1 a row */
+    char     title[24];
+};
+int  dg_image(struct dg_image *o);                      /* 1 = there is a picture (the decoder running is SSTV / WEFAX) */
+int  dg_image_clear(void);                              /* forget the picture shown (not while one is being received) */
+#define DG_SSTV_LSB  0x10
+#define DG_WEFAX_LSB 0x10
 int  dg_q65_ok(int sub);                /* 1 = a Q65 sub (below) the library decodes: 15A..C, 30A..D, 60A..E */
 int  dg_selftest(char *o, int cap);     /* `digi selftest` (dg_selftest.c, M3-LEAD): NEON FFT check + time, one line */
 /* WP3 additions (M3-C) */

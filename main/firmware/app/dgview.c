@@ -30,16 +30,18 @@ uint32_t dgv_q65_puts;                      /* (tests) SETTINGS_PUT dgq65 sent *
 int dgv_running;                            /* (tests) */
 uint32_t dgv_lines_taken, dgv_wf_taken;     /* (tests) */
 
-static const char *const mname[DG_NMODES] = { "OFF", "FT8", "FT4", "WSPR", "JT4", "PI4", "Q65", "CW", "RTTY", "NAVTEX", "ACARS", "PSK31", "SSTV" };
-#define NTILE (DG_NMODES - DG_FT8)                /* DGMODE tiles: FT8 .. SSTV (20261218: + RTTY NAVTEX ACARS PSK31 SSTV) */
+static const char *const mname[DG_NMODES] = { "OFF", "FT8", "FT4", "WSPR", "JT4", "PI4", "Q65", "CW", "RTTY", "NAVTEX", "ACARS", "PSK31", "SSTV", "WEFAX" };
+#define NTILE (DG_NMODES - DG_FT8)                /* DGMODE tiles: FT8 .. WEFAX (20261218: + RTTY NAVTEX ACARS PSK31 SSTV WEFAX) */
+static int is_img(int m) { return m == DG_SSTV || m == DG_WEFAX; }
 int dgv_rtty = 0;                                 /* RTTY dg_start sub: profile 0..3 (45.45/170, 50/170, 50/850, 75/170) | 8 reverse */
 int dgv_navtex = 0;                               /* NAVTEX sub: 0 NAVTEX, 1 SITOR-B text only */
 int dgv_psk = 0;                                  /* PSK sub: 0 PSK31, 1 PSK63, 2 PSK125 */
 static const char *const psk_rate[3] = { "31", "63", "125" };
 static int dg_chan;                               /* NAVTEX / ACARS: the channel in use (dg_chan_dial) */
-static int is_chan(int m) { return m == DG_NAVTEX || m == DG_ACARS; }
-static int sub_of(int m) { return m == DG_Q65 ? dgv_q65 : m == DG_RTTY ? dgv_rtty : m == DG_NAVTEX ? dgv_navtex : m == DG_PSK31 ? dgv_psk : 0; }
-static uint32_t chan_hz(int m, int i) { uint32_t c = dg_chan_dial(m, i); return c && m == DG_NAVTEX ? dg_navtex_dial(c) : c; }
+static int is_chan(int m) { return m == DG_NAVTEX || m == DG_ACARS || m == DG_WEFAX; }
+static int sub_of(int m) { return m == DG_Q65 ? dgv_q65 : m == DG_RTTY ? dgv_rtty : m == DG_NAVTEX ? dgv_navtex : m == DG_PSK31 ? dgv_psk :
+                                  m == DG_SSTV && rad_mode == MIF_LSB ? DG_SSTV_LSB : 0; }   /* (SSTV below 10 MHz: LSB) */
+static uint32_t chan_hz(int m, int i) { uint32_t c = dg_chan_dial(m, i); return !c ? 0 : m == DG_NAVTEX ? dg_navtex_dial(c) : m == DG_WEFAX ? dg_wefax_dial(c) : c; }
 static void mode_text(char *o, int cap, int m)    /* the header / tile label of a decoder with its choice */
 {
     static const char *const rp[4] = { "45", "50", "50W", "75" };
@@ -74,6 +76,10 @@ static void take(void)
             lines[nl++] = b[i]; last_seq = b[i].seq; dgv_lines_taken++;
         }
     }
+    {                                                               /* (20261218) a finished SSTV / WEFAX picture: said once */
+        static uint32_t said_seq; struct dg_image im;
+        if (dg_image(&im) && im.done && im.seq != said_seq) { said_seq = im.seq; rad_say("%s picture complete (%u rows): saved to \\OPEN705\\IMG\\ when a card is in", im.title, im.rows); }
+    }
     while (dg_wf_take(wf[(wf_head + 1) % WFH])) { wf_head = (wf_head + 1) % WFH; if (wf_n < WFH) wf_n++; wf_rows++; dgv_wf_taken++; }
 }
 
@@ -98,6 +104,7 @@ static void start(void)
         dg_chan = chan_hz(dg_mode_cur, k) ? k : 0;
         rad_set_freq(chan_hz(dg_mode_cur, dg_chan));
     } else tune_dial(dg_mode_cur, band_row() >= 0 ? band_row() : 4);   /* (off band: 40 m) */
+    if (dg_mode_cur == DG_SSTV && dg_sstv_lsb(rad_hz)) rad_mode_set(MIF_LSB);   /* (SSTV on 80 / 40 m: LSB by custom) */
     run();
 }
 /* the Q65 choice (2026-12-18): tap = submode, hold = period; only what dg_q65_ok() takes */
@@ -150,7 +157,7 @@ void dgv_screen(int from, int to)
         snprintf_(s.kv, (int)sizeof s.kv, "dgq65");
         q65_asked = app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0) == 0;
     }
-    if (to == SC_DIGI && !dgv_running) start();
+    if ((to == SC_DIGI || to == SC_DGIMG) && !dgv_running) start();
     else if (from == SC_DIGI || dgv_running) {
         if (dgv_running && (to == SC_MAIN || to == SC_ANALOG || to == SC_DUAL || to == SC_SCOPE)) { dg_stop(); dgv_running = 0; }
     }
@@ -173,6 +180,7 @@ int dgv_action(int a, int arg)
             { char t[16]; mode_text(t, sizeof t, DG_RTTY); rad_say("%s (tap: 45.45/170, 50/170, 50/850, 75/170 Bd/Hz; hold: reverse)", t); }
             restart(); return 1;
         }
+        if (is_img(dg_mode_cur) && (arg == 1 || arg == 2)) { ui_go(ui_cur == SC_DGIMG ? SC_DIGI : SC_DGIMG); return 1; }   /* (20261218) the picture view */
         if (dg_mode_cur == DG_PSK31 && (arg == 1 || arg == 2)) { dgv_psk = (dgv_psk + 1) % 3; rad_say("PSK%s (tap: PSK31 / PSK63 / PSK125)", psk_rate[dgv_psk]); restart(); return 1; }
         if (dg_mode_cur == DG_NAVTEX && (arg == 1 || arg == 2)) { dgv_navtex ^= 1; rad_say("%s", dgv_navtex ? "SITOR-B: text only" : "NAVTEX: messages"); restart(); return 1; }
         ui_action(A_SHEET, SC_DGMODE, 0);   /* (owner 2026-12-18: the MODE key opens the decoder picker, as MODE everywhere) */
@@ -185,7 +193,9 @@ int dgv_action(int a, int arg)
         }
         rad_sel = arg;
         if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0);                 /* (DIGI again: start() runs there) */
-        if (ui_cur == SC_DIGI && !dgv_running) start();
+        if (ui_cur == SC_DGIMG && !is_img(dg_mode_cur)) ui_go(SC_DIGI);    /* (a text decoder picked on the picture view: the list) */
+        if ((ui_cur == SC_DIGI || ui_cur == SC_DGIMG) && !dgv_running) start();
+        if (ui_cur == SC_DIGI && is_img(dg_mode_cur)) ui_go(SC_DGIMG);   /* (20261218: SSTV / WEFAX: the picture) */
         rad_ui_mark();
         return 1;
     case A_DG_SUB:                          /* v27: a DGSUB tile (0..11 = 15A..C 30A..D 60A..E): that period / submode, back to DIGI */
@@ -212,7 +222,7 @@ int dgv_action(int a, int arg)
         }
         rad_ui_mark();
         return 1; }
-    case A_DG_CLR: nl = 0; clears++; rad_ui_mark(); return 1;
+    case A_DG_CLR: nl = 0; clears++; if (ui_cur == SC_DGIMG) dg_image_clear(); rad_ui_mark(); return 1;
     case A_DG_TIME: {
         struct o705_utc u; static const char *const src[8] = { "none", "RTC", "manual", "decodes", "GPS", "NTP", "DCF77", "e-CzasPL" };   /* (20261218: + NTP, DCF77, e-CzasPL) */
         struct dg_status st;
@@ -240,6 +250,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
         else if (DG_FT8 + arg == DG_ACARS) snprintf_(o, cap, "ACARS|VHF AM");
         else if (DG_FT8 + arg == DG_PSK31) snprintf_(o, cap, "PSK|%s", psk_rate[dgv_psk % 3]);
         else if (DG_FT8 + arg == DG_SSTV) snprintf_(o, cap, "SSTV|picture");
+        else if (DG_FT8 + arg == DG_WEFAX) snprintf_(o, cap, "WEFAX|weather fax");
         else snprintf_(o, cap, "%s", mname[DG_FT8 + arg]);
         return DG_FT8 + arg == dg_mode_cur ? 1 : arg == rad_sel ? 2 : 0;
     case B_DGSUB: {                         /* v27: DGSUB tile arg: "Q65|30D"; state 1 in use, 2 selected; a choice the library refuses: "-" */
@@ -253,7 +264,12 @@ int dgv_bind(int b, int arg, char *o, int cap)
         if (dg_mode_cur == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65-%s", t); }
         else mode_text(o, cap, dg_mode_cur);
         return dgv_running;
-    case B_DG_FREQ: { char f[24]; rad_freq_text(rad_hz, f, sizeof f); snprintf_(o, cap, "%s %s", f, MIF_SSB_USB(rad_mode) || (dg_mode_cur == DG_ACARS && rad_mode == MIF_AM) ? rad_mname[rad_mode] : dg_mode_cur == DG_ACARS ? "(not AM)" : "(not USB)"); return 0; }
+    case B_DG_FREQ: {                       /* the dial and the mode; "(not USB)" etc. when the receiver is not in the decoder's mode */
+        char f[24]; int ok = dg_mode_cur == DG_ACARS ? rad_mode == MIF_AM : dg_mode_cur == DG_CW ? rad_mode == MIF_CW :
+                             dg_mode_cur == DG_SSTV && rad_mode == MIF_LSB ? 1 : MIF_SSB_USB(rad_mode);
+        rad_freq_text(rad_hz, f, sizeof f);
+        snprintf_(o, cap, "%s %s", f, ok ? rad_mname[rad_mode] : dg_mode_cur == DG_ACARS ? "(not AM)" : dg_mode_cur == DG_CW ? "(not CW)" : "(not USB)");
+        return 0; }
     case B_DG_INFO: {
         static const char *const sn[5] = { "off", "wait IQ", "wait time", "decoding", "FAULT" };
         dg_status(&st);
@@ -320,8 +336,44 @@ static void wfall(struct uiw *w, int full)
     }
     for (int k = 1; k < 8; k++) gfx_rect(w->x + w->w * k / 8, w->y, 1, 3, ui_pal[K_LINE]);   /* 500 Hz ticks */
 }
+/* 20261218: the picture of the image decoders, scaled to fit the widget (nearest pixel, the aspect kept), rows not yet received
+ * in the background colour; redrawn when a row arrives (dg_image changed) */
+uint32_t dgv_pic_drawn;                     /* (tests) */
+static void picture(struct uiw *w, int full)
+{
+    struct dg_image im;
+    int have = dg_image(&im);
+    uint32_t h = h32(h32(h32(2166136261u, have ? im.changed : 0u), have ? im.seq : 0u), (uint32_t)rad_theme);
+    if (!full && h == w->sig) return;
+    w->sig = h;
+    if (!rad_view_can) return;
+    gfx_rect(w->x, w->y, w->w, w->h, ui_pal[K_BG]);
+    if (!have || !im.w || !im.h) {
+        uf_clip(w->x, w->y, w->x + w->w, w->y + w->h);
+        uf_text(F_SMALL, w->x + 6, w->y + 20, ui_pal[K_DIM], UF_BLEND, dgv_running ? (dg_mode_cur == DG_WEFAX ? "waiting for a start tone (or 20 s of fax)" : "waiting for a VIS header") : "decoder stopped");
+        uf_clip(0, 0, LCD_W, LCD_H);
+        return;
+    }
+    {
+        int dw = w->w, dh = (int)((uint32_t)im.h * (uint32_t)w->w / im.w), x0, y0, y;
+        if (dh > w->h) { dh = w->h; dw = (int)((uint32_t)im.w * (uint32_t)w->h / im.h); }
+        x0 = w->x + (w->w - dw) / 2; y0 = w->y + (w->h - dh) / 2;
+        for (y = 0; y < dh; y++) {
+            uint32_t sy = (uint32_t)y * im.h / (uint32_t)dh;
+            uint16_t *p = gfx_fb + (y0 + y) * LCD_W + x0;
+            if (sy >= im.rows) continue;
+            {
+                const uint16_t *s = im.px + sy * im.w;
+                for (int x = 0; x < dw; x++) p[x] = s[(uint32_t)x * im.w / (uint32_t)dw];
+            }
+            if (!(y & 15)) m_radio_sample();
+        }
+    }
+    dgv_pic_drawn++;
+}
 void dgv_widget(struct uiw *w, int full)
 {
     take();
-    if (w->type == W_DECO) deco(w, full); else wfall(w, full);
+    if (w->type == W_DECO && w->rows == 300) picture(w, full);     /* (20261218: a deco with rows=300 = the SSTV / WEFAX picture, DGIMG.LAY) */
+    else if (w->type == W_DECO) deco(w, full); else wfall(w, full);
 }

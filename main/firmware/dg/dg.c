@@ -20,13 +20,13 @@ struct dg_g dg_g;
 volatile uint8_t dg_in_poll;                    /* 1 while dg_poll runs (fault.c: a fault inside the decoders) */
 extern uint8_t __dg_arena_start[], __dg_arena_end[];
 
-static const char *const mode_names[DG_NMODES] = { "off", "ft8", "ft4", "wspr", "jt4", "pi4", "q65", "cw", "rtty", "navtex", "acars", "psk31", "sstv" };
+static const char *const mode_names[DG_NMODES] = { "off", "ft8", "ft4", "wspr", "jt4", "pi4", "q65", "cw", "rtty", "navtex", "acars", "psk31", "sstv", "wefax" };
 const char *dg_mode_name(int mode) { return mode >= 0 && mode < DG_NMODES ? mode_names[mode] : "?"; }
 
 static digi_mode_t lib_mode(int m)
 {
     switch (m) {
-    case DG_RTTY: case DG_NAVTEX: case DG_ACARS: case DG_PSK31: case DG_SSTV: return DIGI_FT8;   /* (the large arena slot) */
+    case DG_RTTY: case DG_NAVTEX: case DG_ACARS: case DG_PSK31: case DG_SSTV: case DG_WEFAX: return DIGI_FT8;   /* (the large arena slot) */
     case DG_FT8: return DIGI_FT8;  case DG_FT4: return DIGI_FT4;  case DG_WSPR: return DIGI_WSPR;
     case DG_JT4: return DIGI_JT4;  case DG_PI4: return DIGI_PI4;  case DG_Q65: return DIGI_Q65;
     default:     return DIGI_CW;
@@ -44,9 +44,19 @@ int dg_q65_ok(int sub)
 }
 
 /* ---- 20261218: the own stream decoders (dgx.h). Their results go to the library's queue as every other decoder's. */
-static int x_init(union dgx_any *x, int mode, int sub, digi_queue_t *q)
+dgx_img_t dg_img;                                       /* the picture of the image decoders (SSTV, WEFAX); px in the arena slot */
+static uint32_t img_saved_seq;
+static int x_init(union dgx_any *x, int mode, int sub, digi_queue_t *q, uint32_t bytes)
 {
+    uintptr_t p = ((uintptr_t)x + sizeof *x + 63u) & ~(uintptr_t)63u;
+    if (mode == DG_SSTV || mode == DG_WEFAX) {           /* the picture after the instance: the largest one fits (sizecheck: 1.5 MiB arena) */
+        if (p + DGX_IMG_MAXW * DGX_IMG_MAXH * 2u > (uintptr_t)x + bytes) return DIGI_ERR_ARENA;
+        dg_img.px = (uint16_t *)p; dg_img.w = dg_img.h = dg_img.rows = 0; dg_img.done = dg_img.busy = 0;
+        img_saved_seq = dg_img.seq;
+    }
     switch (mode) {
+    case DG_SSTV:   return dgx_sstv_init(&x->sstv, sub, &dg_img, digi_queue_put, q);
+    case DG_WEFAX:  return dgx_wefax_init(&x->wefax, sub, &dg_img, digi_queue_put, q);
     case DG_RTTY:   return dgx_rtty_init(&x->rtty, sub, digi_queue_put, q);
     case DG_NAVTEX: return dgx_navtex_init(&x->navtex, sub, digi_queue_put, q);
     case DG_ACARS:  return dgx_acars_init(&x->acars, digi_queue_put, q);
@@ -69,7 +79,30 @@ int dg_x_msgs(char *o, int cap)                         /* (dg_console `digi msg
 static void x_feed_iq(union dgx_any *x, int mode, const int32_t *iq, uint32_t npairs)
 {
     if (mode == DG_ACARS) dgx_acars_feed(&x->acars, iq, npairs);
+    else if (mode == DG_SSTV) dgx_sstv_feed(&x->sstv, iq, npairs);
+    else if (mode == DG_WEFAX) dgx_wefax_feed(&x->wefax, iq, npairs);
 }
+/* the picture for the view (app/dgview.c): 1 = there is one */
+int dg_image(struct dg_image *o)
+{
+    memset(o, 0, sizeof *o);
+    if (!dg_img.px || !dg_img.w || (dg_g.mode != DG_SSTV && dg_g.mode != DG_WEFAX)) return 0;
+    o->px = dg_img.px; o->w = dg_img.w; o->h = dg_img.h; o->rows = dg_img.rows; o->done = dg_img.done; o->busy = dg_img.busy;
+    o->seq = dg_img.seq; o->changed = dg_img.changed; memcpy(o->title, dg_img.title, sizeof o->title);
+    return 1;
+}
+/* a finished picture -> the SD card (the RT-core writes \OPEN705\IMG\<prefix>nnnn.BMP in the background: O705_MSG_IMG_SAVE) */
+static void img_autosave(void)
+{
+    struct o705_img_save s;
+    if (!dg_img.done || dg_img.seq == img_saved_seq || !dg_img.rows) return;
+    img_saved_seq = dg_img.seq;
+    memset(&s, 0, sizeof s);
+    s.addr = (uint32_t)(uintptr_t)dg_img.px; s.w = dg_img.w; s.h = dg_img.rows;
+    memcpy(s.prefix, dg_g.mode == DG_WEFAX ? "WEFAX" : "SSTV", dg_g.mode == DG_WEFAX ? 5 : 4);
+    log_printf("digi: %s picture %s %ux%u: saving (%u)", dg_mode_name(dg_g.mode), dg_img.title, dg_img.w, dg_img.rows, api_cmd(O705_MSG_IMG_SAVE, &s, sizeof s));
+}
+int dg_image_clear(void) { if (!dg_img.px || dg_img.busy) return 0; dg_img.w = dg_img.h = dg_img.rows = 0; dg_img.done = 0; dg_img.changed++; return 1; }   /* (not while one is being received) */
 
 static void wf_row(void *user, const uint8_t *row, uint32_t nbins, uint32_t idx)   /* only stores (INTEGRATION.md 4) */
 {
@@ -118,7 +151,7 @@ static int lib_init(void)
     if (DG_IS_X(dg_g.mode)) {               /* 20261218: an own stream decoder (dgx.h) in the arena slot */
         if (bytes < sizeof(union dgx_any)) return DIGI_ERR_ARENA;
         dg_g.x = (union dgx_any *)arena;
-        rc = x_init(dg_g.x, dg_g.mode, dg_g.sub, &fx->queue);
+        rc = x_init(dg_g.x, dg_g.mode, dg_g.sub, &fx->queue, bytes);
     } else if (dg_g.mode == DG_CW) {
         digi_cw_cfg_t cc; memset(&cc, 0, sizeof cc);
         cc.on_result = digi_queue_put; cc.user = &fx->queue;
@@ -155,6 +188,8 @@ int dg_start(int mode, int sub)
     if (mode == DG_NAVTEX && (sub & ~0x09)) return -1;
     if (mode == DG_ACARS && sub) return -1;
     if (mode == DG_PSK31 && (sub < 0 || sub > 2)) return -1;   /* 0 PSK31, 1 PSK63, 2 PSK125 */
+    if (mode == DG_SSTV && (sub & ~DGX_SSTV_LSB)) return -1;
+    if (mode == DG_WEFAX && (sub & ~(DGX_WEFAX_LSB | 1))) return -1;   /* 0 IOC 576, 1 IOC 288; | LSB */
     dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
     if (dg_g.mode != DG_OFF) dg_stop();
     dg_g.mode = (uint8_t)mode; dg_g.sub = (uint8_t)sub;
@@ -394,6 +429,7 @@ void dg_poll(void)
     if (dg_g.inited) {
         drain();
         if (dg_g.wf_on) digi_wf_step(dg_g.wf);
+        if (dg_g.x) img_autosave();                     /* (20261218: a finished SSTV / WEFAX picture to the card) */
     }
     dg_in_poll = 0;
     dg_g.pass_us_last = api_time_us() - t0;
@@ -424,9 +460,13 @@ static const uint32_t dial_sstv[15]  = { 0u, 0u, 3735000u, 0u, 7165000u, 0u, 142
  * ACARS VHF: 131.725 (Europe primary), 131.525 (Europe secondary), 131.825, 131.550 (world primary), 129.125, 130.025, 130.450 MHz */
 static const uint32_t chan_navtex[] = { 518000u, 490000u, 4209500u, 0u };
 static const uint32_t chan_acars[]  = { 131725000u, 131525000u, 131825000u, 131550000u, 129125000u, 130025000u, 130450000u, 0u };
+/* WEFAX (the assigned frequencies; the dial is 1.9 kHz below: dg_wefax_dial): DWD Pinneberg 3855 / 7880 / 13882.5 kHz, Northwood
+ * (UK Met Office) 2618.5 / 4610 / 8040 / 11086.5 kHz */
+static const uint32_t chan_wefax[]  = { 3855000u, 7880000u, 13882500u, 2618500u, 4610000u, 8040000u, 11086500u, 0u };
+uint32_t dg_wefax_dial(uint32_t assigned_hz) { return assigned_hz - 1900u; }
 uint32_t dg_chan_dial(int mode, int i)
 {
-    const uint32_t *t = mode == DG_NAVTEX ? chan_navtex : mode == DG_ACARS ? chan_acars : 0;
+    const uint32_t *t = mode == DG_NAVTEX ? chan_navtex : mode == DG_ACARS ? chan_acars : mode == DG_WEFAX ? chan_wefax : 0;
     int k;
     if (!t || i < 0) return 0;
     for (k = 0; k < i && t[k]; k++) { }

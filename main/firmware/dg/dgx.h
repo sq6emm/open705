@@ -145,6 +145,82 @@ typedef struct {
 int  dgx_psk_init(dgx_psk_t *d, int sub, digi_result_fn fn, void *user);
 void dgx_psk_feed(dgx_psk_t *d, const int16_t *x, uint32_t n);
 
+/* ---- the image decoders (SSTV, WEFAX): one picture in the arena, shown by the DIGI picture view (app/dgview.c, ui/DGIMG.LAY) and
+ * saved to the SD card (rtcore/imgsave.c, O705_MSG_IMG_SAVE). Any decoder that makes pictures uses this (dgx_img.c). */
+#define DGX_IMG_MAXW  1024u
+#define DGX_IMG_MAXH  800u                      /* (1024 x 800 RGB565 = 1.6 MB: the arena slot holds it) */
+typedef struct {
+    uint16_t *px;                                /* RGB565, w x h, row by row (in the arena) */
+    uint16_t w, h;                               /* the picture's size (the mode's) */
+    uint16_t rows;                               /* rows written so far (a row at a time, top down) */
+    uint8_t  done, busy;                         /* complete (or ended early); a picture is being received */
+    uint32_t seq;                                /* +1 per new picture */
+    uint32_t changed;                            /* +1 per row written (the view redraws on a change) */
+    char     title[24];                          /* "Martin M1", "WEFAX 120/576" */
+} dgx_img_t;
+void dgx_img_begin(dgx_img_t *im, uint16_t w, uint16_t h, const char *title);
+void dgx_img_row(dgx_img_t *im, uint32_t y, const uint8_t *r, const uint8_t *g, const uint8_t *b, uint32_t n);   /* n pixels, scaled to w */
+void dgx_img_end(dgx_img_t *im);
+/* the FM tone demodulator of the image modes: the IQ (12 kS/s, the tones above the dial; conj = LSB) mixed by -centre, a 31-tap
+ * low pass (cut-off `bw`), the instantaneous frequency (Hz, audio) a sample */
+#define DGX_FMD_NTAP  31u
+typedef struct {
+    float    centre, wr, wi, cr, ci, pr, pi; uint8_t conj, pad[3];
+    float    h[DGX_FMD_NTAP], xr[DGX_FMD_NTAP], xi[DGX_FMD_NTAP]; uint32_t xp, n;
+} dgx_fmd_t;
+void  dgx_fmd_init(dgx_fmd_t *f, float centre, float bw, int conj);
+float dgx_fmd_step(dgx_fmd_t *f, float I, float Q);  /* one IQ pair -> frequency (Hz) */
+
+/* ---- SSTV receive: VIS detection; Martin M1 / M2, Scottie S1 / S2 / DX, Robot 36 / 72, PD90 / PD120 / PD180; sub | DGX_SSTV_LSB */
+#define DGX_SSTV_LSB  0x10
+typedef struct {
+    const struct dgx_sstv_mode *m;               /* the mode being received (0 = waiting for a VIS) */
+    dgx_fmd_t fm;
+    float    f1;                                 /* 1 ms mean frequency (VIS / sync) */
+    float    acc1; uint32_t n1;
+    uint32_t n;                                  /* samples since the start */
+    /* VIS */
+    uint8_t  vst, pad[3];                        /* 0 leader search, 1 leader, 2 start bit / data */
+    uint32_t lead_ms, t_start, miss;             /* leader length; the start bit's first sample; leader ms out of tolerance */
+    float    f10b[10]; uint32_t f10p;            /* the last ten 1 ms means */
+    float    vacc[10]; uint32_t vn[10];          /* per VIS bit (start, 7 data, parity, stop): frequency sums */
+    /* picture */
+    double   line0;                              /* the sample where the current line (pair) began */
+    double   spl;                                /* samples per line (pair) */
+    uint32_t line, nosync;                       /* the line (pair) being received; lines without a sync seen in a row */
+    int32_t  by_vote;                            /* Robot 36: the separator of this line (> 0: 2300 Hz = B-Y follows) */
+    float    sacc[4][640]; uint16_t scnt[4][640];/* the line's scan values (frequency sums), per channel and pixel */
+    uint8_t  cr_ry[640], cr_by[640];             /* Robot 36: the last R-Y / B-Y line */
+    float    sync_t, sync_next;                  /* the sync's falling edge seen for this line / for the next one (ms into the line), -1e9 none */
+    float    prevf1;
+    uint32_t pictures, vis_bad;
+    dgx_img_t *img;
+    digi_result_fn on_result; void *user;
+} dgx_sstv_t;
+int  dgx_sstv_init(dgx_sstv_t *d, int sub, dgx_img_t *img, digi_result_fn fn, void *user);
+void dgx_sstv_feed(dgx_sstv_t *d, const int32_t *iq, uint32_t npairs);
+
+/* ---- WEFAX (HF radiofax, 120 lines a minute, IOC 576 / 288, APT start / stop tones, phasing): sub bit 0 = IOC 288 by default,
+ * | DGX_WEFAX_LSB */
+#define DGX_WEFAX_LSB 0x10
+typedef struct {
+    dgx_fmd_t fm;
+    uint32_t n, ioc;
+    uint8_t  st, last_hi, apt_kind, pad;         /* st: 0 waiting, 1 start tone seen, 2 phasing, 3 picture */
+    uint32_t xings, apt_n;                       /* crossings of the luminance in the 200 ms; 200 ms blocks of one APT tone */
+    float    var, prevf;                         /* mean |f[n] - f[n - 1]| (Hz): signal or noise */
+    uint32_t sig_ms, quiet_ms;
+    float    fold[500], line_l[500];             /* phasing: luminance folded at the line period / of the last line (1 ms bins) */
+    uint32_t ph_lines, ph_at, nonph;
+    uint32_t line0, lines;                       /* the picture: the first line's first sample; lines so far */
+    float    acc[904]; uint16_t cnt[904];        /* the pixels of the line pair being received */
+    uint32_t pictures;
+    dgx_img_t *img;
+    digi_result_fn on_result; void *user;
+} dgx_wefax_t;
+int  dgx_wefax_init(dgx_wefax_t *d, int sub, dgx_img_t *img, digi_result_fn fn, void *user);
+void dgx_wefax_feed(dgx_wefax_t *d, const int32_t *iq, uint32_t npairs);
+
 /* shared helpers (dgx.c) */
 void dgx_text_put(dgx_text_t *t, char c, digi_result_fn fn, void *user, int mode);
 void dgx_text_tick(dgx_text_t *t, uint32_t n, uint32_t flush_after, digi_result_fn fn, void *user, int mode);
@@ -159,5 +235,7 @@ union dgx_any {
     dgx_navtex_t navtex;
     dgx_acars_t acars;
     dgx_psk_t psk;
+    dgx_sstv_t sstv;
+    dgx_wefax_t wefax;
 };
 #endif

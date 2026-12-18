@@ -58,6 +58,40 @@ int main(int argc, char **argv)
         dgx_text_flush(&d->tx, out, 0, 0);
         fprintf(stderr, "chars %u locked %u f %.2f snr %.1f q %.2f\n", d->chars, d->locked, (double)d->f, (double)d->snr_db, (double)d->q);
     }
+    else if (!strcmp(argv[1], "sstv")) {                 /* a stereo 12 kS/s IQ WAV; the picture to argv[4] (PPM) */
+        static int32_t iq[2 * 4096];
+        static uint16_t px[DGX_IMG_MAXW * DGX_IMG_MAXH];
+        static dgx_img_t im;
+        dgx_sstv_t *d = &u.sstv; uint32_t k = 0;
+        im.px = px;
+        if (dgx_sstv_init(d, sub, &im, out, 0)) return 3;
+        for (i = 0; i + 1 < n; i += 2) { iq[2 * k] = x[i] * 1000; iq[2 * k + 1] = x[i + 1] * 1000; if (++k == 4096) { dgx_sstv_feed(d, iq, k); k = 0; } }
+        if (k) dgx_sstv_feed(d, iq, k);
+        fprintf(stderr, "pictures %u vis_bad %u img %ux%u rows %u done %u\n", d->pictures, d->vis_bad, im.w, im.h, im.rows, im.done);
+        if (argc > 4 && im.w) {
+            FILE *g = fopen(argv[4], "wb"); uint32_t p;
+            fprintf(g, "P6\n%u %u\n255\n", im.w, im.h);
+            for (p = 0; p < (uint32_t)im.w * im.h; p++) { uint16_t c = px[p]; fputc((c >> 8) & 0xF8, g); fputc((c >> 3) & 0xFC, g); fputc((c << 3) & 0xF8, g); }
+            fclose(g);
+        }
+    }
+    else if (!strcmp(argv[1], "wefax")) {                /* a stereo 12 kS/s IQ WAV; the picture to argv[4] (PGM) */
+        static int32_t iq[2 * 4096];
+        static uint16_t px[DGX_IMG_MAXW * DGX_IMG_MAXH];
+        static dgx_img_t im;
+        dgx_wefax_t *d = &u.wefax; uint32_t k = 0;
+        im.px = px;
+        if (dgx_wefax_init(d, sub, &im, out, 0)) return 3;
+        for (i = 0; i + 1 < n; i += 2) { iq[2 * k] = x[i] * 1000; iq[2 * k + 1] = x[i + 1] * 1000; if (++k == 4096) { dgx_wefax_feed(d, iq, k); k = 0; } }
+        if (k) dgx_wefax_feed(d, iq, k);
+        fprintf(stderr, "pictures %u st %u lines %u img %ux%u rows %u done %u jitter %.0f Hz\n", d->pictures, d->st, d->lines, im.w, im.h, im.rows, im.done, (double)d->var);
+        if (argc > 4 && im.w) {
+            FILE *g = fopen(argv[4], "wb"); uint32_t p;
+            fprintf(g, "P5\n%u %u\n255\n", im.w, im.rows);
+            for (p = 0; p < (uint32_t)im.w * im.rows; p++) fputc((px[p] >> 3) & 0xFC, g);
+            fclose(g);
+        }
+    }
     else if (!strcmp(argv[1], "acars")) {
         /* a stereo 12 kS/s WAV = I, Q; any other rate (acarsdec's test.wav: 4 channels of AM audio at 12500 Hz): channel `sub`
          * resampled to 12 kS/s (linear) and put on a carrier (I = 1 + audio, Q = 0) */

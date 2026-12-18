@@ -612,7 +612,7 @@ def t_cw():
 # ================================================================ 20261218: the own stream decoders (main/firmware/dg/dgx*.c) - signals of
 # known content from emu/fw/dgxgen.py (pure Python, seeded; the generator checked against minimodem / multimon-ng in a container)
 import dgxgen as X
-DG_RTTY, DG_NAVTEX, DG_ACARS, DG_PSK31, DG_SSTV = 8, 9, 10, 11, 12
+DG_RTTY, DG_NAVTEX, DG_ACARS, DG_PSK31, DG_SSTV, DG_WEFAX = 8, 9, 10, 11, 12, 13
 
 
 class XStream(Stream):
@@ -815,7 +815,7 @@ def t_psk31():
 
 @test
 def t_psk31_weak():
-X
+    """PSK31 at -9 dB (2500 Hz; about 1 dB above the usual limit of the mode; the first word or two go by before the lock): >= 90 % of the characters"""
     return psk_case(-9, 0.9)
 
 @test
@@ -824,6 +824,129 @@ def t_psk63_125():
     a = psk_case(0, 1.0, sub=1, baud=62.5, fc=1700.0, exact=True, df=0.0)
     b = psk_case(3, 1.0, sub=2, baud=125.0, fc=1200.0, exact=True, df=0.0)
     return dict(passed=a["passed"] and b["passed"], bad=a["bad"] + b["bad"], psk63=a, psk125=b)
+
+
+# ---- the image decoders: the picture in the image's memory (dg_img) against the reference, the BMP the RT-core saved on the card
+def img_session(mode, sub, pairs):
+    import testlib, svcemu
+    card = svcemu.SDCard(testlib.mk_sd({}, size_mb=64))
+    s = tb.session(card=card); bad = []
+    run_until_t(s, s.m.t() + 2.5)
+    st = XStream(s, pairs, DAY0 * 1000 + 12 * 3600 * 1000)
+    ok(time_set(s, st.utc_ms()) == F.OK, "TIME_SET", bad)
+    r = s.m.call("dg_start", mode, sub)
+    ok(r == 0, "dg_start %d %d: %d" % (mode, sub, r), bad)
+    return s, st, bad, card
+
+
+def img_read(s):
+    """dg_img (dgx.h dgx_img_t): px, w, h, rows, done, busy, seq -> (w, h, rows, done, [[(r, g, b)]])"""
+    a = s.syms["dg_img"]
+    px, w, h, rows, done = struct.unpack("<IHHHB", s.m.mem(a, 11))
+    raw = s.m.mem(px, w * max(rows, 1) * 2) if px and w else b""
+    out = []
+    for y in range(rows):
+        row = []
+        for x in range(w):
+            c = raw[(y * w + x) * 2] | raw[(y * w + x) * 2 + 1] << 8
+            row.append(((c >> 8) & 0xF8, (c >> 3) & 0xFC, (c << 3) & 0xF8))
+        out.append(row)
+    return w, h, rows, done, out
+
+
+def card_file(card, path):
+    """a file of the emulated SD card (mtools in the tools container), None when absent"""
+    import tempfile, subprocess, testlib
+    d = tempfile.mkdtemp(); img = os.path.join(d, "sd.img"); out = os.path.join(d, "f")
+    open(img, "wb").write(bytes(card.img))
+    r = subprocess.run(["mcopy", "-n", "-i", testlib._mi(img), "::" + path, out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return open(out, "rb").read() if r.returncode == 0 and os.path.exists(out) else None
+
+
+def bmp_check(data, w, h, pic, bad, name):
+    """a 24-bit bottom-up BMP of w x h whose pixels are the picture's (RGB565 widened: within 8)"""
+    ok(data is not None and data[:2] == b"BM", "%s: no BMP on the card" % name, bad)
+    if not data or data[:2] != b"BM": return
+    off, bw, bh, bpp = struct.unpack("<I", data[10:14])[0], struct.unpack("<i", data[18:22])[0], struct.unpack("<i", data[22:26])[0], struct.unpack("<H", data[28:30])[0]
+    ok(bw == w and bh == h and bpp == 24, "%s: BMP %dx%d %d bit (want %dx%d 24)" % (name, bw, bh, bpp, w, h), bad)
+    stride = (w * 3 + 3) & ~3; worst = 0
+    for y in range(0, h, max(1, h // 16)):
+        for x in range(0, w, max(1, w // 16)):
+            o = off + (h - 1 - y) * stride + x * 3
+            b, g, r = data[o], data[o + 1], data[o + 2]
+            pr, pg, pb = pic[y][x]
+            worst = max(worst, abs(r - pr), abs(g - pg), abs(b - pb))
+    ok(worst <= 8, "%s: BMP pixels differ from the picture by up to %d" % (name, worst), bad)
+
+
+def pic_error(got, ref, rows):
+    e = [0.0, 0.0, 0.0]; n = 0
+    for y in range(rows):
+        for x in range(len(ref[0])):
+            for c in range(3): e[c] += abs(got[y][x][c] - ref[y][x][c])
+            n += 1
+    return [round(v / max(1, n), 1) for v in e]
+
+
+def sstv_case(mode, snr, ppm, err_max, sub=0):
+    vis, W, H = X.SSTV_MODES[mode][:3]
+    f, ref = X.sstv_freqs(mode)
+    pairs = X.fm_iq(f, snr_db=snr, clock_ppm=ppm, seed=int(snr) + 3, tail_s=2.0)
+    s, st, bad, card = img_session(DG_SSTV, sub, pairs)
+    L = Lines(s); w0 = time.time()
+    st.run(st.secs() + 3.0); L.poll()
+    got = [x["text"] for x in L.seen if x["mode"] == "sstv"]
+    name = [m[1] for m in (("M1", "Martin M1"), ("M2", "Martin M2"), ("S1", "Scottie S1"), ("S2", "Scottie S2"), ("R36", "Robot 36"),
+                           ("R72", "Robot 72"), ("PD90", "PD90"), ("PD120", "PD120")) if m[0] == mode][0]
+    ok(got[:2] == ["SSTV %s (VIS %d)" % (name, vis), "SSTV %s done, %d rows" % (name, H)], "lines %s" % got, bad)
+    w, h, rows, done, pic = img_read(s)
+    ok(w == W and h == H and rows == H and done == 1, "picture %dx%d rows %d done %d" % (w, h, rows, done), bad)
+    err = pic_error(pic, ref, min(rows, H)) if rows else [255, 255, 255]
+    ok(max(err) <= err_max, "mean abs error per channel %s (max %d)" % (err, err_max), bad)
+    s.run_for(3.0)
+    ok(any("img: saved /OPEN705/IMG/SSTV0001.BMP" in l for l in s.ram_log().splitlines()), "no 'img: saved' log line", bad)
+    if rows: bmp_check(card_file(card, "/OPEN705/IMG/SSTV0001.BMP"), W, H, pic, bad, "SSTV0001.BMP")
+    pu = s.u32("imgsave_us_max")
+    ok(pu < 30000, "imgsave_poll took %d us" % pu, bad)
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, lines=got, error=err, imgsave_us_max=pu, wall_s=round(time.time() - w0),
+                stats={k: v for k, v in d.items() if k != "raw"})
+
+@test
+def t_sstv_m1():
+    """SSTV Martin M1 (VIS 44) from the IQ at +15 dB (2500 Hz), the transmitter's clock 60 ppm fast (slant): the VIS line, the whole
+    picture (320 x 256, done), mean abs error per channel <= 25 against the reference (colour bars, ramp, checkerboard); the RT-core
+    saved \\OPEN705\\IMG\\SSTV0001.BMP (24 bit, the same pixels); imgsave_poll short"""
+    return sstv_case("M1", 15, 60, 25)
+
+@test
+def t_sstv_r36():
+    """SSTV Robot 36 (VIS 8, YCrCb, chroma every other line) at +12 dB, the clock 80 ppm slow: the whole picture (320 x 240), mean abs
+    error <= 60 (noise: the 44 ms chroma lines; at +30 dB the host decoder is at 10 / 6 / 15)"""
+    return sstv_case("R36", 12, -80, 60)
+
+@test
+def t_wefax():
+    """WEFAX (120 lines a minute, IOC 576) from the IQ at +15 dB: start tone, phasing, the chart (160 lines = 80 rows of 904), the stop
+    tone ends it; mean abs error <= 25 (grey levels 0..255) against the chart; saved as \\OPEN705\\IMG\\WEFAX0001.BMP"""
+    chart = X.wefax_chart()
+    pairs = X.fm_iq(X.wefax_freqs(chart), snr_db=15.0, lead_s=3.0, tail_s=3.0, seed=17)
+    s, st, bad, card = img_session(DG_WEFAX, 0, pairs)
+    L = Lines(s); w0 = time.time()
+    st.run(st.secs() + 3.0); L.poll()
+    got = [x["text"] for x in L.seen if x["mode"] == "wefax"]
+    ok(got[:3] == ["WEFAX start IOC 576", "WEFAX phasing", "WEFAX picture"] and len(got) == 4 and got[3].startswith("WEFAX done, ") and
+       got[3].endswith("(stop tone)"), "lines %s" % got, bad)
+    w, h, rows, done, pic = img_read(s)
+    ok(w == 904 and rows >= 78 and done == 1, "picture %dx%d rows %d done %d" % (w, h, rows, done), bad)
+    ref = [[(int((chart[2 * y][x] + chart[2 * y + 1][x]) / 2 * 252),) * 3 for x in range(904)] for y in range(min(rows, 79))]
+    err = pic_error(pic, ref, min(rows, 79)) if rows else [255]
+    ok(max(err) <= 25, "mean abs error %s" % err, bad)
+    s.run_for(3.0)
+    ok(any("img: saved /OPEN705/IMG/WEFAX0001.BMP" in l for l in s.ram_log().splitlines()), "no 'img: saved' log line", bad)
+    if rows: bmp_check(card_file(card, "/OPEN705/IMG/WEFAX0001.BMP"), 904, rows, pic, bad, "WEFAX0001.BMP")
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, lines=got, error=err, wall_s=round(time.time() - w0), stats={k: v for k, v in d.items() if k != "raw"})
 
 
 # ================================================================ 20261218: spot reporting (rtcore/spot.c) - PSKReporter (UDP / IPFIX) and
