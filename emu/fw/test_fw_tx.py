@@ -936,6 +936,7 @@ def t_app_outband():
     import uirig as U
     s, p = session(); bad = []; b = s.board
     enable(p); s.run_for(0.3)
+    U.key(s, U.K_MSCOPE)                            # 20261218 (owner: no TX tag on the home screen B): the TX key of the SCOPE screen (SCOPE.LAY, same place)
     for hz, flags, msg in ((15000000, 1, "TX POZA PASMEM"), (1000000, 3, "TX POZA PASMEM - brak filtra LPF"), (HZ, 0, None)):
         p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.5)
         U.tap(s, 454, 11, after=0.2)
@@ -1010,6 +1011,7 @@ def t_app():
     ok(st == F.OK and any(b"txenable=0" in e[2] for e in p.events if e[0] == 0x8027), "txenable after power-on: %s" % st, bad)
     p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.4)
     import uirig as U
+    U.key(s, U.K_MSCOPE)                            # 20261218 (owner: no TX tag on the home screen B): the TX key of the SCOPE screen (SCOPE.LAY, same place)
     U.tap(s, 454, 11)
     ok(uicstr(s, "rad_msg").startswith("TX disabled: not enabled") and not sctxs(s), "TX key without txenable: msg %r" % uicstr(s, "rad_msg"), bad)
     enable(p); s.run_for(0.3)
@@ -1077,6 +1079,7 @@ def t_meter_release():
     ok(i32(s, "rad_meter_sel") == MT_S and 200 <= pre_n <= 800 and -900 <= pre_d <= -500, "before TX: S needle %d pm, %d dBm x10 (want the station near S9)" % (pre_n, pre_d), bad)
     n_set = i32(s, "rx_settles")
     b.pa.mic = 0.0                                  # (the silent SSB key of the report: Po ~0 W)
+    U.key(s, U.K_MSCOPE)                            # 20261218 (owner: no TX tag on the home screen B): the TX key of the SCOPE screen (SCOPE.LAY, same place)
     U.tap(s, 454, 11, after=0.0); t0 = s.m.t()
     s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=5000, max_seconds=600)
     ok(sctxs(s), "TX key: not keyed", bad)
@@ -1119,6 +1122,7 @@ def t_tune_stop():
     b.pins[(5, 5)] = 0                              # (the rig starts with the mic PTT pressed: released, so its later press is an edge)
     p.call(F.SET_FREQ, F.freq(HZ)); s.run_for(0.3)
     enable(p); s.run_for(0.3)
+    U.key(s, U.K_MSCOPE)                            # 20261218 (owner: no TX tag on the home screen B): the TX key of the SCOPE screen (SCOPE.LAY, same place)
     def wait(cond, secs):
         t0 = s.m.t(); s.m.run(until=lambda: cond() or s.m.t() - t0 > secs, chunk=5000, max_seconds=600); return s.m.t() - t0
     def tune(tag):

@@ -8,6 +8,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import fontgen
 LE = "\x7f"
 fontgen.FONTS = [(n, w, s, c + LE if c == fontgen.ASCII else c) for n, w, s, c in fontgen.FONTS] + [("big_b", 800, 19, fontgen.ASCII + LE)]
+# 20261218 (home screen B, docs/ui_proposal/README.md "Frequency"): the frequency in groups of three at 1 Hz - digits 52 px below 1 GHz,
+# 44 px from 1 GHz (weight 700), the Hz group 34 / 28 px (weight 600). Indices 8..11 (ui.h UF_D52 .. UF_H28)
+_FD = " .0123456789"
+fontgen.FONTS += [("dig_52", 700, 52, _FD), ("dig_44", 700, 44, _FD), ("hz_34", 600, 34, _FD), ("hz_28", 600, 28, _FD)]
 _raster = fontgen.raster
 fontgen.raster = lambda f, ch, tab_w=None: _raster(f, "≤" if ch == LE else ch, tab_w)
 if __name__ == "__main__":

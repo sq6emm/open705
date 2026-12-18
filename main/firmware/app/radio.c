@@ -802,3 +802,33 @@ void rad_ui_poll(uint32_t t)
     rad_ui_input(t);
     rad_ui_draw(t);
 }
+
+/* ------------------------------------------------------------------ 20261218: home screen B (docs/ui_proposal/README.md)
+ * The frequency as the screen shows it: 64 bit, so that a transverter's RF (up to 999.999.999.999 Hz) fits. rad_disp_off is the
+ * offset added to the receiver's dial for the display: 0 today (the transverter display path is not part of this change; the UI
+ * tests set it to draw 10 GHz / 999 GHz). */
+int64_t rad_disp_off;
+uint64_t rad_disp_hz(void) { int64_t v = (int64_t)rad_hz + rad_disp_off; return v < 0 ? 0u : (uint64_t)v; }
+/* "7.074.000" / "10.368.100.000": groups of three at 1 Hz, the leading group without leading zeros; returns the number of groups */
+int rad_freq_groups(uint64_t hz, char *o, int cap)
+{
+    char d[16]; int n = 0, g, k = 0;
+    if (hz > 999999999999ull) hz = 999999999999ull;
+    do { d[n++] = (char)('0' + (int)(hz % 10u)); hz /= 10u; } while (hz && n < 12);
+    while (n < 7) d[n++] = '0';                                     /* (at least M.kkk.hhh) */
+    g = (n + 2) / 3;
+    for (int i = n - 1; i >= 0 && k < cap - 2; i--) { o[k++] = d[i]; if (i && i % 3 == 0) o[k++] = '.'; }
+    o[k] = 0;
+    return g;
+}
+/* the battery for the status row (EV_POWER of the RT-core's charge manager, rtcore/power.c): -1 no report yet; else the pack state
+ * O705_PACK_* (0 none, 1 low = BTVIN below 5.85 V, 2 a pack); *pct = the RT-core's level estimate (ICOM's BP-272 table, -1 = not
+ * known); *chg 1 = charging (PRE / FAST), 2 = full; *src = O705_PSRC_* (0 none, 1..4 USB, 5 DC) */
+int rad_batt(int *pct, int *chg, int *src)
+{
+    if (!pwr_have) return -1;
+    *pct = pwr.level_pct == 0xFF ? -1 : pwr.level_pct > 100 ? 100 : pwr.level_pct;
+    *chg = pwr.charge == O705_CHG_PRE || pwr.charge == O705_CHG_FAST ? 1 : pwr.charge == O705_CHG_FULL ? 2 : 0;
+    *src = pwr.source;
+    return pwr.pack;
+}

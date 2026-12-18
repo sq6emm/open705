@@ -21,7 +21,7 @@ import test_m_ifdsp as ti
 import test_m_radio as tr
 
 # screens (main/firmware/app/ui.h enum order)
-SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15)   # (v24: FUNC, MPOP; M3 DIGI; v04 KBD)
+SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17)   # (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
 SC_NAME = {v: k for k, v in SC.items()}
 K_PBT, K_MULTI, K_RIT, K_MENU, K_AFPUSH, K_CALL, K_VOX, K_FUNCTION, K_MSCOPE, K_QUICK, K_EXIT, K_SPEECH, K_AUTOTUNE, K_SCAN, K_MPAD, K_XFC = range(16)
 STATIONS = ((7075000, -73.0), (7080000, -60.0))
@@ -110,17 +110,21 @@ KEYS6 = [centre(4, 238, 75, 32), centre(83, 238, 75, 32), centre(162, 238, 75, 3
 # home screens' key rows y 236..271 (36 px), spread over the width with 4 px margins and gaps
 HOME_Y, HOME_H = 236, 36
 def _home_row(ws): return [centre(4 + sum(ws[:i]) + 4 * i, HOME_Y, w, HOME_H) for i, w in enumerate(ws)]
-MAIN3 = _home_row([155, 155, 154])                  # MAIN: BAND MODE FILTER
 DUAL4 = _home_row([115, 115, 115, 115])             # DUAL: BAND MODE M<>S XVTR
 ANALOG5 = _home_row([91, 91, 91, 91, 92])           # ANALOG: BAND MODE FILTER XVTR METER
 SCOPE5 = _home_row([91, 91, 91, 91, 92])            # SCOPE: BAND MODE FILTER SPAN MAIN
 def menu_key(s, **kw): key(s, K_MENU, **kw)         # (the MENU soft key is gone from the home screens: the physical key)
 MENU_TILE = [centre(2 + 119 * (g % 4), 30 + 51 * (g // 4), 116, 48) for g in range(13)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12)
-BAND_TILE = [centre(2 + 96 * (b % 5), 26 + 69 * (b // 5), 92, 66) for b in range(15)]
+# 20261218 home screen B (main/firmware/ui/MAIN.LAY, BAND.LAY, MODE.LAY, FILTER.LAY): no key row; the amber MHz digits = BAND sheet, two value chips
+MAIN_BANDT = (24, 50)                               # the band target ("7" of 7.074.000: x 8..39, the frequency y 22..73)
+MAIN_MODE, MAIN_FIL = centre(336, 26, 64, 44), centre(404, 26, 64, 44)
+BAND_TILE = [centre(8 + 94 * (b % 5), 84 + 62 * (b // 5), 88, 56) for b in range(15)]
+MODE_TILE = [centre(8 + 94 * (m % 5), 84 + 93 * (m // 5), 88, 87) for m in range(10)]     # LSB USB CW CW-R RTTY / RTTY-R AM FM WFM DV
+FIL_TILE = [centre(8 + 157 * f, 84, 150, 180) for f in range(3)]                         # FIL1 FIL2 FIL3
 def list_row(k, x=300): return x, 32 + 40 * k + 20              # GROUP / CHOICE: list y 32, 5 rows of 40 px (x: right two thirds = +)
 EDIT_INC, EDIT_DEC, EDIT_OK, EDIT_CANCEL = centre(326, 114, 150, 112), centre(4, 114, 150, 112), centre(244, 238, 232, 32), centre(4, 238, 232, 32)
 CHOICE_OK, CHOICE_CANCEL = centre(326, 238, 150, 32), centre(4, 238, 152, 32)
-MAIN_FREQ, MAIN_METER, MAIN_STEP, MAIN_SCOPE = centre(60, 24, 420, 58), centre(0, 102, 480, 30), centre(4, 50, 54, 16), (0, 148, 480, 86)
+MAIN_FREQ, MAIN_METER, MAIN_SCOPE = centre(8, 22, 324, 52), centre(8, 80, 120, 48), (0, 128, 480, 130)
 FREQ_PAD = {c: centre(240 + 59 * cx, 28 + 51 * cy, 55, 47) for cy, line in enumerate(("789M", "456K", "123D", ".0CE")) for cx, c in enumerate(line)}
 
 

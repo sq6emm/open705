@@ -14,7 +14,7 @@ same 240 bins every frame), so the spectrum, waterfall and 3D view converge to a
 S-meter of the receiver model has no noise (the bar / needle settle); no time source (the UTC field stays empty); every
 message line (5 s) has gone before a capture unless the message is the point. No region is masked: none is live once settled.
 Every golden also checks the screen's content through the application's text rows (rad_text) and its state variables."""
-import json, os, sys, time
+import json, os, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import uirig as U
@@ -67,22 +67,24 @@ def go_home_screen(s, which):
 def t_home():
     """the home screens with the receiver running (40 m, USB, unmuted at power-on with the start AF 51 - 20261215v06, owner; the
     night rule's MUTE until v05) and the panorama strip running:
-    MAIN (bar meter) - MAIN with the NEEDLE meter (hold the meter) - the knob popup (DIAL-B turned 3 counts: VOLUME 54, captured
+    MAIN (20261218: home screen B - the 1 Hz frequency, the mode and filter chips, the S-meter in S units over a short bar, the 3D
+    waterfall; holding the meter = the next meter) - the knob popup (DIAL-B turned 3 counts: VOLUME 54, captured
     within its 1.8 s) - MAIN in the NIGHT theme (MENU > THEME) - ANALOG and DUAL (MENU > Display > Home screen); goldens
-    main, main_needle, popup_af, main_night, analog, dual"""
+    main, popup_af, main_night, analog, dual"""
     s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
+    s.run_for(4.0)                                                  # (20261218: the 3D history of home screen B full: 64 rows at 10 a second)
     r = U.rows(s)
-    ok(U.screen(s) == "MAIN" and r[0] == "A 40m  USB FIL2 AGC-M RX" and r[1] == "7.074.00", "MAIN rows 0 / 1: %r" % r[:2], bad)
-    ok(r[2].startswith("SPAN 48 kHz . 2D") and r[3] == "BAND MODE FILTER" and r[4] == "7 050.00|7 098.00", "MAIN rows 2-4: %r" % r[2:5], bad)
+    ok(U.screen(s) == "MAIN" and r[0] == "A 40m  USB FIL2 AGC-M RX" and r[1] == "7.074.000", "MAIN rows 0 / 1: %r" % r[:2], bad)
+    ok(r[2].startswith("SPAN 48 kHz . 2D") and r[3] == "USB 2.4k" and r[4] == "7 050.00|7 098.00", "MAIN rows 2-4: %r" % r[2:5], bad)
     ok(r[7] == "S9+11|AF 51" and r[8].startswith("S-meter S9+11 >AF 51"), "MAIN meter rows: %r" % r[7:9], bad)
     ok(s.u32("rad_scope") == 1 and s.u32("rad_scope_drawn") > 20 and s.u32("scope_records") > 20, "scope strip: on %d drawn %d records %d" % (s.u32("rad_scope"), s.u32("rad_scope_drawn"), s.u32("scope_records")), bad)
     golden(s, "main", bad, res)
-    # needle meter: hold the meter (meter.style), the needle settles
-    U.long_tap(s, *U.MAIN_METER); s.run_for(3.0)
-    ok(s.u32("rad_meter_style") == 1 and U.row(s, 7) == "S9+11|AF 51", "needle: style %d row 7 %r" % (s.u32("rad_meter_style"), U.row(s, 7)), bad)
-    golden(s, "main_needle", bad, res)
-    U.long_tap(s, *U.MAIN_METER); s.run_for(MSG_GONE)
-    ok(s.u32("rad_meter_style") == 0, "bar again: style %d" % s.u32("rad_meter_style"), bad)
+    # 20261218: holding the meter (home screen B) = the next meter (Po), the style stays BAR; 8 taps = round to S again
+    U.long_tap(s, *U.MAIN_METER); s.run_for(0.5)
+    ok(s.u32("rad_meter_style") == 0 and s.u32("rad_meter_sel") == 1 and U.row(s, 7).startswith("Po "), "meter held: style %d sel %d row 7 %r" % (s.u32("rad_meter_style"), s.u32("rad_meter_sel"), U.row(s, 7)), bad)
+    for _ in range(8): U.tap(s, *U.MAIN_METER, after=0.2)
+    s.run_for(MSG_GONE)
+    ok(s.u32("rad_meter_sel") == 0 and U.row(s, 7) == "S9+11|AF 51", "meter round: sel %d row 7 %r" % (s.u32("rad_meter_sel"), U.row(s, 7)), bad)
     # the knob popup: DIAL-B 3 counts (AF 51 -> 54)
     U.knob_af(s, 3, after=0.4)
     ok(s.u32("rad_pop_kind") == 1 and s.u32("rad_af") == 54 and U.row(s, 7) == "S9+11|AF 54", "popup: kind %d AF %d row 7 %r" % (s.u32("rad_pop_kind"), s.u32("rad_af"), U.row(s, 7)), bad)
@@ -107,7 +109,7 @@ def t_home():
         if U.screen(s) != name: U.key(s, U.K_EXIT)                 # (the work-around, so the golden is still taken)
         s.run_for(MSG_GONE + 1.0)
         r = U.rows(s)
-        ok(U.screen(s) == name and s.u32("ui_home") == U.SC[name] and r[3] == keys and r[1] == "7.074.00" and r[0] == ("A 40m  USB FIL2 AGC-M RX"),
+        ok(U.screen(s) == name and s.u32("ui_home") == U.SC[name] and r[3] == keys and r[1] == "7.074.000" and r[0] == ("A 40m  USB FIL2 AGC-M RX"),
            "%s (from %s): %s home %d rows %r" % (name, was, U.screen(s), s.u32("ui_home"), r[:4]), bad)
         ok(s.u32("set_commits") > c0, "leaving the menu with a change: no SETTINGS_PUT commit (set_commits %d)" % s.u32("set_commits"), bad)
         golden(s, name.lower(), bad, res)
@@ -164,9 +166,46 @@ def t_scope_3d_multi():
     common(s, bad)
     return dict(passed=not bad, bad=bad, goldens=res)
 @test
+def t_home_b():
+    """20261218: home screen B (owner 2026-12-17, docs/ui_proposal/README.md) and its sheets, by touch: the amber MHz digits open the
+    BAND sheet (golden band: t_menus), the digits again = closed; the mode chip opens the mode picker (golden sheet_mode), the filter
+    chip replaces it with the filter picker (golden sheet_filter), the chip again = closed; on the mode picker MULTI moves the
+    selection and MULTI push takes it (CW: the filter chip then shows "500"); a mode tile (USB) takes it and closes the picker; the
+    frequency at 10.368.100.000 and the worst case 999.999.999.999 (the display offset rad_disp_off, written by the test: the transverter
+    display path does not exist yet) - 44 px digits, GHz.MHz amber, the scale as offsets (goldens main_10ghz, main_999ghz)"""
+    s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
+    U.tap(s, *U.MAIN_BANDT)
+    ok(U.screen(s) == "BAND" and s.u32("rad_sel") == 4, "band target: %s sel %d" % (U.screen(s), s.u32("rad_sel")), bad)
+    U.tap(s, *U.MAIN_BANDT)
+    ok(U.screen(s) == "MAIN", "band target again: %s (want closed)" % U.screen(s), bad)
+    U.tap(s, *U.MAIN_MODE); s.run_for(MSG_GONE)
+    r = U.rows(s)
+    ok(U.screen(s) == "MODE" and s.u32("rad_sel") == 1 and r[0] == "MODE  tap = take" and r[1] == "7.074.000" and r[3] == "USB 2.4k", "mode picker: %s sel %d rows %r" % (U.screen(s), s.u32("rad_sel"), r[:4]), bad)
+    golden(s, "sheet_mode", bad, res)
+    U.tap(s, *U.MAIN_FIL); s.run_for(0.5)
+    ok(U.screen(s) == "FILTER" and s.u32("rad_sel") == 1 and U.row(s, 0) == "FILTER  tap = take", "filter chip on the mode picker: %s sel %d %r" % (U.screen(s), s.u32("rad_sel"), U.row(s, 0)), bad)
+    golden(s, "sheet_filter", bad, res)
+    U.tap(s, *U.MAIN_FIL)
+    ok(U.screen(s) == "MAIN", "filter chip again: %s (want closed)" % U.screen(s), bad)
+    U.tap(s, *U.MAIN_MODE); U.multi(s, 1)
+    ok(U.screen(s) == "MODE" and s.u32("rad_sel") == 2, "MULTI +1 on the mode picker: %s sel %d" % (U.screen(s), s.u32("rad_sel")), bad)
+    U.key(s, U.K_MULTI)
+    ok(U.screen(s) == "MAIN" and s.u32("rad_mode") == 2 and U.row(s, 3) == "CW 500", "MULTI push: %s mode %d chips %r" % (U.screen(s), s.u32("rad_mode"), U.row(s, 3)), bad)
+    U.tap(s, *U.MAIN_MODE); U.tap(s, *U.MODE_TILE[1])
+    ok(U.screen(s) == "MAIN" and s.u32("rad_mode") == 1 and U.row(s, 3) == "USB 2.4k", "USB tile: %s mode %d chips %r" % (U.screen(s), s.u32("rad_mode"), U.row(s, 3)), bad)
+    s.run_for(8.0)                                                  # (the 3D history full again, the message gone)
+    for name, f, text, lo in (("main_10ghz", 10368100000, "10.368.100.000", "-24 kHz"), ("main_999ghz", 999999999999, "999.999.999.999", "-24 kHz")):
+        s.m.uc.mem_write(s.syms["rad_disp_off"], struct.pack("<q", f - s.u32("rad_hz"))); s.run_for(1.0)
+        ok(U.row(s, 1) == text, "%s: row 1 %r" % (name, U.row(s, 1)), bad)
+        golden(s, name, bad, res)
+    s.m.uc.mem_write(s.syms["rad_disp_off"], struct.pack("<q", 0)); s.run_for(0.5)
+    ok(U.row(s, 1) == "7.074.000", "display offset 0 again: %r" % U.row(s, 1), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+@test
 def t_menus():
     """the menu screens, by touch: MENU (the ten group tiles), GROUP (Display), CHOICE (Display > Theme), EDIT (CW keyer > Speed,
-    a range editor, value changed with + once), XVTR (MENU > XVTR), BAND (MAIN > BAND), FREQ (hold the frequency: direct entry,
+    a range editor, value changed with + once), XVTR (MENU > XVTR), BAND (20261218: the BAND sheet of home screen B, a tap on the MHz digits), FREQ (hold the frequency: direct entry,
     "14.074" typed); goldens menu, group_display, choice_theme, edit_cw_speed, xvtr, band, freq_entry"""
     s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
     U.menu_key(s)
@@ -196,11 +235,11 @@ def t_menus():
     golden(s, "xvtr", bad, res)
     U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); s.run_for(MSG_GONE)
     ok(U.screen(s) == "MAIN", "EXIT EXIT: %s" % U.screen(s), bad)
-    U.tap(s, *U.MAIN3[0])
+    U.tap(s, *U.MAIN_BANDT)
     r = U.rows(s)
-    ok(U.screen(s) == "BAND" and r[0] == "BAND  tap = go; band in use = next stack" and s.u32("rad_sel") == 4 and r[3] == "BACK NATIVE XVTR MEMORY EDIT F-INP", "BAND: %s sel %d rows %r" % (U.screen(s), s.u32("rad_sel"), r[:4]), bad)
+    ok(U.screen(s) == "BAND" and r[0] == "BAND  tap = go; band in use = next stack" and s.u32("rad_sel") == 4 and r[3] == "USB 2.4k", "BAND: %s sel %d rows %r" % (U.screen(s), s.u32("rad_sel"), r[:4]), bad)
     golden(s, "band", bad, res)
-    U.tap(s, *U.KEYS6[0])
+    U.key(s, U.K_EXIT)
     U.long_tap(s, *U.MAIN_FREQ)
     for c in "14.074": U.tap(s, *U.FREQ_PAD[c], hold=0.12, after=0.25)
     s.run_for(0.5)

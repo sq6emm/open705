@@ -41,7 +41,7 @@ def t_dial_knobs():
     k0 = s.u32("input_ev_knobs")
     U.dial(s, 3)
     a = rxrig.app_state(s)
-    ok(hz(s) == 7074300 and b.sub.fp_words[-1] == 7074300 and w(s, 0x13) == 0x13000000 | 70743 and a["hz"] == 7074300 and U.row(s, 1) == "7.074.30",
+    ok(hz(s) == 7074300 and b.sub.fp_words[-1] == 7074300 and w(s, 0x13) == 0x13000000 | 70743 and a["hz"] == 7074300 and U.row(s, 1) == "7.074.300",
        "dial +3: %d fp %s 13 %08x state %d row %r" % (hz(s), b.sub.fp_words[-2:], w(s, 0x13), a["hz"], U.row(s, 1)), bad)
     ok(s.u32("input_ev_knobs") > k0, "no EV_KNOB counted", bad)
     U.dial(s, -5)
@@ -49,19 +49,24 @@ def t_dial_knobs():
     U.key(s, U.K_MENU); U.dial(s, 4)
     ok(U.screen(s) == "MENU" and hz(s) == 7073800, "dial on the MENU screen tuned: %s %d" % (U.screen(s), hz(s)), bad)
     U.key(s, U.K_EXIT)
-    U.tap(s, *U.MAIN_STEP)
-    ok(s.u32("rad_step") == 1000 and "step 1 kHz" in U.row(s, 5), "STEP tap: %d %r" % (s.u32("rad_step"), U.row(s, 5)), bad)
+    # (20261218, home screen B: no STEP label - the 1 kHz digit of "7.073.800" sets the 1 kHz step)
+    xs = [U.i32(s, "ui_freq_x", 4 * i) for i in range(s.u32("ui_freq_n"))]
+    U.tap(s, xs[3] + 8, U.MAIN_FREQ[1])
+    ok(s.u32("rad_step") == 1000 and "step 1 kHz" in U.row(s, 5), "1 kHz digit tapped: %d %r" % (s.u32("rad_step"), U.row(s, 5)), bad)
     U.dial(s, 1)
     ok(hz(s) == 7074000, "+1 x 1 kHz from 7073800 (on the grid): %d" % hz(s), bad)
-    # a digit of the big frequency: "7.074.00" = 7 digit cells (ui_freq_x: their x as last drawn, dots not counted); 2 = 10 kHz, 5 = 10 Hz
-    n = s.u32("ui_freq_n"); xs = [U.i32(s, "ui_freq_x", 4 * i) for i in range(n)] + [476]
+    # a digit of the big frequency (20261218: 1 Hz, "7.074.000" = 7 digit cells; ui_freq_x: their x as last drawn, dots not counted): 2 = 10 kHz,
+    # 5 = 10 Hz, 6 = 1 Hz (step 10 Hz: the smallest); 0 = the MHz digit: the band target (BAND sheet), not a step
+    n = s.u32("ui_freq_n"); xs = [U.i32(s, "ui_freq_x", 4 * i) for i in range(n)]
     res["freq_cells"] = xs
-    if n == 6:                                                      # (v08: 10 Hz resolution, "7.074.00" = 6 digits)
-        U.tap(s, xs[2] + (xs[3] - xs[2]) // 3, U.MAIN_FREQ[1])
+    if n == 7:
+        U.tap(s, xs[2] + 8, U.MAIN_FREQ[1])
         ok(s.u32("rad_step") == 10000, "10 kHz digit tapped: step %d" % s.u32("rad_step"), bad)
-        U.tap(s, xs[5] + (xs[6] - xs[5]) // 3, U.MAIN_FREQ[1])
+        U.tap(s, xs[5] + 8, U.MAIN_FREQ[1])
         ok(s.u32("rad_step") == 10, "10 Hz digit tapped: step %d" % s.u32("rad_step"), bad)
-    else: bad.append("frequency cells: %d (want 6 digits for 7.074.00)" % n)
+        U.tap(s, xs[6] + 6, U.MAIN_FREQ[1])
+        ok(s.u32("rad_step") == 10, "1 Hz digit tapped: step %d (want 10, the smallest)" % s.u32("rad_step"), bad)
+    else: bad.append("frequency cells: %d (want 7 digits for 7.074.000)" % n)
     ok(U.screen(s) == "MAIN", "a digit tap left MAIN: %s" % U.screen(s), bad)
     # dialdiv 2: 2 counts a step
     st, d, ans = p.call(F.SETTINGS_PUT, F.setting("dialdiv=2"))
@@ -136,8 +141,10 @@ def t_keys_touch():
     ok(U.msg(s) == "RIT not available yet" and s.u32("rad_tx_presses") == tx0, "RIT short: msg %r" % U.msg(s), bad)
     U.key(s, U.K_RIT, hold=1.0)
     ok(s.u32("rad_tx_presses") == tx0 and U.msg(s) == "dTX not available yet", "RIT held (dTX): presses %d msg %r" % (s.u32("rad_tx_presses"), U.msg(s)), bad)
-    U.tap(s, 454, 11)                                               # v12: the status bar's TX key, TX not enabled (power-on)
-    ok(s.u32("rad_tx_presses") == tx0 + 1 and U.msg(s).startswith("TX disabled: not enabled"), "TX key: presses %d msg %r" % (s.u32("rad_tx_presses"), U.msg(s)), bad)
+    U.tap(s, 454, 11)                                               # 20261218 (owner: no TX tag on home screen B): the battery there, no action
+    ok(s.u32("rad_tx_presses") == tx0 and U.screen(s) == "MAIN", "top right corner of MAIN: presses %d %s (want no TX key there)" % (s.u32("rad_tx_presses"), U.screen(s)), bad)
+    U.key(s, U.K_CALL)                                              # CALL = MOX (v04): TX not enabled (power-on)
+    ok(s.u32("rad_tx_presses") == tx0 + 1 and U.msg(s).startswith("TX disabled: not enabled"), "CALL: presses %d msg %r" % (s.u32("rad_tx_presses"), U.msg(s)), bad)
     U.key(s, U.K_MULTI)                                             # (v24: the MULTI pop-up - t_v24_keys; EXIT closes it)
     ok(s.u32("rad_mpop") == 1, "MULTI push on MAIN: pop-up %d" % s.u32("rad_mpop"), bad)
     U.key(s, U.K_EXIT)
@@ -154,8 +161,8 @@ def t_keys_touch():
     ok(U.msg(s) == "POWER: hold to switch off", "POWER short: %r" % U.msg(s), bad)
     # (v08: POWER held 2 s = power off into deep standby: tested in fw-power, not here - the session goes on)
     # MULTI in BAND: 40 m selected, +2 = 20 m, push = go
-    U.tap(s, *U.MAIN3[0])
-    ok(U.screen(s) == "BAND" and s.u32("rad_sel") == 4, "BAND key: %s sel %d" % (U.screen(s), s.u32("rad_sel")), bad)
+    U.tap(s, *U.MAIN_BANDT)
+    ok(U.screen(s) == "BAND" and s.u32("rad_sel") == 4, "band target (MHz digits): %s sel %d" % (U.screen(s), s.u32("rad_sel")), bad)
     U.multi(s, 2)
     ok(s.u32("rad_sel") == 6, "MULTI +2 in BAND: sel %d" % s.u32("rad_sel"), bad)
     U.multi(s, -1); U.multi(s, 1)
@@ -163,7 +170,7 @@ def t_keys_touch():
     a = rxrig.app_state(s)
     ok(U.screen(s) == "MAIN" and hz(s) == 14200000 and b.sub.fp_words[-1] == 14200000 and a["band"] == 6 and " 20m " in U.row(s, 0), "MULTI push in BAND: %s %d fp %s state %s row %r" % (U.screen(s), hz(s), b.sub.fp_words[-1:], a, U.row(s, 0)), bad)
     # touch: BAND tile 40 m (the band's register: 7.074 USB as left)
-    U.tap(s, *U.MAIN3[0]); U.tap(s, *U.BAND_TILE[4])
+    U.tap(s, *U.MAIN_BANDT); U.tap(s, *U.BAND_TILE[4])
     ok(U.screen(s) == "MAIN" and hz(s) == 7074000 and b.sub.fp_words[-1] == 7074000 and s.u32("rad_mode") == 1, "40 m tile: %s %d mode %d" % (U.screen(s), hz(s), s.u32("rad_mode")), bad)
     # MULTI in MENU / GROUP / CHOICE
     c0 = s.u32("set_commits")
@@ -183,10 +190,12 @@ def t_keys_touch():
     ok(U.screen(s) == "MAIN" and s.u32("set_commits") == c0 + 1 and s.u32("set_dirty") == 0 and U.msg(s) == "settings saved",
        "leaving the menu: %s commits %d dirty %d msg %r" % (U.screen(s), s.u32("set_commits") - c0, s.u32("set_dirty"), U.msg(s)), bad)
     s.run_for(1.5)                                  # 20261216v03: the first-ever EEPROM commit (EEPORIG.BIN), 0.5 s after leaving the menu, holds the loop ~0.5 s
-    # touch: MODE key
+    # touch: the mode chip -> the mode picker -> a tile (20261218: tile index = the mode, MODE.LAY order)
     modes = []
     for want_m, want22 in ((2, 0x22020213), (6, 0x220A0A13), (7, None), (0, 0x22010113), (1, 0x22000013)):
-        U.tap(s, *U.MAIN3[1]); s.run_for(0.2)
+        U.tap(s, *U.MAIN_MODE); ok(U.screen(s) == "MODE", "mode chip: %s" % U.screen(s), bad)
+        U.tap(s, *U.MODE_TILE[want_m]); s.run_for(0.2)
+        ok(U.screen(s) == "MAIN", "mode tile: %s (want back home)" % U.screen(s), bad)
         modes.append((s.u32("rad_mode"), "%08x" % w(s, 0x22)))
         ok(s.u32("rad_mode") == want_m and (want22 is None or w(s, 0x22) == want22), "MODE tap: mode %d word 22 %08x, want %d %s" % (s.u32("rad_mode"), w(s, 0x22), want_m, want22 and "%08x" % want22), bad)
     res["modes"] = modes
@@ -402,7 +411,8 @@ def taps_land(s, t, bad, what):
     for x, y in TAPS:
         s.board.touch.touch(x, y); s.run_for(0.12)
         xy = (U.i32(s, "input_t_xy"), U.i32(s, "input_t_xy", 4)); got.append(xy)
-        s.board.touch.release(); s.run_for(0.1)
+        s.board.touch.release(); s.run_for(0.4)                     # (20261218: 0.4 s, was 0.1: on home screen B several TAPS land on the 3D
+                                                                     # scope = a retune; the next tap after it settled)
     miss = [(p, g) for p, g in zip(TAPS, got) if p != g]
     ok(not miss, "%s: taps landed elsewhere (pixel, RT-core) %s" % (what, miss), bad)
     s.run_for(0.5)
@@ -430,10 +440,10 @@ def t_touch_cal():
     # (the test means something: the same raws through the defaults land elsewhere - by how many pixels)
     res["radio_vs_default_px"] = max(abs(a - c) + abs(b - d) for (a, b), (c, d) in ((p, T.screen(*T.raw_for(*p, RADIO_T))) for p in TAPS))
     ok(res["radio_vs_default_px"] >= 3, "this radio's table and the defaults differ by %d px only" % res["radio_vs_default_px"], bad)
-    # a bottom key pressed on its lower part (y 265): MAIN's BAND key
+    # a key pressed on its lower part (20261218, home screen B: the mode chip at y 68, its lower edge 69)
     T.cal = RADIO_T
-    U.tap(s, U.MAIN3[0][0], 265)
-    ok(U.screen(s) == "BAND", "BAND key tapped at y 265 (this radio's table): %s" % U.screen(s), bad)
+    U.tap(s, U.MAIN_MODE[0], 68)
+    ok(U.screen(s) == "MODE", "mode chip tapped at y 68 (this radio's table): %s" % U.screen(s), bad)
     U.key(s, U.K_EXIT)
     U.sane(s, bad); pair_ok(s, bad)
     # an all-FF table (signature there): the defaults
@@ -441,8 +451,9 @@ def t_touch_cal():
     lg = [l for l in s.ram_log().splitlines() if "touch:" in l]
     ok(any("touch: EEPROM calibration not valid - stock defaults" in l for l in lg), "all-FF table: log %r" % lg, bad)
     res["ff"] = taps_land(s, s.board.touch.STOCK_T, bad, "all-FF table (defaults)")
-    U.tap(s, U.MAIN3[1][0], 265)
-    ok(s.u32("rad_mode") != 1, "MODE key tapped at y 265 (defaults): mode %d" % s.u32("rad_mode"), bad)
+    U.tap(s, U.MAIN_FIL[0], 68)
+    ok(U.screen(s) == "FILTER", "filter chip tapped at y 68 (defaults): %s" % U.screen(s), bad)
+    U.key(s, U.K_EXIT)
     U.sane(s, bad); pair_ok(s, bad)
     # this radio's table without the signature at 0x3FF40: ICOM does not read it - the defaults
     s = cal_session(RADIO_CAL, sig=b"\xff" * 16)
@@ -457,17 +468,20 @@ def t_touch_cal():
 
 @test
 def t_home_keys():
-    """20261216v04 (owner: the MENU soft key is not needed, the physical MENU key is just below; SCOPE neither, M.SCOPE is below):
-    MAIN's key row is BAND MODE FILTER over the full width, y 236..271; BAND tapped on its lower edge (y 268, the default rig) opens
-    BAND; FILTER reaches x 475; 20261216v06 (owner decision 2026-12-16: holding MENU only opens the menu): the physical MENU key held opens
+    """20261218 (home screen B, owner 2026-12-17: no BAND / MODE / FILTER keys): MAIN has no key row; its value chips show "USB 2.4k";
+    the band target (the MHz digits) tapped on its lower edge (y 72) opens the BAND sheet; the filter chip near its right end (x 466)
+    opens the filter picker, FIL3 taken there; 20261216v06 (owner decision 2026-12-16: holding MENU only opens the menu): the physical MENU key held opens
     the menu as a short press does and the receiver keeps running (v04's held = receiver off / on is reverted)"""
     s = U.session(settle=1.0); bad = []
-    ok(U.row(s, 3) == "BAND MODE FILTER", "MAIN keys: %r" % U.row(s, 3), bad)
-    U.tap(s, U.MAIN3[0][0], 268)
-    ok(U.screen(s) == "BAND", "BAND at y 268: %s" % U.screen(s), bad)
+    ok(U.row(s, 3) == "USB 2.4k", "MAIN chips: %r" % U.row(s, 3), bad)
+    U.tap(s, U.MAIN_BANDT[0], 72)
+    ok(U.screen(s) == "BAND", "band target at y 72: %s" % U.screen(s), bad)
     U.key(s, U.K_EXIT)
-    U.tap(s, 474, 254)                                              # FILTER near its right end (x 322..475)
-    ok("FIL3" in U.row(s, 0), "FILTER at x 474: row 0 %r" % U.row(s, 0), bad)
+    ok(U.screen(s) == "MAIN", "EXIT from the BAND sheet: %s" % U.screen(s), bad)
+    U.tap(s, 466, 48)                                               # the filter chip near its right end (x 404..467)
+    ok(U.screen(s) == "FILTER", "filter chip at x 466: %s" % U.screen(s), bad)
+    U.tap(s, *U.FIL_TILE[2])
+    ok("FIL3" in U.row(s, 0) and U.screen(s) == "MAIN" and U.row(s, 3) == "USB 1.8k", "FIL3 tile: %s row 0 %r row 3 %r" % (U.screen(s), U.row(s, 0), U.row(s, 3)), bad)
     U.key(s, U.K_MENU, hold=1.0, after=1.5)
     ok(s.u32("rad_on") == 1 and U.screen(s) == "MENU", "MENU held: receiver on %d screen %s (want 1, MENU)" % (s.u32("rad_on"), U.screen(s)), bad)
     U.key(s, U.K_EXIT); s.run_for(0.5)

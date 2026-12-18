@@ -13,6 +13,7 @@ by editing a file on the SD card: no recompiling.
 | `\OPEN705\UI\ANALOG.LAY` | home screen, needle meter | L1 Analog (`AnalogMain.dc.html`) |
 | `\OPEN705\UI\DUAL.LAY` | home screen, dual watch (SUB = VFO B until dual receive exists) | 02 Dual (`Dual.dc.html`) |
 | `\OPEN705\UI\BAND.LAY` | band select | 03 Band (`Band.dc.html`) |
+| `\OPEN705\UI\MODE.LAY`, `FILTER.LAY` | 20261218: the mode and filter pickers of home screen B (MAIN.LAY is variant B since 20261218; BAND.LAY is its BAND sheet) | docs/ui_proposal/png/sheet_mode.png, sheet_filter.png |
 | `\OPEN705\UI\MENU.LAY` | menu: the setting groups as tiles | 04 Menu (`Menu.dc.html`) |
 | `\OPEN705\UI\GROUP.LAY` | the items of one group (list) | (0.8J) |
 | `\OPEN705\UI\EDIT.LAY` | the value editor of one item | (0.8J) |
@@ -74,6 +75,7 @@ screen MAIN                                   (optional; the file name decides t
 | `align=` | `l`, `c`, `r` |
 | `rows=` | list: rows; `spec=` scope: spectrum height |
 | `style=ctx` | key: the context key |
+| `style=chip` / `groups` / `stack` / `3d` / `fil` | 20261218, home screen B: `chip` a value chip (key) or sheet tile (tile), radius 6, the selected one accent on shade; `groups` a `freq` at 1 Hz in groups of three, 52 px below 1 GHz / 44 px from 1 GHz, Hz group 34 / 28 px dim, the digits left of the kHz group amber - its `tap=` acts there, the kHz / Hz digits set the step; `stack` a `meter` as its value (S units only) over a 72 px bar; `3d` a `scope` that is always the 3D surface, the tuned frequency a marked column; `fil` a filter tile with its pass band to scale |
 
 ### Binds
 
@@ -96,6 +98,8 @@ screen MAIN                                   (optional; the file name decides t
 | `menu.tile:N`, `menu.path`, `saved` | group N's tile (name, summary; MULTI selection highlighted), "MENU > group", saved / changed |
 | `edit.name`, `edit.value`, `edit.help` | the editor: item, its value (cursor digit / character), what the keys do |
 | `kbd.key:N`, `kbd.text`, `kbd.count`, `kbd.shift`, `kbd.page`, `kbd.show` | 20261216v04, the keyboard of the text fields (KBD.LAY): the character of key slot N on the page shown (0..9 top row, 10..18, 19..25), the typed text ("*" for a password / PIN unless SHOW, a "_" cursor), "n/max", the SHIFT key ("SHIFT" / "CAPS"; "#+=" / "123" on the symbol pages; state: shift on), the page key ("123" / "ABC"), "SHOW" / "HIDE" (state: shown) or "CLR" for a field that is not secret |
+| `filter.w`, `txpwr`, `batt`, `scope.tick:N` | 20261218: the filter width ("2.4k", "500"); the RF power setting ("RF 10%"); the battery ("87%" + a glyph from the RT-core's EV_POWER level, "DC" / "USB" without a pack); the 3D scale's label N (0..4, left edge .. right edge: MHz below 1 GHz, offsets "-12 kHz .. +12 kHz" from 1 GHz) |
+| `band.sheet:N`, `mode.tile:N`, `fil.tile:N` | 20261218: the sheets' tiles: "40m\|7.074 USB"; "CW\|600 Hz pitch" (MODE.LAY order LSB USB CW CW-R RTTY RTTY-R AM FM WFM DV); "2.4k\|300 - 2700 Hz" (FIL1..3 of the mode in use); state 1 in use, 2 MULTI selection |
 | `dsp.own` | "DSP own 21D" / "DSP ICOM" (state: our IF-DSP loaded) |
 | `knob` | the AF/RF-SQL knob: what it sets and the value ("AF 22", "RF 255", "SQL 0"); lit for 3 s after a turn or push (replaces ">AF") |
 | `pop.name`, `pop.value`, `pop.level` | the knob popup (POPUP.LAY): "VOLUME" / "RF GAIN" / "SQUELCH" / "PBT SHIFT" / "PBT WIDTH", the value, its level per mille. Shown over the screen while a knob turns, gone 1.8 s after the last change; the screen under it is untouched (an overlay buffer) |
@@ -115,6 +119,7 @@ screen MAIN                                   (optional; the file name decides t
 | `menu.prev`, `menu.next`, `xvtr.prev`, `xvtr.next`, `theme.next`, `home.next`, `radio` | pages, profiles, theme, home screen, receiver on/off |
 | `group.open:N`, `edit.dec`, `edit.inc`, `edit.left`, `edit.right`, `edit.ok`, `edit.cancel`, `cfg.save`, `xvtr.edit:F` | the settings menu (below); `xvtr.edit:F` edits field F of the shown transverter profile (0 name, 1 RF from, 2 RF to, 3 IF, 4 LO error, 5 power) |
 | `kbd.key:N`, `kbd.shift`, `kbd.del`, `kbd.page`, `kbd.space`, `kbd.show` | the keyboard (20261216v04): type slot N, SHIFT (one capital; again = caps lock, `kbd.shift:1` = caps lock; on the symbol pages 123 <-> #+=), backspace (held: repeats), letters <-> symbols, a space, SHOW / HIDE (CLR for a field that is not secret). `edit.ok` checks the field's limits (refused: a message, the keyboard stays), `edit.cancel` (and EXIT) leaves it unchanged |
+| `sheet:NAME`, `mode.set:N`, `fil.set:N` | 20261218, home screen B: open the sheet BAND / MODE / FILTER (the same again = closed, another = replaces it); take mode tile N / filter N (1..3) and close the sheet |
 | `scope.speed` | the shown view's history speed (2D or 3D): 20 -> 10 -> 5 -> 2 -> 1 -> 0.5 lines a second (SCOPE.LAY: SPAN held) |
 | `tx` | says "TX disabled" (this firmware never transmits) |
 | `na` | says "<the key's text> not available yet" |

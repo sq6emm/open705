@@ -95,6 +95,8 @@ def t_screenshot():
     pixels are the front buffer's (RGB565 -> 24 bit as m_shot); `screenshot info` names the plane; `shot` is an alias"""
     s = rxrig.session(); bad = []
     connect(s)
+    cmd(s, "app pause")                                     # (20261218: the application draws nothing between the capture and the check below -
+                                                            # home screen B's meter / 3D waterfall move all the time)
     t = cmd(s, "screenshot usb")
     lines = t.replace("\r", "").split("\n")
     bmp = screenshot705.decode(lines)
@@ -108,6 +110,7 @@ def t_screenshot():
             want = ((px & 31) * 255 // 31, ((px >> 5) & 63) * 255 // 63, (px >> 11) * 255 // 31)
             if tuple(r[3 * x:3 * x + 3]) != want: diff += 1
     ok(diff == 0, "%d sampled pixels differ from the frame buffer" % diff, bad)
+    cmd(s, "app run")
     open(os.path.join(ROOT, "out", "fw_test", "fw_console_shot.bmp"), "wb").write(bmp)
     t2 = cmd(s, "screenshot info"); ok("shown plane base 20900000, 480 x 272" in t2, "info %r" % t2, bad)
     for src in ("front", "back"):                                                     # v07: the buffers by name

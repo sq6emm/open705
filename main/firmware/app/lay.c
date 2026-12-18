@@ -8,7 +8,7 @@
 #include "ui_builtin.h"
 
 struct uiscr ui_scr[SC_N];
-const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD" };
+const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER" };
 int ui_cur = SC_MAIN, ui_home = SC_MAIN, rad_theme, rad_uiset = 1;
 uint16_t ui_pal[K_N];
 char ui_err[160];
@@ -16,6 +16,8 @@ static uint16_t theme_pal[4][K_N];
 static const char *const theme_name[4] = { "DAY", "NIGHT", "PHOSPHOR", "AMBER" };
 static int stack[4], sp;                    /* the screens to go back to */
 static uint8_t loaded;
+static const uint8_t sheet_mode[MIF_NMODES] = { MIF_LSB, MIF_USB, MIF_CW, MIF_CWR, MIF_RTTY, MIF_RTTYR, MIF_AM, MIF_FM, MIF_WFM, MIF_DV };   /* MODE.LAY tiles 0..9 */
+int ui_sheet(int s) { return s == SC_BAND || s == SC_MODE || s == SC_FIL; }
 
 static const char *const type_name[W_NTYPE] = { "box", "sep", "label", "freq", "vfotag", "meter", "needle", "scope", "key", "tile", "list", "bar", "deco", "wfall" };
 static const char *const font_name[F_N] = { "small", "label", "big", "dig_l", "dig_m", "dig_s", "huge", "seg_l", "seg_m", "seg_s" };
@@ -27,14 +29,15 @@ static const char *const act_name[A_N] = { "none", "menu", "screen", "back", "mo
     "entry.digit", "entry.dot", "entry.del", "entry.clr", "entry.unit", "entry.enter", "menu.prev", "menu.next", "xvtr.prev", "xvtr.next",
     "theme.next", "home.next", "na", "freq.entry", "group.open", "edit.dec", "edit.inc", "edit.ok", "edit.cancel", "edit.left", "edit.right",
     "cfg.save", "xvtr.edit", "scope.speed", "tune", "function", "quick", "fn.go", "multi", "dg.mode", "dg.band", "dg.clr", "dg.time",
-    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show" };
+    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set" };
 static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", "filter", "filter.sub", "agc", "pamp", "flags", "vin", "utc",
     "rx", "vfo", "vfo.sub", "step", "rit", "band", "info", "meter.value", "meter.name", "freq.main", "freq.sub", "scope.lo", "scope.hdr",
     "scope.hi", "page", "entry", "entry.tune", "xvtr.name", "xvtr.rf", "xvtr.if", "xvtr.lo", "xvtr.err", "xvtr.tx", "xvtr.pwr", "xvtr.n",
     "band.tile", "theme", "home", "msg", "smeter", "mute", "nb", "nr", "pre", "att", "scope.on", "3d", "night", "on", "band.sel",
     "menu.tile", "menu.path", "edit.name", "edit.value", "edit.help", "saved", "dsp.own", "vd", "iin", "knob", "pop.name", "pop.value", "pop.level", "tx",
     "fn.tile", "mpop.title", "mpop.name", "mpop.value", "dg.mode", "dg.freq", "dg.info", "dg.utc",
-    "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show" };
+    "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show",
+    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet" };
 const char *ui_action_name(int a) { return a >= 0 && a < A_N ? act_name[a] : "?"; }
 
 uint16_t ui_col(int32_t c) { return c & UI_RGB ? (uint16_t)c : c >= 0 && c < K_N ? ui_pal[c] : ui_pal[K_BG]; }
@@ -155,7 +158,8 @@ static int parse_layout(const char *t, struct uiscr *s, char *err, int cap)
                 if (num(val, &x) || x < 1 || x > 300) { snprintf_(err, cap, "line %d: bad %s", no, tok[k]); return -1; }
                 w->rows = (int16_t)x;
             } else if (streq(tok[k], "style")) {
-                if (streq(val, "ctx")) w->flags |= 1; else { snprintf_(err, cap, "line %d: unknown style '%s'", no, val); return -1; }
+                if (streq(val, "ctx")) w->flags |= UIF_CTX; else if (streq(val, "chip")) w->flags |= UIF_CHIP; else if (streq(val, "groups")) w->flags |= UIF_GROUPS;
+                else if (streq(val, "stack")) w->flags |= UIF_STACK; else if (streq(val, "3d")) w->flags |= UIF_3D; else if (streq(val, "fil")) w->flags |= UIF_FIL; else { snprintf_(err, cap, "line %d: unknown style '%s'", no, val); return -1; }
             } else { snprintf_(err, cap, "line %d: unknown key '%s'", no, tok[k]); return -1; }
         }
         s->n++;
@@ -267,9 +271,11 @@ void ui_go(int s)
     }
     if (from_dg != s) dgv_screen(from_dg, s);                       /* M3: the decoder starts / stops with the DIGI screen (dgview.c) */
     rad_view = s == SC_SCOPE;
-    rad_overlay = s == SC_BAND ? 1 : s == SC_MENU ? 2 : s == SC_FREQ ? 3 : s == SC_XVTR ? 4 : s == SC_GROUP ? 5 : s == SC_EDIT ? 6 : s == SC_CHOICE ? 7 : s == SC_FUNC ? 8 : s == SC_KBD ? 9 : 0;   /* (v24: FUNCTION 8: the dial does not tune there; v04: the keyboard 9) */
+    rad_overlay = s == SC_BAND ? 1 : s == SC_MENU ? 2 : s == SC_FREQ ? 3 : s == SC_XVTR ? 4 : s == SC_GROUP ? 5 : s == SC_EDIT ? 6 : s == SC_CHOICE ? 7 : s == SC_FUNC ? 8 : s == SC_KBD ? 9 : s == SC_MODE ? 10 : s == SC_FIL ? 11 : 0;   /* (v24: FUNCTION 8: the dial does not tune there; v04: the keyboard 9) */
     if (s == SC_FUNC) rad_sel = 0;
     if (s == SC_BAND) rad_sel = rad_band >= 0 ? rad_band : 0;
+    if (s == SC_MODE) { rad_sel = 0; for (int i = 0; i < MIF_NMODES; i++) if (sheet_mode[i] == rad_mode) rad_sel = i; }
+    if (s == SC_FIL) rad_sel = rad_fil >= 1 && rad_fil <= 3 ? rad_fil - 1 : 1;
     if (ui_err[0] && (s == SC_MAIN || s == SC_ANALOG || s == SC_DUAL || s == SC_SCOPE)) rad_say("%s", ui_err);
     rad_ui_fresh();
 }
@@ -292,12 +298,52 @@ static uint32_t ent_hz(uint32_t unit)       /* the typed number x unit, 0 = noth
 static void khz_text(uint32_t k, char *o, int cap) { if (!k) snprintf_(o, cap, "-"); else snprintf_(o, cap, "%u.%03u MHz", k / 1000u, k % 1000u); }
 
 /* ---------------------------------------------------------------- binds */
+/* 20261218: the pass band of filter fil (1..3) in mode as audio edges, Hz (the RT-core's table, rtcore/rx.c MD[], as data): SSB
+ * lo .. hi above the carrier; CW / RTTY FIL2 / FIL3 centred on the pitch / 2210 Hz; AM / FM / DV centred on 0. Returns 2 = centred
+ * on the carrier (AM / FM / DV), 1 = audio edges, 0 = no filter choice (WFM) */
+int rad_fil_edges(int mode, int fil, int *lo, int *hi)
+{
+    static const int16_t ssb[3][2] = { { 0, 3000 }, { 300, 2700 }, { 600, 2400 } }, rtty[3][2] = { { 1000, 3400 }, { 1960, 2460 }, { 2085, 2335 } };
+    static const int16_t cw[3] = { 1200, 500, 250 }, am[3] = { 4500, 3000, 1500 }, fm[3] = { 7500, 5000, 3500 };
+    int f = (fil >= 1 && fil <= 3 ? fil : 2) - 1, p = app_cwset.pitch >= 200 && app_cwset.pitch <= 1500 ? app_cwset.pitch : 600;
+    switch (mode) {
+    case MIF_LSB: case MIF_USB: *lo = ssb[f][0]; *hi = ssb[f][1]; return 1;
+    case MIF_CW: case MIF_CWR: if (!f) { *lo = 300; *hi = 1500; } else { *lo = p - cw[f] / 2; *hi = p + cw[f] / 2; } return 1;
+    case MIF_RTTY: case MIF_RTTYR: *lo = rtty[f][0]; *hi = rtty[f][1]; return 1;
+    case MIF_AM: *lo = -am[f]; *hi = am[f]; return 2;
+    case MIF_FM: case MIF_DV: *lo = -fm[f]; *hi = fm[f]; return 2;
+    default: *lo = *hi = 0; return 0;
+    }
+}
 int rad_fil_hz(void)                        /* the pass band's width */
 {
-    static const int16_t ssb[3] = { 3000, 2400, 1800 }, cw[3] = { 1200, 500, 250 }, am[3] = { 9000, 6000, 3000 }, fm[3] = { 15000, 10000, 7000 };
-    int f = (rad_fil >= 1 && rad_fil <= 3 ? rad_fil : 2) - 1;
+    int lo, hi;
     if (rad_width) return rad_width;
-    return rad_mode == MIF_CW ? cw[f] : rad_mode == MIF_AM ? am[f] : rad_mode == MIF_FM ? fm[f] : ssb[f];
+    rad_fil_edges(rad_mode, rad_fil, &lo, &hi);
+    return hi - lo;
+}
+static void width_text(int w, char *o, int cap)     /* "2.4k", "500", "15k" (a chip, a tile) */
+{
+    if (w <= 0) snprintf_(o, cap, "--");
+    else if (w < 1000) snprintf_(o, cap, "%d", w);
+    else if (w >= 10000 && w % 1000 == 0) snprintf_(o, cap, "%dk", w / 1000);
+    else snprintf_(o, cap, "%d.%dk", w / 1000, w % 1000 / 100);
+}
+static void tick_text(int i, char *o, int cap)      /* the 3D scale's labels 0..4 (left edge .. right edge): MHz below 1 GHz, offsets from it */
+{
+    int64_t spn = rad_span_hz(rad_span), off = (i - 2) * spn / 4;
+    uint64_t f = rad_disp_hz();
+    if (!rad_on || !rad_scope) { o[0] = 0; return; }
+    if (f >= 1000000000ull) {
+        int64_t a = off < 0 ? -off : off; const char *u = i == 0 || i == 4 ? " kHz" : "";
+        if (!off) snprintf_(o, cap, "0");
+        else if (a % 1000) snprintf_(o, cap, "%c%d.%d%s", off < 0 ? '-' : '+', (int)(a / 1000), (int)(a % 1000 / 100), u);
+        else snprintf_(o, cap, "%c%d%s", off < 0 ? '-' : '+', (int)(a / 1000), u);
+        return;
+    }
+    f = (uint64_t)((int64_t)f + off);
+    if (f % 1000u >= 100u) snprintf_(o, cap, "%u.%03u%u", (unsigned)(f / 1000000u), (unsigned)(f / 1000u % 1000u), (unsigned)(f % 1000u / 100u));
+    else snprintf_(o, cap, "%u.%03u", (unsigned)(f / 1000000u), (unsigned)(f / 1000u % 1000u));
 }
 #define span_hz_of rad_span_hz
 static void mhz_edge(uint32_t hz, char *o, int cap) { snprintf_(o, cap, "%u %03u.%02u", hz / 1000000u, hz / 1000u % 1000u, hz % 1000u / 10u); }   /* (v08: 10 Hz) */
@@ -421,6 +467,40 @@ int ui_bind_text(int b, int arg, char *o, int cap)
     case B_HOME: snprintf_(o, cap, "%s", ui_scr_name[ui_home]); return 0;
     case B_DG_MODE: case B_DG_FREQ: case B_DG_INFO: case B_DG_UTC: return dgv_bind(b, arg, o, cap);  /* M3 (dgview.c) */
     case B_KBD_KEY: case B_KBD_TEXT: case B_KBD_COUNT: case B_KBD_SHIFT: case B_KBD_PAGE: case B_KBD_SHOW: return kbd_bind(b, arg, o, cap);   /* v04 (menu.c) */
+    case B_FILW: if (rad_on) width_text(rad_fil_hz(), o, cap); return 0;                      /* 20261218: the filter chip "2.4k" */
+    case B_TXPWR: snprintf_(o, cap, "RF %d%%", rad_tx_pct); return 0;                       /* the RF power setting (MENU > RF power, %) */
+    case B_BATT: {                                                                            /* text "87%" / "DC" / "USB"; state: the level 0..100, -1 none */
+        int pct = -1, chg = 0, src = 0, pk = rad_batt(&pct, &chg, &src);
+        if (pk < 0) { snprintf_(o, cap, "--"); return -1; }
+        if (pk == 0) { snprintf_(o, cap, "%s", src == 5 ? "DC" : src ? "USB" : "--"); return -1; }
+        if (pct < 0) snprintf_(o, cap, "--%%%s", chg == 1 ? "+" : ""); else snprintf_(o, cap, "%d%%%s", pct, chg == 1 ? "+" : "");   /* ("+": charging, drawn in the glyph) */
+        return pk == 1 ? 0 : pct < 0 ? -2 : pct; }   /* (-2: a pack, level not known: no glyph) */
+    case B_SCOPE_TICK: tick_text(arg, o, cap); return 0;
+    case B_MODETILE:                                                                          /* "CW|600 Hz pitch"; state 1 in use, 2 selected */
+        if (arg < 0 || arg >= MIF_NMODES) return 0;
+        {
+            int m = sheet_mode[arg];
+            if (m == MIF_CW || m == MIF_CWR) snprintf_(o, cap, "%s|%d Hz pitch", rad_mname[m], app_cwset.pitch ? app_cwset.pitch : 600);
+            else if (m == MIF_RTTY || m == MIF_RTTYR) snprintf_(o, cap, "%s|170 Hz shift", rad_mname[m]);   /* (rtcore/rx.c RTTY_SHIFT) */
+            else snprintf_(o, cap, "%s", rad_mname[m]);
+            return m == rad_mode ? 1 : arg == rad_sel ? 2 : 0;
+        }
+    case B_FILTILE: {                                                                         /* "2.4k|300 - 2700 Hz"; state 1 in use, 2 selected */
+        int lo, hi, k = rad_fil_edges(rad_mode, arg + 1, &lo, &hi); char wt[12];
+        if (arg < 0 || arg > 2) return 0;
+        width_text(hi - lo, wt, sizeof wt);
+        if (k == 2) snprintf_(o, cap, "%s|+/- %d Hz", wt, hi);
+        else if (k == 1) snprintf_(o, cap, "%s|%d - %d Hz", wt, lo, hi);
+        else snprintf_(o, cap, "--|no filter choice");
+        return arg + 1 == rad_fil && !rad_width ? 1 : arg == rad_sel ? 2 : 0; }
+    case B_BANDSHEET:                                                                         /* "40m|7.074 USB"; state 1 in use, 2 selected */
+        if (arg >= 0 && arg < RAD_NBAND) {
+            const struct rad_vfo *v = &rad_stack[arg][rad_stack_pos[arg]];
+            uint32_t f = v->hz ? v->hz : rad_bands[arg].def;
+            snprintf_(o, cap, "%s|%u.%03u %s", rad_bands[arg].name, f / 1000000u, f / 1000u % 1000u, rad_mname[v->hz ? v->mode : rad_bands[arg].mode]);
+            return arg == rad_band ? 1 : arg == rad_sel ? 2 : 0;
+        }
+        return 0;
     case B_MUTE: return rad_muted;
     case B_NB: return rad_nb;
     case B_NR: return rad_nr;
@@ -554,6 +634,13 @@ int ui_action(int a, int arg, int is_long)
     case A_METER_SEL: rad_meter_sel = arg % MT_N; rad_view_meter_reset(); break;
     case A_BAND_STACK: rad_band_pick(rad_band); break;
     case A_BAND_GO: ui_go(ui_home); rad_band_pick(arg); break;
+    case A_SHEET:                                                   /* 20261218: a home screen B sheet (BAND / MODE / FILTER): the same again = closed,
+                                                                     * another one = replaces the one shown (the header stays) */
+        if (ui_cur == arg) { ui_go(ui_home); break; }
+        if (ui_sheet(ui_cur)) ui_go(ui_home);
+        ui_go(arg); break;
+    case A_MODE_SET: if (arg >= 0 && arg < MIF_NMODES) { rad_mode_set(sheet_mode[arg]); rad_sel = arg; } if (ui_sheet(ui_cur)) ui_go(ui_home); break;
+    case A_FIL_SET: for (int k = 0; k < 3 && (rad_fil != arg || rad_width); k++) rad_fil_next(); if (ui_sheet(ui_cur)) ui_go(ui_home); break;
     case A_BAND_NEXT: rad_band_go(1); break;
     case A_BAND_PREV: rad_band_go(-1); break;
     case A_ENTRY_UNIT: case A_ENTRY_ENTER: {

@@ -1,26 +1,28 @@
-# 03 Band select - docs/ui_ref/Band.dc.html halved: 15 band tiles (tap = the band; the band in use again = its next stack register)
+# BAND sheet of home screen B (docs/ui_proposal/png/sheet_band.png): opened by a tap on the amber MHz / GHz digits. The header stays
+# live (the band target framed); 15 tiles: band, its stack register's frequency and mode; the band in use marked. Tap a tile = that
+# band (the band in use again = its next stack register) and back home; the digits again, EXIT = closed; MULTI moves, push = go.
+# (Transverter profiles: MENU > Transverters; direct entry: hold the digits; memories: not yet.)
 screen BAND
-label  title  0   0  480 24 text="BAND SELECT   (tap here: back)" fg=accent tap=back
-sep    s1     0   24 480 1
-tile   b0    2   26  92 66 bind=band.tile:0 tap=band.go
-tile   b1    98  26  92 66 bind=band.tile:1 tap=band.go
-tile   b2    194 26  92 66 bind=band.tile:2 tap=band.go
-tile   b3    290 26  92 66 bind=band.tile:3 tap=band.go
-tile   b4    386 26  92 66 bind=band.tile:4 tap=band.go
-tile   b5    2   95  92 66 bind=band.tile:5 tap=band.go
-tile   b6    98  95  92 66 bind=band.tile:6 tap=band.go
-tile   b7    194 95  92 66 bind=band.tile:7 tap=band.go
-tile   b8    290 95  92 66 bind=band.tile:8 tap=band.go
-tile   b9    386 95  92 66 bind=band.tile:9 tap=band.go
-tile   b10   2   164 92 66 bind=band.tile:10 tap=band.go
-tile   b11   98  164 92 66 bind=band.tile:11 tap=band.go
-tile   b12   194 164 92 66 bind=band.tile:12 tap=band.go
-tile   b13   290 164 92 66 bind=band.tile:13 tap=band.go
-tile   b14   386 164 92 66 bind=band.tile:14 tap=band.go
-sep    s2     0   234 480 1
-key    k1     4   238 75 32 text=BACK tap=back
-key    k2     83  238 75 32 text=NATIVE tap=na
-key    k3     162 238 75 32 text=XVTR tap=screen:XVTR
-key    k4     241 238 75 32 text=MEMORY tap=na
-key    k5     320 238 75 32 text=EDIT tap=na
-key    k6     399 238 77 32 text=F-INP tap=freq.entry
+label  utc    4   0   90  22 bind=utc fg=dim font=small
+label  vin    250 0   70  22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  txpwr  322 0   60  22 bind=txpwr fg=dim align=r font=small
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+freq   f      8   22  324 52 bind=freq.main style=groups tap=sheet:BAND hold=freq.entry
+key    mode   336 26  64  44 text= bind=mode bg=sel bd=none style=chip tap=sheet:MODE
+key    fil    404 26  64  44 text= bind=filter.w bg=sel bd=none style=chip tap=sheet:FILTER
+sep    s1     0   76  480 1
+tile   b0    8   84  88  56 bind=band.sheet:0 bg=sel bd=none style=chip tap=band.go
+tile   b1    102 84  88  56 bind=band.sheet:1 bg=sel bd=none style=chip tap=band.go
+tile   b2    196 84  88  56 bind=band.sheet:2 bg=sel bd=none style=chip tap=band.go
+tile   b3    290 84  88  56 bind=band.sheet:3 bg=sel bd=none style=chip tap=band.go
+tile   b4    384 84  88  56 bind=band.sheet:4 bg=sel bd=none style=chip tap=band.go
+tile   b5    8   146 88  56 bind=band.sheet:5 bg=sel bd=none style=chip tap=band.go
+tile   b6    102 146 88  56 bind=band.sheet:6 bg=sel bd=none style=chip tap=band.go
+tile   b7    196 146 88  56 bind=band.sheet:7 bg=sel bd=none style=chip tap=band.go
+tile   b8    290 146 88  56 bind=band.sheet:8 bg=sel bd=none style=chip tap=band.go
+tile   b9    384 146 88  56 bind=band.sheet:9 bg=sel bd=none style=chip tap=band.go
+tile   b10   8   208 88  56 bind=band.sheet:10 bg=sel bd=none style=chip tap=band.go
+tile   b11   102 208 88  56 bind=band.sheet:11 bg=sel bd=none style=chip tap=band.go
+tile   b12   196 208 88  56 bind=band.sheet:12 bg=sel bd=none style=chip tap=band.go
+tile   b13   290 208 88  56 bind=band.sheet:13 bg=sel bd=none style=chip tap=band.go
+tile   b14   384 208 88  56 bind=band.sheet:14 bg=sel bd=none style=chip tap=band.go

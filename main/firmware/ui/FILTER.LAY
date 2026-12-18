@@ -1,0 +1,15 @@
+# Filter picker of home screen B (docs/ui_proposal/png/sheet_filter.png): opened by a tap on the filter chip. The header stays live;
+# FIL1..FIL3 of the mode in use, each with its width, its edges and its pass band to scale (the one in use marked). Tap = that filter
+# and back home; the chip again, EXIT = closed; MULTI moves, push = take.
+screen FILTER
+label  utc    4   0   90  22 bind=utc fg=dim font=small
+label  vin    250 0   70  22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  txpwr  322 0   60  22 bind=txpwr fg=dim align=r font=small
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+freq   f      8   22  324 52 bind=freq.main style=groups tap=sheet:BAND hold=freq.entry
+key    mode   336 26  64  44 text= bind=mode bg=sel bd=none style=chip tap=sheet:MODE
+key    fil    404 26  64  44 text= bind=filter.w bg=shade bd=accent fg=accent style=chip tap=sheet:FILTER
+sep    s1     0   76  480 1
+tile   f0    8   84  150 180 bind=fil.tile:0 bg=sel bd=none style=chip style=fil tap=fil.set:1
+tile   f1    165 84  150 180 bind=fil.tile:1 bg=sel bd=none style=chip style=fil tap=fil.set:2
+tile   f2    322 84  150 180 bind=fil.tile:2 bg=sel bd=none style=chip style=fil tap=fil.set:3

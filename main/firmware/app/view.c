@@ -89,8 +89,67 @@ static void draw_freq(const struct uiw *w, const char *f, int held)
     }
     if (main && mark >= 0) gfx_rect(mark + 2, is_seg(w) ? segy + dgof(w)->h + 3 : base + 4, markw - 4, 2, ui_pal[K_ACCENT]);   /* the step's digit */
 }
+/* ---------------------------------------------------------------- 20261218: the frequency of home screen B (style=groups)
+ * docs/ui_proposal/README.md "Frequency": 1 Hz in groups of three ([GHz.]MHz.kHz.Hz), digits in fixed cells (pitch 0.6 x size, dot
+ * 0.24 x size; the Hz group's dot 0.2 x size) so nothing moves while tuning; 52 px below 1 GHz, 44 px from 1 GHz (the size follows
+ * the number of groups, not the value); the Hz group smaller (34 / 28 px) and dim. The band target = every digit left of the kHz
+ * group, in the accent; its tap= action (the BAND sheet) acts from the left edge to the middle of the dot before the kHz group. */
+struct fgc { int n, ng, edge, bend, size, nd; int16_t x[20], w[20]; uint8_t grp[20]; char c[20]; };
+static void fg_cells(const struct uiw *w, struct fgc *g)
+{
+    char f[24]; int x = w->x, gi = 0, sz, hz, p, p2, dot, sdot;
+    g->ng = rad_freq_groups(w->bind == B_FREQ_SUB ? (uint64_t)rad_other.hz : rad_disp_hz(), f, sizeof f);
+    sz = g->ng > 3 ? 44 : 52; hz = g->ng > 3 ? 28 : 34;
+    p = (sz * 6 + 5) / 10; p2 = (hz * 6 + 5) / 10; dot = (sz * 24 + 50) / 100; sdot = (sz * 20 + 50) / 100;
+    g->size = sz; g->n = 0; g->nd = 0; g->edge = g->bend = w->x;
+    for (const char *q = f; *q && g->n < 20; q++) {
+        int i = g->n++;
+        if (*q == '.') gi++;
+        g->c[i] = *q; g->grp[i] = (uint8_t)gi; g->x[i] = (int16_t)x;
+        g->w[i] = (int16_t)(*q == '.' ? (gi == g->ng - 1 ? sdot : dot) : gi == g->ng - 1 ? p2 : p);
+        if (*q == '.' && gi == g->ng - 2) { g->edge = x + g->w[i] / 2; g->bend = x; }   /* the dot before the kHz group */
+        if (*q != '.') g->nd++;
+        x += g->w[i];
+    }
+}
+int ui_freq_band_edge(const struct uiw *w) { struct fgc g; fg_cells(w, &g); return g.edge; }
+static int fg_step(const struct uiw *w, int x)          /* the tuning step of the kHz / Hz digit under x (0 = none) */
+{
+    struct fgc g; int st = 0, k = 0;
+    fg_cells(w, &g);
+    for (int i = 0; i < g.n; i++) {
+        if (g.c[i] == '.') continue;
+        k++;
+        if (g.grp[i] >= g.ng - 2 && x >= g.x[i] && x < g.x[i] + g.w[i]) { int e10 = g.nd - k; st = 1; while (e10-- > 0) st *= 10; }
+    }
+    return !st ? 0 : st < 10 ? 10 : st;                 /* (the 1 Hz digit: 10 Hz, the smallest step of the receiver) */
+}
+static void draw_freq_groups(const struct uiw *w, int held)
+{
+    struct fgc g; int base = w->y + w->h - 8, k = 0, p10 = 0, fb;
+    fg_cells(w, &g);
+    fb = g.ng > 3 ? UF_D44 : UF_D52;
+    for (int st = rad_step; st > 1; st /= 10) p10++;
+    if (w->bind == B_FREQ_MAIN) ui_freq_n = 0;
+    if (ui_cur == SC_BAND && w->bind == B_FREQ_MAIN) {             /* the BAND sheet is open: the band target framed (mock-up sheet_band) */
+        int cap = g.size * 74 / 100;
+        aa_rrect(w->x - 4, base - cap - 6, g.bend - w->x + 8, cap + 14, 6, ui_pal[K_SHADE], ui_pal[K_ACCENT], back(w));
+    }
+    for (int i = 0; i < g.n; i++) {
+        int big = g.grp[i] < g.ng - 1 || (g.c[i] == '.' && g.grp[i] == g.ng - 2), f = big ? fb : fb + 2, band = g.grp[i] < g.ng - 2;
+        uint16_t c = held ? ui_pal[K_DIM] : band ? ui_pal[K_ACCENT] : g.c[i] == '.' || g.grp[i] == g.ng - 1 ? ui_pal[K_DIM] : ui_pal[K_TEXT];
+        char d[2] = { g.c[i], 0 };
+        if (g.c[i] == '.' && g.grp[i] == g.ng - 1) f = fb + 2;
+        uf_text(f, g.x[i] + (g.w[i] - uf_width(f, d)) / 2, base, c, UF_BLEND, d);
+        if (g.c[i] == '.') continue;
+        if (w->bind == B_FREQ_MAIN && ui_freq_n < 16) ui_freq_x[ui_freq_n++] = g.x[i];
+        k++;
+        if (g.nd - k == p10 && w->bind == B_FREQ_MAIN && !held) gfx_rect(g.x[i] + 3, base + 5, g.w[i] - 6, 2, ui_pal[K_TEXT]);   /* the step's digit */
+    }
+}
 int ui_freq_digit_step(const struct uiw *w, int x)
 {
+    if (w->flags & UIF_GROUPS) return fg_step(w, x);
     int16_t cx[16], cw[16]; char f[16]; int n, k = 0, idx = -1, total = 0, st = 1;
     rad_freq_text(rad_hz, f, sizeof f);
     n = freq_cells(w, f, cx, cw);
@@ -246,18 +305,39 @@ static void needle_move(const struct uiw *w, int32_t pos, int full)
     needle_line(w, &g, pos, (rad_meter_shown() == MT_S && rad_s_floor() ? ui_pal[K_DIM] : ui_pal[K_ACCENT]), 0);
     shown_np = pos;
 }
+/* 20261218: the meter of home screen B (style=stack, mock-up B_waterfall_3d.png): the value in 19 px bold - the S-meter in S units only
+ * (S1..S9, S9+dB, owner 2026-12-17: no dBm, whatever the dBm setting) - over a 72 x 4 px bar with the peak (2 x 8 px) */
+#define MS_BW 72
+static void meter_stack(const struct uiw *w, int px, int pk, int full)
+{
+    static char shown[24]; static int spx = -1, spk = -1, sfl = -1;
+    char t[24]; int d = rad_dbm, fl = rad_meter_shown() == MT_S && rad_s_floor(), by = w->y + 40;
+    rad_dbm = 0; rad_meter_value_text(t, sizeof t); rad_dbm = d;
+    if (!rad_on) t[0] = 0;
+    if (!full && px == spx && pk == spk && fl == sfl && streq(t, shown)) return;
+    snprintf_(shown, sizeof shown, "%s", t); spx = px; spk = pk; sfl = fl;
+    gfx_rect(w->x, w->y, w->w, w->h, back(w));
+    uf_clip(w->x, w->y, w->x + w->w, w->y + w->h);
+    uf_text(UF_BOLD, w->x, w->y + 19, fl ? ui_pal[K_DIM] : ui_pal[K_TEXT], UF_BLEND, t);
+    uf_clip(0, 0, LCD_W, LCD_H);
+    aa_rrect(w->x, by, MS_BW, 4, 2, ui_pal[K_LINE], -1, back(w));
+    if (px > 1) aa_rrect(w->x, by, px, 4, 2, fl ? ui_pal[K_DIM] : ui_pal[K_CYAN], -1, ui_pal[K_LINE]);
+    if (pk > 1) gfx_rect(w->x + (pk < MS_BW - 2 ? pk : MS_BW - 2), by - 2, 2, 8, ui_pal[K_TEXT]);
+}
 static void meter_widget(const struct uiw *w, int full)
 {
     int32_t pos = rad_needle_q16(rad_meter_shown());
     int bx, bw, by, bh, px;
     pos = pos < 0 ? 0 : pos > MQ ? MQ : pos;
     if (w->type == W_NEEDLE) { if (rad_view_can) needle_move(w, pos, full); return; }
+    if (w->flags & UIF_STACK) bw = MS_BW; else
     bar_geo(w, &bx, &bw, &by, &bh);
     px = (int)(((int64_t)pos * bw) >> 16);
     if (px >= peak_px) { peak_px = px; t_pk = ms_now(); }          /* peak hold 1 s, then down */
     else if (ms_now() - t_pk > 1000u) { peak_px -= 5; if (peak_px < px) peak_px = px; }
     rad_bar_px = px; rad_peak_px = peak_px;
     if (!rad_view_can) return;
+    if (w->flags & UIF_STACK) { meter_stack(w, px, peak_px, full); return; }
     if (full) { bar_scale(w); shown_px = shown_pk = -1; }
     bar_move(w, px, peak_px);
 }
@@ -267,7 +347,7 @@ void ui_view_meter(int full)
     for (int i = 0; i < s->n; i++) {
         struct uiw *w = &s->w[i];
         if (w->type != W_METER && w->type != W_NEEDLE) continue;
-        if (w->type == W_METER && rad_meter_style) {
+        if (w->type == W_METER && rad_meter_style && !(w->flags & UIF_STACK)) {
             /* a "meter" widget follows the style (BAR / NEEDLE in the same rectangle); a "needle" widget is always a needle */
             struct uiw t = *w; t.type = W_NEEDLE;
             meter_widget(&t, full);
@@ -409,35 +489,45 @@ static uint8_t h3[N3D][MIF_SCOPE_BINS]; static int16_t h3fl[N3D]; static int h3_
 int rad_3d_rows = 64, rad_3d_depth = 70, rad_3d_amp = 50;   /* rows, the back's rise in % of the panel, the front's amplitude in % */
 uint32_t rad_3d_frames, rad_3d_px;
 static void h3_push(const uint8_t *l, int fl) { h3_head = (h3_head + 1) % N3D; memcpy(h3[h3_head], l, MIF_SCOPE_BINS); h3fl[h3_head] = (int16_t)fl; if (h3_n < N3D) h3_n++; }
-static void scope_3d(const struct uiw *w, int floor, const uint8_t *live)
+#define HOME3D_PARTS 4                      /* 20261218: home screen B draws its 3D surface in 4 column strips, one a scope frame (20 / s): no long pass */
+#define HOME3D_MS 200u                     /* 20261218: home screen B redraws its 3D surface 5 times a second (in HOME3D_PARTS strips): the main loop keeps
+                                            * room for the RT-core (USB, the decoders); the history still takes 10 lines a second */
+/* 20261218: [xa, xb) = the columns drawn this call (each column has its own horizon: home screen B draws its 480 x 130 panel in
+ * HOME3D_PARTS strips on as many passes, so that no pass holds the main loop long - the RT-core samples the touch panel and serves
+ * USB between passes); head / hn =
+ * the history as it was when the frame began */
+static void scope_3d(const struct uiw *w, int floor, const uint8_t *live, int xa, int xb, int head, int hn)
 {
     static int16_t horizon[LCD_W];
     static uint16_t pal3[64], rc[64], rt[64];
     uint16_t *fb = gfx_fb, bgc = ui_pal[K_SCOPE];
     int y0 = w->y, ph = w->rows < w->h ? w->rows : w->h, ybot = y0 + ph - 1, rows = rad_3d_rows < 8 ? 8 : rad_3d_rows > N3D ? N3D : rad_3d_rows;
-    int n = h3_n + 1 > rows ? rows : h3_n + 1, rise = ph * rad_3d_depth / 100, amp = ph * rad_3d_amp / 100, px = 0, last_dim = -1;
+    int n = hn + 1 > rows ? rows : hn + 1, rise = ph * rad_3d_depth / 100, amp = ph * rad_3d_amp / 100, px = 0, last_dim = -1;
     int32_t g = 4096, gsum = 0, gk[N3D], kl = (255 << 16) / (2 * rad_range_db());       /* level per bin unit, Q16 (no divide a pixel) */
+    int mk = (w->flags & UIF_3D) != 0, mx = w->w / 2; uint16_t mkd = RGB(0x7A, 0x55, 0x10);   /* 20261218: marker column (home screen B), dark amber below its accent ridge */
     for (int k = 0; k < rows; k++) { gk[k] = gsum; gsum += g; g = g * 93 / 100; }        /* depth of row k: sum of 0.93^i (Q12; v04: 0.95 -> 0.93, deeper) */
     for (int i = 0; i < 64; i++) pal3[i] = wfc[48 + i * 207 / 63];                     /* the colour map from its blue part up */
     bgc = aa_mix(pal3[0], 0, 3);                                                      /* the sky: almost black, a hint of the floor's blue (any theme) */
-    for (int x = 0; x < w->w; x++) horizon[x] = (int16_t)(ybot + 1);
+    if (w->flags & UIF_3D) bgc = ui_pal[K_BG];                                         /* (20261218, home screen B: the sky = the screen) */
+    for (int x = xa; x < xb; x++) horizon[x] = (int16_t)(ybot + 1);
     for (int k = 0; k < n; k++) {                                                       /* front (live) to back */
-        const uint8_t *b = k ? h3[(h3_head - (k - 1) + N3D) % N3D] : live;
-        int rfl = k ? h3fl[(h3_head - (k - 1) + N3D) % N3D] : floor;     /* v03: each history row with the floor it was taken with (radio v02: keyed in
+        const uint8_t *b = k ? h3[(head - (k - 1) + N3D) % N3D] : live;
+        int rfl = k ? h3fl[(head - (k - 1) + N3D) % N3D] : floor;     /* v03: each history row with the floor it was taken with (radio v02: keyed in
                                                                          * 3D, the receive rows drawn with the transmit scale - and later the transmit
                                                                          * rows with the receive one - turned the whole surface yellow / red) */
         int32_t d = gk[rows - 1] ? (int32_t)(((int64_t)gk[k] << 12) / gk[rows - 1]) : 0; /* 0 front .. 4096 back */
         int base = ybot - (int)(((int64_t)rise * d) >> 12), a = amp - (int)(((int64_t)amp * 2 * d) >> 14);   /* the back: half the amplitude */
         int dim = 16 - (int)((7 * (int64_t)d) >> 12), a8 = (a << 8) / 255;            /* older rows slightly darker: 16 .. 9 (v04: .. 9) */
         int rw = w->w - (int)(((int64_t)w->w * 2 * d) >> 14), xo = (w->w - rw) / 2;  /* v04 (owner): a vanishing point - the row's width 100 % at the front .. 50 % at the back, centred (a trapezoid) */
-        uint32_t bstep = rw > 0 ? (uint32_t)(MIF_SCOPE_BINS << 16) / (uint32_t)rw : 0, bpos = 0;
-        uint16_t *col = fb + w->x + xo;
+        int xs = xo > xa ? xo : xa, xe = xo + rw < xb ? xo + rw : xb;
+        uint32_t bstep = rw > 0 ? (uint32_t)(MIF_SCOPE_BINS << 16) / (uint32_t)rw : 0, bpos = (uint32_t)(xs - xo) * bstep;
+        uint16_t *col = fb + w->x + xs;
         if (base < y0) break;
         if (dim != last_dim) {                                                          /* this depth's colours: fill, ridge (one table a row) */
             for (int i = 0; i < 64; i++) { uint16_t c = dim < 16 ? aa_mix(pal3[i], 0, dim) : pal3[i]; rc[i] = c; rt[i] = aa_mix(0xFFFF, c, 3); }   /* (ridge: 3/16 white over the fill) */
             last_dim = dim;
         }
-        for (int x = xo; x < xo + rw; x++, col++, bpos += bstep) {
+        for (int x = xs; x < xe; x++, col++, bpos += bstep) {
             int bi = (int)(bpos >> 16), lev = (((int)b[bi < MIF_SCOPE_BINS ? bi : MIF_SCOPE_BINS - 1] - rfl) * kl) >> 16, top, hz = horizon[x];
             uint16_t c, *q;
             lev = lev < 0 ? 0 : lev > 255 ? 255 : lev;
@@ -446,20 +536,25 @@ static void scope_3d(const struct uiw *w, int floor, const uint8_t *live)
             if (top >= hz) continue;                                                    /* hidden behind something nearer */
             c = rc[lev >> 2];
             q = col + top * LCD_W;
-            *q = rt[lev >> 2]; q += LCD_W;
+            if (mk && x == mx) { *q = ui_pal[K_ACCENT]; c = mkd; }                      /* 20261218: the tuned frequency, a column of its own in every row */
+            else if (mk && (x == mx - 1 || x == mx + 1)) { *q = aa_mix(rt[lev >> 2], 0, 6); c = aa_mix(c, 0, 6); }   /* (its edges darkened: visible on any colour of the map) */
+            else *q = rt[lev >> 2];
+            q += LCD_W;
             for (int y = top + 1; y < hz; y++, q += LCD_W) *q = c;
             px += hz - top;
             horizon[x] = (int16_t)top;
         }
         if (k & 1) m_radio_sample();                                  /* (v03: every 2nd row, was 8th: keyed in 3D the FD 31 keep-alive gap reached 131 ms) */
     }
-    for (int x = 0; x < w->w; x++) { uint16_t *q = fb + y0 * LCD_W + w->x + x; for (int y = y0; y < horizon[x]; y++, q += LCD_W) *q = bgc; }   /* the sky */
-    gfx_rect(w->x + w->w / 2, ybot - 3, 1, 4, ui_pal[K_ACCENT]);                        /* the receive frequency at the front */
+    for (int x = xa; x < xb; x++) { uint16_t *q = fb + y0 * LCD_W + w->x + x; for (int y = y0; y < horizon[x]; y++, q += LCD_W) *q = bgc; }   /* the sky */
+    if (xb < w->w) { rad_3d_cols = px; return; }
+    if (!mk) gfx_rect(w->x + w->w / 2, ybot - 3, 1, 4, ui_pal[K_ACCENT]);                     /* the receive frequency at the front */
     rad_3d_cols = px; rad_3d_hidden = 0; rad_3d_frames++; rad_3d_px = (uint32_t)px;
 }
 static void scope_empty(const struct uiw *w)
 {
     int h = w->rows < w->h ? w->rows : w->h;
+    if (w->flags & UIF_3D) { gfx_rect(w->x, w->y, w->w, w->h, ui_pal[K_BG]); return; }   /* (20261218: home screen B: sky until the first frame) */
     gfx_rect(w->x, w->y, w->w, h, ui_pal[K_SCOPE]);
     grid(w, h);
     gfx_rect(w->x + w->w / 2, w->y, 1, h, ui_pal[K_ACCENT]);
@@ -474,7 +569,7 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
     static uint32_t acc[MIF_SCOPE_BINS], t_push;
     static uint8_t accmax[MIF_SCOPE_BINS], live[MIF_SCOPE_BINS];
     static int32_t sm[MIF_SCOPE_BINS];
-    int push, sp = rad_scope3d ? rad_3d_speed : rad_wf_speed;
+    int is3d = rad_scope3d || (w && (w->flags & UIF_3D)), push, sp = is3d ? rad_3d_speed : rad_wf_speed;   /* (20261218: style=3d = always 3D) */
     for (int i = 0; i < MIF_SCOPE_BINS; i++) {                     /* the live trace (smoothed) and the pending history line */
         int32_t v = (int32_t)bins[i] << 8;
         if (!sm_ok || !rad_scope_smooth) sm[i] = v; else sm[i] += (v - sm[i]) >> rad_scope_smooth;
@@ -494,12 +589,19 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
     }
     if (!rad_view_can || !draw || !w) return;
     if (wfc_key != (rad_theme | rad_wfmap << 4)) wfc_init();
-    if (last3d != rad_scope3d) { last3d = rad_scope3d; scope_empty(w); }
+    if (last3d != is3d) { last3d = is3d; scope_empty(w); }
     rad_scope_drawn++; rad_scope_t_draw = t;
-    if (rad_scope3d) {                                              /* v09: the 3D surface (<= 10 / s) over the 2D waterfall */
+    if (is3d) {                                                     /* v09: the 3D surface (<= 10 / s) over the 2D waterfall */
         static uint32_t t3d;
         int h3d = w->rows < w->h ? w->rows : w->h;
-        if (t - t3d >= 100u || push) { if (t - t3d >= 100u) { t3d = t; scope_3d(w, floor, live); } if (push) waterfall_2d(w, hist[hist_head], floor); }
+        if (w->flags & UIF_3D) {                                    /* 20261218 home screen B: the frame in strips on several passes (scope_3d) */
+            static int part, head3, n3, fl3; static uint8_t live3[MIF_SCOPE_BINS];
+            if (!part) { if (t - t3d < HOME3D_MS) return; t3d = t; memcpy(live3, live, sizeof live3); fl3 = floor; head3 = h3_head; n3 = h3_n; }
+            scope_3d(w, fl3, live3, w->w * part / HOME3D_PARTS, w->w * (part + 1) / HOME3D_PARTS, head3, n3);
+            if (++part < HOME3D_PARTS) return;
+            part = 0;
+        }
+        else if (t - t3d >= 100u || push) { if (t - t3d >= 100u) { t3d = t; scope_3d(w, floor, live, 0, w->w, h3_head, h3_n); } if (push) waterfall_2d(w, hist[hist_head], floor); }
         else return;
         (void)h3d;
     }
@@ -509,6 +611,41 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
     if (rad_scope_us > rad_scope_us_max) rad_scope_us_max = rad_scope_us;
 }
 
+/* 20261218: a filter tile's pass band to scale (mock-up sheet_filter.png): axis 120 px for the widest filter of the mode + 1/15, the
+ * carrier (0) at the vertical tick; a trapezoid 36 px high, 3 px slopes; the filter in use in the accent */
+static void khz_label(int hz, char *o, int cap, const char *u)
+{
+    int a = hz < 0 ? -hz : hz;
+    if (a % 1000) snprintf_(o, cap, "%s%d.%d%s", hz < 0 ? "-" : hz > 0 && !*u ? "+" : "", a / 1000, a % 1000 / 100, u);
+    else snprintf_(o, cap, "%s%d%s", hz < 0 ? "-" : "", a / 1000, u);
+}
+static void fil_diagram(const struct uiw *w, int on)
+{
+    int lo1, hi1, lo, hi, k = rad_fil_edges(rad_mode, 1, &lo1, &hi1), bx = w->x + 15, by = w->y + 148, amin, amax, xl, xh, x0;
+    char s[16];
+    uint16_t fill = on ? RGB(0x5A, 0x3F, 0x0C) : ui_pal[K_FILL], line = on ? ui_pal[K_ACCENT] : ui_pal[K_CYAN];
+    if (!k) return;
+    rad_fil_edges(rad_mode, w->barg + 1, &lo, &hi);
+    amax = hi1 + hi1 / 15; amin = k == 2 ? -amax : 0;
+#define FX(hz) (bx + (int)((int64_t)((hz) - amin) * 120 / (amax - amin)))
+    x0 = FX(0); xl = FX(lo); xh = FX(hi);
+    gfx_rect(bx, by, 120, 1, ui_pal[K_DIM]);
+    gfx_rect(x0, by - 46, 1, 52, ui_pal[K_DIM]);
+    for (int y = by - 36; y < by; y++) {                           /* the trapezoid's inside, row by row */
+        int d = (y - (by - 36)) * 6 / 36, a = xl + 3 - d, b = xh - 3 + d;
+        if (b > a) gfx_rect(a, y, b - a, 1, fill);
+    }
+    aa_clip(w->x, w->y, w->x + w->w, w->y + w->h);
+    aa_line((xl - 3) * 16 + 8, by * 16 + 8, (xl + 3) * 16 + 8, (by - 36) * 16 + 8, line);
+    aa_line((xl + 3) * 16 + 8, (by - 36) * 16 + 8, (xh - 3) * 16 + 8, (by - 36) * 16 + 8, line);
+    aa_line((xh - 3) * 16 + 8, (by - 36) * 16 + 8, (xh + 3) * 16 + 8, by * 16 + 8, line);
+    aa_clip(0, 0, LCD_W, LCD_H);
+    if (k == 2) khz_label(-hi1, s, sizeof s, ""); else snprintf_(s, sizeof s, "0");
+    uf_text(F_SMALL, FX(k == 2 ? -hi1 : 0) - uf_width(F_SMALL, s) / 2, by + 16, ui_pal[K_DIM], UF_BLEND, s);
+    khz_label(hi1, s, sizeof s, " kHz");
+    { int tw = uf_width(F_SMALL, s), xr = FX(hi1) - tw / 2; if (xr + tw > w->x + w->w - 4) xr = w->x + w->w - 4 - tw; uf_text(F_SMALL, xr, by + 16, ui_pal[K_DIM], UF_BLEND, s); }
+#undef FX
+}
 /* ---------------------------------------------------------------- one widget */
 void ui_draw_widget(const struct uiw *cw, int full)
 {
@@ -553,7 +690,7 @@ void ui_draw_widget(const struct uiw *cw, int full)
     }
     h = hash(t, h);
     h = hashi(hashi(hashi(hashi(h, st), on), rad_theme), rad_on);
-    if (w->type == W_FREQ) h = hashi(hashi(h, rad_step), mif_held());
+    if (w->type == W_FREQ) { uint64_t d = rad_disp_hz(); h = hashi(hashi(hashi(hashi(h, rad_step), mif_held()), (int)(uint32_t)d), (int)(d >> 32)); }
     if (!full && h == w->sig) return;
     w->sig = h;
     if (!rad_view_can) return;
@@ -569,6 +706,20 @@ void ui_draw_widget(const struct uiw *cw, int full)
         break; }
     case W_SEP: gfx_rect(w->x, w->y, w->w, w->h, PC(w->fg)); break;
     case W_LABEL:
+        if (w->bind == B_BATT) {                                    /* 20261218 (owner): the battery instead of the RX tag: "87%" + a glyph
+                                                                     * (outline, fill = the level; charging: the fill cyan with a "+"); no pack:
+                                                                     * the supply's name ("DC" / "USB") and no glyph */
+            int n = (int)strlen(t), chg = n && t[n - 1] == '+', gx = w->x + w->w - 22, gy = w->y + (w->h - 10) / 2;
+            if (chg) t[n - 1] = 0;
+            gfx_rect(w->x, w->y, w->w, w->h, back(w));
+            if (st < 0) { text_in(w, w->x, w->y, w->w, w->h, t, ui_pal[K_DIM], w->font, 2); break; }
+            text_in(w, w->x, w->y, w->w - 24, w->h, t, st <= 15 ? ui_pal[K_ACCENT] : ui_pal[K_DIM], w->font, 2);
+            frame(gx, gy, 18, 10, ui_pal[K_DIM]);
+            gfx_rect(gx + 18, gy + 3, 2, 4, ui_pal[K_DIM]);
+            if (st > 0) gfx_rect(gx + 2, gy + 2, (14 * st + 50) / 100 > 0 ? (14 * st + 50) / 100 : 1, 6, chg ? ui_pal[K_CYAN] : st <= 15 ? ui_pal[K_ACCENT] : ui_pal[K_TEXT]);
+            if (chg) { gfx_rect(gx + 6, gy + 4, 6, 2, ui_pal[K_BG]); gfx_rect(gx + 8, gy + 2, 2, 6, ui_pal[K_BG]); }
+            break;
+        }
         if (w->bind == B_TX) {                                      /* v12: the TX / TUNE key: red while transmitting, dim while TX is not enabled */
             gfx_rect(w->x, w->y, w->w, w->h, back(w));
             if (st == 2) { aa_rrect(w->x + 1, w->y + 2, w->w - 2, w->h - 4, 4, RGB(0xD8, 0x10, 0x10), -1, back(w)); text_in(w, w->x, w->y, w->w, w->h, t, RGB(0xFF, 0xFF, 0xFF), w->font, 1); }
@@ -581,6 +732,7 @@ void ui_draw_widget(const struct uiw *cw, int full)
         break;
     case W_FREQ:
         gfx_rect(w->x, w->y, w->w, w->h, back(w));
+        if (w->flags & UIF_GROUPS) { if (t[0]) draw_freq_groups(w, w->bind == B_FREQ_MAIN && (!rad_on || mif_held())); break; }
         if (t[0]) draw_freq(w, t, w->bind == B_FREQ_MAIN && (!rad_on || mif_held()));   /* (dim: held, or the receiver not running) */
         break;
     case W_VFOTAG: {
@@ -591,6 +743,13 @@ void ui_draw_widget(const struct uiw *cw, int full)
         break; }
     case W_KEY: {
         int ctx = w->flags & 1;
+        if (w->flags & UIF_CHIP) {                                  /* 20261218: a value chip (home screen B): radius 6, the value in 19 px bold (14 px when wider) */
+            uint16_t fg = rad_on ? PC(w->fg) : ui_pal[K_DIM]; int f = uf_width(UF_BOLD, t) > w->w - 8 ? F_LABEL : F_BOLD;
+            aa_rrect(w->x, w->y, w->w, w->h, 6, PC(w->bg), w->bd != UI_NONE ? (int32_t)PC(w->bd) : -1, ui_pal[K_BG]);
+            if (w->bd != UI_NONE) aa_rrect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, 5, PC(w->bg), PC(w->bd), PC(w->bd));
+            text_in(w, w->x, w->y, w->w, w->h, t, fg, f, 1);
+            break;
+        }
         uint16_t bg = on ? (rad_night ? ui_pal[K_TEXT] : ui_pal[K_ACCENT]) : PC(w->bg), fg = on ? ui_pal[K_BG] : ctx ? ui_pal[K_ACCENT] : PC(w->fg);
         if (!rad_on && w->tap != A_MENU && w->tap != A_BACK && !on) fg = ui_pal[K_DIM];
         {   /* a rounded key (radius 4, anti-aliased corners); the context key with a 2 px accent ring */
@@ -601,6 +760,20 @@ void ui_draw_widget(const struct uiw *cw, int full)
         text_in(w, w->x, w->y, w->w, w->h, t, fg, w->font, 1);
         break; }
     case W_TILE: {                                                  /* lines split at '|': the first in the label font, the rest small */
+        if (w->flags & UIF_CHIP) {                                  /* 20261218: a sheet tile (BAND / MODE / FILTER sheets, mock-ups sheet_*.png) */
+            char *l2 = t; int c = w->y + w->h / 2, f1, b1, b2, on1 = st == 1;
+            uint16_t bg = on1 ? ui_pal[K_SHADE] : st == 2 ? ui_pal[K_SEL] : PC(w->bg), c1 = on1 ? ui_pal[K_ACCENT] : PC(w->fg), c2 = on1 ? ui_pal[K_TEXT] : ui_pal[K_DIM];
+            while (*l2 && *l2 != '|') l2++;
+            if (*l2) *l2++ = 0;
+            aa_rrect(w->x, w->y, w->w, w->h, 6, bg, on1 ? (int32_t)ui_pal[K_ACCENT] : st == 2 ? (int32_t)ui_pal[K_DIM] : -1, ui_pal[K_BG]);
+            if (on1) aa_rrect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, 5, bg, ui_pal[K_ACCENT], ui_pal[K_ACCENT]);
+            if (w->flags & UIF_FIL) { f1 = F_HUGE; b1 = w->y + 50; b2 = w->y + 72; }
+            else { f1 = uf_width(UF_BOLD, t) > w->w - 8 ? F_LABEL : UF_BOLD; b1 = *l2 ? c - 2 : c + uf_cap(f1) / 2; b2 = c + 15; }
+            uf_text(f1, w->x + (w->w - uf_width(f1, t)) / 2, b1, c1, UF_BLEND, t);
+            if (*l2) uf_text(F_SMALL, w->x + (w->w - uf_width(F_SMALL, l2)) / 2, b2, c2, UF_BLEND, l2);
+            if (w->flags & UIF_FIL) fil_diagram(w, on1);
+            break;
+        }
         uint16_t bg = st == 1 || on ? ui_pal[K_KEYON] : st == 2 ? ui_pal[K_SEL] : PC(w->bg);
         int big = w->font == F_BIG;                                 /* 20261216v05 (owner: bigger FUNCTION tile texts): font=big = first line big, the
                                                                      * rest in the label font, the block centred vertically; the MENU tiles (no font=) as before */

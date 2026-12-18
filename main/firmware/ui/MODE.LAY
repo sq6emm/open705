@@ -1,0 +1,21 @@
+# Mode picker of home screen B (docs/ui_proposal/png/sheet_mode.png): opened by a tap on the mode chip. The header stays live; 10 tiles
+# (the mode in use marked). Tap = that mode and back home; the chip again, EXIT = closed; MULTI moves, push = take.
+screen MODE
+label  utc    4   0   90  22 bind=utc fg=dim font=small
+label  vin    250 0   70  22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  txpwr  322 0   60  22 bind=txpwr fg=dim align=r font=small
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+freq   f      8   22  324 52 bind=freq.main style=groups tap=sheet:BAND hold=freq.entry
+key    mode   336 26  64  44 text= bind=mode bg=shade bd=accent fg=accent style=chip tap=sheet:MODE
+key    fil    404 26  64  44 text= bind=filter.w bg=sel bd=none style=chip tap=sheet:FILTER
+sep    s1     0   76  480 1
+tile   m0    8   84  88  87 bind=mode.tile:0 bg=sel bd=none style=chip tap=mode.set:0
+tile   m1    102 84  88  87 bind=mode.tile:1 bg=sel bd=none style=chip tap=mode.set:1
+tile   m2    196 84  88  87 bind=mode.tile:2 bg=sel bd=none style=chip tap=mode.set:2
+tile   m3    290 84  88  87 bind=mode.tile:3 bg=sel bd=none style=chip tap=mode.set:3
+tile   m4    384 84  88  87 bind=mode.tile:4 bg=sel bd=none style=chip tap=mode.set:4
+tile   m5    8   177 88  87 bind=mode.tile:5 bg=sel bd=none style=chip tap=mode.set:5
+tile   m6    102 177 88  87 bind=mode.tile:6 bg=sel bd=none style=chip tap=mode.set:6
+tile   m7    196 177 88  87 bind=mode.tile:7 bg=sel bd=none style=chip tap=mode.set:7
+tile   m8    290 177 88  87 bind=mode.tile:8 bg=sel bd=none style=chip tap=mode.set:8
+tile   m9    384 177 88  87 bind=mode.tile:9 bg=sel bd=none style=chip tap=mode.set:9

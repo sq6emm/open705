@@ -168,13 +168,18 @@ static void widget_act(int i, int x, int y, int is_long)
         if (is_long || k >= w->rows || it >= rad_menu_count()) return;
         rad_sel = it;
         rad_menu_do(it, x < w->x + w->w / 3 ? -1 : 1);
+    } else if (w->type == W_FREQ && (w->flags & UIF_GROUPS) && !(is_long && w->hold)) {   /* 20261218: the band target = tap=, the kHz / Hz digits = the step */
+        int st;
+        if (!rad_on) { rad_ui_start(); return; }
+        if (w->tap && x < ui_freq_band_edge(w)) ui_action(w->tap, w->targ, is_long);
+        else if (w->bind == B_FREQ_MAIN && (st = ui_freq_digit_step(w, x)) != 0) rad_step = st;
     } else if (w->type == W_FREQ && !(is_long && w->hold) && !w->tap) {
         int st;
         if (!rad_on) { rad_ui_start(); return; }
         if (w->bind == B_FREQ_MAIN && (st = ui_freq_digit_step(w, x)) != 0) rad_step = st;
     } else {
         int a = is_long && w->hold ? w->hold : w->tap, arg = is_long && w->hold ? w->harg : w->targ;
-        if (a == A_BAND_GO && w->bind == B_BANDTILE) arg = w->barg;
+        if (a == A_BAND_GO && (w->bind == B_BANDTILE || w->bind == B_BANDSHEET)) arg = w->barg;
         ui_na_text = w->text[0] ? w->text : "This";
         ui_action(a, arg, is_long);
     }
@@ -224,7 +229,8 @@ static void pkey_act(int bit, int is_long)
         else if (ui_cur == SC_MENU) ui_action(A_GROUP_OPEN, rad_sel, 0);
         else if (ui_cur == SC_GROUP) rad_menu_do(rad_sel, 1);
         else set_edit_ok();
-    } else if (bit == 1 && !is_long && ui_cur == SC_FUNC) rad_fn_go(rad_sel);    /* v24: MULTI push on the FUNCTION tiles = the selected one */
+    } else if (bit == 1 && !is_long && (ui_cur == SC_MODE || ui_cur == SC_FIL)) ui_action(ui_cur == SC_MODE ? A_MODE_SET : A_FIL_SET, ui_cur == SC_MODE ? rad_sel : rad_sel + 1, 0);   /* 20261218: MULTI push on a picker = take the selection */
+    else if (bit == 1 && !is_long && ui_cur == SC_FUNC) rad_fn_go(rad_sel);    /* v24: MULTI push on the FUNCTION tiles = the selected one */
     else if (bit == 1 && !is_long && (ui_cur == ui_home || ui_cur == SC_SCOPE || ui_cur == SC_MAIN || ui_cur == SC_ANALOG || ui_cur == SC_DUAL)) ui_action(A_MPOP, 0, 0);   /* v24: the MULTI pop-up: open / next row / closed after the last */
     else if (bit == 1 && !is_long) rad_say("MULTI: nothing to set on this screen");
     else if (bit == 10 && rad_mpop) rad_mpop_close();               /* v24: EXIT closes the MULTI pop-up */
@@ -321,6 +327,8 @@ void rad_ui_input(uint32_t t)
             s2 = s2 < 0 ? 0 : s2 >= n ? n - 1 : s2;
             rad_sel = s2; rad_menu_page = s2 / 5; rad_menu_do(s2, 1);
         }
+        else if (ui_cur == SC_MODE) rad_sel = (rad_sel + a % MIF_NMODES + MIF_NMODES) % MIF_NMODES;   /* 20261218: the pickers */
+        else if (ui_cur == SC_FIL) rad_sel = (rad_sel + a % 3 + 3) % 3;
         else if (ui_cur == SC_FUNC) rad_sel = (rad_sel + a % RAD_FN_N + RAD_FN_N) % RAD_FN_N;   /* v24: the FUNCTION tile selection */
         else if (ui_cur == ui_home || ui_cur == SC_SCOPE || ui_cur == SC_MAIN || ui_cur == SC_ANALOG || ui_cur == SC_DUAL) { if (rad_mpop) rad_mpop_turn(a); else rad_multi_tune(a); }   /* v02: pop-up open = its value; closed = tune by the MULTI step (a turn never opens it) */
         else rad_say("MULTI: nothing to set on this screen");
@@ -454,6 +462,8 @@ static void text_rows_build(void)
     struct uiscr *s = &ui_scr[ui_cur];
     for (int r = 0; r < NROW; r++) rt[r][0] = 0;
     if (ui_cur == SC_BAND) { snprintf_(rt[0], sizeof rt[0], "BAND  tap = go; band in use = next stack"); }
+    else if (ui_cur == SC_MODE) snprintf_(rt[0], sizeof rt[0], "MODE  tap = take");             /* 20261218: the pickers of home screen B */
+    else if (ui_cur == SC_FIL) snprintf_(rt[0], sizeof rt[0], "FILTER  tap = take");
     else if (ui_cur == SC_MENU) {                                   /* row 0 the title, rows 1.. the groups */
         snprintf_(rt[0], sizeof rt[0], "MENU  %s", set_dirty ? "(changed)" : "");
         for (int g = 0; g < set_ngroups() && g + 1 < NROW; g++) {
@@ -502,7 +512,7 @@ static void text_rows_build(void)
                   rad_muted ? " MUTE" : "");
     }
     if (ui_cur == SC_MENU) return;
-    if (rad_on) rad_freq_text(rad_hz, rt[1], sizeof rt[1]);
+    if (rad_on) rad_freq_groups(rad_disp_hz(), rt[1], sizeof rt[1]);   /* (20261218: as the screen shows it, 1 Hz in groups of three) */
     ui_bind_text(B_SCOPE_HDR, 1, b, sizeof b); snprintf_(rt[2], sizeof rt[2], "%s", b);   /* row 2: the scope header */
     {   /* row 7: the meter's value label | the knob label (08L) */
         char ml[24], kb[24];
@@ -516,7 +526,11 @@ static void text_rows_build(void)
     }
     {   /* row 3: the labels of the screen's keys, left to right */
         int n = 0;
-        for (int i = 0; i < s->n && n < LCD_COLS; i++) if (s->w[i].type == W_KEY) n += snprintf_(rt[3] + n, LCD_COLS + 1 - n, "%s%s", n ? " " : "", s->w[i].text);
+        for (int i = 0; i < s->n && n < LCD_COLS; i++) if (s->w[i].type == W_KEY) {
+            char kb[24] = "";                                       /* (20261218: a value chip has no text: its value) */
+            if (!s->w[i].text[0] && s->w[i].bind > B_TEXT) ui_bind_text(s->w[i].bind, s->w[i].barg, kb, sizeof kb);
+            n += snprintf_(rt[3] + n, LCD_COLS + 1 - n, "%s%s%s", n ? " " : "", s->w[i].text, kb);
+        }
     }
     ui_bind_text(B_INFO, 0, b, sizeof b); snprintf_(rt[5], sizeof rt[5], "%s", rad_on || rad_msg[0] ? b : "");
     {

@@ -4,6 +4,9 @@ Revision 2 (owner feedback the same day: "I like the design"): the VFO chip is g
 the frequency fits every value up to 999.999.999.999 Hz (section 2, Frequency).
 
 Status: PROPOSAL for the owner to look at. Nothing here is implemented; no firmware file was changed.
+Update 2026-12-18: variant B is implemented in the product firmware (emulator only so far): main/firmware/ui/MAIN.LAY, BAND.LAY,
+MODE.LAY, FILTER.LAY, main/firmware/app/view.c. Owner changes after the mock-ups: no span / line rate on the home screen, the
+battery instead of the RX tag, no TX tag, S units only, the classic multi-colour waterfall map.
 Viewable canvas (private to the owner): https://claude.ai/artifact/PyuE3bmiaSyw8cwFkCD3Xh
 Local: open `index.html`, or the files in `png/` (1:1, 480 x 272), `png2x/` (2x, nearest neighbour) and `svg/`.
 

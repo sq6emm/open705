@@ -1,38 +1,25 @@
-# 01 Main - the owner's design docs/ui_ref/Main.dc.html, halved to 480 x 272. Format: docs/UI_LAYOUT_FORMAT.md
-# <type> <id> <x> <y> <w> <h> [key=value ...]
+# Home screen B (owner 2026-12-17: the default home screen), docs/ui_proposal/README.md + png/B_waterfall_3d.png (the generator
+# gen_mockups.mjs holds the coordinates). Format: docs/UI_LAYOUT_FORMAT.md. Owner decisions: no BAND / MODE / FILTER keys - the amber
+# MHz (GHz.MHz) digits open the BAND sheet, the mode chip the mode picker, the filter chip the filter picker, every control shows its
+# value; no VFO chip, no band name; S-meter in S units only; no TX tag; the battery where the mock-up had RX; no span / line rate
+# (owner 2026-12-18); the 3D waterfall in the classic multi-colour map with the tuned frequency as a marked column.
 screen MAIN
-# status bar: tap an item to change it, hold for the second function
-label  mode   4   0  34 22 bind=mode tap=mode.next hold=mode.prev font=small
-label  fil    38  0  62 22 bind=filter fg=dim tap=fil.next hold=fil.prev font=small
-label  agc    100 0  44 22 bind=agc fg=dim tap=agc.next hold=agc.off font=small
-label  pamp   144 0  70 22 bind=pamp fg=dim on=pre tap=pre hold=att font=small
-label  flags  214 0  60 22 bind=flags on=mute tap=nb hold=nr font=small
-label  vin    274 0  36 22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
-label  iin    312 0  64 22 bind=iin fg=dim align=r tap=meter.sel:8 font=small
-label  utc    378 0  52 22 bind=utc align=r font=small
-# v12: the TX key (tap = transmit in the receiver's mode / back to receive, hold = TUNE); red while transmitting. v04: 50 px in the
-# corner (was 44), TUNE only after a 1 s hold; while transmitting ANY touch, panel key, POWER or mic PTT edge stops it
-label  tx     430 0  50 22 bind=tx tap=tx hold=tune font=small
-sep    s1     0   22 480 1
-# VFO, step, RIT; the big frequency (tap a digit = the step, hold = direct entry)
-vfotag vfo    4   29 48 18 bind=vfo tap=vfo.swap hold=vfo.copy
-label  step   4   50 54 16 bind=step fg=dim tap=step.next hold=step.prev font=small
-label  rit    4   68 54 14 bind=rit fg=dim font=small
-freq   f      60  24 420 58 bind=freq.main font=dig_l align=r hold=freq.entry
-label  info   60  84 306 16 bind=info fg=dim tap=vfo.swap
-# meter strip (tap = next meter, hold = BAR / NEEDLE)
-meter  m      0   102 480 30
-# scope strip: the frequency scale on top, spectrum 50 px, waterfall 36 rows
-sep    s2     0   132 480 1
-label  lo     2   133 90 15 bind=scope.lo fg=dim
-label  hdr    92  133 296 15 bind=scope.hdr fg=dim align=c
-label  hi     388 133 90 15 bind=scope.hi fg=dim align=r
-scope  sc     0   148 480 86 spec=50
-# three keys (v07, owner: no MUTE key on the main page - mute is on the FUNCTION tiles, the QUICK list and the menu; 20261216v04,
-# owner: no knob label "AF 51" on the home screens - the knob popup shows the value, the AF/RF-SQL push changes the function;
-# 20261216v04, owner: no MENU and SCOPE keys - the physical MENU and M.SCOPE keys are just below them; MENU held only opens
-# the menu (20261216v05, owner; receiver off / on: MENU > Receiver), scope.3d on the FUNCTION tiles and the SCOPE screen's MAIN key held), spread over the width: 155 + 155 + 154 px,
-# 4 px margins and gaps, y 236..271 (36 px: taller, easier to hit)
-key    k2     4   236 155 36 text=BAND tap=screen:BAND hold=band.stack
-key    k3     163 236 155 36 text=MODE tap=mode.next hold=mode.prev
-key    k4     322 236 154 36 text=FILTER tap=fil.next hold=fil.prev
+# status row (11 px, dim): UTC (when a time source exists), supply, RF power setting, battery
+label  utc    4   0   90  22 bind=utc fg=dim font=small
+label  vin    250 0   70  22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  txpwr  322 0   60  22 bind=txpwr fg=dim align=r font=small
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+# the frequency at 1 Hz in groups of three; tap on the amber digits = BAND sheet, on a kHz / Hz digit = the step; hold = direct entry
+freq   f      8   22  324 52 bind=freq.main style=groups tap=sheet:BAND hold=freq.entry
+# the two value chips (64 x 44 px)
+key    mode   336 26  64  44 text= bind=mode bg=sel bd=none style=chip tap=sheet:MODE
+key    fil    404 26  64  44 text= bind=filter.w bg=sel bd=none style=chip tap=sheet:FILTER
+# the S-meter: the value (S units only) over a short bar; tap or hold = the next meter (Po, SWR, ...)
+meter  m      8   80  120 48 style=stack hold=meter.next
+# the 3D waterfall (always 3D here; tap = tune, double tap = zoom, hold + drag = zoom) and its scale
+scope  sc     0   128 480 130 spec=130 style=3d
+label  t0     2   258 90  14 bind=scope.tick:0 fg=dim font=small
+label  t1     75  258 90  14 bind=scope.tick:1 fg=dim align=c font=small
+label  t2     195 258 90  14 bind=scope.tick:2 fg=accent align=c font=small
+label  t3     315 258 90  14 bind=scope.tick:3 fg=dim align=c font=small
+label  t4     388 258 90  14 bind=scope.tick:4 fg=dim align=r font=small
