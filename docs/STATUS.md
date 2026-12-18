@@ -2857,3 +2857,15 @@ other agent's; this goes into the next image).
   the sub-CPU link is up and fails the tune visibly when it is unknown (rx.c sub_ver_cache). Possibly part of the owner's VHF trouble.
 - Tests: ifdsp check.sh 136/136; fw suites 191/191 on v09. Emulator :8099 then the radio; radio muted after the install.
 - Open: VHF / UHF S-meter calibration (reads high, owner) - Siglent TG or the HP 8642B; FM with real modulation on the HP.
+
+## 2026-12-18 night: 20261218v15 on the radio - home screen B, split / RIT / dTX / XFC, Q65 submodes, time sources, FM fixed
+
+- v13: FM atan2 discriminator + 300 Hz high-pass (the noise detector keeps the old value), 7E 03 FM de-emphasis at every
+  receiver start, the sub-CPU version cached (missed FD 01 answers: VHF tunes without the LO, TX arm refused "sub-CPU").
+- Merged: home screen B (3D waterfall; value chips; MHz digits = BAND; message line; SPLIT / RIT / XFC indicator), Q65 15A-C /
+  30A-D / 60A-E (dgq65 stored), UTC sources GPS / NTP / DCF77 / e-CzasPL (MENU > Time, API 0.9, docs/API.md 19), split / RIT /
+  dTX / XFC with CI-V 0F / 07 / 25 / 26 / 21 (docs/API.md 20), bootloader 0.5 sources (not released, not on the radio).
+- Emulator suites: the receive-only rule is a memory-read hook on rad_txboot (the entry hook on radio_rx_started stopped firing
+  on the merged build: TX came on, MICBS drove DMSTB, 14 / 19 suites red).
+- Tests: ifdsp 136/136; fw 226/226 (19 suites). Radio: v15 runs, 0 speaker drops/s, screenshot out/radio_shots/v15_home.png.
+- Open: FM noise byte reads 0 on the radio; VHF S-meter floor calibration (HP 8642B); morning report docs/MORNING_2026-12-18.md.
