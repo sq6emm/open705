@@ -334,3 +334,103 @@ def status_assemble(bytes_):
             sh = 20 - 4 * idx
             w = (w & ~(15 << sh)) | (nib << sh)
     return pub
+
+
+# ------------------------------------------------------------------ wide IQ (docs/BANDWIDTH.md)
+# Receive: the scope DDC at d = 16 / 8 / 4 (192 / 384 / 768 kS/s), then a compensating FIR /2
+# (coef_wb.hex) -> 96 / 192 / 384 kS/s; gain 2^g, rounded and saturated to 16 or 8 bits; 2 / 4 / 8
+# samples per 48 kHz frame on DFR_SCIF (line A) and, for modes 2 / 3, DFR_WFM (line B).
+WB = dict(NT=96, D=2, SH=11, OW=24, IN_SH=5, PRE=32)
+WB_MODES = {1: dict(d=16, n=2, bits=16, lines=1, fs=96_000),
+            2: dict(d=8, n=4, bits=16, lines=2, fs=192_000),
+            3: dict(d=4, n=8, bits=8, lines=2, fs=384_000)}
+WB_MARK = 0x705AA500           # marker word L = WB_MARK | mode << 4 | line, R = ~L (after PRE zero frames)
+# Transmit: 4 samples of 8 + 8 bits per frame on DFX_TXIF (192 kS/s), x gain / 128, FIR x4
+# (coef_wt.hex) -> 768 kS/s, CIC5 x84, mixer.
+WT = dict(NT=192, L=4, FIR_SH=16, R=84, CIC_SH=26, IN_SH=3, fs=192_000)
+
+
+def wide_gain(y24, gain, bits):
+    """24-bit FIR output -> 16- or 8-bit sample: sat(rnd(y * 2^gain, 24 - bits))."""
+    v = np.asarray(y24, dtype=np.int64) << gain
+    return sat(rnd(v, 24 - bits), bits)
+
+
+def wide_fir(si24, sq24, h, gain, bits):
+    """scope DDC output (24-bit) -> 18-bit -> FIR /2 -> gain -> (i, q) samples."""
+    xi = sat(rnd(np.asarray(si24, dtype=np.int64), WB['IN_SH']), DW)
+    xq = sat(rnd(np.asarray(sq24, dtype=np.int64), WB['IN_SH']), DW)
+    yi = fir_dec(xi, h, WB['D'], WB['SH'], WB['OW'])
+    yq = fir_dec(xq, h, WB['D'], WB['SH'], WB['OW'])
+    return wide_gain(yi, gain, bits), wide_gain(yq, gain, bits)
+
+
+def wide_rx(x, inc, mode, gain, h):
+    """ADC samples -> the wide IQ sample stream of `mode` (integers, I and Q)."""
+    c = WB_MODES[mode]
+    si, sq = scope_ddc(x, inc, c['d'])
+    return wide_fir(si, sq, h, gain, c['bits'])
+
+
+def wide_word16(i, q):
+    return ((int(q) & 0xFFFF) << 16) | (int(i) & 0xFFFF)
+
+
+def wide_word8(i0, q0, i1, q1):
+    return ((int(q1) & 0xFF) << 24) | ((int(i1) & 0xFF) << 16) | ((int(q0) & 0xFF) << 8) | (int(i0) & 0xFF)
+
+
+def wide_pack(i, q, mode):
+    """Samples -> list of frames [AL, AR(, BL, BR)]. 16 bit: one word {Q, I} per sample; 8 bit: one word
+    {Q1, I1, Q0, I0} per two samples, so the little-endian memory image of a line's words is I, Q, I, Q ..."""
+    c = WB_MODES[mode]
+    n, out = c['n'], []
+    for f in range(len(i) // n):
+        k = f * n
+        if c['bits'] == 16:
+            out.append([wide_word16(i[k + j], q[k + j]) for j in range(n)])
+        else:
+            out.append([wide_word8(i[k + j], q[k + j], i[k + j + 1], q[k + j + 1]) for j in range(0, n, 2)])
+    return out
+
+
+def wide_unpack(frames, mode):
+    """Inverse of wide_pack: frames of words (AL, AR, BL, BR; only the first 2 x lines are used) -> (i, q)."""
+    c = WB_MODES[mode]
+    i, q = [], []
+
+    def sx(v, b):
+        return v - (1 << b) if v & (1 << (b - 1)) else v
+    for fr in frames:
+        for w in fr[:2 * c['lines']]:
+            w = int(w)
+            if c['bits'] == 16:
+                i.append(sx(w & 0xFFFF, 16))
+                q.append(sx(w >> 16, 16))
+            else:
+                i += [sx(w & 0xFF, 8), sx((w >> 16) & 0xFF, 8)]
+                q += [sx((w >> 8) & 0xFF, 8), sx(w >> 24, 8)]
+    return np.array(i, dtype=np.int64), np.array(q, dtype=np.int64)
+
+
+def wide_mark(mode, line):
+    w = WB_MARK | (mode << 4) | line
+    return w, w ^ 0xFFFFFFFF
+
+
+def wide_tx_words(i8, q8):
+    """192 kS/s 8-bit samples -> DFX_TXIF frames (L, R): the packing of an 8-bit receive line."""
+    return [(wide_word8(i8[k], q8[k], i8[k + 1], q8[k + 1]), wide_word8(i8[k + 2], q8[k + 2], i8[k + 3], q8[k + 3]))
+            for k in range(0, len(i8) - 3, 4)]
+
+
+def duc_wide(i8, q8, gain, inc, h):
+    """192 kS/s 8-bit IQ -> 12-bit DAC words: x18 = sat18(s8 * gain * 2^IN_SH), FIR x4, CIC5 x84, mixer."""
+    i = sat((np.asarray(i8, dtype=np.int64) * gain) << WT['IN_SH'], DW)
+    q = sat((np.asarray(q8, dtype=np.int64) * gain) << WT['IN_SH'], DW)
+    i = fir_int(i, h, WT['L'], WT['FIR_SH'], DW)
+    q = fir_int(q, h, WT['L'], WT['FIR_SH'], DW)
+    i = cic_int(i, WT['R'], TX['CIC_W'], WT['CIC_SH'])
+    q = cic_int(q, WT['R'], TX['CIC_W'], WT['CIC_SH'])
+    c, s = nco(inc, len(i))
+    return sat(rnd(i * c - q * s, TX['DAC_SH']), TX['DAC_W'])

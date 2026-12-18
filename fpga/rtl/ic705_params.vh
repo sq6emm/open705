@@ -139,6 +139,36 @@
 `define P_TX_CIC_SH    30         // gain 168^4 / 2^30 = 0.742
 `define P_DAC_SH       21         // DAC = sat12(rnd(I*cos - Q*sin, 21)); 2026-12-15: was 23, +12.04 dB DAC level (630 m drive = ICOM level; the clip moves to the 12-bit DAC, the 18-bit path keeps 1.0 FS)
 
+// ---- wide IQ (OWN19, docs/BANDWIDTH.md) -------------------------------------------------------
+// Receive, our own word AB mm gg oo (strict, like A7): mm = 0 off (reset: the scope / WFM links as
+// before), 1 = 96 kS/s 16 + 16 bit on DFR_SCIF, 2 = 192 kS/s 16 + 16 bit on DFR_SCIF + DFR_WFM,
+// 3 = 384 kS/s 8 + 8 bit on both; gg bits 3..0 = gain 2^g; oo bit 0 = counter test pattern,
+// bit 7 = restart (zero frames, marker frame, then data). Chain: the scope DDC (NCO = FP + word 12
+// offset, CIC5 /21, CIC10 /d with d = P_WB_Dm) -> rnd(>> P_WB_IN_SH) -> FIR 96 taps /2 (coef_wb.hex,
+// inverse-CIC pass band to 0.443 fs, stop band from 0.557 fs) -> 24 bit -> gain -> 16 / 8 bit.
+`define P_WB_OPCODE    8'hAB
+`define P_WB_NT        96
+`define P_WB_D         2
+`define P_WB_SH        11
+`define P_WB_OW        24
+`define P_WB_IN_SH     5          // the CIC10 output is y18 << 5 (d = 4, 8, 16: gain exactly 1)
+`define P_WB_PRE       32         // zero frames before the marker frame
+`define P_WB_D1        16
+`define P_WB_D2        8
+`define P_WB_D3        4
+`define P_WB_MARK      32'h705AA500   // marker: L = MARK | mode << 4 | line, R = ~L
+// Transmit, our own word AC mm gg 00 (strict): mm = 0 the 48 kS/s 24-bit link as before (reset),
+// 1 = 192 kS/s 8 + 8 bit: 4 samples per frame on DFX_TXIF (L = {Q1, I1, Q0, I0}, R = {Q3, I3, Q2, I2}),
+// x18 = sat18(s8 * gg << P_WT_IN_SH) (gg = 128: 8-bit full scale = 18-bit full scale) -> FIR 192 taps x4
+// (coef_wt.hex) -> 768 kS/s -> CIC5 x84 (shift P_WT_CIC_SH: 84^4 / 2^26 = 0.742, as the x168 path) -> mixer.
+`define P_WT_OPCODE    8'hAC
+`define P_WT_NT        192
+`define P_WT_L         4
+`define P_WT_FIR_SH    16
+`define P_WT_R         84
+`define P_WT_CIC_SH    26
+`define P_WT_IN_SH     3
+
 // ---- DSP boot / flash routing (IC553 IS25LP016D) ----------------------------------------------
 // The CPU drives every boot itself (docs/research/sharc.md section 3); the FPGA only routes the
 // SPI nets, selected by the CPU's FPGA control word 02 00 00 xx on RSPI3 (FUN_20119520(mode,

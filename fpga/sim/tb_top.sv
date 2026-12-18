@@ -151,13 +151,14 @@ module tb_top;
         end
     end
     // DFX_TXIF driver: I2S slave of our own BCLK/FRM, data changes on BCLK falling, L = Q, R = I
-    reg [31:0] txl = 0, txr = 0; integer txb = 0; integer txi, txq, rtx;
+    reg [31:0] txl = 0, txr = 0; integer txb = 0; integer txi, txq, rtx; integer txraw = 0;
     always @(negedge bclk) begin
         if (started) begin
             if (txb == 0) begin
                 rtx = $fscanf(ftx, "%d %d\n", txi, txq);
                 if (rtx != 2) begin txi = 0; txq = 0; end
-                txl = {txq[23:0], 8'd0}; txr = {txi[23:0], 8'd0};
+                if (txraw) begin txl = txi; txr = txq; end          // +txraw=1: the file holds the L and R words themselves
+                else begin txl = {txq[23:0], 8'd0}; txr = {txi[23:0], 8'd0}; end
             end
             dfx = (txb < 32) ? txl[31 - txb] : txr[63 - txb];
             txb = (txb + 1) % 64;
@@ -245,7 +246,7 @@ module tb_top;
         #200 sh_cs = 1; #200 sh_drv = 0;
     endtask
 
-    reg [31:0] fpw, offw, w30, w31, aaw; integer ncyc, txat, nofp, r1opt, rdat;
+    reg [31:0] fpw, offw, w30, w31, aaw, w2, w3, w4; integer ncyc, txat, nofp, r1opt, rdat, w3at;
     // A9 debug read (disc_frame() framing, 1 us per DSPCK period): n words from addr, printed as tag
     task dbg_read(input [6:0] a, input integer n, input integer tag);
         integer k, i; reg [15:0] h; reg [31:0] v;
@@ -306,6 +307,11 @@ module tb_top;
         if ($value$plusargs("r1opt=%d", r1opt)) cmd_send(32'hA8000000 | r1opt);   // our option word A8
         cmd_send(w30);
         cmd_send(w31);
+        if ($value$plusargs("w2=%h", w2)) cmd_send(w2);          // extra words (wide IQ: AB / AC), before the ADC starts
+        if ($value$plusargs("w4=%h", w4)) cmd_send(w4);
+        if (!$value$plusargs("w3at=%d", w3at)) w3at = 0;
+        if (!$value$plusargs("w3=%h", w3)) w3at = 0;                // +w3 +w3at: one more word after w3at clocks of the run
+        if (!$value$plusargs("txraw=%d", txraw)) txraw = 0;
         if ($value$plusargs("aa=%h", aaw)) begin
             cmd_send(aaw);
             repeat (60000) @(posedge clk);
@@ -324,6 +330,11 @@ module tb_top;
             rec_on = 1;
             repeat (txat - rdat - 2000 - 20000) @(posedge clk);  // (the read itself took ~20000 clk)
         end else
+            if (w3at > 0 && w3at < txat) begin
+                repeat (w3at) @(posedge clk);
+                cmd_send(w3);
+                repeat (txat - w3at - 600) @(posedge clk);          // (cmd_send took ~19.4 us = ~1250 clk; exactness is not needed)
+            end else
             repeat (txat) @(posedge clk);
         cnt_on = 0;
         cmd_send(32'h00800000);                    // ctrl word 0x00, bit 23 = TX
