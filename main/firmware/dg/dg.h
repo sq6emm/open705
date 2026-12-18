@@ -9,7 +9,10 @@
 #define DG_H
 #include <stdint.h>
 
-enum dg_mode { DG_OFF = 0, DG_FT8, DG_FT4, DG_WSPR, DG_JT4, DG_PI4, DG_Q65, DG_CW, DG_NMODES };
+/* 20261218 (decoders agent 2): the continuous text / data decoders of dg_dec.c (dg/dec_*.c) after CW: Olivia (sub 0..4 = 8/250,
+ * 16/500, 32/1000, 8/500, 16/1000), Contestia (same subs), MFSK (sub 0 = MFSK16, 1 = MFSK32), DSC (sub 0 = MF/HF USB, 1 = VHF ch 70 FM),
+ * POCSAG (FM; sub 0 = 512 + 1200 + 2400 Bd, 1..3 one of them), AX25 (1200 Bd AFSK on FM: packet / satellite AX.25, Doppler shown) */
+enum dg_mode { DG_OFF = 0, DG_FT8, DG_FT4, DG_WSPR, DG_JT4, DG_PI4, DG_Q65, DG_CW, DG_OLIVIA, DG_CONTESTIA, DG_MFSK, DG_DSC, DG_POCSAG, DG_AX25, DG_NMODES };
 enum dg_state { DG_ST_OFF = 0, DG_ST_WAIT_IQ, DG_ST_WAIT_TIME, DG_ST_RUN, DG_ST_FAULT };
 
 /* one decoded line (FT8 etc.: one message of a period; CW: a chunk of text) */
@@ -51,6 +54,7 @@ uint32_t dg_band_dial(int mode, int band_row);         /* the standard dial of a
 int  dg_q65_ok(int sub);                /* 1 = a Q65 sub (below) the library decodes: 15A..C, 30A..D, 60A..E */
 int  dg_selftest(char *o, int cap);     /* `digi selftest` (dg_selftest.c, M3-LEAD): NEON FFT check + time, one line */
 /* WP3 additions (M3-C) */
+uint32_t dg_dec_dial(int mode, int sub, int k);   /* 20261218: the dials of the dg_dec.c modes (DSC: k-th calling frequency), 0 = none */
 void dg_set_dial(uint32_t hz);          /* the dial the lines' rf_hz refer to (the UI calls it on every tune while DIGI runs) */
 void dg_servo(int on);                  /* the decode-dt time servo on / off (default on) */
 extern volatile uint8_t dg_in_poll;     /* 1 while dg_poll runs: a CPU fault then belongs to the decoders (fault.c may call

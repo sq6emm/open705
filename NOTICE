@@ -23,6 +23,13 @@ Third-party code in this repository, under its own licence:
                                  provenance: main/digi/PROVENANCE.md).
 - main/digi/src/modes/digi_lft_ecz_*
                                  from eCzasPL-TimeReceiver225kHz - MIT, Copyright (c) 2024 e-CzasPL.
+- main/firmware/dg/dec_olivia.c, dec_mfsk.c (and their generators in main/firmware/dg/test/gen.c)
+                                 Olivia / Contestia block coding (Walsh-Hadamard + scrambling codes, symbol shape) ported from
+                                 fldigi 4.2.13 src/include/jalocha/pj_mfsk.h, pj_fht.h (Pawel Jalocha SP9VRC); the MFSK varicode
+                                 table, interleaver and transmitter rules from fldigi src/mfsk/ (W1HKJ and the fldigi authors,
+                                 after gMFSK / IZ8BLY) - GPL-3.0-or-later. Receivers' structure own.
+- tools/dec2ref/                 reference decoders run in a container only (fldigi GPL-3, multimon-ng GPL-2+, direwolf GPL-2+,
+                                 minimodem GPL-3): not part of any image.
 - dsp/qemu-machine/src/sharc_seeds.h
                                  SHARC reciprocal / square-root seed ROM values from MAME
                                  (src/devices/cpu/sharc/compute.hxx, copyright-holders: Ville Linde) - BSD-3-Clause.

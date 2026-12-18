@@ -20,7 +20,7 @@ struct dg_g dg_g;
 volatile uint8_t dg_in_poll;                    /* 1 while dg_poll runs (fault.c: a fault inside the decoders) */
 extern uint8_t __dg_arena_start[], __dg_arena_end[];
 
-static const char *const mode_names[DG_NMODES] = { "off", "ft8", "ft4", "wspr", "jt4", "pi4", "q65", "cw" };
+static const char *const mode_names[DG_NMODES] = { "off", "ft8", "ft4", "wspr", "jt4", "pi4", "q65", "cw", "olivia", "contestia", "mfsk", "dsc", "pocsag", "ax25" };
 const char *dg_mode_name(int mode) { return mode >= 0 && mode < DG_NMODES ? mode_names[mode] : "?"; }
 
 static digi_mode_t lib_mode(int m)
@@ -86,7 +86,8 @@ static int lib_init(void)
     if (!arena) return DIGI_ERR_ARENA;
     dg_g.w = w; dg_g.fe = &fx->fe; dg_g.wf = &fx->wf; dg_g.q = &fx->queue; dg_g.pd = 0; dg_g.cw = 0;
     dg_g.arena_bytes = (uint32_t)((uintptr_t)__dg_arena_end - a0);
-    if (dg_g.mode == DG_CW) {
+    if (dg_dec_is(dg_g.mode)) rc = dg_dec_init(dg_g.mode, dg_g.sub, arena, bytes, &fx->queue);   /* (20261218: dg_dec.c) */
+    else if (dg_g.mode == DG_CW) {
         digi_cw_cfg_t cc; memset(&cc, 0, sizeof cc);
         cc.on_result = digi_queue_put; cc.user = &fx->queue;
         dg_g.cw = (digi_cw_t *)arena;
@@ -118,6 +119,7 @@ int dg_start(int mode, int sub)
     if (mode <= DG_OFF || mode >= DG_NMODES) return -1;
     if (mode == DG_JT4 && (sub < 0 || sub > 6)) return -1;
     if (mode == DG_Q65 && !dg_q65_ok(sub)) return -1;
+    if (dg_dec_is(mode) && !dg_dec_sub_ok(mode, sub)) return -1;     /* (20261218: dg_dec.c) */
     dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
     if (dg_g.mode != DG_OFF) dg_stop();
     dg_g.mode = (uint8_t)mode; dg_g.sub = (uint8_t)sub;
@@ -147,14 +149,14 @@ void dg_stop(void)
         log_printf("digi: %s off: %u periods, %u lines, %u skipped", dg_mode_name(dg_g.mode), s ? s->periods : 0u, dg_g.seq, s ? s->skipped : 0u);
         stream_close();
     }
-    dg_g.mode = DG_OFF; dg_g.state = DG_ST_OFF; dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0;
+    dg_g.mode = DG_OFF; dg_g.state = DG_ST_OFF; dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_dec_stop();
 }
 
 void dg_fault(void)                     /* no library call: its state is undefined after a fault */
 {
     dg_g.faults++;
     dg_lf_fault();                                       /* (20261218) */
-    dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_in_poll = 0;
+    dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_in_poll = 0; dg_dec_stop();
     dg_g.state = dg_g.mode ? DG_ST_FAULT : DG_ST_OFF;
     dg_g.fault_ms = api_time_ms();
 }
@@ -231,7 +233,7 @@ void dg_status(struct dg_status *st)
 static void feed_audio(const int16_t *pcm, uint32_t n)
 {
     if (!n) return;
-    if (dg_g.pd) digi_pdec_feed(dg_g.pd, pcm, n); else digi_cw_feed(dg_g.cw, pcm, n);
+    if (dg_g.pd) digi_pdec_feed(dg_g.pd, pcm, n); else if (dg_g.cw) digi_cw_feed(dg_g.cw, pcm, n); else dg_dec_audio(pcm, n);
     if (dg_g.wf_on) digi_wf_feed(dg_g.wf, pcm, n);
 }
 
@@ -252,7 +254,10 @@ static void pump_set(const uint32_t *w, uint32_t nw)
             if (dg_g.pd) digi_pdec_drop(dg_g.pd, a);
         }
         dg_g.pairs += o.nframes + ((o.events & (DIGI_DFR_EV_RESTART | DIGI_DFR_EV_FORMAT)) ? 0u : o.lost);   /* dg_time.c reference */
-        if (o.nframes && o.mode == 2) feed_audio(k->pcm, digi_fe_run32(dg_g.fe, k->iq, o.nframes, k->pcm));
+        if (o.nframes && o.mode == 2) {
+            if (!dg_g.pd && !dg_g.cw) dg_dec_iq(k->iq, o.nframes);   /* (20261218: dg_dec.c decoders that take the I/Q: FM channels) */
+            feed_audio(k->pcm, digi_fe_run32(dg_g.fe, k->iq, o.nframes, k->pcm));
+        }
         if (!used && !o.nframes) break;                  /* (cannot happen with max_frames >= nwords / 2 + 12) */
     }
 }
@@ -308,6 +313,7 @@ static void step(void)
 {
     int rc;
     uint32_t b = dg_g.budget_us, now = api_time_ms();
+    if (!dg_g.pd && !dg_g.cw) return;                    /* (dg_dec.c decoders: the work is done in the feed) */
     if (dg_g.cw) {
         uint32_t t0 = api_time_us();
         do rc = digi_cw_step(dg_g.cw, 4); while (rc == DIGI_BUSY && api_time_us() - t0 < b);

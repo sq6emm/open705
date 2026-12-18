@@ -30,7 +30,21 @@ uint32_t dgv_q65_puts;                      /* (tests) SETTINGS_PUT dgq65 sent *
 int dgv_running;                            /* (tests) */
 uint32_t dgv_lines_taken, dgv_wf_taken;     /* (tests) */
 
-static const char *const mname[DG_NMODES] = { "OFF", "FT8", "FT4", "WSPR", "JT4", "PI4", "Q65", "CW" };
+static const char *const mname[DG_NMODES] = { "OFF", "FT8", "FT4", "WSPR", "JT4", "PI4", "Q65", "CW", "OLIVIA", "CONTESTIA", "MFSK", "DSC", "POCSAG", "AX.25" };
+/* 20261218 (decoders agent 2): the continuous decoders' submodes (dg.h): the header label tapped = the next one, held = the previous */
+static uint8_t dgv_sub[DG_NMODES];
+static const char *const oli_sub[5] = { "8/250", "16/500", "32/1000", "8/500", "16/1000" }, *const mfsk_sub[2] = { "16", "32" };
+static int nsubs(int m) { return m == DG_OLIVIA || m == DG_CONTESTIA ? 5 : m == DG_MFSK || m == DG_DSC ? 2 : 0; }
+static int dsc_k;                           /* DSC: the calling frequency in use (dg_dec_dial), BAND = the next */
+static void sub_text(char *o, int cap, int m)
+{
+    if (m == DG_MFSK) snprintf_(o, cap, "MFSK%s", mfsk_sub[dgv_sub[m] & 1]);
+    else if (m == DG_DSC) snprintf_(o, cap, "DSC %s", dgv_sub[m] ? "VHF CH70" : "MF/HF");
+    else if (nsubs(m)) snprintf_(o, cap, "%s %s", m == DG_OLIVIA ? "OLIVIA" : "CONTESTIA", oli_sub[dgv_sub[m] % 5]);
+    else snprintf_(o, cap, "%s", mname[m]);
+}
+int dgv_ntiles(void) { return DG_NMODES - DG_FT8; }
+static int fm_mode(int m) { return m == DG_POCSAG || m == DG_AX25 || (m == DG_DSC && dgv_sub[DG_DSC]); }   /* (the decoders of an FM channel's IQ: the radio in FM) */
 static uint32_t h32(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 
 static int q65_per(int sub) { int p = (sub >> 4) & 3; return p == 1 ? 15 : p == 2 ? 30 : 60; }
@@ -63,18 +77,18 @@ static void take(void)
 static int band_row(void) { return rad_band_of(rad_hz); }
 static void tune_dial(int mode, int row)
 {
-    uint32_t d = row >= 0 ? dg_band_dial(mode, row) : 0;
+    uint32_t d = dg_dec_dial(mode, dgv_sub[mode], 0) ? dg_dec_dial(mode, dgv_sub[mode], dsc_k) : row >= 0 ? dg_band_dial(mode, row) : 0;   /* (DSC, AX.25: the list of dg_dec_dial) */
     if (d) rad_set_freq(d);
 }
 static void run(void)                       /* the decoder on the dial as it is */
 {
-    dgv_running = dg_start(dg_mode_cur, dg_mode_cur == DG_Q65 ? dgv_q65 : 0) == 0;    /* (Q65: the chosen period / submode) */
+    dgv_running = dg_start(dg_mode_cur, dg_mode_cur == DG_Q65 ? dgv_q65 : dgv_sub[dg_mode_cur]) == 0;    /* (Q65: the chosen period / submode; Olivia etc.: dgv_sub) */
     if (dgv_running) { dial_sent = rad_hz; dg_set_dial(rad_hz); }
     if (!dgv_running) rad_say("%s decoder: not started", mname[dg_mode_cur]);
 }
 static void start(void)
 {
-    rad_mode_set(dg_mode_cur == DG_CW ? MIF_CW : MIF_USBD);      /* (owner 2026-12-16: CW in the MODE cycle; CW keeps the dial; 20261218: USB-D = the data profile, FIL1) */
+    rad_mode_set(dg_mode_cur == DG_CW ? MIF_CW : fm_mode(dg_mode_cur) ? MIF_FM : MIF_USBD);   /* (owner 2026-12-16: CW in the MODE cycle; CW keeps the dial; 20261218: USB-D = the data profile, FIL1; DSC VHF: FM) */
     tune_dial(dg_mode_cur, band_row() >= 0 ? band_row() : 4);       /* (off band: 40 m) */
     run();
 }
@@ -137,20 +151,34 @@ void dgv_screen(int from, int to)
 /* v27 (owner 2026-12-18: holding the decoder key in Q65 = pick Q65-30D, 60E ... directly): the DGSUB picker, rows by period */
 static const uint8_t q65_tab[12] = { 0x10, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23, 0x00, 0x01, 0x02, 0x03, 0x04 };   /* 15A-C 30A-D 60A-E */
 int dgv_sub_index(void) { for (int i = 0; i < 12; i++) if (q65_tab[i] == dgv_q65) return i; return 7; }
-int dgv_mode_index(void) { return dg_mode_cur >= DG_FT8 && dg_mode_cur <= DG_CW ? dg_mode_cur - DG_FT8 : 0; }
+int dgv_mode_index(void) { return dg_mode_cur >= DG_FT8 && dg_mode_cur < DG_NMODES ? dg_mode_cur - DG_FT8 : 0; }
 int dgv_action(int a, int arg)
 {
     switch (a) {
     case A_DG_MODE:                         /* arg 0: MODE key; 1 / 2: the header label tapped / held (Q65: submode / period) */
         if (dg_mode_cur == DG_Q65 && (arg == 1 || arg == 2)) { q65_set(arg == 1 ? q65_next_sub(dgv_q65) : q65_next_per(dgv_q65), 1); return 1; }
         if (arg == 3 && dg_mode_cur == DG_Q65) { ui_action(A_SHEET, SC_DGSUB, 0); return 1; }   /* v27: the key held in Q65 = the submode picker */
+        if (nsubs(dg_mode_cur) && (arg == 1 || arg == 2)) {        /* 20261218: Olivia / Contestia / MFSK: tap = the next submode, hold = the previous */
+            int n = nsubs(dg_mode_cur); char t[24];
+            dgv_sub[dg_mode_cur] = (uint8_t)((dgv_sub[dg_mode_cur] + (arg == 1 ? 1 : n - 1)) % n);
+            if (dg_mode_cur == DG_DSC) { dsc_k = 0; if (dgv_running) dg_stop(); dgv_running = 0; start(); }   /* (DSC MF/HF <-> VHF: the mode and the dial too) */
+            else if (dgv_running) { dg_stop(); dgv_running = 0; run(); }
+            sub_text(t, sizeof t, dg_mode_cur); rad_say("%s (tap: next submode, hold: previous)", t);
+            rad_ui_mark();
+            return 1;
+        }
         ui_action(A_SHEET, SC_DGMODE, 0);   /* (owner 2026-12-18: the MODE key opens the decoder picker, as MODE everywhere) */
         return 1;
-    case A_DG_SET:                          /* 20261218: a DGMODE tile (0..6 = FT8 FT4 WSPR JT4 PI4 Q65 CW): that decoder, back to DIGI */
-        if (arg < 0 || arg > DG_CW - DG_FT8) return 1;
+    case A_DG_PAGE:                         /* 20261218: the picker's next page (rad_sel = its first tile) */
+        { int pages = (dgv_ntiles() + DGV_PAGE - 1) / DGV_PAGE; rad_sel = ((rad_sel / DGV_PAGE + 1) % pages) * DGV_PAGE; }
+        rad_ui_mark();
+        return 1;
+    case A_DG_SET:                          /* 20261218: a DGMODE tile (FT8 FT4 WSPR JT4 PI4 Q65 CW OLIVIA CONTESTIA MFSK ..., DGV_PAGE a page): that decoder, back to DIGI */
+        arg += rad_sel / DGV_PAGE * DGV_PAGE;                       /* (the tile of the page shown) */
+        if (arg < 0 || arg >= dgv_ntiles()) return 1;
         if (dg_mode_cur != DG_FT8 + arg) {
             if (dgv_running) dg_stop();
-            dgv_running = 0; dg_mode_cur = DG_FT8 + arg;
+            dgv_running = 0; dg_mode_cur = DG_FT8 + arg; dsc_k = 0;
         }
         rad_sel = arg;
         if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0);                 /* (DIGI again: start() runs there) */
@@ -168,6 +196,12 @@ int dgv_action(int a, int arg)
         return 1;
     case A_DG_BAND: {
         int r = band_row(), dir = arg < 0 ? -1 : 1;
+        if (dg_dec_dial(dg_mode_cur, dgv_sub[dg_mode_cur], 0)) {      /* DSC / AX.25: the next / previous frequency of the list */
+            int n = 0;
+            while (dg_dec_dial(dg_mode_cur, dgv_sub[dg_mode_cur], n)) n++;
+            dsc_k = (dsc_k + (arg < 0 ? n - 1 : 1)) % (n ? n : 1);
+            tune_dial(dg_mode_cur, 0); rad_ui_mark(); return 1;
+        }
         for (int k = 0; k < RAD_NBAND; k++) {
             r = r < 0 ? (dir > 0 ? 0 : RAD_NBAND - 1) : (r + dir + RAD_NBAND) % RAD_NBAND;
             if (dg_band_dial(dg_mode_cur, r)) { tune_dial(dg_mode_cur, r); break; }
@@ -193,12 +227,20 @@ int dgv_bind(int b, int arg, char *o, int cap)
     (void)arg;
     take();
     switch (b) {
-    case B_DGTILE:                          /* 20261218: DGMODE tile arg: "FT8" / "Q65|60A" / "CW|decoder"; state 1 in use, 2 selected */
-        if (arg < 0 || arg > DG_CW - DG_FT8) return 0;
-        if (DG_FT8 + arg == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65|%s", t); }
-        else if (DG_FT8 + arg == DG_CW) snprintf_(o, cap, "CW|decoder");
-        else snprintf_(o, cap, "%s", mname[DG_FT8 + arg]);
-        return DG_FT8 + arg == dg_mode_cur ? 1 : arg == rad_sel ? 2 : 0;
+    case B_DGPAGE: {                        /* 20261218: the picker page key: "MORE 1/2" */
+        int pages = (dgv_ntiles() + DGV_PAGE - 1) / DGV_PAGE;
+        snprintf_(o, cap, "MORE %d/%d", rad_sel / DGV_PAGE + 1, pages);
+        return 0; }
+    case B_DGTILE: {                        /* 20261218: DGMODE tile arg (of the page shown): "FT8" / "Q65|60A" / "CW|decoder" / "OLIVIA|8/250"; state 1 in use, 2 selected */
+        int i = rad_sel / DGV_PAGE * DGV_PAGE + arg, m = DG_FT8 + i;
+        if (arg < 0 || arg >= DGV_PAGE || i >= dgv_ntiles()) { o[0] = 0; return 0; }
+        if (m == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65|%s", t); }
+        else if (m == DG_CW) snprintf_(o, cap, "CW|decoder");
+        else if (m == DG_MFSK) snprintf_(o, cap, "MFSK|%s", mfsk_sub[dgv_sub[m] & 1]);
+        else if (m == DG_DSC) snprintf_(o, cap, "DSC|%s", dgv_sub[m] ? "VHF 70" : "MF/HF");
+        else if (nsubs(m)) snprintf_(o, cap, "%s|%s", m == DG_OLIVIA ? "OLIVIA" : "CONTEST.", oli_sub[dgv_sub[m] % 5]);
+        else snprintf_(o, cap, "%s", mname[m]);
+        return m == dg_mode_cur ? 1 : i == rad_sel ? 2 : 0; }
     case B_DGSUB: {                         /* v27: DGSUB tile arg: "Q65|30D"; state 1 in use, 2 selected; a choice the library refuses: "-" */
         char t[8];
         if (arg < 0 || arg > 11) return 0;
@@ -208,7 +250,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
         return q65_tab[arg] == dgv_q65 && dg_mode_cur == DG_Q65 ? 1 : arg == rad_sel ? 2 : 0; }
     case B_DG_MODE:
         if (dg_mode_cur == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65-%s", t); }
-        else snprintf_(o, cap, "%s", mname[dg_mode_cur]);
+        else sub_text(o, cap, dg_mode_cur);                         /* (20261218: "OLIVIA 8/250", "MFSK16") */
         return dgv_running;
     case B_DG_FREQ: { char f[24]; rad_freq_text(rad_hz, f, sizeof f); snprintf_(o, cap, "%s %s", f, MIF_SSB_USB(rad_mode) ? rad_mname[rad_mode] : "(not USB)"); return 0; }
     case B_DG_INFO: {

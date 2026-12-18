@@ -115,7 +115,7 @@ enum { A_NONE, A_MENU, A_SCREEN, A_BACK, A_MODE_NEXT, A_MODE_PREV, A_FIL_NEXT, A
        A_ENTRY_DEL, A_ENTRY_CLR, A_ENTRY_UNIT, A_ENTRY_ENTER, A_MENU_PREV, A_MENU_NEXT, A_XVTR_PREV, A_XVTR_NEXT, A_THEME_NEXT,
        A_HOME_NEXT, A_NA, A_FREQ_ENTRY, A_GROUP_OPEN, A_EDIT_DEC, A_EDIT_INC, A_EDIT_OK, A_EDIT_CANCEL, A_EDIT_LEFT, A_EDIT_RIGHT,
        A_CFG_SAVE, A_XVTR_EDIT, A_SCOPE_SPEED, A_TUNE, A_FUNC, A_QUICK, A_FN_GO, A_MPOP, A_DG_MODE, A_DG_BAND, A_DG_CLR, A_DG_TIME,
-       A_KBD_KEY, A_KBD_SHIFT, A_KBD_DEL, A_KBD_PAGE, A_KBD_SPACE, A_KBD_SHOW, A_SHEET, A_MODE_SET, A_FIL_SET, A_DG_SET, A_DG_SUB, A_N };   /* (A_TUNE v12: the carrier key; v24: FUNCTION / QUICK / MULTI; v04: A_KBD_* the keyboard, menu.c) */
+       A_KBD_KEY, A_KBD_SHIFT, A_KBD_DEL, A_KBD_PAGE, A_KBD_SPACE, A_KBD_SHOW, A_SHEET, A_MODE_SET, A_FIL_SET, A_DG_SET, A_DG_SUB, A_DG_PAGE, A_N };   /* (A_TUNE v12: the carrier key; v24: FUNCTION / QUICK / MULTI; v04: A_KBD_* the keyboard, menu.c) */
 /* binds */
 enum { B_NONE, B_TEXT, B_MODE, B_MODE_SUB, B_FILTER, B_FIL_SUB, B_AGC, B_PAMP, B_FLAGS, B_VD, B_UTC, B_RX, B_VFO, B_VFO_SUB, B_STEP, B_RIT,
        B_BAND, B_INFO, B_METER_VALUE, B_METER_NAME, B_FREQ_MAIN, B_FREQ_SUB, B_SCOPE_LO, B_SCOPE_HDR, B_SCOPE_HI, B_PAGE, B_ENTRY,
@@ -123,7 +123,7 @@ enum { B_NONE, B_TEXT, B_MODE, B_MODE_SUB, B_FILTER, B_FIL_SUB, B_AGC, B_PAMP, B
        B_HOME, B_MSG, B_SMETER, B_MUTE, B_NB, B_NR, B_PRE, B_ATT, B_SCOPE_ON, B_3D, B_NIGHT, B_ON, B_SELBAND,
        B_MENU_TILE, B_MENU_PATH, B_EDIT_NAME, B_EDIT_VALUE, B_EDIT_HELP, B_SAVED, B_DSP_OWN, B_VDPA, B_IIN, B_KNOB, B_POP_NAME, B_POP_VALUE, B_POP_LEVEL, B_TX,
        B_FN_TILE, B_MPOP_TITLE, B_MPOP_NAME, B_MPOP_VALUE, B_DG_MODE, B_DG_FREQ, B_DG_INFO, B_DG_UTC,
-       B_KBD_KEY, B_KBD_TEXT, B_KBD_COUNT, B_KBD_SHIFT, B_KBD_PAGE, B_KBD_SHOW, B_FILW, B_BATT, B_TXPWR, B_SCOPE_TICK, B_MODETILE, B_FILTILE, B_BANDSHEET, B_VFOIND, B_DGTILE, B_DGSUB, B_N };   /* (B_VD = "vin": the DC jack; B_VDPA = "vd": the PA supply; v04: B_KBD_* the keyboard, menu.c) */
+       B_KBD_KEY, B_KBD_TEXT, B_KBD_COUNT, B_KBD_SHIFT, B_KBD_PAGE, B_KBD_SHOW, B_FILW, B_BATT, B_TXPWR, B_SCOPE_TICK, B_MODETILE, B_FILTILE, B_BANDSHEET, B_VFOIND, B_DGTILE, B_DGSUB, B_DGPAGE, B_N };   /* (B_VD = "vin": the DC jack; B_VDPA = "vd": the PA supply; v04: B_KBD_* the keyboard, menu.c) */
 
 /* the renderer (m_radio_view.c) */
 void ui_draw_widget(const struct uiw *w, int full);  /* full: whatever it showed before */
@@ -453,7 +453,9 @@ extern int cw_key_down, cw_tone_kind; extern char cw_text[24];
 /* ==== M3: the decoder screen SC_DIGI (dgview.c, main/firmware/dg/dg.h behind it) ==== */
 void dgv_widget(struct uiw *w, int full);  /* W_DECO / W_WFALL */
 int  dgv_sub_index(void);                   /* dgview.c (20261218v27): the Q65 period / submode in use as a DGSUB tile 0..11 */
-int  dgv_mode_index(void);                  /* dgview.c (20261218): the decoder in use as a DGMODE tile index 0..6 */
+int  dgv_mode_index(void);                  /* dgview.c (20261218): the decoder in use as a DGMODE index 0..dgv_ntiles() - 1 (page = index / DGV_PAGE) */
+#define DGV_PAGE 10                         /* DGMODE tiles a page (20261218: the picker is paged, key dg.page) */
+int  dgv_ntiles(void);                      /* decoders in the picker */
 int  dgv_bind(int b, int arg, char *o, int cap);   /* B_DG_*: the text, returns the state (on=) */
 int  dgv_action(int a, int arg);            /* A_DG_*: 1 = done */
 void dgv_screen(int from, int to);          /* ui_go: entering SC_DIGI starts the decoder (FT8 default, USB, the band's dial), leaving to a home screen stops it */
