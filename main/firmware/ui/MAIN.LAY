@@ -16,6 +16,8 @@ key    mode   336 26  64  44 text= bind=mode bg=sel bd=none style=chip tap=sheet
 key    fil    404 26  64  44 text= bind=filter.w bg=sel bd=none style=chip tap=sheet:FILTER
 # the S-meter: the value (S units only) over a short bar; tap or hold = the next meter (Po, SWR, ...)
 meter  m      8   80  120 48 style=stack hold=meter.next
+# the message line (20261218: RX FAILED, MUTE, tuned from the scope, time sync, ...; empty most of the time), right of the S-meter
+label  msg    136 84  336 18 bind=msg fg=accent font=small
 # the 3D waterfall (always 3D here; tap = tune, double tap = zoom, hold + drag = zoom) and its scale
 scope  sc     0   128 480 130 spec=130 style=3d
 label  t0     2   258 90  14 bind=scope.tick:0 fg=dim font=small

@@ -354,7 +354,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
     uint32_t e;
     o[0] = 0;
     switch (b) {
-    case B_MODE: if (rad_on) snprintf_(o, cap, "%s", rad_mname[rad_mode]); return 0;
+    case B_MODE: snprintf_(o, cap, "%s", rad_mname[rad_mode]); return 0;     /* (20261218: also while the receiver is not running - the chip always shows its value) */
     case B_MODE_SUB: snprintf_(o, cap, "%s . FIL%d", rad_mname[rad_other.mode], rad_other.fil); return 0;
     case B_FILTER: if (rad_on) { int w = rad_fil_hz(); snprintf_(o, cap, "FIL%d %d.%dk", rad_fil, w / 1000, w % 1000 / 100); } return 0;
     case B_FIL_SUB: snprintf_(o, cap, "FIL%d", rad_other.fil); return 0;
@@ -467,7 +467,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
     case B_HOME: snprintf_(o, cap, "%s", ui_scr_name[ui_home]); return 0;
     case B_DG_MODE: case B_DG_FREQ: case B_DG_INFO: case B_DG_UTC: return dgv_bind(b, arg, o, cap);  /* M3 (dgview.c) */
     case B_KBD_KEY: case B_KBD_TEXT: case B_KBD_COUNT: case B_KBD_SHIFT: case B_KBD_PAGE: case B_KBD_SHOW: return kbd_bind(b, arg, o, cap);   /* v04 (menu.c) */
-    case B_FILW: if (rad_on) width_text(rad_fil_hz(), o, cap); return 0;                      /* 20261218: the filter chip "2.4k" */
+    case B_FILW: width_text(rad_fil_hz(), o, cap); return 0;                   /* 20261218: the filter chip "2.4k" (always, as the mode chip) */                      /* 20261218: the filter chip "2.4k" */
     case B_TXPWR: snprintf_(o, cap, "RF %d%%", rad_tx_pct); return 0;                       /* the RF power setting (MENU > RF power, %) */
     case B_BATT: {                                                                            /* text "87%" / "DC" / "USB"; state: the level 0..100, -1 none */
         int pct = -1, chg = 0, src = 0, pk = rad_batt(&pct, &chg, &src);

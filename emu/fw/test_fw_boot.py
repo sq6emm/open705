@@ -98,10 +98,13 @@ def session(blk=None, code=None, extra=None, crumb=None, txboot=None, **kw):
     def setup(s):
         w = box["w"] = Watch(s); w.attach(s, blk, code, crumb)
         gicfw.install(s)
-        if not txboot and "rad_txboot" in s.syms and "radio_rx_started" in s.syms:
-            from unicorn import UC_HOOK_CODE
-            a = s.syms["radio_rx_started"] & ~1
-            s.m.uc.hook_add(UC_HOOK_CODE, lambda uc, addr, size, u: uc.mem_write(s.syms["rad_txboot"], b"\0\0\0\0"), None, a, a)
+        if not txboot and "rad_txboot" in s.syms:
+            # 20261218: the rule is kept on the variable itself, not on radio_rx_started's entry: in the merged build of 2026-12-18 the
+            # application sent txenable=1 from radio_rx_started without that entry hook ever firing (TX came on, MICBS drove DMSTB in
+            # every suite). Every READ of rad_txboot now finds 0 (the hook writes it just before the load is done).
+            from unicorn import UC_HOOK_MEM_READ
+            v = s.syms["rad_txboot"]
+            s.m.uc.hook_add(UC_HOOK_MEM_READ, lambda uc, acc, addr, size, val, u: uc.mem_write(v, b"\0\0\0\0"), None, v, v + 3)
         if extra: extra(s)
     if extra is not None and getattr(extra, "__module__", "") == "dsprig": setup.__module__ = "dsprig"     # (its own DSP board instead of the default one)
     kw.setdefault("flags", 0); kw.setdefault("r1", SVB)
