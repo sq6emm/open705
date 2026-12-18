@@ -113,10 +113,12 @@ typedef struct {
     float    wr, wi, cr, ci;                     /* the 1800 Hz oscillator at 12 kS/s */
     float    h[DGX_ACARS_NTAP], xr[DGX_ACARS_NTAP], xi[DGX_ACARS_NTAP]; uint32_t xp;   /* low pass of the mixed audio */
     dgx_c    zb[8]; uint32_t n;                  /* the low-pass outputs (z[n - 5] = one bit ago) */
-    float    pe[5]; uint32_t best;               /* bit timing: mean |Im z z*_T| per sample phase */
-    float    m1, m2;                             /* decision statistics (mean |d|, mean d^2) of the last message: its SNR */
-    dgx_acars_hy_t hy[2];                        /* the two mappings tone <-> transition */
-    uint32_t msgs, crc_bad, fixed, n_bits;
+    float    pe[5]; uint32_t cnt;                /* bit timing: mean |Im z z*_T| per sample phase; samples to the next bit in a block */
+    struct { uint32_t reg; uint8_t prev, pad[3]; } hunt[5][2];   /* the SYN SYN SOH search: every sample phase, both mappings */
+    uint8_t  map, pad2[3];                       /* the block's mapping: 1 = the lower tone is a change */
+    float    m1, m2;                             /* decision statistics (mean |d|, mean d^2) of the block: its SNR */
+    dgx_acars_hy_t hy[1];                        /* the block being received */
+    uint32_t msgs, crc_bad, fixed, ns;           /* blocks, bad BCS, corrected; decisions in the block (m1, m2 are their sums) */
     char     last[48];                           /* the last message's first line (tests / console) */
     digi_result_fn on_result; void *user;
 } dgx_acars_t;

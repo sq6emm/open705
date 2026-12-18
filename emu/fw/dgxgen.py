@@ -135,7 +135,87 @@ def navtex(fc=1700.0, snr_db=10.0, seed=3, rev=False, msgs=None, repeat_first=Tr
     y = add_noise(pad + x + pad, snr_db, seed + 1000)
     return to_s16(y)
 
+# ---------------------------------------------------------------- ACARS (ARINC 618 air-ground character protocol, VHF AM-MSK 2400 bit/s)
+def odd(c):
+    c &= 0x7F
+    return c | (0 if bin(c).count("1") % 2 else 0x80)
+
+def crc_kermit(data, crc=0):
+    """CRC-16/CCITT reflected (poly 0x8408), init 0: the ACARS block check sequence (acarsdec's update_crc)"""
+    for b in data:
+        crc ^= b
+        for _ in range(8): crc = (crc >> 1) ^ 0x8408 if crc & 1 else crc >> 1
+    return crc
+
+def acars_frame(mode="2", reg=".D-AIRA", label="H1", bid="3", msn="M12A", flight="LH1234", text="", ack="\x15", etx=0x03):
+    """the bytes on the air: pre-key (16 x 0xFF), '+' '*', SYN SYN, SOH, the block (odd parity), ETX, BCS (LSB first), DEL.
+    Downlink (bid a digit): MSN 4 + flight 6 after STX; uplink (bid a letter): the text only"""
+    blk = [ord(c) for c in mode + reg + ack + label + bid]
+    if text or msn: blk += [0x02] + [ord(c) for c in (msn + flight if bid.isdigit() else "") + text]
+    blk += [etx]
+    blk = [odd(c) for c in blk]
+    crc = crc_kermit(blk)
+    return [0xFF] * 16 + [odd(0x2B), odd(0x2A), odd(0x16), odd(0x16), odd(0x01)] + blk + [crc & 0xFF, crc >> 8, odd(0x7F)]
+
+def msk_audio(bits, fs=12000, rate=2400, fc=1800.0, seed=1):
+    """MSK as offset QPSK with half-sine pulses (the way acarsdec demodulates it): data bit k -> symbol a_k = +-1 with the sign pattern
+    + + - - (period 4), even k on I, odd k on Q, pulse 2 bits long; audio = I cos(wc t) - Q sin(wc t) (continuous phase,
+    tones fc +- rate / 4 = 1200 / 2400 Hz)"""
+    sps = fs / rate; n = int(len(bits) * sps + 2 * sps); x = [0.0] * n
+    r = random.Random(seed); ph0 = r.random() * 2 * math.pi
+    for k, b in enumerate(bits):
+        a = (1.0 if b else -1.0) * (-1.0 if k & 2 else 1.0)
+        t0 = k * sps
+        for i in range(int(t0), min(n, int(t0 + 2 * sps) + 1)):
+            u = (i - t0) / (2 * sps)
+            if 0.0 <= u < 1.0:
+                p = math.sin(math.pi * u) * a
+                w = 2 * math.pi * fc * i / fs + ph0
+                x[i] += p * (math.cos(w) if k % 2 == 0 else -math.sin(w))
+    return x
+
+def acars_iq(frames, snr_db=20.0, seed=5, doppler=250.0, m=0.5, gap_s=0.6, lead_s=0.5, fs=12000):
+    """12 kS/s complex IQ pairs (int): AM carrier at `doppler` Hz from the dial, MSK audio of each frame (bits LSB first) at modulation
+    depth m, gaps of carrier-off silence; noise: snr_db = MSK audio power / envelope noise in 2500 Hz"""
+    r = random.Random(seed)
+    audio_parts = []
+    for f in frames:
+        bits = [(b >> i) & 1 for b in f for i in range(8)]
+        audio_parts.append(msk_audio(bits, fs, seed=r.randrange(1 << 30)))
+    pa = sum(v * v for a in audio_parts for v in a) / max(1, sum(len(a) for a in audio_parts))
+    # envelope noise in 2500 Hz = the in-phase noise (half the complex noise power) over 2500 of 6000 Hz
+    sig = m * m * 1.0                                            # the MSK audio power after scaling to amplitude m
+    pn_c = sig / (10 ** (snr_db / 10.0)) * 2.0 * 6000.0 / 2500.0     # complex noise power over the 12 kHz
+    sd = math.sqrt(pn_c / 2.0)
+    out = []; ph = r.random() * 2 * math.pi; w = 2 * math.pi * doppler / fs
+    def emit(env, on):
+        nonlocal ph
+        for e in env:
+            c = (1.0 + e) if on else 0.0
+            out.append((c * math.cos(ph) + r.gauss(0, sd), c * math.sin(ph) + r.gauss(0, sd))); ph += w
+    emit([0.0] * int(lead_s * fs), False)
+    for a in audio_parts:
+        k = m / math.sqrt(pa) if pa > 0 else 0.0
+        emit([0.0] * int(0.05 * fs), True)                       # carrier up before the pre-key
+        emit([v * k for v in a], True)
+        emit([0.0] * int(gap_s * fs), False)
+    sc = 2.0e7                                                   # (int32 IQ of the IF-DSP: a strong VHF signal, well inside 2^31)
+    return [(int(round(i * sc)), int(round(q * sc))) for i, q in out]
+
+ACARS_MSGS = [dict(mode="2", reg=".D-AIRA", label="H1", bid="3", msn="M12A", flight="LH1234", text="#DFB POS N51089E017021,FL370,0912/LDZA"),
+              dict(mode="2", reg=".SP-LWA", label="5Z", bid="4", msn="M03B", flight="LO0381", text="/WRO OK\r\nGATE 12 ETA 1045"),
+              dict(mode="2", reg=".G-EUPT", label="_\x7f", bid="A", msn="", flight="", text="", ack="A")]   # (an uplink ack / general response: no text)
+
 # ---------------------------------------------------------------- WAV
+def write_wav_iq(path, pairs, rate=12000, div=1000):
+    """IQ pairs (int32) as a stereo 16-bit WAV (I, Q), divided by div"""
+    s = []
+    for i, q in pairs: s += [max(-32767, min(32767, i // div)), max(-32767, min(32767, q // div))]
+    with open(path, "wb") as f:
+        n = len(s) * 2
+        f.write(b"RIFF" + struct.pack("<I", 36 + n) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, rate, rate * 4, 4, 16) + b"data" + struct.pack("<I", n))
+        f.write(struct.pack("<%dh" % len(s), *s))
+
 def write_wav(path, s16, rate=FS):
     with open(path, "wb") as f:
         n = len(s16) * 2
@@ -152,6 +232,9 @@ if __name__ == "__main__":
         elif kind == "rtty75": write_wav(out, rtty(RTTY_TEXT, baud=75, shift=170, fc=2210, snr_db=snr))
         elif kind == "navtex": write_wav(out, navtex(snr_db=snr))
         elif kind == "navtexr": write_wav(out, navtex(snr_db=snr, rev=True))
+        elif kind == "acars":
+            p = acars_iq([acars_frame(**m) for m in ACARS_MSGS], snr_db=snr)
+            write_wav_iq(out, p)
         else: sys.exit("kind?")
         print("wrote", out)
     else:

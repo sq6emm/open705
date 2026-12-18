@@ -49,6 +49,7 @@ static int x_init(union dgx_any *x, int mode, int sub, digi_queue_t *q)
     switch (mode) {
     case DG_RTTY:   return dgx_rtty_init(&x->rtty, sub, digi_queue_put, q);
     case DG_NAVTEX: return dgx_navtex_init(&x->navtex, sub, digi_queue_put, q);
+    case DG_ACARS:  return dgx_acars_init(&x->acars, digi_queue_put, q);
     default:        return DIGI_ERR_ARG;
     }
 }
@@ -65,7 +66,7 @@ int dg_x_msgs(char *o, int cap)                         /* (dg_console `digi msg
 }
 static void x_feed_iq(union dgx_any *x, int mode, const int32_t *iq, uint32_t npairs)
 {
-    (void)x; (void)mode; (void)iq; (void)npairs;
+    if (mode == DG_ACARS) dgx_acars_feed(&x->acars, iq, npairs);
 }
 
 static void wf_row(void *user, const uint8_t *row, uint32_t nbins, uint32_t idx)   /* only stores (INTEGRATION.md 4) */
@@ -150,6 +151,7 @@ int dg_start(int mode, int sub)
     if (mode == DG_Q65 && !dg_q65_ok(sub)) return -1;
     if (mode == DG_RTTY && ((sub & 7) >= DGX_RTTY_NPROF || (sub & ~0x0F))) return -1;
     if (mode == DG_NAVTEX && (sub & ~0x09)) return -1;
+    if (mode == DG_ACARS && sub) return -1;
     dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
     if (dg_g.mode != DG_OFF) dg_stop();
     dg_g.mode = (uint8_t)mode; dg_g.sub = (uint8_t)sub;

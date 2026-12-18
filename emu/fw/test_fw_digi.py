@@ -747,6 +747,50 @@ def t_navtex_weak():
     return navtex_case(-3, 0.97)
 
 
+def acars_expect(m):
+    """the lines dgx_acars.c makes of an ACARS_MSGS entry: the header line, then the text (CR LF breaks, 38 characters a line)"""
+    reg = m["reg"].lstrip("."); lab = m["label"].replace("\x7f", "d")
+    if m["bid"].isdigit(): head = "%s %s %s %s" % (reg, m["flight"], lab, m["msn"])
+    else: head = "%s %s %s up" % (reg, lab, m["bid"])
+    body = []
+    for part in m["text"].replace("\r\n", "\n").split("\n"):
+        while part: body.append(part[:38]); part = part[38:]
+    return [head] + body
+
+
+def acars_case(snr, need, seed=5):
+    msgs = X.ACARS_MSGS
+    pairs = X.acars_iq([X.acars_frame(**m) for m in msgs], snr_db=snr, seed=seed)
+    s, st, bad, L, wall = xrun(DG_ACARS, 0, pairs, extra_s=1.0)
+    got = [x["text"] for x in L.seen if x["mode"] == "acars"]
+    found = 0
+    for m in msgs:
+        e = acars_expect(m)
+        if e[0] in got:
+            i = got.index(e[0])
+            ok(got[i:i + len(e)] == e, "block %s: %s (want %s)" % (e[0], got[i:i + len(e)], e), bad)
+            found += 1
+    known = set(l for m in msgs for l in acars_expect(m))
+    ok(all(g in known for g in got), "lines that were not sent: %s" % [g for g in got if g not in known], bad)
+    ok(found >= need, "%d of %d blocks (need %d): %s (%s)" % (found, len(msgs), need, got, L.other[-3:]), bad)
+    aux = [x["aux"] for x in L.seen if x["mode"] == "acars"]
+    ok(all(a in (0x4831, 0x355A, 0x5F64) for a in aux), "aux (the label) %s" % aux, bad)
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, blocks=found, lines=got, wall_s=round(wall), stats={k: v for k, v in d.items() if k != "raw"})
+
+@test
+def t_acars():
+    """ACARS from the IQ (AM, the carrier 250 Hz off the dial, MSK 2400 bit/s, audio SNR +20 dB in 2500 Hz): the three blocks (two
+    downlinks with message number / flight id / text, one uplink "_d" without text), every line exact, nothing else; aux = the label"""
+    return acars_case(20, 3)
+
+@test
+def t_acars_weak():
+    """ACARS at +11 dB (about the threshold of the one-bit differential detector: 15 of 18 blocks on the host): >= 2 of the 3 blocks,
+    exact (the BCS lets no wrong block through)"""
+    return acars_case(11, 2, seed=41)
+
+
 # ================================================================ 20261218: spot reporting (rtcore/spot.c) - PSKReporter (UDP / IPFIX) and
 # WSPRnet (HTTP POST) of the radio's own decodes over the WLAN station of the emulator's network model (emu/diag/models/cc3120_net.py:
 # nothing leaves the harness; report.pskreporter.info / wsprnet.org are names of the model's DNS table)

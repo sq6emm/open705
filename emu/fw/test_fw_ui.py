@@ -355,7 +355,7 @@ def t_digi():
 
 @test
 def t_digi_x():
-    """20261218: the own decoders on the DIGI screen - the picker's 12 tiles; RTTY (tile 7): USB-D on the 40 m RTTY dial 7.040, the header
+    """20261218: the own decoders on the DIGI screen - the picker's 12 tiles; ACARS (tile 9): AM on 131.725 MHz, BAND = 131.525; RTTY (tile 7): USB-D on the 40 m RTTY dial 7.040, the header
     label tapped = the next profile (50 Bd), held = reverse; NAVTEX (tile 8): USB-D 516.3 kHz (the 518 kHz carrier 1700 Hz up), BAND = the
     next channel (490 kHz: 488.3), the label = SITOR-B; the decoder running after each choice"""
     import rxrig
@@ -375,6 +375,11 @@ def t_digi_x():
     ok(rxrig.app_state(s)["hz"] == 488300, "BAND: NAVTEX 490 kHz channel %d" % rxrig.app_state(s)["hz"], bad)
     U.tap(s, *U.centre(4, 0, 58, 22), after=0.8)
     ok(s.u32("dgv_navtex") == 1 and s.u32("dgv_running") == 1, "NAVTEX label: SITOR-B %d running %d" % (s.u32("dgv_navtex"), s.u32("dgv_running")), bad)
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.tap(s, *U.DG_TILE[9], after=1.0)     # ACARS: AM on 131.725 MHz, BAND = 131.525
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 131725000 and a["mode"] == 2 and s.u32("dgv_running") == 1, "ACARS tile: %d Hz mode %d (want AM = 2) running %d" % (a["hz"], a["mode"], s.u32("dgv_running")), bad)
+    U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)
+    ok(rxrig.app_state(s)["hz"] == 131525000, "BAND: ACARS 131.525 %d" % rxrig.app_state(s)["hz"], bad)
     common(s, bad)
     return dict(passed=not bad, bad=bad, emu_s=round(s.m.t() - t0, 1))
 

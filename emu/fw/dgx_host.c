@@ -51,5 +51,28 @@ int main(int argc, char **argv)
         fprintf(stderr, "chars %u errs %u msgs %u repeats %u synced %u inv %u fc %.1f snr %.1f\nlist:\n%s\n", d->chars, d->errs, d->msgs, d->repeats,
                 d->synced, d->inv, (double)d->f.fc, (double)d->f.snr_db, l);
     }
+    else if (!strcmp(argv[1], "acars")) {
+        /* a stereo 12 kS/s WAV = I, Q; any other rate (acarsdec's test.wav: 4 channels of AM audio at 12500 Hz): channel `sub`
+         * resampled to 12 kS/s (linear) and put on a carrier (I = 1 + audio, Q = 0) */
+        static int32_t iq[2 * 4096];
+        dgx_acars_t *d = &u.acars;
+        uint8_t hd[44]; uint32_t ch, rate, k = 0;
+        f = fopen(argv[3], "rb"); if (!f || fread(hd, 1, 44, f) != 44) return 2; fclose(f);
+        ch = hd[22] | hd[23] << 8; rate = hd[24] | hd[25] << 8 | (uint32_t)hd[26] << 16;
+        dgx_acars_init(d, out, 0);
+        if (ch == 2 && rate == 12000) {
+            for (i = 0; i + 1 < n; i += 2) { iq[2 * k] = x[i] * 1000; iq[2 * k + 1] = x[i + 1] * 1000; if (++k == 4096) { dgx_acars_feed(d, iq, k); k = 0; } }
+        } else {
+            uint32_t frames = n / ch; double pos = 0.0, stepr = (double)rate / 12000.0;
+            for (; pos + 1.0 < frames; pos += stepr) {
+                uint32_t p = (uint32_t)pos; double fr = pos - p;
+                double a = x[p * ch + (uint32_t)sub] * (1.0 - fr) + x[(p + 1) * ch + (uint32_t)sub] * fr;
+                iq[2 * k] = (int32_t)(1.0e8 + a * 1500.0); iq[2 * k + 1] = 0;
+                if (++k == 4096) { dgx_acars_feed(d, iq, k); k = 0; }
+            }
+        }
+        if (k) dgx_acars_feed(d, iq, k);
+        fprintf(stderr, "msgs %u crc_bad %u fixed %u (channels %u rate %u)\n", d->msgs, d->crc_bad, d->fixed, ch, rate);
+    }
     return 0;
 }
