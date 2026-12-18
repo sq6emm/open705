@@ -26,6 +26,10 @@ FIXTURES = {
     "jt4a":    ("jt4a", -16, 1, 1, "jt4", 0, 4, 0, 60000, 53000, 0),
     "pi4":     ("pi4", -14, 1, 1, "pi4", 0, 5, 0, 60000, 28000, 1000),
     "q65_15a": ("q65_15a", -14, 1, 1, "q65", 0, 6, 0x10, 15000, 14900, 0),
+    # dg sub = (period << 4) | submode (period 0 = 60 s, 1 = 15 s, 2 = 30 s): the DIGI screen's Q65 choices (app/dgview.c)
+    "q65_30a": ("q65_30a", -14, 1, 1, "q65", 0, 6, 0x20, 30000, 29200, 0),
+    "q65_60a": ("q65_60a", -14, 1, 1, "q65", 0, 6, 0x00, 60000, 55200, 0),
+    "q65_60d": ("q65_60d", -16, 1, 1, "q65", 0, 6, 0x03, 60000, 55200, 0),
     "cw":      ("cw2", 3, 2, 1, "cw", 0, 7, 0, 60000, 60000, 0),      # gen_capture2 cw: 20 wpm at 700 Hz, 30 wpm at 1500 Hz
 }
 # Q65-15A, one fixture per 77-bit message type (i3.n3) of the q65 test set (main/digi/test/test_q65.c V77, payloads from WSJT-X

@@ -5,6 +5,10 @@
  * dg_wf_take) and the keys BACK MODE BAND CLR TIME MENU. Entry: M.SCOPE held (input.c) or `tap=screen:DIGI` in any layout.
  * Entering starts the decoder (FT8 by default, the last mode otherwise) with USB and the mode's standard dial on the band shown;
  * MODE = the next mode (FT8 FT4 WSPR JT4 PI4 Q65 CW; CW in CW mode, owner 2026-12-16), BAND = the next band that has a dial for the mode (held: the previous one),
+ * Q65 (2026-12-18): the header's mode label shows the period and submode ("Q65-60A"); tapped = the next submode the library
+ * decodes at that period (15 s: A..C, 30 s: A..D, 60 s: A..E), held = the next period (15 -> 30 -> 60 s; the submode kept, or the
+ * period's highest); the choice is stored (settings key dgq65 = "60A", asked for at the first DIGI entry) and the decoder restarts
+ * on it. In the other modes the label is the MODE key (tapped or held = the next mode).
  * CLR = the list emptied, TIME = the time and its source on the message line. Leaving to a home screen or SCOPE stops the decoder;
  * the overlays (MENU, BAND, ...) keep it running. Nothing here touches the RT-core except through radio.c / the API. */
 #include "app.h"
@@ -20,11 +24,26 @@ static uint8_t wf[WFH][256];
 static int wf_head, wf_n;
 static uint32_t wf_rows;
 static int dg_mode_cur = DG_FT8;            /* FT8 = the default profile (owner 2026-12-08) */
+int dgv_q65 = 0x00;                         /* Q65 dg_start sub: (period << 4) | submode (dg.h); default Q65-60A (6 m / 2 m) */
+static int q65_asked;                       /* SETTINGS_GET dgq65 sent */
+uint32_t dgv_q65_puts;                      /* (tests) SETTINGS_PUT dgq65 sent */
 int dgv_running;                            /* (tests) */
 uint32_t dgv_lines_taken, dgv_wf_taken;     /* (tests) */
 
 static const char *const mname[DG_NMODES] = { "OFF", "FT8", "FT4", "WSPR", "JT4", "PI4", "Q65", "CW" };
 static uint32_t h32(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
+
+static int q65_per(int sub) { int p = (sub >> 4) & 3; return p == 1 ? 15 : p == 2 ? 30 : 60; }
+static void q65_text(char *o, int cap, int sub) { snprintf_(o, cap, "%d%c", q65_per(sub), 'A' + (sub & 7)); }   /* "60A" */
+static int q65_parse(const char *v)         /* "60A" / "30b" / "15C" -> sub; -1 = not a choice the library decodes */
+{
+    int p, m, sub;
+    if (!v[0] || !v[1] || !v[2] || v[3]) return -1;
+    p = (v[0] - '0') * 10 + (v[1] - '0'); m = (v[2] | 0x20) - 'a';
+    if (m < 0 || m > 4 || (p != 15 && p != 30 && p != 60)) return -1;
+    sub = (p == 15 ? 0x10 : p == 30 ? 0x20 : 0x00) | m;
+    return dg_q65_ok(sub) ? sub : -1;
+}
 
 static uint32_t dial_sent;
 static void take(void)
@@ -46,16 +65,69 @@ static void tune_dial(int mode, int row)
     uint32_t d = row >= 0 ? dg_band_dial(mode, row) : 0;
     if (d) rad_set_freq(d);
 }
+static void run(void)                       /* the decoder on the dial as it is */
+{
+    dgv_running = dg_start(dg_mode_cur, dg_mode_cur == DG_Q65 ? dgv_q65 : 0) == 0;    /* (Q65: the chosen period / submode) */
+    if (dgv_running) { dial_sent = rad_hz; dg_set_dial(rad_hz); }
+    if (!dgv_running) rad_say("%s decoder: not started", mname[dg_mode_cur]);
+}
 static void start(void)
 {
     rad_mode_set(dg_mode_cur == DG_CW ? MIF_CW : MIF_USB);       /* (owner 2026-12-16: CW in the MODE cycle; CW keeps the dial) */
     tune_dial(dg_mode_cur, band_row() >= 0 ? band_row() : 4);       /* (off band: 40 m) */
-    dgv_running = dg_start(dg_mode_cur, dg_mode_cur == DG_Q65 ? 0x10 : 0) == 0;     /* (Q65: 15 s period, submode A) */
-    if (dgv_running) { dial_sent = rad_hz; dg_set_dial(rad_hz); }
-    if (!dgv_running) rad_say("%s decoder: not started", mname[dg_mode_cur]);
+    run();
 }
+/* the Q65 choice (2026-12-18): tap = submode, hold = period; only what dg_q65_ok() takes */
+static int q65_next_sub(int sub)
+{
+    int s = (sub & 0x30) | ((sub & 7) + 1);
+    return dg_q65_ok(s) ? s : sub & 0x30;                           /* after the period's last submode: A */
+}
+static int q65_next_per(int sub)
+{
+    static const int nxt[3] = { 0x10, 0x20, 0x00 };                 /* period field 0 = 60 s -> 15 s, 1 = 15 s -> 30 s, 2 = 30 s -> 60 s */
+    int s = nxt[((sub >> 4) & 3) % 3] | (sub & 7);
+    while ((s & 7) && !dg_q65_ok(s)) s--;                           /* (60E -> 15C: the period's highest submode) */
+    return s;
+}
+static void q65_set(int sub, int store)
+{
+    char t[8];
+    if (!dg_q65_ok(sub)) return;
+    dgv_q65 = sub;
+    q65_text(t, sizeof t, sub);
+    if (store) {
+        char kv[O705_SETTING_MAX];
+        memset(kv, 0, sizeof kv);
+        snprintf_(kv, (int)sizeof kv, "dgq65=%s", t);
+        if (app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0) == 0) dgv_q65_puts++;
+    }
+    if (dg_mode_cur == DG_Q65 && (dgv_running || store)) {          /* the decoder on the new period / submode, the dial kept */
+        if (dgv_running) dg_stop();
+        dgv_running = 0; run();
+    }
+    if (store) rad_say("Q65-%s (tap: submode, hold: period 15 / 30 / 60 s)", t);
+    rad_ui_mark();
+}
+/* the DIGI screen's stored keys ("dgq65" = "60A"): 1 = taken. NOT WIRED YET: menu.c set_load_key (where the EV_SETTING answers
+ * go) has to end with `else if (!dgv_load_key(k, v)) set_loaded--;` and ui.h declare this function - left to menu.c's owner
+ * (2026-12-18). Until then the choice is stored (dgq65 in block S) but a restart begins again at the default 60A. */
+int dgv_load_key(const char *k, const char *v)
+{
+    int sub;
+    if (!streq(k, "dgq65") || (sub = q65_parse(v)) < 0) return 0;
+    if (sub != dgv_q65) q65_set(sub, 0);
+    return 1;
+}
+
 void dgv_screen(int from, int to)
 {
+    if (to == SC_DIGI && !q65_asked) {             /* the stored Q65 choice (EV_SETTING -> set_load_key -> dgv_load_key) */
+        struct o705_setting s;
+        memset(&s, 0, sizeof s);
+        snprintf_(s.kv, (int)sizeof s.kv, "dgq65");
+        q65_asked = app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0) == 0;
+    }
     if (to == SC_DIGI && !dgv_running) start();
     else if (from == SC_DIGI || dgv_running) {
         if (dgv_running && (to == SC_MAIN || to == SC_ANALOG || to == SC_DUAL || to == SC_SCOPE)) { dg_stop(); dgv_running = 0; }
@@ -65,7 +137,8 @@ void dgv_screen(int from, int to)
 int dgv_action(int a, int arg)
 {
     switch (a) {
-    case A_DG_MODE:
+    case A_DG_MODE:                         /* arg 0: MODE key; 1 / 2: the header label tapped / held (Q65: submode / period) */
+        if (dg_mode_cur == DG_Q65 && (arg == 1 || arg == 2)) { q65_set(arg == 1 ? q65_next_sub(dgv_q65) : q65_next_per(dgv_q65), 1); return 1; }
         dg_mode_cur = dg_mode_cur >= DG_CW ? DG_FT8 : dg_mode_cur + 1;   /* FT8 FT4 WSPR JT4 PI4 Q65 CW */
         if (dgv_running) dg_stop();
         dgv_running = 0; start(); rad_ui_mark();
@@ -97,7 +170,10 @@ int dgv_bind(int b, int arg, char *o, int cap)
     (void)arg;
     take();
     switch (b) {
-    case B_DG_MODE: snprintf_(o, cap, "%s", mname[dg_mode_cur]); return dgv_running;
+    case B_DG_MODE:
+        if (dg_mode_cur == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65-%s", t); }
+        else snprintf_(o, cap, "%s", mname[dg_mode_cur]);
+        return dgv_running;
     case B_DG_FREQ: { char f[24]; rad_freq_text(rad_hz, f, sizeof f); snprintf_(o, cap, "%s %s", f, rad_mode == MIF_USB ? "USB" : "(not USB)"); return 0; }
     case B_DG_INFO: {
         static const char *const sn[5] = { "off", "wait IQ", "wait time", "decoding", "FAULT" };

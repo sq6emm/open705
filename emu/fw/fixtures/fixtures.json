@@ -484,6 +484,60 @@
   "samples": 119200,
   "sub": 16
  },
+ "q65_30a": {
+  "capture_ms": 29200,
+  "gen": "gen_capture q65_30a -14 1 1",
+  "host": [
+   {
+    "dt": 0.213,
+    "freq": 1013.33,
+    "snr": -14.5,
+    "text": "SP6ABC SR6LEG -15"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1010",
+  "mode": 6,
+  "period_ms": 30000,
+  "pre_ms": 0,
+  "samples": 233600,
+  "sub": 32
+ },
+ "q65_60a": {
+  "capture_ms": 55200,
+  "gen": "gen_capture q65_60a -14 1 1",
+  "host": [
+   {
+    "dt": 0.2,
+    "freq": 1011.67,
+    "snr": -14.1,
+    "text": "SP6ABC SR6LEG -15"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=997",
+  "mode": 6,
+  "period_ms": 60000,
+  "pre_ms": 0,
+  "samples": 441600,
+  "sub": 0
+ },
+ "q65_60d": {
+  "capture_ms": 55200,
+  "gen": "gen_capture q65_60d -16 1 1",
+  "host": [
+   {
+    "dt": 0.2,
+    "freq": 1011.67,
+    "snr": -16.1,
+    "text": "SP6ABC SR6LEG -15"
+   }
+  ],
+  "host_tail": "rc=1 results=1 polls=1054",
+  "mode": 6,
+  "period_ms": 60000,
+  "pre_ms": 0,
+  "samples": 441600,
+  "sub": 3
+ },
  "q65m00": {
   "capture_ms": 14900,
   "gen": "gen_capture q65msg:hex:0000002675F629114448 -12 1 100",

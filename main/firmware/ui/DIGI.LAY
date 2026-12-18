@@ -1,8 +1,10 @@
 # M3 DIGI - the decoders (fw/dg via app/dgview.c): header, decode list (newest at the bottom), waterfall strip 0..4 kHz, keys.
 # Entry: M.SCOPE held (again = home), or tap=screen:DIGI from any layout. FT8 = the default; entering sets USB and the band's dial.
+# The mode label: in Q65 it shows the period and submode ("Q65-60A"), tap = the next submode (15 s A..C, 30 s A..D, 60 s A..E),
+# hold = the next period (15 / 30 / 60 s), stored (key dgq65); in the other modes tap or hold = the next mode, as MODE.
 screen DIGI
-label  dgm    4   0  52 22 bind=dg.mode fg=accent on=dg.mode tap=dg.mode font=small
-label  frq    56  0  130 22 bind=dg.freq tap=dg.band hold=dg.band:-1 font=small
+label  dgm    4   0  58 22 bind=dg.mode fg=accent on=dg.mode tap=dg.mode:1 hold=dg.mode:2 font=small
+label  frq    64  0  122 22 bind=dg.freq tap=dg.band hold=dg.band:-1 font=small
 label  inf    186 0  170 22 bind=dg.info fg=dim font=small
 label  utc    356 0  120 22 bind=dg.utc align=r tap=dg.time font=small
 sep    s1     0   22 480 1

@@ -33,6 +33,14 @@ static digi_mode_t lib_mode(int m)
 }
 /* Q65 sub: bits 2..0 submode A..E (0..4), bits 5..4 period 0 = 60 s, 1 = 15 s, 2 = 30 s */
 static int dg_q65_period(int sub) { int p = (sub >> 4) & 3; return p == 1 ? 15 : p == 2 ? 30 : 60; }
+/* the combinations the library decodes at 8 kS/s (main/digi/DESIGN.md "Q65", digi.h digi_q65_init): 15A..C, 30A..D, 60A..E;
+ * every other bit pattern (15D / 15E / 30E, period 3, bits 3 / 6 / 7) is refused. 120 / 300 s: not in the library. */
+int dg_q65_ok(int sub)
+{
+    int p = (sub >> 4) & 3, m = sub & 7;
+    if (sub < 0 || (sub & ~0x37) || p == 3) return 0;
+    return m <= (p == 1 ? 2 : p == 2 ? 3 : 4);
+}
 
 static void wf_row(void *user, const uint8_t *row, uint32_t nbins, uint32_t idx)   /* only stores (INTEGRATION.md 4) */
 {
@@ -109,7 +117,7 @@ int dg_start(int mode, int sub)
     int rc;
     if (mode <= DG_OFF || mode >= DG_NMODES) return -1;
     if (mode == DG_JT4 && (sub < 0 || sub > 6)) return -1;
-    if (mode == DG_Q65 && ((sub & 7) > 4 || ((sub >> 4) & 3) == 3)) return -1;
+    if (mode == DG_Q65 && !dg_q65_ok(sub)) return -1;
     if (dg_g.mode != DG_OFF) dg_stop();
     dg_g.mode = (uint8_t)mode; dg_g.sub = (uint8_t)sub;
     if (!dg_g.budget_us) dg_g.budget_us = 5000u;
@@ -357,11 +365,16 @@ static const uint32_t dial_ft4[15]  = { 0u, 0u, 3575000u, 0u, 7047500u, 10140000
                                         28180000u, 50318000u, 0u, 144170000u, 0u };
 static const uint32_t dial_wspr[15] = { 474200u, 1836600u, 3568600u, 5364700u, 7038600u, 10138700u, 14095600u, 18104600u, 21094600u,
                                         24924600u, 28124600u, 50293000u, 70091000u, 144489000u, 432300000u };
+/* Q65: WSJT-X 2.7.0 models/FrequencyList.cpp, the Q65 entries for IARU region 1 / all regions: 6 m 50.275 (the
+ * ionoscatter / meteor scatter dial; 50.211 = the EME one), 2 m 144.116, 70 cm 432.065 MHz. WSJT-X has no Q65 dial on
+ * HF and none on 4 m: those rows are 0 (BAND skips them, entering Q65 there keeps the dial). */
+static const uint32_t dial_q65[15]  = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 50275000u, 0u, 144116000u, 432065000u };
 uint32_t dg_band_dial(int mode, int band_row)
 {
     if (band_row < 0 || band_row >= 15) return 0;
     if (mode == DG_FT8) return dial_ft8[band_row];
     if (mode == DG_FT4) return dial_ft4[band_row];
     if (mode == DG_WSPR) return dial_wspr[band_row];
+    if (mode == DG_Q65) return dial_q65[band_row];
     return 0;
 }
