@@ -17,7 +17,9 @@ Cases: interface; FT8 (two fixtures, decodes == host decodes of the same capture
 hh:mm:ss = the period); servo (clock 1.5 s fast -> TIME_SET decodes, FT8 decodes again with |dt| < 0.4 s within 3 periods);
 lost (sets missing / ring overrun: no crash, damaged counted, decodes resume); fault (dg_fault from the main loop and a damaged
 arena guard: re-init, the radio keeps running); soak (10 virtual minutes FT8: no skipped period, every period decoded);
-stretch: ft4, wspr, jt4, pi4, q65."""
+stretch: ft4, wspr, jt4, pi4, q65. Q65 choices (2026-12-18): q65_combos (every period x submode against the library), q65_30a / q65_60a /
+q65_60d (a decode at each period), q65_ui (the DIGI header label: tap = submode, hold = period, BAND = the Q65 dials), q65_store (dgq65
+in block S across a restart)."""
 import json, os, re, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -397,6 +399,158 @@ def t_q65():
     tb.common(s, bad)
     return dict(passed=not bad, bad=bad, decoded=[(r["period"], r["fixture"], r["fw"]) for r in res], stats={k: v for k, v in d.items() if k != "raw"},
                 wall_s=round(wall), texts=sorted(set(x["text"] for x in L.seen)))
+
+
+Q65_OK = {(p, m) for p, n in ((15, 3), (30, 4), (60, 5)) for m in range(n)}     # library: 15A..C, 30A..D, 60A..E (main/digi/DESIGN.md "Q65")
+def q65_sub(per, m): return {60: 0x00, 15: 0x10, 30: 0x20}[per] | m
+def q65_name(sub): return "%d%s" % ({0: 60, 1: 15, 2: 30}[(sub >> 4) & 3], "ABCDE"[sub & 7])
+
+
+@test
+def t_q65_combos():
+    """2026-12-18: every Q65 period x submode: dg_start takes exactly the ones the library decodes (15A..C, 30A..D, 60A..E; it
+    logs 'digi: q65 sub N on' and the library's init does not refuse), refuses the rest (15D/E, 30E, period field 3, stray bits)
+    with no 'refused: library init' line; dg_band_dial Q65 = WSJT-X 2.7.0's dials 6 m 50.275, 2 m 144.116, 70 cm 432.065 MHz, none on 40 m / 4 m"""
+    s = tb.session(); bad = []; c = s.m.call; res = {}
+    for per in (15, 30, 60):
+        for m in range(5):
+            sub = q65_sub(per, m)
+            r = c("dg_start", 6, sub); r = r - (1 << 32) if r >> 31 else r
+            log = s.ram_log()
+            on = ("digi: q65 sub %d on" % sub) in log
+            res[q65_name(sub)] = r
+            ok((r == 0 and on) if (per, m) in Q65_OK else r != 0, "Q65-%s: dg_start %d, started %s" % (q65_name(sub), r, on), bad)
+            ok(c("dg_q65_ok", sub) == (1 if (per, m) in Q65_OK else 0), "dg_q65_ok(0x%02x)" % sub, bad)
+            c("dg_stop")
+    for sub in (0x30, 0x08, 0x40, 0x13 | 0x80):
+        ok(c("dg_start", 6, sub) != 0, "dg_start q65 0x%02x accepted" % sub, bad)
+    ok("refused: library init" not in s.ram_log(), "the library refused a combination dg_q65_ok took: %s" % [l for l in s.ram_log().splitlines() if "refused" in l][:4], bad)
+    dials = {r: c("dg_band_dial", 6, r) for r in (4, 11, 12, 13, 14)}
+    ok(dials == {4: 0, 11: 50275000, 12: 0, 13: 144116000, 14: 432065000}, "Q65 dials %s" % dials, bad)
+    tb.common(s, bad)
+    return dict(passed=not bad, bad=bad, started=sorted(k for k, v in res.items() if v == 0), refused=sorted(k for k, v in res.items() if v != 0), dials=dials)
+
+
+def q65_period(name, sub, periods):
+    """one Q65 fixture (digigen.py) through the firmware at its own period: every complete period's decode == the host decode"""
+    s, st, bad, L, wall = run_periods((name,), 6, sub, periods, servo=False)   # (the fixture's signal starts +0.2 s: servo off as t_q65)
+    res = check_periods(s, st, L, (name,), bad, ddt=0.15)
+    ok(len(res) >= periods and all(r["fw"] >= 1 for r in res), "periods checked %s" % res, bad)
+    d = stats(s)
+    ok(d.get("skipped") == 0 and d.get("faults") == 0, "stats %s" % d, bad)
+    tb.common(s, bad)
+    return dict(passed=not bad, bad=bad, periods=res, stats={k: v for k, v in d.items() if k != "raw"}, wall_s=round(wall), lines=L.seen[:4])
+
+@test
+def t_q65_30a(): """Q65-30A (2026-12-18, the DIGI screen's period choice): two 30 s periods, decodes == host"""; return q65_period("q65_30a", 0x20, 2)
+@test
+def t_q65_60a(): """Q65-60A (the default of the DIGI screen, 6 m / 2 m): one 60 s period, decode == host"""; return q65_period("q65_60a", 0x00, 1)
+@test
+def t_q65_60d(): """Q65-60D (a wide submode, microwave EME): one 60 s period, decode == host"""; return q65_period("q65_60d", 0x03, 1)
+
+
+DGM = (4, 0, 58, 22)                        # main/firmware/ui/DIGI.LAY: the header's mode label (tap = submode, hold = period in Q65)
+def q65_started(s):
+    g = re.findall(r"digi: q65 sub (\d+) on", s.ram_log())
+    return int(g[-1]) if g else None
+
+
+def digi_q65(s, bad):
+    """M.SCOPE held = DIGI (FT8), MODE x5 = Q65"""
+    import uirig as U
+    U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
+    for k in range(5): U.tap(s, *U.centre(83, 238, 75, 32), after=0.5)        # FT8 -> FT4 WSPR JT4 PI4 Q65
+    ok(s.u32("ui_cur") == U.SC["DIGI"] and s.u32("dgv_running") == 1, "DIGI Q65: screen %d running %d" % (s.u32("ui_cur"), s.u32("dgv_running")), bad)
+
+
+@test
+def t_q65_ui():
+    """2026-12-18, the DIGI screen in Q65 (receiver rig, touch): Q65-60A first (default), header "Q65-60A" (picture
+    out/fw_test/digi_q65.png); BAND = the next band with a Q65 dial (40 m -> 6 m 50.275 MHz); a tap on the header's mode label =
+    the next submode (60B; the decoder restarted on sub 1, the dial kept, SETTINGS_PUT dgq65=60B, message "Q65-60B ..."), held =
+    the next period (15B, 30B); taps cycle 30C 30D 30A; held = 60A; 60E held = 15C (the 15 s period's highest); MODE = CW (the
+    label is the MODE key again); the RT-core's store answers dgq65=15C"""
+    import uirig as U, rxrig
+    s = U.session(settle=6.0); bad = []; seen = []
+    os.makedirs(os.path.join(ROOT, "out", "fw_test"), exist_ok=True)
+    digi_q65(s, bad)
+    ok(s.u32("dgv_q65") == 0 and q65_started(s) == 0, "Q65 default: dgv_q65 %d, started sub %s (want 60A = 0)" % (s.u32("dgv_q65"), q65_started(s)), bad)
+    U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)                         # BAND
+    hz = rxrig.app_state(s)["hz"]
+    ok(hz == 50275000, "BAND in Q65: %d (want the 6 m Q65 dial 50275000)" % hz, bad)
+    s.run_for(5.3)
+    U.write_png(os.path.join(ROOT, "out", "fw_test", "digi_q65.png"), *U.grab(s))
+    def step(hold, want, what):
+        n0 = s.u32("dgv_q65_puts")
+        if hold: U.long_tap(s, *U.centre(*DGM), after=0.8)
+        else: U.tap(s, *U.centre(*DGM), after=0.8)
+        q, st = s.u32("dgv_q65"), q65_started(s)
+        seen.append(q65_name(q))
+        ok(q == want and st == want and s.u32("dgv_running") == 1 and s.u32("dgv_q65_puts") == n0 + 1,
+           "%s: dgv_q65 0x%02x started 0x%s running %d puts %d (want Q65-%s)" % (what, q, "%02x" % st if st is not None else "-", s.u32("dgv_running"),
+                                                                                s.u32("dgv_q65_puts") - n0, q65_name(want)), bad)
+        ok(("Q65-%s" % q65_name(want)) in U.msg(s), "%s: message %r" % (what, U.msg(s)), bad)
+    step(0, 0x01, "tap")
+    ok(rxrig.app_state(s)["hz"] == 50275000, "the dial kept on a submode change: %d" % rxrig.app_state(s)["hz"], bad)
+    step(1, 0x11, "hold")
+    step(1, 0x21, "hold")
+    step(0, 0x22, "tap"); step(0, 0x23, "tap"); step(0, 0x20, "tap")
+    step(1, 0x00, "hold")
+    for w in (0x01, 0x02, 0x03, 0x04): step(0, w, "tap")
+    step(1, 0x12, "hold from 60E")
+    ans = F.Port(s).call(F.SETTINGS_GET, F.setting("dgq65"))
+    kv = ans[2][0][2].split(b"\0")[0].decode() if ans[0] == F.OK and ans[2] else None
+    ok(kv == "dgq65=15C", "the store: %r" % kv, bad)
+    U.tap(s, *U.centre(83, 238, 75, 32), after=0.8)                           # MODE: CW
+    a = rxrig.app_state(s)
+    ok(a["mode"] == 3 and s.u32("dgv_q65") == 0x12, "MODE after Q65: CW (mode %d), the Q65 choice kept 0x%02x" % (a["mode"], s.u32("dgv_q65")), bad)
+    U.tap(s, *U.centre(*DGM), after=0.8)                                      # the label outside Q65 = MODE: FT8
+    ok(rxrig.app_state(s)["mode"] == 1 and s.u32("dgv_q65") == 0x12, "label tap in CW = the next mode (FT8 USB): mode %d" % rxrig.app_state(s)["mode"], bad)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad, cycle=seen, store=kv)
+
+
+@test
+def t_q65_store():
+    """2026-12-18: the Q65 choice survives a power cycle: receiver rig + the GT24C1024 pair (EEPW image, emu/fw/eeprom_model): DIGI,
+    Q65, header tapped once (60B) -> the store commits dgq65=60B to block S; a second start on the same EEPROM: SETTINGS_GET dgq65
+    = 60B, and (once menu.c's set_load_key hands its unknown keys to dgv_load_key) the DIGI screen starts Q65 on 60B"""
+    import uirig as U, rxrig, eeprom_model as E
+    import test_fw_settings as TS
+    fwm0, b0 = rig.FWM, rig.BUILD
+    rig.FWM, rig.BUILD = TS.EEPW
+    try:
+        box = {}
+        def pair(halves):
+            def after(s): box["pair"] = E.Gt24Pair(s.board, halves).attach(s.board.riic[0])
+            return after
+        bad = []
+        s = U.session(settle=6.0, after=pair(None))
+        digi_q65(s, bad)
+        n0 = s.u32("eep_commit_runs")
+        U.tap(s, *U.centre(*DGM), after=0.8)
+        ok(s.u32("dgv_q65") == 1 and q65_started(s) == 1, "tap: 0x%02x" % s.u32("dgv_q65"), bad)
+        for _ in range(40):
+            if s.u32("eep_commit_runs") != n0: break
+            s.run_for(0.1)
+        _, text = TS.copy(box["pair"], 0x51)
+        _, text2 = TS.copy(box["pair"], 0x53)
+        ok("dgq65=60B" in (text or "") + (text2 or ""), "block S after the commit: %r / %r" % (text, text2), bad)
+        s.pair = box["pair"]; TS.end(s, bad)                     # (the store suite's checks: nothing outside S written, no fault)
+        halves = box["pair"].halves_mem
+        s2 = U.session(settle=6.0, after=pair(halves))
+        ans = F.Port(s2).call(F.SETTINGS_GET, F.setting("dgq65"))
+        kv = ans[2][0][2].split(b"\0")[0].decode() if ans[0] == F.OK and ans[2] else None
+        ok(kv == "dgq65=60B", "after the restart the store answers %r" % kv, bad)
+        reload = "pending: menu.c set_load_key does not call dgv_load_key yet"
+        if "dgv_load_key" in s2.syms:
+            digi_q65(s2, bad)
+            reload = q65_name(s2.u32("dgv_q65"))
+            ok(s2.u32("dgv_q65") == 1 and q65_started(s2) == 1, "after the restart DIGI Q65 starts on %s (want 60B)" % reload, bad)
+        s2.pair = box["pair"]; TS.end(s2, bad)
+    finally:
+        rig.FWM, rig.BUILD = fwm0, b0
+    return dict(passed=not bad, bad=bad, store=kv, reload=reload)
 
 
 @test
