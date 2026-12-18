@@ -58,6 +58,7 @@ int  wlansvc_scan_get(const char *k, char *o, int cap);    /* wlanscan: "busy" /
 #define WLI_AGAIN 1
 void wli_want(int role, const char *ap_ssid, const char *ap_pass, int ap_ch);   /* the role the next power-up sets (0 station,
                                  * 2 AP) and the AP's settings (the pointers are kept: wlan_cfg's strings; ap_pass 0 = open) */
+int  wli_pw_step(void);         /* (v25) the power-up step now (PW_*: the stall report) */
 int  wli_power_step(void);      /* power-up in steps (supply, reset, nHIB, InitComplete, version, MAC; then, when the module's role
                                  * is not the wanted one or the AP is wanted: the role / the AP's settings one command a step and
                                  * a restart in steps): 0 = in progress, 1 = up in the wanted role, < 0 = failed (powered down) */
@@ -71,6 +72,10 @@ int  wli_n_sta(void);           /* access point: stations associated */
 int  wli_pump(int max);         /* read up to `max` pending module messages (events): count, < 0 = transport error */
 int  wli_join(const char *ssid, const char *pass, int sec);  /* sl_WlanConnect sent (no wait for the AP): 0 or error; the
                                  * command buffers holding the key are wiped before it returns */
+int  wli_join_poll(void);        /* v26: wli_join sends the command only; its answer: WLI_AGAIN, else the module's status (< 0 refused) */
+int  wli_ip_start(void);        /* v26: the address read sent (wli_ip_get's command), the answer by wli_ip_poll: WLI_AGAIN / 0 / < 0 */
+int  wli_ip_poll(void);
+void wli_async_abort(void);     /* v26: forget a command whose answer is awaited (the module powered down / restarts) */
 int  wli_disconnect(void);
 int  wli_connected(void);       /* associated */
 int  wli_ip_ok(void);           /* DHCP done (station) / the access point's address reported (AP) */

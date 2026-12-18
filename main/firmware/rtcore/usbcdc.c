@@ -199,6 +199,7 @@ static void setup_decode(void)
         case 0x21: ep0_reply(x->line_coding, 7); return;
         case 0x22:
             if (x->dtr != (su.val & 1)) log_printf("usb: function %u DTR=%u (host %s the port)", su_fn, su.val & 1, (su.val & 1) ? "opened" : "closed");
+            if (x->dtr && !(su.val & 1)) x->rx_seen = 0;   /* (v27: the port closed - a later byte opens the session again) */
             x->dtr = su.val & 1; x->rts = (su.val >> 1) & 1;
             if (su_fn == 0) st.dtr = x->dtr;
             if (x->dtr) x->tx_dead = 0;
@@ -478,7 +479,9 @@ void usb0_stat(struct usb_stat *s)
 int usbcdc_configured(void) { return st.up && st.configured; }
 int usbcdc_dtr(int fn) { return fn >= 0 && fn < NFN && usbcdc_configured() && F[fn].dtr; }
 int usbcdc_rts(int fn) { return fn >= 0 && fn < NFN && usbcdc_configured() && F[fn].rts; }
-int usbcdc_connected(int fn) { return fn == 0 ? con_connected() : usbcdc_dtr(fn); }
+/* v27 (a tester's WSJT-X got no CI-V answer): the data port's session = DTR high OR a byte received, as function 0 - stock ICOM
+ * answers CI-V whatever DTR is, and WSJT-X / hamlib often hold DTR low ("Force Control Lines", DTR / RTS used for PTT) */
+int usbcdc_connected(int fn) { return fn == 0 ? con_connected() : fn > 0 && fn < NFN && usbcdc_configured() && (F[fn].dtr || F[fn].rx_seen); }
 int usbcdc_read(int fn, void *buf, int max)
 {
     int n = 0; uint8_t *b = buf; struct fn *x;

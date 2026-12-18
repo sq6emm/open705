@@ -516,6 +516,18 @@ def t_q65_ui():
     ans = F.Port(s).call(F.SETTINGS_GET, F.setting("dgq65"))
     kv = ans[2][0][2].split(b"\0")[0].decode() if ans[0] == F.OK and ans[2] else None
     ok(kv == "dgq65=15C", "the store: %r" % kv, bad)
+    # v27 (owner 2026-12-18): the decoder key held in Q65 = the period / submode picker; a tile = that choice, stored, DIGI again
+    for idx, want in ((6, 0x23), (2, 0x12)):                                 # 30D, then back to 15C (the checks below keep 15C)
+        n0 = s.u32("dgv_q65_puts")
+        U.long_tap(s, *U.DG_MODEKEY, after=0.6)
+        ok(s.u32("ui_cur") == U.SC["DGSUB"], "decoder key held in Q65: screen %d (want the Q65 picker %d)" % (s.u32("ui_cur"), U.SC["DGSUB"]), bad)
+        if want == 0x23: U.write_png(os.path.join(ROOT, "out", "fw_test", "digi_q65_picker.png"), *U.grab(s))
+        U.tap(s, *U.DG_SUB[idx], after=0.8)
+        q, st = s.u32("dgv_q65"), q65_started(s)
+        ok(s.u32("ui_cur") == U.SC["DIGI"] and q == want and st == want and s.u32("dgv_running") == 1 and s.u32("dgv_q65_puts") == n0 + 1,
+           "picker tile %d: screen %d dgv_q65 0x%02x started %s running %d puts %d (want DIGI, Q65-%s)" % (idx, s.u32("ui_cur"), q, st, s.u32("dgv_running"),
+                                                                                                  s.u32("dgv_q65_puts") - n0, q65_name(want)), bad)
+        seen.append("picker:" + q65_name(q))
     U.tap(s, *U.DG_MODEKEY, after=0.5)                                       # MODE: the decoder picker (owner 2026-12-18)
     ok(s.u32("ui_cur") == U.SC["DGMODE"], "MODE in Q65: screen %d (want the decoder picker)" % s.u32("ui_cur"), bad)
     U.tap(s, *U.DG_TILE[6], after=0.8)                                       # CW

@@ -3022,3 +3022,18 @@ other agent's; this goes into the next image).
   moved to 51.1 N 17.03 E -> JO81mc / manual wins / gpson=0), budget (+ the 4 keys). Golden menu.png regenerated (the new tile, on purpose);
   fw-input QUICK = group 15 now.
 - Not verified on the radio: the real CC3120's sl_Connect event timing and the real services' answers.
+
+## 2026-12-18: fw 20261218v28 - CI-V without DTR, Q65 submode picker, WLAN join without a stall (v26 .. v28)
+
+- CI-V over USB (a tester's WSJT-X got no answer): the data port's session needed DTR high; WSJT-X / hamlib often hold it low
+  ("Force Control Lines", DTR / RTS for PTT). Now DTR high OR a received byte opens it (as stock ICOM); DTR high -> low still
+  ends the session at once (transmit off). fw-civ no_dtr (RED on v27: no answer). On the owner's radio: rigctl (hamlib 4.5.4,
+  model 3085, dtr_state=OFF) timed out on v26 and reads / sets on v28; WSJT-X 2.7.0 (DTR / RTS forced low, PTT CAT) follows
+  the radio (tools/wsjtx-docker). The tester confirmed WSJT-X works.
+- DIGI: the decoder key held in Q65 opens the period / submode picker (DGSUB.LAY, 15A-C 30A-D 60A-E); stored (dgq65).
+  fw-digi q65_ui (RED on v27 without it).
+- WLAN: one main-loop pass of 295 ms (sl_WlanConnect's answer) and one of 168 ms (the address read) at every join. Both
+  commands are now sent at once and answered in later passes (wlan_inc.c ac_*; other driver calls refused meanwhile).
+  `wlan status` names the state of the longest pass; passes over 50 ms are logged. fw-wlan 22/22, fw-time 10/10.
+- Suites: fw-digi 19/19, fw-ui 9/9, fw-input 9/9, fw-wlan 22/22, fw-boot 11/11, fw-civ 10/10, fw-console 5/5, fw-time 10/10,
+  fw-settings 10/10. Emulator :8099 and the owner's radio on fw 20261218v28 42e17051c342.

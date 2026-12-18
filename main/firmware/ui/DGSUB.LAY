@@ -1,0 +1,21 @@
+# Q65 period / submode picker of the DIGI screen (v27, owner 2026-12-18: holding the decoder key in Q65 picks Q65-30D, 60E ...
+# directly). Rows by period: 15 s A-C, 30 s A-D, 60 s A-E (only what the library decodes; the one in use marked). Tap = that one,
+# stored (key dgq65), back to DIGI where the decoder restarts on it; EXIT = closed; MULTI moves, push = take.
+screen DGSUB
+label  dgm    4   0  58 22 bind=dg.mode fg=accent font=small
+label  frq    64  0  122 22 bind=dg.freq font=small
+label  inf    186 0  170 22 bind=dg.info fg=dim font=small
+label  utc    356 0  120 22 bind=dg.utc align=r font=small
+sep    s1     0   22 480 1
+tile   q0    8    30   88  62 bind=dg.subtile:0 bg=sel bd=none style=chip tap=dg.sub:0
+tile   q1    102  30   88  62 bind=dg.subtile:1 bg=sel bd=none style=chip tap=dg.sub:1
+tile   q2    196  30   88  62 bind=dg.subtile:2 bg=sel bd=none style=chip tap=dg.sub:2
+tile   q3    8    98   88  62 bind=dg.subtile:3 bg=sel bd=none style=chip tap=dg.sub:3
+tile   q4    102  98   88  62 bind=dg.subtile:4 bg=sel bd=none style=chip tap=dg.sub:4
+tile   q5    196  98   88  62 bind=dg.subtile:5 bg=sel bd=none style=chip tap=dg.sub:5
+tile   q6    290  98   88  62 bind=dg.subtile:6 bg=sel bd=none style=chip tap=dg.sub:6
+tile   q7    8    166  88  62 bind=dg.subtile:7 bg=sel bd=none style=chip tap=dg.sub:7
+tile   q8    102  166  88  62 bind=dg.subtile:8 bg=sel bd=none style=chip tap=dg.sub:8
+tile   q9    196  166  88  62 bind=dg.subtile:9 bg=sel bd=none style=chip tap=dg.sub:9
+tile   q10   290  166  88  62 bind=dg.subtile:10 bg=sel bd=none style=chip tap=dg.sub:10
+tile   q11   384  166  88  62 bind=dg.subtile:11 bg=sel bd=none style=chip tap=dg.sub:11

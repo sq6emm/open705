@@ -17,6 +17,14 @@ extern uint32_t boot_flags;
 #include "../../diag/m_wlan.c"
 #include "wlan.h"
 
+/* v26: commands whose answer is awaited by later passes (the join, the address read: 295 / 168 ms in one pass on the owner's radio).
+ * One at a time; while one waits every other driver call is refused (WL_E_BUSY): the module answers one command at a time and
+ * the driver has one answer slot (exp_*). */
+static uint8_t ac_busy;
+void wli_async_abort(void);
+#undef API
+#define API(call) do { int r_; if (in_drv || ac_busy) return WL_E_BUSY; in_drv = 1; power_check(); r_ = (call); in_drv = 0; return r_; } while (0)
+
 /* diag's application layer (m_wlan_app.c: TCP console service) is not part of the product */
 void wlan_con_reset(void) { }
 void wlan_con_step(void) { }
@@ -33,6 +41,7 @@ static uint8_t pw_st, pw_cfg_i, pw_restarted, want_role, pw_tries, pw_cfgd;
 static uint32_t pw_t;
 static const char *want_ssid, *want_pass;
 static int want_ch;
+int wli_pw_step(void) { return pw_st; }    /* (v25) the power-up step (wlansvc's stall report) */
 void wli_want(int role, const char *ap_ssid, const char *ap_pass, int ap_ch)
 {
     want_role = (uint8_t)(role == WL_ROLE_AP ? WL_ROLE_AP : WL_ROLE_STA);
@@ -180,6 +189,7 @@ static int pd_cmd_send(uint16_t op, const void *desc, int dlen, uint8_t *resp, i
 static void pd_hold(void) { pin_out(2, 1, 0); pin_out(2, 4, 0); exp_op = 0; pw_st = PW_DHOLD; pw_t = ms_now(); }   /* nHIB, nRESET low (stock FUN_2024eec8) */
 void wli_power_down(void)
 {
+    wli_async_abort();                                  /* (v26: a join / address answer awaited: forgotten) */
     if (pw_st == PW_DSTOP || pw_st == PW_DHOLD) return;
     if (pw_st == PW_OFF && !wl.up) return;
     pd_t0 = ms_now();
@@ -243,6 +253,31 @@ int wli_pump(int max)
     return n;
 }
 
+/* ---- v26: the asynchronous command (pd_cmd_send's send half; wl_read, called by wli_pump, takes the answer into ac_rs) */
+static uint8_t ac_rs[8 + 16];
+static uint32_t ac_t0;
+static int ac_send(uint16_t op, const void *d, int dlen, int rmax)
+{
+    int r;
+    if (ac_busy) return WL_E_BUSY;
+    if ((r = pd_cmd_send(op, d, dlen, ac_rs, rmax)) != 0) return r;
+    ac_busy = 1; ac_t0 = ms_now();
+    return 0;
+}
+static int ac_poll(uint32_t ms)                         /* WLI_AGAIN = no answer yet; else the answer's length or an error */
+{
+    if (!ac_busy) return WL_E_STATE;
+    if (!wl.up || wl.fatal) { ac_busy = 0; exp_op = 0; return wl.fatal ? WL_E_DEVICE : WL_E_STATE; }
+    if (!exp_done) {
+        if (ms_now() - ac_t0 < ms) return WLI_AGAIN;
+        ac_busy = 0; exp_op = 0;
+        wl.fatal = 1; wl.why_off = "the module stopped answering";   /* (as wl_cmd's time-out) */
+        return WL_E_TIMEOUT;
+    }
+    ac_busy = 0;
+    return exp_len > (int)sizeof ac_rs ? (int)sizeof ac_rs : exp_len;
+}
+void wli_async_abort(void) { if (ac_busy) { ac_busy = 0; exp_op = 0; } }
 /* ---- join: the connect command only (diag's x_connect waits for DHCP) */
 static int x_join(const char *ssid, const char *pass, int sec)
 {
@@ -257,17 +292,42 @@ static int x_join(const char *ssid, const char *pass, int sec)
     memcpy(d + 9, ssid, (size_t)sl);
     if (kl) memcpy(d + 9 + sl, pass, (size_t)kl);
     wl.disc_seen = 0; wl.ip_ok = 0; wl.disc_reason = 0;
-    r = wl_basic(0x8C80, d, 9 + sl + kl, 0, 0);
+    r = ac_send(0x8C80, d, 9 + sl + kl, 8);             /* (v26: the answer comes ~300 ms later: wli_join_poll) */
     wipe(d, sizeof d); wipe(txm, sizeof txm);           /* the key does not stay in RAM */
     return r;
 }
 int wli_join(const char *ssid, const char *pass, int sec) { API(x_join(ssid, pass, sec)); }
+int wli_join_poll(void)
+{
+    int n = ac_poll(5000u);
+    if (n == WLI_AGAIN || n < 0) return n;
+    return n >= 2 ? (int)st16(ac_rs) : WL_E_SYNC;
+}
 int wli_disconnect(void) { API(x_disconnect()); }
 int wli_connected(void) { return wl.up && wl.connected; }
 int wli_ip_ok(void) { return wl.up && wl.ip_ok; }
 int wli_disc_seen(void) { return wl.disc_seen ? (wl.disc_reason ? wl.disc_reason : 255) : 0; }
 int wli_fatal(void) { return wl.fatal; }
 int wli_ip_get(void) { API(wl.up ? x_ip_get() : WL_E_STATE); }
+static int x_ip_start(void)                             /* v26: x_ip_get's Get (SL_NETCFG_IPV4_AP/STA_ADDR_MODE), the answer later */
+{
+    uint8_t d[8];
+    p16(d, 0); p16(d + 2, (uint32_t)(wl.role == WL_ROLE_AP ? 8 : 7)); p16(d + 4, 0); p16(d + 6, 16);
+    return ac_send(0x8433, d, 8, 8 + 16);
+}
+int wli_ip_start(void) { API(wl.up ? x_ip_start() : WL_E_STATE); }
+int wli_ip_poll(void)
+{
+    int n = ac_poll(5000u), l;
+    if (n == WLI_AGAIN || n < 0) return n;
+    if (n < 8) return WL_E_SYNC;
+    if (st16(ac_rs) < 0) return st16(ac_rs);
+    l = g16(ac_rs + 6);
+    if (l > n - 8 || l < 16) return WL_E_SYNC;
+    wl.ip = g32(ac_rs + 8); wl.mask = g32(ac_rs + 12); wl.gw = g32(ac_rs + 16); wl.dns = g32(ac_rs + 20);
+    wl.dhcp = wl.role == WL_ROLE_STA && g16(ac_rs + 4) != 0;
+    return 0;
+}
 uint32_t wli_ip(void) { return wl.ip; }
 uint32_t wli_gw(void) { return wl.gw; }
 uint32_t wli_mask(void) { return wl.mask; }

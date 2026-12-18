@@ -110,9 +110,8 @@ static void q65_set(int sub, int store)
     if (store) rad_say("Q65-%s (tap: submode, hold: period 15 / 30 / 60 s)", t);
     rad_ui_mark();
 }
-/* the DIGI screen's stored keys ("dgq65" = "60A"): 1 = taken. NOT WIRED YET: menu.c set_load_key (where the EV_SETTING answers
- * go) has to end with `else if (!dgv_load_key(k, v)) set_loaded--;` and ui.h declare this function - left to menu.c's owner
- * (2026-12-18). Until then the choice is stored (dgq65 in block S) but a restart begins again at the default 60A. */
+/* the DIGI screen's stored keys ("dgq65" = "60A"): 1 = taken (menu.c set_load_key, the EV_SETTING answers: the choice comes back
+ * after a restart at the first DIGI entry) */
 int dgv_load_key(const char *k, const char *v)
 {
     int sub;
@@ -135,12 +134,16 @@ void dgv_screen(int from, int to)
     }
 }
 
+/* v27 (owner 2026-12-18: holding the decoder key in Q65 = pick Q65-30D, 60E ... directly): the DGSUB picker, rows by period */
+static const uint8_t q65_tab[12] = { 0x10, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23, 0x00, 0x01, 0x02, 0x03, 0x04 };   /* 15A-C 30A-D 60A-E */
+int dgv_sub_index(void) { for (int i = 0; i < 12; i++) if (q65_tab[i] == dgv_q65) return i; return 7; }
 int dgv_mode_index(void) { return dg_mode_cur >= DG_FT8 && dg_mode_cur <= DG_CW ? dg_mode_cur - DG_FT8 : 0; }
 int dgv_action(int a, int arg)
 {
     switch (a) {
     case A_DG_MODE:                         /* arg 0: MODE key; 1 / 2: the header label tapped / held (Q65: submode / period) */
         if (dg_mode_cur == DG_Q65 && (arg == 1 || arg == 2)) { q65_set(arg == 1 ? q65_next_sub(dgv_q65) : q65_next_per(dgv_q65), 1); return 1; }
+        if (arg == 3 && dg_mode_cur == DG_Q65) { ui_action(A_SHEET, SC_DGSUB, 0); return 1; }   /* v27: the key held in Q65 = the submode picker */
         ui_action(A_SHEET, SC_DGMODE, 0);   /* (owner 2026-12-18: the MODE key opens the decoder picker, as MODE everywhere) */
         return 1;
     case A_DG_SET:                          /* 20261218: a DGMODE tile (0..6 = FT8 FT4 WSPR JT4 PI4 Q65 CW): that decoder, back to DIGI */
@@ -151,6 +154,15 @@ int dgv_action(int a, int arg)
         }
         rad_sel = arg;
         if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0);                 /* (DIGI again: start() runs there) */
+        if (ui_cur == SC_DIGI && !dgv_running) start();
+        rad_ui_mark();
+        return 1;
+    case A_DG_SUB:                          /* v27: a DGSUB tile (0..11 = 15A..C 30A..D 60A..E): that period / submode, back to DIGI */
+        if (arg < 0 || arg > 11 || !dg_q65_ok(q65_tab[arg])) return 1;
+        rad_sel = arg;
+        if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0);
+        if (dg_mode_cur != DG_Q65) { if (dgv_running) dg_stop(); dgv_running = 0; dg_mode_cur = DG_Q65; }
+        q65_set(q65_tab[arg], 1);                                       /* (stored; the decoder restarts on it when it runs) */
         if (ui_cur == SC_DIGI && !dgv_running) start();
         rad_ui_mark();
         return 1;
@@ -187,6 +199,13 @@ int dgv_bind(int b, int arg, char *o, int cap)
         else if (DG_FT8 + arg == DG_CW) snprintf_(o, cap, "CW|decoder");
         else snprintf_(o, cap, "%s", mname[DG_FT8 + arg]);
         return DG_FT8 + arg == dg_mode_cur ? 1 : arg == rad_sel ? 2 : 0;
+    case B_DGSUB: {                         /* v27: DGSUB tile arg: "Q65|30D"; state 1 in use, 2 selected; a choice the library refuses: "-" */
+        char t[8];
+        if (arg < 0 || arg > 11) return 0;
+        if (!dg_q65_ok(q65_tab[arg])) { snprintf_(o, cap, "-"); return 0; }
+        q65_text(t, sizeof t, q65_tab[arg]);
+        snprintf_(o, cap, "Q65|%s", t);
+        return q65_tab[arg] == dgv_q65 && dg_mode_cur == DG_Q65 ? 1 : arg == rad_sel ? 2 : 0; }
     case B_DG_MODE:
         if (dg_mode_cur == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65-%s", t); }
         else snprintf_(o, cap, "%s", mname[dg_mode_cur]);

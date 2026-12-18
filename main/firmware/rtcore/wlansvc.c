@@ -60,6 +60,8 @@ static struct {
 } W = { .lsd = -1, .csd = -1 };
 static uint8_t rq[RXQ], tq[TXQ];            /* the session's receive / transmit rings */
 uint32_t wlansvc_poll_us_max;
+static uint8_t poll_max_st, poll_max_sub;   /* (v25) the state (and the power-up step) of the longest pass: where a stall comes from */
+static uint32_t poll_slow;                  /* (v25) passes over 50 ms */
 uint32_t wlansvc_close_us_max;              /* longest ext_close() (lease off, TX_ABORT and the transmitter giving back) inside a pass */
 uint32_t wlansvc_state;                     /* (tests) S_* */
 uint32_t wlansvc_off_us_max;                /* longest power-down start by MENU > WLAN off / a mode change / a scan nobody used (20261216v07: in steps, was ~200 ms) */
@@ -100,7 +102,8 @@ static unsigned policy(void)
     return p;
 }
 static int ap_mode(void) { return wlan_cfg.mode == WLAN_AP; }
-static void go(int st) { W.st = (uint8_t)st; W.t = ms_now(); wlansvc_state = (uint32_t)st; }
+static uint8_t ac;                           /* v26: a join / address command awaits its answer (wlan_inc.c ac_*) */
+static void go(int st) { if (ac) { wli_async_abort(); ac = 0; } W.st = (uint8_t)st; W.t = ms_now(); wlansvc_state = (uint32_t)st; }
 static void ipstr(char *o, int cap, uint32_t ip) { snprintf_(o, cap, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 255u, (ip >> 8) & 255u, ip & 255u); }
 static int link_ok(void) { return ap_mode() ? wli_up() && wli_role() == 2 && wli_ip_ok() : wli_connected() && wli_ip_ok(); }
 static void want(void) { wli_want(ap_mode() ? 2 : 0, wlan_cfg.ap_ssid, wlan_cfg.ap_sec ? wlan_cfg.ap_pass : 0, wlan_cfg.ap_ch); }
@@ -391,7 +394,8 @@ static void step(void)
     case S_APUP:
         if (wli_ip_ok()) {
             char a[16];
-            if ((r = wli_ip_get()) < 0) log_printf("wlan: address read failed (%d)", r);
+            if (!ac) { if ((r = wli_ip_start()) == 0) { ac = 1; return; } log_printf("wlan: address read failed (%d)", r); }
+            else { if ((r = wli_ip_poll()) == WLI_AGAIN) return; ac = 0; if (r < 0) log_printf("wlan: address read failed (%d)", r); }
             W.tries = 0; W.why = 0; W.last_err = 0;
             ipstr(a, sizeof a, wli_ip());
             log_printf("wlan: access point '%s' up (%s, channel %u), address %s", wlan_cfg.ap_ssid, wlan_cfg.ap_sec ? "WPA2" : "open", wlan_cfg.ap_ch, a);
@@ -407,8 +411,15 @@ static void step(void)
         }
         return;
     case S_JOIN:
-        W.joins++;
-        r = wli_join(wlan_cfg.ssid, wlan_cfg.sec ? wlan_cfg.pass : 0, wlan_cfg.sec);
+        if (!ac) {                                  /* v26: the command now, its answer (~300 ms on the radio) in later passes */
+            W.joins++;
+            r = wli_join(wlan_cfg.ssid, wlan_cfg.sec ? wlan_cfg.pass : 0, wlan_cfg.sec);
+            if (r < 0) { W.join_fail++; if (wli_fatal()) W.repower = 1; backoff(r, "join command failed"); return; }
+            ac = 1;
+            return;
+        }
+        if ((r = wli_join_poll()) == WLI_AGAIN) return;
+        ac = 0;
         if (r < 0) { W.join_fail++; if (wli_fatal()) W.repower = 1; backoff(r, "join command failed"); return; }
         log_printf("wlan: joining '%s'", wlan_cfg.ssid);
         go(S_DHCP);
@@ -416,7 +427,8 @@ static void step(void)
     case S_DHCP:
         if (wli_ip_ok()) {
             char a[16], g[16];
-            if ((r = wli_ip_get()) < 0) log_printf("wlan: address read failed (%d)", r);
+            if (!ac) { if ((r = wli_ip_start()) == 0) { ac = 1; return; } log_printf("wlan: address read failed (%d)", r); }
+            else { if ((r = wli_ip_poll()) == WLI_AGAIN) return; ac = 0; if (r < 0) log_printf("wlan: address read failed (%d)", r); }
             W.tries = 0; W.why = 0; W.last_err = 0;
             ipstr(a, sizeof a, wli_ip()); ipstr(g, sizeof g, wli_gw());
             log_printf("wlan: joined '%s', address %s gateway %s", wlan_cfg.ssid, a, g);
@@ -541,6 +553,7 @@ int wlansvc_sta_up(void) { return !ap_mode() && (W.st == S_LISTEN || W.st == S_U
 void wlansvc_poll(void)
 {
     uint32_t c0 = ccnt_read(), us;
+    uint8_t st0 = W.st, sub0 = (uint8_t)wli_pw_step();
     if (wli_powering_down()) (void)wli_down_step();            /* 20261216v07: the power-down after a scan, one step a pass */
     if (W.apply) apply();
     if (W.st != S_OFF && W.st != S_WAIT) {
@@ -553,7 +566,11 @@ void wlansvc_poll(void)
     step();
     scan_poll();
     us = (ccnt_read() - c0) / (CPU_HZ / 1000000u);
-    if (us > wlansvc_poll_us_max) wlansvc_poll_us_max = us;
+    if (us > wlansvc_poll_us_max) { wlansvc_poll_us_max = us; poll_max_st = st0; poll_max_sub = sub0; }
+    if (us > 50000u) {                       /* (v25, the owner's radio: one pass of 293 ms, source unknown) */
+        poll_slow++;
+        log_printf("wlan: slow pass %u ms in state %s -> %s (power-up step %u -> %u)", us / 1000u, st_name[st0], st_name[W.st], sub0, (unsigned)wli_pw_step());
+    }
 }
 
 int wlansvc_describe(char *o, int cap)
@@ -586,8 +603,8 @@ int wlansvc_describe(char *o, int cap)
         if (C.client) n += snprintf_(o + n, cap - n, "\nwlan: console tcp %u listening, client %s:%u (clients %u, refused %u)", CON_PORT, cc, C.cport, C.clients, C.refused);
         else n += snprintf_(o + n, cap - n, "\nwlan: console tcp %u %s, client none (clients %u, refused %u)", CON_PORT, C.lsd >= 0 ? "listening" : "closed", C.clients, C.refused);
     }
-    if (n < cap) n += snprintf_(o + n, cap - n, "\nwlan: joins %u (failed %u), AP starts %u, link losses %u, clients %u (refused %u), tcp rx %u B tx %u B, module cmds %u msgs %u unknown %u, poll max %u us (ext_close max %u us)",
-                               W.joins, W.join_fail, W.ap_starts, W.losses, W.clients, W.refused, W.rx_bytes, W.tx_bytes, cmds, msgs, unk, wlansvc_poll_us_max, wlansvc_close_us_max);
+    if (n < cap) n += snprintf_(o + n, cap - n, "\nwlan: joins %u (failed %u), AP starts %u, link losses %u, clients %u (refused %u), tcp rx %u B tx %u B, module cmds %u msgs %u unknown %u, poll max %u us (in %s, power-up step %u; %u passes over 50 ms) (ext_close max %u us)",
+                               W.joins, W.join_fail, W.ap_starts, W.losses, W.clients, W.refused, W.rx_bytes, W.tx_bytes, cmds, msgs, unk, wlansvc_poll_us_max, st_name[poll_max_st], (unsigned)poll_max_sub, poll_slow, wlansvc_close_us_max);
     if (n < cap && (SCN.done || SCN.busy || SCN.req)) n += snprintf_(o + n, cap - n, "\nwlan: network scan %s, %u networks (scans %u, longest step %u us)",
                                                                    SCN.busy || SCN.req ? "running" : SCN.err ? SCN.err : "done", SCN.n, SCN.scans, wlansvc_scan_us_max);
     if (n < cap && W.why) n += snprintf_(o + n, cap - n, "\nwlan: last problem: %s%s", W.why, W.st == S_BACKOFF ? " (back-off)" : "");

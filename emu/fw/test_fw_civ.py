@@ -179,6 +179,21 @@ HAMLIB = [
 
 
 @test
+def t_no_dtr():
+    """v27 (a tester's WSJT-X got no CI-V answer): the CI-V port answers with DTR held LOW (WSJT-X "Force Control Lines",
+    DTR / RTS used for PTT) - stock ICOM does; a read frequency (03) and a set (05) answer; the port closed (DTR high -> low after
+    a session) still ends the session at once"""
+    s, p, a1 = session(); bad = []
+    a1.lines(0, 0); s.run_for(0.3)                                       # DTR low from the start of the program's use
+    r = q(s, a1, civ(0x03), 1.0)
+    ok(len(r) >= 11 and r[4] == 0x03, "read frequency with DTR low: %s" % r.hex(), bad)
+    r = q(s, a1, civ(0x05, 0x00, 0x00, 0x07, 0x14, 0x00), 1.0)          # 14.070000 MHz
+    ok(r == FB, "set frequency with DTR low: %s" % r.hex(), bad)
+    clean(s, bad)
+    return bad
+
+
+@test
 def t_hamlib_sequence():
     """the recorded hamlib 4.5.4 IC-705 sequence (rig 3085: open, f, F, m, M PKTUSB, l STRENGTH, t): every reply = its golden,
     in order, nothing else on the wire; then 10 poll cycles 03 / 26 00 / 1C 00 / 15 02 all answered"""
