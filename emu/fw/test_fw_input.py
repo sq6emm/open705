@@ -291,7 +291,7 @@ def t_v24_keys():
     ok(U.screen(s) == "MAIN", "FUNCTION again: %s" % U.screen(s), bad)
     # QUICK
     U.key(s, U.K_QUICK)
-    ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 13 and U.row(s, 0).startswith("MENU > QUICK (1/2)") and U.row(s, 1).startswith("RF power"),
+    ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 14 and U.row(s, 0).startswith("MENU > QUICK (1/2)") and U.row(s, 1).startswith("RF power"),
        "QUICK: %s grp %d rows %r %r" % (U.screen(s), s.u32("set_grp"), U.row(s, 0), U.row(s, 1)), bad)
     res["quick_rows"] = U.rows(s)[:6]
     U.key(s, U.K_QUICK)

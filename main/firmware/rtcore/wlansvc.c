@@ -445,6 +445,7 @@ static void apply(void)
     snap();
 }
 
+int wlansvc_sta_up(void) { return !ap_mode() && (W.st == S_LISTEN || W.st == S_UP) && link_ok(); }   /* 20261218: the NTP client (ntp.c) */
 void wlansvc_poll(void)
 {
     uint32_t c0 = ccnt_read(), us;

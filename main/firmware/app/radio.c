@@ -318,9 +318,12 @@ static void tx_ptt(int on, int src)
     app_cmd(O705_MSG_PTT, &q, sizeof q, on ? &TX.ptt_seq : 0);
     TX.ptt_req = on; TX.t_hb = ms_now();
 }
+void ts_tx_guard(void);                     /* timesync.c (20261218): a running long-wave sync gives the VFO back before the transmitter is armed */
 static void tx_start(int tune, int src)
 {
-    const char *w = tx_why(tune);
+    const char *w;
+    ts_tx_guard();
+    w = tx_why(tune);
     if (w) { rad_say("TX disabled: %s", w); return; }
     tx_arm(tune ? (int)O705_TXMODE_TUNE : (int)to_api[rad_mode]);
     tx_ptt(1, src);

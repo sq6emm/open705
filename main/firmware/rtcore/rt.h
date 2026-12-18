@@ -147,6 +147,7 @@ int  iq_console(const char *args, char *o, int cap);   /* `iq stat|...` lines ('
 /* utc.c (WP2): UTC base for api_utc_get (RTC seed, TIME_SET) */
 void utc_init(void);
 int  utc_set(const struct o705_time *t);    /* TIME_SET: an O705_* status */
+int  utc_offer_msg(const struct o705_time_offer *o);   /* 0.9 TIME_OFFER (DCF77 / e-CzasPL): an O705_* status */
 void utc_poll(void);                        /* 1 Hz: RTC re-read / quality */
 int  utc_console(const char *args, char *o, int cap);
 /* mmu.c (WP1): flat map + D-cache, enabled once after confirm() (MMU=0 build: never) */

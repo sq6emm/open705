@@ -26,7 +26,7 @@
 /* major: incompatible change (a struct or an ID changed meaning); minor: messages added. HELLO exchanges it;
  * a peer with another major gets ACK(O705_EVERSION) to everything but HELLO / CAPS. 0.x = draft (owner review). */
 #define O705API_VERSION_MAJOR 0
-#define O705API_VERSION_MINOR 8         /* 0.2 (M1): in-chip rings live, LCD back buffer, o705_state.flags, EV_BOOT twice;
+#define O705API_VERSION_MINOR 9         /* 0.2 (M1): in-chip rings live, LCD back buffer, o705_state.flags, EV_BOOT twice;
                                          * 0.3 (M1.5): scope stream (STREAM_OPEN scope, SCOPE_CFG, EV_SCOPE records), panel keys /
                                          * knobs / touch events, CW keyer (SET_CW, EV_CW), Vin / Vd read-only (EV_POWER), the
                                          * in-chip clock word and sampling hook (api.h);
@@ -37,7 +37,9 @@
                                          * 0.6 (v13): S-meter below the raw floor from PAVG (o705_meter.s_raw flags O705_SM_EXT / O705_SM_LE);
                                          * 0.7 (20261216v05): the Bluetooth headset - EV_KEY BTPTT, PTT source O705_PTT_SRC_BT, keys bths* (docs/API.md 17.2);
                                          * 0.8 (20261216, charge manager): o705_power 8 -> 32 bytes (Iin, Ibat, Icharge, pack, temperature, hold, clock),
-                                         * enum o705_charge, O705_PWH_* (docs/API.md 18) */
+                                         * enum o705_charge, O705_PWH_* (docs/API.md 18);
+                                         * 0.9 (20261218, time sources): UTC sources NTP / DCF77 / ECZAS, TIME_OFFER (a measured UTC with
+                                         * the RT-core ms instant it holds for), keys timesrc / ntpsrv / gpson / timestat .. (docs/API.md 19) */
 #define O705API_VERSION       ((O705API_VERSION_MAJOR << 8) | O705API_VERSION_MINOR)
 
 /* ---- message header ------------------------------------------------------------------------------------------ */
@@ -107,6 +109,7 @@ enum o705_msg_type {
     O705_MSG_SETTINGS_EXPORT= 0x0506,   /* M1  o705_path       (EEPROM block -> \OPEN705\RADIO.CFG, optional) */
     O705_MSG_SETTINGS_IMPORT= 0x0507,   /* M1  o705_path       (\OPEN705\RADIO.CFG -> EEPROM block, optional, confirm screen) */
     O705_MSG_SUB_UPDATE     = 0x0508,   /*     o705_sub_update */
+    O705_MSG_TIME_OFFER     = 0x0509,   /* 0.9 o705_time_offer (a UTC the application measured: DCF77 / e-CzasPL) */
 
     /* RT-core -> application 0x80xx */
     O705_MSG_ACK            = 0x8000,   /* o705_ack */
@@ -400,10 +403,18 @@ _Static_assert(sizeof(struct o705_iqring) == 128, "o705_iqring");
 #define O705_IQ_DATA(r, set) ((const uint32_t *)((const uint8_t *)(r) + sizeof(struct o705_iqring)) + ((set) % O705_IQ_SETS) * O705_IQ_SET_WORDS)
 #define O705_IQ_AREA_BYTES  (sizeof(struct o705_iqring) + O705_IQ_SETS * O705_IQ_SET_WORDS * 4u)
 /* UTC (api_utc_get, TIME_SET): source of the time; quality = 0 unknown .. 100 (RTC 1 s resolution = 10, decodes servo = its
- * confidence, GPS = 100). TIME_SET.source: O705_UTC_MANUAL or O705_UTC_DECODES (the decode-dt servo); others EINVAL. */
-enum o705_utc_src { O705_UTC_NONE = 0, O705_UTC_RTC, O705_UTC_MANUAL, O705_UTC_DECODES, O705_UTC_GPS };
+ * confidence, GPS = 100). TIME_SET.source: O705_UTC_MANUAL or O705_UTC_DECODES (the decode-dt servo); others EINVAL.
+ * 0.9: NTP (the RT-core's client over the WLAN station), DCF77 / ECZAS (the application's long-wave decoders, main/firmware/dg/dg_lf.c,
+ * through TIME_OFFER). Which source may set the base: the selector in rtcore/utc.c (key timesrc, docs/API.md 19). */
+enum o705_utc_src { O705_UTC_NONE = 0, O705_UTC_RTC, O705_UTC_MANUAL, O705_UTC_DECODES, O705_UTC_GPS, O705_UTC_NTP, O705_UTC_DCF77, O705_UTC_ECZAS,
+                    O705_UTC_NSRC };
 struct o705_utc        { uint32_t unix_s; uint16_t ms; uint8_t source; uint8_t quality; } __attribute__((packed));
 _Static_assert(sizeof(struct o705_utc) == 8, "o705_utc");
+/* TIME_OFFER (0.9): "UTC was unix_s.ms at the RT-core's ms clock at_ms" (api_time_ms(): the instant of the measurement, not of the
+ * send - the command may wait a main-loop pass in the ring). source O705_UTC_DCF77 or O705_UTC_ECZAS, quality 1..100; unix_s >= 2025;
+ * else EINVAL. The selector decides whether it becomes the base (ACK OK either way: the offer is recorded for the status keys). */
+struct o705_time_offer { uint32_t unix_s; uint16_t ms; uint8_t source; uint8_t quality; uint32_t at_ms; } __attribute__((packed));
+_Static_assert(sizeof(struct o705_time_offer) == 12, "o705_time_offer");
 _Static_assert(sizeof(struct o705_time) == 8, "o705_time");
 
 #endif

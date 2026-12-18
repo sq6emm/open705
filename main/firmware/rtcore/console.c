@@ -345,12 +345,19 @@ static void run(char *l)
         else if (streq(l, "digi")) dg_console(a, d, sizeof d); else if (streq(l, "iq")) iq_console(a, d, sizeof d); else utc_console(a, d, sizeof d);
         for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; }
     }
+    else if (streq(l, "time")) {                                  /* 20261218: the UTC sources (rtcore/utc.c) + `time lf dcf77|eczas|stop|status` (app/timesync.c) */
+        static char d[2400]; char *s0 = d; int n;
+        extern int ts_console(const char *a, char *o, int cap);
+        if (a[0] == 'l' && a[1] == 'f' && (!a[2] || a[2] == ' ')) n = ts_console(a + 2, d, sizeof d);
+        else { n = utc_console(a, d, sizeof d); if (n < (int)sizeof d - 2) { d[n++] = '\n'; ts_console("", d + n, (int)sizeof d - n); } }
+        for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; }
+    }
     else if (streq(l, "civ") && streq(a, "on")) { say(usbcon_civ_on() ? "civ: this port is now the CI-V / framed API port (address A4) until DTR drops; a non-protocol byte gives the console back" : "civ: FAILED: no session slot"); }   /* M4 fallback */
     else if (streq(l, "ext")) { char d[1200]; char *s0 = d; ext_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4: `ext status` */
     else if (streq(l, "wlan")) { char d[900]; char *s0 = d; wlansvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 WP-C: `wlan status` (never a secret) */
     else if (streq(l, "bt")) { char d[1600]; char *s0 = d; btsvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 BT: `bt status|on|off|discoverable` (RAM only, never the PIN) */
     else if (streq(l, "app") && (streq(a, "pause") || streq(a, "run"))) { app_paused = streq(a, "pause"); say("app: %s", app_paused ? "PAUSED (no events taken, nothing drawn)" : "running"); }
-    else if (streq(l, "help") || streq(l, "?")) say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status   (service console)");
+    else if (streq(l, "help") || streq(l, "?")) say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop]   (service console)");
     else say("unknown command '%s' (help)", l);
     out("=DONE\r\n\r\n", 9);
     prompt();

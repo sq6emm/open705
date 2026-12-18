@@ -440,6 +440,7 @@ void dgv_widget(struct uiw *w, int full);  /* W_DECO / W_WFALL */
 int  dgv_bind(int b, int arg, char *o, int cap);   /* B_DG_*: the text, returns the state (on=) */
 int  dgv_action(int a, int arg);            /* A_DG_*: 1 = done */
 void dgv_screen(int from, int to);          /* ui_go: entering SC_DIGI starts the decoder (FT8 default, USB, the band's dial), leaving to a home screen stops it */
+int  dgv_load_key(const char *k, const char *v);   /* 20261218: dgq65 from the settings store (menu.c set_load_key): 1 = taken */
 void rad_mode_set(int mode);                /* radio.c: a MIF_* mode as the MODE key sets it (filter kept) */
 /* ==== 20261218: home screen B (docs/ui_proposal/README.md; layouts MAIN.LAY, BAND.LAY, MODE.LAY, FILTER.LAY) ==== */
 #define UIF_CTX    0x01                     /* style=ctx: the context key (accent ring) */

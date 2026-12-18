@@ -78,6 +78,7 @@ fw-ext|scripts/dk.sh t-fw-ext python3 -u emu/fw/test_fw_ext.py
 fw-wlan|scripts/dk.sh t-fw-wlan python3 -u emu/fw/test_fw_wlan.py
 fw-bt|scripts/dk.sh t-fw-bt python3 -u emu/fw/test_fw_bt.py
 fw-platform|scripts/dk.sh t-fw-platform python3 -u emu/fw/test_fw_platform.py
+fw-time|scripts/dk.sh t-fw-time python3 -u emu/fw/test_fw_time.py
 fw-iq|scripts/dk.sh t-fw-iq python3 -u emu/fw/test_fw_iq.py
 fw-digi|scripts/dk.sh t-fw-digi python3 -u emu/fw/test_fw_digi.py
 rel-check|scripts/dk.sh t-rel-check python3 -u emu/test_release.py

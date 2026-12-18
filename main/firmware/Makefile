@@ -20,14 +20,16 @@ SVC   := ../bootloader/core/util.c ../bootloader/core/sdhi.c ../bootloader/core/
 PRB   := ../probes/common/lcd.c ../probes/common/rails.c ../probes/panel/touch.c
 # M3 (docs/M3_PLAN.md WP0): IQ stream, UTC, MMU (soft-float rtcore); main/firmware/dg glue + main/digi/ library built softfp + NEON (rules at the end)
 RT    += rtcore/iq.c rtcore/utc.c rtcore/mmu.c
-APP   += app/dgview.c
+APP   += app/dgview.c app/timesync.c
 # M4 (docs/M4_PLAN.md, rtcore/ext.h): external API sessions + lease + TX ownership, CI-V engine (the USB composite: usbcon.c / usbcdc.c)
 RT    += rtcore/extport.c rtcore/civ.c rtcore/usbcdc.c
 # M4 WP-C: WLAN station + TCP port (rtcore/wlan.h; wlan_inc.c includes main/diag/m_wlan.c), settings MENU > WLAN (wlancfg.c, settings store)
 RT    += rtcore/wlan_inc.c rtcore/wlansvc.c rtcore/wlancfg.c
 # M4 BT: Bluetooth SPP data link = one CI-V session (rtcore/bt.h; bt_inc.c includes main/diag/m_bt.c), settings MENU > Bluetooth (btcfg.c, settings store)
 RT    += rtcore/bt_inc.c rtcore/btsvc.c rtcore/btcfg.c
-DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o
+# 20261218: UTC sources - the GPS receiver (gps_inc.c includes main/diag/m_gps_nmea.c), the NTP client over the WLAN station (ntp.c); rtcore/utc.c is the selector
+RT    += rtcore/gps_inc.c rtcore/ntp.c
+DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
 VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel

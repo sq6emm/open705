@@ -114,7 +114,7 @@ DUAL4 = _home_row([115, 115, 115, 115])             # DUAL: BAND MODE M<>S XVTR
 ANALOG5 = _home_row([91, 91, 91, 91, 92])           # ANALOG: BAND MODE FILTER XVTR METER
 SCOPE5 = _home_row([91, 91, 91, 91, 92])            # SCOPE: BAND MODE FILTER SPAN MAIN
 def menu_key(s, **kw): key(s, K_MENU, **kw)         # (the MENU soft key is gone from the home screens: the physical key)
-MENU_TILE = [centre(2 + 119 * (g % 4), 30 + 51 * (g // 4), 116, 48) for g in range(13)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12)
+MENU_TILE = [centre(2 + 119 * (g % 4), 30 + 51 * (g // 4), 116, 48) for g in range(14)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13)
 # 20261218 home screen B (main/firmware/ui/MAIN.LAY, BAND.LAY, MODE.LAY, FILTER.LAY): no key row; the amber MHz digits = BAND sheet, two value chips
 MAIN_BANDT = (24, 50)                               # the band target ("7" of 7.074.000: x 8..39, the frequency y 22..73)
 MAIN_MODE, MAIN_FIL = centre(336, 26, 64, 44), centre(404, 26, 64, 44)

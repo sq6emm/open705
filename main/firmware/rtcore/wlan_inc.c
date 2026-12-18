@@ -361,3 +361,36 @@ int wli_send(int sd, const void *buf, int n)
 int wli_close(int sd) { API(x_close(sd)); }
 const char *wli_errstr(int e) { const char *s = wlan_errstr(e); return *s ? s : "module status"; }
 uint32_t wli_counts(uint32_t *msgs, uint32_t *unknown) { *msgs = wl.n_msg; *unknown = wl.n_unknown; return wl.n_cmd; }
+
+/* ---- 20261218: UDP + DNS for the NTP client (ntp.c), non-blocking. The lookup: sl_NetAppDnsGetHostByName sent (one command
+ * round trip), its answer arrives later as an event (wl_event: dns_done / dns_status / dns_ip), read by wli_pump() from the main loop
+ * - diag's x_dns waits for it, never called here. A datagram goes only while the module has transmit buffers (wli_send_room). */
+static int x_dns_start(const char *name, uint32_t *ip)
+{
+    uint8_t d[4 + 128];
+    int l = (int)strlen(name);
+    if (wlan_parse_ip(name, ip)) return 1;              /* a dotted address: no lookup */
+    if (!wl.up || !wl.ip_ok) return WL_E_STATE;
+    if (l < 1 || l > 127) return WL_E_PARAM;
+    p16(d, (uint32_t)l); d[2] = 2; d[3] = 0;            /* {u16 Len, Family, pad} + name */
+    memcpy(d + 4, name, (size_t)l);
+    dns_done = 0; dns_status = 0; dns_ip = 0;
+    return wl_basic(0x9C20, d, 4 + l, 0, 0);
+}
+int wli_dns_start(const char *name, uint32_t *ip) { API(x_dns_start(name, ip)); }
+int wli_dns_poll(uint32_t *ip)
+{
+    if (!wl.up) return WL_E_STATE;
+    if (!dns_done) return WLI_AGAIN;
+    if (dns_status < 0) return dns_status;
+    if (!dns_ip) return -161;
+    *ip = dns_ip;
+    return 0;
+}
+int wli_udp_open(void) { API(wl.up && wl.ip_ok ? x_open(WL_UDP) : WL_E_STATE); }
+int wli_sendto(int sd, const void *buf, int n, uint32_t ip, uint16_t port)
+{
+    if (n > WL_RXMAX) return WL_E_PARAM;
+    API(wl.txpool > 1 ? x_sendto(sd, buf, n, ip, port, 1) : WL_E_TXPOOL);
+}
+int wli_recvfrom(int sd, void *buf, int max, uint32_t *ip, uint16_t *port) { API(x_recvfrom(sd, buf, max, ip, port, 0, 1)); }

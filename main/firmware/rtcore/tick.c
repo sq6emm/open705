@@ -41,6 +41,7 @@ uint32_t irq_save(void)
 }
 void irq_restore(uint32_t c) { if (!(c & 0x80u)) __asm__ volatile("cpsie i" ::: "memory"); }
 
+void gps_irq(void);                         /* gps_inc.c (20261218): SCIF2 = the GPS receiver, the same way */
 void bti_irq(void);                         /* bt_inc.c (20261216v07): SCIF4's receive FIFO (16 bytes = 2.1 ms at the module's rate, no flow control) into a RAM ring */
 static uint32_t last_cnt, frac;
 static void tick_advance(void)              /* the millisecond clock from OSTM1 (free-running, 32 MHz): no interrupt lost counts */
@@ -53,7 +54,7 @@ void irq_c(void)
 {
     uint32_t ack = REG32(GICC + 0x0C), id = ack & 0x3FFu;
     if (id == 1023u) { tick_spurious++; return; }
-    if (id == ID_OSTM0) { tick_advance(); input_irq(); cw_irq(tick_ms); tx_irq(tick_ms); bti_irq(); }     /* (v12: the KEY jack, then the interlocks + mic PTT; 20261216v07: the Bluetooth module's receive FIFO into its ring) */
+    if (id == ID_OSTM0) { tick_advance(); input_irq(); cw_irq(tick_ms); tx_irq(tick_ms); bti_irq(); gps_irq(); }     /* (20261218: SCIF2 = the GPS receiver, as SCIF4) (v12: the KEY jack, then the interlocks + mic PTT; 20261216v07: the Bluetooth module's receive FIFO into its ring) */
     else tick_other++;
     REG32(GICC + 0x10) = ack;
 }

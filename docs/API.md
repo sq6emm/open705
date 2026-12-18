@@ -461,3 +461,31 @@ nothing changed meaning (the first 8 bytes are as in 0.3; a peer that reads only
 | rate | about once a second after confirm() and at every change; before confirm() after each sub-CPU report (Vin / Vd as 0.3) |
 | no new command | there is still no charger write message: only the RT-core's manager writes the charger, through the i2c_write() gate (its own write step + ICOM's values only). The service console's `charger [status] \| events \| on \| off \| tick <min>` is the only control (RAM only) |
 | UI | "Iin" on the status bar = `iin_ma` ("Iin 0.25A"; "Ibat~0.3A" on the pack alone); MENU > System > Charger = one line ("FAST 0.19A, 8.10V, temp ok", "FULL, 8.32V", "wait: hot", "stopped: time limit", "fault: charger", "off") |
+
+## 19. Version 0.9 (20261218): UTC sources - GPS, NTP, DCF77, e-CzasPL (main/firmware/rtcore/utc.c, gps_inc.c, ntp.c; main/firmware/dg/dg_lf.c; main/firmware/app/timesync.c, menu.c; tests emu/fw/test_fw_time.py)
+
+| source | `o705_utc.source` | quality | where | when |
+|---|---|---|---|---|
+| RTC (RX8130, read only) | 1 RTC | 10 | rtcore/utc.c | seed at start while nothing better is there |
+| MANUAL (TIME_SET) | 2 | 50 | rtcore/utc.c | always taken |
+| DECODES (TIME_SET, FT8 servo) | 3 | 80 | dg/dg_time.c | timesrc auto / rtc, and only when no fresher better source holds the time |
+| GPS | 4 | 100 | rtcore/gps_inc.c (main/diag/m_gps_nmea.c by inclusion) | gpson=1; every RMC of a valid fix, held at the first byte of the second's sentence burst (receiver output delay not measured: 0) |
+| NTP | 5 | 90 (delay <= 100 ms), 80 (<= 500 ms), 60 | rtcore/ntp.c | WLAN station joined; 3 s after the link, every 64 s for the first 4 answers, then every 1024 s; ntpsync=1 at once |
+| DCF77 / e-CzasPL | 6 / 7 | 85 (accuracy < 1 ms), 80, 70 | dg/dg_lf.c through **TIME_OFFER** | MENU > Time > "... sync now" (app/timesync.c): VFO kept, receiver at carrier - 100 Hz USB, given back after the fix / time-out (300 s / 120 s) / a transmit request |
+
+**TIME_OFFER** (0x0509, `o705_time_offer {unix_s, ms, source, quality, at_ms}`, 12 bytes): "UTC was unix_s.ms at the RT-core's ms clock
+at_ms". Sources DCF77 / ECZAS only, quality 1..100, unix_s >= 2025, else EINVAL. ACK OK also when the selector does not take it (it is
+recorded for the status keys).
+
+**Selector** (`timesrc`): `auto` (default) takes an offer whose quality is >= the effective quality of the base's source; a source that
+has not offered within its hold (GPS 10 s, NTP 3 h, DCF77 / e-CzasPL 25 h, the servo 1 h) counts as 30. `gps|ntp|dcf77|eczas`: only that
+source (+ the RTC seed before it, + MANUAL). `rtc`: the RTC, MANUAL and the servo only.
+
+Keys (RT-core, settings store): `timesrc=auto|gps|ntp|dcf77|eczas|rtc`, `gpson=0|1` (default 0: the receiver is never powered), `ntpsrv=<host
+or address, 1..48 of A-Z a-z 0-9 . ->` (default pool.ntp.org). Live, read only (EDENIED on PUT): `timestat` (selector, source, quality, UTC),
+`timegps`, `timentp`, `timedcf`, `timeecz` (the source's state; age of the last offer, its offset against the clock it met, quality,
+IN USE). Action: `ntpsync=1` (ESTATE unless timesrc is auto / ntp). Console: `time` (= `utc`: everything), `time lf dcf77|eczas|stop|status`,
+`utc source <mode>` (RAM), `utc ntp`.
+
+GPS hardware (service manual p.85): GPS_TXD P4_14, GPS_RXD P4_15 (SCIF2, function 7, 115200 Bd), GPS_RST P11_2, GPSPWS P11_1, PSC P11_0.
+Not done: an automatic daily long-wave sync; the RTC is not written by any source (read only, as before).
