@@ -16,7 +16,7 @@ static uint16_t theme_pal[4][K_N];
 static const char *const theme_name[4] = { "DAY", "NIGHT", "PHOSPHOR", "AMBER" };
 static int stack[4], sp;                    /* the screens to go back to */
 static uint8_t loaded;
-static const uint8_t sheet_mode[MIF_NMODES] = { MIF_LSB, MIF_USB, MIF_CW, MIF_CWR, MIF_RTTY, MIF_RTTYR, MIF_AM, MIF_FM, MIF_WFM, MIF_DV };   /* MODE.LAY tiles 0..9 */
+static const uint8_t sheet_mode[MIF_NMODES] = { MIF_LSB, MIF_USB, MIF_CW, MIF_CWR, MIF_RTTY, MIF_RTTYR, MIF_AM, MIF_FM, MIF_WFM, MIF_DV, MIF_USBD };   /* MODE.LAY tiles 0..10 (20261218: 10 = USB-D) */
 int ui_sheet(int s) { return s == SC_BAND || s == SC_MODE || s == SC_FIL || s == SC_DGMODE; }   /* (20261218: + DGMODE, the decoder picker of DIGI) */
 
 static const char *const type_name[W_NTYPE] = { "box", "sep", "label", "freq", "vfotag", "meter", "needle", "scope", "key", "tile", "list", "bar", "deco", "wfall" };
@@ -308,7 +308,7 @@ int rad_fil_edges(int mode, int fil, int *lo, int *hi)
     static const int16_t cw[3] = { 1200, 500, 250 }, am[3] = { 4500, 3000, 1500 }, fm[3] = { 7500, 5000, 3500 };
     int f = (fil >= 1 && fil <= 3 ? fil : 2) - 1, p = app_cwset.pitch >= 200 && app_cwset.pitch <= 1500 ? app_cwset.pitch : 600;
     switch (mode) {
-    case MIF_LSB: case MIF_USB: *lo = ssb[f][0]; *hi = ssb[f][1]; return 1;
+    case MIF_LSB: case MIF_USB: case MIF_USBD: *lo = ssb[f][0]; *hi = ssb[f][1]; return 1;
     case MIF_CW: case MIF_CWR: if (!f) { *lo = 300; *hi = 1500; } else { *lo = p - cw[f] / 2; *hi = p + cw[f] / 2; } return 1;
     case MIF_RTTY: case MIF_RTTYR: *lo = rtty[f][0]; *hi = rtty[f][1]; return 1;
     case MIF_AM: *lo = -am[f]; *hi = am[f]; return 2;
@@ -483,6 +483,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
             int m = sheet_mode[arg];
             if (m == MIF_CW || m == MIF_CWR) snprintf_(o, cap, "%s|%d Hz pitch", rad_mname[m], app_cwset.pitch ? app_cwset.pitch : 600);
             else if (m == MIF_RTTY || m == MIF_RTTYR) snprintf_(o, cap, "%s|170 Hz shift", rad_mname[m]);   /* (rtcore/rx.c RTTY_SHIFT) */
+            else if (m == MIF_USBD) snprintf_(o, cap, "%s|USB audio", rad_mname[m]);              /* (20261218: the data mode: modulation from the USB audio codec) */
             else snprintf_(o, cap, "%s", rad_mname[m]);
             return m == rad_mode ? 1 : arg == rad_sel ? 2 : 0;
         }

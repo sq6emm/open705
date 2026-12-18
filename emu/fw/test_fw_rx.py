@@ -163,8 +163,10 @@ MODES = [  # (mode, filter) and the stock words (test_m_ifdsp.MODES), the hold p
     ((F.MODE["FM"], 3), [0x21000017], False),
     ((F.MODE["USB"], 1), [0x020001a4, 0x20828078, 0x22000013, 0x2300ff07], True), ((F.MODE["USB"], 3), [0x2082b060], False),
     ((F.MODE["USB"], 2), [0x2082986c], False),
-    ((11, 2), [], False),                                                                   # USB-D = USB (no word changes)
+    ((11, 2), [0x2300ff02], False),                                                         # USB-D = USB with the data profile: AGC FAST (NB / NR were off)
+    ((F.MODE["USB"], 2), [0x2300ff07], False),                                              # USB again: the operator's AGC MID back
 ]
+USBD, LSBD = 11, 10
 
 @test
 def t_modes_controls():
@@ -211,6 +213,40 @@ def t_modes_controls():
     s.run_for(0.3)
     sane(s, bad)
     return dict(passed=not bad, bad=bad, modes=len(MODES))
+
+
+@test
+def t_usbd_profile():
+    """20261218 USB-D (owner: a USB-DATA mode whose settings suit the digital modes): SET_MODE USB-D (API mode 11) = USB demodulation
+    with the receive DATA profile - AGC FAST, NB and NR off - while the operator's USB settings are kept aside: USB SLOW + NB + NR ->
+    USB-D FIL1 sends word 00 without the NB / NR bits, the FIL1 edges and word 23 with the fast AGC (no hold: the same stock mode); EV_STATE
+    shows AGC FAST, no NB / NR. A change in USB-D (AGC MID) belongs to the data profile; LSB-D <-> USB-D keeps it (both data); back to USB
+    = SLOW + NB + NR again (exact words); USB-D again = the data profile's MID (remembered); the application follows (rad_agc / rad_nb /
+    rad_nr, rad_mode 10 = MIF_USBD)"""
+    s = rxrig.session(stations=((7075000, -73.0),)); bad = []; p = Port(s)
+    def flags(): s.run_for(0.3); f = rxrig.app_state(s)["flags"]; return (f >> 8) & 3, bool(f & 0x40), bool(f & 0x80)
+    step(s, p, F.SET_MODE, F.mode(F.MODE["USB"], 2), None, bad, "USB FIL2")
+    step(s, p, F.SET_AGC, F.u8(3), [0x2300ff0c], bad, "USB: AGC slow")
+    step(s, p, F.SET_NB, F.u8(10), [0x00404106, 0x240780ff], bad, "USB: NB 10")
+    step(s, p, F.SET_NR, F.u8(8), [0x00406106, 0x46000008], bad, "USB: NR 8")
+    ok(flags() == (3, True, True), "USB: AGC / NB / NR %s" % (flags(),), bad)
+    step(s, p, F.SET_MODE, F.mode(USBD, 1), [0x00400106, 0x20828078, 0x2300ff02], bad, "USB-D FIL1: NB / NR off, FIL1, AGC fast")
+    ok(flags() == (1, False, False), "USB-D: AGC / NB / NR %s (want FAST, off, off)" % (flags(),), bad)
+    a = rxrig.app_state(s)
+    ok(a["mode"] == USBD and a["filter"] == 1 and s.u32("rad_mode") == 10 and s.u32("rad_agc") == 1 and not s.u32("rad_nb") and not s.u32("rad_nr"),
+       "USB-D: state %s, application mode %d agc %d nb %d nr %d" % (a, s.u32("rad_mode"), s.u32("rad_agc"), s.u32("rad_nb"), s.u32("rad_nr")), bad)
+    step(s, p, F.SET_AGC, F.u8(2), [0x2300ff07], bad, "USB-D: AGC mid (the data profile's)")
+    step(s, p, F.SET_MODE, F.mode(LSBD, 1), None, bad, "LSB-D FIL1")
+    ok(flags() == (2, False, False), "LSB-D: AGC / NB / NR %s (want the data profile: MID, off, off)" % (flags(),), bad)
+    step(s, p, F.SET_MODE, F.mode(USBD, 1), None, bad, "USB-D FIL1 from LSB-D")
+    step(s, p, F.SET_MODE, F.mode(F.MODE["USB"], 2), [0x00406106, 0x2082986c, 0x2300ff0c], bad, "USB FIL2: the operator's NB / NR / AGC slow back")
+    ok(flags() == (3, True, True), "USB again: AGC / NB / NR %s (want SLOW, on, on)" % (flags(),), bad)
+    step(s, p, F.SET_MODE, F.mode(USBD, 1), [0x00400106, 0x20828078, 0x2300ff07], bad, "USB-D again: the data profile's AGC MID")
+    step(s, p, F.SET_MODE, F.mode(F.MODE["CW"], 1), None, bad, "CW FIL1 (leaving USB-D for a voice / CW mode)")
+    ok(flags() == (3, True, True), "CW: AGC / NB / NR %s (want the operator's SLOW, on, on)" % (flags(),), bad)
+    step(s, p, F.SET_MODE, F.mode(F.MODE["USB"], 2), None, bad, "USB FIL2")
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad)
 
 
 BANDS = [("630m", 474200), ("160m", 1850000), ("80m", 3700000), ("60m", 5357000), ("40m", 7100000), ("30m", 10136000), ("20m", 14200000),

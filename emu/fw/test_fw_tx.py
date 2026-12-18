@@ -1634,17 +1634,36 @@ def t_data_mode():
     def unkey():
         p.call(F.PTT, struct.pack("<BBH", 0, 0, 0)); s.run_for(1.2)
         ok(not sctxs(s) and b.ifdsp.p.get(0x58, 0) == 0x58000000, "un-key: SCTXS %s word 58 %08x" % (sctxs(s), b.ifdsp.p.get(0x58, 0)), bad)
+    # 20261218 USB-D: the operator's voice processing on (TX EQ on, gate on = default, 2100 Hz low pass) - none of it in a data mode
+    for kv in ("txeq=1,3,0,-3", "txgate=1", "txbw=2100"): ok(p.call(F.SETTINGS_PUT, F.setting(kv))[0] == F.OK, kv, bad)
+    def x7e(m0, op): return [w for _, w in s.wlog[m0:] if w >> 16 == op]
     for mode in (USBD, LSBD):
         b.pa.mic = 0.5
+        m0 = len(s.wlog)
         kw = key(mode, 2)
         ok(kw is not None and not kw & 0x02 and kw & 0x04, "mode %d: key word %s (want bit 1 clear, bit 2 set)" % (mode, kw and "%08x" % kw), bad)
         ok(b.ifdsp.p.get(0x58, 0) == 0x58320000, "mode %d: word 58 %08x, want 58320000" % (mode, b.ifdsp.p.get(0x58, 0)), bad)
+        w6, w7, w8 = x7e(m0, 0x7E06), x7e(m0, 0x7E07), x7e(m0, 0x7E08)
+        ok(len(w6) == 1 and w6[0] & 0xFF == 0, "mode %d: 7E 06 %s (want one, bb 00 = no SSB low pass: the 100-2900 Hz band pass only)" % (mode, hx(w6)), bad)
+        ok(len(w7) == 1 and not w7[0] & 1, "mode %d: 7E 07 %s (want one, the mic noise gate OFF)" % (mode, hx(w7)), bad)
+        ok(len(w8) == 1 and not w8[0] & 0x8000, "mode %d: 7E 08 %s (want one, the TX equalizer OFF)" % (mode, hx(w8)), bad)
+        m1 = len(s.wlog)
+        ok(p.call(F.SETTINGS_PUT, F.setting("txbw=2400"))[0] == F.OK and p.call(F.SETTINGS_PUT, F.setting("txgate=1"))[0] == F.OK
+           and p.call(F.SETTINGS_PUT, F.setting("txeq=1,3,0,-3"))[0] == F.OK, "settings while keyed in a data mode", bad)
+        s.run_for(0.1)
+        ws = [w for _, w in s.wlog[m1:] if w >> 24 == 0x7E]
+        ok(all((w >> 16 != 0x7E06 or not w & 0xFF) and (w >> 16 != 0x7E07 or not w & 1) and (w >> 16 != 0x7E08 or not w & 0x8000) for w in ws),
+           "mode %d: a voice setting changed while keyed reached the IF-DSP: %s" % (mode, hx(ws)), bad)
+        ok(p.call(F.SETTINGS_PUT, F.setting("txbw=2100"))[0] == F.OK, "txbw=2100 again", bad)
         unkey()
     ok(p.call(F.SETTINGS_PUT, F.setting("txusbmod=101"))[0] != F.OK, "txusbmod=101 taken", bad)
     ok(p.call(F.SETTINGS_PUT, F.setting("txusbmod=80"))[0] == F.OK, "txusbmod=80", bad)
     key(USBD); ok(b.ifdsp.p.get(0x58, 0) == 0x58500000, "txusbmod 80: word 58 %08x" % b.ifdsp.p.get(0x58, 0), bad); unkey()
+    m0 = len(s.wlog)
     kw = key(API_MODE["USB"])
     ok(kw is not None and kw & 0x02 and not kw & 0x04, "USB voice: key word %s (want bit 1 set, bit 2 clear)" % (kw and "%08x" % kw), bad)
+    ok(x7e(m0, 0x7E06) == [0x7E068215] and x7e(m0, 0x7E07) == [0x7E072801] and len(x7e(m0, 0x7E08)) == 1 and x7e(m0, 0x7E08)[0] & 0x8000,
+       "USB voice after USB-D: 7E 06 %s 7E 07 %s 7E 08 %s (want the operator's 2100 Hz low pass, gate on, EQ on)" % (hx(x7e(m0, 0x7E06)), hx(x7e(m0, 0x7E07)), hx(x7e(m0, 0x7E08))), bad)
     ok(b.ifdsp.p.get(0x58, 0) == 0x58000040, "USB voice: word 58 %08x, want 58000040" % b.ifdsp.p.get(0x58, 0), bad)
     unkey()
     ok(p.call(F.PTT, struct.pack("<BBH", 1, 4, 500))[0] == F.EINVAL, "PTT rsv 4 not EINVAL", bad)   # (20261216v06: 3 = O705_PTT_SRC_BT is valid)

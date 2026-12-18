@@ -37,7 +37,8 @@ void log_printf(const char *fmt, ...);      /* the application's own log ring (a
 #define dprintf log_printf
 
 /* ---- the receiver as the application sees it (radio.c): names of diag's m_ifdsp.h kept for the copied code */
-enum { MIF_LSB, MIF_USB, MIF_CW, MIF_CWR, MIF_RTTY, MIF_RTTYR, MIF_AM, MIF_FM, MIF_WFM, MIF_DV, MIF_NMODES };
+enum { MIF_LSB, MIF_USB, MIF_CW, MIF_CWR, MIF_RTTY, MIF_RTTYR, MIF_AM, MIF_FM, MIF_WFM, MIF_DV, MIF_USBD, MIF_NMODES };   /* (20261218: MIF_USBD = USB-D, the USB data mode: API O705_MODE_USBD) */
+#define MIF_SSB_USB(m) ((m) == MIF_USB || (m) == MIF_USBD)   /* USB demodulation (USB, USB-D) */
 enum { MIF_OK = 0, MIF_E_OFF = -1, MIF_E_ARG = -2, MIF_E_LINK = -3 };
 enum { MIF_AGC_OFF, MIF_AGC_FAST, MIF_AGC_MID, MIF_AGC_SLOW };
 #define MIF_F_MIN  30000u
@@ -451,7 +452,7 @@ int  dgv_bind(int b, int arg, char *o, int cap);   /* B_DG_*: the text, returns 
 int  dgv_action(int a, int arg);            /* A_DG_*: 1 = done */
 void dgv_screen(int from, int to);          /* ui_go: entering SC_DIGI starts the decoder (FT8 default, USB, the band's dial), leaving to a home screen stops it */
 int  dgv_load_key(const char *k, const char *v);   /* 20261218: dgq65 from the settings store (menu.c set_load_key): 1 = taken */
-void rad_mode_set(int mode);                /* radio.c: a MIF_* mode as the MODE key sets it (filter kept) */
+void rad_mode_set(int mode);                /* radio.c: a MIF_* mode as the MODE key sets it (filter kept; 20261218: into USB-D = FIL1 and the filter of before back when USB-D is left) */
 /* ==== 20261218: home screen B (docs/ui_proposal/README.md; layouts MAIN.LAY, BAND.LAY, MODE.LAY, FILTER.LAY) ==== */
 #define UIF_CTX    0x01                     /* style=ctx: the context key (accent ring) */
 #define UIF_CHIP   0x02                     /* style=chip: a value chip / sheet tile (radius 6, no ring; selected = accent text + ring on shade) */

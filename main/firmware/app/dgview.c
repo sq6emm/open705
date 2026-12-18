@@ -3,7 +3,7 @@
  * Layout ui/DIGI.LAY: a header (mode, dial, decoder state, UTC + its source), the decode list (W_DECO, newest at the bottom, the
  * WSJT-X columns UTC / dB / DT / Hz / message), a waterfall strip (W_WFALL, 0..4 kHz of the audio pass band, rows from
  * dg_wf_take) and the keys BACK MODE BAND CLR TIME MENU. Entry: M.SCOPE held (input.c) or `tap=screen:DIGI` in any layout.
- * Entering starts the decoder (FT8 by default, the last mode otherwise) with USB and the mode's standard dial on the band shown;
+ * Entering starts the decoder (FT8 by default, the last mode otherwise) with USB-D (20261218: the data profile) and the mode's standard dial on the band shown;
  * MODE = the next mode (FT8 FT4 WSPR JT4 PI4 Q65 CW; CW in CW mode, owner 2026-12-16), BAND = the next band that has a dial for the mode (held: the previous one),
  * Q65 (2026-12-18): the header's mode label shows the period and submode ("Q65-60A"); tapped = the next submode the library
  * decodes at that period (15 s: A..C, 30 s: A..D, 60 s: A..E), held = the next period (15 -> 30 -> 60 s; the submode kept, or the
@@ -73,7 +73,7 @@ static void run(void)                       /* the decoder on the dial as it is 
 }
 static void start(void)
 {
-    rad_mode_set(dg_mode_cur == DG_CW ? MIF_CW : MIF_USB);       /* (owner 2026-12-16: CW in the MODE cycle; CW keeps the dial) */
+    rad_mode_set(dg_mode_cur == DG_CW ? MIF_CW : MIF_USBD);      /* (owner 2026-12-16: CW in the MODE cycle; CW keeps the dial; 20261218: USB-D = the data profile, FIL1) */
     tune_dial(dg_mode_cur, band_row() >= 0 ? band_row() : 4);       /* (off band: 40 m) */
     run();
 }
@@ -190,7 +190,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
         if (dg_mode_cur == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65-%s", t); }
         else snprintf_(o, cap, "%s", mname[dg_mode_cur]);
         return dgv_running;
-    case B_DG_FREQ: { char f[24]; rad_freq_text(rad_hz, f, sizeof f); snprintf_(o, cap, "%s %s", f, rad_mode == MIF_USB ? "USB" : "(not USB)"); return 0; }
+    case B_DG_FREQ: { char f[24]; rad_freq_text(rad_hz, f, sizeof f); snprintf_(o, cap, "%s %s", f, MIF_SSB_USB(rad_mode) ? rad_mname[rad_mode] : "(not USB)"); return 0; }
     case B_DG_INFO: {
         static const char *const sn[5] = { "off", "wait IQ", "wait time", "decoding", "FAULT" };
         dg_status(&st);

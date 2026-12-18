@@ -318,7 +318,7 @@ def t_v24_panels():
 
 @test
 def t_digi():
-    """M3: the DIGI screen - M.SCOPE held opens it: FT8 (the default), USB, the 40 m FT8 dial 7.074; header (mode, dial, decoder state,
+    """M3: the DIGI screen - M.SCOPE held opens it: FT8 (the default), USB-D (20261218), the 40 m FT8 dial 7.074; header (mode, dial, decoder state,
     UTC + source), the decode list, the waterfall strip, keys BACK MODE BAND CLR TIME MENU (golden digi, the UTC field masked); MODE = FT4
     on its dial (7.0475), MODE x5 = FT8 again; BAND = the next band with an FT8 dial (30 m 10.136); TIME = the time on the message line;
     M.SCOPE held again = home, the decoder stopped"""
@@ -328,7 +328,7 @@ def t_digi():
     U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
     a = rxrig.app_state(s)
     ok(s.u32("ui_cur") == SCD and s.u32("dgv_running") == 1, "DIGI: screen %d running %d" % (s.u32("ui_cur"), s.u32("dgv_running")), bad)
-    ok(a["hz"] == 7074000 and a["mode"] == 1, "DIGI: %d Hz mode %d (want 7074000 USB)" % (a["hz"], a["mode"]), bad)
+    ok(a["hz"] == 7074000 and a["mode"] == 11, "DIGI: %d Hz mode %d (want 7074000 USB-D = 11)" % (a["hz"], a["mode"]), bad)
     s.run_for(MSG_GONE)
     golden(s, "digi", bad, res, mask=((356, 0, 124, 22),))
     # (owner 2026-12-18) MODE = the decoder picker (DGMODE.LAY): a tile = that decoder, back on DIGI
@@ -342,7 +342,7 @@ def t_digi():
     ok(a["mode"] == 3 and s.u32("dgv_running") == 1, "CW tile: CW decoder in CW mode (API CW = 3): mode %d running %d" % (a["mode"], s.u32("dgv_running")), bad)
     U.tap(s, *U.DG_MODEKEY, after=0.5); U.tap(s, *U.DG_TILE[0], after=0.8)  # FT8
     a = rxrig.app_state(s)
-    ok(a["hz"] == 7074000 and a["mode"] == 1, "FT8 tile: back to FT8 %d mode %d" % (a["hz"], a["mode"]), bad)
+    ok(a["hz"] == 7074000 and a["mode"] == 11, "FT8 tile: back to FT8 (USB-D) %d mode %d" % (a["hz"], a["mode"]), bad)
     U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)
     ok(rxrig.app_state(s)["hz"] == 10136000, "BAND: 30 m FT8 %d" % rxrig.app_state(s)["hz"], bad)
     U.tap(s, *U.centre(320, 238, 75, 32), after=0.5)
