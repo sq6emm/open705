@@ -17,6 +17,7 @@ from simlib import M
 
 FS = M.FS
 F0 = 7_074_000
+S32 = lambda v: [int(x) - (1 << 32) if int(x) >= 1 << 31 else int(x) for x in v]      # words as signed decimals (the benches read %d)
 HEX6 = lambda path, skip=0: np.array([[int(v, 16) for v in l.split()] for l in open(path) if l.strip()][skip:], dtype=np.int64)
 
 
@@ -84,18 +85,19 @@ def unit_rx(sim):
 # ---------------------------------------------------------------------------------- unit: wide DUC
 def unit_tx(sim):
     h = coef('coef_wt.hex')
-    FTX = 7_074_000
+    BIN = FS / float(1 << 17)                    # the FFT below: carrier and tones on bin centres
+    FTX = round(7_074_000 / BIN) * BIN
     nfr = 160
     ns = nfr * 4
     n = np.arange(ns)
-    tones = (-80e3, -47e3, -11e3, 23e3, 61e3, 84e3)
+    tones = [round(ft / BIN) * BIN for ft in (-80e3, -47e3, -11e3, 23e3, 61e3, 84e3)]
     rng = np.random.default_rng(11)
     z = sum(np.exp(1j * (2 * np.pi * f * n / 192e3 + rng.uniform(0, 2 * np.pi))) for f in tones)
     z = z / np.abs(z).max() * 120
     i8 = np.round(z.real).astype(np.int64); q8 = np.round(z.imag).astype(np.int64)
     words = M.wide_tx_words(i8, q8)
     fin, fout = S.work('widet_in.txt'), S.work('widet_out.txt')
-    S.write_col(fin, [w[0] for w in words], [w[1] for w in words])
+    S.write_col(fin, S32(w[0] for w in words), S32(w[1] for w in words))
     inc = M.hz2inc(FTX)
     gain = 24                                    # 120 x 24 x 8 = 0.18 of the 18-bit range: the 12-bit DAC (DAC_SH 21: x4) does not clip
     cmd = S.build('tb_duc', 'tb_duc', {}, sim)
@@ -131,7 +133,7 @@ def unit_tx(sim):
     m = band.copy()
     for fx in excl:
         m &= np.abs(f - fx) > 3e3
-    S.check('wide DUC: spurious within +-2 MHz (FIR and CIC images, DAC quantisation)', lv.min() - db[m].max() > 55,
+    S.check('wide DUC: spurious within +-2 MHz (the 8-bit input samples set the floor)', lv.min() - db[m].max() > 45,
             '%.1f dBc at %+.1f kHz' % (lv.min() - db[m].max(), (f[m][np.argmax(db[m])] - FTX) / 1e3))
     img = max(S.level_at(f, db, FTX + 192e3 * k + ft, bins=2) for k in (-3, -2, -1, 1, 2, 3) for ft in tones)
     S.check('wide DUC: images of the 192 kS/s input', lv.min() - img > 55, '%.1f dB' % (lv.min() - img))
@@ -156,7 +158,7 @@ def top_run(cmd, x, words, ncyc, tag, txwords=None, txat=None):
         k = np.arange(16)
         S.write_col(fti, 0 * k, 0 * k)
     else:
-        S.write_col(fti, [w[0] for w in txwords], [w[1] for w in txwords])
+        S.write_col(fti, S32(w[0] for w in txwords), S32(w[1] for w in txwords))
     outs = {q: S.work('widetop_%s_%s.txt' % (q, tag)) for q in ('frames', 'dac', 'boot', 'txdec')}
     args = {'adc': fadc, 'txin': fti, 'frames': outs['frames'], 'dacout': outs['dac'], 'bootout': outs['boot'],
             'txdec': outs['txdec'], 'fp': '%08x' % F0, 'off': '12000000', 'w30': '30000002', 'w31': '31000001',
@@ -215,10 +217,10 @@ def top(sim):
         ncyc = (M.WB['PRE'] + 40 + 2048 // c['n'] + 8) * 1344 + 80000
         tones = [round(r * 42.5e3 / (96e3 / 2048)) * (96e3 / 2048) for r in (-0.97, -0.71, -0.36, -0.05, 0.13, 0.52, 0.88, 1.0)]
         x = adc_comb(tones + [round(1.30 * 42.5e3 / (96e3 / 2048)) * (96e3 / 2048)], amp, ncyc + 4000)
-        fr0, _ = top_run(cmd, x, {}, ncyc, 'm0')
+        fr0, _ = top_run(cmd, x, {'w2': 'ab000000'}, ncyc, 'm0')          # (a word of the same length: the same ADC start time)
         n = min(len(fr0), len(base))
-        S.check('top mode 1: DFR_RXIF and DFR_WFM L identical to a run without AB', n > 500 and np.array_equal(fr0[:n, [0, 1, 4]], base[:n, [0, 1, 4]]), '%d frames' % n)
-        S.check('top without AB: the scope links carry filler (hidden scope)', np.all(fr0[200:, 2] == 0x80000080) and np.all(fr0[200:, 5] == 0x80000000), '')
+        S.check('top mode 1: DFR_RXIF and DFR_WFM L identical to a run with AB 00 (wide off)', n > 500 and np.array_equal(fr0[:n, [0, 1, 4]], base[:n, [0, 1, 4]]), '%d frames' % n)
+        S.check('top with AB 00: the scope links carry filler (hidden scope)', np.all(fr0[200:, 2] == 0x80000080) and np.all(fr0[200:, 5] == 0x80000000), '')
         # AB 00 in the middle of a wide run: back to the scope links
         fr1, _ = top_run(cmd, x, {'w2': 'ab030200', 'w3': 'ab000000', 'w3at': 400000}, ncyc, 'moff')
         S.check('top: AB 00 returns DFR_SCIF / DFR_WFM to the scope link', np.all(fr1[-100:, 2] == 0x80000080) and np.all(fr1[-100:, 5] == 0x80000000),
@@ -239,7 +241,7 @@ def top(sim):
     ncyc = nfr * 1344
     _, outs = top_run(cmd, np.zeros(ncyc + 4000, np.int64), {'w2': 'ac012000'}, ncyc, 'tx', txwords=M.wide_tx_words(i8, q8), txat=2000)
     dac = np.array([int(l) for l in open(outs['dac']) if l.strip()], dtype=np.int64)
-    dac = np.where(dac >= 2048, dac - 2048, dac + 2048) - 2048          # offset binary -> signed
+    dac = dac - 2048                                                    # offset binary -> signed
     if len(dac) < 60000 + (1 << 16):
         S.check('top wide TX: DAC stream', False, '%d words' % len(dac))
     else:

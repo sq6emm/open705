@@ -36,6 +36,7 @@
 #   src/rxfeat.inc   receive features: rxf_init, rxf_cmd, rxf_pre, rxf_agc, rxf_fm, rxf_af, rxf_noise
 #   src/tx.inc       transmit path:    tx_init, tx_cmd, tx_sample
 #   src/iqout.inc    IQ to the CPU:    iq_init, iq_cmd, iq_tap
+#   src/wide.inc     wide IQ:          wd_cmd (words AB / AC: DAI pin-to-pin routes), wd_b0; memory 0xB77F0..0xB77FF
 #   src/conv.inc     converters:       conv_init, conv_cmd, conv_tick
 #   src/wfm.inc      DFR_WFM (SPORT4 B): wfm_init, wfm_cmd, wfm_rxb, wfm_frame (side channels, ADC overload, WFM audio),
 #                    wfm_ovf (replaces rxf_ovf: ICOM's overload rule), wfm_field (WFM S-meter); memory 0xB7800..0xB7BFF
@@ -320,6 +321,7 @@ sp4_isr:                        # every word in the SPORT4 receive buffer: L = Q
     DM(P18_NW) = R2
     R1 = DM(LR)
     CALL wfm_rxb                # the B word of this slot (src/wfm.inc); keeps R0, R1
+    CALL wd_b0                  # wide IQ on DFR_WFM: the word is samples, not a side channel (src/wide.inc); keeps R0, R1
     COMP(R1, R13)
     IF NE JUMP isr_r
     DM(XQ_RAW) = R0
@@ -1006,6 +1008,7 @@ app_cmd:                        # R3 = command word, R6 = opcode; keep R0, R2, R
     CALL tx_cmd
     CALL rxf_cmd
     CALL iq_cmd
+    CALL wd_cmd                 # wide IQ pass-through: words AB / AC (src/wide.inc)
     CALL conv_cmd
     CALL wfm_cmd
     CALL sc_cmd                 # (21) 6C rr ss aa: panorama (src/scope.inc)
@@ -1529,6 +1532,7 @@ rc_st:
 .include "rxfeat.inc"
 .include "tx.inc"
 .include "iqout.inc"
+.include "wide.inc"
 .include "conv.inc"
 .include "wfm.inc"
 .include "tone.inc"

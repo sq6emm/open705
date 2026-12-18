@@ -6,10 +6,13 @@
 module cic_int #(
     parameter W  = 50,
     parameter SH = 30,
+    parameter SH_ALT = 30,                   // output shift while alt = 1 (wide IQ transmit: x84, 26)
     parameter DW = `P_DW
 ) (
     input  wire                 clk,
     input  wire                 rst,
+    input  wire                 clr,         // synchronous clear (the interpolation ratio changes: the integrators must restart)
+    input  wire                 alt,         // 1: output shift SH_ALT
     input  wire                 dv_in,       // new low-rate sample
     input  wire signed [DW-1:0] din,
     input  wire                 ce_hi,       // high-rate sample clock enable
@@ -20,7 +23,7 @@ module cic_int #(
     reg [2:0] st;
     reg       pend;                          // c5 waits to be stuffed in
     always @(posedge clk) begin
-        if (rst) begin
+        if (rst || clr) begin
             d0 <= 0; d1 <= 0; d2 <= 0; d3 <= 0; d4 <= 0; st <= 0;
             c1 <= 0; c2 <= 0; c3 <= 0; c4 <= 0; c5 <= 0;
         end else case (st)
@@ -34,7 +37,7 @@ module cic_int #(
     wire comb_done = (st == 3'd4);
     reg signed [W-1:0] i1, i2, i3, i4, i5;
     always @(posedge clk) begin
-        if (rst) begin
+        if (rst || clr) begin
             i1 <= 0; i2 <= 0; i3 <= 0; i4 <= 0; i5 <= 0; pend <= 0; dout <= 0;
         end else begin
             if (comb_done) pend <= 1'b1;
@@ -47,7 +50,7 @@ module cic_int #(
                 i4 <= i4 + i3;
                 i5 <= i5 + i4;
                 if (pend && !comb_done) pend <= 1'b0;
-                dout <= i5 >>> SH;
+                dout <= alt ? (i5 >>> SH_ALT) : (i5 >>> SH);
             end
         end
     end

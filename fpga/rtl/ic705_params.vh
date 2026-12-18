@@ -51,7 +51,7 @@
 `define P_DS_QUIET     15'd27095  // 420 us of clk_sys
 `define P_DBG_MAGIC    8'hA9      // debug read-out frame (dbg_port.v)
 `define P_DBG_ID       32'h705DF0D1
-`define P_DBG_VERSION  32'h46441108  // "FD" design revision 17 (OWN18: DCCLK1 1.152 MHz)
+`define P_DBG_VERSION  32'h46441208  // "FD" design revision 18 (OWN19: wide IQ, words AB / AC; OWN18 was 46441108)
 `define P_ADC_SPI_OPCODE 8'hAA  // AA 00 cc kk: write the AD9266 list on candidate kk (adc_spi.v), cc bit 7 = go,
                                 // bit 0 = only the format probe 14 = 80 / 81 + FF = 01, bit 1 = probe value 81
 `define P_DAC_REV_DEFAULT 1'b0  // DAC ball order after reset: 0 forward (R11 = DB0), 1 reversed (R11 = DB11)

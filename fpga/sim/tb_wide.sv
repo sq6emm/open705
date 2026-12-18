@@ -35,9 +35,8 @@ module tb_wide;
                 if (r != 2) begin vi = 0; vq = 0; end
                 si = vi[23:0]; sq = vq[23:0]; sv = 1;
             end
-            if (cyc % 1344 == 1300) ld = 1;
+            if (cyc % 1344 == 1300) begin ld = 1; #0.1 $fwrite(fo, "%08x %08x %08x %08x\n", wal, war, wbl, wbr); end   // the words as taken at this clock edge
             @(posedge clk); #1;
-            if (cyc % 1344 == 1323) $fwrite(fo, "%08x %08x %08x %08x\n", wal, war, wbl, wbr);
         end
         $fwrite(fo, "slips %0d\n", slips);
         $fclose(fo);
