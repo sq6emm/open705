@@ -33,6 +33,9 @@ extern volatile uint8_t tx_bt_link;
 void tx_rx_note(uint16_t type, const uint8_t *p, int status);   /* rtcore.c: what the receiver was told (frequency, mode, scope) */
 void tx_vfo_note(void);                     /* 0.9 (vfo.c): split / dTX / the other VFO changed - the TX warning flags follow vfo_tx_hz() */
 int  tx_setting(const char *kv, int put, char *out, int cap);  /* txenable / txtimeout: 1 = handled (status in *out[0]) */
+int  tx_send_check(const char *kv);         /* 20261218v29: SETTINGS_PUT of sendout / sendin / txdelayhf / txdelay50 / txdelay144 / txdelay430:
+                                             * 0 not one of them, 1 valid (store it, then tx_send_load), -O705_ERANGE */
+void tx_send_load(void);                    /* 20261218v29: those keys from the settings store (start, after a SETTINGS_PUT of one) */
 int  tx_frame_ok(const uint8_t *f, int n);  /* hmi.c diag_tx_frame_ok: the sub-CPU frames of a running transmission */
 int  tx_sub_txbit(void);                    /* v14: 1 = the sub-CPU's command byte 0B bit 0 (TX bit) is set by the transmitter: any frame
                                              * writing byte 0B must keep it (panel.c key request = FC 0B 0D FE then), else the open sub
@@ -40,6 +43,7 @@ int  tx_sub_txbit(void);                    /* v14: 1 = the sub-CPU's command by
 int  tx_describe(char *o, int cap);         /* console `tx` */
 int  tx_console(const char *arg, char *o, int cap);
 void tx_ka_hook(void);                      /* v25: FD 31 keep-alive if due (the UI's api_sample() during long draws) */
+void tx_send_hook(void);                    /* 20261218v29: main.c (top level of the main loop): a key-up whose SEND-jack TX delay is over */
 void tx_cw_pump(void);                      /* v12: the CW key words of a keyed CW transmission (rtcore_poll, the UI's api_sample()) */
 extern volatile uint8_t tx_link_main;       /* v21: > 0 while the main loop works the IF-DSP link (the interrupt then sends no CW key word) */
 extern uint8_t tx_bl_level;                 /* last BACKLIGHT level (the sub-CPU's mode change clears it) */

@@ -219,7 +219,7 @@ int ext_cmd(struct ext_sess *s, const uint8_t *msg, int n)
     }
     if (denied(h->type)) { s->denied++; return ack(s, h->seq, O705_EDENIED, 0); }
     if (!s->lease && !free_msg(h->type, pl, pn)) { s->nolease++; return ack(s, h->seq, O705_ENOLEASE, 0); }
-    if (h->type == O705_MSG_PTT && pn == (int)sizeof(struct o705_ptt) && (msg[sizeof *h + 1] <= O705_PTT_SRC_MIC || msg[sizeof *h + 1] == O705_PTT_SRC_BT))
+    if (h->type == O705_MSG_PTT && pn == (int)sizeof(struct o705_ptt) && (msg[sizeof *h + 1] <= O705_PTT_SRC_MIC || msg[sizeof *h + 1] == O705_PTT_SRC_BT || msg[sizeof *h + 1] == O705_PTT_SRC_SEND))   /* (20261218v29: nor the SEND jack's) */
         ((uint8_t *)(uintptr_t)msg)[sizeof *h + 1] = O705_PTT_SRC_EXT;      /* the source is the session, whatever it claims (a valid; 20261216v05: never the headset's BT source either
                                                                                  * rsv only: > MIC stays, the RT-core answers EINVAL) */
     rt_peer_major[2] = s->peer_major;

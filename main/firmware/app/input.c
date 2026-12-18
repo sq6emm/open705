@@ -139,7 +139,7 @@ int ui_tx_touch_stops;                     /* v04: touches that stopped a transm
 void m_radio_touch(int x, int y)
 {
     int i;
-    if (rad_tx_src != 2 && rad_tx_stop_any()) { ui_tx_touch_stops++; pressed = 0; sk.down = 0; fresh = 1; return; }   /* v04 (owner: a TUNE that could not be stopped): ANY touch while transmitting (TUNE, the screen, CALL, break-in; not the mic PTT's voice) stops it and does nothing else */
+    if (rad_tx_src != 2 && rad_tx_src != 4 && rad_tx_stop_any()) { ui_tx_touch_stops++; pressed = 0; sk.down = 0; fresh = 1; return; }   /* v04 (owner: a TUNE that could not be stopped): ANY touch while transmitting (TUNE, the screen, CALL, break-in; not the mic PTT's voice) stops it and does nothing else */
     if (rad_mpop) { rad_mpop_close(); fresh = 1; return; }          /* v24: a touch closes the MULTI pop-up (and does nothing else) */
     i = hit(x, y);
     ui_last_touch[0] = x; ui_last_touch[1] = y; ui_last_touch[2] = ui_cur; ui_last_touch[3] = i; ui_last_touch[4] = i >= 0 ? ui_scr[ui_cur].w[i].type : -1; ui_last_touch[5] = i >= 0 ? ui_scr[ui_cur].w[i].tap : -1;
@@ -269,6 +269,7 @@ void ui_key_event(const struct o705_key *k)
     }
     if (k->code == O705_KEY_MICPTT) { if (k->action != O705_KEY_HOLD) rad_mic_ptt(k->action == O705_KEY_PRESS); fresh = 1; return; }   /* v12 */
     if (k->code == O705_KEY_BTPTT) { if (k->action != O705_KEY_HOLD) rad_hs_ptt(k->action == O705_KEY_PRESS); fresh = 1; return; }   /* 20261216v05: the Bluetooth headset PTT */
+    if (k->code == O705_KEY_SEND) { if (k->action != O705_KEY_HOLD) rad_send_ptt(k->action == O705_KEY_PRESS); fresh = 1; return; }   /* 20261218v29: the SEND jack input */
     if (k->code < O705_KEY_PANEL || k->code >= O705_KEY_PANEL + 16u) return;
     {
         int bit = (int)(k->code - O705_KEY_PANEL);

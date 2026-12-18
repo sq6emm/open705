@@ -27,6 +27,7 @@ ok = tb.ok
 EV_TX_STATE = 0x8022
 TXR = dict(NONE=0, BAN=1, BAND=2, UNLOCK=3, VD=4, THML=5, SWR=6, ID=7, TIMEOUT=8, SUBCPU=9, NOLEASE=10, FAULT=11, DSP=12, STATE=13, ABORT=14)
 HZ = 14100000
+SEND_BOOT = [False]                                 # 20261218v29: the SEND jack's external switch closed at power-on (setup_tx)
 
 
 def unesc(raw):
@@ -138,6 +139,11 @@ def setup_tx(s):
     b.pa.__class__ = ModPaFw; b.pa.mic = 0.0                  # v12: the PA model per mode (CW key bits, SSB from the microphone level)
     b.rx_micbs_ok = True                                      # v22: MICBS (IC111 ch 4) written in receive while armed in a voice mode (rig.py / test_m_tx.TxBus)
     b.pins[(5, 5)] = 1 if getattr(s, "mic_at_boot", True) else 0     # MICPTT: the diag rig's default (high = pressed at power-on: ignored until released)
+    # 20261218v29: the [ALC/SEND] jack (SM p77 / p80 / p88, SM p85 balls A11 / B11): TXIO pulled to ground by an external switch
+    # (b.send_sw) OR by our own TRAS P5_0 (R32, Q31 + Q32 LN2306) reads SENI P5_1 = 1 (R172 2.2 k pull-up, Q172) - the hardware echoes
+    # our own SEND output on the input, as the radio does
+    b.send_sw = SEND_BOOT[0]
+    b.ext[(5, 1)] = lambda: 1 if (b.send_sw or b.gpio.driven(5, 0) == 1) else 0
 
 
 def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None):
@@ -272,7 +278,8 @@ def t_refused():
     st, d, _ = arm(p, mode=4); ok(st == F.ERANGE, "ARM RTTY (no transmit in RTTY): %s" % st, bad)
     st, d, _ = arm(p, mode=3); ok(st == F.EDENIED and d == TXR["STATE"], "ARM CW with the receiver in USB: %s %s" % (st, d), bad)
     st, d, _ = ptt(p, 1, 2000); ok(st == F.EINVAL, "heartbeat 2000 ms: %s" % st, bad)
-    st, d, _ = p.call(F.PTT, struct.pack("<BBH", 1, 4, 500)); ok(st == F.EINVAL, "PTT source 4: %s" % st, bad)   # (M4: 2 = O705_PTT_SRC_EXT is valid; 20261216v06: 3 = O705_PTT_SRC_BT valid)
+    st, d, _ = p.call(F.PTT, struct.pack("<BBH", 1, 5, 500)); ok(st == F.EINVAL, "PTT source 5: %s" % st, bad)   # (M4: 2 = O705_PTT_SRC_EXT is valid; 20261216v06: 3 = O705_PTT_SRC_BT valid; 20261218v29: 4 = O705_PTT_SRC_SEND valid)
+    st, d, _ = p.call(F.PTT, struct.pack("<BBH", 1, 4, 500)); ok(st == F.EDENIED and d == TXR["STATE"], "PTT source SEND, SEND not closed: %s %s" % (st, d), bad)   # 20261218v29
     st, d, _ = p.call(F.PTT, struct.pack("<BBH", 1, 3, 500)); ok(st == F.EDENIED and d == TXR["STATE"], "PTT source BT, no headset: %s %s" % (st, d), bad)   # 20261216v06
     st, d, _ = arm(p); ok(st == F.OK, "ARM TUNE: %s %s" % (st, d), bad)
     st, d, _ = p.call(F.PTT, struct.pack("<BBH", 1, 1, 500)); ok(st == F.EDENIED and d == TXR["STATE"], "PTT source mic, mic not pressed: %s %s" % (st, d), bad)
@@ -1666,7 +1673,7 @@ def t_data_mode():
        "USB voice after USB-D: 7E 06 %s 7E 07 %s 7E 08 %s (want the operator's 2100 Hz low pass, gate on, EQ on)" % (hx(x7e(m0, 0x7E06)), hx(x7e(m0, 0x7E07)), hx(x7e(m0, 0x7E08))), bad)
     ok(b.ifdsp.p.get(0x58, 0) == 0x58000040, "USB voice: word 58 %08x, want 58000040" % b.ifdsp.p.get(0x58, 0), bad)
     unkey()
-    ok(p.call(F.PTT, struct.pack("<BBH", 1, 4, 500))[0] == F.EINVAL, "PTT rsv 4 not EINVAL", bad)   # (20261216v06: 3 = O705_PTT_SRC_BT is valid)
+    ok(p.call(F.PTT, struct.pack("<BBH", 1, 5, 500))[0] == F.EINVAL, "PTT rsv 5 not EINVAL", bad)   # (20261216v06: 3 = O705_PTT_SRC_BT is valid; 20261218v29: 4 = O705_PTT_SRC_SEND is valid)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     return bad
 
@@ -1751,6 +1758,305 @@ def t_split_breakin():
     el_check(mk, "split break-in", bad)
     s.run_for(0.6)
     ok(not sctxs(s) and w13(s) == 140300 and u8(s, "tx_dbg_state") == 1, "after: SCTXS %s word 13 %d state %d" % (sctxs(s), w13(s), u8(s, "tx_dbg_state")), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+# ---------------------------------------------------------------- 20261218v29: the [ALC/SEND] jack (TRAS P5_0 out, SENI P5_1 in)
+def tras_hi(s): return s.board.gpio.driven(5, 0) == 1
+def sget(p, k):
+    st, d, ans = p.call(F.SETTINGS_GET, F.setting(k))
+    return ans[0][2].split(b"\0")[0].decode() if st == F.OK and ans and ans[0][0] == F.EV_SETTING else None
+def sput(p, kv): return p.call(F.SETTINGS_PUT, F.setting(kv))[0]
+def bus_ev(s, n, kind): return [(t, v) for t, k, v in s.board.rfbus.ev[n:] if k == kind]
+def drive_on(s, n):
+    """the first transmit drive D/A word (DRIV = IC111 channel 2, FIDV / DIDV = IC131 channels 1 / 2) above 0 from event n: the RF starts"""
+    return next((t for t, k, v in s.board.rfbus.ev[n:] if (k == "DM" and v[0] == 2 or k == "DP" and v[0] in (1, 2)) and v[1] > 0), None)
+def drive_off(s, n):
+    """the last of DRIV / FIDV / DIDV set to 0 from event n (the un-key's drive off)"""
+    ts = [t for t, k, v in s.board.rfbus.ev[n:] if (k == "DM" and v[0] == 2 or k == "DP" and v[0] in (1, 2)) and v[1] == 0]
+    return max(ts) if ts else None
+def tx_lines(s): return [l for l in s.ram_log().splitlines() if "tx:" in l or "radio:" in l]
+def keyed_d(s, p, bad, tag, hz=HZ):
+    """keyed() for a TX delay: PTT on is answered at once, the key-up follows the delay - run until SCTXS (max 1.5 s)"""
+    p.call(F.SET_FREQ, F.freq(hz))
+    ok(enable(p)[0] == F.OK, "%s: txenable" % tag, bad); s.run_for(0.4)     # (the MICBS step of TX enable settles first: key_up waits 300 ms for it)
+    st, d, _ = arm(p); ok(st == F.OK, "%s: TX_ARM %s %s" % (tag, st, d), bad)
+    st, d, _ = ptt(p, 1); t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 1.5, chunk=20000, max_seconds=600)
+    ok(st == F.OK and sctxs(s), "%s: PTT on %s %s, SCTXS %s (%s)" % (tag, st, d, sctxs(s), tx_lines(s)[-5:]), bad)
+
+
+@test
+def t_send_out():
+    """20261218v29: the SEND output (TRAS P5_0, high = the jack's SEND closed to ground: keys an external amplifier; SM p85 ball A11, p80 / p88
+    R32 + Q31 / Q32): keys sendout (default 1), sendin (default 1), txdelayhf / txdelay50 / txdelay144 / txdelay430 (OFF = 0, 10, 15, 20, 25, 30 ms,
+    default 0) - bad values ERANGE. Keyed by the API (TUNE) and by the mic PTT: TRAS high BEFORE the TX switch (SCTXS, the transmit RF frame,
+    the drive D/A words), the drive >= txdelay after TRAS (the band group of the TX frequency: HF at 14.1 MHz, txdelay50 not used there),
+    `tx send` names the delay used; un-key: the drive off and SCTXS low first, TRAS low after; sendout=0: TRAS never high; idle: TRAS low"""
+    import test_fw_console as C
+    s, p = session(); bad = []; b = s.board; res = {}
+    C.connect(s)
+    for k, want in (("sendout", "1"), ("sendin", "1"), ("txdelayhf", "0"), ("txdelay50", "0"), ("txdelay144", "0"), ("txdelay430", "0")):
+        g = sget(p, k); ok(g == "%s=%s" % (k, want), "default %s: %r" % (k, g), bad)
+    for kv in ("txdelayhf=12", "txdelay50=35", "txdelay430=-1", "sendout=2", "sendin=x", "txdelay144="):
+        st = sput(p, kv); ok(st == F.ERANGE, "%s: %s, want ERANGE" % (kv, st), bad)
+    ok(not tras_hi(s) and not bus_ev(s, 0, "TRAS"), "TRAS driven before any transmission: %s" % bus_ev(s, 0, "TRAS"), bad)
+    ok(sput(p, "txdelay50=30") == F.OK, "txdelay50=30", bad)
+    for dly in (0, 20):
+        ok(sput(p, "txdelayhf=%d" % dly) == F.OK and sget(p, "txdelayhf") == "txdelayhf=%d" % dly, "txdelayhf=%d" % dly, bad)
+        n = len(b.rfbus.ev)
+        keyed_d(s, p, bad, "delay %d" % dly)
+        tT = bus_ev(s, n, "TRAS"); tS = bus_ev(s, n, "SCTXS"); tD = drive_on(s, n)
+        tT = tT[0][0] if tT and tT[0][1] == 1 else None
+        tRF = next((t for t, v in bus_ev(s, n, "RF") if tT is not None and t >= tT), None)
+        ok(tT is not None and tS and tD and tRF and tT < tS[0][0] and tT < tD and tT < tRF, "delay %d: TRAS not first: TRAS %s SCTXS %s RF %s drive %s" % (dly, tT, tS[:1], tRF, tD), bad)
+        if tT is not None and tD: res[dly] = round(tD - tT, 4)
+        ok(tras_hi(s) and sctxs(s), "delay %d: keyed, TRAS %s" % (dly, tras_hi(s)), bad)
+        t = C.cmd(s, "tx send")
+        ok("TX delay %d ms (HF)" % dly in t and "TRAS high" in t, "delay %d: tx send %r" % (dly, t[-400:]), bad)
+        for _ in range(2): s.run_for(0.15); p.call(F.TX_HEARTBEAT)
+        n2 = len(b.rfbus.ev)
+        ptt(p, 0); s.run_for(1.2)
+        tTo = [t for t, v in bus_ev(s, n2, "TRAS") if v == 0]; tSo = [t for t, v in bus_ev(s, n2, "SCTXS") if v == 0]; tDo = drive_off(s, n2)
+        ok(tTo and tSo and tDo is not None and tTo[0] >= tSo[0] and tTo[0] >= tDo, "delay %d: un-key order TRAS low %s SCTXS low %s drive off %s" % (dly, tTo[:1], tSo[:1], tDo), bad)
+        ok(not tras_hi(s) and not sctxs(s), "delay %d: after the un-key TRAS %s" % (dly, tras_hi(s)), bad)
+    print("send_out TRAS -> drive: %s" % res, flush=True)
+    ok(res.get(20, 0) >= 0.020 and res.get(20, 0) - res.get(0, 1) >= 0.018, "txdelayhf 20: TRAS -> drive %s (want >= 20 ms, and 20 ms more than with OFF)" % res, bad)
+    # the mic PTT keys it too
+    b.pins[(5, 5)] = 0; s.run_for(0.2)
+    n = len(b.rfbus.ev); b.pins[(5, 5)] = 1; t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
+    s.run_for(0.1)
+    tT = bus_ev(s, n, "TRAS"); tS = bus_ev(s, n, "SCTXS")
+    ok(sctxs(s) and tT and tT[0][1] == 1 and tS and tT[0][0] < tS[0][0] and tras_hi(s), "mic PTT: TRAS %s SCTXS %s" % (tT[:2], tS[:2]), bad)
+    n2 = len(b.rfbus.ev); b.pins[(5, 5)] = 0; s.run_for(1.5)
+    tTo = [t for t, v in bus_ev(s, n2, "TRAS") if v == 0]; tSo = [t for t, v in bus_ev(s, n2, "SCTXS") if v == 0]
+    ok(not tras_hi(s) and tTo and tSo and tTo[0] >= tSo[0], "mic release: TRAS low %s SCTXS low %s" % (tTo[:1], tSo[:1]), bad)
+    # 20261218v29 (owner): the transverter profile's TX delay txdelayx (RAM, 0 or 10..500 ms) replaces the band group's
+    for kv in ("txdelayx=5", "txdelayx=501", "txdelayx=x", "txdelayx="):
+        st = sput(p, kv); ok(st == F.ERANGE, "%s: %s, want ERANGE" % (kv, st), bad)
+    ok(sput(p, "txdelayx=300") == F.OK and sget(p, "txdelayx") == "txdelayx=300", "txdelayx=300: %s" % sget(p, "txdelayx"), bad)
+    n = len(b.rfbus.ev)
+    keyed_d(s, p, bad, "txdelayx 300")
+    tT = bus_ev(s, n, "TRAS"); tD = drive_on(s, n); tS = bus_ev(s, n, "SCTXS")
+    ok(tT and tT[0][1] == 1 and tD and tS and tD - tT[0][0] >= 0.300 and tS[0][0] - tT[0][0] >= 0.300, "txdelayx 300: TRAS %s SCTXS %s drive %s" % (tT[:1], tS[:1], tD), bad)
+    t = C.cmd(s, "send")
+    ok("TX delay 300 ms (transverter)" in t and "transverter (txdelayx) 300 ms" in t, "send with txdelayx: %r" % t[-400:], bad)
+    for _ in range(2): s.run_for(0.15); p.call(F.TX_HEARTBEAT)
+    ptt(p, 0); s.run_for(1.2)
+    ok(not tras_hi(s) and not sctxs(s), "txdelayx 300: after the un-key TRAS %s" % tras_hi(s), bad)
+    for how in ("PTT off", "TX_ABORT"):                 # a key-down during the delay: TRAS low, nothing transmitted
+        st, d, _ = arm(p); n = len(b.rfbus.ev)
+        st2, d2, _ = ptt(p, 1); s.run_for(0.1)
+        ok(st2 == F.OK and tras_hi(s) and not sctxs(s), "%s: in the delay: PTT %s TRAS %s SCTXS %s" % (how, st2, tras_hi(s), sctxs(s)), bad)
+        if how == "PTT off": ptt(p, 0)
+        else: p.call(F.TX_ABORT)
+        s.run_for(0.6)
+        ok(not tras_hi(s) and not bus_ev(s, n, "SCTXS") and drive_on(s, n) is None and not b.sub.txs, "%s in the delay: TRAS %s SCTXS %s drive %s" % (how, tras_hi(s), bus_ev(s, n, "SCTXS"), drive_on(s, n)), bad)
+        ok(any("cancelled during the TX delay (%s" % how in l for l in tx_lines(s)), "%s: no cancel log %s" % (how, tx_lines(s)[-3:]), bad)
+    ok(sput(p, "txdelayx=0") == F.OK, "txdelayx=0", bad)
+    # the time-out drops TRAS (after SCTXS)
+    ok(sput(p, "txtimeout=1") == F.OK, "txtimeout=1", bad)
+    n = len(b.rfbus.ev)
+    keyed_d(s, p, bad, "time-out")
+    for _ in range(10): s.run_for(0.15); p.call(F.TX_HEARTBEAT)
+    s.run_for(0.8)
+    tTo = [t for t, v in bus_ev(s, n, "TRAS") if v == 0]; tSo = [t for t, v in bus_ev(s, n, "SCTXS") if v == 0]
+    ok(not sctxs(s) and not tras_hi(s) and tTo and tSo and tTo[0] >= tSo[0] and u8(s, "tx_dbg_drop") == TXR["TIMEOUT"], "time-out: TRAS low %s SCTXS low %s drop %d" % (tTo[:1], tSo[:1], u8(s, "tx_dbg_drop")), bad)
+    ok(sput(p, "txtimeout=180") == F.OK, "txtimeout=180", bad)
+    # sendout=0: never high
+    ok(sput(p, "sendout=0") == F.OK, "sendout=0", bad)
+    n = len(b.rfbus.ev)
+    keyed_d(s, p, bad, "sendout=0"); s.run_for(0.2)
+    ok(sctxs(s) and not bus_ev(s, n, "TRAS") and not tras_hi(s), "sendout=0: TRAS %s" % bus_ev(s, n, "TRAS"), bad)
+    ptt(p, 0); s.run_for(1.0)
+    ok(sput(p, "sendout=1") == F.OK, "sendout=1", bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+def send_press(s, on): s.board.send_sw = bool(on)
+
+
+@test
+def t_send_in():
+    """20261218v29: the SEND input (SENI P5_1, high = TXIO pulled to ground by an external switch; SM p85 ball B11, p80 / p88 D171 R172 Q172):
+    closed at power-on = ignored until seen open; a 10 ms pulse = nothing; held (20 ms debounce) = EV_KEY SEND to the application, which keys
+    PTT(source SEND) - TRAS NOT driven (the switch holds the line); open = un-keyed within the 50 ms release debounce (+ the main loop);
+    one log line per SEND key / un-key; `tx send` raw / debounced SENI, the source; TX enable off = no TX; sendin=0 = no TX; txtimeout
+    applies (off after it, not keyed again while held)"""
+    import test_fw_console as C
+    SEND_BOOT[0] = True
+    try: s, p = session()
+    finally: SEND_BOOT[0] = False
+    bad = []; b = s.board
+    C.connect(s)
+    b.pins[(5, 5)] = 0
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); enable(p); s.run_for(0.5)
+    ok(not sctxs(s), "keyed by SEND closed at power-on", bad)
+    t = C.cmd(s, "tx send"); ok("not seen open" in t, "tx send at power-on %r" % t[-300:], bad)
+    send_press(s, 0); s.run_for(0.1)
+    send_press(s, 1); s.run_for(0.010); send_press(s, 0); s.run_for(0.3)
+    ok(not sctxs(s), "a 10 ms pulse keyed", bad)
+    n = len(b.rfbus.ev); send_press(s, 1); t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
+    ok(sctxs(s), "SEND held: not keyed after %.2f s (%s)" % (s.m.t() - t0, tx_lines(s)[-6:]), bad)
+    s.run_for(0.5)
+    ok(sctxs(s) and not tras_hi(s) and not bus_ev(s, n, "TRAS"), "keyed by SEND: TRAS driven %s" % bus_ev(s, n, "TRAS"), bad)
+    t = C.cmd(s, "tx send"); ok("keyed by SEND" in t and "SENI raw 1" in t, "tx send keyed %r" % t[-400:], bad)
+    ok(any("keyed by the SEND jack" in l for l in tx_lines(s)), "no SEND key log line: %s" % tx_lines(s)[-6:], bad)
+    send_press(s, 0); t1 = s.m.t()
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t1 > 1.0, chunk=20000, max_seconds=600)
+    ok(not sctxs(s) and s.m.t() - t1 < 0.1, "SEND open: SCTXS low after %.0f ms" % ((s.m.t() - t1) * 1000), bad)
+    s.run_for(1.5)
+    ok(u8(s, "tx_dbg_state") in (0, 1) and any("SEND jack open" in l for l in tx_lines(s)), "un-key log: %s" % tx_lines(s)[-4:], bad)
+    # TX enable off
+    enable(p, 0); s.run_for(0.2)
+    send_press(s, 1); s.run_for(0.5)
+    ok(not sctxs(s) and uicstr(s, "rad_msg").startswith("TX disabled"), "TX not enabled: msg %r SCTXS %s" % (uicstr(s, "rad_msg"), sctxs(s)), bad)
+    send_press(s, 0); s.run_for(0.2); enable(p); s.run_for(0.3)
+    # sendin=0
+    ok(sput(p, "sendin=0") == F.OK, "sendin=0", bad)
+    send_press(s, 1); s.run_for(0.6)
+    ok(not sctxs(s), "sendin=0: keyed by SEND", bad)
+    send_press(s, 0); s.run_for(0.2)
+    ok(sput(p, "sendin=1") == F.OK, "sendin=1", bad)
+    # the time-out applies
+    ok(sput(p, "txtimeout=2") == F.OK, "txtimeout=2", bad)
+    send_press(s, 1); t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
+    t2 = s.m.t()
+    for _ in range(40):
+        if not sctxs(s): break
+        s.run_for(0.1)
+    ok(not sctxs(s) and 1.8 <= s.m.t() - t2 <= 2.4, "SEND held with txtimeout 2: off after %.2f s" % (s.m.t() - t2), bad)
+    s.run_for(1.5)
+    ok(not sctxs(s), "SEND still held after the time-out: keyed again", bad)
+    send_press(s, 0); s.run_for(0.3)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_send_echo():
+    """20261218v29: our own TRAS pulls TXIO low, so SENI reads high during every transmission we key (the model echoes it as the hardware):
+    a PTT-keyed transmission (TRAS high, SENI high) is NOT taken as a SEND request - after its un-key nothing keys again, no EV_KEY SEND,
+    the state stays ARMED / off; `tx send` says the input is ignored while TRAS is ours"""
+    import test_fw_console as C
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    b.pins[(5, 5)] = 0
+    keyed(s, p, bad)
+    for _ in range(6): s.run_for(0.15); p.call(F.TX_HEARTBEAT)
+    ok(tras_hi(s) and b.external(5, 1) == 1, "keyed: TRAS %s SENI %s" % (tras_hi(s), b.external(5, 1)), bad)
+    t = C.cmd(s, "tx send"); ok("SENI raw 1" in t and "ignored" in t, "tx send while our TRAS is high %r" % t[-400:], bad)
+    ptt(p, 0); s.run_for(0.1)
+    ok(not sctxs(s), "PTT off: still keyed", bad)
+    p.drain(); n = len(b.rfbus.ev)
+    s.run_for(1.5)
+    ok(not sctxs(s) and not bus_ev(s, n, "SCTXS") and u8(s, "tx_dbg_state") == 1, "keyed again after the un-key (SENI echo latched): state %d %s" % (u8(s, "tx_dbg_state"), tx_lines(s)[-4:]), bad)
+    ok(not [e for e in p.events if e[0] == F.EV_KEY and e[2][0] == 0x32], "EV_KEY SEND from our own TRAS", bad)
+    ok(not any("keyed by the SEND jack" in l for l in tx_lines(s)), "SEND key logged: %s" % tx_lines(s)[-4:], bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_airband():
+    """20261218v29 (owner): the aviation band 108-137 MHz is blocked by default in the RT-core's gate (every source: ARM refused with
+    O705_TXR_BAND and the reason text, also the mic PTT through the application); txair=1 (stored) unlocks it; the class of a frequency
+    (api/o705api.h o705_tx_freq_class, console `tx class`): 14.074 MHz 0 (amateur band), 26.965 MHz 1 (outside, warning), 118.1 MHz 2
+    (blocked) / 1 with txair=1, 145.5 MHz 0, 500 MHz 2 (outside the radio's range)"""
+    import test_fw_console as C
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    ok(sget(p, "txair") == "txair=0", "txair default: %s" % sget(p, "txair"), bad)
+    for hz, want in ((14074000, 0), (26965000, 1), (118100000, 2), (145500000, 0), (500000000, 2)):
+        t = C.cmd(s, "tx class %d" % hz); ok("class %d at %d Hz" % (want, hz) in t, "tx class %d: %r (want %d)" % (hz, t[-160:], want), bad)
+    enable(p)
+    p.call(F.SET_FREQ, F.freq(118100000)); p.call(F.SET_MODE, F.mode(API_MODE["AM"], 2)); s.run_for(0.5)
+    st, d, _ = arm(p, 118000000, 118200000, 10, API_MODE["AM"])
+    ok(st == F.EDENIED and d == TXR["BAND"], "ARM AM at 118.1 MHz (airband locked): %s %s" % (st, d), bad)
+    ok(any("aviation band 108-137 MHz" in l for l in tx_lines(s)), "no airband reason in the log: %s" % tx_lines(s)[-3:], bad)
+    st, d, _ = arm(p, 118000000, 118200000, 10, 0xFE); ok(st == F.EDENIED and d == TXR["BAND"], "ARM TUNE at 118.1 MHz: %s %s" % (st, d), bad)
+    b.pins[(5, 5)] = 0; s.run_for(0.2); b.pins[(5, 5)] = 1; s.run_for(0.8); b.pins[(5, 5)] = 0
+    ok(not sctxs(s) and not bus_ev(s, 0, "SCTXS") and "aviation" in uicstr(s, "rad_msg"), "mic PTT at 118.1 MHz: SCTXS %s msg %r" % (sctxs(s), uicstr(s, "rad_msg")), bad)
+    ok(sput(p, "txair=2") == F.ERANGE and sput(p, "txair=1") == F.OK and sget(p, "txair") == "txair=1", "txair=1", bad)
+    t = C.cmd(s, "tx class 118100000"); ok("class 1 at 118100000 Hz" in t, "class with txair=1: %r" % t[-160:], bad)
+    s.run_for(0.3)
+    keyed_d(s, p, bad, "118.1 MHz with txair=1", hz=118100000)
+    for _ in range(2): s.run_for(0.15); p.call(F.TX_HEARTBEAT)
+    ptt(p, 0); s.run_for(1.2)
+    ok(sput(p, "txair=0") == F.OK, "txair=0", bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_send_breakin():
+    """20261218v29: CW semi break-in with a TX delay (txdelayx=300 ms, the longest path): the paddle closes SEND (TRAS) first, SCTXS and the
+    first key word >= 300 ms later, the elements keep their 60 ms timing, un-keyed after the hang time with TRAS low after SCTXS; no
+    watchdog / violation (the delay is a state of the main loop, not a wait)"""
+    s, p, st, d = cw_session(30); bad = []; b = s.board
+    ok(st == F.OK, "ARM CW break-in: %s %s" % (st, d), bad)
+    ok(sput(p, "txdelayx=300") == F.OK, "txdelayx=300", bad)
+    n = len(b.rfbus.ev)
+    on, mk, t0, t_off = bk_over(s, p)
+    tT = bus_ev(s, n, "TRAS"); tS = bus_ev(s, n, "SCTXS")
+    ok(on and tT and tT[0][1] == 1 and tS and tS[0][0] - tT[0][0] >= 0.300 and mk and mk[0][0] - tT[0][0] >= 0.300,
+       "break-in with txdelayx 300: ON %s TRAS %s SCTXS %s first element %s" % (on, tT[:1], tS[:1], mk[:1]), bad)
+    if mk: el_check(mk, "break-in with a TX delay", bad)
+    s.run_for(0.6)
+    tTo = [t for t, v in bus_ev(s, n, "TRAS") if v == 0]; tSo = [t for t, v in bus_ev(s, n, "SCTXS") if v == 0]
+    ok(not sctxs(s) and not tras_hi(s) and tTo and tSo and tTo[-1] >= tSo[-1], "after the over: TRAS low %s SCTXS low %s" % (tTo[-1:], tSo[-1:]), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_send_menu():
+    """20261218v29 (owner: TX delay settable on the radio): MENU > Receiver rows SEND output (on), SEND input (on), TX delay HF / 50 MHz /
+    144 MHz / 430 MHz (OFF); TX delay HF set to 20 ms by touch (CHOICE list + OK) -> the RT-core's stored key txdelayhf=20 (SETTINGS_GET,
+    the load log) and the next key-up at 14.1 MHz waits 20 ms from TRAS to the drive"""
+    import uirig as U
+    s, p = session(); bad = []; b = s.board
+    b.pins[(5, 5)] = 0
+    U.menu_key(s); U.tap(s, *U.MENU_TILE[2])
+    found = {}
+    for _ in range(10):
+        r = U.rows(s)
+        for i, x in enumerate(r[1:6]):
+            for name in ("SEND output", "SEND input", "TX delay HF", "TX delay 50 MHz", "TX delay 144 MHz", "TX delay 430 MHz"):
+                if x.startswith(name + " "): found[name] = x
+        if "TX delay HF" in found and not any(x.startswith("TX delay HF") for x in r[1:6]): pass
+        if all(k in found for k in ("SEND output", "TX delay 430 MHz")): break
+        U.tap(s, *U.GROUP_NEXT)
+    ok(found.get("SEND output", "").endswith("on") and found.get("SEND input", "").endswith("on") and all(found.get(k, "").endswith("OFF") for k in ("TX delay HF", "TX delay 50 MHz", "TX delay 144 MHz", "TX delay 430 MHz")),
+       "MENU > Receiver SEND / TX delay rows %s" % found, bad)
+    # back to the page with TX delay HF, open it
+    for _ in range(10):
+        r = U.rows(s)
+        k = next((i for i, x in enumerate(r[1:6]) if x.startswith("TX delay HF")), None)
+        if k is not None: break
+        U.tap(s, *U.GROUP_PREV)
+    ok(k is not None, "TX delay HF row not found: %r" % U.rows(s), bad)
+    if k is not None:
+        U.tap(s, *U.list_row(k))
+        ok(U.screen(s) == "CHOICE", "TX delay HF: screen %s %r" % (U.screen(s), U.rows(s)), bad)
+        rc = U.rows(s); j = next((i for i, x in enumerate(rc[1:6]) if x.startswith("20 ms")), None)
+        ok(j is not None, "choice rows %r" % rc, bad)
+        if j is not None: U.tap(s, *U.list_row(j)); U.tap(s, *U.CHOICE_OK)
+        s.run_for(0.5)
+        ok(sget(p, "txdelayhf") == "txdelayhf=20", "after the touch: %s" % sget(p, "txdelayhf"), bad)
+        ok(any("TX delay HF 20" in l for l in tx_lines(s)), "the store's load log: %s" % tx_lines(s)[-4:], bad)
+        ok(any(x.startswith("TX delay HF 20 ms") for x in U.rows(s)), "row after OK %r" % U.rows(s), bad)
+    U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); s.run_for(0.3)
+    n = len(b.rfbus.ev)
+    keyed_d(s, p, bad, "after the MENU change")
+    tT = bus_ev(s, n, "TRAS"); tD = drive_on(s, n)
+    ok(tT and tT[0][1] == 1 and tD and tD - tT[0][0] >= 0.020, "key-up after the MENU change: TRAS %s drive %s" % (tT[:1], tD), bad)
+    ptt(p, 0); s.run_for(1.0)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     return bad
 

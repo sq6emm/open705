@@ -18,7 +18,9 @@
  * a change is sent with SETTINGS_PUT at OK (or when the menu is left) and the RT-core stores it and applies it at once (join again /
  * off / new port / new policy). The password and the PIN are never read back (SETTINGS_GET answers "***"): the editor starts empty
  * and shows them masked; Status rows = SETTINGS_GET wlanstat / btstat every second while the group is shown. The text editor
- * takes up to 63 characters of the printable ASCII set (the XVTR name keeps its 9-character set without ','). */
+ * takes up to 63 characters of the printable ASCII set (the XVTR name keeps its 9-character set without ',').
+ * 20261218v29: Receiver > SEND output / SEND input / TX delay HF / 50 MHz / 144 MHz / 430 MHz (the RT-core's stored keys sendout / sendin /
+ * txdelayhf / txdelay50 / txdelay144 / txdelay430, sent at OK as the WLAN keys: the [ALC/SEND] jack, docs/API.md 21). */
 #include "ui.h"
 
 int *rad_cfg_int(const char *k);            /* m_radio.c: start values without a live variable */
@@ -50,9 +52,9 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
-       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_NITEMS };   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_NITEMS };   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
-#define NET_ID(id) (((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT))   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
+#define NET_ID(id) (((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXAIR))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
 #define EQ_B(id) (((id) - I_EQTXL) % 4)                             /* v21: band of I_EQTXL..H / I_EQRXL..H (0 low, 1 mid, 2 high) */   /* (v12: transmit; v15: mic gain; v17 had I_TX630, the 630 m cap: gone in v19; v20: TX bandwidth) */
 struct item { uint8_t g, kind; uint16_t id; const char *name, *key; };
@@ -78,6 +80,10 @@ static void build(void)
     add(G_RX, K_BOOL, I_TXEN, "TX enable", 0);                     /* v12: the RT-core's txenable - RAM only, off at every power-on */
     add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, "Mic gain", "micgain"); add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */
     add(G_RX, K_ENUM, I_TXTMO, "TX time-out", 0);
+    add(G_RX, K_BOOL, I_TXAIR, "Airband TX", 0);                  /* 20261218v29 (owner): the RT-core's stored txair - 108..137 MHz transmit unlocked (default locked) */
+    add(G_RX, K_BOOL, I_SENDOUT, "SEND output", 0); add(G_RX, K_BOOL, I_SENDIN, "SEND input", 0);   /* 20261218v29: the [ALC/SEND] jack (the RT-core's sendout / sendin) */
+    add(G_RX, K_ENUM, I_TXDHF, "TX delay HF", 0); add(G_RX, K_ENUM, I_TXD50, "TX delay 50 MHz", 0);    /* 20261218v29: txdelayhf .. txdelay430 (stock TX DELAY) */
+    add(G_RX, K_ENUM, I_TXD144, "TX delay 144 MHz", 0); add(G_RX, K_ENUM, I_TXD430, "TX delay 430 MHz", 0);
     add(G_RX, K_RO, I_TX, "Transmit", 0);
     add(G_SCOPE, K_BOOL, I_SCOPE, "Scope", 0); add(G_SCOPE, K_BOOL, I_SCOPEAUTO, "Start with the receiver", "scopeauto"); add(G_SCOPE, K_ENUM, I_3D, "Waterfall", "scope3d");
     add(G_SCOPE, K_ENUM, I_WFMAP, "Colour map", "wfmap"); add(G_SCOPE, K_ENUM, I_RANGE, "Display range", "range");
@@ -168,6 +174,8 @@ int ts_start(int kind); void ts_stop(void); int ts_active(void); void ts_poll(ui
 /* 20261218: MENU > Spots (defaults of rtcore/spot.c: no call, no locator, both services off) */
 int rad_sp_psk, rad_sp_wspr;
 char rad_sp_call[13], rad_sp_grid[7], rad_sp_stat[64] = "?", rad_sp_loc[64] = "?";   /* (rad_sp_grid "" = auto: the GPS fix) */
+/* 20261218v29: the SEND jack (defaults of rtcore/tx.c: output on, input on, TX delay OFF in every band group) */
+int rad_send_out = 1, rad_send_in = 1, rad_txd[4];
 static struct { const char *key; int *v; int sent; } net_int[] = {      /* sent = the value the RT-core has (loaded / last PUT) */
     { "wlan", &rad_wl_on, 0 }, { "wlansec", &rad_wl_sec, 2 }, { "wlanport", &rad_wl_port, 50705 }, { "wlanctrl", &rad_wl_ctrl, 0 },
     { "wlanptt", &rad_wl_ptt, 0 }, { "wlanapsec", &rad_wl_apsec, 1 }, { "wlanapch", &rad_wl_apch, 6 },
@@ -175,7 +183,9 @@ static struct { const char *key; int *v; int sent; } net_int[] = {      /* sent 
     { "bthsauto", &rad_hs_auto, 1 }, { "bthsaf", &rad_hs_af, 1 }, { "bthslvl", &rad_hs_lvl, 40 }, { "bthsmic", &rad_hs_mic, 20 }, { "bthsptt", &rad_hs_pttm, 1 },   /* 20261216v05 */
     { "bthstot", &rad_hs_tot, 180 }, { "bthsidle", &rad_hs_idle, 0 },
     { "timesrc", &rad_tm_src, 0 }, { "gpson", &rad_tm_gps, 0 },     /* (20261218) */
-    { "pskrep", &rad_sp_psk, 0 }, { "wsprnet", &rad_sp_wspr, 0 } }; /* (20261218: MENU > Spots) */
+    { "pskrep", &rad_sp_psk, 0 }, { "wsprnet", &rad_sp_wspr, 0 },  /* (20261218: MENU > Spots) */
+    { "sendout", &rad_send_out, 1 }, { "sendin", &rad_send_in, 1 }, { "txdelayhf", &rad_txd[0], 0 }, { "txdelay50", &rad_txd[1], 0 },
+    { "txdelay144", &rad_txd[2], 0 }, { "txdelay430", &rad_txd[3], 0 }, { "txair", &rad_tx_air, 0 } };   /* (20261218v29: the SEND jack, the airband unlock) */
 static uint32_t net_stat_t;
 static void net_cmd(int put, const char *k, const char *v)
 {
@@ -334,7 +344,7 @@ static int net_load(const char *k, const char *v)                  /* EV_SETTING
 static const char *const net_keys[] = { "wlan", "wlanssid", "wlanpass", "wlansec", "wlanport", "wlanctrl", "wlanptt", "wlanapssid", "wlanappass", "wlanapsec",
                                         "wlanapch", "bt", "btname", "btpin", "btctrl", "btptt", "wlanstat", "btstat",
                                         "bthsauto", "bthsaf", "bthslvl", "bthsmic", "bthsptt", "bthstot", "bthsidle", "timesrc", "gpson", "ntpsrv",
-                                        "mycall", "mygrid", "pskrep", "wsprnet" };   /* (20261216v05: the headset; 20261218: MENU > Time, MENU > Spots) */
+                                        "mycall", "mygrid", "pskrep", "wsprnet", "sendout", "sendin", "txdelayhf", "txdelay50", "txdelay144", "txdelay430", "txair" };   /* (20261216v05: the headset; 20261218: MENU > Time, MENU > Spots; 20261218v29: the SEND jack) */
 static int choosing(void);
 static int e_k = -1;
 void set_poll(uint32_t t)                   /* (app_poll) the Status row of the group shown: SETTINGS_GET every second; the scan list */
@@ -378,6 +388,7 @@ static int wl_shown(int k)                  /* v04: MENU > WLAN shows the rows o
 
 /* ---------------------------------------------------------------- values: enum tables, ranges, get / set */
 static const int v_hstot[] = { 30, 60, 120, 180, 300, 600 }, v_hsidle[] = { 0, 1, 2, 3, 5, 10, 30, 60 };   /* 20261216v05: headset PTT time-out / audio off after (s) */
+static const int v_txd[] = { 0, 10, 15, 20, 25, 30 };              /* 20261218v29: TX delay (ms; 0 = OFF), stock IC-705 */
 static const int v_bl[] = { 5, 10, 20, 40, 60, 100 }, v_afl[] = { 32, 64, 128, 255 }, v_step[] = { 10, 100, 1000, 10000, 100000, 1000000 }, v_mstep[] = { 0, 1000, 5000, 10000, 100000 },
                  v_dial[] = { 1, 2, 4, 8 }, v_edge[] = { -1, 0, 4, 8, 16, 32 }, v_mrate[] = { 0, 2, 4, 8, 10 }, v_tmo[] = { 30, 60, 120, 180, 300, 600 };
 static const char *const l_theme[] = { "DAY", "NIGHT", "PHOSPHOR", "AMBER" }, *const k_theme[] = { "day", "night", "phosphor", "amber" };
@@ -432,6 +443,7 @@ static void enum_info(int id, int *n)
     case I_HSAF: *n = 3; break;
     case I_HSPTT: *n = 4; break;
     case I_HSTOT: *n = N(v_hstot); break;
+    case I_TXDHF: case I_TXD50: case I_TXD144: case I_TXD430: *n = N(v_txd); break;   /* 20261218v29 */
     case I_HSIDLE: *n = N(v_hsidle); break;
     case I_FPGAIMG: *n = img_n[1]; break;
     default: *n = 2; break;
@@ -570,6 +582,10 @@ static int get(int id)
     case I_HSMIC: return rad_hs_mic;
     case I_HSPTT: return rad_hs_pttm;
     case I_HSTOT: return idx_of(v_hstot, N(v_hstot), rad_hs_tot);
+    case I_SENDOUT: return rad_send_out;                            /* 20261218v29: the SEND jack */
+    case I_SENDIN: return rad_send_in;
+    case I_TXAIR: return rad_tx_air;                                /* 20261218v29 */
+    case I_TXDHF: case I_TXD50: case I_TXD144: case I_TXD430: return idx_of(v_txd, N(v_txd), rad_txd[id - I_TXDHF]);
     case I_HSIDLE: return idx_of(v_hsidle, N(v_hsidle), rad_hs_idle);
     default: return 0;
     }
@@ -688,6 +704,10 @@ static void put(int id, int v)
     case I_HSMIC: rad_hs_mic = v < 0 ? 0 : v > 30 ? 30 : v; break;
     case I_HSPTT: rad_hs_pttm = v >= 0 && v <= 3 ? v : 1; break;
     case I_HSTOT: rad_hs_tot = v_hstot[v % N(v_hstot)]; break;
+    case I_SENDOUT: rad_send_out = v != 0; break;                   /* 20261218v29: sent at OK (net_flush) */
+    case I_SENDIN: rad_send_in = v != 0; break;
+    case I_TXAIR: rad_tx_air = v != 0; break;                       /* 20261218v29: sent at OK (net_flush) */
+    case I_TXDHF: case I_TXD50: case I_TXD144: case I_TXD430: rad_txd[id - I_TXDHF] = v_txd[(v < 0 ? 0 : v) % N(v_txd)]; break;
     case I_HSIDLE: rad_hs_idle = v_hsidle[v % N(v_hsidle)]; break;
     default: return;
     }
@@ -756,6 +776,8 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_HSMIC: snprintf_(o, cap, "%d", v); return;
     case I_HSPTT: snprintf_(o, cap, "%s", v == 0 ? "off" : v == 1 ? "auto (follow line)" : v == 2 ? "level (hold)" : "one-touch"); return;
     case I_HSTOT: snprintf_(o, cap, "%d s", v_hstot[v % N(v_hstot)]); return;
+    case I_TXDHF: case I_TXD50: case I_TXD144: case I_TXD430: { int d_ = v_txd[(v < 0 ? 0 : v) % N(v_txd)]; if (d_) snprintf_(o, cap, "%d ms", d_); else snprintf_(o, cap, "OFF"); } return;   /* 20261218v29 */
+    case I_TXAIR: snprintf_(o, cap, "%s", v ? "UNLOCKED (108-137 MHz)" : "locked"); return;   /* 20261218v29 */
     case I_HSIDLE: { int s_ = v_hsidle[v % N(v_hsidle)]; if (s_) snprintf_(o, cap, "%d s", s_); else snprintf_(o, cap, "off"); } return;
     case I_WLPORT: snprintf_(o, cap, "%d", v); return;
     case I_WLCTRL: case I_BTCTRL: snprintf_(o, cap, "%s", v ? "allowed (lease)" : "read only"); return;

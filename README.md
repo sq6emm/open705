@@ -34,6 +34,8 @@ It also has digital-mode decoders on board, a touch UI, WLAN, USB and Bluetooth.
   service console (the USB console's commands) on TCP port 50706.
 - **USB:** two serial ports — the service console and CI-V / API.
 - **Bluetooth:** CI-V over the serial profile; headsets over HFP (experimental).
+- **SEND jack:** keys an amplifier while transmitting; shorting it to ground transmits; TX delay for amplifier relays
+  (MENU > Receiver). Transmit on the aviation band 108-137 MHz is blocked unless MENU > Receiver > Airband TX unlocks it.
 - **Battery:** charged while the radio is on.
 
 ## Installing

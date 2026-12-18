@@ -296,6 +296,8 @@ void rad_att_toggle(void)
  * RT-core's timer interrupt drops the transmitter. TX enable (RT-core key txenable) is RAM only and off at every power-on. */
 int rad_tx_en, rad_tx_st, rad_tx_reason, rad_tx_pct = 10, rad_tx_tune, rad_tx_src, rad_bkin, rad_tx_tmo = 180;
 int rad_tx_flags;                           /* v19: EV_TX_STATE flags (O705_TXF_OUTBAND / O705_TXF_NOLPF): the out-of-band warning, never a block */
+int rad_tx_air;                             /* 20261218v29: txair (menu.c loads / sends it): the aviation band unlocked */
+int rad_tx_class(uint32_t hz) { return o705_tx_freq_class(hz, rad_tx_air); }   /* 20261218v29: 0 amateur band, 1 outside (warning), 2 TX not possible */
 const char *rad_tx_warn_text(void)          /* v19: the warning while transmitting outside the standard bands ("" = none) */
 {
     if (rad_tx_st != 2 || !(rad_tx_flags & O705_TXF_OUTBAND)) return "";
@@ -306,7 +308,7 @@ static struct { uint32_t arm_seq, ptt_seq, t_hb, t_arm, t_stop; int arm_mode, ar
 #define TX_HB_EVERY 150u
 const char *rad_tx_reason_text(int r)
 {
-    static const char *const t[] = { "-", "not enabled (MENU > Receiver > TX enable)", "outside the ham band", "PLL unlocked", "PA supply low",
+    static const char *const t[] = { "-", "not enabled (MENU > Receiver > TX enable)", "aviation band 108-137 MHz blocked (MENU > Receiver > Airband TX)", "PLL unlocked", "PA supply low",
                                      "PA temperature", "SWR too high", "PA current", "time-out", "sub-CPU", "lease lost (no heartbeat)", "fault",
                                      "IF-DSP (no TX / TXERR)", "not ready (receiver / mode)", "aborted" };
     return r >= 0 && r < (int)(sizeof t / sizeof t[0]) ? t[r] : "?";
@@ -346,7 +348,7 @@ static void tx_start(int tune, int src)
     if (w) { rad_say("TX disabled: %s", w); return; }
     tx_arm(tune ? (int)O705_TXMODE_TUNE : (int)to_api[rad_mode]);
     tx_ptt(1, src);
-    rad_tx_tune = tune; rad_tx_src = src == O705_PTT_SRC_MIC ? 2 : src == O705_PTT_SRC_BT ? 3 : 1;   /* (20261216v05: 3 = the Bluetooth headset) */
+    rad_tx_tune = tune; rad_tx_src = src == O705_PTT_SRC_MIC ? 2 : src == O705_PTT_SRC_BT ? 3 : src == O705_PTT_SRC_SEND ? 4 : 1;   /* (20261216v05: 3 = the Bluetooth headset; 20261218v29: 4 = the SEND jack) */
 }
 static int tx_keyed(void) { return rad_tx_st == 2 || TX.ptt_req; }
 /* v04 (owner, radio v03: a TUNE started by an accidental touch could not be stopped - the radio had to be switched off): a stop is PTT off
@@ -389,6 +391,14 @@ void rad_hs_ptt(int down)                   /* 20261216v05: the headset PTT as t
     if (down) { if (!tx_keyed()) tx_start(0, O705_PTT_SRC_BT); else if (rad_tx_src != 3) tx_stop(); }
     else if (tx_keyed() && rad_tx_src == 3) tx_stop();
 }
+void rad_send_ptt(int down)                 /* 20261218v29: the SEND jack input as the mic PTT: closed keys (or stops a transmission keyed by something else);
+                                             * open stops only a transmission it keyed itself. The RT-core refuses PTT(source SEND) unless the jack is
+                                             * closed and un-keys by itself when it opens */
+{
+    log_printf("radio: SEND jack %s (state %d, src %d, ptt %d)", down ? "closed" : "open", rad_tx_st, rad_tx_src, TX.ptt_req);
+    if (down) { if (!tx_keyed()) tx_start(0, O705_PTT_SRC_SEND); else if (rad_tx_src != 4) tx_stop(); }
+    else if (tx_keyed() && rad_tx_src == 4) tx_stop();
+}
 static void setting_put(const char *fmt, int v)
 {
     char kv[O705_SETTING_MAX];
@@ -422,7 +432,7 @@ void rad_tx_power_changed(void) { if (rad_tx_st == 2 && TX.arm_mode >= 0) tx_arm
 void rad_tx_state_text(char *o, int cap)
 {
     if (!rad_tx_en) { snprintf_(o, cap, "DISABLED (TX enable off)"); return; }
-    if (rad_tx_st == 2) { const char *w = rad_tx_warn_text(); snprintf_(o, cap, "ON (%s)%s%s", rad_tx_tune ? "TUNE" : rad_tx_src == 2 ? "mic PTT" : rad_tx_src == 3 ? "BT headset PTT" : rad_tx_src == 1 ? "TX key" : "CW break-in", w[0] ? " - " : "", w); return; }
+    if (rad_tx_st == 2) { const char *w = rad_tx_warn_text(); snprintf_(o, cap, "ON (%s)%s%s", rad_tx_tune ? "TUNE" : rad_tx_src == 2 ? "mic PTT" : rad_tx_src == 3 ? "BT headset PTT" : rad_tx_src == 4 ? "SEND jack" : rad_tx_src == 1 ? "TX key" : "CW break-in", w[0] ? " - " : "", w); return; }
     if (rad_tx_reason) { snprintf_(o, cap, "%s - %s", rad_tx_st ? "armed" : "off", rad_tx_reason_text(rad_tx_reason)); return; }
     snprintf_(o, cap, "%s", rad_tx_st == 1 ? "armed" : "ready");
 }
@@ -446,6 +456,10 @@ void radio_tx_event(const struct o705_tx_state *s)
         tx_meters_end(); TX.ptt_req = 0; rad_tx_src = 0;
         if (s->reason && s->reason != O705_TXR_ABORT) rad_say("TX off: %s", rad_tx_reason_text(s->reason));
         log_printf("radio: TX off (state %d reason %d)", s->state, s->reason);
+    }
+    if (s->state == 0 && prev != 2 && TX.ptt_req) {                /* 20261218v29: a key-up that failed after its TX delay (the PTT itself was OK) */
+        TX.ptt_req = 0; rad_tx_src = 0;
+        if (s->reason && s->reason != O705_TXR_ABORT) rad_say("TX disabled: %s", rad_tx_reason_text(s->reason));
     }
     if (s->state == 0) { TX.armed_ok = 0; if (!s->reason || s->reason == O705_TXR_BAN) TX.arm_mode = -1; }
     rad_ui_mark();

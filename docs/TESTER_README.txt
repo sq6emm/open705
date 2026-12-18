@@ -77,6 +77,9 @@ After the installation - good to know
 * USB: two serial ports - the service console (115200 8N1: ver, status, log, help) and CI-V / API.
 * Bluetooth: CI-V over the serial profile; headsets (HFP) under MENU > Bluetooth > Headset - headset audio works,
   headset PTT and mic gain are new and experimental.
+* SEND jack ([ALC/SEND]): keys an amplifier while transmitting; shorting it to ground transmits; TX delay for amplifier
+  relays (MENU > Receiver: SEND output, SEND input, TX delay HF / 50 / 144 / 430 MHz). New, checked in the emulator only.
+* Airband: transmit on 108-137 MHz is blocked (MENU > Receiver > Airband TX unlocks it).
 * Settings such as frequency, mode and filter are not yet kept over power-off (next on the list).
 * Battery charging (so far tested on the emulator only): while the radio is switched ON;
   MENU > System > Charger shows the state. It does not charge while the radio is off.

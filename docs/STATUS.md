@@ -3037,3 +3037,29 @@ other agent's; this goes into the next image).
   `wlan status` names the state of the longest pass; passes over 50 ms are logged. fw-wlan 22/22, fw-time 10/10.
 - Suites: fw-digi 19/19, fw-ui 9/9, fw-input 9/9, fw-wlan 22/22, fw-boot 11/11, fw-civ 10/10, fw-console 5/5, fw-time 10/10,
   fw-settings 10/10. Emulator :8099 and the owner's radio on fw 20261218v28 42e17051c342.
+
+## 2026-12-18: fw 20261218v29 - the [ALC/SEND] jack: amplifier keying (TRAS), external PTT (SENI), TX delay
+
+- Until v28 the firmware kept TRAS (P5_0) low and never read SENI (P5_1): an amplifier on the SEND jack was never keyed, a footswitch
+  on it did nothing. Hardware from the service manual (p77 jack, p80 / p88 circuit, p85 balls A11 / B11) and stock 1.40 (PM5 bit 0
+  output; P5_1 = 1 keys): TRAS high = SEND to ground (Q31 / Q32), SENI high = TXIO pulled low (Q172).
+- SEND output (`sendout`, default on): TRAS high at every key-up from any source before the TX request, SCTXS and the drive; low only
+  after the drive is 0 and SCTXS low; never left high (interrupt guard, interlocks, tx_safe). TX delay per band group HF / 50 / 144 /
+  430 MHz (`txdelayhf` .. `txdelay430`: OFF, 10 .. 30 ms, stored) and the transverter's `txdelayx` (0 or 10 .. 500 ms, RAM, set by the
+  application): SEND closes at the start of the key-up set-up (~135 ms, nothing transmitting) and the rest waits as a state (no busy wait)
+  until the delay is over - a delay shorter than the set-up adds no PTT -> RF latency; a key-down / abort / lease loss in the delay =
+  TRAS low, nothing transmitted.
+- SEND input (`sendin`, default on): debounced in the 1 kHz interrupt like the mic PTT, ignored until seen open after power-up and
+  while our own TRAS holds the line; EV_KEY SEND -> the application keys PTT(source SEND) through every gate (TX enable, txtimeout,
+  the interlocks); un-keyed when it opens; TRAS not driven then. Console `send` / `tx send`. MENU > Receiver: SEND output, SEND input,
+  TX delay HF / 50 MHz / 144 MHz / 430 MHz. docs/API.md 21.
+- Tests (RED on v28 first): fw-tx send_out / send_in / send_echo / send_menu / send_breakin, refused + data_mode (PTT source 4 now SEND, 5 EINVAL), fw-civ
+  ptt_send, fw-settings send_keys. Emulator: SENI = the external switch OR our TRAS (as the hardware).
+- Aviation band (owner 2026-12-18 night): 108-137 MHz transmit blocked by default in the RT-core's gate (every source; reason O705_TXR_BAND,
+  CI-V FA); stored `txair=1` (MENU > Receiver > Airband TX) unlocks. `o705_tx_freq_class()` (api/o705api.h; app `rad_tx_class`, console
+  `tx class`): 0 amateur band, 1 outside (warning), 2 not possible - for the frequency colours. Tests fw-tx airband, fw-civ ptt_air.
+- Suites on e3b3f5448dea: fw-tx 49/49, fw-civ 12/12, fw-bt 22/22, fw-boot 11/11, fw-input 9/9, fw-ui 9/9 (no golden changed), fw-settings
+  11/11, fw-ext 8/8, fw-api 8/8, fw-console 5/5. fw-input keys_touch failed (scope double tap: FD 15 not answered, the second tap
+  late) with the Airband TX row placed right after TX enable and passed with it after TX time-out: a timing-sensitive spot, not
+  understood yet.
+- Not checked on the radio yet: the real TRAS / SENI levels (owner: a meter on the jack tip while keying; a switch to ground).

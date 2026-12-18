@@ -167,7 +167,11 @@ enum o705_tx_reason {
 #define O705_PTT_SRC_EXT    2u      /* M4: an external session (USB / WLAN; rtcore/extport.c sets it on every PTT from outside) */
 #define O705_PTT_SRC_BT     3u      /* 0.7: the Bluetooth headset's PTT (BTPTT P5_6): refused unless the headset PTT is active (level held / one-touch on),
                                      * un-keyed by the RT-core when it ends or the headset goes; hard time-out min(bthstot, txtimeout) */
-#define O705_KEY_BTPTT   0x31u      /* 0.7: EV_KEY of the headset PTT (BTPTT P5_6 = IC1131 PIO[6], HIGH = pressed, SM p85 / p87): PRESS when it asks for
+#define O705_PTT_SRC_SEND   4u      /* 20261218v29: the [ALC/SEND] jack's SEND input (SENI P5_1): refused unless the jack is closed (debounced, seen open
+                                     * since power-up, sendin=1), un-keyed by the RT-core when it opens; TRAS is not driven for it */
+#define O705_KEY_SEND    0x32u      /* 20261218v29: EV_KEY of the SEND input (SENI P5_1 HIGH = TXIO pulled to ground, SM p80 / p85 / p88): PRESS when an
+                                     * external switch closes it (20 ms; not while our own TRAS holds the line), RELEASE when it opens (50 ms) */
+#define O705_KEY_BTPTT   0x31u     /* 0.7: EV_KEY of the headset PTT (BTPTT P5_6 = IC1131 PIO[6], HIGH = pressed, SM p85 / p87): PRESS when it asks for
                                      * transmit (held in level mode / toggled on in one-touch mode), RELEASE when it stops asking */
 
 /* ---- enums used in payloads ------------------------------------------------------------------------------------- */
@@ -282,8 +286,9 @@ enum o705_rx_why { O705_RXW_NONE = 0, O705_RXW_IMAGE, O705_RXW_RAILS, O705_RXW_F
                    O705_RXW_SUBCPU };
 struct o705_tx_state   { uint8_t state; uint8_t reason; uint8_t ban; uint8_t flags; } __attribute__((packed));   /* state 0 off, 1 armed, 2 on */
 /* o705_tx_state.flags (v19, was rsv = 0): warnings about the TX frequency (while ON: the keyed one, else the tuned one) - NEVER a refusal
- * (owner 2026-12-14: transmit unlocked at any frequency the radio tunes; O705_TXR_BAND is no longer given) */
-#define O705_TXF_OUTBAND 0x01u      /* outside the RT-core's table of standard amateur bands (IARU Region 1 + Poland, rtcore/tx.c hamb) */
+ * (owner 2026-12-14: transmit unlocked at any frequency the radio tunes; 20261218v29: except the aviation band 108-137 MHz while txair=0 -
+ * refused with O705_TXR_BAND, see o705_tx_freq_class below) */
+#define O705_TXF_OUTBAND 0x01u      /* outside the RT-core's table of standard amateur bands (IARU Region 1 + Poland, o705_hamb below) */
 #define O705_TXF_NOLPF   0x02u      /* below 1.8 MHz: the radio has no transmit low-pass there (SM p.95) */
 /* 0.9: split / RIT / dTX / XFC (rtcore/vfo.c, docs/API.md 19). The RIT and dTX share ONE shift (as stock), -9999..+9999 Hz. */
 struct o705_vfo_op     { uint8_t op; uint8_t v; uint8_t rsv[2]; int32_t val; } __attribute__((packed));
@@ -450,5 +455,29 @@ _Static_assert(sizeof(struct o705_utc) == 8, "o705_utc");
 struct o705_time_offer { uint32_t unix_s; uint16_t ms; uint8_t source; uint8_t quality; uint32_t at_ms; } __attribute__((packed));
 _Static_assert(sizeof(struct o705_time_offer) == 12, "o705_time_offer");
 _Static_assert(sizeof(struct o705_time) == 8, "o705_time");
+
+/* 20261218v29: the transmit class of a frequency - ONE table and ONE rule for the RT-core's gate (rtcore/tx.c ready(), the warning flags)
+ * and for the application (rad_tx_class: the frequency's colour). The standard amateur bands (IARU Region 1 + Poland; v19 owner
+ * decision: outside them a warning only), the aviation band 108..137 MHz (owner 2026-12-18: blocked unless the stored key txair=1, reason
+ * O705_TXR_BAND), and the radio's tuning range (30 kHz .. 470 MHz, nothing outside). Pass the RADIO's transmit frequency (not a
+ * transverter's display frequency). */
+#define O705_AIR_LO_HZ 108000000u
+#define O705_AIR_HI_HZ 137000000u
+#define O705_TXC_HAM     0          /* TX allowed, inside a standard amateur band */
+#define O705_TXC_OUTSIDE 1          /* TX allowed outside the amateur bands (warned: O705_TXF_OUTBAND) */
+#define O705_TXC_NONE    2          /* TX not possible there: the aviation band while locked, or outside the radio's range */
+static const struct { uint32_t lo, hi; const char *name; } o705_hamb[] = {
+    { 472000u, 479000u, "630m" }, { 1810000u, 2000000u, "160m" }, { 3500000u, 3800000u, "80m" }, { 5351500u, 5366500u, "60m" },
+    { 7000000u, 7200000u, "40m" }, { 10100000u, 10150000u, "30m" }, { 14000000u, 14350000u, "20m" }, { 18068000u, 18168000u, "17m" },
+    { 21000000u, 21450000u, "15m" }, { 24890000u, 24990000u, "12m" }, { 28000000u, 29700000u, "10m" }, { 50000000u, 52000000u, "6m" },
+    { 70000000u, 70300000u, "4m" }, { 144000000u, 146000000u, "2m" }, { 430000000u, 440000000u, "70cm" } };
+static inline int o705_ham_of(uint32_t hz)  /* index in o705_hamb, -1 = outside every standard band */
+{ for (unsigned i = 0; i < sizeof o705_hamb / sizeof o705_hamb[0]; i++) if (hz >= o705_hamb[i].lo && hz <= o705_hamb[i].hi) return (int)i; return -1; }
+static inline int o705_air_of(uint32_t hz) { return hz >= O705_AIR_LO_HZ && hz <= O705_AIR_HI_HZ; }
+static inline int o705_tx_freq_class(uint32_t hz, int air_unlocked)   /* O705_TXC_*; air_unlocked = the key txair */
+{
+    if (hz < 30000u || hz > 470000000u || (!air_unlocked && o705_air_of(hz))) return O705_TXC_NONE;
+    return o705_ham_of(hz) >= 0 ? O705_TXC_HAM : O705_TXC_OUTSIDE;
+}
 
 #endif
