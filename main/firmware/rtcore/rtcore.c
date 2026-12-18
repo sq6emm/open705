@@ -166,6 +166,7 @@ static int h_settings_get(struct cmd *c)
     if (s.kv[O705_SETTING_MAX - 1]) return O705_EINVAL;                             /* not NUL terminated */
     if (tx_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }
     if (rx_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }   /* v21: rxeq */
+    if (vfo_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }  /* 0.9: "vfo" (read only) */
     if (wlancfg_get(s.kv, O705_SETTING_MAX) || btcfg_get(s.kv, O705_SETTING_MAX) || utc_cfg_get(s.kv, O705_SETTING_MAX)) {     /* (20261218: timestat ..) M4: wlanpass / btpin masked "***", wlanstat / btstat live */
         s.kv[O705_SETTING_MAX - 1] = 0; put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK;
     }
@@ -179,6 +180,8 @@ static int h_settings_put(struct cmd *c)
     char tb[8]; int t = q->kv[O705_SETTING_MAX - 1] ? 0 : tx_setting(q->kv, 1, tb, sizeof tb);      /* M2: txenable / txtimeout (RT-core, RAM only) */
     if (t) return t > 0 ? O705_OK : -t;
     t = q->kv[O705_SETTING_MAX - 1] ? 0 : rx_setting(q->kv, 1, tb, sizeof tb);       /* v21: rxeq (RT-core, RAM only; the application stores eqrx*) */
+    if (t) return t > 0 ? O705_OK : -t;
+    t = q->kv[O705_SETTING_MAX - 1] ? 0 : vfo_setting(q->kv, 1, tb, sizeof tb);      /* 0.9: "vfo" is read only (EDENIED) */
     if (t) return t > 0 ? O705_OK : -t;
     int net = wlancfg_check(q->kv), bt = net ? 0 : btcfg_check(q->kv);             /* M4: MENU > WLAN / Bluetooth keys (checked first) */
     if (net < 0) return -net;
@@ -218,6 +221,7 @@ static int h_set_cw(struct cmd *c) { return cw_set((const void *)c->p); }
 
 /* receiver commands: rx.c */
 static int h_rx(struct cmd *c);
+static int h_vfo(struct cmd *c);
 
 static const struct { uint16_t type, len; handler fn; } table[] = {
     { O705_MSG_HELLO, sizeof(struct o705_hello), h_hello },
@@ -235,6 +239,7 @@ static const struct { uint16_t type, len; handler fn; } table[] = {
     { O705_MSG_STREAM_CLOSE, 4, h_stream_close },
     { O705_MSG_SCOPE_CFG, sizeof(struct o705_scope_cfg), h_scope_cfg },
     { O705_MSG_SET_CW, sizeof(struct o705_cw), h_set_cw },
+    { O705_MSG_VFO_OP, sizeof(struct o705_vfo_op), h_vfo },                        /* 0.9 */
     { O705_MSG_TX_ARM, sizeof(struct o705_tx_arm), h_tx },
     { O705_MSG_PTT, sizeof(struct o705_ptt), h_tx },
     { O705_MSG_TX_HEARTBEAT, 0, h_tx },
@@ -263,9 +268,17 @@ static int h_rx(struct cmd *c)
         if (h->type != O705_MSG_RX_STOP) { c->detail = O705_TXR_STATE; return O705_ESTATE; }
         { int d = 0; tx_command(O705_MSG_TX_ABORT, 0, 0, &d); }       /* RX_STOP: the transmitter gives everything back first */
     }
+    if (h->type == O705_MSG_RX_START || h->type == O705_MSG_RX_STOP) vfo_xfc_drop();   /* 0.9: a held XFC never outlives the receiver */
+    if (vfo_owns(h->type, c->p)) return vfo_command(h->type, c->p, c->n, &c->detail);   /* 0.9: the unselected VFO (rtcore/vfo.c) */
     r = rx_command(h->type, c->p, c->n, &c->detail);
     tx_rx_note(h->type, c->p, r);
     return r;
+}
+static int h_vfo(struct cmd *c)                                                   /* 0.9: VFO_OP (rtcore/vfo.c) */
+{
+    const struct o705_vfo_op *o = (const void *)c->p;
+    if (tx_rx_busy() && o->op != O705_VOP_XFC) { c->detail = O705_TXR_STATE; return O705_ESTATE; }   /* (no TX frequency change while keyed; XFC: after the un-key) */
+    return vfo_command(O705_MSG_VFO_OP, c->p, c->n, &c->detail);
 }
 
 static void one(struct api_port *p, const uint8_t *m, int n)
@@ -351,6 +364,7 @@ void rtcore_poll(void)
     tx_ka_hook();                                                          /* 20261216v01: the FD 31 keep-alive if due (keyed only) between the M4 services and the rest */
     if (!boot_sent_after_confirm && boot_confirmed()) { if (rtcore_boot_event()) boot_sent_after_confirm = 1; }      /* (ring full: again next pass) */
     if (!tx_rx_busy()) PROF(RT_P_RX, rx_poll());                           /* M2: the transmitter has the IF-DSP while it holds it */
+    vfo_poll();                                                            /* 0.9: RIT / XFC retune (not while keyed), EV_VFO */
     PROF(RT_P_TX, tx_poll());
     PROF(RT_P_CW, cw_poll());
     PROF(RT_P_POWER, power_poll());

@@ -549,6 +549,45 @@ def t_smeter_pavg_vhf():
     return dict(passed=not bad, bad=bad, res=res)
 
 
+# ---------------------------------------------------------------- 20261218 (API 0.9): RIT / dTX / XFC on the receiver (rtcore/vfo.c, rx.c tuned())
+VFO_OP = 0x0130
+VOP = dict(SELECT=0, SWAP=1, EQUAL=2, SPLIT=3, RIT=4, DTX=5, SHIFT=6, XFC=7, QSPLIT=8)
+
+
+@test
+def t_rit():
+    """20261218: RIT moves the RECEIVE frequency, not the dial - shift +520 Hz and RIT on: the FPGA tuning word 7.074520 and word 13 70745 while
+    EV_STATE.hz (the application's dial, rad_hz) stays 7.074000 and EV_STATE.vfo has O705_SV_RIT; the dial to 7.075 with RIT on -> the
+    receiver at 7.075520; XFC held (simplex) = the dial (the stock RIT monitor), released = + RIT; RIT off -> the dial; dTX alone never moves
+    the receiver; shift 10000 -> ERANGE; RIT v 2, an unknown op, a value with RIT -> EINVAL; VFO B quick split +2 kHz (EV_STATE.vfo split);
+    SETTINGS_GET vfo answered, SETTINGS_PUT vfo EDENIED"""
+    s = rxrig.session(); bad = []; p = Port(s); b = s.board
+    def vop(op, v=0, val=0): return p.call(VFO_OP, struct.pack("<BBxxi", VOP[op] if isinstance(op, str) else op, v, val))[0]
+    def where():
+        s.run_for(0.4)
+        return b.sub.fp_words[-1], s.board.ifdsp.p.get(0x13, 0) & 0xFFFFFF, rxrig.app_state(s)["hz"], s.m.mem(s.syms["app_m"] + 95, 1)[0], s.u32("rad_hz")
+    p.call(F.SET_FREQ, F.freq(7074000)); s.run_for(0.3)
+    ok(vop("SHIFT", 0, 520) == F.OK and vop("RIT", 1) == F.OK, "shift / RIT", bad)
+    w = where(); ok(w[:3] == (7074520, 70745, 7074000) and w[3] & 0x04 and w[4] == 7074000, "RIT +520: fp / word 13 / EV_STATE / bits / rad_hz %s" % (w,), bad)
+    p.call(F.SET_FREQ, F.freq(7075000)); w = where()
+    ok(w[:3] == (7075520, 70755, 7075000), "dial 7.075 with RIT: %s" % (w,), bad)
+    vop("XFC", 1); w = where(); ok(w[:3] == (7075000, 70750, 7075000) and w[3] & 0x10, "XFC held: %s" % (w,), bad)
+    vop("XFC", 0); w = where(); ok(w[:2] == (7075520, 70755), "XFC released: %s" % (w,), bad)
+    vop("RIT", 0); w = where(); ok(w[:3] == (7075000, 70750, 7075000) and not w[3] & 0x04, "RIT off: %s" % (w,), bad)
+    vop("DTX", 1); w = where(); ok(w[:2] == (7075000, 70750) and w[3] & 0x08, "dTX alone: %s" % (w,), bad)
+    vop("DTX", 0)
+    ok(vop("SHIFT", 0, 10000) == F.ERANGE and vop("RIT", 2) == F.EINVAL and vop(9) == F.EINVAL and vop("RIT", 1, 5) == F.EINVAL, "range / malformed", bad)
+    ok(vop("QSPLIT", 0, 2000) == F.OK, "quick split", bad)
+    w = where(); st, d, ans = p.call(F.SETTINGS_GET, F.setting("vfo"))
+    kv = [a for a in ans if a[0] == F.EV_SETTING]
+    txt = kv[0][2].split(b"\0")[0].decode() if kv else ""
+    ok(w[3] & 0x02 and w[:2] == (7075000, 70750) and txt.startswith("vfo=7077000,1,2,520,7077000,7075000,"), "quick split: bits %02x, %r" % (w[3], txt), bad)
+    ok(p.call(F.SETTINGS_PUT, F.setting("vfo=1"))[0] == F.EDENIED, "SETTINGS_PUT vfo", bad)
+    ok(struct.unpack("<I", s.m.mem(s.syms["rad_other"], 4))[0] == 7077000 and s.u32("rad_split") == 1, "the application's VFO B %d split %d" % (struct.unpack("<I", s.m.mem(s.syms["rad_other"], 4))[0], s.u32("rad_split")), bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)
     res = {}

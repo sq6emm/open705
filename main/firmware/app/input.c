@@ -198,8 +198,8 @@ void m_radio_release(void)
 struct pkey { const char *label; uint8_t a, la; const char *lna; };
 static const struct pkey pkeys[16] = {
     { "TWIN PBT push", A_NONE, A_NONE, 0 },                         /* 0: shift <-> width; held: PBT clear (below) */
-    { "MULTI", A_NONE, A_NA, "CLR" },                               /* 1: lists: apply; FUNCTION: the selected tile; else the MULTI pop-up (v24); held CLR */
-    { "RIT", A_NA, A_NA, "dTX" },                                   /* 2: RIT; held dTX (v12: not yet; TX key = the status bar's TX) */
+    { "MULTI", A_NONE, A_NONE, 0 },                                 /* 1: lists: apply; FUNCTION: the selected tile; else the MULTI pop-up (v24); held CLR = the RIT / dTX shift 0 (20261218) */
+    { "RIT", A_NONE, A_NONE, 0 },                                   /* 2: RIT on / off; held dTX on / off (20261218, below) */
     { "MENU", A_MENU, A_MENU, 0 },                                  /* 3: held = the menu too (20261216v05, owner: holding MENU only opens the menu;
                                                                      * v04 had held = receiver off / on: reverted; receiver off / on = MENU > Receiver) */
     { "AF/RF/SQL push", A_KNOB_NEXT, A_KNOB_NEXT, 0 },               /* 4 */
@@ -213,7 +213,7 @@ static const struct pkey pkeys[16] = {
     { "AUTOTUNE", A_NA, A_NA, 0 },                                  /* 12 */
     { "SCAN", A_NA, A_NA, 0 },                                      /* 13 */
     { "MPAD", A_NA, A_NA, 0 },                                      /* 14 */
-    { "XFC", A_NA, A_NA, 0 },                                       /* 15 */
+    { "XFC", A_NONE, A_NONE, 0 },                                   /* 15: held = listen on the transmit frequency (20261218: ui_key_event, PRESS / RELEASE) */
 };
 int rad_pkey_last = -1;                     /* the last physical key acted on (tests) */
 static void pkey_act(int bit, int is_long)
@@ -233,6 +233,8 @@ static void pkey_act(int bit, int is_long)
     else if (bit == 1 && !is_long && ui_cur == SC_FUNC) rad_fn_go(rad_sel);    /* v24: MULTI push on the FUNCTION tiles = the selected one */
     else if (bit == 1 && !is_long && (ui_cur == ui_home || ui_cur == SC_SCOPE || ui_cur == SC_MAIN || ui_cur == SC_ANALOG || ui_cur == SC_DUAL)) ui_action(A_MPOP, 0, 0);   /* v24: the MULTI pop-up: open / next row / closed after the last */
     else if (bit == 1 && !is_long) rad_say("MULTI: nothing to set on this screen");
+    else if (bit == 1 && is_long) { if (rad_rit || rad_dtx) rad_shift_set(0); else rad_say("CLR: RIT / dTX are off"); }   /* 20261218: MULTI held = CLR (stock) */
+    else if (bit == 2) { if (!rad_on) rad_say("RIT: the receiver is off"); else if (is_long) rad_dtx_set(!rad_dtx); else rad_rit_set(!rad_rit); }   /* 20261218: RIT / held dTX */
     else if (bit == 10 && rad_mpop) rad_mpop_close();               /* v24: EXIT closes the MULTI pop-up */
     else if (bit == 10 && ui_cur == ui_home) { }                     /* EXIT on the home screen: nothing to leave */
     else if (bit == 4 && is_long) { if (rad_on) rad_set_mute(!rad_muted); rad_say(rad_muted ? "MUTE" : "MUTE off"); rad_ui_mark(); }   /* owner 2026-12-16: AF/RF/SQL held = MUTE on / off */
@@ -273,6 +275,11 @@ void ui_key_event(const struct o705_key *k)
         if (k->action == O705_KEY_PRESS) k_eaten &= (uint16_t)~m;
         if (k->action == O705_KEY_PRESS && rad_tx_stop_any()) { k_eaten |= m; fresh = 1; return; }   /* v04: ANY panel key pressed while transmitting stops it, and that press does nothing else (its RELEASE / HOLD neither) */
         if (k_eaten & m) { if (k->action == O705_KEY_RELEASE) k_eaten &= (uint16_t)~m; return; }   /* (v04: the press that stopped a transmission) */
+        if (bit == 15) {                                            /* 20261218: XFC acts while held (PRESS .. RELEASE), not on a short / long press */
+            rad_pkey_last = bit;
+            if (k->action == O705_KEY_PRESS) rad_xfc_set(1); else if (k->action == O705_KEY_RELEASE) rad_xfc_set(0);
+            fresh = 1; return;
+        }
         if (k->action == O705_KEY_PRESS) k_held &= (uint16_t)~m;
         else if (k->action == O705_KEY_HOLD) { k_held |= m; pkey_act(bit, 1); }
         else if (k->action == O705_KEY_RELEASE) { if (!(k_held & m)) pkey_act(bit, 0); k_held &= (uint16_t)~m; }

@@ -303,7 +303,7 @@ def t_v24_panels():
     golden(s, "function", bad, res)
     U.key(s, U.K_FUNCTION); U.key(s, U.K_QUICK); s.run_for(MSG_GONE)
     r = U.rows(s)
-    ok(U.screen(s) == "GROUP" and r[0] == "MENU > QUICK (1/2)" and r[1].startswith("RF power ") and r[2].startswith("Mic gain") and r[3].startswith("TX bandwidth")
+    ok(U.screen(s) == "GROUP" and r[0] == "MENU > QUICK (1/3)" and r[1].startswith("RF power ") and r[2].startswith("Mic gain") and r[3].startswith("TX bandwidth")
        and r[4].startswith("Mic noise gate") and r[5].startswith("TX EQ"), "QUICK rows: %r" % r, bad)
     golden(s, "quick", bad, res)
     U.key(s, U.K_QUICK); s.run_for(MSG_GONE)

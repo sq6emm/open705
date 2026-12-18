@@ -37,7 +37,7 @@ static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", 
     "menu.tile", "menu.path", "edit.name", "edit.value", "edit.help", "saved", "dsp.own", "vd", "iin", "knob", "pop.name", "pop.value", "pop.level", "tx",
     "fn.tile", "mpop.title", "mpop.name", "mpop.value", "dg.mode", "dg.freq", "dg.info", "dg.utc",
     "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show",
-    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet" };
+    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind" };
 const char *ui_action_name(int a) { return a >= 0 && a < A_N ? act_name[a] : "?"; }
 
 uint16_t ui_col(int32_t c) { return c & UI_RGB ? (uint16_t)c : c >= 0 && c < K_N ? ui_pal[c] : ui_pal[K_BG]; }
@@ -493,6 +493,13 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         else if (k == 1) snprintf_(o, cap, "%s|%d - %d Hz", wt, lo, hi);
         else snprintf_(o, cap, "--|no filter choice");
         return arg + 1 == rad_fil && !rad_width ? 1 : arg == rad_sel ? 2 : 0; }
+    case B_VFOIND: {                                                                          /* 20261218: "SPLIT  RIT +0.12  XFC" - only what is on (home screen B) */
+        int n = 0; const char *r = rad_rit_text(); o[0] = 0;
+        if (rad_split) n += snprintf_(o + n, cap - n, "SPLIT");
+        if (r && r[0]) n += snprintf_(o + n, cap - n, "%s%s", n ? "  " : "", r);
+        if (rad_xfc) n += snprintf_(o + n, cap - n, "%sXFC", n ? "  " : "");
+        return 0;
+    }
     case B_BANDSHEET:                                                                         /* "40m|7.074 USB"; state 1 in use, 2 selected */
         if (arg >= 0 && arg < RAD_NBAND) {
             const struct rad_vfo *v = &rad_stack[arg][rad_stack_pos[arg]];

@@ -339,6 +339,7 @@ static void run(char *l)
     else if (streq(l, "freq")) { char d[200]; rad_console_freq(a, d, sizeof d); say("%s", d); }   /* v23: tune as the UI does */
     else if (streq(l, "span")) { char d[240]; rad_console_span(a, d, sizeof d); say("%s", d); }   /* v24: the scope span as the SPAN key */
     else if (streq(l, "ref")) { char d[120]; rad_console_ref(a, d, sizeof d); say("%s", d); }     /* v24: the scope REF offset */
+    else if (streq(l, "vfo")) { char d[300]; vfo_describe(d, sizeof d); say("%s", d); }           /* 0.9: split / RIT / dTX / XFC (vfo.c) */
     else if (streq(l, "digi") || streq(l, "iq") || streq(l, "utc")) {          /* M3: main/firmware/dg dg_console, rtcore/iq.c, rtcore/utc.c */
         static char d[2048]; char *s0 = d;
         if (streq(l, "digi") && streq(a, "selftest")) dg_selftest(d, sizeof d);      /* (M3-LEAD: NEON FFT check) */
@@ -357,7 +358,7 @@ static void run(char *l)
     else if (streq(l, "wlan")) { char d[900]; char *s0 = d; wlansvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 WP-C: `wlan status` (never a secret) */
     else if (streq(l, "bt")) { char d[1600]; char *s0 = d; btsvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 BT: `bt status|on|off|discoverable` (RAM only, never the PIN) */
     else if (streq(l, "app") && (streq(a, "pause") || streq(a, "run"))) { app_paused = streq(a, "pause"); say("app: %s", app_paused ? "PAUSED (no events taken, nothing drawn)" : "running"); }
-    else if (streq(l, "help") || streq(l, "?")) say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop]   (service console)");
+    else if (streq(l, "help") || streq(l, "?")) say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | vfo | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop]   (service console)");
     else say("unknown command '%s' (help)", l);
     out("=DONE\r\n\r\n", 9);
     prompt();

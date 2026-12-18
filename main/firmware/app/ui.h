@@ -122,7 +122,7 @@ enum { B_NONE, B_TEXT, B_MODE, B_MODE_SUB, B_FILTER, B_FIL_SUB, B_AGC, B_PAMP, B
        B_HOME, B_MSG, B_SMETER, B_MUTE, B_NB, B_NR, B_PRE, B_ATT, B_SCOPE_ON, B_3D, B_NIGHT, B_ON, B_SELBAND,
        B_MENU_TILE, B_MENU_PATH, B_EDIT_NAME, B_EDIT_VALUE, B_EDIT_HELP, B_SAVED, B_DSP_OWN, B_VDPA, B_IIN, B_KNOB, B_POP_NAME, B_POP_VALUE, B_POP_LEVEL, B_TX,
        B_FN_TILE, B_MPOP_TITLE, B_MPOP_NAME, B_MPOP_VALUE, B_DG_MODE, B_DG_FREQ, B_DG_INFO, B_DG_UTC,
-       B_KBD_KEY, B_KBD_TEXT, B_KBD_COUNT, B_KBD_SHIFT, B_KBD_PAGE, B_KBD_SHOW, B_FILW, B_BATT, B_TXPWR, B_SCOPE_TICK, B_MODETILE, B_FILTILE, B_BANDSHEET, B_N };   /* (B_VD = "vin": the DC jack; B_VDPA = "vd": the PA supply; v04: B_KBD_* the keyboard, menu.c) */
+       B_KBD_KEY, B_KBD_TEXT, B_KBD_COUNT, B_KBD_SHIFT, B_KBD_PAGE, B_KBD_SHOW, B_FILW, B_BATT, B_TXPWR, B_SCOPE_TICK, B_MODETILE, B_FILTILE, B_BANDSHEET, B_VFOIND, B_N };   /* (B_VD = "vin": the DC jack; B_VDPA = "vd": the PA supply; v04: B_KBD_* the keyboard, menu.c) */
 
 /* the renderer (m_radio_view.c) */
 void ui_draw_widget(const struct uiw *w, int full);  /* full: whatever it showed before */
@@ -241,6 +241,15 @@ void rad_set_af(int af), rad_set_rf(int rf), rad_set_sql(int sql), rad_set_mute(
 void rad_knob(int counts);                  /* DIAL-B: the knob function's value */
 void rad_pre_toggle(void), rad_att_toggle(void), rad_nb_toggle(void), rad_nr_toggle(void);
 void rad_vfo_swap(void), rad_vfo_copy(void);
+/* 20261218 (API 0.9): split, RIT / dTX, XFC - the RT-core keeps the VFO pair (rtcore/vfo.c); these follow EV_STATE.vfo (O705_SV_*) and
+ * SETTINGS_GET "vfo" (the unselected VFO, the shift, where the transmitter keys). For the home screen: show "SPLIT" while rad_split, "RIT
+ * +0.12" while rad_rit, "dTX +0.12" while rad_dtx (rad_rit_hz, rad_rit_text()), "XFC" while rad_xfc, and the TX frequency rad_tx_hz when
+ * it differs from the dial (split / dTX) - each only while on (docs/ui_proposal/README.md) */
+extern int rad_split, rad_rit, rad_dtx, rad_xfc, rad_rit_hz, rad_qsplit_khz;   /* (rad_rit_hz: the ONE RIT / dTX shift, -9999..9999 Hz) */
+extern uint32_t rad_tx_hz, rad_rx_hz;      /* where the transmitter keys / the receiver listens (the RT-core's view) */
+void rad_split_set(int on), rad_quick_split(void), rad_rit_set(int on), rad_dtx_set(int on), rad_shift_by(int hz), rad_shift_set(int hz), rad_xfc_set(int on);
+void rad_vfo_load(const char *v);           /* "vfo=" of SETTINGS_GET (menu.c set_load_key) */
+const char *rad_rit_text(void);             /* "RIT +0.12" / "dTX -1.25" / "RIT/dTX +0.10" / "" (both off) */
 void rad_tx_pressed(void);                  /* v12: the TX key: PTT on (the receiver's mode) / off */
 void rad_tune_pressed(void);                /* v12: the TUNE key (held TX key): the carrier on / off */
 void rad_mic_ptt(int down);                 /* v12: EV_KEY MICPTT */

@@ -48,7 +48,8 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_EQTXON, I_EQTXL, I_EQTXM, I_EQTXH, I_EQRXON, I_EQRXL, I_EQRXM, I_EQRXH, I_MGATE, I_FIL,
        I_WLON, I_WLSSID, I_WLPASS, I_WLSEC, I_WLPORT, I_WLCTRL, I_WLPTT, I_WLSTAT, I_WLSCAN, I_WLAPSSID, I_WLAPPASS, I_WLAPSEC, I_WLAPCH, I_BTON, I_BTNAME, I_BTPIN, I_BTCTRL, I_BTPTT, I_BTSTAT,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
-       I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ, I_NITEMS };   /* (20261218: MENU > Time) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_NITEMS };   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_TMSECZ))   /* (20261218: + MENU > Time, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
@@ -71,6 +72,8 @@ static void build(void)
     add(G_RX, K_ENUM, I_AGC, "AGC", "agc"); add(G_RX, K_ENUM, I_STEP, "Tuning step", "step"); add(G_RX, K_ENUM, I_MSTEP, "MULTI step", "mstep"); add(G_RX, K_ENUM, I_DIAL, "Dial speed", "dialdiv");
     add(G_RX, K_BOOL, I_PRE, "P.AMP", 0); add(G_RX, K_BOOL, I_ATT, "ATT", 0); add(G_RX, K_BOOL, I_NB, "NB", 0); add(G_RX, K_BOOL, I_NR, "NR", 0);
     add(G_RX, K_ACT, I_VFO, "VFO A <-> B", 0); add(G_RX, K_ACT, I_VFOCOPY, "A = B", 0); add(G_RX, K_ACT, I_RX, "Receiver", 0);
+    add(G_RX, K_BOOL, I_SPLIT, "SPLIT", 0); add(G_RX, K_ACT, I_QSPLIT, "Quick split", 0); add(G_RX, K_INT, I_SPLITOFS, "SPLIT offset", "splitofs");   /* 20261218 */
+    add(G_RX, K_BOOL, I_RIT, "RIT", 0); add(G_RX, K_BOOL, I_DTX, "dTX", 0); add(G_RX, K_INT, I_RITHZ, "RIT / dTX shift", 0);
     add(G_RX, K_BOOL, I_TXEN, "TX enable", 0);                     /* v12: the RT-core's txenable - RAM only, off at every power-on */
     add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, "Mic gain", "micgain"); add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */
     add(G_RX, K_ENUM, I_TXTMO, "TX time-out", 0);
@@ -138,7 +141,7 @@ static void build(void)
     add(G_TIME, K_ACT, I_TMECZ, "e-CzasPL: sync now", 0); add(G_TIME, K_RO, I_TMSECZ, "e-CzasPL", 0);
 }
 /* v24: the QUICK list (the GROUP screen with set_grp = G_QUICK) and the MULTI pop-up's lists: item ids, looked up in it[] */
-static const uint16_t quick_ids[] = { I_TXPWR, I_MICG, I_TXBW, I_MGATE, I_EQTXON, I_EQRXON, I_AGC, I_SPAN, I_REF, I_TXEN };
+static const uint16_t quick_ids[] = { I_TXPWR, I_MICG, I_TXBW, I_MGATE, I_EQTXON, I_EQRXON, I_AGC, I_SPAN, I_REF, I_TXEN, I_SPLIT, I_QSPLIT };   /* (20261218: + SPLIT, Quick split) */
 static const uint16_t mp_home[] = { I_TXPWR, I_MICG, I_FIL, I_AGC }, mp_scope[] = { I_SPAN, I_REF, I_3D };
 static int k_of(int id) { for (int k = 0; k < n_it; k++) if (it[k].id == id) return k; return -1; }
 
@@ -436,6 +439,8 @@ static void int_info(int id, int *lo, int *hi, int *digits)        /* digits > 0
     case I_CWPITCH: *lo = 300; *hi = 900; break;
     case I_CWLVL: *lo = 0; *hi = 100; break;
     case I_TXPWR: case I_MICG: *lo = 0; *hi = 100; break;
+    case I_SPLITOFS: *lo = -9999; *hi = 9999; break;                /* 20261218: kHz (stock -9.999..+9.999 MHz) */
+    case I_RITHZ: *lo = -9999; *hi = 9999; break;                   /* Hz */
     case I_CWBKIN: *lo = 0; *hi = 100; break;
     case I_EQTXL: case I_EQTXM: case I_EQTXH: case I_EQRXL: case I_EQRXM: case I_EQRXH: *lo = -10; *hi = 10; break;   /* v21: dB */
     default: *lo = 0; *hi = 1; break;
@@ -511,6 +516,11 @@ static int get(int id)
     case I_CWLVL: return app_cwset.level;
     case I_TXEN: return rad_tx_en;
     case I_TXPWR: return rad_tx_pct;
+    case I_SPLIT: return rad_split;                                 /* 20261218 */
+    case I_SPLITOFS: return rad_qsplit_khz;
+    case I_RIT: return rad_rit;
+    case I_DTX: return rad_dtx;
+    case I_RITHZ: return rad_rit_hz;
     case I_MICG: return rad_mic_gain;
     case I_TXBW: return rad_tx_bw == 2100 ? 0 : 1;
     case I_TXTMO: return idx_of(v_tmo, N(v_tmo), rad_tx_tmo);
@@ -622,6 +632,11 @@ static void put(int id, int v)
     case I_CWLVL: app_cwset.level = (uint8_t)v; cw_send(); break;
     case I_TXEN: rad_tx_enable(v); break;
     case I_TXPWR: rad_tx_pct = v; rad_tx_power_changed(); break;
+    case I_SPLIT: if (rad_split != (v != 0)) rad_split_set(v); break;   /* 20261218 */
+    case I_SPLITOFS: rad_qsplit_khz = v < -9999 ? -9999 : v > 9999 ? 9999 : v; break;
+    case I_RIT: if (rad_rit != (v != 0)) rad_rit_set(v); break;
+    case I_DTX: if (rad_dtx != (v != 0)) rad_dtx_set(v); break;
+    case I_RITHZ: rad_shift_set(v); break;
     case I_MICG: rad_tx_micgain(v); break;
     case I_TXBW: rad_tx_ssbbw(v ? 2400 : 2100); break;
     case I_TXTMO: rad_tx_timeout(v_tmo[v % N(v_tmo)]); break;
@@ -698,6 +713,9 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_CWRATIO: snprintf_(o, cap, "1:1:%d.%d", v / 10, v % 10); return;
     case I_CWPITCH: snprintf_(o, cap, "%d Hz", v); return;
     case I_CWLVL: case I_TXPWR: case I_MICG: snprintf_(o, cap, "%d %%", v); return;
+    case I_SPLITOFS: snprintf_(o, cap, "%s%d kHz", v > 0 ? "+" : "", v); return;   /* 20261218 */
+    case I_RITHZ: snprintf_(o, cap, "%s%d Hz", v > 0 ? "+" : "", v); return;
+    case I_SPLIT: snprintf_(o, cap, "%s", v ? "ON (TX on the other VFO)" : "off"); return;
     case I_TXTMO: snprintf_(o, cap, "%d s", v_tmo[v % N(v_tmo)]); return;
     case I_TXBW: snprintf_(o, cap, "%s", v ? "2.4 kHz (SSB)" : "2.1 kHz (SSB)"); return;
     case I_CWBKIN: if (v) snprintf_(o, cap, "%d ms", 10 * v); else snprintf_(o, cap, "off (PTT only)"); return;
@@ -1002,6 +1020,7 @@ void rad_menu_do(int i, int dir)
         switch (id) {
         case I_VFO: ui_action(A_VFO_SWAP, 0, 0); break;
         case I_VFOCOPY: ui_action(A_VFO_COPY, 0, 0); break;
+        case I_QSPLIT: rad_quick_split(); break;                    /* 20261218 */
         case I_RX: ui_go(ui_home); if (rad_on) rad_ui_stop(); else rad_ui_start(); break;
         case I_BANDSEL: ui_go(SC_BAND); break;
         case I_FINP: ui_action(A_FREQ_ENTRY, 0, 0); break;
@@ -1052,7 +1071,7 @@ void set_edit_step(int dir)
         int64_t v;
         int_info(id, &lo, &hi, &dg);
         if (dg) { int64_t p = 1; for (int k = 0; k < dg - 1 - e_cur; k++) p *= 10; v = (int64_t)e_val + dir * p; }   /* the cursor's digit */
-        else v = (int64_t)e_val + dir * (id == I_REF || id == I_TXPWR || id == I_MICG ? 5 : id == I_CWPITCH ? 10 : 1);
+        else v = (int64_t)e_val + dir * (id == I_REF || id == I_TXPWR || id == I_MICG ? 5 : id == I_CWPITCH || id == I_RITHZ ? 10 : 1);
         if (v < lo) v = lo;
         if (v > hi) v = hi;
         e_val = (int)v; put(id, e_val);
@@ -1222,7 +1241,7 @@ int set_xvtr_parse(int n, const char *v)
 static const char *const managed[] = { "bl", "theme", "home", "aa", "bootmute", "af", "mute", "aflimit", "agc", "step", "mstep", "dialdiv",
                                        "scope3d", "scopeauto", "wfmap", "range", "wfspeed", "speed3d", "scopeacc", "smooth", "meterstyle", "meterdyn", "pep",
                                        "smeterdbm", "widespan", "rows3d", "depth3d", "amp3d", "xvtr1", "xvtr2", "xvtr3", "xvtr4", "cwprac", "cwmode", "cwwpm", "cwweight", "cwratio", "cwrev", "cwpitch", "cwlevel", "txpower", "cwbkin", "micgain", "ssbbw",
-                                       "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate" };   /* (v21: the Equalizer group) */
+                                       "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate", "splitofs" };   /* (v21: the Equalizer group; 20261218: splitofs) */
 static const char *const eq_keys[8] = { "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh" };   /* v21: k = 4 x rx + 0 on / 1..3 band */
 static int eq_key(const char *k) { for (int i = 0; i < 8; i++) if (streq(k, eq_keys[i])) return i; return -1; }
 #define NMAN (int)(sizeof managed / sizeof managed[0])
@@ -1249,7 +1268,8 @@ static int line_of(int m, char *o, int cap)                         /* "key=valu
               : streq(k, "wfspeed") ? rad_wf_speed : streq(k, "speed3d") ? rad_3d_speed : streq(k, "smooth") ? rad_scope_smooth : streq(k, "pep") ? rad_pep
               : streq(k, "smeterdbm") ? rad_dbm : streq(k, "widespan") ? rad_widespan : streq(k, "rows3d") ? rad_3d_rows : streq(k, "depth3d") ? rad_3d_depth : streq(k, "amp3d") ? rad_3d_amp : streq(k, "cwprac") ? app_cwset.practice : streq(k, "cwmode") ? app_cwset.mode : streq(k, "cwwpm") ? app_cwset.wpm
               : streq(k, "cwweight") ? app_cwset.weight : streq(k, "cwratio") ? app_cwset.ratio : streq(k, "cwrev") ? app_cwset.reverse
-              : streq(k, "cwpitch") ? app_cwset.pitch : streq(k, "cwlevel") ? app_cwset.level : streq(k, "txpower") ? rad_tx_pct : streq(k, "cwbkin") ? rad_bkin : streq(k, "micgain") ? rad_mic_gain : streq(k, "ssbbw") ? rad_tx_bw : *rad_cfg_int(k);
+              : streq(k, "cwpitch") ? app_cwset.pitch : streq(k, "cwlevel") ? app_cwset.level : streq(k, "txpower") ? rad_tx_pct : streq(k, "cwbkin") ? rad_bkin : streq(k, "micgain") ? rad_mic_gain : streq(k, "ssbbw") ? rad_tx_bw
+              : streq(k, "splitofs") ? rad_qsplit_khz : *rad_cfg_int(k);
         return snprintf_(o, cap, "%s=%d", k, v);
     }
 }
@@ -1308,6 +1328,7 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     k[n] = 0;
     if (kv[n] != '=') return;
     if (net_load(k, kv + n + 1)) return;                            /* M4 (an empty value counts there: "none") */
+    if (streq(k, "vfo")) { rad_vfo_load(kv + n + 1); return; }      /* 20261218: the RT-core's VFO pair (not a stored key) */
     if (!kv[n + 1]) return;
     v = kv + n + 1;
     set_loaded++;
@@ -1357,6 +1378,7 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
         rad_eq_send(e / 4);
     }
     else if (streq(k, "micgate") && num(v, 0, 1, &x)) rad_tx_gate(x);
+    else if (streq(k, "splitofs") && num(v, -9999, 9999, &x)) rad_qsplit_khz = x;   /* 20261218: the quick-split offset, kHz */
     else if (!dgv_load_key(k, v)) set_loaded--;     /* 20261218: the DIGI screen's stored Q65 choice (dgq65) */
 }
 int set_group_back(void)                    /* 20261216v05: BACK / EXIT on MENU > Bluetooth > Headset = MENU > Bluetooth (its Headset row): 1 = done */

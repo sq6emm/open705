@@ -653,7 +653,7 @@ static void sub_clear(void)
 static void state_ev(void)
 {
     struct o705_tx_state s;
-    if (X.hw != HW_KEYED) X.flags = (uint8_t)txflags(X.rx_hz);    /* v19: the tuned frequency's warning flags (while ON: those of the key-up) */
+    if (X.hw != HW_KEYED) X.flags = (uint8_t)txflags(vfo_tx_hz()); /* v19: the tuned frequency's warning flags (while ON: those of the key-up); 0.9: the TX frequency */
     s.state = X.st; s.reason = X.reason; s.ban = (uint8_t)!X.enable; s.flags = X.flags;
     if (rt_event(O705_EV_TX_STATE, &s, sizeof s)) { X.sent_st = X.st; X.sent_reason = X.reason; X.sent_ban = s.ban; X.sent_flags = s.flags; X.dirty = 0; }
 }
@@ -768,12 +768,13 @@ static void give_back(int fast)
     { struct mif_meter mm = ifd.m; ifd_open(rx_allowed, rx_refused); ifd.m = mm; }
     X.unkeying = 0;
     if (ifd_alive()) {
-        uint8_t a[4] = { (uint8_t)(X.rx_hz >> 24), (uint8_t)(X.rx_hz >> 16), (uint8_t)(X.rx_hz >> 8), (uint8_t)X.rx_hz }, d[12], st = 0xFF;
+        uint32_t rh = rx_tuned_hz();                                /* 0.9: the receiver's own frequency (RIT / split: not the TX one) */
+        uint8_t a[4] = { (uint8_t)(rh >> 24), (uint8_t)(rh >> 16), (uint8_t)(rh >> 8), (uint8_t)rh }, d[12], st = 0xFF;
         (void)put(X.saved[1] | 1u);
         for (int k = 0; k < IFD_NWORDS; k++) if (k != 1 && ifd.w[k] != X.saved[k]) (void)put(X.saved[k]);
         (void)sub_diag(SD_TUNE, a, 4, d, sizeof d, &st, 100);   /* v25: 300 -> 100 ms (its answer is not used; in the emulator it never came
                                                     * and the TX key showed "off" 0.5 s after the touch; replies are matched by command, a late one is skipped) */
-        ifd_lock_reset(); (void)ifd_lock_wait(X.rx_hz);
+        ifd_lock_reset(); (void)ifd_lock_wait(rh);
         (void)put(X.saved[1]);
         if (X.have_scope) { struct o705_stream_open o = { O705_STREAM_SCOPE, O705_RING_SCOPE, O705_SCOPE_FMT_240, 0, X.scope_rate }; rx_scope_open(&o); }
     }
@@ -824,7 +825,7 @@ static int key_up(void)
     X.cwdown = 0; X.dwhy[0] = 0; X.txbit = 0;
     X.mic_edges0 = mic_edges;                                     /* v15: raw mic PTT edges from here on (`tx status`, the OFF summary) */
     C = cal_get();
-    X.hz = X.rx_hz; i = band_of(X.hz); X.band = (uint8_t)i;
+    X.hz = vfo_tx_hz(); i = band_of(X.hz); X.band = (uint8_t)i;  /* 0.9 (vfo.c): split = the other VFO, dTX = + the shift (= X.rx_hz in simplex) */
     hf = (BT(i, 9) & 0x10u) != 0; htx = (BT(i, 9) & 0x08u) != 0; (void)hf;
     X.vd_f = 0xFFFFu; X.vd_cut = (uint16_t)vd_thr(C[0x18E]);
     if (!ana_read(300)) return key_fail(O705_TXR_SUBCPU, "no analog report from the sub-CPU");
@@ -886,6 +887,13 @@ static int key_up(void)
         }
         if (X.w22 != X.saved[6] && put(X.w22)) return key_fail(O705_TXR_DSP, "word 22 (the mode) was not taken by the IF-DSP link");
         if (X.w01 != X.saved[1] && put(X.w01)) return key_fail(O705_TXR_DSP, "word 01 (AF gate closed) was not taken by the IF-DSP link");
+        if (X.hz != rx_tuned_hz()) {                                /* 0.9: split / dTX / RIT: the receiver's block is at the receive frequency -
+                                                                     * word 13 (dial / 100 Hz) and word 02's range bit (below 25 MHz) of the TX
+                                                                     * frequency, as the TUNE block above; give_back restores both (X.saved) */
+            uint32_t w13 = 0x13000000u | (X.hz / 100u), w02 = (X.saved[2] & ~4u) | (X.hz < 25000000u ? 4u : 0u);
+            if (w02 != X.saved[2] && put(w02)) return key_fail(O705_TXR_DSP, "word 02 (TX frequency range) was not taken by the IF-DSP link");
+            if (w13 != X.saved[4] && put(w13)) return key_fail(O705_TXR_DSP, "word 13 (TX frequency) was not taken by the IF-DSP link");
+        }
     }
     /* v25 (20261215v01): FPGA DAC level +12.04 dB (P_DAC_SH 21; 630 m drive = ICOM level, docs/STATUS.md 2026-12-15). 7E 05 00 LL keeps
      * every mode under the 12-bit DAC full scale: carrier / SSB PEP / tone / two-tone PEP 4.1 dB below it (LL 2), AM peaks 3.7 dB (LL 10) */
@@ -1354,12 +1362,13 @@ int tx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
     return O705_EUNKNOWN;
 }
 int tx_rx_busy(void) { return X.hw != HW_IDLE; }
+void tx_vfo_note(void) { if (X.hw != HW_KEYED && txflags(vfo_tx_hz()) != X.sent_flags) X.dirty = 1; }
 void tx_rx_note(uint16_t type, const uint8_t *p, int status)
 {
     if (status != O705_OK || !p) return;
     if (type == O705_MSG_SET_FREQ && p[0] == 0) {
         uint32_t hz; memcpy(&hz, p + 4, 4); X.rx_hz = hz;
-        if (X.hw != HW_KEYED && txflags(hz) != X.sent_flags) X.dirty = 1;   /* v19: no "armed band" any more: the warning flags follow the frequency */
+        if (X.hw != HW_KEYED && txflags(vfo_tx_hz()) != X.sent_flags) X.dirty = 1;   /* v19: no "armed band" any more: the warning flags follow the frequency (0.9: the TX one) */
     } else if (type == O705_MSG_SET_MODE) {
         X.rx_mode = p[0];
         if (X.st == 1 && X.mode != TXMODE_TUNE && X.mode != X.rx_mode) set_st(0, O705_TXR_STATE, "the receiver's mode changed (arm again)");
@@ -1717,9 +1726,9 @@ static const char *const rsn[] = { "-", "TX not enabled", "outside the armed / a
 static const char *rname(int r) { return r >= 0 && r < 15 ? rsn[r] : "?"; }
 static int con_arm(uint8_t mode)
 {
-    struct o705_tx_arm a; int d = 0, b = ham_of(X.rx_hz), st;
+    struct o705_tx_arm a; int d = 0, b = ham_of(vfo_tx_hz()), st;
     memset(&a, 0, sizeof a);
-    a.band_lo_hz = b >= 0 ? hamb[b].lo : X.rx_hz; a.band_hi_hz = b >= 0 ? hamb[b].hi : X.rx_hz; a.power_max_pct = K.pct; a.mode = mode;
+    a.band_lo_hz = b >= 0 ? hamb[b].lo : vfo_tx_hz(); a.band_hi_hz = b >= 0 ? hamb[b].hi : vfo_tx_hz(); a.power_max_pct = K.pct; a.mode = mode;
     st = tx_command(O705_MSG_TX_ARM, (const uint8_t *)&a, sizeof a, &d);
     K.last_st = (uint32_t)st; K.last_detail = (uint32_t)d;
     return st == O705_OK ? 0 : (d ? d : 0x100 + st);
@@ -1737,7 +1746,7 @@ static int con_key(uint8_t mode, uint32_t secs, char *o, int cap)
     if (st != O705_OK) { snprintf_(K.last, sizeof K.last, "PTT refused: %s", rname(d)); return snprintf_(o, cap, "tx: %s (%s)", K.last, X.why); }
     K.keyed = 1; K.cwdown = 0; K.t_end = tick_ms + 1000u * secs; K.t_hb = tick_ms;
     snprintf_(K.last, sizeof K.last, "keyed %u s", secs);
-    { const char *wn = txwarn(X.flags); return snprintf_(o, cap, "tx: ON %s %u Hz power %u %% for %u s (%s)%s%s", mode == TXMODE_TUNE ? "TUNE" : "mode", X.rx_hz, K.pct,
+    { const char *wn = txwarn(X.flags); return snprintf_(o, cap, "tx: ON %s %u Hz power %u %% for %u s (%s)%s%s", mode == TXMODE_TUNE ? "TUNE" : "mode", vfo_tx_hz(), K.pct,
                      secs, X.hw == HW_KEYED ? "keyed" : "?", wn[0] ? ", WARNING: " : "", wn); }   /* v19: warned, not refused */
 }
 static void con_off(const char *why)
@@ -1927,10 +1936,10 @@ int tx_console(const char *arg, char *o, int cap)
 }
 int tx_describe(char *o, int cap)
 {
-    int b = ham_of(X.st == 2 ? X.hz : X.rx_hz); unsigned f = txflags(X.st == 2 ? X.hz : X.rx_hz);
+    int b = ham_of(X.st == 2 ? X.hz : vfo_tx_hz()); unsigned f = txflags(X.st == 2 ? X.hz : vfo_tx_hz());
     int n = snprintf_(o, cap, "tx: %s, enable %u, hw %u, %u Hz band %s (TX at any frequency: outside = warning only), power %u %%, mode %02x, time-out %u s, keys %u refused %u drops %u, "
                      "last reason %u (%s); POCV %u DRIV %u; FORL %u REFL %u IDL %u VDL %u THML %u; last word 00 %08x",
-                     X.st == 2 ? "ON" : X.st == 1 ? "ARMED" : "off", X.enable, X.hw, X.st == 2 ? X.hz : X.rx_hz, b >= 0 ? hamb[b].name : "OUTSIDE the standard bands", X.pct, X.mode, X.timeout_s,
+                     X.st == 2 ? "ON" : X.st == 1 ? "ARMED" : "off", X.enable, X.hw, X.st == 2 ? X.hz : vfo_tx_hz(), b >= 0 ? hamb[b].name : "OUTSIDE the standard bands", X.pct, X.mode, X.timeout_s,
                      X.keys, X.refused, X.drops, X.reason, X.why[0] ? X.why : "-", X.dac[DM][CH_POCV], X.dac[DM][CH_DRIV],
                      X.forl, X.refl, X.idl, X.vdl, X.thml, tx_w00_last);
     if (n > 0 && n < cap)                                          /* v19: the out-of-band warning and its log */
@@ -1961,6 +1970,7 @@ void tx_bt_set(int link, int mode, unsigned tot_s) { (void)link; (void)mode; (vo
 int tx_bt_active(void) { return 0; }
 int tx_bt_describe(char *o, int cap) { return snprintf_(o, cap, "PTT: no transmitter in this build"); }
 int tx_rx_busy(void) { return 0; }
+void tx_vfo_note(void) { }
 void tx_rx_note(uint16_t type, const uint8_t *p, int status) { (void)type; (void)p; (void)status; }
 int tx_setting(const char *kv, int put_, char *out, int cap) { (void)put_; (void)out; (void)cap; return !strncmp(kv, "txenable", 8) ? -O705_EDENIED : 0; }
 int tx_frame_ok(const uint8_t *f, int n) { (void)f; (void)n; return 0; }

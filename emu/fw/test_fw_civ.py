@@ -7,7 +7,10 @@ Rig: the receiver rig (emu/fw/rxrig: 7074000 Hz USB FIL2, a station at 7075000 H
 model on ACM1 (interface 2). Address A4, controller E0. Goldens are the exact reply frames. Cases: reads (03 04 1A06 25 26 15 19 0F 1C 14);
 sets (05 06 1A06 25 26 14 0A 0F 07) with the RT-core's state checked; FA for the unknown / out of range; frames to another address
 ignored; the hamlib IC-705 (rig 3085) open / poll sequence; FA when another session holds the lease; PTT (1C 00 01 / 00) with the
-heartbeat, TX_ABORT 200 ms after the PTT off, the heartbeat stopping 15 s after the last CI-V byte, DTR drop, TX disabled -> FA."""
+heartbeat, TX_ABORT 200 ms after the PTT off, the heartbeat stopping 15 s after the last CI-V byte, DTR drop, TX disabled -> FA.
+20261218 (API 0.9, rtcore/vfo.c): split 0F, VFO select / exchange / equalize 07, 25 / 26 00 + 01, RIT / dTX 21 00 / 01 / 02, split and dTX
+keying on the transmit rig (the sub-CPU's hold records the transmit frequency), the hamlib split sequence; t_rigctl_net = real hamlib
+4.6.2 rigctl over TCP (scripts/civ_rigctl_net.sh)."""
 import os, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -77,7 +80,11 @@ def t_reads():
         (civ(0x15, 0x11), ans(0x15, 0x11, 0x00, 0x00)),
         (civ(0x15, 0x12), ans(0x15, 0x12, 0x00, 0x00)),
         (civ(0x1E), FA),
-        (civ(0x25, 0x01), FA),
+        (civ(0x25, 0x01), ans(0x25, 0x01, 0x00, 0x40, 0x07, 0x07, 0x00)),      # 20261218: VFO B (starts as the receiver: 7.074 USB FIL2)
+        (civ(0x26, 0x01), ans(0x26, 0x01, 0x01, 0x00, 0x02)),
+        (civ(0x21, 0x00), ans(0x21, 0x00, 0x00, 0x00, 0x00)),                   # RIT / dTX shift 0
+        (civ(0x21, 0x01), ans(0x21, 0x01, 0x00)), (civ(0x21, 0x02), ans(0x21, 0x02, 0x00)),
+        (civ(0x25, 0x02), FA), (civ(0x21, 0x03), FA),
         (b"\xfe" + civ(0x19, 0x00), ans(0x19, 0x00, 0xA4)),
     ]
     for f, want in gold:
@@ -117,7 +124,7 @@ def t_sets():
     s.run_for(0.3); ok(rxrig.app_state(s)["hz"] == 7075000, "25 00: hz %d" % rxrig.app_state(s)["hz"], bad)
     ok(q(s, a1, civ(0x14, 0x0A, 0x01, 0x28)) == FB and q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x01, 0x28), "14 0A", bad)
     for f in (civ(0x0F, 0x00), civ(0x07, 0x00)): ok(q(s, a1, f) == FB, "%s FB" % f.hex(), bad)
-    for f in (civ(0x0F, 0x01), civ(0x06, 0x99), civ(0x05, 0x00, 0xAA, 0x10, 0x07, 0x00), civ(0x07, 0x01)): ok(q(s, a1, f) == FA, "%s FA" % f.hex(), bad)
+    for f in (civ(0x0F, 0x05), civ(0x06, 0x99), civ(0x05, 0x00, 0xAA, 0x10, 0x07, 0x00), civ(0x07, 0x99), civ(0x21, 0x01, 0x02)): ok(q(s, a1, f) == FA, "%s FA" % f.hex(), bad)
     # another session takes the lease: the console fallback with the framed API
     import test_fw_console as TC, test_fw_ext as TE
     s.h.open(); s._until("fw> ", 400_000_000, 2000); TC.cmd(s, "civ on")
@@ -143,12 +150,12 @@ def t_sets():
 HAMLIB = [
     (bytes.fromhex("fefea4e003fd"), bytes.fromhex("fefee0a4030040070700fd")),
     (bytes.fromhex("fefea4e02500fd"), bytes.fromhex("fefee0a425000040070700fd")),
-    (bytes.fromhex("fefea4e02501fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e02501fd"), bytes.fromhex("fefee0a425010040070700fd")),     # (20261218: VFO B answered; was FA)
     (bytes.fromhex("fefea4e00700fd"), bytes.fromhex("fefee0a4fbfd")),
     (bytes.fromhex("fefea4e003fd"), bytes.fromhex("fefee0a4030040070700fd")),
     (bytes.fromhex("fefea4e00700fd"), bytes.fromhex("fefee0a4fbfd")),
     (bytes.fromhex("fefea4e003fd"), bytes.fromhex("fefee0a4030040070700fd")),
-    (bytes.fromhex("fefea4e00701fd"), bytes.fromhex("fefee0a4fafd")),
+    (bytes.fromhex("fefea4e00701fd"), bytes.fromhex("fefee0a4fbfd")),                 # (20261218: VFO B selected; was FA)
     (bytes.fromhex("fefea4e00ffd"), bytes.fromhex("fefee0a40f00fd")),
     (bytes.fromhex("fefea4e02600fd"), bytes.fromhex("fefee0a42600010002fd")),
     (bytes.fromhex("fefea4e01a03fd"), bytes.fromhex("fefee0a4fafd")),
@@ -281,6 +288,136 @@ def t_ptt_data():
     s.m.run(until=lambda: not T.sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
     ok(not T.sctxs(s) and s.m.t() - t0 < 0.4, "DTR drop: off after %.2f s" % (s.m.t() - t0), bad)
     s.run_for(1.2); ok(s.board.ifdsp.p.get(0x58, 0) == 0x58000000, "word 58 after the un-key %08x" % s.board.ifdsp.p.get(0x58, 0), bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+# ---------------------------------------------------------------- 20261218 (API 0.9): split, VFO A / B, RIT / dTX (rtcore/vfo.c)
+def i32(s, n): return struct.unpack("<i", s.m.mem(s.syms[n], 4))[0]
+def vfo_bits(s): return s.m.mem(s.syms["app_m"] + 92 + 3, 1)[0]          # the application's EV_STATE.vfo (O705_SV_*)
+def w13(s): return s.board.ifdsp.p.get(0x13, 0) & 0xFFFFFF                # the receiver's word 13 = the tuned frequency / 100 Hz
+def bcd5(hz): return bytes(int("%02d" % (hz // 100 ** i % 100), 16) for i in range(5))
+def rit_bytes(hz): a = abs(hz); return bytes([int("%02d" % (a % 100), 16), int("%02d" % (a // 100), 16), 1 if hz < 0 else 0])
+
+
+@test
+def t_split_vfo():
+    """20261218: 0F 01 / 0F read 01; 25 01 set 7.076 MHz (the dial and the receiver stay at 7.074, EV_STATE.hz the dial); 26 01 set CW FIL1 and
+    26 01 01 01 (USB-D, the filter left out = the VFO's own); 07 01 = VFO B selected: the receiver at 7.076 USB-D (EV_STATE.vfo bit 0), 25 01 =
+    VFO A 7.074; 07 00 back; 07 B0 exchange (dial 7.076, the selection stays A); 07 A0 equalize (25 01 = the dial); 21 00 shift -1.250 kHz read
+    back, 21 01 01 RIT on: the receiver tuned 1.25 kHz down (word 13) while 03 / EV_STATE still give the dial; 21 01 00 off: back; 0F 00;
+    the application followed every change (EV_STATE.vfo bits, SETTINGS_GET vfo: rad_other / rad_rit_hz); nothing written"""
+    s, p, a1 = session(); bad = []
+    ok(q(s, a1, civ(0x0F)) == ans(0x0F, 0x00), "0F read off", bad)
+    ok(q(s, a1, civ(0x0F, 0x01)) == FB and q(s, a1, civ(0x0F)) == ans(0x0F, 0x01), "0F 01 split on", bad)
+    ok(q(s, a1, civ(0x25, 0x01, *bcd5(7076000))) == FB, "25 01 set 7.076", bad)
+    ok(q(s, a1, civ(0x25, 0x01)) == ans(0x25, 0x01, *bcd5(7076000)), "25 01 read", bad)
+    ok(q(s, a1, civ(0x25, 0x00)) == ans(0x25, 0x00, *bcd5(7074000)) and q(s, a1, civ(0x03)) == ans(0x03, *bcd5(7074000)), "the dial stays 7.074", bad)
+    s.run_for(0.3); st = rxrig.app_state(s)
+    ok(st["hz"] == 7074000 and w13(s) == 70740 and vfo_bits(s) & 0x03 == 0x02, "receiver: EV_STATE %d word 13 %d vfo bits %02x" % (st["hz"], w13(s), vfo_bits(s)), bad)
+    ok(q(s, a1, civ(0x26, 0x01, 0x03, 0x00, 0x01)) == FB and q(s, a1, civ(0x26, 0x01)) == ans(0x26, 0x01, 0x03, 0x00, 0x01), "26 01 CW FIL1", bad)
+    ok(q(s, a1, civ(0x26, 0x01, 0x01, 0x01)) == FB and q(s, a1, civ(0x26, 0x01)) == ans(0x26, 0x01, 0x01, 0x01, 0x01), "26 01 USB-D (filter kept)", bad)
+    ok(q(s, a1, civ(0x07, 0x01)) == FB, "07 01", bad)
+    s.run_for(0.4); st = rxrig.app_state(s)
+    ok(st["hz"] == 7076000 and st["mode"] == 11 and st["filter"] == 1 and vfo_bits(s) & 1 and w13(s) == 70760, "VFO B selected: %s bits %02x w13 %d" % (st, vfo_bits(s), w13(s)), bad)
+    ok(q(s, a1, civ(0x25, 0x01)) == ans(0x25, 0x01, *bcd5(7074000)) and q(s, a1, civ(0x26, 0x01)) == ans(0x26, 0x01, 0x01, 0x00, 0x02), "VFO A is the unselected one", bad)
+    ok(q(s, a1, civ(0x07, 0x00)) == FB, "07 00", bad)
+    s.run_for(0.4); st = rxrig.app_state(s)
+    ok(st["hz"] == 7074000 and st["mode"] == 1 and not vfo_bits(s) & 1, "VFO A again: %s" % st, bad)
+    ok(q(s, a1, civ(0x07, 0xB0)) == FB, "07 B0", bad)
+    s.run_for(0.4); st = rxrig.app_state(s)
+    ok(st["hz"] == 7076000 and not vfo_bits(s) & 1 and q(s, a1, civ(0x25, 0x01)) == ans(0x25, 0x01, *bcd5(7074000)), "exchange: %s bits %02x" % (st, vfo_bits(s)), bad)
+    ok(q(s, a1, civ(0x07, 0xA0)) == FB and q(s, a1, civ(0x25, 0x01)) == ans(0x25, 0x01, *bcd5(7076000)), "07 A0 equalize", bad)
+    ok(q(s, a1, civ(0x21, 0x00, *rit_bytes(-1250))) == FB and q(s, a1, civ(0x21, 0x00)) == ans(0x21, 0x00, *rit_bytes(-1250)), "21 00 -1.250 kHz", bad)
+    ok(q(s, a1, civ(0x21, 0x01, 0x01)) == FB and q(s, a1, civ(0x21, 0x01)) == ans(0x21, 0x01, 0x01), "21 01 01", bad)
+    s.run_for(0.4); st = rxrig.app_state(s)
+    ok(w13(s) == 70747 and st["hz"] == 7076000 and q(s, a1, civ(0x03)) == ans(0x03, *bcd5(7076000)), "RIT -1250: word 13 %d (want 70747), EV_STATE %d" % (w13(s), st["hz"]), bad)
+    app = (i32(s, "rad_rit"), i32(s, "rad_rit_hz"), i32(s, "rad_split"), struct.unpack("<I", s.m.mem(s.syms["rad_other"], 4))[0])
+    ok(app == (1, -1250, 1, 7076000), "application: rit %d shift %d split %d other %d" % app, bad)
+    ok(q(s, a1, civ(0x21, 0x02, 0x01)) == FB and q(s, a1, civ(0x21, 0x02)) == ans(0x21, 0x02, 0x01), "21 02 01 dTX on", bad)
+    ok(q(s, a1, civ(0x21, 0x01, 0x00)) == FB and q(s, a1, civ(0x21, 0x02, 0x00)) == FB and q(s, a1, civ(0x0F, 0x00)) == FB, "RIT / dTX / split off", bad)
+    s.run_for(0.4)
+    ok(w13(s) == 70760 and vfo_bits(s) & 0x0F == 0, "back: word 13 %d bits %02x" % (w13(s), vfo_bits(s)), bad)
+    ok(q(s, a1, civ(0x21, 0x00, 0x00, 0xA0, 0x00)) == FA, "21 00 bad BCD", bad)
+    clean(s, bad)
+    return bad
+
+
+def hold_hz(s):
+    """the transmit frequency the sub-CPU's hold recorded at FD 30 (bytes 06..0A, BCD, most significant first)"""
+    h = getattr(s.board.sub, "hold_bcd", None)
+    return int(bytes(h).hex()) if h else None
+
+
+@test
+def t_split_ptt():
+    """20261218 (transmit rig, TX enabled, 14.100 MHz USB): a hamlib-like split sequence - 0F 01, 25 01 14.105 MHz, 26 01 USB, 1C 00 01 ->
+    keyed at 14.105 (the sub-CPU's hold frequency, the IF-DSP's word 13 = 141050 while keyed), 1C 00 00 -> the receiver back at 14.100
+    (word 13 141000); 0F 00 + 1C 00 01 -> 14.100; dTX +1.000 kHz (21 00, 21 02 01) -> 14.101; RIT alone (21 01 01, 21 02 00) -> TX at 14.100
+    while the receiver listens at 14.101; every interlock as before (no violation)"""
+    import test_fw_tx as T
+    s, p, a1 = session(tx=True); bad = []
+    p.call(F.SET_FREQ, F.freq(T.HZ)); p.call(F.SET_MODE, F.mode(1, 2)); T.enable(p); s.run_for(0.5)
+    def over(want, rx_after, what):
+        r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0)
+        on = r == FB and T.sctxs(s); hz = hold_hz(s); kw13 = w13(s)
+        q(s, a1, civ(0x1C, 0x00, 0x00), 0.5); s.run_for(0.8)
+        ok(on and hz == want and kw13 == want // 100, "%s: keyed %s, hold %s Hz, word 13 %d (want %d) %s" % (what, on, hz, kw13, want, s.ram_log()[-300:] if not on else ""), bad)
+        ok(not T.sctxs(s) and w13(s) == rx_after // 100, "%s: after the un-key SCTXS %s word 13 %d (want %d)" % (what, T.sctxs(s), w13(s), rx_after // 100), bad)
+    for f in (civ(0x0F, 0x01), civ(0x25, 0x01, *bcd5(14105000)), civ(0x26, 0x01, 0x01, 0x00, 0x02)): ok(q(s, a1, f) == FB, "%s" % f.hex(), bad)
+    over(14105000, 14100000, "split")
+    ok(q(s, a1, civ(0x0F, 0x00)) == FB, "0F 00", bad)
+    over(14100000, 14100000, "simplex")
+    for f in (civ(0x21, 0x00, *rit_bytes(1000)), civ(0x21, 0x02, 0x01)): ok(q(s, a1, f) == FB, "%s" % f.hex(), bad)
+    over(14101000, 14100000, "dTX +1 kHz")
+    for f in (civ(0x21, 0x02, 0x00), civ(0x21, 0x01, 0x01)): ok(q(s, a1, f) == FB, "%s" % f.hex(), bad)
+    s.run_for(0.4)
+    over(14100000, 14101000, "RIT +1 kHz")
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+@test
+def t_rigctl_net():
+    """OPTIONAL (RIGCTL_NET=<port>, run by scripts/civ_rigctl_net.sh: this suite listens on TCP, real hamlib 4.6.2 `rigctl -m 3085` in the
+    image hamlib-new:1 connects): the transmit rig with TX enabled; rigctl sets 14.074 PKTUSB, split on with VFO B 14.076, PTT on / off.
+    Checks: rigctl's own output has no error (out/fw_test/rigctl462_out.txt, written by the script), the transmission was keyed at 14.076 MHz
+    (VFO B), the receiver back at 14.074; the trace in out/fw_test/civ_rigctl462_trace.txt"""
+    import socket, test_fw_tx as T
+    port = int(os.environ.get("RIGCTL_NET", "0") or 0)
+    if not port: print("RIGCTL_NET not set: skipped"); return []
+    s, p, a1 = session(tx=True); bad = []
+    p.call(F.SET_FREQ, F.freq(T.HZ)); p.call(F.SET_MODE, F.mode(1, 2)); T.enable(p); s.run_for(0.5)
+    os.makedirs(os.path.join(ROOT, "out", "fw_test"), exist_ok=True)
+    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("0.0.0.0", port)); srv.listen(1)
+    open(os.path.join(ROOT, "out", "fw_test", "rigctl_net_ready"), "w").write("%d\n" % port)
+    srv.settimeout(300); c, _ = srv.accept(); c.setblocking(False)
+    trace, keyed = [], []; t0 = time.time(); closed = False
+    while time.time() - t0 < 900 and not closed:
+        try:
+            d = c.recv(4096)
+            if not d: closed = True
+            else: trace.append(("pc->", d.hex())); a1.write(d)
+        except BlockingIOError: pass
+        s.h.pump(insns=60000, chunk=2000)
+        while a1.poll_in(): pass
+        if a1.rxbuf:
+            d = bytes(a1.rxbuf); a1.rxbuf.clear(); trace.append(("<-dev", d.hex()))
+            try: c.sendall(d)
+            except OSError: closed = True
+        if T.sctxs(s): keyed.append(hold_hz(s))
+    os.makedirs(os.path.join(ROOT, "out", "fw_test"), exist_ok=True)
+    with open(os.path.join(ROOT, "out", "fw_test", "civ_rigctl462_trace.txt"), "w") as f: f.write("\n".join("%s %s" % t for t in trace) + "\n")
+    out = ""
+    for _ in range(50):
+        fn = os.path.join(ROOT, "out", "fw_test", "rigctl462_out.txt")
+        if os.path.exists(fn): out = open(fn).read(); break
+        time.sleep(0.2)
+    s.run_for(0.8)
+    ok("RPRT -" not in out and "14076000" in out, "rigctl output: %s" % out[-800:], bad)
+    ok(keyed and set(keyed) == {14076000}, "keyed at %s (want 14076000 = VFO B)" % sorted(set(keyed)), bad)
+    st = rxrig.app_state(s)
+    ok(st["hz"] == 14074000 and w13(s) == 140740 and not T.sctxs(s), "after: EV_STATE %d word 13 %d SCTXS %s" % (st["hz"], w13(s), T.sctxs(s)), bad)
     ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
     return bad
 
