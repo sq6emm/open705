@@ -791,6 +791,41 @@ def t_acars_weak():
     return acars_case(11, 2, seed=41)
 
 
+def psk_case(snr, ratio_min, sub=0, baud=31.25, fc=1000.0, exact=False, df=3.0):
+    audio = X.psk(X.PSK_TEXT, baud=baud, fc=fc, snr_db=snr, seed=int(snr * 10) + 23, df=df)
+    s, st, bad, L, wall = xrun(DG_PSK31, sub, G.iq12(audio))
+    got = [x for x in L.seen if x["mode"] == "psk31"]
+    text = " ".join(x["text"] for x in got)
+    r = char_ratio(X.PSK_TEXT, text)
+    ok(got, "no psk31 lines (%s)" % L.other[-4:], bad)
+    if exact: ok(" ".join(X.PSK_TEXT.split()) == " ".join(text.split()), "text %r" % text, bad)
+    ok(r >= ratio_min, "characters %.0f %% %r" % (r * 100, text), bad)
+    ok(all(abs(x["freq"] - fc - df) < 4 for x in got), "audio Hz %s (sent %.0f)" % ([x["freq"] for x in got], fc + df), bad)
+    ok(all(x["aux"] == int(round(baud * 100)) for x in got), "aux %s" % [x["aux"] for x in got], bad)
+    if snr >= 5: ok(all(abs(x["snr"] - snr) <= 3 for x in got), "SNR %s (sent %+d dB)" % ([x["snr"] for x in got], snr), bad)
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, chars=round(r, 3), lines=[(x["snr"], x["freq"], x["text"]) for x in got], wall_s=round(wall),
+                stats={k: v for k, v in d.items() if k != "raw"})
+
+@test
+def t_psk31():
+    """PSK31 at +10 dB, the transmitter 3 Hz off 1000 Hz (AFC): the text exactly (incl. the 10-bit varicodes of Z and ?), freq within 4 Hz,
+    SNR within 3 dB, aux = 3125"""
+    return psk_case(10, 1.0, exact=True)
+
+@test
+def t_psk31_weak():
+X
+    return psk_case(-9, 0.9)
+
+@test
+def t_psk63_125():
+    """PSK63 at 0 dB on 1700 Hz and PSK125 at +3 dB on 1200 Hz (sub 1 / 2): the text exactly each"""
+    a = psk_case(0, 1.0, sub=1, baud=62.5, fc=1700.0, exact=True, df=0.0)
+    b = psk_case(3, 1.0, sub=2, baud=125.0, fc=1200.0, exact=True, df=0.0)
+    return dict(passed=a["passed"] and b["passed"], bad=a["bad"] + b["bad"], psk63=a, psk125=b)
+
+
 # ================================================================ 20261218: spot reporting (rtcore/spot.c) - PSKReporter (UDP / IPFIX) and
 # WSPRnet (HTTP POST) of the radio's own decodes over the WLAN station of the emulator's network model (emu/diag/models/cc3120_net.py:
 # nothing leaves the harness; report.pskreporter.info / wsprnet.org are names of the model's DNS table)

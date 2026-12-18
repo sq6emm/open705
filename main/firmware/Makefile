@@ -35,7 +35,7 @@ RT    += rtcore/gps_inc.c rtcore/ntp.c
 RT    += rtcore/spot.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
 # 20261218: the own stream decoders of the DIGI screen (dg/dgx.h: RTTY, NAVTEX, ACARS, PSK31, SSTV)
-DGOBJS += $(B)/dg/dgx.o $(B)/dg/dgx_fsk.o $(B)/dg/dgx_rtty.o $(B)/dg/dgx_navtex.o $(B)/dg/dgx_acars.o
+DGOBJS += $(B)/dg/dgx.o $(B)/dg/dgx_fsk.o $(B)/dg/dgx_rtty.o $(B)/dg/dgx_navtex.o $(B)/dg/dgx_acars.o $(B)/dg/dgx_psk.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
 VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel

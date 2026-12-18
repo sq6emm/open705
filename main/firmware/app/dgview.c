@@ -34,15 +34,18 @@ static const char *const mname[DG_NMODES] = { "OFF", "FT8", "FT4", "WSPR", "JT4"
 #define NTILE (DG_NMODES - DG_FT8)                /* DGMODE tiles: FT8 .. SSTV (20261218: + RTTY NAVTEX ACARS PSK31 SSTV) */
 int dgv_rtty = 0;                                 /* RTTY dg_start sub: profile 0..3 (45.45/170, 50/170, 50/850, 75/170) | 8 reverse */
 int dgv_navtex = 0;                               /* NAVTEX sub: 0 NAVTEX, 1 SITOR-B text only */
+int dgv_psk = 0;                                  /* PSK sub: 0 PSK31, 1 PSK63, 2 PSK125 */
+static const char *const psk_rate[3] = { "31", "63", "125" };
 static int dg_chan;                               /* NAVTEX / ACARS: the channel in use (dg_chan_dial) */
 static int is_chan(int m) { return m == DG_NAVTEX || m == DG_ACARS; }
-static int sub_of(int m) { return m == DG_Q65 ? dgv_q65 : m == DG_RTTY ? dgv_rtty : m == DG_NAVTEX ? dgv_navtex : 0; }
+static int sub_of(int m) { return m == DG_Q65 ? dgv_q65 : m == DG_RTTY ? dgv_rtty : m == DG_NAVTEX ? dgv_navtex : m == DG_PSK31 ? dgv_psk : 0; }
 static uint32_t chan_hz(int m, int i) { uint32_t c = dg_chan_dial(m, i); return c && m == DG_NAVTEX ? dg_navtex_dial(c) : c; }
 static void mode_text(char *o, int cap, int m)    /* the header / tile label of a decoder with its choice */
 {
     static const char *const rp[4] = { "45", "50", "50W", "75" };
     if (m == DG_RTTY) snprintf_(o, cap, "RTTY-%s%s", rp[dgv_rtty & 3], dgv_rtty & 8 ? "R" : "");
     else if (m == DG_NAVTEX) snprintf_(o, cap, "%s", dgv_navtex ? "SITOR-B" : "NAVTEX");
+    else if (m == DG_PSK31) snprintf_(o, cap, "PSK%s", psk_rate[dgv_psk % 3]);
     else snprintf_(o, cap, "%s", mname[m]);
 }
 static uint32_t h32(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
@@ -170,6 +173,7 @@ int dgv_action(int a, int arg)
             { char t[16]; mode_text(t, sizeof t, DG_RTTY); rad_say("%s (tap: 45.45/170, 50/170, 50/850, 75/170 Bd/Hz; hold: reverse)", t); }
             restart(); return 1;
         }
+        if (dg_mode_cur == DG_PSK31 && (arg == 1 || arg == 2)) { dgv_psk = (dgv_psk + 1) % 3; rad_say("PSK%s (tap: PSK31 / PSK63 / PSK125)", psk_rate[dgv_psk]); restart(); return 1; }
         if (dg_mode_cur == DG_NAVTEX && (arg == 1 || arg == 2)) { dgv_navtex ^= 1; rad_say("%s", dgv_navtex ? "SITOR-B: text only" : "NAVTEX: messages"); restart(); return 1; }
         ui_action(A_SHEET, SC_DGMODE, 0);   /* (owner 2026-12-18: the MODE key opens the decoder picker, as MODE everywhere) */
         return 1;
@@ -234,7 +238,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
         else if (DG_FT8 + arg == DG_RTTY) { static const char *const rp[4] = { "45.45/170", "50/170", "50/850", "75/170" }; snprintf_(o, cap, "RTTY|%s%s", rp[dgv_rtty & 3], dgv_rtty & 8 ? " R" : ""); }
         else if (DG_FT8 + arg == DG_NAVTEX) snprintf_(o, cap, "NAVTEX|%s", dgv_navtex ? "SITOR-B" : "518 kHz");
         else if (DG_FT8 + arg == DG_ACARS) snprintf_(o, cap, "ACARS|VHF AM");
-        else if (DG_FT8 + arg == DG_PSK31) snprintf_(o, cap, "PSK|31");
+        else if (DG_FT8 + arg == DG_PSK31) snprintf_(o, cap, "PSK|%s", psk_rate[dgv_psk % 3]);
         else if (DG_FT8 + arg == DG_SSTV) snprintf_(o, cap, "SSTV|picture");
         else snprintf_(o, cap, "%s", mname[DG_FT8 + arg]);
         return DG_FT8 + arg == dg_mode_cur ? 1 : arg == rad_sel ? 2 : 0;

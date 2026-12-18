@@ -380,6 +380,11 @@ def t_digi_x():
     ok(a["hz"] == 131725000 and a["mode"] == 2 and s.u32("dgv_running") == 1, "ACARS tile: %d Hz mode %d (want AM = 2) running %d" % (a["hz"], a["mode"], s.u32("dgv_running")), bad)
     U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)
     ok(rxrig.app_state(s)["hz"] == 131525000, "BAND: ACARS 131.525 %d" % rxrig.app_state(s)["hz"], bad)
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.tap(s, *U.DG_TILE[10], after=1.0)    # PSK: off band -> 40 m 7.040 USB-D; the label = PSK63
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 7040000 and a["mode"] == 11 and s.u32("dgv_running") == 1, "PSK tile: %d Hz mode %d running %d" % (a["hz"], a["mode"], s.u32("dgv_running")), bad)
+    U.tap(s, *U.centre(4, 0, 58, 22), after=0.8)
+    ok(s.u32("dgv_psk") == 1 and s.u32("dgv_running") == 1, "PSK label: PSK63 %d running %d" % (s.u32("dgv_psk"), s.u32("dgv_running")), bad)
     common(s, bad)
     return dict(passed=not bad, bad=bad, emu_s=round(s.m.t() - t0, 1))
 

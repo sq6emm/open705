@@ -206,6 +206,44 @@ ACARS_MSGS = [dict(mode="2", reg=".D-AIRA", label="H1", bid="3", msn="M12A", fli
               dict(mode="2", reg=".SP-LWA", label="5Z", bid="4", msn="M03B", flight="LO0381", text="/WRO OK\r\nGATE 12 ETA 1045"),
               dict(mode="2", reg=".G-EUPT", label="_\x7f", bid="A", msn="", flight="", text="", ack="A")]   # (an uplink ack / general response: no text)
 
+# ---------------------------------------------------------------- PSK31 / 63 / 125 (G3PLX varicode, ASCII 0..127; source: the published table)
+VARICODE = ("1010101011 1011011011 1011101101 1101110111 1011101011 1101011111 1011101111 1011111101 1011111111 11101111 11101 1101101111 "
+            "1011011101 11111 1101110101 1110101011 1011110111 1011110101 1110101101 1110101111 1101011011 1101101011 1101101101 1101010111 "
+            "1101111011 1101111101 1110110111 1101010101 1101011101 1110111011 1011111011 1101111111 1 111111111 101011111 111110101 "
+            "111011011 1011010101 1010111011 101111111 11111011 11110111 101101111 111011111 1110101 110101 1010111 110101111 10110111 "
+            "10111101 11101101 11111111 101110111 101011011 101101011 110101101 110101011 110110111 11110101 110111101 111101101 1010101 "
+            "111010111 1010101111 1010111101 1111101 11101011 10101101 10110101 1110111 11011011 11111101 101010101 1111111 111111101 "
+            "101111101 11010111 10111011 11011101 10101011 11010101 111011101 10101111 1101111 1101101 101010111 110110101 101011101 "
+            "101110101 101111011 1010101101 111110111 111101111 111111011 1010111111 101101101 1011011111 1011 1011111 101111 101101 11 "
+            "111101 1011011 101011 1101 111101011 10111111 11011 111011 1111 111 111111 110111111 10101 10111 101 110111 1111011 1101011 "
+            "11011111 1011101 111010101 1010110111 110111011 1010110101 1011010111 1110110101").split()
+assert len(VARICODE) == 128
+
+def psk_bits(text, pre_s=1.0, post_s=0.6, baud=31.25):
+    """idle reversals (0s), the text (each code + "00"), then carrier (1s)"""
+    b = [0] * int(pre_s * baud)
+    for ch in text:
+        b += [int(c) for c in VARICODE[ord(ch) & 0x7F]] + [0, 0]
+    return b + [0] * 8 + [1] * int(post_s * baud)
+
+def psk(text, baud=31.25, fc=1000.0, snr_db=10.0, seed=9, df=0.0):
+    """BPSK, a 0 = a reversal with the raised-cosine crossing over the symbol; df: a frequency error (Hz) of the transmitter"""
+    r = random.Random(seed); ph = r.random() * 2 * math.pi
+    bits = psk_bits(text, baud=baud); sps = FS / baud
+    x = []; a_prev = 1.0; acc = 0.0
+    for b in bits:
+        a = a_prev if b else -a_prev
+        acc += sps; n = int(acc); acc -= n
+        for i in range(n):
+            u = i / n
+            amp = a_prev * (1 + math.cos(math.pi * u)) / 2 + a * (1 - math.cos(math.pi * u)) / 2
+            x.append(amp * math.cos(ph)); ph += 2 * math.pi * (fc + df) / FS
+        a_prev = a
+    pad = [0.0] * int(FS * 0.5)
+    return to_s16(add_noise(pad + x + pad, snr_db, seed + 1000))
+
+PSK_TEXT = "cq cq de SQ6EMM SQ6EMM pse k\nThe quick brown fox jumps over the lazy dog 0123456789 73! QRZ?\n"
+
 # ---------------------------------------------------------------- WAV
 def write_wav_iq(path, pairs, rate=12000, div=1000):
     """IQ pairs (int32) as a stereo 16-bit WAV (I, Q), divided by div"""
@@ -232,6 +270,9 @@ if __name__ == "__main__":
         elif kind == "rtty75": write_wav(out, rtty(RTTY_TEXT, baud=75, shift=170, fc=2210, snr_db=snr))
         elif kind == "navtex": write_wav(out, navtex(snr_db=snr))
         elif kind == "navtexr": write_wav(out, navtex(snr_db=snr, rev=True))
+        elif kind == "psk": write_wav(out, psk(PSK_TEXT, snr_db=snr, df=3.0))
+        elif kind == "psk63": write_wav(out, psk(PSK_TEXT, baud=62.5, fc=1700, snr_db=snr))
+        elif kind == "psk125": write_wav(out, psk(PSK_TEXT, baud=125.0, fc=1200, snr_db=snr))
         elif kind == "acars":
             p = acars_iq([acars_frame(**m) for m in ACARS_MSGS], snr_db=snr)
             write_wav_iq(out, p)

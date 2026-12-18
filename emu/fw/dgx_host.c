@@ -51,6 +51,13 @@ int main(int argc, char **argv)
         fprintf(stderr, "chars %u errs %u msgs %u repeats %u synced %u inv %u fc %.1f snr %.1f\nlist:\n%s\n", d->chars, d->errs, d->msgs, d->repeats,
                 d->synced, d->inv, (double)d->f.fc, (double)d->f.snr_db, l);
     }
+    else if (!strcmp(argv[1], "psk")) {
+        dgx_psk_t *d = &u.psk;
+        if (dgx_psk_init(d, sub, out, 0)) return 3;
+        for (i = 0; i < n; i += step) dgx_psk_feed(d, x + i, n - i < step ? n - i : step);
+        dgx_text_flush(&d->tx, out, 0, 0);
+        fprintf(stderr, "chars %u locked %u f %.2f snr %.1f q %.2f\n", d->chars, d->locked, (double)d->f, (double)d->snr_db, (double)d->q);
+    }
     else if (!strcmp(argv[1], "acars")) {
         /* a stereo 12 kS/s WAV = I, Q; any other rate (acarsdec's test.wav: 4 channels of AM audio at 12500 Hz): channel `sub`
          * resampled to 12 kS/s (linear) and put on a carrier (I = 1 + audio, Q = 0) */

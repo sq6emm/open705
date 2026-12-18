@@ -126,6 +126,25 @@ int  dgx_acars_init(dgx_acars_t *d, digi_result_fn fn, void *user);
 void dgx_acars_feed(dgx_acars_t *d, const int32_t *iq, uint32_t npairs);
 uint16_t dgx_crc16_kermit(const uint8_t *p, uint32_t n, uint16_t crc);
 
+/* ---- PSK31 / PSK63 / PSK125 (BPSK, varicode): sub 0 / 1 / 2; the strongest signal 300 .. 3000 Hz, AFC */
+typedef struct {
+    float    baud; uint32_t D;                   /* symbol rate; the first decimation (16 samples a symbol after it) */
+    float    fbuf[DGX_NFFT]; uint32_t fpos;      /* search */
+    float    avg[DGX_NFFT / 2]; uint32_t frames;
+    float    f, snr_db; uint8_t locked, pad[3]; uint32_t lock_age, lost_n;
+    float    wr, wi, cr, ci;                     /* the oscillator at f */
+    dgx_c    acc; uint32_t dec;
+    dgx_c    fb[32]; uint32_t fbp; float win[32];/* the 2-symbol Hann filter */
+    float    ebuf[16], tacc; uint32_t cnt;       /* symbol timing: energy per sample phase, early-late sum; samples to the next symbol */
+    dgx_c    prev; uint32_t vc; float q;         /* the previous symbol; varicode bits; quality (mean cos 2 dphi) */
+    uint32_t after_run;                          /* a run of 1s longer than any code was seen */
+    uint32_t chars;
+    dgx_text_t tx;
+    digi_result_fn on_result; void *user;
+} dgx_psk_t;
+int  dgx_psk_init(dgx_psk_t *d, int sub, digi_result_fn fn, void *user);
+void dgx_psk_feed(dgx_psk_t *d, const int16_t *x, uint32_t n);
+
 /* shared helpers (dgx.c) */
 void dgx_text_put(dgx_text_t *t, char c, digi_result_fn fn, void *user, int mode);
 void dgx_text_tick(dgx_text_t *t, uint32_t n, uint32_t flush_after, digi_result_fn fn, void *user, int mode);
@@ -139,5 +158,6 @@ union dgx_any {
     dgx_rtty_t rtty;
     dgx_navtex_t navtex;
     dgx_acars_t acars;
+    dgx_psk_t psk;
 };
 #endif
