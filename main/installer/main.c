@@ -7,7 +7,7 @@
  *   package B  OPEN705_<ver>_UPD.dat  the open bootloader installs it (\recovery.dat, menu item 2, `fwinstall`)
  * Then it does, in this order (docs/RELEASE_PACKAGES.md "What the installer does"):
  *   1 checks the bundle (main/installer/policy.c pkg_check: header CRC, every part inside the bundle, CRC-32 + SHA-256 of every
- *     part; firmware-main / sub-CPU parts stored LZSS-compressed (PKG_T_LZSS) are decoded into the free RAM after
+ *     part; firmware-main / sub-CPU parts stored compressed (PKG_T_LZSS, or deflate PKG_T_DEFL since 20261218) are decoded into the free RAM after
  *     the image; then the .fwm header, the bootloader image as `blupdate` checks it, the sub-CPU image as subprog
  *     checks it) - nothing is written before all of it passed;
  *   2 checks the model (ICOM model key of the bootloader in flash = the package's), the running bootloader against
@@ -248,11 +248,11 @@ static void confirm_now(void)
 /* ------------------------------------------------------------------ helpers */
 static int part_find(uint32_t type)
 {
-    for (uint32_t i = 0; i < P->nparts && i < PKG_MAXPART; i++) if ((P->part[i].type & ~PKG_T_LZSS) == type) return (int)i;
+    for (uint32_t i = 0; i < P->nparts && i < PKG_MAXPART; i++) if ((P->part[i].type & ~PKG_T_COMP) == type) return (int)i;
     return -1;
 }
 static const uint8_t *part_data(int i) { return __bundle_start + P->part[i].off; }
-/* the firmware-main and sub-CPU parts as installed: in the bundle, or (PKG_T_LZSS) decompressed into the free RAM after
+/* the firmware-main and sub-CPU parts as installed: in the bundle, or (PKG_T_LZSS / PKG_T_DEFL) decompressed into the free RAM after
  * the image (__image_end .. 0x20600000 = BLOLD; the bootloader copied only the image there) */
 #define FREE_END ((uint8_t *)0x20600000u)
 static void to_menu(const char *why) __attribute__((noreturn));
@@ -263,8 +263,8 @@ static void part_get(int i, const uint8_t **data, uint32_t *len, uint8_t **free_
     const struct pkg_part *q = &P->part[i];
     const char *bad = pkg_part_get(__bundle_start, q, *free_at, *free_at < FREE_END ? (uint32_t)(FREE_END - *free_at) : 0, data, len);
     if (bad) { log_printf("%s part: %s", what, bad); to_menu("a part of the package does not decompress"); }
-    if (q->type & PKG_T_LZSS) {
-        log_printf("%s part: LZSS %u -> %u bytes (RAM %08x)", what, q->len, *len, (uint32_t)*free_at);
+    if (q->type & PKG_T_COMP) {
+        log_printf("%s part: %s %u -> %u bytes (RAM %08x)", what, (q->type & PKG_T_DEFL) ? "deflate" : "LZSS", q->len, *len, (uint32_t)*free_at);
         *free_at += (*len + 15u) & ~15u;
     }
 }
@@ -444,7 +444,7 @@ static void check_bundle(void)
     }
     i_bl = part_find(PKG_BOOTLOADER); i_fw = part_find(PKG_FWMAIN); i_sub = part_find(PKG_SUBAPP);
     if (i_bl < 0 || i_fw < 0 || i_sub < 0) to_menu("package incomplete");
-    /* firmware-main and sub-CPU: decompressed into RAM when stored compressed (PKG_T_LZSS) */
+    /* firmware-main and sub-CPU: decompressed into RAM when stored compressed (PKG_T_LZSS / PKG_T_DEFL) */
     {
         uint8_t *free_at = (uint8_t *)(((uint32_t)__image_end + 15u) & ~15u);
         part_get(i_fw, &fw_data, &fw_len, &free_at, "firmware-main");
@@ -463,10 +463,10 @@ static void check_bundle(void)
         const struct pkg_part *q = &P->part[i_bl];
         if (q->arg0 != BL_REGION_LEN || q->len > BL_REGION_LEN) to_menu("bootloader part size");
         memset(BLIMG, 0xFF, BL_REGION_LEN);
-        if (q->type & PKG_T_LZSS) {                     /* since 20261217v01: stored LZSS, decoded straight into the 1 MiB image (the rest stays FF) */
+        if (q->type & PKG_T_COMP) {                     /* since 20261217v01: stored compressed (deflate since 20261218), decoded straight into the 1 MiB image (the rest stays FF) */
             const uint8_t *d; uint32_t n;
             if ((bad = pkg_part_get(__bundle_start, q, BLIMG, BL_REGION_LEN, &d, &n))) { log_printf("bootloader part: %s", bad); to_menu("a part of the package does not decompress"); }
-            log_printf("bootloader part: LZSS %u -> %u bytes", q->len, n);
+            log_printf("bootloader part: %s %u -> %u bytes", (q->type & PKG_T_DEFL) ? "deflate" : "LZSS", q->len, n);
         } else memcpy(BLIMG, part_data(i_bl), q->len);
         if ((bad = bl_bad(BLIMG))) { log_printf("bootloader part: %s", bad); to_menu("bootloader part invalid"); }
         if (memcmp(BLBODY + 0x40, p->model_key, 16)) to_menu("bootloader part: model key differs from the package");

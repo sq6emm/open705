@@ -7,7 +7,7 @@
 
 bundle  the parts the installer carries (main/installer/pkg.h): bootloader region image (trailing FF trimmed), product firmware-main
         (.fwm as built), open sub-CPU application (0x2000..0xFFFF), GPL-3 notice. Firmware-main and sub-CPU are stored
-        LZSS-compressed (PKG_T_LZSS, "LZS1" + osz + stream in the bootloader body format; the installer decodes them
+        deflate-compressed (PKG_T_DEFL, "DFL1" + osz + raw deflate stream, since 20261218; before: PKG_T_LZSS; the installer decodes them
         into RAM) so that package B fits the verified package A layout (size rule below).
         --allow-bl-update sets PKG_F_BL_UPDATE ("bootloader update allowed"); never in a normal release - even then the
         installer writes the bootloader only with \\OPEN705\\ALLOW_BL.TXT = the package's bootloader build id on the card.
@@ -41,7 +41,12 @@ BL_MIN = 0x200
 PKG_F_BL_UPDATE = 0x1                                         # main/installer/pkg.h: "bootloader update allowed" - off in a normal release
 PKG_FLAGS_KNOWN = PKG_F_BL_UPDATE
 PKG_T_LZSS, PKG_LZ_MAGIC, PKG_PART_MAX = 0x8000, b"LZS1", 0x400000   # main/installer/pkg.h: part stored LZSS-compressed
+PKG_T_DEFL, PKG_DF_MAGIC = 0x4000, b"DFL1"                   # main/installer/pkg.h: part stored as raw deflate (since 20261218)
+PKG_T_COMP = PKG_T_LZSS | PKG_T_DEFL
 LZ_TYPES = (T_FWMAIN, T_SUBAPP, T_BOOTLOADER)                # the parts stored compressed (the installer decodes them; BOOTLDR since 20261217v01)
+# deflate since 20261218: the firmware outgrew package B's limit with LZSS (1167360 > 0x110000 bytes). zlib level 9,
+# window 2^15, memLevel 9, default strategy - the zlib of the pinned build image (ci/Dockerfile), so releases reproduce.
+DEFL_ARGS = (9, zlib.DEFLATED, -15, 9, zlib.Z_DEFAULT_STRATEGY)
 # Package A layout ICOM's updater was verified with (emulator T5b v14/v15/v17, docs/RELEASE_PACKAGES.md "Size rule"):
 # main_len 0x210000 = range 1 0x000000-0x0FFFFF (bootloader region) + range 2 0x100000-0x20FFFF (package B), 33 blocks.
 # Package A ALWAYS uses exactly this layout (package B padded with FF); a package B larger than ICOM_AUX_LEN is refused.
@@ -111,6 +116,32 @@ def lz_decode(s):
     return out
 
 
+def df_encode(data):
+    """a PKG_T_DEFL part: "DFL1", u32 osz, raw deflate stream (main/installer/pkg.h); round trip checked here"""
+    c = zlib.compressobj(*DEFL_ARGS)
+    s = PKG_DF_MAGIC + struct.pack("<I", len(data)) + c.compress(data) + c.flush()
+    assert df_decode(s) == data, "deflate round trip"
+    return s
+
+
+def df_decode(s):
+    """main/installer/policy.c pkg_part_get() with PKG_T_DEFL: exactly osz bytes, the final block ending exactly at the
+    end of the part (no byte left over), else ValueError"""
+    if len(s) < 9 or s[:4] != PKG_DF_MAGIC: raise ValueError("compressed part header")
+    osz = struct.unpack_from("<I", s, 4)[0]
+    if not 0 < osz <= PKG_PART_MAX: raise ValueError("compressed part size")
+    d = zlib.decompressobj(-15)
+    try: out = d.decompress(s[8:], osz + 1)
+    except zlib.error as e: raise ValueError("compressed part: %s" % e)
+    if not d.eof or d.unused_data or d.unconsumed_tail or len(out) != osz: raise ValueError("compressed part does not decompress to its length")
+    return out
+
+
+def part_decode(s, comp):
+    """the content of a stored part: comp = "deflate", "lzss" or None (stored as is)"""
+    return df_decode(s) if comp == "deflate" else lz_decode(s) if comp == "lzss" else s
+
+
 def parse_bundle(b):
     """-> dict; raises ValueError (the installer's step-1 rules, main/installer/policy.c pkg_check)"""
     if len(b) < PKG_HDR_LEN or b[:8] != PKG_MAGIC: raise ValueError("bundle magic / length")
@@ -124,14 +155,16 @@ def parse_bundle(b):
         o = 128 + 64 * i
         name = b[o:o + 8].rstrip(b"\0").decode(errors="replace"); typ, ver, off, ln, c = struct.unpack_from("<HHIII", b, o + 8)
         if off < PKG_HDR_LEN or off % 16 or not 0 < ln <= 0x400000 or off + ln > len(b): raise ValueError("part table damaged (%s)" % name)
-        lz = bool(typ & PKG_T_LZSS); typ &= ~PKG_T_LZSS
-        if lz and (typ not in LZ_TYPES or ln < 9 or b[off:off + 4] != PKG_LZ_MAGIC or not 0 < struct.unpack_from("<I", b, off + 4)[0] <= PKG_PART_MAX):
+        if typ & PKG_T_COMP == PKG_T_COMP: raise ValueError("part %s with two compression flags" % name)
+        comp = "deflate" if typ & PKG_T_DEFL else "lzss" if typ & PKG_T_LZSS else None; typ &= ~PKG_T_COMP
+        if comp and (typ not in LZ_TYPES or ln < 9 or b[off:off + 4] != (PKG_DF_MAGIC if comp == "deflate" else PKG_LZ_MAGIC)
+                     or not 0 < struct.unpack_from("<I", b, off + 4)[0] <= PKG_PART_MAX):
             raise ValueError("compressed part %s damaged" % name)
         if typ in d["parts"] and 1 <= typ <= 4: raise ValueError("part type %d twice" % typ)
         stored = b[off:off + ln]
         if crc(stored) != c or hashlib.sha256(stored).digest() != b[o + 24:o + 56]: raise ValueError("part %s damaged" % name)
-        data = lz_decode(stored) if lz else stored
-        d["parts"][typ] = dict(name=name, data=data, stored=stored, lzss=lz, ver=ver, args=struct.unpack_from("<II", b, o + 56))
+        data = part_decode(stored, comp)
+        d["parts"][typ] = dict(name=name, data=data, stored=stored, comp=comp, ver=ver, args=struct.unpack_from("<II", b, o + 56))
     if any(t not in d["parts"] for t in (T_BOOTLOADER, T_FWMAIN, T_SUBAPP)): raise ValueError("package incomplete")
     return d
 
@@ -168,7 +201,7 @@ def cmd_bundle(ver, fwm_path, bl_path, sub_path, sub_ver, out, allow_bl_update=F
              ("SUBAPP", T_SUBAPP, sub, 0x2000, sub_crc, sub_ver), ("NOTICE", T_NOTICE, notice, 0, 0, 0)]
     off, data, parts = PKG_HDR_LEN, b"", []
     for name, typ, blob, a0, a1, a2 in blobs:
-        if typ in LZ_TYPES: blob, typ = lz_encode(blob), typ | PKG_T_LZSS   # (since 20261215v06: package B within ICOM_AUX_LEN)
+        if typ in LZ_TYPES: blob, typ = df_encode(blob), typ | PKG_T_DEFL   # (compressed since 20261215v06, deflate since 20261218: package B within ICOM_AUX_LEN)
         parts.append((name, typ, off, blob, a0, a1, a2))
         pad = blob + b"\0" * (-len(blob) % 16)
         data += pad; off += len(pad)
@@ -320,7 +353,7 @@ def cmd_check(a_path, b_path, ref_path=None, allow_bl_update=False):
     assert mkbl.body_of(bl)[0x40:0x50] == b["model_key"], "B: model key"
     rep["B"] = dict(version=fb["version"], installer_payload=fb["length"], bundle_at=hex(0x20100000 + k), release=b["version"],
                     model=b["model"], model_key=b["model_key"].decode("latin-1"),
-                    parts={p["name"]: dict(bytes=len(p["data"]), stored=len(p["stored"]), lzss=p["lzss"], md5=md5(p["data"]), ver=hex(p["ver"]), args=[hex(x) for x in p["args"]]) for p in b["parts"].values()},
+                    parts={p["name"]: dict(bytes=len(p["data"]), stored=len(p["stored"]), compression=p["comp"], md5=md5(p["data"]), ver=hex(p["ver"]), args=[hex(x) for x in p["args"]]) for p in b["parts"].values()},
                     package_b_bytes=len(pb), icom_aux_len=hex(ICOM_AUX_LEN), margin_bytes=ICOM_AUX_LEN - len(pb),
                     firmware_main=fwmpack.check(fw)["version"], bootloader=mkbl.parse(bl)["version"], flags=hex(b["flags"]),
                     bootloader_update_allowed=bool(b["flags"] & PKG_F_BL_UPDATE))

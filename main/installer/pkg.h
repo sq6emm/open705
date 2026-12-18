@@ -36,9 +36,16 @@
  * Stored data = char magic[4] "LZS1", u32 osz (uncompressed length, 1..PKG_PART_MAX), then an LZSS stream of exactly
  * len - 8 bytes in the bootloader body's format (Okumura, 4 KiB window, r = 0xFEE; main/bootloader/core/blupd.c lzss()). CRC-32 and
  * SHA-256 of the part table cover the STORED bytes; the decompressed part is then checked by its own format (fwm
- * header CRC + payload CRC-32 + SHA-256, sub-CPU CRC word). The low 15 bits are the PKG_* type. */
+ * header CRC + payload CRC-32 + SHA-256, sub-CPU CRC word). The low 14 bits are the PKG_* type. */
 #define PKG_T_LZSS   0x8000u
 #define PKG_LZ_MAGIC "LZS1"
+/* part type bit PKG_T_DEFL (since 20261218: the firmware outgrew package B's limit with LZSS): the part is stored as
+ * char magic[4] "DFL1", u32 osz (1..PKG_PART_MAX), then a raw deflate stream (RFC 1951, no zlib header) of exactly
+ * len - 8 bytes that decodes to exactly osz bytes (policy.c inflate_dec). Same parts and the same checks as PKG_T_LZSS;
+ * never both bits on one part. */
+#define PKG_T_DEFL   0x4000u
+#define PKG_DF_MAGIC "DFL1"
+#define PKG_T_COMP   (PKG_T_LZSS | PKG_T_DEFL)
 #define PKG_PART_MAX 0x400000u
 
 enum {
@@ -51,7 +58,7 @@ enum {
 
 struct pkg_part {          /* 64 bytes */
     char     name[8];       /* "BOOTLDR", "FWMAIN", "SUBAPP", "NOTICE" (NUL padded) */
-    uint16_t type, ver;     /* PKG_* (| PKG_T_LZSS when compressed), version of the part as 0xXXYY (bootloader 0x0200, sub-CPU 0x0211; 0 = see its own header) */
+    uint16_t type, ver;     /* PKG_* (| PKG_T_LZSS or PKG_T_DEFL when compressed), version of the part as 0xXXYY (bootloader 0x0200, sub-CPU 0x0211; 0 = see its own header) */
     uint32_t off, len, crc;
     uint8_t  sha[32];       /* SHA-256 of the part bytes */
     uint32_t arg0, arg1;

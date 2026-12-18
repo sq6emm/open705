@@ -7,14 +7,19 @@
 
 /* the bundle: magic, header length + CRC, 3..6 parts, version / model NUL-terminated, every part 16-aligned with
  * 512 <= off and off + len <= blen (no 32-bit wrap), len 1..4 MiB, BOOTLDR / FWMAIN / SUBAPP present once each,
- * PKG_T_LZSS only on FWMAIN / SUBAPP and only with the "LZS1" header and 1 <= osz <= 4 MiB, CRC-32 + SHA-256 of every part. Reads nothing outside b[0 .. blen). NULL = good, else the reason. */
+ * PKG_T_LZSS ("LZS1") or PKG_T_DEFL ("DFL1"), never both, only on BOOTLDR / FWMAIN / SUBAPP, with 1 <= osz <= 4 MiB, CRC-32 + SHA-256 of every part. Reads nothing outside b[0 .. blen). NULL = good, else the reason. */
 const char *pkg_check(const uint8_t *b, uint32_t blen);
 
 /* LZSS of the bootloader body format (main/bootloader/core/blupd.c lzss(): Okumura, 4 KiB window, r = 0xFEE): decodes at most osz bytes
  * from src[0 .. csz), never reads outside it; returns the bytes written, *used (if not NULL) = stream bytes consumed. */
 uint32_t lzss_dec(uint8_t *dst, uint32_t osz, const uint8_t *src, uint32_t csz, uint32_t *used);
 
-/* the content of part q of a bundle that passed pkg_check: stored as is -> *data points into b; PKG_T_LZSS -> decoded
+/* raw deflate (RFC 1951) into dst[0 .. osz): never writes beyond osz, never reads outside src[0 .. csz), back references
+ * only into what it wrote itself. Returns the bytes written when the final block ended, -1 on any error (damaged stream,
+ * stream cut, more output than osz); *used (if not NULL) = stream bytes consumed (the final block's last partial byte counts). */
+int32_t inflate_dec(uint8_t *dst, uint32_t osz, const uint8_t *src, uint32_t csz, uint32_t *used);
+
+/* the content of part q of a bundle that passed pkg_check: stored as is -> *data points into b; PKG_T_LZSS / PKG_T_DEFL -> decoded
  * into buf (cap bytes), which must give exactly osz bytes from exactly the whole stream. NULL = good, else the reason.
  * The caller then checks the content by its own format (fwm header + CRC + SHA-256, sub-CPU CRC word). */
 const char *pkg_part_get(const uint8_t *b, const struct pkg_part *q, uint8_t *buf, uint32_t cap, const uint8_t **data, uint32_t *len);

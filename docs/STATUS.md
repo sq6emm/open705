@@ -2869,3 +2869,20 @@ other agent's; this goes into the next image).
   on the merged build: TX came on, MICBS drove DMSTB, 14 / 19 suites red).
 - Tests: ifdsp 136/136; fw 226/226 (19 suites). Radio: v15 runs, 0 speaker drops/s, screenshot out/radio_shots/v15_home.png.
 - Open: FM noise byte reads 0 on the radio; VHF S-meter floor calibration (HP 8642B); morning report docs/MORNING_2026-12-18.md.
+
+## 2026-12-18: nightly CI fixed - package parts stored as raw deflate (package B within ICOM's verified aux_len again)
+
+- The nightly CI run failed at packaging: package B was 1167360 bytes, 53248 over ICOM's verified aux_len 0x110000
+  (`mkrelease.py` size rule; the firmware grew with Q65 submodes, time sources, split / RIT / XFC and home screen B).
+- Bundle parts BOOTLDR / FWMAIN / SUBAPP are now stored as raw deflate (`PKG_T_DEFL` 0x4000, "DFL1" + osz + RFC 1951 stream,
+  zlib level 9 in the pinned build image); the installer decodes them (`main/installer/policy.c inflate_dec`, length /
+  distance tables derived from the RFC rule). LZSS parts (`PKG_T_LZSS`) are still accepted. FWMAIN 1351796 -> 810611 B
+  (LZSS: 986711), bundle 1104784 -> 902112 B, package B 966912 B = **147200 B below the limit**.
+- Tests: rel-policy 533/533 (inflate against host zlib: 4 data kinds x 4 levels x 5 strategies, sizes 0..300, every cut,
+  trailing byte, osz too small, distance before the start, stored-block NLEN, 30000 fuzz streams under ASan; DFL1 parts in
+  bundles; the real bundle), rel-check 23/23 (parts deflated, decoded = build inputs, damaged stream refused).
+- Live emulator :8099 (logs + screenshots `out/release_test_dfl/`): T1 package B by `recovery` on bootloader 0.4 over
+  v15: RESULT OK (FWMAIN deflate 810611 -> 1351796, 16 blocks + 5 identical, SHA-256). T5a restore ICOM 1.41: OK.
+  T5b package A through ICOM 1.41's SD Firmware Update: RESULT OK (sub-CPU 120E00101E00 -> O705D1211D01, 67 blocks;
+  firmware-main 21 blocks, SHA-256), fw 20261218v00 up 37 s after YES. The emulator is left on fw 20261218v00 (source id
+  82a9ffefe02f = v15) with bootloader 0.4.

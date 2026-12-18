@@ -265,25 +265,26 @@ def size_rule_check_refuses_34_blocks():   # mkrelease check: the layout v06 fir
     except AssertionError as e: assert "aux_len" in str(e) or "verified" in str(e), e
 
 
-def b_parts_compressed():                  # FWMAIN + SUBAPP stored LZSS (main/installer/pkg.h PKG_T_LZSS), decoded = the build inputs
+def b_parts_compressed():                  # BOOTLDR + FWMAIN + SUBAPP stored deflated (main/installer/pkg.h PKG_T_DEFL, since 20261218), decoded = the build inputs
     k, b = bundle_of(B)
     for t in (M.T_FWMAIN, M.T_SUBAPP):
         p = b["parts"][t]
-        assert p["lzss"] and p["stored"][:4] == b"LZS1" and M.lz_decode(p["stored"]) == p["data"] and len(p["stored"]) < len(p["data"]), t
-    pbl = b["parts"][M.T_BOOTLOADER]                    # (since 20261217v01 BOOTLDR is stored LZSS too: package B within ICOM_AUX_LEN)
+        assert p["comp"] == "deflate" and p["stored"][:4] == b"DFL1" and M.part_decode(p["stored"], "deflate") == p["data"] and len(p["stored"]) < len(p["data"]), t
+    pbl = b["parts"][M.T_BOOTLOADER]                    # (BOOTLDR compressed since 20261217v01, deflated since 20261218: package B within ICOM_AUX_LEN)
     bl = open(os.path.join(ROOT, "out", "open705_bootloader.bin"), "rb").read().rstrip(b"\xff"); bl += b"\xff" * (-len(bl) % 4)
-    assert pbl["lzss"] and pbl["stored"][:4] == b"LZS1" and M.lz_decode(pbl["stored"]) == pbl["data"] == bl and len(pbl["stored"]) < len(pbl["data"]), "BOOTLDR"
-    assert not b["parts"][M.T_NOTICE]["lzss"]
+    assert pbl["comp"] == "deflate" and pbl["stored"][:4] == b"DFL1" and M.part_decode(pbl["stored"], "deflate") == pbl["data"] == bl and len(pbl["stored"]) < len(pbl["data"]), "BOOTLDR"
+    assert b["parts"][M.T_NOTICE]["comp"] is None
     fw = os.path.join(ROOT, "out", "fw", "OPEN705_%s.FWM" % VER)
     if os.path.exists(fw): assert b["parts"][M.T_FWMAIN]["data"] == open(fw, "rb").read(), "FWMAIN decoded != " + fw
     sub = os.path.join(ROOT, "sub", "out", "open705_sub_diag.bin")
     if os.path.exists(sub): assert b["parts"][M.T_SUBAPP]["data"] == open(sub, "rb").read(), "SUBAPP decoded != " + sub
     # a damaged stream with the part re-sealed (CRC + SHA-256 of the stored bytes): refused by the decoder or the fwm check
-    pay = bytearray(B[256 + k:])
+    pay = bytearray(B[256 + k:]); damaged = 0
     for i in range(struct.unpack_from("<I", pay, 12)[0]):
         o = 128 + 64 * i
         typ, ver, off, ln, c = struct.unpack_from("<HHIII", pay, o + 8)
-        if typ != M.T_FWMAIN | M.PKG_T_LZSS: continue
+        if typ != M.T_FWMAIN | M.PKG_T_DEFL: continue
+        damaged += 1
         for cut in (ln - 1, ln + 0):
             x = bytearray(pay)
             if cut == ln: x[off + 8 + ln // 2] ^= 0x40
@@ -292,6 +293,7 @@ def b_parts_compressed():                  # FWMAIN + SUBAPP stored LZSS (main/i
             x[88:92] = b"\0\0\0\0"; struct.pack_into("<I", x, 88, M.crc(bytes(x[:512])))
             try: fwmpack.check(M.parse_bundle(bytes(x))["parts"][M.T_FWMAIN]["data"]); raise AssertionError("damaged stream accepted (%d)" % cut)
             except ValueError: pass
+    assert damaged == 1, "no deflated FWMAIN part to damage"
 
 
 for t in (check_all, sdcard_copy_identical, b_is_fwm_for_bootloader, b_parts, installer_text_accurate, bundle_flags_bl_update_off,

@@ -99,9 +99,21 @@ range 1 = flash 0x000000-0x0FFFFF (bootloader region), range 2 = 0x100000-0x20FF
 - a package B larger than **0x110000 = 1114112 bytes** is a hard error in `mkrelease.py pack` (`size_rule`, before any
   file is written) and in `make_container`; `mkrelease.py check` refuses any package A with another layout or a package B
   over the limit (tests `size_rule_pack_refuses_oversize_b`, `size_rule_check_refuses_34_blocks`, `a_layout_verified`);
-- `manifest.json` `B.margin_bytes` = 0x110000 - size of package B (v06: 246304). When it gets small: shrink the parts
+- `manifest.json` `B.margin_bytes` = 0x110000 - size of package B (v06: 246304; 20261218 with LZSS: -53248, the nightly
+  failed; with deflate since 20261218: 147200). When it gets small: shrink the parts
   (firmware size), compress better (only with a decoder in the installer and its tests), or - a decision for the owner -
   verify a larger layout on :8099 first and only then raise the limit.
+
+### Deflate parts (since 20261218)
+
+BOOTLDR, FWMAIN and SUBAPP are stored as `PKG_T_DEFL` (type bit 0x4000): `"DFL1"`, u32 osz, then a raw deflate stream
+(RFC 1951, no zlib header) that must end exactly at the end of the part and decode to exactly osz bytes. `mkrelease.py`
+compresses with zlib level 9, window 2^15, memLevel 9, default strategy (`DEFL_ARGS`), the zlib of the pinned build image -
+a release reproduces byte for byte only with the same image. The installer's decoder is `main/installer/policy.c
+inflate_dec` (no output beyond osz, no read beyond the part, back references only into its own output); its length /
+distance base tables are derived from the RFC rule at run time. `PKG_T_LZSS` parts are still accepted; both bits on one
+part are refused. Why: the LZSS of the bootloader body format (4 KiB window, matches up to 18 bytes) left package B
+53248 bytes over the limit on 20261218; deflate stores the firmware in 810611 instead of 986711 bytes.
 
 ## Release 20261213v17: files and the owner's order
 
@@ -238,7 +250,7 @@ rule" below). From then on ICOM's own updater works again and accepts any offici
 1. **Package check** - `main/installer/policy.c pkg_check()`: bundle header CRC, 3..6 parts, version / model texts
    NUL-terminated, every part 16-aligned and **inside the bundle** (512 <= off, off + len <= bundle length, no 32-bit
    wrap), BOOTLDR / FWMAIN / SUBAPP once each, CRC-32 + SHA-256 of every part; then the firmware-main header (CRC-32 +
-   SHA-256 of its payload; firmware-main / sub-CPU parts stored compressed - `PKG_T_LZSS`, since 20261215v06 - are first
+   SHA-256 of its payload; firmware-main / sub-CPU parts stored compressed - `PKG_T_LZSS` since 20261215v06, `PKG_T_DEFL` since 20261218 - are first
    decoded into the free RAM after the installer image by `policy.c pkg_part_get()`: "LZS1" header, 1 <= osz <= 4 MiB,
    exactly osz bytes from exactly the whole stream), the bootloader image exactly as `blupdate` checks it (vectors, header, block-0 CRC, body
    decompressed + CRC, empty state block, nothing at the ICOM tag position), the sub-CPU image as `subprog` checks it

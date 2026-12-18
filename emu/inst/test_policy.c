@@ -72,8 +72,8 @@ static int accepted_sane(const uint8_t *b, uint32_t blen)
     for (uint32_t i = 0; i < h->nparts; i++) {
         const struct pkg_part *q = &h->part[i];
         if (q->off < PKG_HDR_LEN || !q->len || (uint64_t)q->off + q->len > blen || (q->off & 15)) return 0;
-        uint32_t t = q->type & ~PKG_T_LZSS;
-        if ((q->type & PKG_T_LZSS) && t != PKG_FWMAIN && t != PKG_SUBAPP && t != PKG_BOOTLOADER) return 0;   /* (BOOTLDR compressed since 20261217v01: package B within ICOM_AUX_LEN) */
+        uint32_t t = q->type & ~PKG_T_COMP;
+        if ((q->type & PKG_T_COMP) && t != PKG_FWMAIN && t != PKG_SUBAPP && t != PKG_BOOTLOADER) return 0;   /* (BOOTLDR compressed since 20261217v01: package B within ICOM_AUX_LEN) */
         if (t >= 1 && t <= 4 && seen[t]++) return 0;
     }
     return seen[1] && seen[2] && seen[3];
@@ -337,19 +337,19 @@ static void t_lzss_real(const uint8_t *b, uint32_t blen)
         const uint8_t *d; uint32_t len;
         const char *r = pkg_part_get(b, q, buf, cap, &d, &len);
         CHECK(!r, "real bundle part %u: %s", i, r ? r : "");
-        if (r || !(q->type & PKG_T_LZSS)) continue;
+        if (r || !(q->type & PKG_T_COMP)) continue;
         nlz++;
-        if ((q->type & ~PKG_T_LZSS) == PKG_FWMAIN) {                          /* fw/svc fwm header: CRC of 252 bytes, len, payload CRC */
+        if ((q->type & ~PKG_T_COMP) == PKG_FWMAIN) {                          /* fw/svc fwm header: CRC of 252 bytes, len, payload CRC */
             CHECK(len >= 256 && !memcmp(d, "O705FWM1", 8) && crc32_upd(0, d, 252) == rd32(d + 252), "real FWMAIN: header after decoding");
             CHECK(rd32(d + 56) + 256u == len && crc32_upd(0, d + 256, len - 256) == rd32(d + 60), "real FWMAIN: payload length + CRC-32 after decoding");
-            printf("real bundle: FWMAIN LZSS %u -> %u bytes, header ok\n", q->len, len);
-        } else if ((q->type & ~PKG_T_LZSS) == PKG_BOOTLOADER) {             /* since 20261217v01: the region image without its trailing FF */
+            printf("real bundle: FWMAIN %s %u -> %u bytes, header ok\n", q->type & PKG_T_DEFL ? "deflate" : "LZSS", q->len, len);
+        } else if ((q->type & ~PKG_T_COMP) == PKG_BOOTLOADER) {             /* since 20261217v01: the region image without its trailing FF */
             CHECK(q->arg0 == 0x100000u && len > 0x500u && len <= 0x100000u && !memcmp(d + 0x400, "OPEN705B", 8) && !memcmp(d + 0x420, "bootloader ", 11),
                   "real BOOTLDR: length %u / version text after decoding", len);
-            printf("real bundle: BOOTLDR LZSS %u -> %u bytes, '%.31s'\n", q->len, len, (const char *)(d + 0x420));
+            printf("real bundle: BOOTLDR %s %u -> %u bytes, '%.31s'\n", q->type & PKG_T_DEFL ? "deflate" : "LZSS", q->len, len, (const char *)(d + 0x420));
         } else {
             CHECK(len == 0xE000u && rd32(d + 0xDFF0) == q->arg1 && crc32_upd(0, d, 0xDFF0) == q->arg1, "real SUBAPP: CRC word after decoding");
-            printf("real bundle: SUBAPP LZSS %u -> %u bytes, CRC word %08x ok\n", q->len, len, q->arg1);
+            printf("real bundle: SUBAPP %s %u -> %u bytes, CRC word %08x ok\n", q->type & PKG_T_DEFL ? "deflate" : "LZSS", q->len, len, q->arg1);
         }
         /* the same part with its stream cut by 1 byte / with a wrong osz must never decode (and never read outside) */
         { uint8_t *c = malloc(q->len); memcpy(c, b + q->off, q->len);
@@ -363,6 +363,142 @@ static void t_lzss_real(const uint8_t *b, uint32_t blen)
     free(buf);
 }
 
+/* ------------------------------------------------------------------ deflate parts (PKG_T_DEFL, since 20261218: package B within
+ * ICOM's verified aux_len again after firmware growth). Reference encoder: the host zlib (raw deflate, wbits -15). */
+#include <zlib.h>
+static uint8_t *zdeflate(const uint8_t *d, uint32_t n, int level, int strategy, const uint8_t *dict, uint32_t dlen, uint32_t *clen)
+{
+    z_stream z; memset(&z, 0, sizeof z);
+    uLong cap = deflateBound(&z, n) + 64; uint8_t *c;
+    if (deflateInit2(&z, level, Z_DEFLATED, -15, 9, strategy) != Z_OK) return 0;
+    cap = deflateBound(&z, n) + 64; c = malloc(cap);
+    if (dict) deflateSetDictionary(&z, dict, dlen);
+    z.next_in = (Bytef *)d; z.avail_in = n; z.next_out = c; z.avail_out = (uInt)cap;
+    if (deflate(&z, Z_FINISH) != Z_STREAM_END) { deflateEnd(&z); free(c); return 0; }
+    *clen = (uint32_t)z.total_out; deflateEnd(&z);
+    return c;
+}
+/* decode into a buffer of exactly cap bytes (ASan sees any write beyond); 1 = exactly d[0..n) from exactly the whole stream */
+static int inf_ok(const uint8_t *c, uint32_t clen, const uint8_t *d, uint32_t n, uint32_t cap)
+{
+    uint8_t *o = malloc(cap ? cap : 1); uint32_t used = 0;
+    int32_t r = inflate_dec(o, cap, c, clen, &used);
+    int ok = r == (int32_t)n && used == clen && !memcmp(o, d, n);
+    free(o);
+    return ok;
+}
+static uint8_t *df_bundle(uint32_t *blen, int part, uint16_t type, const uint8_t *stored, uint32_t slen)   /* part replaced by stored bytes */
+{
+    uint32_t vlen; uint8_t *v = make_bundle(&vlen);
+    struct pkg_hdr *h = (struct pkg_hdr *)v;
+    uint32_t extra = (slen + 15) & ~15u, off = vlen;
+    v = realloc(v, vlen + extra); memset(v + vlen, 0, extra); h = (struct pkg_hdr *)v;
+    memcpy(v + off, stored, slen);
+    h->part[part].off = off; h->part[part].len = slen; h->part[part].type = type;
+    seal_part(v, vlen + extra, part); seal_hdr(v);
+    *blen = vlen + extra;
+    return v;
+}
+static uint8_t *df_part(const uint8_t *d, uint32_t n, uint32_t osz, uint32_t *plen)          /* "DFL1", osz, raw deflate of d */
+{
+    uint32_t clen; uint8_t *c = zdeflate(d, n, 9, Z_DEFAULT_STRATEGY, 0, 0, &clen), *p = malloc(8 + clen);
+    memcpy(p, PKG_DF_MAGIC, 4); memcpy(p + 4, &osz, 4); memcpy(p + 8, c, clen); free(c);
+    *plen = 8 + clen;
+    return p;
+}
+static void t_inflate(void)
+{
+    enum { N = 300000 };
+    uint8_t *d = malloc(N), *c; uint32_t clen, used;
+    static const int lv[] = { 0, 1, 6, 9 };
+    static const int st[] = { Z_DEFAULT_STRATEGY, Z_FIXED, Z_HUFFMAN_ONLY, Z_RLE, Z_FILTERED };
+    /* data: zeros, a text-like run, random bytes, a firmware-like mix */
+    for (int kind = 0; kind < 4; kind++) {
+        for (uint32_t i = 0; i < N; i++)
+            d[i] = kind == 0 ? 0 : kind == 1 ? (uint8_t)"the quick brown fox jumps over the lazy dog "[i % 44]
+                 : kind == 2 ? (uint8_t)rnd() : (uint8_t)((i & 0x400) ? rnd() & 0x0F : (i * 13) >> 3);
+        for (unsigned a = 0; a < sizeof lv / sizeof lv[0]; a++)
+            for (unsigned s = 0; s < sizeof st / sizeof st[0]; s++) {
+                c = zdeflate(d, N, lv[a], st[s], 0, 0, &clen);
+                CHECK(c && inf_ok(c, clen, d, N, N), "inflate round trip: data %d level %d strategy %d", kind, lv[a], st[s]);
+                free(c);
+            }
+    }
+    /* small sizes, every length 0..300 */
+    for (uint32_t n = 0; n <= 300; n++) {
+        for (uint32_t i = 0; i < n; i++) d[i] = (uint8_t)(i % 7 == 0 ? rnd() : i);
+        c = zdeflate(d, n, 9, Z_DEFAULT_STRATEGY, 0, 0, &clen);
+        CHECK(c && inf_ok(c, clen, d, n, n), "inflate round trip of %u bytes", n);
+        free(c);
+    }
+    /* the stream must end exactly: every cut fails, a trailing byte is not consumed, osz too small fails without overflow */
+    for (uint32_t i = 0; i < 4000; i++) d[i] = (uint8_t)((i * 31) ^ (i >> 5));
+    c = zdeflate(d, 4000, 9, Z_DEFAULT_STRATEGY, 0, 0, &clen);
+    { int bad = 0; for (uint32_t k = 0; k < clen; k++) { uint8_t *o = malloc(4000); if (inflate_dec(o, 4000, c, k, &used) == 4000) bad++; free(o); }
+      CHECK(bad == 0, "inflate: %d truncated streams decoded fully", bad); }
+    { uint8_t *c2 = malloc(clen + 1); memcpy(c2, c, clen); c2[clen] = 0x55; uint8_t *o = malloc(4000);
+      int32_t r = inflate_dec(o, 4000, c2, clen + 1, &used);
+      CHECK(r == 4000 && used == clen, "inflate: trailing byte must stay unconsumed (r %d used %u of %u)", r, used, clen);
+      free(o); free(c2); }
+    { uint8_t *o = malloc(3999); CHECK(inflate_dec(o, 3999, c, clen, &used) < 0, "inflate: output larger than osz accepted"); free(o); }
+    free(c);
+    /* a back reference before the start of the output (encoded against a preset dictionary) */
+    { static const uint8_t dict[] = "0123456789abcdefghij0123456789abcdefghij";
+      c = zdeflate(dict, 30, 9, Z_DEFAULT_STRATEGY, dict, sizeof dict - 1, &clen);
+      uint8_t *o = malloc(64); CHECK(c && inflate_dec(o, 64, c, clen, &used) < 0, "inflate: distance beyond the output start accepted"); free(o); free(c); }
+    /* hand-made: reserved block type 3; stored block with LEN != ~NLEN */
+    { static const uint8_t t3[] = { 0x07 }, st1[] = { 0x01, 0x02, 0x00, 0xFD, 0xFF, 'a', 'b' }, st2[] = { 0x01, 0x02, 0x00, 0xFD, 0xFE, 'a', 'b' };
+      uint8_t o[8];
+      CHECK(inflate_dec(o, 8, t3, 1, &used) < 0, "inflate: block type 3 accepted");
+      CHECK(inflate_dec(o, 2, st1, 7, &used) == 2 && used == 7 && o[0] == 'a' && o[1] == 'b', "inflate: hand-made stored block");
+      CHECK(inflate_dec(o, 8, st2, 7, &used) < 0, "inflate: stored block with NLEN != ~LEN accepted"); }
+    /* fuzz: mutated valid streams and random bytes - never a write beyond osz, never a read beyond csz (ASan) */
+    { int full = 0;
+      for (uint32_t i = 0; i < 20000; i++) d[i] = (uint8_t)((i & 0x100) ? rnd() & 3 : i >> 4);
+      c = zdeflate(d, 20000, 9, Z_DEFAULT_STRATEGY, 0, 0, &clen);
+      for (int it = 0; it < 30000; it++) {
+          uint32_t n = it & 1 ? clen : 1 + rnd() % 600, osz = 1 + rnd() % 20000;
+          uint8_t *m = malloc(n), *o = malloc(osz);
+          if (it & 1) { memcpy(m, c, n); for (int k = 0, f = 1 + rnd() % 4; k < f; k++) m[rnd() % n] ^= (uint8_t)(1u << (rnd() % 8)); }
+          else for (uint32_t k = 0; k < n; k++) m[k] = (uint8_t)rnd();
+          int32_t r = inflate_dec(o, osz, m, n, &used);
+          if (r > (int32_t)osz || used > n) full++;
+          free(m); free(o);
+      }
+      CHECK(full == 0, "inflate fuzz: %d results out of bounds", full);
+      free(c); }
+    /* PKG_T_DEFL parts in a bundle */
+    { uint32_t plen, blen, len; const uint8_t *dd; const char *r; uint8_t *p, *v, *buf;
+      for (uint32_t i = 0; i < 5000; i++) d[i] = (uint8_t)(i * 3);
+      p = df_part(d, 5000, 5000, &plen);
+      for (int part = 0; part < 3; part++) {                                   /* BOOTLDR, FWMAIN, SUBAPP may be stored deflated */
+          v = df_bundle(&blen, part, (uint16_t)((part + 1) | PKG_T_DEFL), p, plen);
+          r = pkg_check(v, blen); CHECK(!r, "deflated part %d refused by pkg_check: %s", part, r ? r : "");
+          buf = malloc(5000);
+          r = pkg_part_get(v, &((struct pkg_hdr *)v)->part[part], buf, 5000, &dd, &len);
+          CHECK(!r && len == 5000 && dd == buf && !memcmp(buf, d, 5000), "deflated part %d does not decode: %s", part, r ? r : "");
+          r = pkg_part_get(v, &((struct pkg_hdr *)v)->part[part], buf, 4999, &dd, &len);
+          CHECK(r != 0, "deflated part %d: osz larger than the RAM buffer accepted", part);
+          free(buf); free(v);
+      }
+      v = df_bundle(&blen, 3, 4 | PKG_T_DEFL, p, plen); CHECK(pkg_check(v, blen) != 0, "NOTICE with the deflate flag accepted"); free(v);
+      v = df_bundle(&blen, 1, 2 | PKG_T_DEFL | PKG_T_LZSS, p, plen); CHECK(pkg_check(v, blen) != 0, "both compression flags accepted"); free(v);
+      v = df_bundle(&blen, 1, 2 | PKG_T_LZSS, p, plen); CHECK(pkg_check(v, blen) != 0, "DFL1 data under the LZSS flag accepted"); free(v);
+      { uint8_t *q = malloc(plen); memcpy(q, p, plen); uint32_t o = 5001; memcpy(q + 4, &o, 4);
+        v = df_bundle(&blen, 1, 2 | PKG_T_DEFL, q, plen); buf = malloc(5001);
+        CHECK(pkg_check(v, blen) == 0 && pkg_part_get(v, &((struct pkg_hdr *)v)->part[1], buf, 5001, &dd, &len) != 0, "deflated part with osz + 1 decoded");
+        free(buf); free(v);
+        o = 0; memcpy(q + 4, &o, 4); v = df_bundle(&blen, 1, 2 | PKG_T_DEFL, q, plen); CHECK(pkg_check(v, blen) != 0, "deflated part with osz 0 accepted"); free(v);
+        free(q); }
+      { uint8_t *q = malloc(plen + 1); memcpy(q, p, plen); q[plen] = 0;
+        v = df_bundle(&blen, 1, 2 | PKG_T_DEFL, q, plen + 1); buf = malloc(5000);
+        CHECK(pkg_check(v, blen) == 0 && pkg_part_get(v, &((struct pkg_hdr *)v)->part[1], buf, 5000, &dd, &len) != 0, "deflated part with a trailing byte decoded");
+        free(buf); free(v); free(q); }
+      v = df_bundle(&blen, 1, 2 | PKG_T_DEFL, p, plen); t_pkg_fuzz(v, blen, 50000); free(v);   /* fuzz seeded with a deflated FWMAIN */
+      free(p); }
+    free(d);
+}
+
 int main(int argc, char **argv)
 {
     uint32_t slen; uint8_t *syn = make_bundle(&slen);
@@ -371,6 +507,7 @@ int main(int argc, char **argv)
     t_loop();
     t_pkg_crafted();
     t_lzss();
+    t_inflate();
     t_pkg_fuzz(syn, slen, 200000);
     { static const uint8_t s6[] = { 0x01, 'A', 0xEE, 0xF2 }; uint32_t ll; uint8_t *lz = lz_bundle(&ll, s6, 4, 6);
       t_pkg_fuzz(lz, ll, 50000); free(lz); }                              /* seed with a compressed FWMAIN part */
