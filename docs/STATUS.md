@@ -2932,3 +2932,7 @@ other agent's; this goes into the next image).
   `bootmenu` now expects CMD.DONE. All 15 bootloader suites pass (menu 6/6, icom_scan clean), fw-console 5/5.
 - NOT on the radio and NOT pinned: the radio, release v0.3 and the nightly keep bootloader 0.5 d454066fbeef.
 - README.md: features / install / reproducibility for v0.3 (bootloader 0.5, package B needs its bootloader, deflate parts).
+- Later the same day (owner order "Do radia."): bootloader 0.6 2a2864e62388 by `blupdate` - on :8099 first (token
+  YES-BLUPDATE-e57a2ca7, region sha256 1166d75a.., `bootmenu` -> "menu: staying in the bootloader (asked by \OPEN705\CMD.TXT)",
+  no failure notice), then on the owner's radio (region sha256 1166d75a.., fw 20261218v16 runs on it). Nightly pinned to 0.6
+  (release.conf NIGHTLY_BL_IMAGE, prebuilt/). Release v0.3 package B now refuses this radio (bootloader older): expected.
