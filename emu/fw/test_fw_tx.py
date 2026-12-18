@@ -221,7 +221,10 @@ def stall(s):
     s.m.uc.hook_del(h)
     from unicorn.arm_const import UC_ARM_REG_CPSR
     if (s.m.uc.reg_read(UC_ARM_REG_CPSR) & 0x1F) != 0x12: s.m.pc = a   # (at most its push ran; never returns. In IRQ mode: the rig just injected the tick, which returns to a)
-    code = struct.pack("<5I", 0xE59F1008, 0xE59F2008, 0xE1C120B0, 0xEAFFFFFB, 0xFCFE0002) + struct.pack("<I", 0x5A00)
+    # 20261218v25: the loop starts at a + 12, the first three words branch there - the tick taken at the hook may return to a + 4 / a + 8
+    # (app_poll's own first instructions had run: seen as a data abort at a + 8, strh through an r1 never loaded, once the build's
+    # timing moved). a+12 ldr r1 / a+16 ldr r2 / a+20 strh / a+24 b a+12 / a+28 nop / a+32 WDT address / a+36 its feed value
+    code = struct.pack("<10I", 0xEA000001, 0xEA000000, 0xEAFFFFFF, 0xE59F100C, 0xE59F200C, 0xE1C120B0, 0xEAFFFFFB, 0xE1A00000, 0xFCFE0002, 0x5A00)
     s.m.uc.mem_write(a, code)
     s.m.uc.ctl_remove_cache(a, a + len(code))       # v12: without this unicorn kept running the translated app_poll - the main loop never stalled
 

@@ -71,6 +71,7 @@ fw-console|scripts/dk.sh t-fw-console python3 -u emu/fw/test_fw_console.py
 fw-ui|scripts/dk.sh t-fw-ui python3 -u emu/fw/test_fw_ui.py
 fw-input|scripts/dk.sh t-fw-input python3 -u emu/fw/test_fw_input.py
 fw-power|scripts/dk.sh t-fw-power python3 -u emu/fw/test_fw_power.py
+fw-state|scripts/dk.sh t-fw-state python3 -u emu/fw/test_fw_state.py
 fw-tx|scripts/dk.sh t-fw-tx python3 -u emu/fw/test_fw_tx.py
 fw-usb2|scripts/dk.sh t-fw-usb2 python3 -u emu/fw/test_fw_usb2.py
 fw-civ|scripts/dk.sh t-fw-civ python3 -u emu/fw/test_fw_civ.py

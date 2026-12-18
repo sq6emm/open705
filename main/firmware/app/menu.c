@@ -1364,6 +1364,7 @@ void set_request_all(void)
         snprintf_(s.kv, (int)sizeof s.kv, "%s", net_keys[i]);
         app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0);
     }
+    rad_state_request();                                            /* 20261218v25: the operating state last (its step / AF win over the keys above) */
 }
 static int num(const char *s, int lo, int hi, int *v)
 {
@@ -1385,6 +1386,7 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     if (kv[n] != '=') return;
     if (net_load(k, kv + n + 1)) return;                            /* M4 (an empty value counts there: "none") */
     if (streq(k, "vfo")) { rad_vfo_load(kv + n + 1); return; }      /* 20261218: the RT-core's VFO pair (not a stored key) */
+    if (rad_state_key(k, kv + n + 1)) return;                       /* 20261218v25: the operating state (rstate / rstk<band>, radio.c; empty = none stored) */
     if (!kv[n + 1]) return;
     v = kv + n + 1;
     set_loaded++;

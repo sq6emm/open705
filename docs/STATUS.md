@@ -3022,3 +3022,31 @@ other agent's; this goes into the next image).
   moved to 51.1 N 17.03 E -> JO81mc / manual wins / gpson=0), budget (+ the 4 keys). Golden menu.png regenerated (the new tile, on purpose);
   fw-input QUICK = group 15 now.
 - Not verified on the radio: the real CC3120's sl_Connect event timing and the real services' answers.
+## 2026-12-18: the operating state kept over power-off (fw 20261218v25 build)
+
+- Owner: "the radio does not save its settings at power-off; after restart it starts on 7 MHz again; it should remember its state".
+  Design and format: docs/API.md 21. The application keeps its state as the LAZY keys `rstate` (VFO A / B frequency, mode, filter,
+  the selected VFO, split, step, AF, USB-D's filter memory) and `rstk<band>` (the three stack registers + the one in use, only bands
+  that differ from the built-in stacks). Not kept: TX enable, RIT / dTX / XFC + shift, MUTE (owner rules).
+- rtcore/eepcfg.c: a lazy change goes into the RAM text only (no 0.5 s commit, never EBUSY); committed 10 min after the first one not
+  yet committed (not counted against the 32: at most 6 an hour), with any normal commit, and by `eepcfg_flush()` at power-off.
+  rtcore/power.c `power_off()`: TX given back, the application's `app_state_save()` (weak hook: even a tune a moment ago), then the
+  synchronous flush (watchdog fed, bounded 1 s, past the 32-commit cap, logged). Console `state` / `state save`.
+- App: puts a changed key 2 s after the change was first seen; at the first EV_BOOT asks for rstk0..14 + rstate after the managed
+  keys; the receiver starts once rstate is answered (at most 3 s), with the RT-core's VFO A / B / SELECT / SPLIT set before RX_START.
+  Every field checked; missing / malformed / other version = today's defaults, the reason in the log (`state: restored 14.074000
+  USB-D FIL1 (VFO A)` / `state: none stored - defaults (...)` / `state: not restored (<field>) - defaults (...)`).
+- Battery out / power loss without the POWER key: the last commit comes back (at most 10 minutes of operating state lost).
+- Tests: new suite fw-state (restore, hook, lazy, bad, flush_cap); RED first (restore: the state after the restart was 7.074 USB FIL2).
+  fw-input keys_touch: the double tap's second tap 0.2 s after the first release (was 0.12 s: it raced the ~0.1 s redraw after the
+  first tap's retune by a few ms of phase; the 2 s update moved that phase - shown by delaying the pair 10 / 30 ms: fail, 50 / 100 ms:
+  pass). fw-console: `state [save]` on a second help line (the first is at the 320-byte line limit).
+- fw-tx stall() (test rig): the stall loop now starts at app_poll + 12 with the first three words branching to it - the tick taken
+  at the hook can return to app_poll + 8 (its own first instructions had run), where the old loop's strh used an r1 never loaded
+  (data abort; cut_heartbeat / swr / id / unlock / console failed deterministically once this build moved the timing; they pass on
+  the v24 sources).
+- Results (emulator): fw-state 5/5, fw-settings 10/10, fw-input 9/9, fw-ui 9/9, fw-boot 11/11, fw-rx 17/17, fw-civ 9/9, fw-digi
+  19/19, fw-wlan 22/22, fw-power 13/13, fw-console 5/5, fw-api 8/8; fw-tx 38/43 before the rig fix, the 5 + cut_timeout / cut_subcpu
+  7/7 after it. Power-off flush in fw-state restore (first write ever, with EEPORIG): 345 ms.
+- Verified only in the emulator (GT24C1024 model, the QEMU-free rig): the flush timing on the real EEPROM / RIIC0 and the real POWER
+  key path are not measured on the radio yet.

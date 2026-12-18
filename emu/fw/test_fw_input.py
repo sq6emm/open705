@@ -222,7 +222,10 @@ def t_keys_touch():
     # sees that line - main/firmware/app/input.c scope_tune, as in main/diag/m_radio_ui.c)
     res["scope_tap_msg_shown"] = U.msg(s)
     z0 = s.u32("rad_zoom_events")
-    U.tap(s, 240, 200, hold=0.08, after=0.12); U.tap(s, 240, 200, hold=0.08, after=0.6)
+    # (20261218v25: the second tap 0.2 s after the first one's release, was 0.12 s: the first tap retunes and the redraw that follows holds
+    # the main loop up to ~0.1 s, so a 80 ms press started 0.12 s after the release fell into it or not by a few ms of phase - the 2 s
+    # operating-state update moved that phase. Still a double tap: 0.28 s from release to release, the window is 0.4 s)
+    U.tap(s, 240, 200, hold=0.08, after=0.2); U.tap(s, 240, 200, hold=0.08, after=0.6)
     ok(s.u32("rad_span") == 1 and s.u32("rad_zoom_events") == z0 + 1 and U.row(s, 2).startswith("SPAN 24 kHz"), "scope double tap: span %d zooms %d row 2 %r" % (s.u32("rad_span"), s.u32("rad_zoom_events") - z0, U.row(s, 2)), bad)
     ok(s.u32("input_ev_touch") > 20, "EV_TOUCH counted: %d" % s.u32("input_ev_touch"), bad)
     U.sane(s, bad)
