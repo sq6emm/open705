@@ -625,7 +625,8 @@ static void inhibit_now(void)                                   /* power-off: IC
     log_printf("power: charger left inhibited (ChargeOption0 %04x) - no charge while off", P.want[0]);
 }
 
-/* ---- v08: power off = deep standby (main/diag/m_power.c deep_standby). Order as diag: the log line, the receiver stopped the normal way,
+/* ---- v08: power off = deep standby (main/diag/m_power.c deep_standby). Order as diag: the log line, (20261218v25) the operating state
+ * flushed to the settings store, the receiver stopped the normal way,
  * safe_state (receive path idle, PWRS off, LED off), the charger inhibited (20261216, manager on), the watchdog stopped (it would reset
  * the radio out of standby), the sub-CPU's backlight 0 + standby frame, SCIF3 / touch / LCD off, every port-mode output back to an
  * input (IOKEEP keeps the pins as they are in deep standby; the board's pull-downs hold UPWS / SDPWS / LCD_PWS / PWRS off; the CHARGE
@@ -641,6 +642,12 @@ void power_off(const char *why)
     { extern volatile uint8_t wdt_quiet; wdt_quiet = 1; }   /* (v21) no late-feed record (tick.c) */
     log_printf("power: off (%s) - deep standby; wake: POWER key", why);
     delay_ms(30);                                               /* (the console line out first) */
+    /* 20261218v25 (owner: "it should remember its state"): the operating state into the settings store before anything is switched
+     * off - a transmission given back first (a commit never runs keyed), then the application's state now (app_state_save: even a
+     * tune a moment ago), then every change not yet committed, synchronously (eepcfg_flush: bounded, the watchdog fed) */
+    if (tx_rx_busy()) { int d1 = 0; tx_command(O705_MSG_TX_ABORT, 0, 0, &d1); }
+    app_state_save(eepcfg_lazy_put);
+    eepcfg_flush(1000u);
     rx_command(O705_MSG_RX_STOP, 0, 0, &d0);
     safe_state();
     inhibit_now();

@@ -212,6 +212,31 @@ def t_hamlib_sequence():
 
 
 @test
+def t_split_tx_note():
+    """v31 (a tester: SPLIT left on by WSJT-X, FM on 145.5 sent nothing - the TX went to VFO B, USB-D without audio): every key-up
+    in SPLIT shows where it transmits: "SPLIT: TX <VFO B frequency> <mode>"; without SPLIT no such message"""
+    import test_fw_tx as T, uirig as U
+    s, p, a1 = session(tx=True); bad = []
+    p.call(F.SET_FREQ, F.freq(145500000)); p.call(F.SET_MODE, F.mode(5, 1)); s.run_for(0.5)            # VFO A 145.5 FM
+    T.enable(p); s.run_for(0.3)
+    ok(q(s, a1, civ(0x0F, 0x01)) == FB, "0F 01 split on", bad)
+    ok(q(s, a1, civ(0x25, 0x01, 0x00, 0x40, 0x07, 0x14, 0x00)) == FB, "25 01: VFO B 14.074000", bad)
+    s.run_for(0.5)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 2.0); s.run_for(0.4)
+    m = U.msg(s)
+    ok(r == FB and "SPLIT: TX 14.074" in m, "keyed in split: %s, message %r (want 'SPLIT: TX 14.074...')" % (r.hex(), m), bad)
+    q(s, a1, civ(0x1C, 0x00, 0x00), 1.0); s.run_for(0.5)
+    ok(q(s, a1, civ(0x0F, 0x00)) == FB, "split off", bad)
+    n0 = sum("SPLIT: TX" in l for l in U.app_log(s))                    # (rad_msg keeps its text after the 5 s it is shown: count log lines)
+    q(s, a1, civ(0x1C, 0x00, 0x01), 2.0); s.run_for(0.4)
+    n1 = sum("SPLIT: TX" in l for l in U.app_log(s))
+    ok(n1 == n0, "keyed without split: %d new 'SPLIT: TX' lines (want 0)" % (n1 - n0), bad)
+    q(s, a1, civ(0x1C, 0x00, 0x00), 1.0)
+    clean(s, bad)
+    return bad
+
+
+@test
 def t_ptt():
     """PTT on the transmit rig (TX enabled on the aux port, 14.1 MHz USB): 1C 00 01 -> FB and SCTXS high; it stays on for 2 s while the
     controller polls 03 every 0.5 s (the heartbeat goes every 150 ms); 1C 00 read 01; 15 11 PO > 0; 1C 00 00 -> FB, SCTXS low, the

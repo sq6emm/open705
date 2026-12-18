@@ -13,6 +13,12 @@
  *              (power-cut safe: the new copy fails its CRC until page 0 is in). At most 32 commits per power-up (then EBUSY:
  *              kept in RAM). 20261216v03: deferred (eepcfg_put marks, eepcfg_poll commits 500 ms after the last change) and
  *              incremental: a state machine, one short bus step per main-loop pass (see "the commit" below).
+ *   lazy keys  20261218v25 (owner: "the radio should remember its state"): rstate and rstk0..rstk14, the application's operating state
+ *              (docs/API.md 21). A change goes into the RAM text but starts NO commit (the dial would otherwise write the EEPROM
+ *              all day and use up the 32 commits in minutes). Lazy changes are committed (a) 10 minutes after the first one not yet
+ *              committed (LAZY_MS; not counted against the 32: at most 6 an hour by construction), (b) with any normal commit (the same
+ *              text), (c) synchronously by eepcfg_flush() at power-off (power.c), also past the 32. A power loss without the POWER
+ *              key (battery out) brings back the last commit: at most 10 minutes of operating state are lost.
  *   EEPORIG    before the first-ever write block S of both chips (2 x 2 KiB = memory 0xF400..0xFBFF, the same 4 KiB as "S + V" before v04) go to \OPEN705\EEPORIG.BIN and their CRC-32 into the
  *              key eeporig=; best effort since 2026-12-16 (no card / a write error / a different file: logged, written anyway).
  *   writer     ONE static routine, eep_blk_write(): devices 0x51 / 0x53 only, whole aligned 256-byte pages inside S only, only
@@ -43,6 +49,7 @@
 #define NPAGE      (COPY / PAGE)
 #define CFG_MAX    (COPY - sizeof(struct o705_eep_cfg_hdr))
 #define MAX_COMMITS 32
+#define LAZY_MS    600000u                              /* 20261218v25: a lazy change is committed 10 min after the first one */
 _Static_assert(S_LO == 0xF400u && S_HI == 0xFC00u && S_LO == O705_EEP_MEM_CFG && S_HI == O705_EEP_MEM_CFG + COPY, "S = memory 0xF400..0xFBFF");
 _Static_assert(DEV(O705_EEP_CFG_LO) == O705_EEP_DEV_A && DEV(O705_EEP_CFG_LO + 0x40u) == O705_EEP_DEV_B, "copy A on 0x51, copy B on 0x53");
 _Static_assert(DEV(O705_EEP_CFG_HI) == O705_EEP_DEV_B && MEM(O705_EEP_CFG_HI) == S_HI - 1u, "the block's last byte");
@@ -265,17 +272,20 @@ static int save_orig(int step)
  * A change during a commit is in RAM (eep_deferred again): committed by the next commit, 500 ms after it. Keying during a commit
  * does not stop it (every step is short); a commit only STARTS unkeyed. eep_commit_runs + 1 when a commit ends (eep_last_rc). */
 enum { C_IDLE = 0, C_ORIG, C_WR, C_ACK, C_RB, C_SD };
-static struct { uint8_t st, t, fl, n, i, c; uint8_t pg[NPAGE]; uint32_t t0; } C;
+enum { K_NORMAL = 0, K_LAZY, K_FLUSH };                /* 20261218v25: why a commit runs (only K_NORMAL counts against MAX_COMMITS) */
+static struct { uint8_t st, t, fl, n, i, c, kind, lz; uint8_t pg[NPAGE]; uint32_t t0; } C;
 static uint8_t img[COPY];                               /* the copy being written (the text at the snapshot) */
 static uint8_t back[PAGE];                              /* the page read back */
-extern uint8_t eep_deferred;                            /* (these defined with eepcfg_poll: in every build) */
-extern uint32_t eep_commit_runs;
+extern uint8_t eep_deferred, eep_lazy;                  /* (these defined with eepcfg_poll: in every build) */
+extern uint32_t eep_commit_runs, eep_lazy_commits, eep_t_commit;
 extern int eep_last_rc;
 
 static void c_end(int rc) { eep_last_rc = rc; eep_commit_runs++; C.st = C_IDLE; }
 static int put_line(const char *k, const char *v);
 static void c_fail(int r)
 {
+    extern uint32_t eep_lazy_t;
+    if (C.lz) { eep_lazy = 1; eep_lazy_t = ms_now(); }  /* 20261218v25: the lazy change is still not in the EEPROM: again in 10 min */
     int k = C.pg[C.i];
     if (W.open) { W.open = 0; w_stop(); }               /* (cannot happen: every error path closes the page itself) */
     commit_token = 0;
@@ -290,10 +300,11 @@ static void c_snapshot(void)                            /* the text now -> img; 
     if (!(C.fl & 1)) {                                  /* our first write ever: EEPORIG done */
         char v[12];
         snprintf_(v, sizeof v, "%08x", eep_orig_crc);
-        if (put_line("eeporig", v) != O705_OK) { eep_deferred = 0; c_end(O705_ENOSPC); return; }
+        if (put_line("eeporig", v) != O705_OK) { eep_deferred = 0; eep_lazy = 0; c_end(O705_ENOSPC); return; }
         C.fl |= 1;
     }
     eep_deferred = 0;                                   /* (every change so far is in this snapshot) */
+    C.lz = eep_lazy; eep_lazy = 0;                      /* 20261218v25: the lazy keys too (the same text) */
     memset(img, 0xFF, sizeof img);
     memcpy(img + sizeof *h, text, (unsigned)len);
     memcpy(h->magic, O705_EEP_CFG_MAGIC, 4); h->version = 1; h->flags = C.fl; h->length = (uint16_t)len; h->sequence = seq_cur + 1;
@@ -308,9 +319,9 @@ static void c_begin(void)
 {
     extern const uint8_t *cal_get(void);
     (void)cal_get();            /* RIIC0's only other user (cal.c, reads ICOM's calibration ONCE): done before any commit holds the bus mid-page */
-    eep_deferred = 0;
-    if (commits >= MAX_COMMITS) { c_end(O705_EBUSY); return; }
-    if (store == ST_UNREADABLE) { log_printf("eepcfg: settings unreadable at start: NO write (kept in RAM)"); c_end(O705_EIO); return; }
+    eep_deferred = 0; C.lz = 0;
+    if (commits >= MAX_COMMITS && C.kind == K_NORMAL) { c_end(O705_EBUSY); return; }     /* (20261218v25: the lazy / power-off commits are not capped) */
+    if (store == ST_UNREADABLE) { eep_lazy = 0; log_printf("eepcfg: settings unreadable at start: NO write (kept in RAM)"); c_end(O705_EIO); return; }
     C.t = (uint8_t)(cur < 0 ? 0 : 1 - cur); C.fl = flags_cur; C.c = 0;
     if (!(C.fl & 1)) C.st = C_ORIG;                     /* our first write ever: EEPORIG.BIN first */
     else c_snapshot();
@@ -359,8 +370,10 @@ static void c_step(void)
         for (unsigned j = 0; j < PAGE; j++) if (back[j] != img[k * PAGE + j]) { log_printf("eepcfg: page %02x:%04x read back wrong at +%u", dev, mem, j); c_fail(O705_EIO); return; }
         memcpy(raw[C.t] + k * PAGE, img + k * PAGE, PAGE);
         if (++C.i < C.n) { C.st = C_WR; return; }
-        cur = C.t; seq_cur++; flags_cur = C.fl; store = ST_EEPROM; commits++; eep_commits_done++;
-        log_printf("eepcfg: committed %d bytes into copy %c (device %02x), sequence %u", ((struct o705_eep_cfg_hdr *)img)->length, 'A' + C.t, dev, seq_cur);
+        cur = C.t; seq_cur++; flags_cur = C.fl; store = ST_EEPROM; eep_commits_done++; eep_t_commit = ms_now();
+        if (C.kind == K_NORMAL) commits++; else if (C.kind == K_LAZY) eep_lazy_commits++;
+        log_printf("eepcfg: committed %d bytes into copy %c (device %02x), sequence %u%s", ((struct o705_eep_cfg_hdr *)img)->length, 'A' + C.t, dev, seq_cur,
+                   C.kind == K_LAZY ? " (operating state, 10 min)" : C.kind == K_FLUSH ? " (power-off flush)" : "");
         c_end(O705_OK);
         return;
     default: C.st = C_IDLE; return;
@@ -461,14 +474,30 @@ static uint32_t eep_t_last;                             /* ms_now() of the last 
 int eep_last_rc;                                        /* the last commit: O705_OK / EIO / ... (tests, status) */
 uint32_t eep_commit_runs;                               /* commits ended (tests) */
 uint32_t eep_poll_us_max, eep_step_us_max[6];           /* (tests) the longest eepcfg_poll() with a commit step / per kind: begin orig wr ack rb sd, us */
+/* 20261218v25: the lazy keys (the operating state) */
+uint8_t eep_lazy;                                       /* a lazy change in RAM, not yet committed */
+uint32_t eep_lazy_t;                                    /* ms_now() of the first lazy change not yet committed (the 10 min count from it) */
+uint32_t eep_lazy_last, eep_lazy_puts;                  /* ms_now() of the last lazy change; lazy changes taken (tests, console) */
+uint32_t eep_lazy_commits, eep_flushes, eep_t_commit;   /* 10-min commits; power-off flushes; ms_now() of the last commit */
+int eep_flush_rc = 1;                                   /* the last eepcfg_flush(): O705_* (1 = none yet) */
+static int lazy_key(const char *k, int kn)              /* rstate, rstk0..rstk99 */
+{
+    if (is(k, kn, "rstate")) return 1;
+    if (kn < 5 || kn > 6 || k[0] != 'r' || k[1] != 's' || k[2] != 't' || k[3] != 'k') return 0;
+    for (int i = 4; i < kn; i++) if (k[i] < '0' || k[i] > '9') return 0;
+    return 1;
+}
 uint32_t ms_now(void);
 void eepcfg_poll(void)                                  /* main loop: one step of a commit; a commit starts unkeyed only */
 {
 #if EEP_WRITE_ENABLE
     uint32_t u0, us; int kind;
     if (C.st == C_IDLE) {
-        if (!(eep_deferred && tx_dbg_state != 2 && bl_confirm_result != -100 && ms_now() - eep_t_last >= 500u)) return;
+        int due = eep_deferred && ms_now() - eep_t_last >= 500u, lz = eep_lazy && ms_now() - eep_lazy_t >= LAZY_MS;
+        if (!((due || lz) && tx_dbg_state != 2 && bl_confirm_result != -100)) return;
         kind = C_IDLE; u0 = rt_us_now();
+        C.kind = due ? K_NORMAL : K_LAZY;
+        if (C.kind == K_LAZY) eep_lazy_t = ms_now();    /* (a commit that fails: the next try 10 min later, not every pass) */
         c_begin();
     } else {
         kind = C.st; u0 = rt_us_now();
@@ -492,6 +521,12 @@ int eepcfg_put(const char *kv, int *detail)
     o = find(kv, kn);                                   /* unchanged: nothing to do (no commit) */
     if (o >= 0) { e = line_end(o); same = e - o == kn + 1 + vn; for (int i = 0; same && i < vn; i++) same = text[o + kn + 1 + i] == kv[kn + 1 + i]; if (same) return O705_OK; }
     if ((r = set_line(kv, kn, kv + kn + 1, vn)) != O705_OK) return r;
+    if (lazy_key(kv, kn)) {                             /* 20261218v25: the operating state - RAM now, committed later (see the top) */
+        if (!eep_lazy) { eep_lazy = 1; eep_lazy_t = ms_now(); }
+        eep_lazy_last = ms_now(); eep_lazy_puts++;
+        if (detail) *detail = EEP_WRITE_ENABLE ? 0 : 1;
+        return O705_OK;
+    }
 #if EEP_WRITE_ENABLE
     if (commits >= MAX_COMMITS) { log_printf("eepcfg: %d commits this power-up: kept in RAM until the next start", MAX_COMMITS); return O705_EBUSY; }
     /* 20261216v03: one commit per burst of changes (the MENU sends every changed key on leaving: one commit each would take ~80 ms
@@ -505,4 +540,88 @@ int eepcfg_put(const char *kv, int *detail)
     log_printf("eepcfg: EEPROM write disabled in this build (EEP_WRITE_ENABLE=0): '%.*s' kept in RAM only", kn, kv);
     return O705_OK;
 #endif
+}
+
+/* ================================================================== 20261218v25: the operating state over power-off */
+__attribute__((weak)) void app_state_save(int (*put)(const char *kv)) { (void)put; }   /* (the application's: app/radio.c) */
+int eepcfg_lazy_put(const char *kv)                     /* app_state_save's put: the lazy keys only */
+{
+    int kn = 0, d = 0;
+    while (kn < 32 && kv[kn] && kv[kn] != '=') kn++;
+    if (kv[kn] != '=' || !lazy_key(kv, kn)) return O705_EDENIED;
+    return eepcfg_put(kv, &d);
+}
+
+#if EEP_WRITE_ENABLE
+static void c_abort(void)                               /* the bound ran out: the new copy stays invalid (page 0 last), the old one current */
+{
+    if (C.st == C_WR || C.st == C_ACK || C.st == C_RB) c_fail(O705_EIO);
+    else { if (C.lz) eep_lazy = 1; c_end(O705_ETIMEOUT); }
+}
+#endif
+/* power_off() (power.c), after the application put its state (app_state_save): every change not yet committed, synchronously, before
+ * anything is switched off. Past the 32-commit cap (reserved: the last commit of a power-up); never before confirm(); a commit that
+ * is running is finished first; one bus step at a time with the watchdog fed; at most max_ms (one page + the header ~0.1 s on the
+ * emulated bus, all eight pages ~0.4 s): a commit cut by the bound leaves the old copy current (page 0 is written last) */
+int eepcfg_flush(uint32_t max_ms)
+{
+#if EEP_WRITE_ENABLE
+    uint32_t t0 = ms_now(), n = 0;
+    int rc;
+    if (bl_confirm_result == -100 || store == ST_UNREADABLE) {
+        log_printf("eepcfg: power-off flush: not written (%s)", store == ST_UNREADABLE ? "settings unreadable at start" : "before confirm()");
+        return eep_flush_rc = O705_EIO;
+    }
+    while (C.st != C_IDLE && ms_now() - t0 < max_ms && n++ < 2000u) { wdt_feed(); c_step(); }
+    if (C.st == C_IDLE && !eep_deferred && !eep_lazy) { log_printf("eepcfg: power-off flush: nothing to commit"); return eep_flush_rc = O705_OK; }
+    if (C.st == C_IDLE) { C.kind = K_FLUSH; c_begin(); }
+    while (C.st != C_IDLE) {
+        if (ms_now() - t0 >= max_ms || n++ >= 2000u) { c_abort(); break; }
+        wdt_feed(); c_step();
+    }
+    rc = eep_last_rc; eep_flushes++;
+    log_printf("eepcfg: power-off flush: %s (%d) in %u ms", rc == O705_OK ? "committed" : "FAILED", rc, ms_now() - t0);
+    return eep_flush_rc = rc;
+#else
+    (void)max_ms;
+    log_printf("eepcfg: power-off flush: EEPROM write disabled in this build (RAM only)");
+    return O705_OK;
+#endif
+}
+
+/* console `state` (the stored operating state, its age, the last commit) and `state save` (the application's state now, then a commit
+ * at once: counted against the 32 as a normal one) */
+int eepcfg_state_console(const char *a, char *o, int cap)
+{
+    struct o705_setting s;
+    int n = 0, nk = 0;
+    uint32_t now = ms_now();
+    if (streq(a, "save")) {
+        app_state_save(eepcfg_lazy_put);
+#if EEP_WRITE_ENABLE
+        if (!eep_lazy && !eep_deferred) return snprintf_(o, cap, "state: nothing changed since the last commit");
+        if (commits >= MAX_COMMITS) return snprintf_(o, cap, "state: %d commits this power-up: not now (in RAM; the power-off flush writes it)", MAX_COMMITS);
+        eep_deferred = 1; eep_t_last = now - 500u;
+        return snprintf_(o, cap, "state: commit requested (%d of %d commits of this power-up used before it)", commits, MAX_COMMITS);
+#else
+        return snprintf_(o, cap, "state: EEPROM write disabled in this build (RAM only)");
+#endif
+    }
+    if (a[0]) return snprintf_(o, cap, "usage: state [save]   (the operating state kept over power-off: rstate / rstk<band>)");
+    memset(&s, 0, sizeof s); memcpy(s.kv, "rstate", 7);
+    eepcfg_get(&s);
+    n += snprintf_(o + n, cap - n, "state: %s\n", s.kv[7] ? s.kv : "rstate= (none stored: the defaults at start)");
+    for (int b = 0; b < 20; b++) { char k[8]; int kn = snprintf_(k, sizeof k, "rstk%d", b); if (find(k, kn) >= 0) nk++; }
+    n += snprintf_(o + n, cap - n, "state: band stack keys stored: %d (rstk<band>, only bands that differ from the defaults)\n", nk);
+    n += snprintf_(o + n, cap - n, "state: last change %s%u s ago, pending %s", eep_lazy_puts ? "" : "(none this power-up) ", (now - (eep_lazy_puts ? eep_lazy_last : 0u)) / 1000u,
+                   eep_lazy ? "yes" : "no");
+    if (eep_lazy) n += snprintf_(o + n, cap - n, " (the 10-min commit in %u s, or at power-off)", now - eep_lazy_t >= LAZY_MS ? 0u : (LAZY_MS - (now - eep_lazy_t)) / 1000u);
+#if EEP_WRITE_ENABLE
+    if (eep_t_commit) n += snprintf_(o + n, cap - n, "\nstate: last commit %u s ago (sequence %u, rc %d)", (now - eep_t_commit) / 1000u, seq_cur, eep_last_rc);
+    else n += snprintf_(o + n, cap - n, "\nstate: last commit: none this power-up (sequence %u in the EEPROM)", seq_cur);
+    n += snprintf_(o + n, cap - n, "; commits this power-up: %d of %d normal, %u operating-state (10 min)", commits, MAX_COMMITS, eep_lazy_commits);
+#else
+    n += snprintf_(o + n, cap - n, "\nstate: last commit: none (EEPROM write disabled in this build)");
+#endif
+    return n;
 }

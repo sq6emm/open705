@@ -162,6 +162,12 @@ int  eepcfg_get(struct o705_setting *s);    /* "key" -> "key=value" ("key=" when
 int  eepcfg_put(const char *kv, int *detail);   /* "key=value": an O705_* status */
 void eepcfg_poll(void);                     /* main loop: a commit deferred while keyed (20261216v03) */
 void eepcfg_init(void);                     /* at start: the block read (EEP_WRITE_ENABLE build) or the built-in text */
+/* 20261218v25: the operating state over power-off - the LAZY keys rstate / rstk<band> (docs/API.md 21): a change is in the RAM text
+ * only; committed 10 min after the first lazy change, with any normal commit, and by eepcfg_flush at power-off */
+int  eepcfg_flush(uint32_t max_ms);         /* power_off(): every change not yet committed, synchronously, past the 32-commit cap; an O705_* status */
+int  eepcfg_lazy_put(const char *kv);       /* "key=value" into the store (app_state_save's put); an O705_* status */
+int  eepcfg_state_console(const char *a, char *o, int cap);   /* console `state [save]` ('\n' separated lines) */
+void app_state_save(int (*put)(const char *kv));   /* the application's hook (weak, app/radio.c): its operating state now, through put */
 
 /* ---- sd.c ---- */
 int  sd_mount(void);                        /* 0 mounted, 1 no card, <0 error */

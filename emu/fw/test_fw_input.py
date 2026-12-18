@@ -212,6 +212,18 @@ def t_keys_touch():
     U.tap(s, *U.MAIN_MODE); U.tap(s, *U.MODE_TILE[1]); s.run_for(0.4)
     a = rxrig.app_state(s)
     ok(s.u32("rad_mode") == 1 and a["mode"] == F.MODE["USB"] and a["filter"] == fil0 and s.u32("rad_agc") == agc0, "USB tile after USB-D: mode %d state %s agc %d (want FIL%d, AGC %d)" % (s.u32("rad_mode"), a, s.u32("rad_agc"), fil0, agc0), bad)
+    # v31 (owner 2026-12-18): FM entered = narrow FM (FIL2), whatever filter the mode before had (USB FIL1 here); wide FM (FIL1) only
+    # when chosen on the filter sheet
+    U.tap(s, *U.MAIN_FIL); U.tap(s, *U.FIL_TILE[0]); s.run_for(0.4)
+    ok(rxrig.app_state(s)["filter"] == 1, "USB FIL1 chosen: %s" % rxrig.app_state(s), bad)
+    U.tap(s, *U.MAIN_MODE); U.tap(s, *U.MODE_TILE[7]); s.run_for(0.4)
+    a = rxrig.app_state(s)
+    ok(s.u32("rad_mode") == 7 and a["mode"] == F.MODE["FM"] and a["filter"] == 2, "FM tile after USB FIL1: mode %d state %s (want FM FIL2 = narrow)" % (s.u32("rad_mode"), a), bad)
+    U.tap(s, *U.MAIN_FIL); U.tap(s, *U.FIL_TILE[0]); s.run_for(0.4)
+    ok(rxrig.app_state(s)["filter"] == 1, "wide FM (FIL1) chosen on the sheet: %s" % rxrig.app_state(s), bad)
+    U.tap(s, *U.MAIN_FIL); U.tap(s, *U.FIL_TILE[1]); s.run_for(0.4)
+    U.tap(s, *U.MAIN_MODE); U.tap(s, *U.MODE_TILE[1]); s.run_for(0.4)
+    ok(s.u32("rad_mode") == 1, "USB tile after FM: mode %d" % s.u32("rad_mode"), bad)
     # touch: the scope strip (x 0..479 = the span 48 kHz around the dial: x 300 = +6 kHz)
     s.run_for(0.5)
     U.tap(s, 300, 200, hold=0.15, after=0.6)
@@ -222,7 +234,10 @@ def t_keys_touch():
     # sees that line - main/firmware/app/input.c scope_tune, as in main/diag/m_radio_ui.c)
     res["scope_tap_msg_shown"] = U.msg(s)
     z0 = s.u32("rad_zoom_events")
-    U.tap(s, 240, 200, hold=0.08, after=0.12); U.tap(s, 240, 200, hold=0.08, after=0.6)
+    # (20261218v25: the second tap 0.2 s after the first one's release, was 0.12 s: the first tap retunes and the redraw that follows holds
+    # the main loop up to ~0.1 s, so a 80 ms press started 0.12 s after the release fell into it or not by a few ms of phase - the 2 s
+    # operating-state update moved that phase. Still a double tap: 0.28 s from release to release, the window is 0.4 s)
+    U.tap(s, 240, 200, hold=0.08, after=0.2); U.tap(s, 240, 200, hold=0.08, after=0.6)
     ok(s.u32("rad_span") == 1 and s.u32("rad_zoom_events") == z0 + 1 and U.row(s, 2).startswith("SPAN 24 kHz"), "scope double tap: span %d zooms %d row 2 %r" % (s.u32("rad_span"), s.u32("rad_zoom_events") - z0, U.row(s, 2)), bad)
     ok(s.u32("input_ev_touch") > 20, "EV_TOUCH counted: %d" % s.u32("input_ev_touch"), bad)
     U.sane(s, bad)

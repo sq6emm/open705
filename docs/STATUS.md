@@ -3037,3 +3037,46 @@ other agent's; this goes into the next image).
   `wlan status` names the state of the longest pass; passes over 50 ms are logged. fw-wlan 22/22, fw-time 10/10.
 - Suites: fw-digi 19/19, fw-ui 9/9, fw-input 9/9, fw-wlan 22/22, fw-boot 11/11, fw-civ 10/10, fw-console 5/5, fw-time 10/10,
   fw-settings 10/10. Emulator :8099 and the owner's radio on fw 20261218v28 42e17051c342.
+## 2026-12-18: the operating state kept over power-off (fw 20261218v25 build)
+
+- Owner: "the radio does not save its settings at power-off; after restart it starts on 7 MHz again; it should remember its state".
+  Design and format: docs/API.md 21. The application keeps its state as the LAZY keys `rstate` (VFO A / B frequency, mode, filter,
+  the selected VFO, split, step, AF, USB-D's filter memory) and `rstk<band>` (the three stack registers + the one in use, only bands
+  that differ from the built-in stacks). Not kept: TX enable, RIT / dTX / XFC + shift, MUTE (owner rules).
+- rtcore/eepcfg.c: a lazy change goes into the RAM text only (no 0.5 s commit, never EBUSY); committed 10 min after the first one not
+  yet committed (not counted against the 32: at most 6 an hour), with any normal commit, and by `eepcfg_flush()` at power-off.
+  rtcore/power.c `power_off()`: TX given back, the application's `app_state_save()` (weak hook: even a tune a moment ago), then the
+  synchronous flush (watchdog fed, bounded 1 s, past the 32-commit cap, logged). Console `state` / `state save`.
+- App: puts a changed key 2 s after the change was first seen; at the first EV_BOOT asks for rstk0..14 + rstate after the managed
+  keys; the receiver starts once rstate is answered (at most 3 s), with the RT-core's VFO A / B / SELECT / SPLIT set before RX_START.
+  Every field checked; missing / malformed / other version = today's defaults, the reason in the log (`state: restored 14.074000
+  USB-D FIL1 (VFO A)` / `state: none stored - defaults (...)` / `state: not restored (<field>) - defaults (...)`).
+- Battery out / power loss without the POWER key: the last commit comes back (at most 10 minutes of operating state lost).
+- Tests: new suite fw-state (restore, hook, lazy, bad, flush_cap); RED first (restore: the state after the restart was 7.074 USB FIL2).
+  fw-input keys_touch: the double tap's second tap 0.2 s after the first release (was 0.12 s: it raced the ~0.1 s redraw after the
+  first tap's retune by a few ms of phase; the 2 s update moved that phase - shown by delaying the pair 10 / 30 ms: fail, 50 / 100 ms:
+  pass). fw-console: `state [save]` on a second help line (the first is at the 320-byte line limit).
+- fw-tx stall() (test rig): the stall loop now starts at app_poll + 12 with the first three words branching to it - the tick taken
+  at the hook can return to app_poll + 8 (its own first instructions had run), where the old loop's strh used an r1 never loaded
+  (data abort; cut_heartbeat / swr / id / unlock / console failed deterministically once this build moved the timing; they pass on
+  the v24 sources).
+- Results (emulator): fw-state 5/5, fw-settings 10/10, fw-input 9/9, fw-ui 9/9, fw-boot 11/11, fw-rx 17/17, fw-civ 9/9, fw-digi
+  19/19, fw-wlan 22/22, fw-power 13/13, fw-console 5/5, fw-api 8/8; fw-tx 38/43 before the rig fix, the 5 + cut_timeout / cut_subcpu
+  7/7 after it. Power-off flush in fw-state restore (first write ever, with EEPORIG): 345 ms.
+- Verified only in the emulator (GT24C1024 model, the QEMU-free rig): the flush timing on the real EEPROM / RIIC0 and the real POWER
+  key path are not measured on the radio yet.
+
+## 2026-12-18: fw 20261218v31 - the radio keeps its state over power-off; SPLIT shown; FM narrow by default
+
+- State persistence merged (fw-state 5/5; design in docs/API.md 21): VFO A / B, selection, split, step, AF, the USB-D filters and the
+  band stacks; committed at the POWER-key power-off (synchronous, past the 32-commit cap) and every 10 minutes when changed.
+- SPLIT (a tester's FM on 145.5 sent nothing: WSJT-X had left SPLIT on, VFO B = 14.074 USB-D without USB audio): every key-up in
+  SPLIT shows "SPLIT: TX <frequency> <mode>"; a SPLIT restored at power-on is shown once the receiver runs (owner: kept, but
+  visible). fw-civ split_tx_note (RED on v31 before: no message). Reproduced on the owner's radio into the Siglent (50 dB pad):
+  SPLIT on, VFO B 14.074 USB-D: nothing on 145.5 nor on 14.074; SPLIT off: 145.5 FM -21.9 dBm (10 %).
+- TX into the Siglent on every band at 10 %: 1.84 .. 28.5 MHz SSB tone / CW, FM 29.6 / 51.5 / 145.5 / 433.5, USB 50.1 / 144.3 /
+  432.2, AM 7.1 / 145.5 MHz: -21 .. -26 dBm after the 50 dB pad.
+- FM (owner): entering FM selects narrow FM (FIL2, FM-N deviation), whatever filter the mode before had; wide FM (FIL1) only when
+  chosen. fw-input keys_touch (RED before: FM FIL1 after USB FIL1).
+- Suites on the merged build: fw-state, fw-settings, fw-input, fw-ui, fw-boot, fw-rx, fw-civ (11/11), fw-digi, fw-wlan, fw-power,
+  fw-console, fw-api, fw-tx 43/43, fw-time. Emulator :8099 and the owner's radio on fw 20261218v31 1cff8c4dc884.

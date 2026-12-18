@@ -250,6 +250,11 @@ extern int rad_split, rad_rit, rad_dtx, rad_xfc, rad_rit_hz, rad_qsplit_khz;   /
 extern uint32_t rad_tx_hz, rad_rx_hz;      /* where the transmitter keys / the receiver listens (the RT-core's view) */
 void rad_split_set(int on), rad_quick_split(void), rad_rit_set(int on), rad_dtx_set(int on), rad_shift_by(int hz), rad_shift_set(int hz), rad_xfc_set(int on);
 void rad_vfo_load(const char *v);           /* "vfo=" of SETTINGS_GET (menu.c set_load_key) */
+/* 20261218v25: the operating state over power-off (radio.c; the lazy keys rstate / rstk<band>, docs/API.md 21) */
+void rad_state_request(void);               /* SETTINGS_GET of rstk0..14 and rstate (menu.c set_request_all, last) */
+int  rad_state_key(const char *k, const char *v);   /* EV_SETTING of one of them: 1 = taken (rstate: the state applied) */
+int  rad_state_wait(void);                  /* 1 = the receiver start waits for it (asked, no answer, < 3 s; then the defaults) */
+extern int rad_state_ready;
 const char *rad_rit_text(void);             /* "RIT +0.12" / "dTX -1.25" / "RIT/dTX +0.10" / "" (both off) */
 void rad_tx_pressed(void);                  /* v12: the TX key: PTT on (the receiver's mode) / off */
 void rad_tune_pressed(void);                /* v12: the TUNE key (held TX key): the carrier on / off */

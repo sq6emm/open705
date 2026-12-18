@@ -161,9 +161,12 @@ static void tune_by_st(int steps, uint32_t st)
 static uint8_t fil_voice, fil_data = 1;     /* 20261218 USB-D: the filter of the mode before USB-D (0 = none kept) / USB-D's own (FIL1 = 3.0 kHz at first) */
 static int set_mode(int mode, int fil)
 {
+    int asked = fil;                                                /* (v31: the caller's filter; 0 = the mode's usual one) */
     if (rad_tx_st == 2) return -1;                                  /* v12 */
     if (!fil && mode == MIF_USBD && rad_mode != MIF_USBD) { fil_voice = (uint8_t)rad_fil; fil = fil_data; }   /* (the MODE sheet / DIGI: the wide data filter) */
     else if (!fil && rad_mode == MIF_USBD && mode != MIF_USBD) { fil_data = (uint8_t)rad_fil; if (fil_voice) fil = fil_voice; fil_voice = 0; }
+    if (mode == MIF_FM && rad_mode != MIF_FM && !asked) fil = 2;   /* v31 (owner 2026-12-18): FM entered = narrow FM (FIL2, 10 kHz, FM-N deviation);
+                                                                     * wide FM (FIL1) only when chosen - it is for broadcast reception */
     if (mode != rad_mode || fil) rad_pbt_reset();
     rad_mode = mode; if (fil) rad_fil = fil;
     mode_cmd(rad_mode, rad_fil);
@@ -435,6 +438,11 @@ void radio_tx_event(const struct o705_tx_state *s)
 {
     int prev = rad_tx_st;
     rad_tx_st = s->state; rad_tx_reason = s->reason; rad_tx_en = !s->ban; rad_tx_flags = s->flags;
+    if (s->state == 2 && prev != 2 && rad_split) {                /* v31: every key-up in SPLIT says where it transmits (the TX VFO's frequency and mode) */
+        char f[16];
+        rad_freq_text(rad_tx_hz, f, sizeof f);
+        rad_say("SPLIT: TX %s %s", f, rad_mname[rad_other.mode % MIF_NMODES]);
+    }
     if (s->state == 2 && prev != 2) {                              /* the TX meters on the meter widget while ON */
         rad_view_meter_reset();             /* 20261216v05: the TX meter shown (rad_meter_shown(): Po for the S choice) */
         if (!TX.ptt_req) { rad_tx_src = 0; rad_tx_tune = 0; }    /* (keyed by the paddle: CW break-in) */
@@ -565,8 +573,10 @@ static void say_split(void)
 {
     char f[16];
     rad_freq_text(rad_tx_hz, f, sizeof f);
-    if (rad_split) rad_say("SPLIT ON: TX %s (VFO %c)", f, rad_vfo ? 'A' : 'B'); else rad_say("SPLIT off");
+    if (rad_split) rad_say("SPLIT ON: TX %s %s (VFO %c)", f, rad_mname[rad_other.mode % MIF_NMODES], rad_vfo ? 'A' : 'B');   /* (v31: + the TX mode) */
+    else rad_say("SPLIT off");
 }
+static uint8_t split_note;                  /* v31 (a tester: SPLIT left on by WSJT-X, FM on 145.5 sent nothing): restored ON = said once the receiver runs */
 void rad_split_set(int on)
 {
     if (vfo_busy()) return;
@@ -778,6 +788,207 @@ void radio_rx_started(void)                 /* RX_START answered OK */
     rad_ui_fresh();
 }
 
+/* ------------------------------------------------------------------ 20261218v25: the operating state over power-off (owner 2026-12-18:
+ * "the radio does not save its settings at power-off; after restart it starts on 7 MHz again; it should remember its state").
+ * Kept in the RT-core's settings store as the LAZY keys (docs/API.md 21; rtcore/eepcfg.c: in RAM at once, committed 10 min after the
+ * first change, with any normal commit and at power-off):
+ *   rstate=v1;a=<hz>,<mode>,<fil>;b=<hz>,<mode>,<fil>;sel=a|b;split=0|1;step=<Hz>;af=<0..255>;fv=<0..3>;fd=<1..3>
+ *     VFO A / B (frequency, mode lsb usb cw cwr rtty rttyr am fm wfm usbd, filter 1..3), the selected one, split, the tuning step, the AF
+ *     level, USB-D's filter memory (fv: the voice mode's filter kept while in USB-D, 0 none; fd: USB-D's own)
+ *   rstk<band>=<pos>;<hz>,<mode>,<fil>;<hz>,<mode>,<fil>;<hz>,<mode>,<fil>   (band 0 = 630 m .. 14 = 70 cm: rad_bands[])
+ *     the band's three stack registers and the one in use - only for a band that differs from the built-in stacks (the text stays small)
+ * Not kept (owner rules): TX enable (its own key, txboot), RIT / dTX / XFC and the shift (start clear), MUTE (start unmuted).
+ * Written: a changed key at most every 2 s (2 s after the change was first seen; SETTINGS_PUT: RAM only), and at power-off at once
+ * (app_state_save, called by power_off() before its flush). Read: at the first EV_BOOT, after the managed keys; the receiver starts
+ * once the answer is in (at most 3 s), so it comes up on the restored state (wanted()). Every field is checked: anything out of range,
+ * truncated or of another version = today's defaults (7.074 USB FIL2) and the reason in the log. */
+static const char *const rs_mode[MIF_NMODES] = { "lsb", "usb", "cw", "cwr", "rtty", "rttyr", "am", "fm", "wfm", "dv", "usbd" };
+#define RS_KEYS (RAD_NBAND + 1)                     /* rstk0..rstk14, then rstate */
+#define RS_WAIT_MS 3000u
+static char rs_last[RS_KEYS][O705_SETTING_MAX];     /* each key as the store has it (the answer at start, then each put) */
+static int rs_req, rs_dirty;
+static uint32_t rs_t_req, rs_t_check, rs_t_dirty;
+int rad_state_ready;                                /* the stored state taken (or the defaults kept): saving may begin (tests) */
+uint32_t rad_state_puts, rad_state_hook_puts;       /* keys put by the 2 s update / by the power-off hook (tests) */
+static int rs_vfo_text(char *o, int cap, const struct rad_vfo *v) { return snprintf_(o, cap, "%u,%s,%u", v->hz, rs_mode[v->mode % MIF_NMODES], v->fil); }
+static void rs_compose(int k, char *o, int cap)
+{
+    int n;
+    if (k < RAD_NBAND) {
+        n = snprintf_(o, cap, "rstk%d=%d", k, rad_stack_pos[k]);
+        for (int r = 0; r < RAD_NSTACK && n < cap; r++) { n += snprintf_(o + n, cap - n, ";"); if (n < cap) n += rs_vfo_text(o + n, cap - n, &rad_stack[k][r]); }
+        return;
+    }
+    {
+        struct rad_vfo cur = { rad_hz, (uint8_t)rad_mode, (uint8_t)rad_fil };
+        const struct rad_vfo *a = rad_vfo ? &rad_other : &cur, *b = rad_vfo ? &cur : &rad_other;
+        n = snprintf_(o, cap, "rstate=v1;a=");
+        if (n < cap) n += rs_vfo_text(o + n, cap - n, a);
+        if (n < cap) n += snprintf_(o + n, cap - n, ";b=");
+        if (n < cap) n += rs_vfo_text(o + n, cap - n, b);
+        if (n < cap) snprintf_(o + n, cap - n, ";sel=%c;split=%d;step=%d;af=%d;fv=%u;fd=%u", rad_vfo ? 'b' : 'a', rad_split != 0, rad_step,
+                               rad_on && !rad_bootmute ? rad_af : start_af(), fil_voice, fil_data);   /* (af: the level now; before the receiver runs, or
+                                                                                                      * with bootmute=1 (AF 0 at every start), the one it starts with) */
+    }
+}
+static int rs_default_stack(int k)                  /* 1 = band k holds the built-in registers (not stored) */
+{
+    if (rad_stack_pos[k]) return 0;
+    return rad_stack[k][0].hz == rad_bands[k].def && rad_stack[k][0].mode == rad_bands[k].mode && rad_stack[k][0].fil == 2
+        && rad_stack[k][1].hz == stk_data[k] && rad_stack[k][1].mode == MIF_USBD && rad_stack[k][1].fil == 1
+        && rad_stack[k][2].hz == stk_cw[k] && rad_stack[k][2].mode == MIF_CW && rad_stack[k][2].fil == 2;
+}
+static int rs_save(int (*put)(const char *kv))     /* every key that changed since the store last had it: put; the number put */
+{
+    char kv[O705_SETTING_MAX];
+    int n = 0;
+    for (int k = 0; k < RS_KEYS; k++) {
+        rs_compose(k, kv, (int)sizeof kv);
+        if (streq(kv, rs_last[k]) || (k < RAD_NBAND && !rs_last[k][0] && rs_default_stack(k))) continue;
+        if (put(kv) != 0) continue;                 /* (O705_OK / the queue took it = 0) */
+        snprintf_(rs_last[k], sizeof rs_last[k], "%s", kv); n++;
+    }
+    return n;
+}
+static int rs_app_put(const char *kv) { char b[O705_SETTING_MAX]; memset(b, 0, sizeof b); snprintf_(b, sizeof b, "%s", kv); return app_cmd(O705_MSG_SETTINGS_PUT, b, sizeof b, 0); }
+void app_state_save(int (*put)(const char *kv))     /* rtcore/power.c power_off() (and the console's `state save`): the state now, straight into the store */
+{
+    if (!rad_state_ready) return;                   /* (not read at this start yet: what is stored stays) */
+    rad_state_hook_puts += (uint32_t)rs_save(put);
+}
+static void rs_poll(uint32_t t)                     /* radio_poll: a change is put 2 s after it was first seen */
+{
+    char kv[O705_SETTING_MAX];
+    int ch = 0;
+    if (!rad_state_ready || t - rs_t_check < 250u) return;
+    rs_t_check = t;
+    for (int k = 0; k < RS_KEYS && !ch; k++) {
+        rs_compose(k, kv, (int)sizeof kv);
+        ch = !streq(kv, rs_last[k]) && !(k < RAD_NBAND && !rs_last[k][0] && rs_default_stack(k));
+    }
+    if (!ch) { rs_dirty = 0; return; }
+    if (!rs_dirty) { rs_dirty = 1; rs_t_dirty = t; }
+    if (t - rs_t_dirty < 2000u) return;
+    rad_state_puts += (uint32_t)rs_save(rs_app_put);
+    rs_dirty = 0;
+}
+
+/* ---- reading */
+static int rs_num(const char **p, uint32_t lo, uint32_t hi, uint32_t *v)
+{
+    uint32_t x = 0; int d = 0;
+    while (**p >= '0' && **p <= '9' && d < 10) { x = x * 10u + (uint32_t)(*(*p)++ - '0'); d++; }
+    if (!d || x < lo || x > hi) return 0;
+    *v = x; return 1;
+}
+static int rs_lit(const char **p, const char *w) { while (*w) if (*(*p)++ != *w++) return 0; return 1; }
+static int rs_vfo_parse(const char **p, struct rad_vfo *v)
+{
+    uint32_t hz, f; int m;
+    if (!rs_num(p, MIF_F_MIN, MIF_F_MAX, &hz) || !rs_lit(p, ",")) return 0;
+    for (m = MIF_NMODES - 1; m >= 0; m--) { const char *q = *p; if (rs_lit(&q, rs_mode[m]) && *q == ',') { *p = q; break; } }
+    if (m < 0 || m == MIF_DV || !rs_lit(p, ",") || !rs_num(p, 1, 3, &f)) return 0;     /* (DV: the receiver has no DV-DSP) */
+    v->hz = hz; v->mode = (uint8_t)m; v->fil = (uint8_t)f;
+    return 1;
+}
+static int rs_stk_parse(const char *p, int *pos, struct rad_vfo r[RAD_NSTACK])
+{
+    uint32_t x;
+    if (!rs_num(&p, 0, RAD_NSTACK - 1, &x)) return 0;
+    *pos = (int)x;
+    for (int i = 0; i < RAD_NSTACK; i++) if (!rs_lit(&p, ";") || !rs_vfo_parse(&p, &r[i])) return 0;
+    return !*p;
+}
+struct rs_state { struct rad_vfo a, b; uint32_t sel, split, step, af, fv, fd; };
+static const char *rs_parse(const char *p, struct rs_state *s)     /* 0 = good, else why not */
+{
+    if (p[0] != 'v' || p[1] != '1' || p[2] != ';') return "another version";
+    p += 3;
+    if (!rs_lit(&p, "a=") || !rs_vfo_parse(&p, &s->a)) return "VFO A";
+    if (!rs_lit(&p, ";b=") || !rs_vfo_parse(&p, &s->b)) return "VFO B";
+    if (!rs_lit(&p, ";sel=") || (*p != 'a' && *p != 'b')) return "sel";
+    s->sel = *p++ == 'b';
+    if (!rs_lit(&p, ";split=") || !rs_num(&p, 0, 1, &s->split)) return "split";
+    if (!rs_lit(&p, ";step=") || !rs_num(&p, 10, 1000000, &s->step)) return "step";
+    if (s->step != 10 && s->step != 100 && s->step != 1000 && s->step != 10000 && s->step != 100000 && s->step != 1000000) return "step";
+    if (!rs_lit(&p, ";af=") || !rs_num(&p, 0, 255, &s->af)) return "af";
+    if (!rs_lit(&p, ";fv=") || !rs_num(&p, 0, 3, &s->fv)) return "fv";
+    if (!rs_lit(&p, ";fd=") || !rs_num(&p, 1, 3, &s->fd)) return "fd";
+    return *p ? "text after fd" : 0;
+}
+static void rs_other(const struct rad_vfo *v)       /* the RT-core's unselected VFO (SET_FREQ vfo 1, SET_MODE rsv[0] 1) */
+{
+    struct o705_set_freq f = { 1, { 0, 0, 0 }, v->hz };
+    struct o705_set_mode m = { to_api[v->mode % MIF_NMODES], v->fil, { 1, 0 } };
+    app_cmd(O705_MSG_SET_FREQ, &f, sizeof f, 0); app_cmd(O705_MSG_SET_MODE, &m, sizeof m, 0);
+}
+static void rs_apply(const char *no_answer)
+{
+    struct rs_state s; const char *why = no_answer;
+    if (!rad_stack[0][0].hz) stack_init();
+    for (int k = 0; k < RAD_NBAND && !no_answer; k++) {
+        struct rad_vfo r[RAD_NSTACK]; int pos;
+        if (!rs_last[k][0]) continue;
+        if (!rs_stk_parse(rs_last[k], &pos, r)) { log_printf("state: %s band stack not restored (rstk%d malformed) - its defaults", rad_bands[k].name, k); continue; }
+        for (int i = 0; i < RAD_NSTACK; i++) rad_stack[k][i] = r[i];
+        rad_stack_pos[k] = pos;
+    }
+    if (!why) why = rs_last[RAD_NBAND][0] ? rs_parse(rs_last[RAD_NBAND], &s) : "none stored";
+    if (!why) {
+        const struct rad_vfo *cur = s.sel ? &s.b : &s.a, *oth = s.sel ? &s.a : &s.b;
+        /* the RT-core first, as the receiver keeps VFOs (rtcore/vfo.c): the receiver = VFO A, the unselected VFO = B, then SELECT B when B
+         * was selected (it exchanges them); wanted() sends the selected one again with RX_START */
+        freq_cmd(s.a.hz); mode_cmd(s.a.mode, s.a.fil);
+        rs_other(&s.b);
+        if (s.sel) vfo_op(O705_VOP_SELECT, 1, 0);
+        if (s.split) vfo_op(O705_VOP_SPLIT, 1, 0);
+        rad_hz = cur->hz; rad_mode = cur->mode; rad_fil = cur->fil; rad_other = *oth; rad_vfo = (int)s.sel; rad_split = (int)s.split;
+        rad_step = (int)s.step; rad_cfg_af = (int)s.af; fil_voice = (uint8_t)s.fv; fil_data = (uint8_t)s.fd;
+        rad_band = rad_band_of(rad_hz); tx_hz_guess(); span_check();
+        if (s.split) split_note = 1;                                /* v31: restored SPLIT ON is shown at start (owner: kept, but visible) */
+        log_printf("state: restored %u.%06u %s FIL%d (VFO %c)", rad_hz / 1000000u, rad_hz % 1000000u, rad_mname[rad_mode % MIF_NMODES], rad_fil, rad_vfo ? 'B' : 'A');
+    } else
+        log_printf("state: %s%s%s - defaults (%u.%06u %s FIL%d)", streq(why, "none stored") ? "" : "not restored (", why, streq(why, "none stored") ? "" : ")",
+                   rad_hz / 1000000u, rad_hz % 1000000u, rad_mname[rad_mode % MIF_NMODES], rad_fil);
+    for (int k = 0; k < RS_KEYS; k++)               /* what the store has from now on (a malformed key stays until its state changes) */
+        if (k == RAD_NBAND || rs_last[k][0] || !rs_default_stack(k)) rs_compose(k, rs_last[k], (int)sizeof rs_last[k]);
+    rad_state_ready = 1; rs_t_check = ms_now();
+    rad_ui_mark();
+}
+void rad_state_request(void)                        /* menu.c set_request_all (the first EV_BOOT): after the managed keys (step / af there: rstate wins) */
+{
+    struct o705_setting q;
+    for (int k = 0; k < RS_KEYS; k++) {
+        memset(&q, 0, sizeof q);
+        if (k < RAD_NBAND) snprintf_(q.kv, (int)sizeof q.kv, "rstk%d", k); else snprintf_(q.kv, (int)sizeof q.kv, "rstate");
+        app_cmd(O705_MSG_SETTINGS_GET, &q, sizeof q, 0);
+    }
+    rs_req = 1; rs_t_req = ms_now();
+}
+int rad_state_key(const char *k, const char *v)     /* menu.c set_load_key: 1 = one of ours (rstk<n> first, rstate last: then it is applied) */
+{
+    int b;
+    if (streq(k, "rstate")) b = RAD_NBAND;
+    else if (k[0] == 'r' && k[1] == 's' && k[2] == 't' && k[3] == 'k' && k[4] >= '0' && k[4] <= '9') {
+        b = k[4] - '0';
+        if (k[5] >= '0' && k[5] <= '9') b = b * 10 + (k[5] - '0');
+        if (b >= RAD_NBAND || (k[5] && (k[5] < '0' || k[5] > '9' || k[6]))) return 1;     /* (not a band of ours: ignored) */
+    }
+    else return 0;
+    if (rad_state_ready) return 1;
+    snprintf_(rs_last[b], sizeof rs_last[b], "%s", v);
+    if (b == RAD_NBAND) rs_apply(0);
+    return 1;
+}
+int rad_state_wait(void)                            /* home.c: 1 = the receiver waits for the stored state (asked, no answer yet, < 3 s) */
+{
+    if (rad_state_ready || !rs_req) return 0;
+    if (ms_now() - rs_t_req < RS_WAIT_MS) return 1;
+    for (int k = 0; k < RS_KEYS; k++) rs_last[k][0] = 0;
+    rs_apply("no answer from the settings store");
+    return 0;
+}
+
 /* ------------------------------------------------------------------ events */
 void radio_state_event(const struct o705_state *s)
 {
@@ -877,7 +1088,9 @@ void radio_poll(uint32_t t)
 {
     static uint32_t t_retune;
     if (!rad_stack[0][0].hz) stack_init();
+    rs_poll(t);                                                     /* 20261218v25: the operating state into the store (2 s after a change) */
     tx_poll(t);                                                     /* v12: heartbeat, CW break-in arming */
+    if (split_note && rad_on && tuned) { split_note = 0; if (rad_split) say_split(); }   /* v31: the restored SPLIT, once the receiver runs */
     if (vfo_reask && t - t_vfo_own >= VFO_OWN_MS) { vfo_reask = 0; vfo_ask(); }   /* 20261218: the VFO pair once our own changes settled */
     if (rad_on && !tuned && t - t_retune >= 2000u) { t_retune = t; freq_cmd(rad_hz); }    /* (deaf without its tuning word: once more) */
     {   /* v04: the scope on here but not in the RT-core (EV_STATE without O705_ST_SCOPE) for 2 s: open it again */

@@ -126,6 +126,7 @@ static void splash_poll(void)
 }
 
 /* ---- events */
+static int rx_want;                         /* 20261218v25: the receiver to start once the operating state is read (rad_state_wait) */
 static void start_rx(void)
 {
     if (!app_home_shown) app_splash("receiver starting ...");   /* (its LCD_FLIP ahead of RX_START: shown before the start blocks) */
@@ -159,7 +160,7 @@ static void event(const uint8_t *m, int n)
             app_m.boot = *(const struct o705_boot *)p; app_m.have_boot = 1; app_m.boots++;
             if (app_m.boots == 1) set_request_all();
             /* PRODUCT_FW_PLAN 4.1 steps 7-8: the RF bring-up starts after confirm(), so a failing RF chain never counts as a failed start */
-            if (was == -100 && app_m.boot.confirm_result != -100 && !app_m.charge && !app_m.rx_seq) start_rx();
+            if (was == -100 && app_m.boot.confirm_result != -100 && !app_m.charge && !app_m.rx_seq) rx_want = 1;   /* (20261218v25: app_poll starts it once the stored state is in) */
         }
         break;
     case O705_EV_STATE:
@@ -215,6 +216,7 @@ void app_charge_poll(void) { events(); app_cmd_flush(); }
 void app_poll(void)
 {
     events();
+    if (!rad_state_wait() && rx_want) { rx_want = 0; if (!app_m.rx_seq) start_rx(); }   /* 20261218v25: on the restored state (radio.c) */
     if (!app_home_shown) splash_poll();
     if (app_home_shown) { rad_ui_poll(ms_now()); set_poll(ms_now()); }
     app_cmd_flush();
