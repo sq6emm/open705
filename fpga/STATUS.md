@@ -437,6 +437,13 @@ DC-DC default `A7 55 38 15` (DCCLK1 = clk / 56: no harmonic in 160..12 m or CB, 
 docs/BIRDIES.md 4). OWN18 047e888d (370 173 B), OWN18T 618af177 (386 152 B); timing met, pin check
 PASS, suite green. VHF SINAD analysis and measurement plan: docs/VHF_SINAD.md.
 
+## OWN19T (2026-12-18, VERSION 0x46441208): the RDS baseband on DFR_RXIF in WFM
+
+`wfm_rx.v` mixes the MPX with 57 kHz and decimates it (FIR 256 /8) to 48 kS/s complex; `ic705_core.v` sends it on DFR_RXIF while the
+demodulator byte (opcode 22) is 0x0F. Model `ic705model.wfm_rds`, tests `sim/test_chains.py` (bit-exact) and `sim/test_rds.py` (top).
+Built only as the transmit image (`IC705_TX=1 quartus/build.sh`): OWN19T de6d816b, 391 842 B, 23 150 LE (94 %), 84 multipliers,
+265 504 memory bits, timing met, pin check PASS. Not run on a radio yet. `docs/WFM_RDS.md`, `docs/DAB_FEASIBILITY.md`.
+
 ## Modules (`rtl/`)
 
 | File | What |
