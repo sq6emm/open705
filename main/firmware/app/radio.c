@@ -10,6 +10,11 @@
 int  rad_on, rad_page_shown = 1, rad_knobs, rad_tx_presses, rad_band = -1, rad_primed;
 uint32_t rad_hz = 7074000u;
 int  rad_mode = MIF_USB, rad_fil = 2, rad_step = 100, rad_af, rad_muted = 1;   /* (rad_muted: EV_STATE; the RT-core starts muted until told) */
+int  rad_split, rad_rit, rad_dtx, rad_xfc, rad_rit_hz, rad_qsplit_khz;   /* 20261218 (API 0.9, rtcore/vfo.c) */
+uint32_t rad_tx_hz = 7074000u, rad_rx_hz = 7074000u;
+static int vfo_gen = -1, vfo_reask;
+static uint32_t t_vfo_own;                  /* the last VFO_OP / VFO B change sent: an answer older than it is not taken (below) */
+#define VFO_OWN_MS 400u
 int  rad_vfo, rad_agc = MIF_AGC_MID, rad_rf = 255, rad_sql, rad_nb, rad_nr, rad_kfn;
 struct rad_vfo rad_other = { 7074000u, MIF_USB, 2 };
 int  rad_scope, rad_span, rad_scope_rate = 2;
@@ -130,16 +135,27 @@ uint32_t rad_multi_step(void) { uint32_t s = rad_mstep > 0 ? (uint32_t)rad_mstep
 void rad_multi_tune(int d)                  /* v02: MULTI with its pop-up closed: a coarse step, snapped to its grid (the dial's path) */
 {
     if (!d || !rad_on || rad_overlay) return;
+    if (rad_rit || rad_dtx) { rad_shift_by(10 * d); return; }       /* 20261218: RIT / dTX on = MULTI sets the shift, 10 Hz a detent (stock) */
     tune_by_st(d, rad_multi_step());
+}
+static void other_freq(uint32_t hz)       /* 20261218: the unselected VFO (SET_FREQ vfo 1): the TX VFO in split */
+{
+    struct o705_set_freq f = { 1, { 0, 0, 0 }, hz };
+    if (rad_tx_st == 2) return;
+    app_cmd(O705_MSG_SET_FREQ, &f, sizeof f, 0); t_vfo_own = ms_now();
+    rad_other.hz = hz; if (rad_split) rad_tx_hz = hz + (rad_dtx ? (uint32_t)rad_rit_hz : 0u);
+    rad_ui_mark();
 }
 static void tune_by_st(int steps, uint32_t st)
 {
-    uint32_t f = rad_hz, base = f - f % st;
+    int other = rad_xfc && rad_split;       /* 20261218: XFC held in split = the dial tunes the transmit VFO (Basic manual 4-10 step 4) */
+    uint32_t f = other ? rad_other.hz : rad_hz, base = f - f % st;
     int64_t nf;
     if (steps > 0) nf = (int64_t)base + (int64_t)steps * st;
     else nf = (int64_t)(f % st ? base : f) + (int64_t)(steps + (f % st ? 1 : 0)) * st;
     if (nf < (int64_t)MIF_F_MIN) nf = MIF_F_MIN;
     if (nf > (int64_t)MIF_F_MAX) nf = MIF_F_MAX;
+    if (other) { if ((uint32_t)nf != f) other_freq((uint32_t)nf); return; }
     if ((uint32_t)nf != rad_hz) rad_set_freq((uint32_t)nf);
 }
 static int set_mode(int mode, int fil)
@@ -511,19 +527,100 @@ void rad_pbt_reset(void)
     if (rad_width || rad_shift) { struct o705_set_pbt p = { 0, 0 }; app_cmd(O705_MSG_SET_PBT, &p, sizeof p, 0); }
     rad_width = rad_shift = 0;
 }
-void rad_vfo_swap(void)
+/* ------------------------------------------------------------------ 20261218 (API 0.9): the VFO pair, split, RIT / dTX, XFC. The RT-core
+ * keeps them (rtcore/vfo.c: CI-V and the transmitter use the same); every action is a VFO_OP / SET_FREQ vfo 1, the variables are set at
+ * once (the screen follows the key) and corrected by EV_STATE.vfo and SETTINGS_GET "vfo". Stock IC-705 (Basic manual 2-1, 2-7, 4-2,
+ * 4-10, 4-11): RIT key = RIT on / off, held 1 s = dTX on / off; MULTI turned while RIT / dTX is on = the shift (10 Hz a detent), MULTI
+ * held = the shift cleared; XFC held = listen on the transmit frequency (split: the dial then tunes the transmit VFO; simplex: the
+ * squelch open too); SPLIT and quick split (B = A + the SPLIT offset, split on) in QUICK and MENU > Receiver. */
+static void vfo_op(int op, int v, int32_t val) { struct o705_vfo_op o; memset(&o, 0, sizeof o); o.op = (uint8_t)op; o.v = (uint8_t)v; o.val = val; app_cmd(O705_MSG_VFO_OP, &o, sizeof o, 0); t_vfo_own = ms_now(); }
+static void vfo_ask(void) { struct o705_setting q; memset(&q, 0, sizeof q); q.kv[0] = 'v'; q.kv[1] = 'f'; q.kv[2] = 'o'; app_cmd(O705_MSG_SETTINGS_GET, &q, sizeof q, 0); }
+static void tx_hz_guess(void) { rad_tx_hz = (rad_split ? rad_other.hz : rad_hz) + (rad_dtx ? (uint32_t)rad_rit_hz : 0u); }
+static int vfo_busy(void) { if (rad_tx_st == 2) { rad_say("not while transmitting"); return 1; } return 0; }
+void rad_vfo_swap(void)                     /* the selected VFO A <-> B (the FUNCTION tile, MENU): the receiver takes the other VFO */
 {
-    struct rad_vfo was = { rad_hz, (uint8_t)rad_mode, (uint8_t)rad_fil }, to = rad_other;
-    if (!rad_on) return;
-    if (!to.hz) to = was;
+    struct rad_vfo was = { rad_hz, (uint8_t)rad_mode, (uint8_t)rad_fil };
+    if (!rad_on || vfo_busy()) return;
+    if (!rad_other.hz) rad_other = was;
     note_band();
-    switching = 1;
-    if (to.mode != rad_mode || to.fil != rad_fil) set_mode(to.mode, to.fil);
-    switching = 0;
-    rad_other = was; rad_vfo ^= 1;
-    rad_set_freq(to.hz);
+    if (rad_other.mode != rad_mode || rad_other.fil != rad_fil) rad_pbt_reset();
+    vfo_op(O705_VOP_SELECT, !rad_vfo, 0);
+    rad_hz = rad_other.hz; rad_mode = rad_other.mode; rad_fil = rad_other.fil; rad_other = was; rad_vfo ^= 1;
+    rad_band = rad_band_of(rad_hz); tx_hz_guess(); span_check(); rad_ui_mark();
 }
-void rad_vfo_copy(void) { rad_other.hz = rad_hz; rad_other.mode = (uint8_t)rad_mode; rad_other.fil = (uint8_t)rad_fil; rad_say("VFO %c = VFO %c", rad_vfo ? 'A' : 'B', rad_vfo ? 'B' : 'A'); }
+void rad_vfo_copy(void)
+{
+    if (vfo_busy()) return;
+    vfo_op(O705_VOP_EQUAL, 0, 0);
+    rad_other.hz = rad_hz; rad_other.mode = (uint8_t)rad_mode; rad_other.fil = (uint8_t)rad_fil; tx_hz_guess();
+    rad_say("VFO %c = VFO %c", rad_vfo ? 'A' : 'B', rad_vfo ? 'B' : 'A');
+}
+static void say_split(void)
+{
+    char f[16];
+    rad_freq_text(rad_tx_hz, f, sizeof f);
+    if (rad_split) rad_say("SPLIT ON: TX %s (VFO %c)", f, rad_vfo ? 'A' : 'B'); else rad_say("SPLIT off");
+}
+void rad_split_set(int on)
+{
+    if (vfo_busy()) return;
+    vfo_op(O705_VOP_SPLIT, on != 0, 0);
+    rad_split = on != 0; tx_hz_guess(); say_split(); rad_ui_mark();
+}
+void rad_quick_split(void)                  /* the unselected VFO = the selected one + the SPLIT offset (MENU), split on */
+{
+    int32_t ofs = (int32_t)rad_qsplit_khz * 1000;
+    if (vfo_busy()) return;
+    vfo_op(O705_VOP_QSPLIT, 0, ofs);
+    { int64_t h = (int64_t)rad_hz + ofs; rad_other.hz = h < MIF_F_MIN ? MIF_F_MIN : h > MIF_F_MAX ? MIF_F_MAX : (uint32_t)h; }
+    rad_other.mode = (uint8_t)rad_mode; rad_other.fil = (uint8_t)rad_fil; rad_split = 1;
+    tx_hz_guess(); say_split(); rad_ui_mark();
+}
+const char *rad_rit_text(void)
+{
+    static char t[24];
+    int a = rad_rit_hz < 0 ? -rad_rit_hz : rad_rit_hz;
+    if (!rad_rit && !rad_dtx) return "";
+    snprintf_(t, sizeof t, "%s %c%d.%02d", rad_rit && rad_dtx ? "RIT/dTX" : rad_rit ? "RIT" : "dTX", rad_rit_hz < 0 ? '-' : '+', a / 1000, a % 1000 / 10);
+    return t;
+}
+void rad_rit_set(int on) { if (vfo_busy()) return; vfo_op(O705_VOP_RIT, on != 0, 0); rad_rit = on != 0; rad_say("%s", rad_rit ? rad_rit_text() : "RIT off"); rad_ui_mark(); }
+void rad_dtx_set(int on) { if (vfo_busy()) return; vfo_op(O705_VOP_DTX, on != 0, 0); rad_dtx = on != 0; tx_hz_guess(); rad_say("%s", rad_dtx ? rad_rit_text() : "dTX off"); rad_ui_mark(); }
+void rad_shift_set(int hz)
+{
+    hz = hz < -9999 ? -9999 : hz > 9999 ? 9999 : hz;
+    if (hz == rad_rit_hz || vfo_busy()) return;
+    vfo_op(O705_VOP_SHIFT, 0, hz);
+    rad_rit_hz = hz; tx_hz_guess(); rad_say("%s", rad_rit || rad_dtx ? rad_rit_text() : "RIT / dTX shift set"); rad_ui_mark();
+}
+void rad_shift_by(int hz) { rad_shift_set(rad_rit_hz + hz); }
+void rad_xfc_set(int on)                    /* the XFC key held / released */
+{
+    on = on != 0;
+    if (on == rad_xfc || (on && !rad_on)) return;
+    vfo_op(O705_VOP_XFC, on, 0);
+    rad_xfc = on;
+    if (!rad_split && rad_sql) u8cmd(O705_MSG_SET_SQL, on ? 0 : rad_sql);   /* simplex: the squelch open while held (stock) */
+    if (on) { char f[16]; rad_freq_text(rad_tx_hz, f, sizeof f); rad_say("XFC: listening on %s%s", f, rad_split ? " (dial = TX VFO)" : ""); }
+    rad_ui_mark();
+}
+void rad_vfo_load(const char *v)            /* "uhz,umode,ufil,shift,tx_hz,rx_hz,bits" (rtcore/vfo.c vfo_setting) */
+{
+    long a[7]; int n = 0;
+    while (n < 7) {
+        long x = 0; int neg = *v == '-', d = 0;
+        if (neg) v++;
+        while (*v >= '0' && *v <= '9') { x = x * 10 + (*v++ - '0'); d++; }
+        if (!d) return;
+        a[n++] = neg ? -x : x;
+        if (*v == ',') v++; else break;
+    }
+    if (n < 7) return;
+    if (ms_now() - t_vfo_own < VFO_OWN_MS) { vfo_reask = 1; return; }   /* (an answer to a question asked before our own last change - a MULTI spin: ask again when it settled) */
+    rad_other.hz = (uint32_t)a[0]; rad_other.mode = (uint8_t)from_api((int)a[1]); rad_other.fil = (uint8_t)(a[2] >= 1 && a[2] <= 3 ? a[2] : 2);
+    rad_rit_hz = (int)a[3]; rad_tx_hz = (uint32_t)a[4]; rad_rx_hz = (uint32_t)a[5];
+    rad_ui_mark();
+}
 void rad_backlight(int level)
 {
     level = level < 1 ? 1 : level > 100 ? 100 : level;
@@ -686,6 +783,15 @@ void radio_state_event(const struct o705_state *s)
     rad_band = rad_band_of(rad_hz);
     if (s->mode < 14 && from_api(s->mode) != rad_mode && s->rx != O705_RX_STARTING) { rad_mode = from_api(s->mode); }
     if (s->filter >= 1 && s->filter <= 3) rad_fil = s->filter;
+    {                                                               /* 20261218 (API 0.9): the VFO pair's bits; the data behind the count: SETTINGS_GET "vfo" */
+        int b = s->vfo, g = b >> O705_SV_GEN_SHIFT;
+        if (ms_now() - t_vfo_own >= VFO_OWN_MS) {                   /* (an EV_STATE from before our own last VFO_OP would revert the key just pressed) */
+            rad_vfo = (b & O705_SV_B) != 0; rad_split = (b & O705_SV_SPLIT) != 0; rad_rit = (b & O705_SV_RIT) != 0; rad_dtx = (b & O705_SV_DTX) != 0;
+        } else vfo_reask = 1;
+        if (g != vfo_gen) { vfo_gen = g; vfo_ask(); }
+        tx_hz_guess();
+        if (!rad_xfc) rad_rx_hz = rad_hz + (rad_rit ? (uint32_t)rad_rit_hz : 0u);
+    }
     pre_on = (s->flags & (O705_ST_PRE1 | O705_ST_PRE2)) != 0; att_on = (s->flags & O705_ST_ATT) != 0;
     rad_nb = (s->flags & O705_ST_NB) != 0; rad_nr = (s->flags & O705_ST_NR) != 0;
     rad_muted = (s->flags & O705_ST_MUTED) != 0;
@@ -766,6 +872,7 @@ void radio_poll(uint32_t t)
     static uint32_t t_retune;
     if (!rad_stack[0][0].hz) stack_init();
     tx_poll(t);                                                     /* v12: heartbeat, CW break-in arming */
+    if (vfo_reask && t - t_vfo_own >= VFO_OWN_MS) { vfo_reask = 0; vfo_ask(); }   /* 20261218: the VFO pair once our own changes settled */
     if (rad_on && !tuned && t - t_retune >= 2000u) { t_retune = t; freq_cmd(rad_hz); }    /* (deaf without its tuning word: once more) */
     {   /* v04: the scope on here but not in the RT-core (EV_STATE without O705_ST_SCOPE) for 2 s: open it again */
         static uint32_t t_sc; static int n_reopen;

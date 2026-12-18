@@ -31,6 +31,7 @@ int  tx_bt_active(void);                    /* 20261216v05: 1 = the headset PTT 
 int  tx_bt_describe(char *o, int cap);      /* 20261216v05: one line for `bt status` */
 extern volatile uint8_t tx_bt_link;
 void tx_rx_note(uint16_t type, const uint8_t *p, int status);   /* rtcore.c: what the receiver was told (frequency, mode, scope) */
+void tx_vfo_note(void);                     /* 0.9 (vfo.c): split / dTX / the other VFO changed - the TX warning flags follow vfo_tx_hz() */
 int  tx_setting(const char *kv, int put, char *out, int cap);  /* txenable / txtimeout: 1 = handled (status in *out[0]) */
 int  tx_frame_ok(const uint8_t *f, int n);  /* hmi.c diag_tx_frame_ok: the sub-CPU frames of a running transmission */
 int  tx_sub_txbit(void);                    /* v14: 1 = the sub-CPU's command byte 0B bit 0 (TX bit) is set by the transmitter: any frame

@@ -90,6 +90,24 @@ int  rx_cw_tone(int on, unsigned pitch_hz); /* 0 = sent */
 void rx_cw_level(unsigned pct);
 int  rx_scope_describe(char *o, int cap);     /* the console's `scope` line */
 int  rx_caps_bits(void);                    /* the running program's 7E 00 capability bits, -1 = none / not running */
+/* 20261218: split / RIT / dTX / XFC (vfo.c, API 0.9): the receiver keeps the selected VFO (the dial), vfo.c the rest */
+uint32_t rx_dial_hz(void);
+int  rx_dial_mode(void);                    /* enum o705_mode of the dial */
+int  rx_dial_filter(void);
+uint32_t rx_tuned_hz(void);                 /* where the receiver listens: dial + RIT, or the transmit frequency while XFC is held */
+void rx_state_mark(void);                   /* EV_STATE due */
+int  rx_vfo_retune(void);                       /* the dial again with vfo.c's offset now (ESTATE while the transmitter holds the IF-DSP) */
+uint32_t vfo_tx_hz(void);                   /* where the transmitter keys: the selected VFO, split: the unselected one; + the shift with dTX */
+int32_t vfo_rx_offset(uint32_t dial);       /* the receiver at dial + this (RIT, XFC) */
+uint8_t vfo_state_bits(void);               /* EV_STATE.vfo (O705_SV_*) */
+void vfo_get(struct o705_vfo *o);           /* EV_VFO payload (civ.c reads it) */
+int  vfo_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail);   /* VFO_OP, SET_FREQ vfo 1, SET_MODE rsv[0] 1 */
+int  vfo_owns(uint16_t type, const uint8_t *p);
+int  vfo_setting(const char *kv, int put, char *out, int cap);   /* SETTINGS_GET "vfo" */
+void vfo_poll(void);                        /* main loop: the receiver follows a changed offset, EV_VFO on change */
+void vfo_mark(void);
+void vfo_xfc_drop(void);                    /* XFC released (receiver start / stop, a CI-V session ended) */
+int  vfo_describe(char *o, int cap);        /* console `vfo` */
 
 /* ---- panel.c: POWER key, panel keys, knobs, touch -> EV_KEY / EV_KNOB / EV_TOUCH (M1.5) */
 void input_init(void);

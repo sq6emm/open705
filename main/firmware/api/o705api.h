@@ -26,7 +26,7 @@
 /* major: incompatible change (a struct or an ID changed meaning); minor: messages added. HELLO exchanges it;
  * a peer with another major gets ACK(O705_EVERSION) to everything but HELLO / CAPS. 0.x = draft (owner review). */
 #define O705API_VERSION_MAJOR 0
-#define O705API_VERSION_MINOR 8         /* 0.2 (M1): in-chip rings live, LCD back buffer, o705_state.flags, EV_BOOT twice;
+#define O705API_VERSION_MINOR 9         /* 0.2 (M1): in-chip rings live, LCD back buffer, o705_state.flags, EV_BOOT twice;
                                          * 0.3 (M1.5): scope stream (STREAM_OPEN scope, SCOPE_CFG, EV_SCOPE records), panel keys /
                                          * knobs / touch events, CW keyer (SET_CW, EV_CW), Vin / Vd read-only (EV_POWER), the
                                          * in-chip clock word and sampling hook (api.h);
@@ -37,7 +37,9 @@
                                          * 0.6 (v13): S-meter below the raw floor from PAVG (o705_meter.s_raw flags O705_SM_EXT / O705_SM_LE);
                                          * 0.7 (20261216v05): the Bluetooth headset - EV_KEY BTPTT, PTT source O705_PTT_SRC_BT, keys bths* (docs/API.md 17.2);
                                          * 0.8 (20261216, charge manager): o705_power 8 -> 32 bytes (Iin, Ibat, Icharge, pack, temperature, hold, clock),
-                                         * enum o705_charge, O705_PWH_* (docs/API.md 18) */
+                                         * enum o705_charge, O705_PWH_* (docs/API.md 18);
+                                         * 0.9 (20261218, split / RIT / dTX / XFC): VFO_OP, EV_VFO, o705_set_freq.vfo / o705_set_mode.rsv[0]
+                                         * = the unselected VFO, o705_state.vfo bits O705_SV_* (docs/API.md 19) */
 #define O705API_VERSION       ((O705API_VERSION_MAJOR << 8) | O705API_VERSION_MINOR)
 
 /* ---- message header ------------------------------------------------------------------------------------------ */
@@ -80,6 +82,7 @@ enum o705_msg_type {
     O705_MSG_RX_START       = 0x0110,   /* M1  (no payload)    RF bring-up (PRODUCT_FW_PLAN 4.1 step 8); progress in EV_STATE */
     O705_MSG_RX_STOP        = 0x0111,   /* M1  (no payload) */
     O705_MSG_SET_CW         = 0x0120,   /* M1.5 o705_cw: keyer settings + practice on / off (side tone only: TX ban) */
+    O705_MSG_VFO_OP         = 0x0130,   /* 0.9 o705_vfo_op: VFO A / B select, exchange, equalize, split, RIT, dTX, the shift, XFC, quick split */
 
     /* streams 0x02xx */
     O705_MSG_STREAM_OPEN    = 0x0201,   /* M1.5 scope, RX audio later, M3 IQ, M2 TX audio: o705_stream_open */
@@ -126,6 +129,7 @@ enum o705_msg_type {
     O705_EV_BOOT            = 0x8028,   /* M0  o705_boot (start-up facts: bootloader, confirm result, settings source) */
     O705_EV_SCOPE           = 0x8029,   /* M1.5 o705_scope_frame: ONLY in the scope stream ring (O705_RING_SCOPE), never the event ring */
     O705_EV_CW              = 0x802A,   /* M1.5 o705_cw_ev: key down / up, decoded character (practice only) */
+    O705_EV_VFO             = 0x802B,   /* 0.9 o705_vfo: the VFO pair, split, RIT / dTX, XFC, receive and transmit frequency, on change */
 };
 
 /* ---- status codes (ACK.status) ---------------------------------------------------------------------------------- */
@@ -197,8 +201,10 @@ struct o705_caps       { uint32_t rx_lo_hz, rx_hi_hz; uint32_t flags; uint16_t a
 #define O705_CAP_CW     0x0040u     /* CW keyer practice (SET_CW) - M1.5 */
 struct o705_lease      { uint8_t ctrl; uint8_t rsv; uint16_t rsv2; uint32_t ttl_ms; } __attribute__((packed));
 struct o705_set_u8     { uint8_t v; uint8_t rsv[3]; } __attribute__((packed));
-struct o705_set_freq   { uint8_t vfo; uint8_t rsv[3]; uint32_t hz; } __attribute__((packed));                  /* vfo 0 = A, 1 = B */
-struct o705_set_mode   { uint8_t mode; uint8_t filter; uint8_t rsv[2]; } __attribute__((packed));              /* filter 1..3 = FIL1..FIL3 */
+struct o705_set_freq   { uint8_t vfo; uint8_t rsv[3]; uint32_t hz; } __attribute__((packed));                  /* 0.9: vfo 0 = the selected VFO (the dial),
+                                                                                                                  * 1 = the unselected one (CI-V 25 00 / 01) */
+struct o705_set_mode   { uint8_t mode; uint8_t filter; uint8_t rsv[2]; } __attribute__((packed));              /* filter 1..3 = FIL1..FIL3; 0.9: rsv[0] = vfo as
+                                                                                                                  * o705_set_freq (1 = the unselected VFO), rsv[1] = 0 */
 struct o705_set_pbt    { uint16_t width_hz; int16_t shift_hz; } __attribute__((packed));
 struct o705_stream_open{ uint8_t kind; uint8_t ring_id; uint8_t format; uint8_t rsv; uint32_t rate; } __attribute__((packed));
 /* scope (M1.5): STREAM_OPEN kind O705_STREAM_SCOPE, ring_id O705_RING_SCOPE, format O705_SCOPE_FMT_240, rate = frames a second
@@ -261,6 +267,14 @@ struct o705_state      { uint8_t rx; uint8_t band_row; uint8_t mode; uint8_t vfo
 #define O705_ST_NR       0x0080u
 #define O705_ST_AGC_MASK 0x0300u    /* enum o705_agc << 8 */
 #define O705_ST_SCOPE    0x0400u    /* scope frames running (M1: not yet) */
+/* 0.9: o705_state.vfo = O705_SV_* bits (was 0 = A): the selected VFO, split, RIT, dTX, XFC and a 3-bit change count of the data that
+ * EV_VFO carries (the unselected VFO, the shift): a client that does not take EV_VFO asks SETTINGS_GET "vfo" when the count moved */
+#define O705_SV_B        0x01u      /* VFO B is the selected one (the dial) */
+#define O705_SV_SPLIT    0x02u      /* split: receive on the selected VFO, transmit on the unselected one */
+#define O705_SV_RIT      0x04u      /* RIT on: the receiver at dial + the shift */
+#define O705_SV_DTX      0x08u      /* dTX on: the transmitter at its VFO + the shift */
+#define O705_SV_XFC      0x10u      /* XFC held: the receiver listens on the transmit frequency */
+#define O705_SV_GEN_SHIFT 5
 enum o705_rx_why { O705_RXW_NONE = 0, O705_RXW_IMAGE, O705_RXW_RAILS, O705_RXW_FPGA, O705_RXW_DSP, O705_RXW_LINK, O705_RXW_RFPATH,
                    O705_RXW_SUBCPU };
 struct o705_tx_state   { uint8_t state; uint8_t reason; uint8_t ban; uint8_t flags; } __attribute__((packed));   /* state 0 off, 1 armed, 2 on */
@@ -268,6 +282,24 @@ struct o705_tx_state   { uint8_t state; uint8_t reason; uint8_t ban; uint8_t fla
  * (owner 2026-12-14: transmit unlocked at any frequency the radio tunes; O705_TXR_BAND is no longer given) */
 #define O705_TXF_OUTBAND 0x01u      /* outside the RT-core's table of standard amateur bands (IARU Region 1 + Poland, rtcore/tx.c hamb) */
 #define O705_TXF_NOLPF   0x02u      /* below 1.8 MHz: the radio has no transmit low-pass there (SM p.95) */
+/* 0.9: split / RIT / dTX / XFC (rtcore/vfo.c, docs/API.md 19). The RIT and dTX share ONE shift (as stock), -9999..+9999 Hz. */
+struct o705_vfo_op     { uint8_t op; uint8_t v; uint8_t rsv[2]; int32_t val; } __attribute__((packed));
+enum o705_vfo_opcode {
+    O705_VOP_SELECT = 0,    /* v 0 = VFO A, 1 = VFO B the selected one (the dial shows it; a change exchanges the receiver with the other VFO) */
+    O705_VOP_SWAP,          /* exchange the contents of VFO A and VFO B (frequency, mode, filter); the selection stays (CI-V 07 B0) */
+    O705_VOP_EQUAL,         /* the unselected VFO = the selected one (CI-V 07 A0) */
+    O705_VOP_SPLIT,         /* v 0 / 1 */
+    O705_VOP_RIT,           /* v 0 / 1 */
+    O705_VOP_DTX,           /* v 0 / 1 */
+    O705_VOP_SHIFT,         /* val = the RIT / dTX shift in Hz, -9999..9999 (ERANGE outside) */
+    O705_VOP_XFC,           /* v 1 = held, 0 = released: the receiver listens on the transmit frequency while held */
+    O705_VOP_QSPLIT,        /* quick split: the unselected VFO = the selected one + val Hz (-9999000..9999000), split on */
+};
+struct o705_vfo        { uint8_t sel; uint8_t flags; uint8_t umode; uint8_t ufilter; uint32_t uhz; int16_t shift_hz; uint8_t gen; uint8_t rsv;
+                         uint32_t rx_hz; uint32_t tx_hz; } __attribute__((packed));
+/* sel 0 A / 1 B; flags = O705_SV_* without the count; umode / ufilter / uhz = the UNSELECTED VFO (the selected one = EV_STATE mode /
+ * filter / hz); rx_hz = where the receiver listens (dial + RIT, or the transmit frequency while XFC is held), tx_hz = where the
+ * transmitter keys (split: the unselected VFO, + the shift with dTX); gen = the change count of EV_STATE.vfo bits 5..7 (8 bit here) */
 struct o705_fault      { uint16_t code; uint16_t rsv; uint32_t pc, addr; } __attribute__((packed));
 struct o705_power      { uint8_t source; uint8_t pack; uint8_t level_pct; uint8_t charge; uint16_t vin_mv; uint16_t vd_mv;
                          /* 0.8 (20261216, the gated charge manager of main/firmware/rtcore/power.c): */
@@ -313,6 +345,8 @@ _Static_assert(sizeof(struct o705_scope_frame) + sizeof(struct o705_hdr) == O705
 _Static_assert(sizeof(struct o705_cw) == 12, "o705_cw");
 _Static_assert(sizeof(struct o705_cw_ev) == 4, "o705_cw_ev");
 _Static_assert(sizeof(struct o705_power) == 32, "o705_power");      /* 0.8: 8 -> 32 */
+_Static_assert(sizeof(struct o705_vfo_op) == 8, "o705_vfo_op");
+_Static_assert(sizeof(struct o705_vfo) == 20, "o705_vfo");
 _Static_assert(sizeof(struct o705_setting) + sizeof(struct o705_hdr) <= O705_MSG_MAX, "largest message fits a slot");
 
 /* ---- in-chip ring (docs/API.md 5.1) ------------------------------------------------------------------------------ */

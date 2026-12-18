@@ -23,6 +23,8 @@ RT    += rtcore/iq.c rtcore/utc.c rtcore/mmu.c
 APP   += app/dgview.c
 # M4 (docs/M4_PLAN.md, rtcore/ext.h): external API sessions + lease + TX ownership, CI-V engine (the USB composite: usbcon.c / usbcdc.c)
 RT    += rtcore/extport.c rtcore/civ.c rtcore/usbcdc.c
+# API 0.9 (20261218): split, RIT / dTX, XFC - the VFO pair beside the receiver (docs/API.md 19)
+RT    += rtcore/vfo.c
 # M4 WP-C: WLAN station + TCP port (rtcore/wlan.h; wlan_inc.c includes main/diag/m_wlan.c), settings MENU > WLAN (wlancfg.c, settings store)
 RT    += rtcore/wlan_inc.c rtcore/wlansvc.c rtcore/wlancfg.c
 # M4 BT: Bluetooth SPP data link = one CI-V session (rtcore/bt.h; bt_inc.c includes main/diag/m_bt.c), settings MENU > Bluetooth (btcfg.c, settings store)

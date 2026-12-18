@@ -10,7 +10,9 @@
  *   04 / 06          read / set the mode (00 LSB 01 USB 02 AM 03 CW 04 RTTY 05 FM 06 WFM 07 CW-R 08 RTTY-R 17 DV; filter 1..3); 06
  *                    clears the data mode as the radio does
  *   1A 06            data mode read (dd ff) / set (dd 00 | 01 [ff]): USB-D / LSB-D / AM-D / FM-D of the API
- *   25 00 / 26 00    the selected VFO's frequency / mode (+ data, filter); 25 01 / 26 01 (unselected VFO): FA
+ *   25 00 / 01       the selected / unselected VFO's frequency (read; set with 5 BCD bytes)
+ *   26 00 / 01       the selected / unselected VFO's mode, data mode, filter (read: mm dd ff; set: mm [dd [ff]], dd 00 / 01; a filter
+ *                    left out = the VFO's own)
  *   1C 00            PTT: read 00 / 01; 01 = TX_ARM(mode of the receiver, power 14 0A) then PTT(on, heartbeat 500 ms), FB / FA after the
  *                    ACK; the heartbeat goes every 150 ms only while the link is up, the lease is held, the last CI-V byte came less than
  *                    15 s ago and PTT is wanted; 00 = PTT(off), TX_ABORT 200 ms later. Needs EXT_POL_CIVPTT (USB: always; WLAN civ_ptt=1)
@@ -18,8 +20,13 @@
  *   15 11 / 12 / 15  PO (0213 = 100 % of 10 W) / SWR (0000 1.0, 0048 1.5, 0080 2.0, 0120 3.0) / Vd (0013 = 10 V, 0241 = 16 V)
  *   14 0A            RF power 0000..0255 (RAM, clamped, default 0026 = 10 %); while keyed by this session it is sent at once
  *   19 00            ID: A4
- *   0F               split: read 00; set 00 FB, else FA
- *   07 00            VFO A: FB (VFO B / swap ...: FA)
+ *   0F               split: read 00 / 01; set 00 (off) / 01 (on): receive on the selected VFO, transmit on the unselected one (rtcore/vfo.c)
+ *   07               07 alone (VFO mode) FB; 07 00 / 01 select VFO A / B, 07 B0 exchange A and B, 07 A0 equalize (the unselected = the
+ *                    selected)
+ *   21 00            the RIT / dTX shift (one shift, as stock): 3 bytes - 10 Hz|1 Hz, 1 kHz|100 Hz (BCD), 00 + / 01 -; -9.999..+9.999 kHz
+ *   21 01 / 21 02    RIT / dTX on (01) / off (00), read and set
+ *                    (0.9, 20261218: 1C 00 01 with split transmits on the unselected VFO, with dTX at + the shift: the RT-core's
+ *                    vfo_tx_hz() at the key-up; the mode = the receiver's)
  *   anything else    FA */
 #include "rt.h"
 #include "api.h"
@@ -88,18 +95,27 @@ static int civ2api(int c, int data)
     }
     return m;
 }
-static int set_mode(struct ext_sess *s, int api, int fil)
+static int set_mode_v(struct ext_sess *s, int api, int fil, int vfo)
 {
-    struct o705_set_mode m = { (uint8_t)api, (uint8_t)fil, { 0, 0 } };
+    struct o705_set_mode m = { (uint8_t)api, (uint8_t)fil, { (uint8_t)vfo, 0 } };
     if (api < 0 || fil < 1 || fil > 3 || !ctrl(s)) return O705_EDENIED;
     return cmd(s, O705_MSG_SET_MODE, &m, sizeof m, 0);
 }
-static int set_freq(struct ext_sess *s, long hz)
+static int set_mode(struct ext_sess *s, int api, int fil) { return set_mode_v(s, api, fil, 0); }
+static int set_freq_v(struct ext_sess *s, long hz, int vfo)
 {
-    struct o705_set_freq f = { 0, { 0, 0, 0 }, 0 };
+    struct o705_set_freq f = { (uint8_t)vfo, { 0, 0, 0 }, 0 };
     if (hz < 0 || !ctrl(s)) return O705_EDENIED;
     f.hz = (uint32_t)hz;
     return cmd(s, O705_MSG_SET_FREQ, &f, sizeof f, 0);
+}
+static int set_freq(struct ext_sess *s, long hz) { return set_freq_v(s, hz, 0); }
+static int vfo_op(struct ext_sess *s, int op, int v, int32_t val)                      /* 0.9: VFO_OP (rtcore/vfo.c) */
+{
+    struct o705_vfo_op o;
+    if (!ctrl(s)) return O705_EDENIED;
+    memset(&o, 0, sizeof o); o.op = (uint8_t)op; o.v = (uint8_t)v; o.val = val;
+    return cmd(s, O705_MSG_VFO_OP, &o, sizeof o, 0);
 }
 
 /* ---- meters (IC-705 CI-V scales) */
@@ -207,16 +223,39 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
             }
         }
         break;
-    case 0x25:                                                                       /* selected VFO frequency */
-        if (dn < 1 || d[0] != 0x00 || !st) break;
-        if (dn == 1) { r[0] = 0x25; r[1] = 0x00; freq_bcd(r + 2, st->hz); reply(s, from, r, 7); return; }
-        if (dn == 6 && set_freq(s, freq_unbcd(d + 1, 5)) == O705_OK) { ok_(s, from); return; }
+    case 0x25:                                                                       /* selected (00) / unselected (01) VFO frequency */
+        if (dn < 1 || d[0] > 0x01 || !st) break;
+        if (dn == 1) { struct o705_vfo v; vfo_get(&v); r[0] = 0x25; r[1] = d[0]; freq_bcd(r + 2, d[0] ? v.uhz : st->hz); reply(s, from, r, 7); return; }
+        if (dn == 6 && set_freq_v(s, freq_unbcd(d + 1, 5), d[0]) == O705_OK) { ok_(s, from); return; }
         break;
-    case 0x26:                                                                       /* selected VFO mode, data, filter */
-        if (dn < 1 || d[0] != 0x00 || !st || st->mode >= sizeof api2civ) break;
-        if (dn == 1) { r[0] = 0x26; r[1] = 0x00; r[2] = api2civ[st->mode]; r[3] = (uint8_t)is_data(st->mode); r[4] = st->filter ? st->filter : 1; reply(s, from, r, 5); return; }
-        if (dn == 4 && d[2] <= 1 && set_mode(s, civ2api(d[1], d[2]), d[3] ? d[3] : (st->filter ? st->filter : 1)) == O705_OK) { ok_(s, from); return; }
-        break;
+    case 0x26: {                                                                     /* selected (00) / unselected (01) VFO mode, data, filter */
+        struct o705_vfo v; int m, fl;
+        if (dn < 1 || d[0] > 0x01 || !st) break;
+        vfo_get(&v);
+        m = d[0] ? v.umode : st->mode; fl = d[0] ? v.ufilter : st->filter;
+        if (fl < 1 || fl > 3) fl = 1;
+        if (m >= (int)sizeof api2civ) break;
+        if (dn == 1) { r[0] = 0x26; r[1] = d[0]; r[2] = api2civ[m]; r[3] = (uint8_t)is_data(m); r[4] = (uint8_t)fl; reply(s, from, r, 5); return; }
+        if (dn >= 2 && dn <= 4 && (dn < 3 || d[2] <= 1)
+            && set_mode_v(s, civ2api(d[1], dn >= 3 ? d[2] : 0), dn == 4 && d[3] ? d[3] : fl, d[0]) == O705_OK) { ok_(s, from); return; }
+        break; }
+    case 0x21: {                                                                     /* 0.9: RIT / dTX shift (00), RIT on (01), dTX on (02) */
+        struct o705_vfo v;
+        if (dn < 1 || d[0] > 0x02) break;
+        vfo_get(&v);
+        if (d[0] == 0x00) {
+            unsigned a = (unsigned)(v.shift_hz < 0 ? -v.shift_hz : v.shift_hz);
+            if (dn == 1) { r[0] = 0x21; r[1] = 0x00; r[2] = bcd(a % 100u); r[3] = bcd(a / 100u); r[4] = v.shift_hz < 0; reply(s, from, r, 5); return; }
+            if (dn == 4 && d[3] <= 1) {
+                int lo = unbcd(d[1]), hi = unbcd(d[2]);
+                if (lo < 0 || hi < 0) break;
+                if (vfo_op(s, O705_VOP_SHIFT, 0, (d[3] ? -1 : 1) * (hi * 100 + lo)) == O705_OK) { ok_(s, from); return; }
+            }
+            break;
+        }
+        if (dn == 1) { r[0] = 0x21; r[1] = d[0]; r[2] = (v.flags & (d[0] == 1 ? O705_SV_RIT : O705_SV_DTX)) ? 1 : 0; reply(s, from, r, 3); return; }
+        if (dn == 2 && d[1] <= 1 && vfo_op(s, d[0] == 1 ? O705_VOP_RIT : O705_VOP_DTX, d[1], 0) == O705_OK) { ok_(s, from); return; }
+        break; }
     case 0x1C:                                                                       /* PTT */
         if (dn < 1 || d[0] != 0x00) break;
         if (dn == 1) { r[0] = 0x1C; r[1] = 0x00; r[2] = tx_dbg_state == 2 ? 1 : 0; reply(s, from, r, 3); return; }
@@ -246,13 +285,16 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
     case 0x19:                                                                       /* ID */
         if (dn != 1 || d[0] != 0x00) break;
         r[0] = 0x19; r[1] = 0x00; r[2] = CIV_ADDR; reply(s, from, r, 3); return;
-    case 0x0F:                                                                       /* split */
-        if (dn == 0) { r[0] = 0x0F; r[1] = 0x00; reply(s, from, r, 2); return; }
-        if (dn == 1 && d[0] == 0x00) { ok_(s, from); return; }
+    case 0x0F:                                                                       /* split (0.9: rtcore/vfo.c) */
+        if (dn == 0) { r[0] = 0x0F; r[1] = (vfo_state_bits() & O705_SV_SPLIT) ? 0x01 : 0x00; reply(s, from, r, 2); return; }
+        if (dn == 1 && d[0] <= 0x01 && vfo_op(s, O705_VOP_SPLIT, d[0], 0) == O705_OK) { ok_(s, from); return; }
         break;
-    case 0x07:                                                                       /* VFO A */
-        if (dn == 1 && d[0] == 0x00) { ok_(s, from); return; }
+    case 0x07:                                                                       /* VFO mode / select / exchange / equalize (0.9) */
         if (dn == 0) { ok_(s, from); return; }
+        if (dn != 1) break;
+        if (d[0] <= 0x01 && vfo_op(s, O705_VOP_SELECT, d[0], 0) == O705_OK) { ok_(s, from); return; }
+        if (d[0] == 0xB0 && vfo_op(s, O705_VOP_SWAP, 0, 0) == O705_OK) { ok_(s, from); return; }
+        if (d[0] == 0xA0 && vfo_op(s, O705_VOP_EQUAL, 0, 0) == O705_OK) { ok_(s, from); return; }
         break;
     }
     fa(s, from);
@@ -296,4 +338,4 @@ void civ_poll(struct ext_sess *s)
         if (!c->ptt_want && tx_dbg_state) { int r = cmd(s, O705_MSG_TX_ABORT, 0, 0, 0); (void)r; }
     }
 }
-void civ_end(struct ext_sess *s) { (void)s; }
+void civ_end(struct ext_sess *s) { (void)s; vfo_xfc_drop(); }

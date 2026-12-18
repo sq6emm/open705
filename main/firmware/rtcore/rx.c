@@ -433,17 +433,20 @@ static int s_scale(uint32_t hz, int dbm10)                /* 0..255: S0 .. S9 = 
     return v < 0 ? 0 : v > 255 ? 255 : v;
 }
 
+/* 20261218 (split / RIT / XFC, rtcore/vfo.c): the receiver tunes at dial + vfo_rx_offset(dial); W.hz and EV_STATE.hz stay the dial */
+static uint32_t s_dial;                     /* the dial S.hz was tuned for */
+static uint32_t tuned(uint32_t dial) { int64_t v = (int64_t)dial + vfo_rx_offset(dial); return v < RX_HZ_MIN ? RX_HZ_MIN : v > RX_HZ_MAX ? RX_HZ_MAX : (uint32_t)v; }
 /* ------------------------------------------------------------------ state event */
 static void state_send(void)
 {
     struct o705_state s;
     int pre = rfp_preamp();
-    s.rx = R.rx; s.hz = R.on ? S.hz : W.hz; s.band_row = (uint8_t)band_of(s.hz); s.mode = W.api_mode; s.vfo = 0;
+    s.rx = R.rx; s.hz = R.on ? s_dial : W.hz; s.band_row = (uint8_t)band_of(s.hz); s.mode = W.api_mode; s.vfo = vfo_state_bits();   /* (0.9: O705_SV_*) */
     s.filter = R.on ? S.fil : W.fil; s.why = R.rx == O705_RX_FAILED ? R.why : 0;
     s.flags = (uint16_t)((W.muted ? O705_ST_MUTED : 0) | (pre == 1 ? O705_ST_PRE1 : pre == 2 ? O705_ST_PRE2 : 0) | (rfp_att() ? O705_ST_ATT : 0)
             | (R.tune_ok && R.on ? O705_ST_TUNED : 0) | (R.sq_open ? O705_ST_SQL_OPEN : 0) | (W.nb ? O705_ST_NB : 0) | (W.nr ? O705_ST_NR : 0)
             | (uint16_t)W.agc << 8 | (SC.on && R.on ? O705_ST_SCOPE : 0));
-    if (rt_event(O705_EV_STATE, &s, sizeof s)) R.state_dirty = 0;
+    if (rt_event(O705_EV_STATE, &s, sizeof s)) { R.state_dirty = 0; vfo_mark(); }
 }
 static void set_rx(int rx) { if (R.rx != rx) { R.rx = (uint8_t)rx; } R.state_dirty = 1; }
 
@@ -482,8 +485,8 @@ static int start(void)
     /* 2: PWRS (held while the receiver runs: the ADC keeps the set-up our FPGA writes at configuration) */
     if (!rails_get()) return fail_start(O705_RXW_RAILS, "%s", "PWRS refused by the rail interlock (SCTXS not low?)");
     /* 3: the RF front end of the frequency (its own PWRS reference) */
-    S.hz = W.hz;
-    rf_follow(W.hz);
+    S.hz = tuned(W.hz); s_dial = W.hz;
+    rf_follow(S.hz);
     if (!rfp_active()) { rails_put(); return fail_start(O705_RXW_RFPATH, "RF front end: %s", rfp_error()); }
     /* 4: FPGA (passive serial from RAM) + SHARC boot from RAM */
     dsp_touched = 1;
@@ -491,7 +494,7 @@ static int start(void)
     dl_init();
     /* 5: the settings -> the stock start-up block, identity, operate block (main/diag/m_ifdsp.c mif_start_with) */
     memset(&S, 0, sizeof S);
-    S.hz = W.hz; S.mode = W.mode; S.fil = W.fil; S.af = W.muted ? 0 : W.af; S.rf = W.rf; S.agc = W.agc;
+    S.hz = tuned(W.hz); S.mode = W.mode; S.fil = W.fil; S.af = W.muted ? 0 : W.af; S.rf = W.rf; S.agc = W.agc;
     S.nb = W.nb; S.nb_level = W.nb_level; S.nr = W.nr; S.nr_level = W.nr_level; S.route = 1; S.shape = -1; S.pitch = 600; S.tone_pct = cw_lvl;
     SC.on = 0;
     S.preamp = rfp_preamp() != 0;
@@ -583,12 +586,12 @@ static int apply(int hold)
  *      the stock retune with the hold (word 01 bit 0, the words, tuning, PLL lock wait, gate word). */
 uint32_t rx_tune_nco, rx_tune_full;
 static int diff_but13(void) { uint32_t t[NWORDS]; int n = 0; build(&S, t, ifd.w); for (int i = 0; i < NWORDS; i++) if (i != 1 && i != 4 && t[i] != ifd.w[i]) n++; return n; }
-static int set_freq(uint32_t hz)
+static int set_freq(uint32_t dial)
 {
     int r = chk(), row;
-    uint32_t old = S.hz;
+    uint32_t old = S.hz, hz = tuned(dial);                              /* (20261218: + RIT / XFC) */
     if (r != O705_OK) return r;
-    S.hz = hz;
+    S.hz = hz; s_dial = dial;
     row = rf_follow(hz);
     if (!rfp_active()) { R.why = O705_RXW_RFPATH; return O705_EIO; }
     if (row != RFP_T_ROW && !R.held && !diff_but13()
@@ -642,6 +645,19 @@ static int mute(int on)
 
 /* ------------------------------------------------------------------ the API */
 int rx_running(void) { return R.on; }
+uint32_t rx_dial_hz(void) { return W.hz; }                             /* 20261218 (rtcore/vfo.c): the selected VFO */
+int rx_dial_mode(void) { return W.api_mode; }
+int rx_dial_filter(void) { return W.fil; }
+uint32_t rx_tuned_hz(void) { return R.on ? S.hz : tuned(W.hz); }       /* where the receiver listens (tx.c give_back) */
+void rx_state_mark(void) { R.state_dirty = 1; }
+int rx_vfo_retune(void)                         /* vfo.c: the offset changed - the dial again with the new offset */
+{
+    int r;
+    if (!R.on) return O705_OK;
+    if (tx_rx_busy()) return O705_ESTATE;
+    r = set_freq(W.hz); R.state_dirty = 1;
+    return r;
+}
 void rx_bt_route(int route, unsigned lvl_pct)   /* 20261216v05 (btsvc.c): applied at the next rx_poll() pass (never while the transmitter holds the DSP) */
 {
     uint8_t r = (uint8_t)(route >= 0 && route <= 2 ? route : 0), l = (uint8_t)(lvl_pct > 100u ? 100u : lvl_pct);

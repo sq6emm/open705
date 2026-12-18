@@ -1648,6 +1648,90 @@ def t_data_mode():
     return bad
 
 
+# ---------------------------------------------------------------- 20261218 (API 0.9): split, dTX, XFC (rtcore/vfo.c; tx.c key_up / give_back)
+VFO_OP = 0x0130
+VOP = dict(SELECT=0, SWAP=1, EQUAL=2, SPLIT=3, RIT=4, DTX=5, SHIFT=6, XFC=7, QSPLIT=8)
+def vop(p, op, v=0, val=0): return p.call(VFO_OP, struct.pack("<BBxxi", VOP[op], v, val))
+def hold_hz(s): h = getattr(s.board.sub, "hold_bcd", None); return int(bytes(h).hex()) if h else None
+def w13(s): return s.board.ifdsp.p.get(0x13, 0) & 0xFFFFFF
+
+
+@test
+def t_split_key():
+    """20261218: split on (VFO_OP), VFO B 14.105 MHz (SET_FREQ vfo 1): a USB key-up transmits at 14.105 - the sub-CPU's hold frequency
+    (FD 30 after the FC 02 04 frames with the TX bit), the IF-DSP's word 13 = 141050 while keyed (the receiver's block at 14.100), the
+    TX frames of the 20 m row; un-key: the receiver back at 14.100 (word 13, the last FPGA tuning word through FD 15) and EV_STATE never
+    left the dial; split / dTX / the shift refused while keyed (ESTATE), XFC taken; the carrier (TUNE) in split at 14.105 too; dTX -500 Hz
+    -> 14.0995 in simplex; the time-out and the interlocks unchanged (no violation)"""
+    s, p = session(); bad = []; b = s.board
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); enable(p); s.run_for(0.3)
+    ok(vop(p, "SPLIT", 1)[0] == F.OK and p.call(F.SET_FREQ, F.freq(14105000, vfo=1))[0] == F.OK, "split on, VFO B 14.105", bad)
+    s.run_for(0.3)
+    ok(w13(s) == 141000 and rxrig.app_state(s)["hz"] == HZ, "split alone moved the receiver: word 13 %d" % w13(s), bad)
+    st, d, _ = arm(p, mode=API_MODE["USB"]); ok(st == F.OK, "ARM USB: %s %s" % (st, d), bad)
+    st, d, _ = ptt(p, 1); ok(st == F.OK and sctxs(s), "PTT on in split: %s %s %s" % (st, d, s.ram_log()[-400:]), bad)
+    ok(hold_hz(s) == 14105000 and w13(s) == 141050 and b.pa.mw() >= 0, "keyed at hold %s word 13 %d (want 14105000 / 141050)" % (hold_hz(s), w13(s)), bad)
+    ok(vop(p, "SPLIT", 0)[0] == F.ESTATE and vop(p, "DTX", 1)[0] == F.ESTATE and vop(p, "SHIFT", 0, 100)[0] == F.ESTATE, "VFO_OP while keyed not ESTATE", bad)
+    ok(vop(p, "XFC", 1)[0] == F.OK and vop(p, "XFC", 0)[0] == F.OK, "XFC while keyed", bad)
+    ok(p.call(F.SET_FREQ, F.freq(14106000, vfo=1))[0] == F.ESTATE, "VFO B retuned while keyed", bad)
+    st, d, _ = ptt(p, 0); s.run_for(0.6)
+    ok(st == F.OK and not sctxs(s) and w13(s) == 141000 and b.sub.fp_words[-1] == HZ and rxrig.app_state(s)["hz"] == HZ,
+       "un-key: SCTXS %s word 13 %d fp %s EV_STATE %d" % (sctxs(s), w13(s), b.sub.fp_words[-1:], rxrig.app_state(s)["hz"]), bad)
+    p.call(F.TX_ABORT); s.run_for(0.2)
+    st, d, _ = arm(p); ok(st == F.OK, "ARM TUNE: %s" % st, bad)
+    st, d, _ = ptt(p, 1); ok(st == F.OK and sctxs(s) and hold_hz(s) == 14105000 and w13(s) == 141050, "TUNE in split: %s hold %s word 13 %d" % (st, hold_hz(s), w13(s)), bad)
+    ptt(p, 0); p.call(F.TX_ABORT); s.run_for(0.6)
+    ok(vop(p, "SPLIT", 0)[0] == F.OK and vop(p, "SHIFT", 0, -500)[0] == F.OK and vop(p, "DTX", 1)[0] == F.OK, "dTX -500", bad)
+    s.run_for(0.3)
+    ok(w13(s) == 141000, "dTX moved the receiver: %d" % w13(s), bad)
+    arm(p, mode=API_MODE["USB"]); st, d, _ = ptt(p, 1)
+    ok(st == F.OK and hold_hz(s) == 14099500 and w13(s) == 140995, "dTX key-up: hold %s word 13 %d" % (hold_hz(s), w13(s)), bad)
+    ptt(p, 0); p.call(F.TX_ABORT); s.run_for(0.6)
+    ok(w13(s) == 141000 and not sctxs(s), "after dTX: word 13 %d" % w13(s), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_split_xfc():
+    """20261218: XFC (VFO_OP XFC, the key's PRESS / RELEASE in the application) - split on, VFO B 14.110: held = the receiver at 14.110 (word
+    13, the FPGA tuning word) while EV_STATE.hz stays 14.100 and EV_STATE.vfo has O705_SV_XFC; released = 14.100; a VFO B change while held
+    retunes the receiver at once; simplex with RIT +300: held = the dial (the stock RIT monitor); never a transmit word"""
+    s, p = session(); bad = []; b = s.board
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(0.3)
+    vop(p, "SPLIT", 1); p.call(F.SET_FREQ, F.freq(14110000, vfo=1)); s.run_for(0.3)
+    vb = lambda: s.m.mem(s.syms["app_m"] + 95, 1)[0]
+    ok(vop(p, "XFC", 1)[0] == F.OK, "XFC on", bad); s.run_for(0.4)
+    ok(w13(s) == 141100 and b.sub.fp_words[-1] == 14110000 and rxrig.app_state(s)["hz"] == HZ and vb() & 0x10, "XFC held: word 13 %d fp %s EV_STATE %d bits %02x" % (w13(s), b.sub.fp_words[-1:], rxrig.app_state(s)["hz"], vb()), bad)
+    p.call(F.SET_FREQ, F.freq(14111000, vfo=1)); s.run_for(0.4)
+    ok(w13(s) == 141110, "VFO B moved while XFC held: word 13 %d" % w13(s), bad)
+    vop(p, "XFC", 0); s.run_for(0.4)
+    ok(w13(s) == 141000 and not vb() & 0x10, "XFC released: word 13 %d" % w13(s), bad)
+    vop(p, "SPLIT", 0); vop(p, "SHIFT", 0, 300); vop(p, "RIT", 1); s.run_for(0.4)
+    ok(w13(s) == 141003, "RIT +300: word 13 %d" % w13(s), bad)
+    vop(p, "XFC", 1); s.run_for(0.4); a = w13(s); vop(p, "XFC", 0); s.run_for(0.4)
+    ok(a == 141000 and w13(s) == 141003, "RIT monitor: held %d, released %d" % (a, w13(s)), bad)
+    ok(not bit23_words(s) and not sctxs(s), "transmit seen: %s" % hx(bit23_words(s)), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_split_breakin():
+    """20261218: CW semi break-in with split - VFO A 14.030 CW (receive), VFO B 14.032 CW, split on: the paddle keys the transmitter from ARMED
+    at 14.032 (the hold frequency), the elements keep their timing, back to ARMED and the receiver at 14.030 after the hang time"""
+    s, p, st, d = cw_session(30); bad = []
+    ok(st == F.OK, "ARM CW break-in: %s %s" % (st, d), bad)
+    ok(p.call(F.SET_FREQ, F.freq(14032000, vfo=1))[0] == F.OK and vop(p, "SPLIT", 1)[0] == F.OK, "split, VFO B 14.032", bad)
+    on, mk, t0, t_off = bk_over(s, p)
+    ok(on and len(mk) >= 3 and hold_hz(s) == 14032000, "break-in in split: ON %s, %d elements, hold %s" % (on, len(mk), hold_hz(s)), bad)
+    el_check(mk, "split break-in", bad)
+    s.run_for(0.6)
+    ok(not sctxs(s) and w13(s) == 140300 and u8(s, "tx_dbg_state") == 1, "after: SCTXS %s word 13 %d state %d" % (sctxs(s), w13(s), u8(s, "tx_dbg_state")), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
 if __name__ == "__main__":
     import json, time
     names = sys.argv[1:] or list(TESTS)

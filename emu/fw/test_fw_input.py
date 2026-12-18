@@ -111,7 +111,7 @@ def t_dial_knobs():
 
 @test
 def t_keys_touch():
-    """panel keys: MENU opens MENU, EXIT goes back, M.SCOPE toggles SCOPE, SCAN says "SCAN not available yet", VOX and RIT held say
+    """panel keys: MENU opens MENU, EXIT goes back, M.SCOPE toggles SCOPE, SCAN says "SCAN not available yet", VOX says
     "TX disabled" (rad_tx_presses) and nothing transmits; MULTI outside a list = the MULTI pop-up (v24); POWER short =
     its message, held 2 s = "not in this build" (the radio keeps running); MULTI turns / push in BAND (band change), MENU, GROUP,
     CHOICE (Display > Theme taken at once, push = OK; leaving the menu commits by SETTINGS_PUT); touch: BAND tile, MODE key cycles
@@ -133,9 +133,11 @@ def t_keys_touch():
     U.key(s, U.K_VOX)
     ok(s.u32("rad_tx_presses") == tx0 and U.msg(s) == "VOX not available yet", "VOX (v12: not a TX key): presses %d msg %r" % (s.u32("rad_tx_presses"), U.msg(s)), bad)
     U.key(s, U.K_RIT)
-    ok(U.msg(s) == "RIT not available yet" and s.u32("rad_tx_presses") == tx0, "RIT short: msg %r" % U.msg(s), bad)
+    ok(U.msg(s) == "RIT +0.00" and s.u32("rad_rit") == 1 and s.u32("rad_tx_presses") == tx0, "RIT short (20261218: RIT on): msg %r" % U.msg(s), bad)
     U.key(s, U.K_RIT, hold=1.0)
-    ok(s.u32("rad_tx_presses") == tx0 and U.msg(s) == "dTX not available yet", "RIT held (dTX): presses %d msg %r" % (s.u32("rad_tx_presses"), U.msg(s)), bad)
+    ok(s.u32("rad_tx_presses") == tx0 and U.msg(s) == "RIT/dTX +0.00" and s.u32("rad_dtx") == 1, "RIT held (20261218: dTX on): presses %d msg %r" % (s.u32("rad_tx_presses"), U.msg(s)), bad)
+    U.key(s, U.K_RIT); U.key(s, U.K_RIT, hold=1.0)                 # (both off again: MULTI tunes below)
+    ok(s.u32("rad_rit") == 0 and s.u32("rad_dtx") == 0 and U.msg(s) == "dTX off", "RIT / dTX off: msg %r" % U.msg(s), bad)
     U.tap(s, 454, 11)                                               # v12: the status bar's TX key, TX not enabled (power-on)
     ok(s.u32("rad_tx_presses") == tx0 + 1 and U.msg(s).startswith("TX disabled: not enabled"), "TX key: presses %d msg %r" % (s.u32("rad_tx_presses"), U.msg(s)), bad)
     U.key(s, U.K_MULTI)                                             # (v24: the MULTI pop-up - t_v24_keys; EXIT closes it)
@@ -282,7 +284,7 @@ def t_v24_keys():
     ok(U.screen(s) == "MAIN", "FUNCTION again: %s" % U.screen(s), bad)
     # QUICK
     U.key(s, U.K_QUICK)
-    ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 13 and U.row(s, 0).startswith("MENU > QUICK (1/2)") and U.row(s, 1).startswith("RF power"),
+    ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 13 and U.row(s, 0).startswith("MENU > QUICK (1/3)") and U.row(s, 1).startswith("RF power"),
        "QUICK: %s grp %d rows %r %r" % (U.screen(s), s.u32("set_grp"), U.row(s, 0), U.row(s, 1)), bad)
     res["quick_rows"] = U.rows(s)[:6]
     U.key(s, U.K_QUICK)
@@ -475,6 +477,52 @@ def t_home_keys():
     U.key(s, U.K_MENU)
     ok(U.screen(s) == "MENU", "MENU short: %s" % U.screen(s), bad)
     U.key(s, U.K_EXIT)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+# ---------------------------------------------------------------- 20261218 (API 0.9): the RIT / dTX key, MULTI as the RIT knob, XFC, SPLIT
+@test
+def t_rit_xfc_keys():
+    """20261218 (stock IC-705, Basic manual 2-1 / 2-7 / 4-2 / 4-10): RIT key = RIT on (rad_rit, the receiver at dial + shift); MULTI turned
+    (pop-up closed) = the shift, 10 Hz a detent (+5 -> +50 Hz: the FPGA tuning word dial + 50, the dial / rad_hz unchanged); MULTI held = CLR
+    (shift 0); RIT key again = off; RIT held = dTX on / off; MENU > Receiver SPLIT / QUICK (Quick split: VFO B = the dial + SPLIT offset,
+    split on); XFC held in split = the receiver on VFO B and the dial tunes VFO B (rad_other), released = back; no transmit"""
+    s = U.session(settle=1.0); bad = []; b = s.board
+    f0 = hz(s)
+    U.key(s, U.K_RIT)
+    ok(s.u32("rad_rit") == 1 and "RIT" in s.m.mem(s.syms["rad_msg"], 40).split(b"\0")[0].decode(), "RIT key: rad_rit %d" % s.u32("rad_rit"), bad)
+    U.multi(s, 5); s.run_for(0.3)
+    ok(U.i32(s, "rad_rit_hz") == 50 and b.sub.fp_words[-1] == f0 + 50 and hz(s) == f0, "MULTI +5 with RIT: shift %d fp %s dial %d" % (U.i32(s, "rad_rit_hz"), b.sub.fp_words[-1:], hz(s)), bad)
+    U.key(s, U.K_MULTI, hold=0.9)
+    s.run_for(0.3)
+    ok(U.i32(s, "rad_rit_hz") == 0 and b.sub.fp_words[-1] == f0 and s.u32("rad_mpop") == 0, "MULTI held = CLR: shift %d fp %s pop-up %d" % (U.i32(s, "rad_rit_hz"), b.sub.fp_words[-1:], s.u32("rad_mpop")), bad)
+    U.key(s, U.K_RIT)
+    ok(s.u32("rad_rit") == 0, "RIT key again: %d" % s.u32("rad_rit"), bad)
+    U.key(s, U.K_RIT, hold=0.9)
+    ok(s.u32("rad_dtx") == 1 and s.u32("rad_rit") == 0, "RIT held = dTX on: dtx %d rit %d" % (s.u32("rad_dtx"), s.u32("rad_rit")), bad)
+    U.key(s, U.K_RIT, hold=0.9)
+    ok(s.u32("rad_dtx") == 0, "RIT held again = dTX off: %d" % s.u32("rad_dtx"), bad)
+    U.multi(s, 1)
+    ok(hz(s) != f0 or s.u32("rad_mpop") == 0, "MULTI with RIT / dTX off tunes again", bad)
+    U.dial(s, 0); f0 = hz(s)
+    # Quick split from the QUICK list (row "Quick split"), XFC
+    U.key(s, U.K_QUICK); U.multi(s, 10)
+    rows = U.rows(s)
+    ok(U.screen(s) == "GROUP" and rows[0].startswith("MENU > QUICK (3/3)") and rows[1].startswith("SPLIT") and rows[2].startswith("Quick split"), "QUICK page 3: %r" % rows[:3], bad)
+    U.multi(s, 1); U.key(s, U.K_MULTI); s.run_for(0.3)                # MULTI push on "Quick split"
+    other = struct.unpack("<I", s.m.mem(s.syms["rad_other"], 4))[0]
+    ok(s.u32("rad_split") == 1 and other == f0 and rxrig.app_state(s)["hz"] == f0, "quick split (offset 0): split %d VFO B %d dial %d" % (s.u32("rad_split"), other, f0), bad)
+    U.key(s, U.K_QUICK)
+    s.board.sub.set_keys(1 << U.K_XFC); s.run_for(0.4)
+    ok(s.u32("rad_xfc") == 1, "XFC pressed: %d" % s.u32("rad_xfc"), bad)
+    U.dial(s, 5)
+    other = struct.unpack("<I", s.m.mem(s.syms["rad_other"], 4))[0]
+    ok(other == f0 + 5 * s.u32("rad_step") and hz(s) == f0 and b.sub.fp_words[-1] == other, "dial with XFC held tunes VFO B: other %d dial %d fp %s" % (other, hz(s), b.sub.fp_words[-1:]), bad)
+    s.board.sub.set_keys(0); s.run_for(0.5)
+    ok(s.u32("rad_xfc") == 0 and b.sub.fp_words[-1] == f0, "XFC released: %d fp %s" % (s.u32("rad_xfc"), b.sub.fp_words[-1:]), bad)
+    s.m.call("rad_split_set", 0); s.run_for(0.4)
+    ok(s.u32("rad_split") == 0, "split off", bad)
     U.sane(s, bad)
     return dict(passed=not bad, bad=bad)
 

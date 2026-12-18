@@ -101,10 +101,10 @@ def t_ping_ack():
     st, d, ans = p.call(F.PING); ok(st == F.OK and not ans, "PING: %s %s" % (st, ans), bad)
     st, d, ans = p.call(F.CAPS_GET)
     caps = struct.unpack("<IIIHBB", ans[0][2]) if ans and ans[0][0] == F.EV_CAPS else None
-    ok(st == F.OK and caps and caps[0] == 30000 and caps[1] == 470000000 and caps[3] == 0x0008, "CAPS: %s %s" % (st, caps), bad)
+    ok(st == F.OK and caps and caps[0] == 30000 and caps[1] == 470000000 and caps[3] == 0x0009, "CAPS: %s %s" % (st, caps), bad)
     st, d, ans = p.call(F.HELLO, F.hello())
     h = ans[0][2] if ans and ans[0][0] == F.EV_HELLO else b""
-    ok(st == F.OK and h[:4] == struct.pack("<HH", 0x0008, 1) and re.match(rb"fw 20[0-9]{6}v[0-9]{2} ", h[4:]), "HELLO: %s %r" % (st, h), bad)
+    ok(st == F.OK and h[:4] == struct.pack("<HH", 0x0009, 1) and re.match(rb"fw 20[0-9]{6}v[0-9]{2} ", h[4:]), "HELLO: %s %r" % (st, h), bad)
     seqs = [sq for ty, sq, pl in p.events]
     ok(seqs == sorted(seqs) and len(set(seqs)) == len(seqs), "event seqs not increasing: %s" % seqs, bad)
     sane(s, bad)
