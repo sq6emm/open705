@@ -1,27 +1,28 @@
 # 06 Direct frequency entry - docs/ui_ref/FreqEntry.dc.html halved: type the number, then MHz / kHz (ENTER = MHz)
+# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): header + rule; left the typed text and the result (captions 11 px dim), the message
+# line 11 px accent; the pad on the right (4 x 4 keys 54 x 44, x 236 / 296 / 356 / 416, y 28 / 78 / 128 / 178); the key row y 226..270
 screen FREQ
-label  title  0   0  480 24 text="F-INP  direct frequency entry" fg=accent
-sep    s1     0   24 480 1
-label  lt     8   30 220 14 text=TYPED fg=dim font=small
-label  typed  8   44 224 30 bind=entry font=big
-label  lw     8   90 220 14 text="WILL TUNE TO (MHz)" fg=dim font=small
-label  tune   8   104 224 24 bind=entry.tune fg=accent font=big
-label  msg    8   140 224 40 bind=msg fg=dim font=small
-key    p00    240 28  55 47 text="7" tap=entry.digit:7
-key    p01    299 28  55 47 text="8" tap=entry.digit:8
-key    p02    358 28  55 47 text="9" tap=entry.digit:9
-key    p03    417 28  55 47 text="MHz" tap=entry.unit:1000000
-key    p10    240 79  55 47 text="4" tap=entry.digit:4
-key    p11    299 79  55 47 text="5" tap=entry.digit:5
-key    p12    358 79  55 47 text="6" tap=entry.digit:6
-key    p13    417 79  55 47 text="kHz" tap=entry.unit:1000
-key    p20    240 130 55 47 text="1" tap=entry.digit:1
-key    p21    299 130 55 47 text="2" tap=entry.digit:2
-key    p22    358 130 55 47 text="3" tap=entry.digit:3
-key    p23    417 130 55 47 text="DEL" tap=entry.del
-key    p30    240 181 55 47 text="." tap=entry.dot
-key    p31    299 181 55 47 text="0" tap=entry.digit:0
-key    p32    358 181 55 47 text="CLR" tap=entry.clr
-key    p33    417 181 55 47 text="ENTER" tap=entry.enter font=label
-sep    s2     0   234 480 1
-key    k1     4   238 75 32 text=BACK tap=back
+label  title  8   0  464 22 text="F-INP  direct frequency entry" fg=accent
+sep    s1     0   22 480 1
+label  lt     8   28 220 14 text=TYPED fg=dim font=small
+label  typed  8   42 220 30 bind=entry font=big
+label  lw     8   84 220 14 text="WILL TUNE TO (MHz)" fg=dim font=small
+label  tune   8   98 220 24 bind=entry.tune fg=accent font=big
+label  msg    8   130 220 40 bind=msg fg=accent font=small
+key    p00    236 28  54 44 text="7" tap=entry.digit:7
+key    p01    296 28  54 44 text="8" tap=entry.digit:8
+key    p02    356 28  54 44 text="9" tap=entry.digit:9
+key    p03    416 28  56 44 text="MHz" tap=entry.unit:1000000
+key    p10    236 78  54 44 text="4" tap=entry.digit:4
+key    p11    296 78  54 44 text="5" tap=entry.digit:5
+key    p12    356 78  54 44 text="6" tap=entry.digit:6
+key    p13    416 78  56 44 text="kHz" tap=entry.unit:1000
+key    p20    236 128 54 44 text="1" tap=entry.digit:1
+key    p21    296 128 54 44 text="2" tap=entry.digit:2
+key    p22    356 128 54 44 text="3" tap=entry.digit:3
+key    p23    416 128 56 44 text="DEL" tap=entry.del
+key    p30    236 178 54 44 text="." tap=entry.dot
+key    p31    296 178 54 44 text="0" tap=entry.digit:0
+key    p32    356 178 54 44 text="CLR" tap=entry.clr
+key    p33    416 178 56 44 text="ENTER" tap=entry.enter font=label style=ctx
+key    k1     8   226 72 44 text=BACK tap=back

@@ -3,13 +3,15 @@
 # (bind kbd.key:N). SHIFT: one capital, tapped again (or held) = caps lock, again = off; on the symbol pages it switches 123 <-> #+=.
 # 123 / ABC = letters <-> symbols. SHOW / HIDE: a password in clear / masked (other fields: CLR). OK checks the field's limits
 # (refused: the message, the keyboard stays); CANCEL or EXIT = nothing changed.
+# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): the common header (title 14 px accent at x 8, the count 11 px dim right, rule at
+# y 22), the text a field, the message line 11 px accent; the keys keep their dense grid (2 px margins, 4 px gaps: 10 keys a row) - chips
 screen KBD
-label  title  0   0  330 22 bind=edit.name fg=accent
-label  count  330 0  146 22 bind=kbd.count fg=dim align=r
+label  title  8   0  322 22 bind=edit.name fg=accent
+label  count  330 0  142 22 bind=kbd.count fg=dim align=r font=small
 sep    s1     0   22 480 1
-label  text   4   25 376 24 bind=kbd.text font=big bd=line
-label  msg    4   50 376 14 bind=msg fg=dim font=small
-key    show   384 25 92  38 bind=kbd.show on=kbd.show tap=kbd.show font=label
+label  text   2   26 378 24 bind=kbd.text font=big bd=line
+label  msg    8   50 372 14 bind=msg fg=accent font=small
+key    show   384 26 94  38 bind=kbd.show on=kbd.show tap=kbd.show font=label
 key    c0     2   66  44  46 bind=kbd.key:0 tap=kbd.key:0
 key    c1     50  66  44  46 bind=kbd.key:1 tap=kbd.key:1
 key    c2     98  66  44  46 bind=kbd.key:2 tap=kbd.key:2

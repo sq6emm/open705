@@ -1,11 +1,12 @@
 # the items of one setting group (a list: tap a row = its editor or its action; MULTI = select, push = open)
+# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): header y 0..22 + rule, the list y 28..223 (5 rows, 39 px), the key row y 226..270
 screen GROUP
-label  path   0   0  340 30 bind=menu.path fg=accent font=big tap=back
-label  page   340 0  136 30 bind=page fg=dim align=r
-list   l      2   32 476 200 rows=5 font=label
-sep    s2     0   234 480 1
-key    k1     4   238 75 32 text=BACK tap=back
-key    k2     83  238 75 32 text="< PAGE" tap=menu.prev
-key    k3     162 238 75 32 text="PAGE >" tap=menu.next
-key    k4     241 238 75 32 text=SAVE tap=cfg.save
-key    k5     320 238 156 32 text=MENU tap=menu
+label  path   8   0  340 22 bind=menu.path fg=accent tap=back
+label  page   348 0  124 22 bind=page fg=dim align=r font=small
+sep    s1     0   22 480 1
+list   l      8   28 464 195 rows=5 font=label
+key    k1     8   226 72 44 text=BACK tap=back
+key    k2     86  226 72 44 text="< PAGE" tap=menu.prev
+key    k3     164 226 72 44 text="PAGE >" tap=menu.next
+key    k4     242 226 72 44 text=SAVE tap=cfg.save
+key    k5     320 226 152 44 text=MENU tap=menu

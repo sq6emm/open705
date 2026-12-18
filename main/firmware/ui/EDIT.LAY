@@ -1,13 +1,14 @@
 # one value: big - / + keys (and < > for a digit or a character), MULTI turns, MULTI push = OK; CANCEL = the value before
+# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): header y 0..22 + rule, the value field, the hint (11 px dim), the editing keys
+# y 104..220, the key row y 226..270 (2 columns x 8 / 243, 229 wide)
 screen EDIT
-label  name   0   0  480 26 bind=edit.name fg=accent
-sep    s1     0   26 480 1
-label  value  4   34 472 50 bind=edit.value font=huge align=c bd=line
-label  help   4   88 472 20 bind=edit.help fg=dim align=c
-key    dec    4   114 150 112 text=- font=huge tap=edit.dec
-key    left   160 114 76 112 text=< tap=edit.left
-key    right  244 114 76 112 text=> tap=edit.right
-key    inc    326 114 150 112 text=+ font=huge tap=edit.inc
-sep    s2     0   234 480 1
-key    cancel 4   238 232 32 text=CANCEL tap=edit.cancel
-key    ok     244 238 232 32 text=OK tap=edit.ok style=ctx
+label  name   8   0  464 22 bind=edit.name fg=accent
+sep    s1     0   22 480 1
+label  value  8   28 464 50 bind=edit.value font=huge align=c bd=line
+label  help   8   80 464 20 bind=edit.help fg=dim align=c font=small
+key    dec    8   104 150 116 text=- font=huge tap=edit.dec
+key    left   164 104 73 116 text=< tap=edit.left
+key    right  243 104 73 116 text=> tap=edit.right
+key    inc    322 104 150 116 text=+ font=huge tap=edit.inc
+key    cancel 8   226 229 44 text=CANCEL tap=edit.cancel
+key    ok     243 226 229 44 text=OK tap=edit.ok style=ctx

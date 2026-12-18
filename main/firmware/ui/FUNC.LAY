@@ -1,20 +1,21 @@
 # v24: the FUNCTION key - one-tap functions (tap a tile, or MULTI turn = select + MULTI push = run); FUNCTION again / EXIT / BACK = back
 # 20261216v05 (owner: in FUNCTION the tile labels should be bigger): the tiles font=big = the name big, the state in the label font
+# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): header + rule, the tiles on the 5-column grid (x 8 / 102 / 196 / 290 / 384, 88 wide,
+# rows y 28 / 128, 94 high), a function that is on marked as in use (shade, accent ring and name), the key row y 226..270
 screen FUNC
-label  title  0   0  480 24 text="FUNCTION   (tap here: back)" fg=accent tap=back
-sep    s1     0   24 480 1
-tile   f0    2   30  92 98 bind=fn.tile:0 tap=fn.go:0 font=big
-tile   f1    98  30  92 98 bind=fn.tile:1 tap=fn.go:1 font=big
-tile   f2    194 30  92 98 bind=fn.tile:2 tap=fn.go:2 font=big
-tile   f3    290 30  92 98 bind=fn.tile:3 tap=fn.go:3 font=big
-tile   f4    386 30  92 98 bind=fn.tile:4 tap=fn.go:4 font=big
-tile   f5    2   132 92 98 bind=fn.tile:5 tap=fn.go:5 font=big
-tile   f6    98  132 92 98 bind=fn.tile:6 tap=fn.go:6 font=big
-tile   f7    194 132 92 98 bind=fn.tile:7 tap=fn.go:7 font=big
-tile   f8    290 132 92 98 bind=fn.tile:8 tap=fn.go:8 font=big
-tile   f9    386 132 92 98 bind=fn.tile:9 tap=fn.go:9 font=big
-sep    s2     0   234 480 1
-key    k1     4   238 75 32 text=BACK tap=back
-key    k2     83  238 75 32 text=QUICK tap=quick
-key    k3     162 238 75 32 text=MENU tap=menu
-key    k4     241 238 75 32 text=SCOPE tap=scope
+label  title  8   0  464 22 text="FUNCTION   (tap here: back)" fg=accent tap=back
+sep    s1     0   22 480 1
+tile   f0    8   28  88 94 bind=fn.tile:0 tap=fn.go:0 font=big
+tile   f1    102 28  88 94 bind=fn.tile:1 tap=fn.go:1 font=big
+tile   f2    196 28  88 94 bind=fn.tile:2 tap=fn.go:2 font=big
+tile   f3    290 28  88 94 bind=fn.tile:3 tap=fn.go:3 font=big
+tile   f4    384 28  88 94 bind=fn.tile:4 tap=fn.go:4 font=big
+tile   f5    8   128 88 94 bind=fn.tile:5 tap=fn.go:5 font=big
+tile   f6    102 128 88 94 bind=fn.tile:6 tap=fn.go:6 font=big
+tile   f7    196 128 88 94 bind=fn.tile:7 tap=fn.go:7 font=big
+tile   f8    290 128 88 94 bind=fn.tile:8 tap=fn.go:8 font=big
+tile   f9    384 128 88 94 bind=fn.tile:9 tap=fn.go:9 font=big
+key    k1     8   226 72 44 text=BACK tap=back
+key    k2     86  226 72 44 text=QUICK tap=quick
+key    k3     164 226 72 44 text=MENU tap=menu
+key    k4     242 226 72 44 text=SCOPE tap=scope

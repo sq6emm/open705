@@ -20,7 +20,7 @@ static uint32_t hashi(uint32_t h, int v) { return (h ^ (uint32_t)v) * 16777619u;
 /* text in a box: anti-aliased (m_font.c uf_*), the block cap height + the deepest descender centred, clipped to the widget */
 static void text_in(const struct uiw *w, int x, int y, int wd, int h, const char *s, uint16_t fg, int font, int align)
 {
-    int f = font == F_BOLD ? UF_BOLD : font >= F_SEGL ? F_LABEL : font, tw = uf_width(f, s), base;
+    int f = font == F_BOLD ? UF_BOLD : font == F_BOLDL ? UF_LB : font >= F_SEGL ? F_LABEL : font, tw = uf_width(f, s), base;
     if (align == 1) x += (wd - tw) / 2; else if (align == 2) x += wd - tw - 2; else x += 2;
     base = y + (h - uf_cap(f) - uf_gdesc(f)) / 2 + uf_cap(f);
     if (w) uf_clip(w->x, w->y, w->x + w->w, w->y + w->h);
@@ -29,6 +29,45 @@ static void text_in(const struct uiw *w, int x, int y, int wd, int h, const char
 }
 static void small_at(int x, int y_top, const char *s, uint16_t fg) { uf_text(F_SMALL, x, y_top + uf_cap(F_SMALL), fg, UF_BLEND, s); }
 static uint16_t back(const struct uiw *w) { return w->bg == UI_NONE ? ui_pal[K_BG] : PC(w->bg); }
+
+/* ---------------------------------------------------------------- 20261218: the shared touch-surface style (docs/UI_CONSISTENCY.md)
+ * Every touch surface - value chip, key, tile, list row - is the home screen's chip: a rounded rectangle (radius UI_R) in its fill
+ * (`sel` by default), no frame. Its state is marked the same way everywhere:
+ *   SURF_ON   in use / open / on: `shade` fill, a 2 px `accent` ring, the caption in `accent` (the mode in use, the open sheet's chip,
+ *             SHIFT on, a function that is on)
+ *   SURF_SEL  the MULTI selection: the fill, a 1 px `dim` ring
+ * The caption is bold: 19 px (big_b), 14 px bold (label_b) when it does not fit or the widget asks for the label size. */
+enum { SURF_NORMAL, SURF_ON, SURF_SEL };
+static void surface(const struct uiw *w, int state, uint16_t fill)
+{
+    if (state == SURF_ON) {
+        aa_rrect(w->x, w->y, w->w, w->h, UI_R, ui_pal[K_SHADE], ui_pal[K_ACCENT], ui_pal[K_BG]);
+        aa_rrect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, UI_R - 1, ui_pal[K_SHADE], ui_pal[K_ACCENT], ui_pal[K_ACCENT]);
+    } else if (w->bd != UI_NONE) {                                  /* a layout's own ring (2 px, as the chips of the sheets) */
+        aa_rrect(w->x, w->y, w->w, w->h, UI_R, fill, PC(w->bd), ui_pal[K_BG]);
+        aa_rrect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, UI_R - 1, fill, PC(w->bd), PC(w->bd));
+    } else aa_rrect(w->x, w->y, w->w, w->h, UI_R, fill, state == SURF_SEL ? (int32_t)ui_pal[K_DIM] : -1, ui_pal[K_BG]);
+}
+static int caption_font(const char *t, int room, int big)       /* big: 19 px bold unless too wide; else 14 px bold */
+{
+    return big && uf_width(UF_BOLD, t) <= room ? F_BOLD : F_BOLDL;
+}
+/* a row of keys (the same y and height, the default caption font, not chips) has ONE caption size: 19 px bold when every caption of
+ * the row fits, else 14 px bold for all (worked out when a key is drawn) */
+static int row_caption_font(const struct uiw *w, const char *t)
+{
+    const struct uiscr *s = &ui_scr[ui_cur];
+    if (uf_width(UF_BOLD, t) > w->w - 8) return F_BOLDL;
+    for (int i = 0; i < s->n; i++) {
+        const struct uiw *k = &s->w[i]; char b[48], c[96];
+        if (k == w || k->type != W_KEY || k->y != w->y || k->h != w->h || k->font != F_BIG || (k->flags & UIF_CHIP)) continue;
+        b[0] = 0;
+        if (k->bind > B_TEXT) ui_bind_text(k->bind, k->barg, b, sizeof b);
+        snprintf_(c, sizeof c, "%s%s", k->text, b);
+        if (uf_width(UF_BOLD, c) > k->w - 8) return F_BOLDL;
+    }
+    return F_BOLD;
+}
 
 /* ---------------------------------------------------------------- 7-segment frequency */
 struct dg { int h, w, p, dot, t; };
@@ -678,11 +717,15 @@ void ui_draw_widget(const struct uiw *cw, int full)
             int i = page + k, rh = w->h / w->rows, y = w->y + k * rh;
             if (i >= n) continue;
             rad_menu_val(i, b, sizeof b);
-            aa_rrect(w->x, y, w->w, rh - 4, 3, i == rad_sel ? ui_pal[K_SEL] : PC(w->bg), ui_pal[K_KEYB], ui_pal[K_BG]);
-            if (rad_menu_cur(i)) text_in(w, w->x + 4, y, w->w - 30, rh - 4, rad_menu_item(i), ui_pal[K_CUR], F_BOLD, 0);   /* (v08: current value: accent + bold) */
-            else text_in(w, w->x + 4, y, w->w - 30, rh - 4, rad_menu_item(i), ui_pal[K_TEXT], w->font, 0);
-            text_in(w, w->x + 4, y, w->w - 30, rh - 4, b, ui_pal[K_ACCENT], w->font, 2);
-            text_in(w, w->x + w->w - 22, y, 18, rh - 4, ">", ui_pal[K_DIM], w->font, 1);
+            {   /* 20261218: a list row is a chip (the shared surface): the current value of a choice list = in use (shade, accent
+                 * ring and name), the MULTI selection = the dim ring; the name left, the value right in the accent, the chevron dim */
+                struct uiw r = *w; int cur = rad_menu_cur(i);
+                r.y = (int16_t)y; r.h = (int16_t)(rh - 4); r.bd = UI_NONE;
+                surface(&r, cur ? SURF_ON : i == rad_sel ? SURF_SEL : SURF_NORMAL, PC(w->bg));
+                text_in(w, w->x + 8, y, w->w - 34, rh - 4, rad_menu_item(i), cur ? ui_pal[K_CUR] : ui_pal[K_TEXT], w->font, 0);
+                text_in(w, w->x + 8, y, w->w - 34, rh - 4, b, ui_pal[K_ACCENT], w->font, 2);
+                text_in(w, w->x + w->w - 24, y, 18, rh - 4, ">", ui_pal[K_DIM], w->font, 1);
+            }
             m_radio_sample();
         }
         return; }
@@ -723,12 +766,12 @@ void ui_draw_widget(const struct uiw *cw, int full)
         if (w->bind == B_TX) {                                      /* v12: the TX / TUNE key: red while transmitting, dim while TX is not enabled */
             gfx_rect(w->x, w->y, w->w, w->h, back(w));
             if (st == 2) { aa_rrect(w->x + 1, w->y + 2, w->w - 2, w->h - 4, 4, RGB(0xD8, 0x10, 0x10), -1, back(w)); text_in(w, w->x, w->y, w->w, w->h, t, RGB(0xFF, 0xFF, 0xFF), w->font, 1); }
-            else { frame(w->x + 1, w->y + 2, w->w - 2, w->h - 4, st ? ui_pal[K_TEXT] : ui_pal[K_DIM]); text_in(w, w->x, w->y, w->w, w->h, t, st ? ui_pal[K_TEXT] : ui_pal[K_DIM], w->font, 1); }
+            else { aa_rrect(w->x + 1, w->y + 2, w->w - 2, w->h - 4, 4, back(w), st ? ui_pal[K_TEXT] : ui_pal[K_DIM], back(w)); text_in(w, w->x, w->y, w->w, w->h, t, st ? ui_pal[K_TEXT] : ui_pal[K_DIM], w->font, 1); }
             break;
         }
         gfx_rect(w->x, w->y, w->w, w->h, back(w));
-        if (w->bd != UI_NONE) frame(w->x, w->y, w->w, w->h, PC(w->bd));
-        text_in(w, w->x, w->y, w->w, w->h, t, (on || ((w->bind == B_INFO || w->bind == B_KNOB || w->bind == B_MPOP_NAME) && st)) ? ui_pal[K_ACCENT] : PC(w->fg), w->font, w->align);
+        if (w->bd != UI_NONE) aa_rrect(w->x, w->y, w->w, w->h, UI_R, back(w), PC(w->bd), ui_pal[K_BG]);   /* 20261218: a field (an editable value): rounded as every surface */
+        text_in(w, w->bd != UI_NONE && w->align == 0 ? w->x + 6 : w->x, w->y, w->bd != UI_NONE && w->align == 0 ? w->w - 6 : w->w, w->h, t, (on || ((w->bind == B_INFO || w->bind == B_KNOB || w->bind == B_MPOP_NAME) && st)) ? ui_pal[K_ACCENT] : PC(w->fg), w->font, w->align);
         break;
     case W_FREQ:
         gfx_rect(w->x, w->y, w->w, w->h, back(w));
@@ -736,60 +779,57 @@ void ui_draw_widget(const struct uiw *cw, int full)
         if (t[0]) draw_freq(w, t, w->bind == B_FREQ_MAIN && (!rad_on || mif_held()));   /* (dim: held, or the receiver not running) */
         break;
     case W_VFOTAG: {
-        uint16_t c = st ? ui_pal[K_TEXT] : ui_pal[K_DIM];
+        /* 20261218: a small chip (radius 4): the VFO in use on the chip fill, the other one a dim ring */
         gfx_rect(w->x, w->y, w->w, w->h, back(w));
-        if (rad_night && st) { gfx_rect(w->x, w->y, w->w, w->h, c); text_in(w, w->x, w->y, w->w, w->h, t, ui_pal[K_BG], w->font, 1); }
-        else { frame(w->x, w->y, w->w, w->h, c); text_in(w, w->x, w->y, w->w, w->h, t, c, w->font, 1); }
+        aa_rrect(w->x, w->y, w->w, w->h, 4, st ? ui_pal[K_SEL] : back(w), st ? -1 : (int32_t)ui_pal[K_DIM], back(w));
+        text_in(w, w->x, w->y, w->w, w->h, t, st ? ui_pal[K_TEXT] : ui_pal[K_DIM], w->font, 1);
         break; }
     case W_KEY: {
-        int ctx = w->flags & 1;
-        if (w->flags & UIF_CHIP) {                                  /* 20261218: a value chip (home screen B): radius 6, the value in 19 px bold (14 px when wider) */
-            uint16_t fg = rad_on ? PC(w->fg) : ui_pal[K_DIM]; int f = uf_width(UF_BOLD, t) > w->w - 8 ? F_LABEL : F_BOLD;
-            aa_rrect(w->x, w->y, w->w, w->h, 6, PC(w->bg), w->bd != UI_NONE ? (int32_t)PC(w->bd) : -1, ui_pal[K_BG]);
-            if (w->bd != UI_NONE) aa_rrect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, 5, PC(w->bg), PC(w->bd), PC(w->bd));
-            text_in(w, w->x, w->y, w->w, w->h, t, fg, f, 1);
-            break;
-        }
-        uint16_t bg = on ? (rad_night ? ui_pal[K_TEXT] : ui_pal[K_ACCENT]) : PC(w->bg), fg = on ? ui_pal[K_BG] : ctx ? ui_pal[K_ACCENT] : PC(w->fg);
-        if (!rad_on && w->tap != A_MENU && w->tap != A_BACK && !on) fg = ui_pal[K_DIM];
-        {   /* a rounded key (radius 4, anti-aliased corners); the context key with a 2 px accent ring */
-            uint16_t ring = ctx ? (rad_night ? ui_pal[K_TEXT] : ui_pal[K_ACCENT]) : PC(w->bd);
-            aa_rrect(w->x, w->y, w->w, w->h, 4, bg, ring, ui_pal[K_BG]);
-            if (ctx) aa_rrect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, 3, bg, ring, ring);
-        }
-        text_in(w, w->x, w->y, w->w, w->h, t, fg, w->font, 1);
+        /* 20261218 (UI consistency): every key is a chip (the shared surface): `sel` fill, radius 6, the caption bold (19 px, 14 px
+         * when it does not fit or font=label); on= set = in use (shade, accent ring and caption); style=ctx = the screen's primary /
+         * context key: the caption in the accent. Dim while the receiver is off (keys: except MENU / BACK / a key that is on). */
+        int ctx = w->flags & UIF_CTX, f;
+        uint16_t fg = on ? ui_pal[K_ACCENT] : ctx ? ui_pal[K_ACCENT] : PC(w->fg);
+        if (w->flags & UIF_CHIP ? !rad_on : !rad_on && w->tap != A_MENU && w->tap != A_BACK && !on) fg = ui_pal[K_DIM];
+        surface(w, on ? SURF_ON : SURF_NORMAL, PC(w->bg));
+        f = w->font != F_BIG ? (w->font == F_LABEL ? F_BOLDL : w->font) : w->flags & UIF_CHIP ? caption_font(t, w->w - 8, 1) : row_caption_font(w, t);
+        text_in(w, w->x, w->y, w->w, w->h, t, fg, f, 1);
         break; }
-    case W_TILE: {                                                  /* lines split at '|': the first in the label font, the rest small */
+    case W_TILE: {
+        int on1 = st == 1 || on;
+        uint16_t c1 = on1 ? ui_pal[K_ACCENT] : PC(w->fg), c2 = on1 ? ui_pal[K_TEXT] : ui_pal[K_DIM];
+        surface(w, on1 ? SURF_ON : st == 2 ? SURF_SEL : SURF_NORMAL, PC(w->bg));
         if (w->flags & UIF_CHIP) {                                  /* 20261218: a sheet tile (BAND / MODE / FILTER sheets, mock-ups sheet_*.png) */
-            char *l2 = t; int c = w->y + w->h / 2, f1, b1, b2, on1 = st == 1;
-            uint16_t bg = on1 ? ui_pal[K_SHADE] : st == 2 ? ui_pal[K_SEL] : PC(w->bg), c1 = on1 ? ui_pal[K_ACCENT] : PC(w->fg), c2 = on1 ? ui_pal[K_TEXT] : ui_pal[K_DIM];
+            char *l2 = t; int c = w->y + w->h / 2, f1, b1, b2;
             while (*l2 && *l2 != '|') l2++;
             if (*l2) *l2++ = 0;
-            aa_rrect(w->x, w->y, w->w, w->h, 6, bg, on1 ? (int32_t)ui_pal[K_ACCENT] : st == 2 ? (int32_t)ui_pal[K_DIM] : -1, ui_pal[K_BG]);
-            if (on1) aa_rrect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, 5, bg, ui_pal[K_ACCENT], ui_pal[K_ACCENT]);
             if (w->flags & UIF_FIL) { f1 = F_HUGE; b1 = w->y + 50; b2 = w->y + 72; }
-            else { f1 = uf_width(UF_BOLD, t) > w->w - 8 ? F_LABEL : UF_BOLD; b1 = *l2 ? c - 2 : c + uf_cap(f1) / 2; b2 = c + 15; }
+            else { f1 = uf_width(UF_BOLD, t) > w->w - 8 ? UF_LB : UF_BOLD; b1 = *l2 ? c - 2 : c + uf_cap(f1) / 2; b2 = c + 15; }
             uf_text(f1, w->x + (w->w - uf_width(f1, t)) / 2, b1, c1, UF_BLEND, t);
             if (*l2) uf_text(F_SMALL, w->x + (w->w - uf_width(F_SMALL, l2)) / 2, b2, c2, UF_BLEND, l2);
             if (w->flags & UIF_FIL) fil_diagram(w, on1);
             break;
         }
-        uint16_t bg = st == 1 || on ? ui_pal[K_KEYON] : st == 2 ? ui_pal[K_SEL] : PC(w->bg);
-        int big = w->font == F_BIG;                                 /* 20261216v05 (owner: bigger FUNCTION tile texts): font=big = first line big, the
-                                                                     * rest in the label font, the block centred vertically; the MENU tiles (no font=) as before */
-        char *p = t; int ln = 0, y = w->y + 4;
-        aa_rrect(w->x, w->y, w->w, w->h, 4, bg, w->bd != UI_NONE ? (int32_t)(st == 1 ? ui_pal[K_ACCENT] : PC(w->bd)) : -1, ui_pal[K_BG]);
-        if (big) {
-            int hsum = 0, n = 0;
-            for (const char *q = t; ; q++) { if (*q == '|' || !*q) { int f = n ? F_LABEL : F_BIG; hsum += uf_cap(f) + uf_gdesc(f) + (n ? 3 : 0); n++; } if (!*q) break; }
-            if (hsum < w->h - 8) y = w->y + (w->h - hsum) / 2;
-        }
-        while (p && *p) {
-            char *e = p; int f = ln ? (big ? F_LABEL : F_SMALL) : (big ? F_BIG : F_LABEL), sy = uf_cap(f) + uf_gdesc(f);   /* (from the font) */
-            while (*e && *e != '|') e++;
-            if (*e) *e++ = 0; else e = 0;
-            text_in(w, w->x, y, w->w, sy, p, ln ? ui_pal[K_DIM] : PC(w->fg), f, 1);
-            y += sy + 3; ln++; p = e;
+        {   /* the MENU / FUNCTION tiles: lines split at '|', the block centred. font=big (FUNCTION, owner 20261216v05: bigger names) =
+             * the name 19 px bold (14 px bold when too wide), the rest in the label font; otherwise the name 14 px bold, the rest small */
+            int big = w->font == F_BIG, hsum = 0, n = 0, y;
+            char *p = t;
+            for (const char *q = t; ; q++) {
+                if (*q == '|' || !*q) { int f = n ? (big ? F_LABEL : F_SMALL) : big ? UF_BOLD : UF_LB; hsum += uf_cap(f) + uf_gdesc(f) + (n ? 3 : 0); n++; }
+                if (!*q) break;
+            }
+            y = w->y + (w->h - hsum) / 2;
+            if (y < w->y + 2) y = w->y + 2;
+            for (int ln = 0; p && *p; ln++) {
+                char *e = p; int f, uf;
+                while (*e && *e != '|') e++;
+                if (*e) *e++ = 0; else e = 0;
+                f = ln ? (big ? F_LABEL : F_SMALL) : big ? caption_font(p, w->w - 8, 1) : F_BOLDL;
+                uf = f == F_BOLD ? UF_BOLD : f == F_BOLDL ? UF_LB : f;
+                if (ln == 0 && big && f == F_BOLDL) y += (uf_cap(UF_BOLD) - uf_cap(UF_LB)) / 2;
+                text_in(w, w->x, y, w->w, uf_cap(uf) + uf_gdesc(uf), p, ln ? c2 : c1, f, 1);
+                y += uf_cap(uf) + uf_gdesc(uf) + 3; p = e;
+            }
         }
         break; }
     default: break;

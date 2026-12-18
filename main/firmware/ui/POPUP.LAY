@@ -1,7 +1,8 @@
 # the knob popup: over the screen while a knob turns (AF volume, RF gain, squelch, PBT shift / width), gone 1.8 s after the last
 # change; also when the AF/RF-SQL push changes the knob function. Binds: pop.name, pop.value, pop.level (a bar's per mille).
+# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): the pop-ups are a card in the chip fill (sel) with the accent ring (in focus)
 screen POPUP
-box    win    80  142 320 84 bg=key bd=accent
-label  name   94  148 190 26 bind=pop.name font=big bg=key
-label  value  284 148 104 26 bind=pop.value font=big align=r bg=key fg=accent
-bar    level  94  182 292 30 bind=pop.level fg=cyan bg=key
+box    win    80  142 320 84 bg=sel bd=accent
+label  name   94  148 190 26 bind=pop.name font=big bg=sel
+label  value  284 148 104 26 bind=pop.value font=big align=r bg=sel fg=accent
+bar    level  94  182 292 30 bind=pop.level fg=cyan bg=sel
