@@ -9,6 +9,7 @@
 #include "digi_cw.h"
 #include "digi_deframe.h"
 #include "digi_mem.h"
+#include "cwnn.h"
 
 #define DG_LINES        64u                 /* line ring (BSS) */
 #define DG_WF_ROWS      4u                  /* waterfall rows waiting for dg_wf_take */
@@ -42,6 +43,7 @@ struct dg_g {
     /* decoder */
     struct dg_work *w;
     digi_pdec_t *pd; digi_cw_t *cw;
+    struct cwnn *nn;                        /* CW, the neural engine (cwnn.h; dg_start(DG_CW, sub): 0 / 2 = neural, 1 = classic) */
     digi_fe_t *fe; digi_wf_t *wf; digi_queue_t *q;
     uint32_t arena_bytes;
     uint32_t budget_us, dec_t0_ms; uint8_t decoding, rsv2[3];
@@ -62,6 +64,7 @@ struct dg_g {
     uint32_t inject;                        /* test hook: `digi inject` */
 };
 extern struct dg_g dg_g;
+extern uint32_t dg_nn_us, dg_nn_ms0;
 
 #define DG_SG(v) ((v) < 0 ? "-" : "+"), (int)((v) < 0 ? -(v) : (v))    /* "%s%d" with an explicit sign (snprintf_ has no %+d) */
 int  dg_fmt(char *o, int cap, const char *fmt, ...);   /* main/bootloader/core/util.c snprintf_ (the only libc of the image) */

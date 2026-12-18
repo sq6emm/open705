@@ -25,6 +25,8 @@ static int wf_head, wf_n;
 static uint32_t wf_rows;
 static int dg_mode_cur = DG_FT8;            /* FT8 = the default profile (owner 2026-12-08) */
 int dgv_q65 = 0x00;                         /* Q65 dg_start sub: (period << 4) | submode (dg.h); default Q65-60A (6 m / 2 m) */
+int dgv_cweng;                              /* 20261218 (tools/cwnn): CW engine 0 = neural (default), 1 = classic; settings key dgcw = "neural" / "classic" */
+uint32_t dgv_cw_puts;                       /* (tests) SETTINGS_PUT dgcw sent */
 static int q65_asked;                       /* SETTINGS_GET dgq65 sent */
 uint32_t dgv_q65_puts;                      /* (tests) SETTINGS_PUT dgq65 sent */
 int dgv_running;                            /* (tests) */
@@ -68,7 +70,7 @@ static void tune_dial(int mode, int row)
 }
 static void run(void)                       /* the decoder on the dial as it is */
 {
-    dgv_running = dg_start(dg_mode_cur, dg_mode_cur == DG_Q65 ? dgv_q65 : 0) == 0;    /* (Q65: the chosen period / submode) */
+    dgv_running = dg_start(dg_mode_cur, dg_mode_cur == DG_Q65 ? dgv_q65 : dg_mode_cur == DG_CW ? (dgv_cweng ? DG_CW_CLASSIC : DG_CW_NEURAL) : 0) == 0;    /* (Q65: the chosen period / submode; CW: the engine) */
     if (dgv_running) { dial_sent = rad_hz; dg_set_dial(rad_hz); }
     if (!dgv_running) rad_say("%s decoder: not started", mname[dg_mode_cur]);
 }
@@ -112,9 +114,24 @@ static void q65_set(int sub, int store)
 }
 /* the DIGI screen's stored keys ("dgq65" = "60A"): 1 = taken (menu.c set_load_key, the EV_SETTING answers: the choice comes back
  * after a restart at the first DIGI entry) */
+/* 20261218 (tools/cwnn): the CW engine (0 neural, 1 classic): stored as dgcw, the decoder restarted on it when it runs */
+static void cw_set(int e, int store)
+{
+    dgv_cweng = e ? 1 : 0;
+    if (store) {
+        char kv[O705_SETTING_MAX];
+        memset(kv, 0, sizeof kv);
+        snprintf_(kv, (int)sizeof kv, "dgcw=%s", dgv_cweng ? "classic" : "neural");
+        if (app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0) == 0) dgv_cw_puts++;
+    }
+    if (dg_mode_cur == DG_CW && dgv_running) { dg_stop(); dgv_running = 0; run(); }
+    if (store) rad_say("CW decoder: %s (tap the label: neural / classic)", dgv_cweng ? "classic" : "neural");
+    rad_ui_mark();
+}
 int dgv_load_key(const char *k, const char *v)
 {
     int sub;
+    if (streq(k, "dgcw")) { int e = streq(v, "classic"); if (e != dgv_cweng) cw_set(e, 0); return 1; }
     if (!streq(k, "dgq65") || (sub = q65_parse(v)) < 0) return 0;
     if (sub != dgv_q65) q65_set(sub, 0);
     return 1;
@@ -127,6 +144,9 @@ void dgv_screen(int from, int to)
         memset(&s, 0, sizeof s);
         snprintf_(s.kv, (int)sizeof s.kv, "dgq65");
         q65_asked = app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0) == 0;
+        memset(&s, 0, sizeof s);
+        snprintf_(s.kv, (int)sizeof s.kv, "dgcw");                  /* (tools/cwnn) the stored CW engine */
+        app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0);
     }
     if (to == SC_DIGI && !dgv_running) start();
     else if (from == SC_DIGI || dgv_running) {
@@ -143,6 +163,7 @@ int dgv_action(int a, int arg)
     switch (a) {
     case A_DG_MODE:                         /* arg 0: MODE key; 1 / 2: the header label tapped / held (Q65: submode / period) */
         if (dg_mode_cur == DG_Q65 && (arg == 1 || arg == 2)) { q65_set(arg == 1 ? q65_next_sub(dgv_q65) : q65_next_per(dgv_q65), 1); return 1; }
+        if (dg_mode_cur == DG_CW && (arg == 1 || arg == 2)) { cw_set(!dgv_cweng, 1); return 1; }    /* (tools/cwnn) the label: neural <-> classic */
         if (arg == 3 && dg_mode_cur == DG_Q65) { ui_action(A_SHEET, SC_DGSUB, 0); return 1; }   /* v27: the key held in Q65 = the submode picker */
         ui_action(A_SHEET, SC_DGMODE, 0);   /* (owner 2026-12-18: the MODE key opens the decoder picker, as MODE everywhere) */
         return 1;
@@ -196,7 +217,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
     case B_DGTILE:                          /* 20261218: DGMODE tile arg: "FT8" / "Q65|60A" / "CW|decoder"; state 1 in use, 2 selected */
         if (arg < 0 || arg > DG_CW - DG_FT8) return 0;
         if (DG_FT8 + arg == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65|%s", t); }
-        else if (DG_FT8 + arg == DG_CW) snprintf_(o, cap, "CW|decoder");
+        else if (DG_FT8 + arg == DG_CW) snprintf_(o, cap, "CW|%s", dgv_cweng ? "classic" : "neural");
         else snprintf_(o, cap, "%s", mname[DG_FT8 + arg]);
         return DG_FT8 + arg == dg_mode_cur ? 1 : arg == rad_sel ? 2 : 0;
     case B_DGSUB: {                         /* v27: DGSUB tile arg: "Q65|30D"; state 1 in use, 2 selected; a choice the library refuses: "-" */
@@ -208,6 +229,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
         return q65_tab[arg] == dgv_q65 && dg_mode_cur == DG_Q65 ? 1 : arg == rad_sel ? 2 : 0; }
     case B_DG_MODE:
         if (dg_mode_cur == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65-%s", t); }
+        else if (dg_mode_cur == DG_CW && dgv_cweng) snprintf_(o, cap, "CW classic");
         else snprintf_(o, cap, "%s", mname[dg_mode_cur]);
         return dgv_running;
     case B_DG_FREQ: { char f[24]; rad_freq_text(rad_hz, f, sizeof f); snprintf_(o, cap, "%s %s", f, MIF_SSB_USB(rad_mode) ? rad_mname[rad_mode] : "(not USB)"); return 0; }
@@ -215,6 +237,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
         static const char *const sn[5] = { "off", "wait IQ", "wait time", "decoding", "FAULT" };
         dg_status(&st);
         if (!dgv_running) snprintf_(o, cap, "stopped");
+        else if (dg_mode_cur == DG_CW) { char ci[48]; dg_cw_info(ci, sizeof ci); snprintf_(o, cap, "%s  %u lines  %s", sn[st.state < 5 ? st.state : 0], st.lines, ci); }
         else snprintf_(o, cap, "%s  %u lines  skip %u", sn[st.state < 5 ? st.state : 0], st.lines, st.skipped);
         return st.state == DG_ST_FAULT; }
     case B_DG_UTC: {

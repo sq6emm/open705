@@ -48,6 +48,10 @@ int  dg_wf_take(uint8_t row[256]);      /* 1 = a new waterfall row (0..4 kHz, 0.
 int  dg_console(const char *args, char *o, int cap);   /* `digi ...` service console: lines '\n' separated, length */
 void dg_fault(void);                    /* forget every instance (library state undefined after a fault): re-init on next start */
 uint32_t dg_band_dial(int mode, int band_row);         /* the standard dial of a mode on an o705_state.band_row, 0 = none */
+/* 20261218 (tools/cwnn): CW engines - dg_start(DG_CW, sub): sub 0 = the default (the neural reader, cwnn.h), 1 = the classic
+ * decoder (digi_cw), 2 = the neural reader. dg_cw_info: one line for the DIGI screen ("neural 2 st 23 WPM 712 Hz +3 dB"). */
+enum { DG_CW_DEFAULT = 0, DG_CW_CLASSIC = 1, DG_CW_NEURAL = 2 };
+int  dg_cw_info(char *o, int cap);
 int  dg_q65_ok(int sub);                /* 1 = a Q65 sub (below) the library decodes: 15A..C, 30A..D, 60A..E */
 int  dg_selftest(char *o, int cap);     /* `digi selftest` (dg_selftest.c, M3-LEAD): NEON FFT check + time, one line */
 /* WP3 additions (M3-C) */
