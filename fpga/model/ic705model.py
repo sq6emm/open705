@@ -35,6 +35,10 @@ RX = dict(R=168, G=37, NT=256, D=8, SH=11, OW=24)
 SC = dict(R=21, G=22, N2=10, DMAX=320, W2=102, PRE=5, OW=24, NBURST=2048, PERIOD=1600)
 WF = dict(R=42, G=27, NT=128, D=4, SH=19, OW=16)
 WA = dict(NT=256, D=8, SH=11, OW=24)       # WFM audio FIR 384 kS/s -> 48 kS/s
+# 20261218 (OWN19): the RDS subcarrier. The discriminator output (MPX, 384 kS/s) x exp(-j 2 pi 57/384 n) (57 / 384 = 19 / 128:
+# a 128-entry cos / sin table stepped by 19), FIR 256 taps /8 (2.5 kHz pass, 8 kHz stop) x 2^(17 - SH) -> 48 kS/s complex,
+# sent on DFR_RXIF instead of the receiver IQ while the demodulator byte (opcode 22 byte 2) is WFM 0x0F
+RD = dict(NT=256, D=8, SH=9, OW=24, STEP=19, N=128, AMP=131071, MSH=17, MODE=0x0F)
 DISC_K = 1311                              # audio18 = rnd(dphase24 * 1311, 16)
 CORDIC_IT = 18
 TX = dict(IN_SH=6, R=168, NT=256, L=8, FIR_SH=16, CIC_W=50, CIC_SH=30, DAC_W=12, DAC_SH=21)   # DAC_SH 21 (2026-12-15): +12.04 dB DAC level vs 23, 630 m drive (radio: SH4 equivalent = ICOM level)
@@ -315,6 +319,29 @@ def wfm_rx(x, inc, h_wf, h_wa):
     m24 = fir_dec(m, h_wa, WA['D'], WA['SH'], WA['OW'])
     mu = np.maximum(m24, 0)
     return a24, mu, level8(mu)
+
+
+def rds_lut():
+    k = np.arange(RD['N'])
+    c = np.round(RD['AMP'] * np.cos(2 * np.pi * k / RD['N'])).astype(np.int64)
+    sn = np.round(RD['AMP'] * np.sin(2 * np.pi * k / RD['N'])).astype(np.int64)
+    return c, sn
+
+
+def rds_mix(a):
+    """MPX (18 bit, 384 kS/s) x exp(-j 2 pi 19 n / 128) -> (i, q) 18 bit; n = 0 at the first discriminator output."""
+    a = np.asarray(a, dtype=np.int64)
+    c, sn = rds_lut()
+    k = (RD['STEP'] * np.arange(len(a))) % RD['N']
+    return rnd(a * c[k], RD['MSH']), rnd(-a * sn[k], RD['MSH'])
+
+
+def wfm_rds(x, inc, h_wf, h_rd):
+    """ADC -> WFM DDC -> discriminator -> RDS mixer -> FIR /8 -> (i24, q24) at 48 kS/s: the RDS baseband (57 kHz at 0 Hz)."""
+    wi, wq = ddc(x, inc, WF, h_wf)
+    a, _ = fm_disc(wi, wq)
+    i, q = rds_mix(a)
+    return fir_dec(i, h_rd, RD['D'], RD['SH'], RD['OW']), fir_dec(q, h_rd, RD['D'], RD['SH'], RD['OW'])
 
 
 # ------------------------------------------------------------------ RXIF status nibbles

@@ -77,6 +77,8 @@ def tables():
     fs_wa = fs_wf / m.WF['D']                      # WFM audio after the discriminator: no CIC
     h = design(m.WA['NT'], fs_wa, 15e3, 24e3, 1, fs_wa, wstop=1000.0)
     out['coef_wa'] = quant(h, 1 << 17)
+    h = design(m.RD['NT'], fs_wa, 2.5e3, 8e3, 1, fs_wa, wstop=1000.0)      # 20261218: RDS baseband (OWN19)
+    out['coef_rd'] = quant(h, 1 << 17)
     fs_tx = 48e3 * m.TX['L']
     h = design(m.TX['NT'], fs_tx, 20e3, 28e3, m.TX['R'], m.FS, wstop=1000.0)
     out['coef_tx'] = quant(h, m.TX['L'] << m.TX['FIR_SH'])
@@ -84,6 +86,7 @@ def tables():
         ('coef_rx', 1 << 17, fs_rx, 20e3, 28e3, m.RX['R'], m.FS, fs_rx / m.RX['D']),
         ('coef_wf', 1 << 17, fs_wf, 120e3, 264e3, m.WF['R'], m.FS, fs_wf / m.WF['D']),
         ('coef_wa', 1 << 17, fs_wa, 15e3, 24e3, 1, fs_wa, fs_wa / m.WA['D']),
+        ('coef_rd', 1 << 17, fs_wa, 2.5e3, 8e3, 1, fs_wa, fs_wa / m.RD['D']),
         ('coef_tx', m.TX['L'] << m.TX['FIR_SH'], fs_tx, 20e3, 28e3, m.TX['R'], m.FS, fs_tx),
     ]
     return out, specs
@@ -115,6 +118,8 @@ def check_params():
         'P_SC2_W': m.SC['W2'], 'P_SC2_PRE': m.SC['PRE'], 'P_SC_OW': m.SC['OW'],
         'P_SC_NBURST': m.SC['NBURST'], 'P_SC_PERIOD': m.SC['PERIOD'],
         'P_WA_NT': m.WA['NT'], 'P_WA_D': m.WA['D'], 'P_WA_SH': m.WA['SH'], 'P_WA_OW': m.WA['OW'],
+        'P_RD_NT': m.RD['NT'], 'P_RD_D': m.RD['D'], 'P_RD_SH': m.RD['SH'], 'P_RD_OW': m.RD['OW'], 'P_RD_STEP': m.RD['STEP'],
+        'P_RD_MODE': m.RD['MODE'],
         'P_DISC_K': m.DISC_K, 'P_CORDIC_IT': m.CORDIC_IT, 'P_TX_IN_SH': m.TX['IN_SH'],
         'P_BCLK_DIV': m.BCLK_DIV, 'P_MCLK_MUL': m.MCLK_MUL, 'P_MCLK_DIV': m.MCLK_DIV,
         'P_WF_R': m.WF['R'], 'P_WF_G': m.WF['G'], 'P_WF_NT': m.WF['NT'], 'P_WF_D': m.WF['D'],
