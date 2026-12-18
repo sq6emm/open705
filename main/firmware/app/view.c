@@ -419,7 +419,7 @@ void ui_scope_rect(int *x, int *y, int *w, int *h, int *spec)
 static void pass_band(const struct uiw *w, int *x0, int *x1)
 {
     int wd = rad_fil_hz(), sp = span_hz_of(rad_span), lo, hi, c = w->x + w->w / 2;
-    if (rad_mode == MIF_USB) { lo = 300 + rad_shift; hi = lo + wd - 300; }
+    if (MIF_SSB_USB(rad_mode)) { lo = 300 + rad_shift; hi = lo + wd - 300; }
     else if (rad_mode == MIF_LSB) { hi = -300 - rad_shift; lo = hi - wd + 300; }
     else { lo = -wd / 2 + rad_shift; hi = wd / 2 + rad_shift; }
     *x0 = c + (int)((int64_t)lo * w->w / sp); *x1 = c + (int)((int64_t)hi * w->w / sp);

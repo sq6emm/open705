@@ -119,7 +119,7 @@ MENU_TILE = [centre(2 + 119 * (g % 4), 30 + 51 * (g // 4), 116, 48) for g in ran
 MAIN_BANDT = (24, 50)                               # the band target ("7" of 7.074.000: x 8..39, the frequency y 22..73)
 MAIN_MODE, MAIN_FIL = centre(336, 26, 64, 44), centre(404, 26, 64, 44)
 BAND_TILE = [centre(8 + 94 * (b % 5), 84 + 62 * (b // 5), 88, 56) for b in range(15)]
-MODE_TILE = [centre(8 + 94 * (m % 5), 84 + 93 * (m // 5), 88, 87) for m in range(10)]
+MODE_TILE = [centre(8 + 117 * (m % 4), 84 + 63 * (m // 4), 111, 57) for m in range(11)]   # MODE.LAY (20261218: 4 x 3, tile 10 = USB-D)
 DG_TILE = [centre(8 + 94 * (m % 5), 40 + 93 * (m // 5), 88, 87) for m in range(7)]     # DGMODE.LAY (20261218): FT8 FT4 WSPR JT4 PI4 / Q65 CW
 DG_MODEKEY = centre(83, 238, 75, 32)                                                                   # DIGI.LAY k2: the decoder picker     # LSB USB CW CW-R RTTY / RTTY-R AM FM WFM DV
 FIL_TILE = [centre(8 + 157 * f, 84, 150, 180) for f in range(3)]                         # FIL1 FIL2 FIL3

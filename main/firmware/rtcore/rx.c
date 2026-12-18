@@ -108,6 +108,13 @@ static struct {
 /* what the operator asked for (kept while RX is off; the night rule: AF 0 + MUTE until changed after power-on) */
 static struct { uint32_t hz; uint8_t mode, api_mode, fil, af, rf, agc, nb, nr, pre, att, sql, muted; int16_t width, shift; uint8_t nb_level, nr_level; } W =
     { 7074000u, M_USB, O705_MODE_USB, 2, 0, 255, AGC_MID, 0, 0, 0, 0, 0, 1, 0, 0, 0x80, 0 };
+/* 20261218 USB-D (owner: a USB-DATA mode whose settings suit the digital modes): the SSB data modes (USB-D / LSB-D) demodulate as USB /
+ * LSB with their own receive profile - AGC FAST, NB off, NR off by default (FT8 / FT4 / WSPR want a quick AGC and no impulse / spectral
+ * processing in front of the decoder). Entering a data mode from any other mode puts the operator's AGC / NB / NR aside (VP) and loads the
+ * data profile (DP); leaving puts DP aside and gives the operator's back. A change made in the data mode belongs to DP (kept in RAM until
+ * power-off). The filter is the SET_MODE command's own (CI-V 26 / the application choose it). Levels (nb_level / nr_level) are shared. */
+static struct rxprof { uint8_t agc, nb, nr; } DP = { AGC_FAST, 0, 0 }, VP;
+static int data_mode(int api) { return api == O705_MODE_USBD || api == O705_MODE_LSBD; }
 static int pbt(int width, int shift);
 static void rx_eq_start(void);              /* v21 */
 static void rx_eq_poll(void);
@@ -724,11 +731,18 @@ int rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
         int mi = api_mode_to(m->mode), change;
         if (m->mode > O705_MODE_FMD || m->filter < 1 || m->filter > 3) return O705_EINVAL;
         if (mi < 0) return O705_ERANGE;                                 /* DV: the DV-DSP is not started by this firmware */
+        if (data_mode(m->mode) != data_mode(W.api_mode)) {             /* 20261218 USB-D: the receive profile of the data modes in / out */
+            struct rxprof *keep = data_mode(m->mode) ? &VP : &DP, *load = data_mode(m->mode) ? &DP : &VP;
+            keep->agc = W.agc; keep->nb = W.nb; keep->nr = W.nr;
+            W.agc = load->agc; W.nb = load->nb; W.nr = load->nr;
+            log_printf("rx: %s: AGC %u NB %u NR %u (%s profile)", data_mode(m->mode) ? "data mode" : "data mode left", W.agc, W.nb, W.nr, data_mode(m->mode) ? "data" : "the operator's");
+        }
         W.mode = (uint8_t)mi; W.api_mode = m->mode; W.fil = m->filter; W.width = W.shift = 0; R.state_dirty = 1;
         if (!R.on) return O705_OK;
         if ((r = chk()) != O705_OK) return r;
         change = mi != S.mode;
         S.mode = (uint8_t)mi; S.fil = m->filter; S.pb = 0;
+        S.agc = W.agc; S.nb = W.nb; S.nr = W.nr;
         if (change) { S.shape = -1; ifd.m.noise_valid = 0; }
         return apply(change); }
     case O705_MSG_SET_PBT: {

@@ -2990,3 +2990,16 @@ other agent's; this goes into the next image).
   slot last). fw-digi 17/17, fw-ui 9/9.
 - v19 irq_watch first used the cycle counter: false alarms on the QEMU emulator (its OSTM1 counter stands still): now OSTM1.
 - Emulator :8099 and the owner's radio on fw 20261218v22 bf58cbf0baf8.
+## 2026-12-18: USB-D, the USB data mode for the digital modes (owner request "dorob tryb USB-DATA")
+
+- MODE sheet: 11 tiles in a 4 x 3 grid (was 5 x 2); tile 10 = USB-D ("USB-D / USB audio"), application mode MIF_USBD = API
+  `O705_MODE_USBD` (11). The mode chip, the status row and the DIGI header show "USB-D". Into USB-D from the sheet / DIGI = FIL1
+  (0..3000 Hz); leaving it the same way gives the filter of before back. The band stack's data register = USB-D FIL1.
+- RT-core rx.c: the SSB data modes (USB-D / LSB-D) carry their own receive profile: AGC FAST, NB off, NR off; the operator's AGC /
+  NB / NR are put aside on entering and restored on leaving (whatever path: API, CI-V 1A 06 / 26, UI, vfo.c).
+- RT-core tx.c: keyed in USB-D / LSB-D (USB MOD only, MIC muted as before): 7E 06 bb 00 (no 2.1 / 2.4 kHz SSB low pass, the
+  100..2900 Hz band pass of word 22 only), 7E 07 gate off, 7E 08 EQ off; voice settings kept for the next voice key.
+- DIGI screen: decoders start in USB-D (was USB). Not possible: bypassing the IF-DSP's peak limiter in the mix source (it only
+  bounds the level); no WLAN / BT transmit audio exists for a data mode (USB codec only). LSB-D / AM-D / FM-D have no tile.
+- Tests: fw-rx usbd_profile (new) + modes_controls, fw-tx data_mode, fw-input (USB-D tile), fw-civ sets, fw-digi q65_ui; golden
+  sheet_mode regenerated (layout changed on purpose).

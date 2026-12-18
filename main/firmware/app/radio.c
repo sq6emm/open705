@@ -52,18 +52,18 @@ static void stack_init(void)
 {
     for (int b = 0; b < RAD_NBAND; b++) {
         rad_stack[b][0].hz = rad_bands[b].def; rad_stack[b][0].mode = rad_bands[b].mode; rad_stack[b][0].fil = 2;
-        rad_stack[b][1].hz = stk_data[b]; rad_stack[b][1].mode = MIF_USB; rad_stack[b][1].fil = 2;
+        rad_stack[b][1].hz = stk_data[b]; rad_stack[b][1].mode = MIF_USBD; rad_stack[b][1].fil = 1;   /* (20261218: the data register = USB-D FIL1) */
         rad_stack[b][2].hz = stk_cw[b]; rad_stack[b][2].mode = MIF_CW; rad_stack[b][2].fil = 2;
         rad_stack_pos[b] = 0;
     }
 }
 static const uint8_t cycle[5] = { MIF_LSB, MIF_USB, MIF_CW, MIF_AM, MIF_FM };
-const char *const rad_mname[MIF_NMODES] = { "LSB", "USB", "CW", "CW-R", "RTTY", "RTTY-R", "AM", "FM", "WFM", "DV" };
+const char *const rad_mname[MIF_NMODES] = { "LSB", "USB", "CW", "CW-R", "RTTY", "RTTY-R", "AM", "FM", "WFM", "DV", "USB-D" };
 static const uint8_t to_api[MIF_NMODES] = { O705_MODE_LSB, O705_MODE_USB, O705_MODE_CW, O705_MODE_CWR, O705_MODE_RTTY, O705_MODE_RTTYR,
-                                           O705_MODE_AM, O705_MODE_FM, O705_MODE_WFM, O705_MODE_DV };
+                                           O705_MODE_AM, O705_MODE_FM, O705_MODE_WFM, O705_MODE_DV, O705_MODE_USBD };
 static int from_api(int m)
 {
-    static const int8_t t[] = { MIF_LSB, MIF_USB, MIF_AM, MIF_CW, MIF_RTTY, MIF_FM, MIF_WFM, MIF_CWR, MIF_RTTYR, MIF_DV, MIF_LSB, MIF_USB, MIF_AM, MIF_FM };
+    static const int8_t t[] = { MIF_LSB, MIF_USB, MIF_AM, MIF_CW, MIF_RTTY, MIF_FM, MIF_WFM, MIF_CWR, MIF_RTTYR, MIF_DV, MIF_LSB, MIF_USBD, MIF_AM, MIF_FM };   /* (LSB-D / AM-D / FM-D: no mode of their own in the application) */
     return m >= 0 && m < (int)sizeof t ? t[m] : MIF_USB;
 }
 
@@ -158,16 +158,19 @@ static void tune_by_st(int steps, uint32_t st)
     if (other) { if ((uint32_t)nf != f) other_freq((uint32_t)nf); return; }
     if ((uint32_t)nf != rad_hz) rad_set_freq((uint32_t)nf);
 }
+static uint8_t fil_voice, fil_data = 1;     /* 20261218 USB-D: the filter of the mode before USB-D (0 = none kept) / USB-D's own (FIL1 = 3.0 kHz at first) */
 static int set_mode(int mode, int fil)
 {
     if (rad_tx_st == 2) return -1;                                  /* v12 */
+    if (!fil && mode == MIF_USBD && rad_mode != MIF_USBD) { fil_voice = (uint8_t)rad_fil; fil = fil_data; }   /* (the MODE sheet / DIGI: the wide data filter) */
+    else if (!fil && rad_mode == MIF_USBD && mode != MIF_USBD) { fil_data = (uint8_t)rad_fil; if (fil_voice) fil = fil_voice; fil_voice = 0; }
     if (mode != rad_mode || fil) rad_pbt_reset();
     rad_mode = mode; if (fil) rad_fil = fil;
     mode_cmd(rad_mode, rad_fil);
     note_band();
     return 0;
 }
-void rad_mode_set(int mode) { if (mode != rad_mode) set_mode(mode, 0); }      /* M3: the DIGI screen (USB for the decoders) */
+void rad_mode_set(int mode) { if (mode != rad_mode) set_mode(mode, 0); }      /* M3: the DIGI screen (20261218: USB-D for the decoders) */
 /* v23: the service console's `freq [<Hz> [mode]]` (overnight bench work without anyone at the front panel). It tunes exactly as the UI does:
  * set_mode (the mode words, the filter kept) and rad_set_freq (O705_MSG_SET_FREQ: the RT-core switches the band, its filters and the
  * settings path; the band stack in RAM; the display is marked for redraw). Any frequency the receiver covers (MIF_F_MIN..MIF_F_MAX) is
@@ -183,7 +186,7 @@ int rad_console_freq(const char *arg, char *o, int cap)
         return snprintf_(o, cap, "freq: %u Hz (%s) %s%s", rad_hz, f, rad_mname[rad_mode % MIF_NMODES], rad_on ? "" : " (radio off)");
     }
     while (*arg >= '0' && *arg <= '9' && nd < 10) { hz = hz * 10u + (uint32_t)(*arg++ - '0'); nd++; }
-    if (!nd || (*arg && *arg != ' ')) return snprintf_(o, cap, "freq: usage: freq [<Hz> [lsb|usb|cw|cw-r|rtty|rtty-r|am|fm|wfm|dv]]");
+    if (!nd || (*arg && *arg != ' ')) return snprintf_(o, cap, "freq: usage: freq [<Hz> [lsb|usb|cw|cw-r|rtty|rtty-r|am|fm|wfm|dv|usb-d]]");
     while (*arg == ' ') arg++;
     if (*arg) {
         for (md = 0; md < MIF_NMODES; md++) {
@@ -191,7 +194,7 @@ int rad_console_freq(const char *arg, char *o, int cap)
             while (*a && *b && (*a | 0x20) == (*b | 0x20)) { a++; b++; }
             if (!*b && (!*a || *a == ' ')) break;
         }
-        if (md == MIF_NMODES) return snprintf_(o, cap, "freq: unknown mode '%s' (lsb usb cw cw-r rtty rtty-r am fm wfm dv)", arg);
+        if (md == MIF_NMODES) return snprintf_(o, cap, "freq: unknown mode '%s' (lsb usb cw cw-r rtty rtty-r am fm wfm dv usb-d)", arg);
     }
     if (hz < MIF_F_MIN || hz > MIF_F_MAX) return snprintf_(o, cap, "freq: %u Hz refused: the receiver covers %u..%u Hz", hz, MIF_F_MIN, MIF_F_MAX);
     if (!rad_on) return snprintf_(o, cap, "freq: refused: the radio is off (touch a key to start it)");
@@ -308,7 +311,7 @@ const char *rad_tx_reason_text(int r)
                                      "IF-DSP (no TX / TXERR)", "not ready (receiver / mode)", "aborted" };
     return r >= 0 && r < (int)(sizeof t / sizeof t[0]) ? t[r] : "?";
 }
-static int tx_mode_ok(int m) { return m == MIF_LSB || m == MIF_USB || m == MIF_CW || m == MIF_CWR || m == MIF_AM || m == MIF_FM; }
+static int tx_mode_ok(int m) { return m == MIF_LSB || MIF_SSB_USB(m) || m == MIF_CW || m == MIF_CWR || m == MIF_AM || m == MIF_FM; }
 static int is_cw(void) { return rad_mode == MIF_CW || rad_mode == MIF_CWR; }
 static const char *tx_why(int tune)         /* why the application does not even ask (0 = it asks; the RT-core checks again) */
 {
@@ -500,7 +503,7 @@ static int pb_base(int *lo, int *hi)
 {
     static const int16_t ssb[3][2] = { { 0, 3000 }, { 300, 2700 }, { 600, 2400 } }, am[3][2] = { { -4500, 4500 }, { -3000, 3000 }, { -1500, 1500 } };
     int f = (rad_fil >= 1 && rad_fil <= 3 ? rad_fil : 2) - 1;
-    if (rad_mode == MIF_USB || rad_mode == MIF_LSB) { *lo = ssb[f][0]; *hi = ssb[f][1]; return 1; }
+    if (MIF_SSB_USB(rad_mode) || rad_mode == MIF_LSB) { *lo = ssb[f][0]; *hi = ssb[f][1]; return 1; }
     if (rad_mode == MIF_AM) { *lo = am[f][0]; *hi = am[f][1]; return 1; }
     return 0;
 }

@@ -486,6 +486,8 @@ def t_q65_ui():
     os.makedirs(os.path.join(ROOT, "out", "fw_test"), exist_ok=True)
     digi_q65(s, bad)
     ok(s.u32("dgv_q65") == 0 and q65_started(s) == 0, "Q65 default: dgv_q65 %d, started sub %s (want 60A = 0)" % (s.u32("dgv_q65"), q65_started(s)), bad)
+    a = rxrig.app_state(s)
+    ok(a["mode"] == 11 and a["filter"] == 1 and (a["flags"] >> 8) & 3 == 1 and not a["flags"] & 0xC0, "DIGI entered: state %s (want USB-D = API mode 11, FIL1, AGC FAST, no NB / NR)" % a, bad)
     U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)                         # BAND
     hz = rxrig.app_state(s)["hz"]
     ok(hz == 50275000, "BAND in Q65: %d (want the 6 m Q65 dial 50275000)" % hz, bad)
@@ -523,7 +525,8 @@ def t_q65_ui():
     U.key(s, U.K_EXIT, after=0.5)
     ok(s.u32("ui_cur") == U.SC["DIGI"] and rxrig.app_state(s)["mode"] == 3, "EXIT on the picker: screen %d mode %d (want DIGI, CW kept)" % (s.u32("ui_cur"), rxrig.app_state(s)["mode"]), bad)
     U.tap(s, *U.DG_MODEKEY, after=0.5); U.tap(s, *U.DG_TILE[0], after=0.8)   # FT8
-    ok(rxrig.app_state(s)["mode"] == 1 and s.u32("dgv_q65") == 0x12, "FT8 tile: mode %d (want FT8 USB), the Q65 choice kept" % rxrig.app_state(s)["mode"], bad)
+    a = rxrig.app_state(s)
+    ok(a["mode"] == 11 and a["filter"] == 1 and (a["flags"] >> 8) & 3 == 1 and s.u32("dgv_q65") == 0x12, "FT8 tile: state %s (want FT8 in USB-D = API mode 11, FIL1, AGC FAST), the Q65 choice kept" % a, bad)
     U.sane(s, bad)
     return dict(passed=not bad, bad=bad, cycle=seen, store=kv)
 

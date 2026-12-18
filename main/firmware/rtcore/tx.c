@@ -276,6 +276,15 @@ static uint32_t w7e06(void)                 /* v20: 7E 06 mm bb of the settings 
 static uint32_t w7e07(void)                 /* v21: 7E 07 tt ff: gate threshold, gate on (bit 0), mic-release mute (bit 1) */
 { return W7E_GATE | (uint32_t)X.gthr << 8 | (X.gate ? 1u : 0u) | (X.relmute ? 2u : 0u); }
 static uint32_t w7e08(void) { return W7E_TXEQ | eq_word(X.eq_on, X.eq); }
+/* 20261218 USB-D: what a key-up / a change while keyed sends. In a data mode (USB-D / LSB-D: USB MOD only, MIC muted) the operator's voice
+ * processing stays out whatever MENU says: 7E 06 bb = 00 (no 2100 / 2400 Hz SSB low pass: the modulator's band pass of word 22 alone,
+ * 100 - 2900 Hz, so WSJT-X tones up to ~2.9 kHz pass), 7E 07 gate bit clear (mic noise gate off), 7E 08 equalizer off. The settings
+ * themselves are kept: the next voice key sends them again. (The gate / EQ act on the microphone term only - dsp/CONTRACT.md 7 - so
+ * this is belt and braces there; the low pass is the one that would cut USB MOD.) The speech compressor is off in every mode (word 40
+ * = 4007BDEF); the 23S peak limiter of the mix cannot be bypassed in source 00 (it only bounds the level). */
+static uint32_t k7e06(void) { return X.data ? w7e06() & ~0xFFu : w7e06(); }
+static uint32_t k7e07(void) { return X.data ? w7e07() & ~1u : w7e07(); }
+static uint32_t k7e08(void) { return X.data ? W7E_TXEQ | eq_word(0, X.eq) : w7e08(); }
 static void mic_blank(void) { mic_blank_end = tick_ms + MIC_BLANK; mic_blank_on = 1; }
 uint8_t tx_dbg_mic;                         /* = mic_st | mic_ok << 1 (tests) */
 uint32_t tx_w00_last, tx_words_refused;
@@ -877,10 +886,10 @@ static int key_up(void)
             if (put(tone_req == 2 ? W7E_TWO : W7E_TONE)) { X.tone_arm = 0; return key_fail(O705_TXR_DSP, "word 7E 02 03 (test tone source) was not taken by the IF-DSP link"); }
             X.tone_arm = 0; X.tone = 1;
         } else if (X.voice && put(W7E_SRC)) return key_fail(O705_TXR_DSP, "word 7E 02 00 00 (transmit source) was not taken by the IF-DSP link");
-        if (X.voice && put(w7e06())) return key_fail(O705_TXR_DSP, "word 7E 06 (SSB low pass / mic blank) was not taken by the IF-DSP link");   /* v20: 23U, before the mode words */
+        if (X.voice && put(k7e06())) return key_fail(O705_TXR_DSP, "word 7E 06 (SSB low pass / mic blank) was not taken by the IF-DSP link");   /* v20: 23U, before the mode words */
         X.relmute = 0; X.relmute_said = 0; X.relmute_n = 0; X.relmute_lat = 0; X.relmute_log = 0; X.relmute_irq = 0;              /* (the count is per over: `tx status`, the un-key log) */
-        if (X.voice && put(w7e07())) return key_fail(O705_TXR_DSP, "word 7E 07 (mic noise gate) was not taken by the IF-DSP link");          /* v21: 23W */
-        if (X.voice && put(w7e08())) return key_fail(O705_TXR_DSP, "word 7E 08 (TX equalizer) was not taken by the IF-DSP link");            /* v21: 23W */
+        if (X.voice && put(k7e07())) return key_fail(O705_TXR_DSP, "word 7E 07 (mic noise gate) was not taken by the IF-DSP link");          /* v21: 23W */
+        if (X.voice && put(k7e08())) return key_fail(O705_TXR_DSP, "word 7E 08 (TX equalizer) was not taken by the IF-DSP link");            /* v21: 23W */
         if (X.voice && X.bt_key && !X.data) {                       /* 20261216v07: keyed by the headset: its mic gain (the IF-DSP keeps it, sent again in case it restarted) */
             if (put(W7E_BTG | rx_bt_mic_db())) return key_fail(O705_TXR_DSP, "word 7E 0A (headset mic gain) was not taken by the IF-DSP link");
             X.btg_sent = (uint8_t)rx_bt_mic_db();
@@ -1426,12 +1435,12 @@ int tx_setting(const char *kv, int put_, char *out, int cap)
         int bw = kv[2] == 'b' && kv[3] == 'w';
         uint32_t v = 0; const char *s = kv + (bw ? 5 : 8);
         if (!put_) { if (bw) snprintf_(out, cap, "txbw=%u", X.txbw); else if (X.blank_auto) snprintf_(out, cap, "txblank=auto"); else snprintf_(out, cap, "txblank=%u", X.blank_ms); return 1; }
-        if (!bw && !strcmp(s, "auto")) { X.blank_auto = 1; X.blank_ms = TXBLANK_DEF; if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(w7e06()); return 1; }   /* v22: the IF-DSP 23Y adaptive blank (default; minimum 20 ms) */
+        if (!bw && !strcmp(s, "auto")) { X.blank_auto = 1; X.blank_ms = TXBLANK_DEF; if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(k7e06()); return 1; }   /* v22: the IF-DSP 23Y adaptive blank (default; minimum 20 ms) */
         if (!*s) return -O705_ERANGE;
         while (*s >= '0' && *s <= '9' && v < 100000u) v = v * 10u + (uint32_t)(*s++ - '0');
         if (*s || (bw ? (v != 2100u && v != 2400u) : v > 200u)) return -O705_ERANGE;
         if (bw) X.txbw = (uint16_t)v; else { X.blank_ms = (uint8_t)(v / 10u * 10u); X.blank_auto = 0; }   /* (v22: a number = the fixed blank of 23U / 23W) */
-        if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(w7e06());
+        if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(k7e06());
         return 1;
     }
     if ((!strncmp(kv, "txgate", 6) && (kv[6] == '=' || !kv[6])) || (!strncmp(kv, "txgthr", 6) && (kv[6] == '=' || !kv[6]))) {
@@ -1444,7 +1453,7 @@ int tx_setting(const char *kv, int put_, char *out, int cap)
         while (*s >= '0' && *s <= '9' && v < 1000u) v = v * 10u + (uint32_t)(*s++ - '0');
         if (*s || (th ? (v < 30u || v > 80u) : v > 1u)) return -O705_ERANGE;
         if (th) X.gthr = (uint8_t)v; else X.gate = (uint8_t)v;
-        if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(w7e07());
+        if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(k7e07());
         return 1;
     }
     if (!strncmp(kv, "txeq", 4) && (kv[4] == '=' || !kv[4])) {
@@ -1454,7 +1463,7 @@ int tx_setting(const char *kv, int put_, char *out, int cap)
         if (!put_) { snprintf_(out, cap, "txeq=%u,%d,%d,%d", X.eq_on, X.eq[0], X.eq[1], X.eq[2]); return 1; }
         if (kv[4] != '=' || eq_parse(kv + 5, &on, g)) return -O705_ERANGE;
         X.eq_on = on; X.eq[0] = g[0]; X.eq[1] = g[1]; X.eq[2] = g[2];
-        if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(w7e08());
+        if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(k7e08());
         return 1;
     }
     return 0;
@@ -1586,7 +1595,7 @@ static void relmute_do(int irq)
     if (!want && X.relmute && tick_ms - mic_t < MIC_DEB_ON) want = 1;   /* v03: contact bounce: the mute is lifted only once the line reads pressed for 20 ms */
     if (want != X.relmute) {
         X.relmute = (uint8_t)want;
-        if (put(w7e07())) X.relmute = (uint8_t)!want;               /* (tried again in the next tick / pass) */
+        if (put(k7e07())) X.relmute = (uint8_t)!want;               /* (tried again in the next tick / pass) */
         else if (want) { uint32_t l = tick_ms - mic_rel_t; X.relmute_n++; if (irq) X.relmute_irq++; if (l > X.relmute_lat) X.relmute_lat = l; if (!X.relmute_said) X.relmute_log = 1; }
     }
     if (!irq) { __asm__ volatile("" ::: "memory"); rm_busy = 0; }

@@ -202,6 +202,16 @@ def t_keys_touch():
         ok(s.u32("rad_mode") == want_m and (want22 is None or w(s, 0x22) == want22), "MODE tap: mode %d word 22 %08x, want %d %s" % (s.u32("rad_mode"), w(s, 0x22), want_m, want22 and "%08x" % want22), bad)
     res["modes"] = modes
     ok(rxrig.app_state(s)["mode"] == F.MODE["USB"] and U.row(s, 0).startswith("A 40m  USB"), "mode cycle back to USB: %s %r" % (rxrig.app_state(s), U.row(s, 0)), bad)
+    # 20261218 USB-D: tile 10 = the data mode (API 11), FIL1 (3.0 kHz), the receive data profile (AGC FAST, NB / NR off); the USB tile =
+    # USB with the filter of before (FIL2) and the operator's AGC again
+    fil0, agc0 = rxrig.app_state(s)["filter"], s.u32("rad_agc")
+    U.tap(s, *U.MAIN_MODE); U.tap(s, *U.MODE_TILE[10]); s.run_for(0.4)
+    a = rxrig.app_state(s)
+    ok(U.screen(s) == "MAIN" and s.u32("rad_mode") == 10 and a["mode"] == 11 and a["filter"] == 1 and w(s, 0x22) == 0x22000013 and (a["flags"] >> 8) & 3 == 1
+       and s.u32("rad_agc") == 1 and U.row(s, 0).startswith("A 40m  USB-D FIL1 AGC-F"), "USB-D tile: %s mode %d state %s word 22 %08x agc %d row %r" % (U.screen(s), s.u32("rad_mode"), a, w(s, 0x22), s.u32("rad_agc"), U.row(s, 0)), bad)
+    U.tap(s, *U.MAIN_MODE); U.tap(s, *U.MODE_TILE[1]); s.run_for(0.4)
+    a = rxrig.app_state(s)
+    ok(s.u32("rad_mode") == 1 and a["mode"] == F.MODE["USB"] and a["filter"] == fil0 and s.u32("rad_agc") == agc0, "USB tile after USB-D: mode %d state %s agc %d (want FIL%d, AGC %d)" % (s.u32("rad_mode"), a, s.u32("rad_agc"), fil0, agc0), bad)
     # touch: the scope strip (x 0..479 = the span 48 kHz around the dial: x 300 = +6 kHz)
     s.run_for(0.5)
     U.tap(s, 300, 200, hold=0.15, after=0.6)
