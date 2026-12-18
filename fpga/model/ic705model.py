@@ -322,10 +322,10 @@ def wfm_rx(x, inc, h_wf, h_wa):
 
 
 def rds_lut():
+    """cos table (rds_lut.hex); the sine is the same table 32 entries back (wfm_rx.v reads both from one ROM)."""
     k = np.arange(RD['N'])
     c = np.round(RD['AMP'] * np.cos(2 * np.pi * k / RD['N'])).astype(np.int64)
-    sn = np.round(RD['AMP'] * np.sin(2 * np.pi * k / RD['N'])).astype(np.int64)
-    return c, sn
+    return c, c[(k - RD['N'] // 4) % RD['N']]
 
 
 def rds_mix(a):

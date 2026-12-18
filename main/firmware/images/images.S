@@ -1,13 +1,13 @@
 /* open705 product firmware - the FPGA bitstream and the IF-DSP program of this release, built into the image
  * (PRODUCT_FW_PLAN 1.1 main/firmware/images/; manifest: main/firmware/images/MANIFEST, checked at build time by main/firmware/Makefile `imgcheck` and at
  * every RX start by main/firmware/rtcore/images.c against the firmware's own allow-list).
- * M2: TX_BUILD=1 builds in the transmit pair OWN18T + 25U (25U from 20261218v17: the 0x18 codec board variant; 25S 20261217v09 .. 20261218v16; 25Q until 20261217v03; 25O until 20261216v06, 25M until 20261216v04, 25K until 20261216v01, 25I until 20261215v06, 25G until 20261215v05, 25E until 20261215v03, 25C until 20261215v02, 25A until 20261215v01, 23Y until v22, 23W until v21, 23U until v20, 23S until v19, 23Q until v18, 23O until v17, 23K until v15; it receives as OWN18 + 24D: no reload for transmit). */
+ * M2: TX_BUILD=1 builds in the transmit pair OWN19T + 25U (OWN19T from 20261218v33: OWN18T + RDS in WFM, OWN18T until v31; 25U from 20261218v17: the 0x18 codec board variant; 25S 20261217v09 .. 20261218v16; 25Q until 20261217v03; 25O until 20261216v06, 25M until 20261216v04, 25K until 20261216v01, 25I until 20261215v06, 25G until 20261215v05, 25E until 20261215v03, 25C until 20261215v02, 25A until 20261215v01, 23Y until v22, 23W until v21, 23U until v20, 23S until v19, 23Q until v18, 23O until v17, 23K until v15; it receives as OWN18 + 24D: no reload for transmit). */
     .section .rodata.images, "a"
     .balign 4
     .global img_fpga, img_fpga_end, img_dsp, img_dsp_end
 img_fpga:
 #if TX_BUILD
-    .incbin "images/OWN18T.RBF"
+    .incbin "images/OWN19T.RBF"
 #else
     .incbin "images/OWN18.RBF"
 #endif

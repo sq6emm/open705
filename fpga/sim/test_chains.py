@@ -106,7 +106,7 @@ def wfm(dev=75e3, fm=1000.0, nout=480, a=0.4, fc=0.0):
 def wfm_rds(nout=600, a=0.4):
     """20261218 (OWN19): the RDS baseband on DFR_RXIF in WFM. MPX = mono 1 kHz (30 kHz deviation) + pilot 19 kHz (7.5 kHz)
     + a subcarrier at 57 kHz + 1 kHz (3 kHz deviation, stands for the RDS signal): wfm_rx's rd outputs must equal the model
-    bit for bit, the subcarrier must come out at +1 kHz (57 kHz at 0 Hz, + above), at 2^(17 - SH) x 0.5 x (3 / 75) x 0.5 FS,
+    bit for bit, the subcarrier must come out at +1 kHz (57 kHz at 0 Hz, + above), at 2^(11 - SH) x 0.5 x (3 / 75) x 0.5 FS (-28 dBFS),
     and the mono tone, the pilot and their images must be far below it."""
     nper = M.WF['R'] * M.WF['D'] * M.RD['D']
     n = (nout + 40) * nper
@@ -125,7 +125,7 @@ def wfm_rds(nout=600, a=0.4):
     z = (r[k - 480:k, 0] + 1j * r[k - 480:k, 1]) / float(1 << 23)
     f, db = S.spectrum_db(z, 48e3)
     pk = f[np.argmax(db)]
-    want = 20 * np.log10(2.0 ** (17 - M.RD['SH']) * 0.5 * (3e3 / 75e3) * 0.5)
+    want = 20 * np.log10(2.0 ** (11 - M.RD['SH']) * 0.5 * (3e3 / 75e3) * 0.5)   # 18-bit FS x 2^(17 - SH) / 2^6 in 24 bit
     S.check('RDS baseband: the 58 kHz subcarrier at +1 kHz', abs(pk - 1e3) <= 150, 'peak %+.0f Hz' % pk)
     S.check('RDS baseband level %.1f dBFS' % want, abs(db.max() - want) < 1.0, '%.2f dBFS' % db.max())
     other = S.max_excluding(f, db, [1e3])

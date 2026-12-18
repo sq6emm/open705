@@ -3,7 +3,12 @@
 // gives the level byte and the 24-bit level word (status nibbles on DFR_RXIF):
 //   level8 = clamp(16 * msb(m24) + (the 4 bits below the msb) - 112, 0, 255)  (0.376 dB/step) [G]
 // Icom's DSP takes DFR_WFM L bits 31..8 as the audio and bits 7..0 / 255 as a level [C usage].
-// Bit-exact with ic705model.wfm_rx().
+// 20261218 (OWN19): the RDS baseband. The discriminator output is the MPX (mono, 19 kHz pilot,
+// L-R at 38 kHz, RDS at 57 kHz); it is mixed with exp(-j 2 pi 57/384 n) (57 / 384 = 19 / 128: a
+// 128-entry cosine table rds_lut.hex stepped by 19, sin = the table 32 entries back), rounded
+// >>> 17, and decimated by FIR 256 taps /8 (coef_rd.hex: 2.5 kHz pass, 8 kHz stop) x 2^(17 - 9)
+// to 48 kS/s complex 24 bit: rd_v / rd_i / rd_q (ic705_core.v sends it on DFR_RXIF in WFM).
+// Bit-exact with ic705model.wfm_rx() and ic705model.wfm_rds().
 `include "ic705_params.vh"
 module wfm_rx (
     input  wire               clk,
@@ -14,7 +19,10 @@ module wfm_rx (
     output reg                dv,
     output reg  signed [23:0] audio,
     output reg  [23:0]        lvl24,
-    output reg  [7:0]         lvl8
+    output reg  [7:0]         lvl8,
+    output wire               rd_v,
+    output wire signed [23:0] rd_i,
+    output wire signed [23:0] rd_q
 );
     wire wv; wire signed [15:0] wi, wq;
     ddc #(.R(`P_WF_R), .G(`P_WF_G), .NT(`P_WF_NT), .D(`P_WF_D), .SH(`P_WF_SH), .OW(`P_WF_OW),
@@ -25,6 +33,29 @@ module wfm_rx (
     wire av; wire signed [23:0] a24, m24;
     fir_dec #(.NT(`P_WA_NT), .D(`P_WA_D), .SH(`P_WA_SH), .OW(`P_WA_OW), .COEF_FILE("coef_wa.hex")) u_fir (
         .clk(clk), .rst(rst), .dv_in(fv), .i_in(fa), .q_in(fm), .dv_out(av), .i_out(a24), .q_out(m24));
+
+    // ---------------- RDS: MPX x exp(-j 2 pi 19 n / 128), three pipeline stages per discriminator sample
+    reg [17:0] rd_lut [0:127];
+    initial $readmemh("rds_lut.hex", rd_lut);
+    reg [6:0]          rph;
+    reg                s1, s2, s3;
+    reg signed [17:0]  fa1, lc, ls, mi, mq;
+    reg signed [35:0]  pc, ps;
+    always @(posedge clk) begin
+        if (rst) begin
+            rph <= 7'd0; s1 <= 1'b0; s2 <= 1'b0; s3 <= 1'b0;
+        end else begin
+            s1 <= fv; s2 <= s1; s3 <= s2;
+            if (fv) begin
+                fa1 <= fa; lc <= rd_lut[rph]; ls <= rd_lut[rph - 7'd32];
+                rph <= rph + `P_RD_STEP;
+            end
+            if (s1) begin pc <= fa1 * lc; ps <= -(fa1 * ls); end
+            if (s2) begin mi <= (pc + 36'sd65536) >>> 17; mq <= (ps + 36'sd65536) >>> 17; end
+        end
+    end
+    fir_dec #(.NT(`P_RD_NT), .D(`P_RD_D), .SH(`P_RD_SH), .OW(`P_RD_OW), .COEF_FILE("coef_rd.hex")) u_rd (
+        .clk(clk), .rst(rst), .dv_in(s3), .i_in(mi), .q_in(mq), .dv_out(rd_v), .i_out(rd_i), .q_out(rd_q));
 
     // level: position of the leading one and the next 4 bits
     function [8:0] lg(input [23:0] m);

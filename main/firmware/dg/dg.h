@@ -74,4 +74,22 @@ void dg_lf_fault(void);                         /* (dg_fault) */
 int  dg_lf_status(struct dg_lf_status *st);     /* 1 = running */
 /* sub of dg_start: FT8 decoder profile 0..3 (0 default); JT4 0..6 = A..G; Q65 (period << 4) | submode, period 0 = 60 s,
  * 1 = 15 s, 2 = 30 s, submode 0..4 = A..E (Q65-60A = 0, Q65-15A = 0x10, Q65-30B = 0x21); others 0. The dial: dg_set_dial. */
+/* 20261218v33: RDS in WFM (dg_rds.c, main/digi digi_rds.h). In WFM the FPGA (OWN19T) sends the RDS subcarrier at baseband instead of the
+ * receiver IQ, the IF-DSP's stream mode 2 brings it here. The application says once a pass whether it wants RDS (WFM and the receiver
+ * running) and the dial; the decoder takes the IQ ring only while neither the period decoders nor a long-wave sync have it (they win:
+ * RDS pauses, the ring stays theirs). A new dial forgets the station. */
+struct dg_rds_status {
+    uint8_t  want, on, sync, have_pi, have_pty, pty, tp, ta, ps_full, ct_valid, ct_month, ct_day, ct_hour, ct_min;
+    int8_t   ct_offset;                 /* local time offset, half hours */
+    uint16_t pi, ct_year;
+    int16_t  eye_db10;                  /* best / worst bit phase, 0.1 dB: ~30 and more = an RDS signal */
+    char     ps[9], rt[65];
+    uint32_t dial_hz, groups, blocks_ok, blocks_bad, sets, lost, restarts, opens;
+};
+void dg_rds_want(int on, uint32_t dial_hz);     /* application, every pass */
+void dg_rds_poll(void);                         /* (dg_poll) */
+void dg_rds_fault(void);                        /* (dg_fault) */
+int  dg_rds_status(struct dg_rds_status *st);   /* 1 = decoding */
+int  dg_rds_line(int k, char *o, int cap);      /* the home screen rows: 0 = "PS  PTY  PI  CT", 1 = RadioText; length, 0 = nothing to show */
+int  dg_rds_console(const char *args, char *o, int cap);    /* `rds [stat]` */
 #endif

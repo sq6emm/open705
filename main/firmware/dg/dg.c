@@ -154,6 +154,7 @@ void dg_fault(void)                     /* no library call: its state is undefin
 {
     dg_g.faults++;
     dg_lf_fault();                                       /* (20261218) */
+    dg_rds_fault();                                      /* (20261218v33) */
     dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_in_poll = 0;
     dg_g.state = dg_g.mode ? DG_ST_FAULT : DG_ST_OFF;
     dg_g.fault_ms = api_time_ms();
@@ -332,6 +333,7 @@ static void step(void)
 void dg_poll(void)
 {
     uint32_t t0;
+    dg_in_poll = 1; dg_rds_poll(); dg_in_poll = 0;           /* (20261218v33: RDS in WFM, dg_rds.c: first, so that it pauses before another decoder uses the arena it shares) */
     if (dg_g.mode == DG_OFF) { dg_in_poll = 1; dg_lf_poll(); dg_in_poll = 0; return; }   /* (20261218: the long-wave sync, when one runs; fault-guarded as the rest) */
     if (dg_g.state == DG_ST_FAULT || !dg_g.inited) {
         if (api_time_ms() - dg_g.fault_ms < 500u) return;

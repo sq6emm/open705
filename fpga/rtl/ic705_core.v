@@ -155,8 +155,9 @@ module ic705_core #(
 
     // ---------------- wide FM -> DFR_WFM L (+ the level word on the RXIF status nibbles)
     wire wa_v; wire signed [23:0] wa; wire [23:0] wl24; wire [7:0] wl8;
+    wire rd_v; wire signed [23:0] rd_i, rd_q;      // 20261218 (OWN19): the RDS baseband (wfm_rx.v), on DFR_RXIF in WFM
     wfm_rx u_wfm (.clk(clk), .rst(rst), .ce(adc_v), .adc(adc_x), .inc(inc_rx),
-                  .dv(wa_v), .audio(wa), .lvl24(wl24), .lvl8(wl8));
+                  .dv(wa_v), .audio(wa), .lvl24(wl24), .lvl8(wl8), .rd_v(rd_v), .rd_i(rd_i), .rd_q(rd_q));
 
     // ---------------- receive-path monitor (debug read-out words 16..31, SPEC 4.5)
     // counters since reset; min / max / peaks over windows of 2^20 clk_sys (16.3 ms), latched
@@ -304,9 +305,13 @@ module ic705_core #(
         rxg_v <= rx_v;
         if (rx_v) begin rxg_i <= mul_fg(shl_sat(rx_i, rx_g), fg); rxg_q <= mul_fg(shl_sat(rx_q, rx_g), fg); end
     end
-    assign lk_v = tp_on ? tp_v : rxg_v;
-    wire signed [23:0] lk_i = tp_on ? tp_i : rxg_i;
-    wire signed [23:0] lk_q = tp_on ? tp_q : rxg_q;
+    // 20261218 (OWN19): while the demodulator byte (opcode 22) is WFM the receiver IQ is of no use (the WFM audio comes on
+    // DFR_WFM L): DFR_RXIF carries the RDS baseband instead (57 kHz at 0 Hz, 48 kS/s), the status nibbles stay. The IF-DSP's
+    // IQ stream to the CPU (mode 2, 12 kS/s) then carries it to the RDS decoder (main/digi/src/modes/digi_rds.c).
+    wire rd_on = (demod == `P_RD_MODE);
+    assign lk_v = tp_on ? tp_v : rd_on ? rd_v : rxg_v;
+    wire signed [23:0] lk_i = tp_on ? tp_i : rd_on ? rd_i : rxg_i;
+    wire signed [23:0] lk_q = tp_on ? tp_q : rd_on ? rd_q : rxg_q;
 
     // ---------------- links
     wire tx_v; wire [23:0] tx_i, tx_q;

@@ -51,7 +51,7 @@
 `define P_DS_QUIET     15'd27095  // 420 us of clk_sys
 `define P_DBG_MAGIC    8'hA9      // debug read-out frame (dbg_port.v)
 `define P_DBG_ID       32'h705DF0D1
-`define P_DBG_VERSION  32'h46441108  // "FD" design revision 17 (OWN18: DCCLK1 1.152 MHz)
+`define P_DBG_VERSION  32'h46441208  // "FD" design revision 18 (OWN19: the RDS baseband on DFR_RXIF in WFM; OWN18: DCCLK1 1.152 MHz)
 `define P_ADC_SPI_OPCODE 8'hAA  // AA 00 cc kk: write the AD9266 list on candidate kk (adc_spi.v), cc bit 7 = go,
                                 // bit 0 = only the format probe 14 = 80 / 81 + FF = 01, bit 1 = probe value 81
 `define P_DAC_REV_DEFAULT 1'b0  // DAC ball order after reset: 0 forward (R11 = DB0), 1 reversed (R11 = DB11)
@@ -126,6 +126,15 @@
 `define P_WA_OW        24
 `define P_DISC_K       1311       // audio18 = sat18(rnd(dphase24 * 1311, 16)): 0.02 = 1.28 / 64
 `define P_CORDIC_IT    18
+// 20261218 (OWN19): RDS baseband. MPX (discriminator, 384 kS/s) x exp(-j 2 pi 19 n / 128) (57 kHz; 128-entry table, amplitude
+// 131071, product >>> 17), FIR 256 taps /8 (2.5 kHz pass, 8 kHz stop, coef_rd.hex) x 2^(17 - 9) -> 48 kS/s complex 24 bit,
+// on DFR_RXIF instead of the receiver IQ while opcode 22 byte 2 (demodulator) = 0x0F (WFM)
+`define P_RD_NT        256
+`define P_RD_D         8
+`define P_RD_SH        9
+`define P_RD_OW        24
+`define P_RD_STEP      19
+`define P_RD_MODE      8'd15      // WFM
 
 // TX DUC <- DFX_TXIF: 48 kS/s, 24-bit, L = Q, R = I [G order, as DFR_RXIF]. |z| = 0.25 FS is
 // Icom's full drive (FM key-down carrier: L and R at -15 dBFS [C by run]), so the input is x4:

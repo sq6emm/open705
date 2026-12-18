@@ -79,6 +79,7 @@ def tables():
     out['coef_wa'] = quant(h, 1 << 17)
     h = design(m.RD['NT'], fs_wa, 2.5e3, 8e3, 1, fs_wa, wstop=1000.0)      # 20261218: RDS baseband (OWN19)
     out['coef_rd'] = quant(h, 1 << 17)
+    out['rds_lut'] = m.rds_lut()[0]
     fs_tx = 48e3 * m.TX['L']
     h = design(m.TX['NT'], fs_tx, 20e3, 28e3, m.TX['R'], m.FS, wstop=1000.0)
     out['coef_tx'] = quant(h, m.TX['L'] << m.TX['FIR_SH'])

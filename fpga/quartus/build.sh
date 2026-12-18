@@ -15,6 +15,9 @@ rm -rf "$B"
 mkdir -p "$B" "$ROOT/out/fpga/reports"
 cp -r "$ROOT/fpga/rtl" "$ROOT/fpga/quartus" "$B/"
 cp "$ROOT"/fpga/rtl/*.hex "$B/quartus/"
+# IC705_TX=1 fpga/quartus/build.sh: the transmit image (OWN..T: TX_EN = 1, DAC balls outputs, docs/TX_OWN.md), the one the
+# product firmware loads; the macro is added to the copied .qsf only
+if [ "${IC705_TX:-0}" = 1 ]; then echo 'set_global_assignment -name VERILOG_MACRO "IC705_TX=1"' >> "$B/quartus/ic705_fpga.qsf"; fi
 docker run --rm --network none --name "open705-fpga-$TAG" --label owner=claude \
   --user "$(id -u):$(id -g)" -v q705fpga-quartus:/opt/q:ro -v "$ROOT:/work" \
   -w /work/out/fpga/qbuild/quartus -e HOME=/tmp q705fpga-qbase:1 \

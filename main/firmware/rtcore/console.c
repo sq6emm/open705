@@ -375,6 +375,7 @@ static void run(char *l)
         else if (streq(l, "digi")) dg_console(a, d, sizeof d); else if (streq(l, "iq")) iq_console(a, d, sizeof d); else utc_console(a, d, sizeof d);
         for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; }
     }
+    else if (streq(l, "rds")) { static char d[900]; char *s0 = d; dg_rds_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261218v33: RDS in WFM (main/firmware/dg/dg_rds.c) */
     else if (streq(l, "time")) {                                  /* 20261218: the UTC sources (rtcore/utc.c) + `time lf dcf77|eczas|stop|status` (app/timesync.c) */
         static char d[2400]; char *s0 = d; int n;
         extern int ts_console(const char *a, char *o, int cap);
