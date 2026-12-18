@@ -1,4 +1,4 @@
-open705 20261217v02 - TEST RELEASE for an ICOM IC-705 running ICOM firmware 1.40 or 1.41
+open705 20261218v16 - TEST RELEASE for an ICOM IC-705 running ICOM firmware 1.40 or 1.41
 =====================================================================================
 
 What it is
@@ -27,17 +27,37 @@ What you need
 
 Installing (about 3 minutes)
 ----------------------------
-1. Copy  OPEN705_20261217v02.dat  into the folder  IC-705  on the card (the folder where ICOM's updater looks).
+1. Copy  OPEN705_20261218v16.dat  into the folder  IC-705  on the card (the folder where ICOM's updater looks).
    Also copy the content of the folder  sdcard/  of this release to the card ROOT (the file recovery.dat: the repair
    file if anything is interrupted).
 2. On the radio: MENU > SET > SD Card > Firmware Update.
    Two warning pages: scroll, YES. "Make a backup on the SD Card first?": as you like.
-   In the file list choose  OPEN705_20261217v02 , then HOLD the YES button on "Do you want to start updating?"
+   In the file list choose  OPEN705_20261218v16 , then HOLD the YES button on "Do you want to start updating?"
    (a short tap does nothing). ICOM's updater shows "Updating MAIN CPU firmware" and restarts.
 3. The radio then starts the open705 installer by itself: screen with steps 1-7, LED blinking fast = do NOT switch
    off. It writes the open sub-CPU firmware (about 30 s) and the open705 firmware, then restarts into open705.
    The installer's log is on the card:  \OPEN705\INSTALL.TXT .
 Tested on the emulator with ICOM 1.41's real updater (install, way back to ICOM, install again, update).
+
+New in 20261218v16 (v0.3)
+-------------------------
+* Home screen: the frequency (up to 999 GHz) with a colour 3D waterfall. Tap the MHz digits = band menu, the mode
+  chip (USB / LSB / CW ...) = mode menu, the filter chip (2.4k ...) = filter menu; tap the kHz / Hz digits = tuning
+  step, hold the digits = type a frequency. S-meter in S units, battery top right.
+* FM receive: cleaner audio (new discriminator, de-emphasis, steeper channel filters).
+* Split, RIT / dTX and XFC (RIT key: tap = RIT, hold 1 s = dTX; MULTI turns the offset, hold MULTI = 0; split in
+  QUICK page 3), also over CI-V (WSJT-X "Split Operation: Rig").
+* Q65 sub-modes 15A-C, 30A-D, 60A-E in the DIGI screen; time from GPS, NTP (WLAN), DCF77 and e-CzasPL in MENU > Time.
+* Bootloader 0.5: simpler screens. Package parts are stored compressed with deflate.
+
+Updating from v0.2 (bootloader 0.4)
+-----------------------------------
+The update package (OPEN705_20261218v16_UPD.dat) refuses a radio on bootloader 0.4 before writing anything. Either
+update the bootloader first with `blupdate` and OPEN705_BOOTLOADER_0.5_d454066fbeef.bin (steps in README.txt), then
+install the update package; or install OPEN705_20261218v16_UPD_WITH_BL05.dat with the token file \OPEN705\ALLOW_BL.TXT
+on the card (see README.txt). Both rewrite the bootloader, of which there is one copy: DC supply + charged battery,
+and do not switch off while it is written. Installing package A through ICOM's updater (from stock ICOM firmware)
+needs none of this.
 
 After the installation - good to know
 -------------------------------------
@@ -53,7 +73,7 @@ After the installation - good to know
 * USB: two serial ports - the service console (115200 8N1: ver, status, log, help) and CI-V / API.
 * Bluetooth: CI-V over the serial profile; headsets (HFP) under MENU > Bluetooth > Headset - headset audio works,
   headset PTT and mic gain are new and experimental.
-* Battery charging (new in this release, so far tested on the emulator only): while the radio is switched ON;
+* Battery charging (so far tested on the emulator only): while the radio is switched ON;
   MENU > System > Charger shows the state. It does not charge while the radio is off.
 
 What to test and how to report
@@ -72,6 +92,6 @@ Going back to ICOM's firmware
    ICOM's own updater works as before.
 Shortcut instead of 2-3: hold POWER 10 s at power-on, release, press POWER again within 5 s.
 
-Files: OPEN705_20261217v02.dat (install from ICOM's firmware), OPEN705_20261217v02_UPD.dat (update a radio that
-already runs open705 with bootloader 0.4: card root as recovery.dat, bootloader menu item 2), sdcard/recovery.dat
+Files: OPEN705_20261218v16.dat (install from ICOM's firmware), OPEN705_20261218v16_UPD.dat (update a radio that
+already runs open705 with bootloader 0.5: card root as recovery.dat, bootloader menu item 2), sdcard/recovery.dat
 (the same file), MD5SUMS / SHA256SUMS, README.txt (technical details), NOTICE.txt, LICENSE-GPL-3.txt.

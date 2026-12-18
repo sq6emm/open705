@@ -2910,3 +2910,14 @@ other agent's; this goes into the next image).
   identical, bootloader decision 0, firmware-main 16 + 5 identical blocks, SHA-256 verified). The radio runs fw
   20261218v00 82a9ffefe02f (same source as v15) on bootloader 0.5; muted, TX enable off in RAM (the TG may still be on
   the antenna).
+
+## 2026-12-18: release v0.3 = firmware 20261218v16 + bootloader 0.5 d454066fbeef (owner order "tak, rób release v0.3")
+
+- release.conf: TAG v0.3, FW / REL 20261218v16, BL_IMAGE bootloader 0.5, EXPECT_SHA256 A b9eb05c7.., B bde3eb54..,
+  B_BL fabba470.. (built twice in a fresh ci/Dockerfile image, zlib 1.2.13 as in svc705-tools:1: REPRODUCED). v0.2 kept as a
+  comment. docs/releases/v0.3.md, docs/TESTER_README.txt for v16 (new features, update path from bootloader 0.4).
+- rel-policy 533/533, rel-check 23/23 on 20261218v16.
+- Live emulator :8099 (`out/release_test_v03/`): T1 package B on bootloader 0.5: RESULT OK; T5a Restore ICOM 1.41 from
+  bootloader 0.5: OK; T5b package A through ICOM 1.41's SD Firmware Update (file list page 4/4): RESULT OK, sub-CPU
+  120E00101E00 -> O705D1211D01, firmware-main 21 blocks, fw 20261218v16 up 33 s after YES.
+- Owner's radio: package B by `recovery`: fw 20261218v16 82a9ffefe02f on bootloader 0.5; muted, TX enable off in RAM.
