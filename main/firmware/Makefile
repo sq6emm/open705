@@ -31,6 +31,8 @@ RT    += rtcore/wlan_inc.c rtcore/wlansvc.c rtcore/wlancfg.c
 RT    += rtcore/bt_inc.c rtcore/btsvc.c rtcore/btcfg.c
 # 20261218: UTC sources - the GPS receiver (gps_inc.c includes main/diag/m_gps_nmea.c), the NTP client over the WLAN station (ntp.c); rtcore/utc.c is the selector
 RT    += rtcore/gps_inc.c rtcore/ntp.c
+# 20261218: the spot reporter - the radio's own decodes to PSKReporter (UDP) and WSPRnet (HTTP) over the WLAN station
+RT    += rtcore/spot.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))

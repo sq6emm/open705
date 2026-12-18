@@ -38,6 +38,8 @@ them with SETTINGS_PUT through the image's aux ring pair (as the application's m
   budget     the settings store with every key of the application at its longest plus every WLAN / Bluetooth key at its longest
              (SSID 32, password 63, AP SSID 32, AP password 63, BT name 16, PIN 16): all stored (no ENOSPC), the payload <= 2032 bytes
              (20261216v04: the 2 KiB block S)
+  spot_menu  (20261218) MENU > Spots by touch: My call / My locator (auto = GPS) / Locator in use / PSKReporter / WSPRnet / Status, key checks
+  spot_gps   (20261218) mygrid=auto: the locator from the GPS model's fix (none / KO02mf / moved -> JO81mc), a manual locator wins
 Every case also checks: no protocol error seen by the module model, EEPROM writes only to block S's chips (none at all in an
 EEP_WRITE_ENABLE=0 image), no board-policy violation, watchdog quiet. The passphrases are fixtures of the simulated access point,
 not real ones."""
@@ -892,7 +894,8 @@ def t_budget():
            "micgain=100", "ssbbw=2400", "eqtx=1", "eqtxl=-10", "eqtxm=-10", "eqtxh=-10", "eqrx=1", "eqrxl=-10", "eqrxm=-10", "eqrxh=-10", "micgate=1"] \
         + ["wlan=0", "wlanssid=" + "S" * 32, "wlanpass=" + "P" * 63, "wlansec=wpa2", "wlanport=65535", "wlanctrl=1", "wlanptt=1",
            "wlanapssid=" + "A" * 32, "wlanappass=" + "Q" * 63, "wlanapsec=wpa2", "wlanapch=13",
-           "bt=0", "btname=" + "N" * 16, "btpin=" + "1" * 16, "btctrl=1", "btptt=1"]
+           "bt=0", "btname=" + "N" * 16, "btpin=" + "1" * 16, "btctrl=1", "btptt=1",
+           "mycall=SP6ABCD/QRPP", "mygrid=JO81lc", "pskrep=1", "wsprnet=1"]          # (20261218: MENU > Spots, a 12-character call)
     sts = {}; sess = [s]
     for i, kv in enumerate(longest):                    # (at most 32 commits per power-up: a "reboot" on the same EEPROM every 30 keys)
         if i and i % 30 == 0:
@@ -912,6 +915,109 @@ def t_budget():
     ok(TS.get(s, "wlanpass") == "wlanpass=***" and TS.get(s, "wlanappass") == "wlanappass=***" and TS.get(s, "btpin") == "btpin=***" and TS.get(s, "wlanssid") == "wlanssid=" + "S" * 32, "GET after the budget", bad)
     TS.end(s, bad)
     return dict(passed=not bad, bad=bad, payload_bytes=ln, spare=(2032 - ln) if ln else None, keys=len(longest), sessions=len(sess))
+
+
+# ================================================================ 20261218: MENU > Spots (rtcore/spot.c; the reporting itself: fw-digi spot_psk / spot_wspr)
+@test
+def t_spot_menu():
+    """MENU > Spots by touch (tile 15): My call (not set) / My locator auto (GPS) / Locator in use none (no GPS fix: gpson off) / PSKReporter
+    off / WSPRnet (WSPR) off, page 2 Status; the call typed in small letters on the keyboard comes out in capitals (SQ6EMM, stored so); a
+    3-character locator refused in the menu (the keyboard stays, nothing sent), JO81LC taken, stored JO81lc, Locator in use JO81lc (manual);
+    PSKReporter on (CHOICE) -> pskrep=1; the Status row = spotstat (no WLAN link here); the locator emptied on the keyboard -> mygrid=auto;
+    the keys through SETTINGS_PUT: a call without a digit / a locator out of range / pskrep=2 ERANGE, spotstat / spotloc read only EDENIED"""
+    bad = []
+    s = rx_session(())
+    s.run_for(0.5)
+    U.menu_key(s); U.tap(s, *U.MENU_TILE[14]); s.run_for(1.3)
+    r = U.rows(s)
+    ok(U.screen(s) == "GROUP" and r[:3] == ["MENU > Spots (1/2)", "My call (not set)", "My locator auto (GPS)"] and r[3].startswith("Locator in use none: GPS has no fix")
+       and r[4:6] == ["PSKReporter off", "WSPRnet (WSPR) off"], "Spots rows %r" % r[:6], bad)
+    U.tap(s, *U.list_row(0))
+    ok(U.screen(s) == "KBD" and U.row(s, 0) == "KBD Spots > My call", "call keyboard: %s %r" % (U.screen(s), U.rows(s)[:2]), bad)
+    U.kbd_type(s, "sq6emm")
+    e_call = U.row(s, 1)
+    ok(e_call == "SQ6EMM_", "the call keyboard shows %r" % e_call, bad)
+    U.tap(s, *U.KBD_OK); s.run_for(0.3)
+    ok(U.screen(s) == "GROUP" and U.row(s, 1) == "My call SQ6EMM" and get(s, "mycall") == "mycall=SQ6EMM", "after OK: %r key %r" % (U.rows(s)[:3], get(s, "mycall")), bad)
+    U.tap(s, *U.list_row(1))
+    n0 = s.u32("net_puts")
+    U.kbd_type(s, "jo8"); U.tap(s, *U.KBD_OK)
+    m = U.msg(s)
+    ok(U.screen(s) == "KBD" and "4 or 6" in m and s.u32("net_puts") == n0, "a 3-character locator: %s msg %r puts %d" % (U.screen(s), m, s.u32("net_puts") - n0), bad)
+    U.kbd_type(s, "1lc"); U.tap(s, *U.KBD_OK); s.run_for(1.3)
+    ok(U.row(s, 2) == "My locator JO81lc" and get(s, "mygrid") == "mygrid=JO81lc" and U.row(s, 3) == "Locator in use JO81lc (manual)",
+       "locator rows %r key %r" % (U.rows(s)[2:4], get(s, "mygrid")), bad)
+    choose(s, 3, bad, "PSKReporter")
+    U.tap(s, *U.list_row(1)); U.tap(s, *U.CHOICE_OK); s.run_for(0.3)
+    ok(U.row(s, 4) == "PSKReporter on" and get(s, "pskrep") == "pskrep=1", "PSKReporter row %r key %r" % (U.row(s, 4), get(s, "pskrep")), bad)
+    U.tap(s, *U.GROUP_NEXT); s.run_for(1.3)
+    r2 = U.rows(s)
+    ok(r2[1].startswith("Status PSK no WLAN link") and "WSPRnet off" in r2[1], "Status row %r" % r2[:2], bad)
+    t = con(s, "spot stat")
+    ok("receiver SQ6EMM, locator JO81lc (manual), mygrid=JO81lc" in t and "PSKReporter: no WLAN link" in t and "WSPRnet: off" in t, "spot stat %r" % t[-500:], bad)
+    U.tap(s, *U.GROUP_PREV)
+    U.tap(s, *U.list_row(1))
+    for _ in range(6): U.tap(s, *U.KBD_DEL)
+    U.tap(s, *U.KBD_OK); s.run_for(1.3)
+    ok(U.row(s, 2) == "My locator auto (GPS)" and get(s, "mygrid") == "mygrid=auto" and U.row(s, 3).startswith("Locator in use none: GPS has no fix"),
+       "the locator emptied: rows %r key %r" % (U.rows(s)[2:4], get(s, "mygrid")), bad)
+    sts = {kv: put(s, *kv.split("=", 1)) for kv in ("mycall=SPABC", "mycall=JO81", "mygrid=ZZ99", "mygrid=JO81L", "pskrep=2", "spotstat=x", "spotloc=x", "wsprnet=1", "mygrid=AUTO")}
+    ok(sts == {"mycall=SPABC": F.ERANGE, "mycall=JO81": F.ERANGE, "mygrid=ZZ99": F.ERANGE, "mygrid=JO81L": F.ERANGE, "pskrep=2": F.ERANGE,
+               "spotstat=x": F.EDENIED, "spotloc=x": F.EDENIED, "wsprnet=1": F.OK, "mygrid=AUTO": F.OK}, "SETTINGS_PUT %s" % sts, bad)
+    ok(get(s, "mycall") == "mycall=SQ6EMM" and get(s, "mygrid") == "mygrid=auto", "keys after the refusals: %r %r" % (get(s, "mycall"), get(s, "mygrid")), bad)
+    ok("no locator: GPS has no fix" in (get(s, "spotstat") or ""), "spotstat %r" % get(s, "spotstat"), bad)
+    stall_ok(s, bad); common(s, bad)
+    return dict(passed=not bad, bad=bad, rows=r[:6], call_editor=e_call, status=r2[1], puts=sts)
+
+
+def maiden(lat, lon):
+    """the reference Maidenhead locator (6 characters, AA00aa) of a position, degrees north / east"""
+    lon, lat = lon + 180.0, lat + 90.0
+    return "%c%c%d%d%c%c" % (65 + int(lon // 20), 65 + int(lat // 10), int(lon % 20 // 2), int(lat % 10), 97 + int(lon % 2 * 12), 97 + int(lat % 1 * 24))
+
+
+def poll_key(s, k, want, limit, step=0.5):
+    """SETTINGS_GET k every `step` s until it answers `want` (or limit seconds)"""
+    t_end = s.m.t() + limit
+    while s.m.t() < t_end:
+        if get(s, k) == want: return True
+        s.run_for(step)
+    return get(s, k) == want
+
+
+@test
+def t_spot_gps():
+    """mygrid=auto (owner 2026-12-18, the default): the locator from the GPS fix (gpson=1, the receiver model of the rig): no fix -> spotloc
+    "none: GPS has no fix", spotstat "no locator: GPS has no fix"; a fix at 52.2297 N 21.0122 E -> KO02mf (GPS) = the reference formula; the
+    receiver moved to 51.1 N 17.03 E -> JO81mc (GPS) within seconds; a manual locator wins (JO81lc (manual)); mygrid=auto -> GPS again;
+    gpson=0 -> no locator. The locator / source in `spot stat`. (The receiver record carrying it: fw-digi spot_psk.)"""
+    bad = []; res = {}
+    s = rx_session(())
+    gm = s.board.gps
+    gm.fix = False
+    configure(s, [("gpson", "1"), ("mycall", "SQ6EMM"), ("pskrep", "1")], bad)
+    s.run_for(6.0)
+    res["nofix"] = (get(s, "spotloc"), get(s, "spotstat"))
+    ok(res["nofix"][0] == "spotloc=none: GPS has no fix (mygrid=auto)" and "no locator: GPS has no fix" in res["nofix"][1], "without a fix: %s" % (res["nofix"],), bad)
+    gm.fix = True
+    want = maiden(gm.lat, gm.lon)
+    ok(poll_key(s, "spotloc", "spotloc=%s (GPS)" % want, 15.0), "spotloc %r, want %s (GPS)" % (get(s, "spotloc"), want), bad)
+    res["fix"] = get(s, "spotloc")
+    gm.lat, gm.lon = 51.1, 17.03
+    want2 = maiden(gm.lat, gm.lon)
+    ok(want2 == "JO81mc" and poll_key(s, "spotloc", "spotloc=%s (GPS)" % want2, 5.0), "moved: spotloc %r, want %s (GPS)" % (get(s, "spotloc"), want2), bad)
+    t = con(s, "spot stat")
+    ok("locator %s (GPS), mygrid=auto" % want2 in t, "spot stat %r" % t[-500:], bad)
+    ok(put(s, "mygrid", "JO81lc") == F.OK and get(s, "spotloc") == "spotloc=JO81lc (manual)", "manual: %r" % get(s, "spotloc"), bad)
+    ok(put(s, "mygrid", "auto") == F.OK and get(s, "spotloc") == "spotloc=%s (GPS)" % want2, "auto again: %r" % get(s, "spotloc"), bad)
+    ok(put(s, "gpson", "0") == F.OK, "gpson=0", bad)
+    s.run_for(2.0)
+    res["gps_off"] = get(s, "spotloc")
+    ok(res["gps_off"] == "spotloc=none: GPS has no fix (mygrid=auto)", "gpson=0: %r" % res["gps_off"], bad)
+    ok(any("spot: locator %s (GPS)" % want2 in l for l in s.ram_log().splitlines()), "no log line of the new locator", bad)
+    stall_ok(s, bad); common(s, bad)
+    return dict(passed=not bad, bad=bad, want=[want, want2], **res)
+
 
 
 # ================================================================ 20261217v01

@@ -19,7 +19,8 @@ lost (sets missing / ring overrun: no crash, damaged counted, decodes resume); f
 arena guard: re-init, the radio keeps running); soak (10 virtual minutes FT8: no skipped period, every period decoded);
 stretch: ft4, wspr, jt4, pi4, q65. Q65 choices (2026-12-18): q65_combos (every period x submode against the library), q65_30a / q65_60a /
 q65_60d (a decode at each period), q65_ui (the DIGI header label: tap = submode, hold = period, BAND = the Q65 dials), q65_store (dgq65
-in block S across a restart)."""
+in block S across a restart). Spots (20261218, rtcore/spot.c, WLAN model + simulated network): spot_psk (PSKReporter datagrams of the
+FT8 decodes, the locator from GPS then manual), spot_wspr (WSPRnet POSTs of the WSPR decodes, a refused connection retried)."""
 import json, os, re, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -140,9 +141,10 @@ class Lines:
 def u32(s, name, off=0): return struct.unpack("<I", s.m.mem(s.syms[name] + off, 4))[0]
 
 
-def setup(mode=1, sub=0, fixtures=("ft8a",), utc_err_ms=0, pre_s=3.0, boot_settle=2.5, start_at=None):
-    """boot, UTC by TIME_SET (true + utc_err_ms), decoder on, stream from pre_s before a period boundary"""
-    s = tb.session(); bad = []
+def setup(mode=1, sub=0, fixtures=("ft8a",), utc_err_ms=0, pre_s=3.0, boot_settle=2.5, start_at=None, s=None):
+    """boot, UTC by TIME_SET (true + utc_err_ms), decoder on, stream from pre_s before a period boundary (s: a session already
+    booted, e.g. with the WLAN model: spot_session)"""
+    s = s or tb.session(); bad = []
     if JITTER[0]: s.m.uc.mem_write(s.syms["iq_test_jitter_us"], struct.pack("<I", JITTER[0]))
     run_until_t(s, s.m.t() + boot_settle)            # confirm(), MMU on
     per = G.meta()[fixtures[0]]["period_ms"]
@@ -593,6 +595,264 @@ def t_cw():
     ok(d.get("faults") == 0, "stats %s" % d, bad)
     tb.common(s, bad)
     return dict(passed=not bad, bad=bad, tones=res, lines=len(L.seen), stats={k: v for k, v in d.items() if k != "raw"})
+
+
+# ================================================================ 20261218: spot reporting (rtcore/spot.c) - PSKReporter (UDP / IPFIX) and
+# WSPRnet (HTTP POST) of the radio's own decodes over the WLAN station of the emulator's network model (emu/diag/models/cc3120_net.py:
+# nothing leaves the harness; report.pskreporter.info / wsprnet.org are names of the model's DNS table)
+PSK_IP, WSPRNET_IP = "192.168.1.30", "192.168.1.31"
+MYCALL, MYGRID = "SQ6EMM", "JO81lc"                 # (mygrid is stored as AA00aa: "jo81LC" -> "JO81lc")
+# the transmitting stations the reporter must find in each FT8 fixture (the receiver SQ6EMM itself never; free text never; a grid only
+# from a 4-character locator that is not RR73; SP6ABC's grid comes from "CQ SP6ABC JO81" even when "DL1XYZ SP6ABC RR73" came first)
+SPOT_EXP = {"ft8a": {"DL1XYZ": "", "K1ABC": "FN42", "SP9QRP": "KO00", "SP6ABC": "JO81", "OK2KKW": "JO60"},
+            "ft8b": {"DL1XYZ": "", "K1ABC": "FN42", "SP6ABC": "JO81", "OK2KKW": "JO60"}}
+
+
+def maiden(lat, lon):
+    """the reference Maidenhead locator (6 characters, AA00aa) of a position, degrees north / east"""
+    lon, lat = lon + 180.0, lat + 90.0
+    return "%c%c%d%d%c%c" % (65 + int(lon // 20), 65 + int(lat // 10), int(lon % 20 // 2), int(lat % 10), 97 + int(lon % 2 * 12), 97 + int(lat % 1 * 24))
+
+
+def spot_session(keys, hosts):
+    """a booted image with the WLAN model (station joined: the receiver is not running in the digi rig, so wlansvc starts the module
+    20 s after confirm()), the given settings keys sent as the menu does, the model's DNS names"""
+    sys.path.insert(0, os.path.join(EMU, "diag")); sys.path.insert(0, os.path.join(EMU, "diag", "models"))
+    import test_fw_wlan as W
+    def model(w):
+        w.passphrase = W.FIX_PASS
+        w.hosts.update(hosts)
+    s = tb.session(extra=lambda x: W.attach_net(x, model), card=W.card({}))
+    s.net = s.board.wlan; s.port = F.Port(s)
+    run_until_t(s, s.m.t() + 2.5)
+    bad = []
+    for k, v in list(W.profile()) + list(keys):
+        ok(W.put(s, k, v) == F.OK, "SETTINGS_PUT %s=%s" % (k, v), bad)
+    up = W.run_until(s, lambda: W.state(s) == "UP", 40.0)
+    ok(up, "WLAN not UP: %s" % W.state(s), bad)
+    return s, W, bad
+
+
+def spot_kick(s):
+    """the reporter's test hook (as `spot send`): send what is queued at the next pass - written straight into RAM so the IQ stream
+    keeps its timing (a console command would hold the stream back)"""
+    if "spot_test_send" in s.syms: s.m.uc.mem_write(s.syms["spot_test_send"], struct.pack("<I", 1))
+
+
+def lines_of(st, L, tag, n, limit):
+    """run the stream until the period `tag` has n decode lines (or limit seconds)"""
+    t_end = st.s.m.t() + limit
+    while st.s.m.t() < t_end and st.s.wdt_reset_at is None:
+        st.run(0.5); L.poll()
+        if len([x for x in L.seen if x["t"] == tag]) >= n: return True
+    return False
+
+
+def ipfix(d):
+    """one PSKReporter datagram -> header, templates, receiver record, sender records (field order of the sender template variant D:
+    senderCallsign, frequency, sNR, iMD, mode, informationSource, senderLocator, flowStartSeconds)"""
+    ver, ln, t, seq, rid = struct.unpack(">HHIII", d[:16])
+    out = dict(ver=ver, len=ln, size=len(d), t=t, seq=seq, rid=rid, sets=[], tmpl={}, rx=None, tx=[], bad=[])
+    i = 16
+    def sv(b, j):
+        n = b[j]; return b[j + 1:j + 1 + n].decode("latin1"), j + 1 + n
+    while i + 4 <= len(d):
+        sid, sl = struct.unpack(">HH", d[i:i + 4])
+        body = d[i + 4:i + sl]
+        out["sets"].append((sid, sl))
+        if sl < 4 or sl % 4: out["bad"].append("set %04x length %d" % (sid, sl)); break
+        if sid in (2, 3): out["tmpl"][sid] = bytes(d[i:i + sl])
+        elif sid == 0x9992:
+            c, j = sv(body, 0); g, j = sv(body, j); sw, j = sv(body, j)
+            out["rx"] = (c, g, sw)
+            if any(body[j:]): out["bad"].append("receiver set: not null padded")
+        elif sid == 0x9993:
+            j = 0
+            while j < len(body) and body[j]:
+                c, j = sv(body, j); f, snr, imd = struct.unpack(">Ibb", body[j:j + 6]); j += 6
+                m, j = sv(body, j); src = body[j]; j += 1; g, j = sv(body, j); fs = struct.unpack(">I", body[j:j + 4])[0]; j += 4
+                out["tx"].append(dict(call=c, freq=f, snr=snr, imd=imd, mode=m, src=src, grid=g, t=fs))
+            if any(body[j:]): out["bad"].append("sender set: not null padded")
+        i += sl
+    if i != len(d) or ln != len(d): out["bad"].append("length %d / header %d / sets end at %d" % (len(d), ln, i))
+    return out
+
+
+RX_TMPL = bytes.fromhex("0003002499920003" "0001" "8002FFFF0000768F" "8004FFFF0000768F" "8008FFFF0000768F" "0000")
+TX_TMPL = bytes.fromhex("0002004499930008" "8001FFFF0000768F" "800500040000768F" "800600010000768F" "800700010000768F"
+                        "800AFFFF0000768F" "800B00010000768F" "8003FFFF0000768F" "00960004")
+
+
+def psk_sent(s): return [d for (dst, d) in s.net.udp_sent if dst == (PSK_IP, 4739)]
+
+
+@test
+def t_spot_psk():
+    """PSKReporter (20261218): pskrep=1 with mycall empty -> nothing queued, nothing sent; mycall=sq6emm (stored SQ6EMM) -> the next FT8
+    period's transmitting stations in one datagram to report.pskreporter.info:4739 (DNS looked up): IPFIX header (version 10, length,
+    export time, sequence 0, random id), both templates (receiver options template + sender variant D), the receiver record (SQ6EMM, the
+    locator of the board's GPS model (mygrid auto, gpson=1, timesrc=rtc) by the reference formula; datagram 2 after mygrid=jo81lc: JO81lc,
+    "open705 <fw>"), one sender record per call (dial + audio Hz, SNR of the decode, FT8, informationSource 1, locator, the period's
+    start); the next period: only the call not reported yet on that band (dedupe), same source socket, same random id, sequence = the
+    records before, templates again (the first three datagrams); no datagram by the timer within the first 2 minutes; pskrep=0 -> nothing"""
+    hosts = {"report.pskreporter.info": PSK_IP}
+    # the locator: mygrid not set = auto (owner 2026-12-18) = the GPS fix of the board's receiver model (timesrc=rtc: its time is not used, the
+    # stream's TIME_SET stays the clock); before period 2 a manual locator, which wins over GPS
+    s, W, bad = spot_session([("pskrep", "1"), ("timesrc", "rtc"), ("gpson", "1"), ("mycall", "")], hosts)
+    gps_loc = maiden(s.board.gps.lat, s.board.gps.lon)
+    s, st, bad2 = setup(1, 0, ("ft8a", "ft8b"), pre_s=3.0, s=s); bad += bad2
+    s.m.call("dg_servo", 0)
+    DIAL = 14074000
+    s.m.call("dg_set_dial", DIAL)
+    L = Lines(s); per = st.per
+    first = (st.u0 + per - 1) // per * per
+    meta = G.meta()
+    def tag(k): return hhmmss(first + k * per)
+    def fx(k): return st.fx[((first + k * per) // per) % len(st.fx)]
+    def nhost(k): return len(meta[fx(k)]["host"])
+    res = {}
+    # period 0: mycall empty -> nothing
+    ok(lines_of(st, L, tag(0), nhost(0), 3.0 + per / 1000.0 + 12.0), "period 0: decodes %d" % len([x for x in L.seen if x["t"] == tag(0)]), bad)
+    spot_kick(s); st.run(0.5)
+    ok(not psk_sent(s), "a datagram without mycall: %d" % len(psk_sent(s)), bad)
+    ok(W.put(s, "mycall", "sq6emm") == F.OK, "mycall=sq6emm", bad)
+    res["mycall"] = W.get(s, "mycall")
+    ok(res["mycall"] == "mycall=SQ6EMM", "mycall stored as %r" % res["mycall"], bad)
+    # period 1 (ft8b): the first datagram
+    ok(lines_of(st, L, tag(1), nhost(1), per / 1000.0 + 12.0), "period 1: decodes", bad)
+    st.run(1.0)
+    ok(not psk_sent(s), "a datagram before the timer / `spot send`: %d" % len(psk_sent(s)), bad)
+    spot_kick(s); st.run(1.0)
+    dg = psk_sent(s)
+    ok(len(dg) == 1, "datagrams after period 1: %d" % len(dg), bad)
+    unix_k = lambda k: (first + k * per) // 1000
+    def check(p, k, want, seq0, n_desc, loc):
+        ok(not p["bad"] and p["ver"] == 10, "datagram %d: %s" % (n_desc, p["bad"]), bad)
+        ok(p["seq"] == seq0, "sequence %d, want %d (the records before)" % (p["seq"], seq0), bad)
+        ok(abs(p["t"] - st.utc_ms() / 1000.0) < 5, "export time %d vs UTC %d" % (p["t"], st.utc_ms() // 1000), bad)
+        ok(p["tmpl"].get(3) == RX_TMPL and p["tmpl"].get(2) == TX_TMPL, "templates %s" % {k_: v.hex() for k_, v in p["tmpl"].items()}, bad)
+        ok(p["rx"] is not None and p["rx"][0] == MYCALL and p["rx"][1] == loc and p["rx"][2].startswith("open705 2026"), "receiver record %s" % (p["rx"],), bad)
+        got = {x["call"]: x for x in p["tx"]}
+        ok(sorted(got) == sorted(want) and len(got) == len(p["tx"]), "period %d senders %s, want %s" % (k, [x["call"] for x in p["tx"]], sorted(want)), bad)
+        for c, g in want.items():
+            x = got.get(c)
+            if not x: continue
+            fw = [l for l in L.seen if l["t"] == tag(k) and c in l["text"].split()]
+            ok(x["grid"] == g, "%s locator %r want %r" % (c, x["grid"], g), bad)
+            ok(x["mode"] == "FT8" and x["src"] == 1 and x["imd"] == 0 and x["t"] == unix_k(k), "%s fields %s (period start %d)" % (c, x, unix_k(k)), bad)
+            ok(any(abs(x["freq"] - (DIAL + l["freq"])) <= 1 and x["snr"] == l["snr"] for l in fw), "%s freq %d snr %d vs decodes %s" % (c, x["freq"], x["snr"], [(l["freq"], l["snr"], l["text"]) for l in fw]), bad)
+    p1 = ipfix(dg[0]) if dg else None
+    if p1:
+        check(p1, 1, SPOT_EXP[fx(1)], 0, 1, gps_loc)
+        res["dgram1"] = dict(size=p1["size"], seq=p1["seq"], rx=p1["rx"], senders=[(x["call"], x["grid"], x["freq"], x["snr"]) for x in p1["tx"]])
+    res["spotloc_gps"] = W.get(s, "spotloc")
+    ok(res["spotloc_gps"] == "spotloc=%s (GPS)" % gps_loc, "spotloc %r, want %s (GPS)" % (res["spotloc_gps"], gps_loc), bad)
+    ok(W.put(s, "mygrid", "jo81lc") == F.OK, "mygrid=jo81lc", bad)          # (a manual locator wins over the GPS fix)
+    res["spotloc_manual"] = W.get(s, "spotloc")
+    ok(res["spotloc_manual"] == "spotloc=JO81lc (manual)", "spotloc %r" % res["spotloc_manual"], bad)
+    # period 2 (ft8a): only the station not reported yet
+    ok(lines_of(st, L, tag(2), nhost(2), per / 1000.0 + 12.0), "period 2: decodes", bad)
+    spot_kick(s); st.run(1.0)
+    dg = psk_sent(s)
+    ok(len(dg) == 2, "datagrams after period 2: %d" % len(dg), bad)
+    if len(dg) >= 2 and p1:
+        p2 = ipfix(dg[1])
+        sent1 = set(SPOT_EXP[fx(1)])
+        check(p2, 2, {c: g for c, g in SPOT_EXP[fx(2)].items() if c not in sent1}, len(p1["tx"]), 2, MYGRID)
+        ok(p2["rid"] == p1["rid"] and p1["rid"] != 0, "random id %08x / %08x" % (p1["rid"], p2["rid"]), bad)
+        res["dgram2"] = dict(seq=p2["seq"], senders=[x["call"] for x in p2["tx"]])
+    srcs = set(c[1][2] for c in s.net.cmdlog if c[0] == 0x940D and len(c[1]) >= 12 and struct.unpack(">H", c[1][4:6])[0] == 4739)
+    ok(len(srcs) == 1, "UDP sockets used for the datagrams: %s (want one)" % srcs, bad)
+    ok(len([c for c in s.net.cmdlog if c[0] == 0x9C20 and b"pskreporter" in c[1]]) >= 1, "no DNS lookup of report.pskreporter.info", bad)
+    # pskrep=0: nothing more
+    ok(W.put(s, "pskrep", "0") == F.OK, "pskrep=0", bad)
+    ok(lines_of(st, L, tag(3), nhost(3), per / 1000.0 + 12.0), "period 3: decodes", bad)
+    spot_kick(s); st.run(1.0)
+    ok(len(psk_sent(s)) == 2, "a datagram with pskrep=0: %d" % len(psk_sent(s)), bad)
+    out = console(s, "spot stat", "spot")
+    res["stat"] = out["spot stat"][-600:]
+    ok("pskreporter" in out["spot stat"].lower() and "off" in out["spot stat"].lower(), "spot stat %r" % out["spot stat"][-400:], bad)
+    pu = s.u32("spot_poll_us_max") if "spot_poll_us_max" in s.syms else None
+    ok(pu is not None and pu < 20000, "spot_poll() took %s us" % pu, bad)
+    ok(not s.net.errors, "module protocol errors: %s" % s.net.errors[:4], bad)
+    tb.common(s, bad)
+    return dict(passed=not bad, bad=bad, poll_us_max=pu, **res)
+
+
+class WsprNet:
+    """the simulated wsprnet.org:80: every connection one HTTP request (the head + Content-Length body); answer `code` and close"""
+    def __init__(self, code=200):
+        self.code, self.reqs = code, []
+    def __call__(self, c, data):
+        c.buf = getattr(c, "buf", b"") + data
+        if b"\r\n\r\n" not in c.buf: return
+        head, body = c.buf.split(b"\r\n\r\n", 1)
+        n = [int(l.split(b":")[1]) for l in head.split(b"\r\n") if l.lower().startswith(b"content-length:")]
+        if not n or len(body) < n[0]: return
+        self.reqs.append((head.decode("latin1"), body[:n[0]].decode("latin1")))
+        c.send(b"HTTP/1.1 %d %s\r\nContent-Type: text/html\r\nContent-Length: 16\r\n\r\n1 spot(s) added\n" % (self.code, b"OK" if self.code == 200 else b"ERR"))
+        c.close()
+
+
+@test
+def t_spot_wspr():
+    """WSPRnet (20261218): wsprnet=1, one WSPR period (2 decodes): wsprnet.org refuses the connection -> counted as a failure, nothing
+    hangs (spot_poll short), tried again after the back-off; the server up -> one POST /post/ per spot (HTTP/1.1, Host, Content-Type
+    application/x-www-form-urlencoded, Content-Length, Connection: close) with function=wspr, date, time, sig, dt, drift, tqrg (dial + audio,
+    MHz), tcall, tgrid, dbm, version, rcall, rgrid, rqrg (the dial), mode=2; answered 200 -> counted as sent"""
+    from urllib.parse import parse_qsl
+    s, W, bad = spot_session([("wsprnet", "1"), ("mycall", MYCALL), ("mygrid", "jo81LC")], {"wsprnet.org": WSPRNET_IP})
+    s, st, bad2 = setup(3, 0, ("wspr",), pre_s=3.0, s=s); bad += bad2
+    DIAL = 14095600
+    s.m.call("dg_set_dial", DIAL)
+    L = Lines(s); per = st.per
+    first = (st.u0 + per - 1) // per * per
+    tag = hhmmss(first)
+    ok(lines_of(st, L, tag, 2, 3.0 + per / 1000.0 + 40.0), "WSPR decodes %s" % L.seen, bad)
+    st.run(2.0)
+    conns = [c for c in s.net.cmdlog if c[0] == 0x9406 and struct.unpack(">H", c[1][4:6])[0] == 80]
+    ok(len(conns) >= 1, "no connect to wsprnet.org:80 (refused) after the decodes", bad)
+    srv = WsprNet()
+    s.net.tcp_servers[(WSPRNET_IP, 80)] = srv
+    W.run_until(s, lambda: len(srv.reqs) >= 2, 70.0)
+    ok(len(srv.reqs) == 2, "POSTs %d" % len(srv.reqs), bad)
+    s.run_for(1.0)
+    want = {}
+    for l in L.seen:
+        if l["t"] == tag:
+            w = l["text"].split()
+            want[w[0]] = (w[1], w[2], l)
+    import datetime
+    d0 = datetime.datetime.utcfromtimestamp(first // 1000)
+    for head, body in srv.reqs:
+        lines = head.split("\r\n")
+        ok(lines[0] == "POST /post/ HTTP/1.1", "request line %r" % lines[0], bad)
+        hd = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+        ok(hd.get("host") == "wsprnet.org" and hd.get("content-type") == "application/x-www-form-urlencoded" and hd.get("connection", "").lower() == "close",
+           "headers %s" % hd, bad)
+        q = parse_qsl(body, keep_blank_values=True)
+        keys = [k for k, v in q]; f = dict(q)
+        ok(keys == ["function", "date", "time", "sig", "dt", "drift", "tqrg", "tcall", "tgrid", "dbm", "version", "rcall", "rgrid", "rqrg", "mode"],
+           "fields %s" % keys, bad)
+        x = want.get(f.get("tcall"))
+        ok(x is not None, "tcall %r not decoded (%s)" % (f.get("tcall"), list(want)), bad)
+        if not x: continue
+        grid, dbm, l = x
+        ok(f["function"] == "wspr" and f["date"] == d0.strftime("%y%m%d") and f["time"] == d0.strftime("%H%M"), "date / time %s" % f, bad)
+        ok(f["sig"] == str(l["snr"]) and abs(float(f["dt"]) - l["dt"]) <= 0.051 and f["drift"] == "0", "sig / dt / drift %s vs %s" % (f, l), bad)
+        ok(f["tgrid"] == grid and f["dbm"] == dbm and f["mode"] == "2" and f["rcall"] == MYCALL and f["rgrid"] == MYGRID, "spot fields %s" % f, bad)
+        ok(f["rqrg"] == "%.6f" % (DIAL / 1e6) and abs(float(f["tqrg"]) * 1e6 - (DIAL + l["freq"])) <= 1.01 and len(f["tqrg"].split(".")[1]) == 6, "qrg %s" % f, bad)
+        ok(f["version"].startswith("open705-2026"), "version %r" % f["version"], bad)
+    out = console(s, "spot stat")["spot stat"]
+    ok("wsprnet" in out.lower() and re.search(r"\b2 sent", out) and re.search(r"failures [1-9]", out), "spot stat %r" % out[-500:], bad)
+    pu = s.u32("spot_poll_us_max") if "spot_poll_us_max" in s.syms else None
+    ok(pu is not None and pu < 20000, "spot_poll() took %s us" % pu, bad)
+    ok(not s.net.errors, "module protocol errors: %s" % s.net.errors[:4], bad)
+    tb.common(s, bad)
+    return dict(passed=not bad, bad=bad, posts=[b for h, b in srv.reqs], connects=len([c for c in s.net.cmdlog if c[0] == 0x9406]), poll_us_max=pu,
+                stat=out[-500:])
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or [n for n in TESTS if n not in ("soak", "wspr", "jt4", "pi4")] + (["soak"] if os.environ.get("DIGI_SOAK") else [])
     res = {}

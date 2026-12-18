@@ -290,6 +290,18 @@ int gps_stat(char *o, int cap)
     if (!why) return snprintf_(o, cap, "fix %s, %u sats", gps_fix_name(), gps.used_gga);
     return snprintf_(o, cap, "searching, %u sats seen", gps.n_sat);
 }
+/* 20261218 (owner): the receiver's position as a 6-character Maidenhead locator for the spot reporter (spot.c, mygrid=auto): 1 = a valid
+ * fix (gpson=1, the receiver running and talking, a position not older than 5 s), loc = "AA00aa"; 0 = no fix, loc = "" */
+int gps_fix_locator(char loc[7])
+{
+    char l8[9];
+    loc[0] = 0;
+    if (!utc_cfg.gps_on || G.st != GS_RUN || G.no_data || !gps.pos_valid || ms_now() - gps.t_any_ms > 5000u) return 0;
+    gps_locator(gps.lat_e7, gps.lon_e7, l8);
+    for (int i = 0; i < 6; i++) loc[i] = i < 4 ? l8[i] : (char)(l8[i] - 'A' + 'a');
+    loc[6] = 0;
+    return 1;
+}
 int gps_describe(char *o, int cap)
 {
     const char *why = gps_time_invalid(ms_now());

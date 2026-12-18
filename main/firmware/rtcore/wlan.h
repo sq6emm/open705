@@ -98,10 +98,15 @@ int  wli_udp_open(void);                                    /* a UDP socket or e
 int  wli_sendto(int sd, const void *buf, int n, uint32_t ip, uint16_t port);   /* n or error (call after wli_send_room()) */
 int  wli_recvfrom(int sd, void *buf, int max, uint32_t *ip, uint16_t *port);   /* one datagram: bytes, WLI_E_AGAIN = none yet */
 int  wlansvc_sta_up(void);      /* 20261218 (wlansvc.c): 1 = station mode, joined, address known (LISTEN / UP) */
+/* 20261218: outbound TCP for the spot reporter (spot.c); wli_dns_start answers WLI_E_BUSY while another client's lookup is in flight */
+int  wli_tcp_open(void);                                    /* a TCP socket or error (station with an address only) */
+int  wli_connect_start(int sd, uint32_t ip, uint16_t port); /* sl_Connect sent: 0 or error (no wait for the peer) */
+int  wli_connect_poll(int sd);                              /* WLI_AGAIN = not yet, 0 = connected, < 0 = refused / failed */
 #define WLI_E_TIMEOUT (-30001)          /* (main/diag/m_wlan.h WL_E_*) */
 #define WLI_E_DEVICE (-30007)
 #define WLI_E_AGAIN (-30008)
 #define WLI_E_TXPOOL (-30010)
+#define WLI_E_BUSY (-30011)
 #define WLI_E_CLOSED (-30012)
 
 /* ---- wlansvc.c */
