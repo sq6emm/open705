@@ -165,7 +165,8 @@ void dg_servo(int on) { dg_g.servo_on = on != 0; }       /* the decode-dt time s
 /* ---- results -> lines */
 static void put_line(const digi_result_t *r)
 {
-    struct dg_line *l = &dg_g.line[dg_g.seq % DG_LINES];
+    struct dg_line *l = &dg_g.line[(dg_g.seq + 1u) % DG_LINES];   /* (v21: the slot of the line's own seq, as dg_lines reads it - it was seq - 1:
+                                                                   * the DIGI screen's take() looped for ever on an empty slot at the first decode) */
     float snr = r->snr_db, dt = r->dt_s * 100.0f, f = r->freq_hz;
     uint32_t i, tod = r->t_ms, known = dg_g.pd ? dg_g.pd->have_time : 0u;
     int c;

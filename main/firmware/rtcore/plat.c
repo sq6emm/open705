@@ -51,11 +51,53 @@ uint32_t rt_us_now(void)
 /* ---- watchdog: watchdog mode, reset enabled, P0/16384 = the longest period (~126 ms) ---- */
 static uint8_t wdt_on, wdt_held;
 int wdt_running(void) { return wdt_on; }
-void wdt_feed(void) { if (wdt_on && !wdt_held) REG16(WDT_WTCNT) = 0x5A00; }
+/* 20261218 (v20): the owner's radio hung in FT8 (decode start) with the 1 kHz interrupt stopped AND no main-loop pass, yet no watchdog
+ * reset: a loop with interrupts off keeps feeding it. wdt_feed itself refuses once tick_ms has not moved for 3 s by OSTM1 (the
+ * free-running 32 MHz counter, no interrupt needed; armed after confirm()): the fault record (kind EXC_STARVE, pc = the caller of
+ * wdt_feed, lr = CPSR, addr = GICC RPR << 16 | HPPIR, step = rt_prof_cur) and in FW_HANG_PCS the first 8 return-address candidates
+ * found on the stack (the call chain into the stuck loop), then no more feeding: the watchdog resets ~126 ms later */
+extern volatile uint32_t tick_ms;
+extern volatile uint8_t rt_prof_cur;
+extern char __image_end[];
+int boot_confirmed(void);
+static uint32_t wf_tick, wf_cnt;
+static uint8_t wf_armed;
+static void __attribute__((noinline)) wdt_starved(uint32_t ra)
+{
+    volatile struct fw_crumb *c = FW_CRUMB;
+    volatile uint32_t *h = FW_HANG_PCS;
+    uint32_t cpsr, sp, n = 0;
+    __asm__ volatile("mrs %0, cpsr\n mov %1, sp" : "=r"(cpsr), "=r"(sp));
+    for (uint32_t *p = (uint32_t *)sp; n < 8u && (uint32_t)p < sp + 4096u; p++)
+        if (*p >= 0x20100000u && *p < (uint32_t)__image_end && !(*p & 3u)) h[n++] = *p;
+    while (n < 8u) h[n++] = 0;
+    c->magic = FW_CRUMB_MAGIC; c->kind = EXC_STARVE; c->pc = ra; c->lr = cpsr;
+    c->addr = REG32(0xE8202014u) << 16 | (REG32(0xE8202018u) & 0x3FFu); c->step = rt_prof_cur;
+    wdt_held = 1;
+}
+volatile uint32_t wdt_fed_tick;             /* (v21) tick_ms of the last feed: tick.c late_tick */
+volatile uint8_t wdt_quiet;                 /* (v21) 1 = a reset / power-off of our own is on its way: no late-feed record */
+void wdt_feed(void)
+{
+    if (!wdt_on || wdt_held) return;
+    wdt_fed_tick = tick_ms;
+    if (boot_confirmed()) {
+        uint32_t now = REG32(0xFCFEC404u);
+        if (tick_ms != wf_tick || !wf_armed) { wf_tick = tick_ms; wf_cnt = now; wf_armed = 1; }
+        else if (now - wf_cnt >= 3000u * 32000u) { wdt_starved((uint32_t)__builtin_return_address(0)); return; }
+    }
+    REG16(WDT_WTCNT) = 0x5A00;
+}
 void wdt_hold_off(void) { wdt_held = 1; }   /* 20261218: the hang detector (tick.c): no more feeding - the watchdog resets */
 void wdt_start(void)
 {
     if (wdt_on) return;
+    /* (v21) as main/bootloader/core/plat.c plat_reset_now (radio 2026-12-07): WRCSR read once and WOVF cleared FIRST - after a
+     * watchdog reset (reboot, bootmenu, the bootloader's hand-over) WOVF stays set and, without this, an overflow of the counter
+     * started below never reset the radio: the owner's FT8 hangs stood for minutes and every hang detector's record was lost
+     * at the power-off */
+    (void)REG8(WDT_WRCSR);
+    REG16(WDT_WRCSR) = 0xA500;
     REG16(WDT_WTCSR) = 0xA55F;
     REG16(WDT_WTCNT) = 0x5A00;
     REG16(WDT_WRCSR) = 0x5A5F;
@@ -114,6 +156,7 @@ void safe_state(void)
 /* Watchdog reset = the way back to the bootloader (main/diag/plat.c plat_reset, same order) */
 void plat_reset(void)
 {
+    wdt_quiet = 1;
     delay_ms(50);
     (void)REG8(WDT_WRCSR);
     REG16(WDT_WRCSR) = 0xA500;

@@ -48,6 +48,10 @@ struct fw_crumb { uint32_t magic, kind, pc, lr, addr, step; };
  * 12 ms apart, in FW_HANG_PCS, the crumb with kind EXC_HANG (pc = the first sample, step = rt_prof_cur), then the watchdog no longer
  * fed: reset, the next start logs it */
 #define EXC_HANG 8
+#define EXC_LATE 11                         /* (v21) tick.c late_tick: no watchdog feed for 80 ms, the reset ~46 ms away */
+#define EXC_STARVE 10                       /* (v20) plat.c wdt_feed: fed while the 1 kHz interrupt stood still */
+#define EXC_IRQSTOP 9                       /* (v19) tick.c irq_watch: the 1 kHz interrupt stopped */
+void irq_watch(void);
 #define FW_HANG_PCS ((volatile uint32_t *)0x209E0040u)
 #define HANG_MS 30000u
 extern volatile uint32_t rt_passes, irq_pc;

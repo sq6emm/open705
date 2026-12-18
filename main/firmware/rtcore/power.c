@@ -638,6 +638,7 @@ void power_off(const char *why)
     int d0 = 0;
     uint16_t d;
     power_off_requests++;
+    { extern volatile uint8_t wdt_quiet; wdt_quiet = 1; }   /* (v21) no late-feed record (tick.c) */
     log_printf("power: off (%s) - deep standby; wake: POWER key", why);
     delay_ms(30);                                               /* (the console line out first) */
     rx_command(O705_MSG_RX_STOP, 0, 0, &d0);

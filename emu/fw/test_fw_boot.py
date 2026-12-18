@@ -314,7 +314,8 @@ def t_hang():
     crumb = s.m.mem(0x209E0000, 24)
     kind, pc = struct.unpack_from("<II", crumb, 4)
     pcs = struct.unpack("<8I", s.m.mem(0x209E0040, 32))
-    near = [p for p in pcs if a <= p < a + 8 or f <= p < f + 64]
+    bc = s.syms["boot_confirmed"]                       # (v20: wdt_feed checks the tick and calls boot_confirmed)
+    near = [p for p in pcs if a <= p < a + 8 or f <= p < f + 0x100 or bc <= p < bc + 0x40]
     res.update(reset_at=s.wdt_reset_at, kind=kind, pcs=["%08x" % p for p in pcs], app_poll="%08x" % a, wdt_feed="%08x" % f)
     ok(s.wdt_reset_at is not None and 30.0 <= s.wdt_reset_at - s.u32("main_loop_t0") / 1000.0 <= 31.0, "no reset ~30 s after the stall: %s" % s.wdt_reset_at, bad)
     ok(crumb[:4] == b"TUAF" and kind == 8, "hang record: %r kind %d" % (crumb[:4], kind), bad)
@@ -322,6 +323,82 @@ def t_hang():
     s2 = session(crumb=crumb + bytes(40) + s.m.mem(0x209E0040, 32)); s2.run_for(2.5)
     log = s2.ram_log()
     ok("the previous start ended in a fault: main loop hang" in log and "main loop hung for 30 s" in log, "next start's log: %s" % [l for l in log.splitlines() if "fault" in l or "hung" in l], bad)
+    return dict(passed=not bad, bad=bad, **res)
+
+
+@test
+def t_irq_stop():
+    """(v19, the owner's radio hung in FT8 and the hang detector never fired: the 1 kHz interrupt itself had stopped while the main
+    loop went on feeding the watchdog) app_poll replaced by `cpsid i; bx lr`: the main loop keeps running with interrupts masked;
+    irq_watch (cycle-counter clock) finds tick_ms frozen for 3 s, records the interrupt state (kind 9, CPSR with the I bit) and stops
+    feeding: watchdog reset; the next start logs it"""
+    bad = []; res = {}
+    blk, code = block(attempt=10, streak=0)
+    s = session(blk, code, boot=False)
+    a = s.syms["app_poll"]
+    s.m.uc.mem_write(a, struct.pack("<II", 0xF10C0080, 0xE12FFF1E))
+    s.m.run(until=lambda: s.wdt_reset_at is not None or s.m.t() > 12.0, chunk=20000, max_seconds=1200)
+    crumb = s.m.mem(0x209E0000, 24)
+    kind = struct.unpack_from("<I", crumb, 4)[0]
+    h = struct.unpack("<8I", s.m.mem(0x209E0040, 32))
+    res.update(reset_at=s.wdt_reset_at, kind=kind, cpsr="%08x" % h[0])
+    t0 = s.u32("main_loop_t0") / 1000.0
+    ok(s.wdt_reset_at is not None and 4.9 <= s.wdt_reset_at - t0 <= 6.5, "no reset ~3 s after confirm() (2 s into the loop; the watch is armed then): %s (loop at %.2f)" % (s.wdt_reset_at, t0), bad)
+    ok(crumb[:4] == b"TUAF" and kind == 9 and h[0] & 0x80, "record: %r kind %d CPSR %08x (want kind 9, I bit set)" % (crumb[:4], kind, h[0]), bad)
+    ok("IRQ STOPPED" in s.ram_log(), "not logged before the reset", bad)
+    s2 = session(crumb=crumb + bytes(40) + s.m.mem(0x209E0040, 32)); s2.run_for(2.5)
+    log = s2.ram_log()
+    ok("the previous start ended in a fault: 1 kHz interrupt stopped" in log and "the 1 kHz interrupt had stopped" in log, "next start's log: %s" % [l for l in log.splitlines() if "fault" in l or "interrupt" in l], bad)
+    return dict(passed=not bad, bad=bad, **res)
+
+
+@test
+def t_wdt_starve():
+    """(v20, the owner's radio: hung at the FT8 decode start, neither detector fired - a loop with interrupts off feeding the watchdog)
+    after confirm() app_poll becomes `cpsid i; loop: bl wdt_feed; b loop`: wdt_feed refuses 3 s after tick_ms stopped (OSTM1), records
+    its caller (inside the patched loop) and the return addresses on the stack (kind 10), the watchdog resets; the next start logs it"""
+    bad = []; res = {}
+    blk, code = block(attempt=10, streak=0)
+    s = session(blk, code, boot=False)
+    # app_poll: return while bl_confirm_result != 0 (not yet confirmed), then interrupts off and wdt_feed for ever (code written
+    # before the start: the emulator does not retranslate code patched while it runs with the MMU on)
+    a = s.syms["app_poll"]; f = s.syms["wdt_feed"]
+    bl = 0xEB000000 | (((f - (a + 20 + 8)) >> 2) & 0xFFFFFF)
+    s.m.uc.mem_write(a, struct.pack("<8I", 0xE59F1014, 0xE5911000, 0xE3510000, 0x112FFF1E, 0xF10C0080, bl, 0xEAFFFFFD, s.syms["bl_confirm_result"]))
+    s.m.run(until=lambda: s.w.count() > 0 or s.m.t() > 8.0, chunk=20000, max_seconds=600)
+    ok(s.w.count() > 0, "confirm() not called", bad)
+    t1 = s.m.t()
+    s.m.run(until=lambda: s.wdt_reset_at is not None or s.m.t() > t1 + 10.0, chunk=20000, max_seconds=1200)
+    crumb = s.m.mem(0x209E0000, 24)
+    kind, pc, cpsr = struct.unpack_from("<III", crumb, 4)
+    res.update(after_s=None if s.wdt_reset_at is None else round(s.wdt_reset_at - t1, 2), kind=kind, pc="%08x" % pc, cpsr="%08x" % cpsr, app_poll="%08x" % a)
+    ok(s.wdt_reset_at is not None and 2.9 <= s.wdt_reset_at - t1 <= 4.0, "no reset ~3 s after the stall: %s" % res["after_s"], bad)
+    ok(crumb[:4] == b"TUAF" and kind == 10 and a + 20 <= pc <= a + 28 and cpsr & 0x80, "record: %r kind %d caller %08x CPSR %08x (want kind 10, caller in app_poll, I bit)" % (crumb[:4], kind, pc, cpsr), bad)
+    s2 = session(crumb=crumb + bytes(40) + s.m.mem(0x209E0040, 32)); s2.run_for(2.5)
+    log = s2.ram_log()
+    ok("watchdog fed while the 1 kHz interrupt stood still: from %08x" % pc in log, "next start's log: %s" % [l for l in log.splitlines() if "fault" in l or "watchdog fed" in l], bad)
+    return dict(passed=not bad, bad=bad, **res)
+
+
+@test
+def t_late_feed():
+    """(v21) a loop that never feeds the watchdog (app_poll = `b .`): 80 ms after the last feed the 1 kHz tick takes 8 PCs (all in
+    the loop) and writes the record (kind 11) before the watchdog resets at ~126 ms; the next start logs it with the PCs"""
+    bad = []; res = {}
+    blk, code = block(attempt=10, streak=0)
+    s = session(blk, code, boot=False)
+    a = s.syms["app_poll"]
+    s.m.uc.mem_write(a, struct.pack("<I", 0xEAFFFFFE))
+    s.m.run(until=lambda: s.wdt_reset_at is not None or s.m.t() > 6.0, chunk=20000, max_seconds=600)
+    crumb = s.m.mem(0x209E0000, 24)
+    kind, pc, gap = struct.unpack_from("<III", crumb, 4)
+    pcs = struct.unpack("<8I", s.m.mem(0x209E0040, 32))
+    res.update(reset_at=s.wdt_reset_at, kind=kind, gap=gap, pcs=["%08x" % p for p in pcs], app_poll="%08x" % a)
+    ok(s.wdt_reset_at is not None, "no watchdog reset", bad)
+    ok(crumb[:4] == b"TUAF" and kind == 11 and 80 <= gap <= 120 and all(p == a for p in pcs), "record: %r kind %d gap %d PCs %s (want kind 11, all at app_poll)" % (crumb[:4], kind, gap, res["pcs"]), bad)
+    s2 = session(crumb=crumb + bytes(40) + s.m.mem(0x209E0040, 32)); s2.run_for(2.5)
+    log = s2.ram_log()
+    ok("no watchdog feed for %u ms before the reset" % gap in log and ("%08x" % a) in log, "next start's log: %s" % [l for l in log.splitlines() if "fault" in l or "watchdog" in l], bad)
     return dict(passed=not bad, bad=bad, **res)
 
 

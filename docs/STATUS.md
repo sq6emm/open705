@@ -2973,3 +2973,20 @@ other agent's; this goes into the next image).
 - Tests: fw 19/19 (+ fw-tx / fw-boot / fw-ui on the final build); emulator :8099 package A of 20261218v18 through ICOM 1.41's
   updater RESULT OK, then cf2e7762ba99; the owner's radio on fw 20261218v18 cf2e7762ba99.
 - Next (owner): the radio keeps its state over a power-off (VFO A / B, band stacks; saved at POWER off and every 10 min).
+
+## 2026-12-18: fw 20261218v22 - the FT8 hang found and fixed (DIGI screen); the watchdog resets again (v19 .. v22)
+
+- The owner's radio hung in the DIGI screen at the first FT8 decode (UI / keys / USB console / WLAN dead, audio on, no reset).
+- Why no reset: wdt_start did not read WRCSR and clear WOVF first (main/bootloader/core/plat.c does, radio 2026-12-07): after any
+  watchdog reset (reboot, bootmenu, the hand-over) an overflow no longer reset the radio. Fixed (v21); the hang detectors' records
+  had been lost at the owner's power-off.
+- Detectors kept: main-loop hang (v18, 30 s), 1 kHz interrupt stopped (v19, irq_watch on OSTM1, armed after confirm), watchdog fed
+  without the interrupt (v20, wdt_feed: caller + stack return addresses), and (v21) the last 8 PCs 80 ms after the last feed,
+  before the watchdog fires (late_tick; record kind 11, kept unless another detector wrote one). Tests fw-boot 11/11.
+- The record on the radio (v21): no feed for 87 ms, section 13 (app), PCs in take() (app/dgview.c) and dg_lines. Cause:
+  dg.c put_line stored the line of seq S in slot S - 1, dg_lines reads slot S: at the first decode take() read an empty slot
+  (seq 0), last_seq never moved, the loop never ended (in since v0.1; no test read lines that way). Fixed (put_line slot S) +
+  take() stops when a read makes no progress. fw-digi ft8 now checks `digi lines` = the newest decodes in order (RED: an empty
+  slot last). fw-digi 17/17, fw-ui 9/9.
+- v19 irq_watch first used the cycle counter: false alarms on the QEMU emulator (its OSTM1 counter stands still): now OSTM1.
+- Emulator :8099 and the owner's radio on fw 20261218v22 bf58cbf0baf8.

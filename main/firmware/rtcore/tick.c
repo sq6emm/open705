@@ -54,6 +54,29 @@ volatile uint32_t irq_pc;                   /* 20261218: start.S irq_entry store
 volatile uint32_t rt_passes;                /* rtcore_poll: +1 a pass */
 static uint32_t hg_seen, hg_ms;
 static uint8_t hg_n;
+/* (v21) the last 8 PCs before a watchdog reset: 80 ms after the last wdt_feed (the watchdog fires at ~126 ms) the PC this tick
+ * interrupted, each ms for 8 ms, then the record (kind EXC_LATE, pc = the first sample, lr = the gap in ms, step = rt_prof_cur);
+ * strongly ordered no-init RAM: it survives the reset. A feed again (a long but finished step) takes the record back. Nothing
+ * while a reset or power-off of our own is on its way (wdt_quiet) or the watchdog is held / not running */
+extern volatile uint32_t wdt_fed_tick;
+extern volatile uint8_t wdt_quiet;
+int wdt_running(void);
+static uint8_t lf_n;
+static void late_tick(void)
+{
+    volatile struct fw_crumb *c = FW_CRUMB;
+    uint32_t gap = tick_ms - wdt_fed_tick;
+    if (!wdt_running() || wdt_quiet || !wdt_fed_tick) return;
+    if (c->magic == FW_CRUMB_MAGIC && c->kind != EXC_LATE) return;   /* (another detector wrote its record and stopped feeding) */
+    if (gap < 80u) {
+        if (lf_n) { lf_n = 0; if (c->magic == FW_CRUMB_MAGIC && c->kind == EXC_LATE) c->magic = 0; }
+        return;
+    }
+    if (lf_n < 8u) {
+        FW_HANG_PCS[lf_n++] = irq_pc;
+        if (lf_n == 8u) { c->kind = EXC_LATE; c->pc = FW_HANG_PCS[0]; c->lr = gap; c->addr = 0; c->step = rt_prof_cur; c->magic = FW_CRUMB_MAGIC; }
+    }
+}
 static void hang_tick(void)                 /* (rt.h FW_HANG_PCS) */
 {
     volatile struct fw_crumb *c = FW_CRUMB;
@@ -65,11 +88,37 @@ static void hang_tick(void)                 /* (rt.h FW_HANG_PCS) */
     hg_n = 9u;
     wdt_hold_off();                         /* the watchdog resets the radio ~126 ms later */
 }
+/* 20261218 (v19): the owner's radio hung again in FT8 at a decode start (13:30:00) and the hang detector above never fired: the
+ * 1 kHz interrupt itself had stopped (UI, keys, USB console, timers dead; the main loop alive and feeding the watchdog, so no
+ * reset). irq_watch (every main-loop pass, the cycle-counter clock ms_now, no interrupt needed): tick_ms frozen for 3 s -> the
+ * interrupt state into the no-init area (FW_HANG_PCS: CPSR, GICC PMR / RPR / HPPIR, GICD enable / pending / active word of
+ * OSTM0's ID, OSTM0 TE; the crumb: kind EXC_IRQSTOP, pc = the last interrupted PC, lr = tick_ms, addr = GICD CTLR, step =
+ * rt_prof_cur), then the watchdog no longer fed: reset; the next start logs it */
+static uint32_t iw_tick, iw_cnt;
+static uint8_t iw_done, iw_armed;
+void irq_watch(void)
+{
+    uint32_t now = REG32(0xFCFEC404u), cpsr;   /* OSTM1, the free-running 32 MHz counter tick_advance takes tick_ms from: the same time
+                                                 * base (the cycle counter ran at another rate than the timers on the QEMU emulator) */
+    volatile struct fw_crumb *c = FW_CRUMB;
+    volatile uint32_t *h = FW_HANG_PCS;
+    if (iw_done || !boot_confirmed()) return;  /* (armed once confirm() has returned) */
+    if (tick_ms != iw_tick || !iw_armed) { iw_tick = tick_ms; iw_cnt = now; iw_armed = 1; return; }
+    if (now - iw_cnt < 3000u * 32000u) return;
+    __asm__ volatile("mrs %0, cpsr" : "=r"(cpsr));
+    h[0] = cpsr; h[1] = REG32(GICC + 0x04); h[2] = REG32(GICC + 0x14); h[3] = REG32(GICC + 0x18);
+    h[4] = REG32(GICD + 0x100u + 4u * (ID_OSTM0 / 32u)); h[5] = REG32(GICD + 0x200u + 4u * (ID_OSTM0 / 32u));
+    h[6] = REG32(GICD + 0x300u + 4u * (ID_OSTM0 / 32u)); h[7] = REG8(OSTM_TE);
+    c->magic = FW_CRUMB_MAGIC; c->kind = EXC_IRQSTOP; c->pc = irq_pc; c->lr = tick_ms; c->addr = REG32(GICD); c->step = rt_prof_cur;
+    iw_done = 1;
+    log_printf("IRQ STOPPED: tick_ms frozen at %u for 3 s, CPSR %08x - watchdog reset", tick_ms, cpsr);
+    wdt_hold_off();
+}
 void irq_c(void)
 {
     uint32_t ack = REG32(GICC + 0x0C), id = ack & 0x3FFu;
     if (id == 1023u) { tick_spurious++; return; }
-    if (id == ID_OSTM0) { tick_advance(); hang_tick(); input_irq(); cw_irq(tick_ms); tx_irq(tick_ms); bti_irq(); gps_irq(); }     /* (20261218: SCIF2 = the GPS receiver, as SCIF4) (v12: the KEY jack, then the interlocks + mic PTT; 20261216v07: the Bluetooth module's receive FIFO into its ring) */
+    if (id == ID_OSTM0) { tick_advance(); late_tick(); hang_tick(); input_irq(); cw_irq(tick_ms); tx_irq(tick_ms); bti_irq(); gps_irq(); }     /* (20261218: SCIF2 = the GPS receiver, as SCIF4) (v12: the KEY jack, then the interlocks + mic PTT; 20261216v07: the Bluetooth module's receive FIFO into its ring) */
     else tick_other++;
     REG32(GICC + 0x10) = ack;
 }

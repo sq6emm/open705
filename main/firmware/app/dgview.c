@@ -51,6 +51,7 @@ static void take(void)
     struct dg_line b[8]; int n;
     if (dgv_running && rad_hz != dial_sent) { dial_sent = rad_hz; dg_set_dial(rad_hz); }    /* (rf_hz = dial + audio: every tune) */
     while ((n = dg_lines(b, 8, last_seq)) > 0) {
+        if (b[n - 1].seq <= last_seq) break;                       /* (v21) no progress: never loop on a bad ring slot */
         for (int i = 0; i < n; i++) {
             if (nl == NL) { for (int k = 1; k < NL; k++) lines[k - 1] = lines[k]; nl--; }
             lines[nl++] = b[i]; last_seq = b[i].seq; dgv_lines_taken++;

@@ -248,6 +248,15 @@ def t_ft8():
     ok(len(res) >= 3, "periods checked %d" % len(res), bad)
     d = stats(s)
     ok(d.get("skipped") == 0 and d.get("damaged", 0) <= 1 and d.get("faults") == 0, "stats %s" % d, bad)
+    # (v21, the owner's radio hung in the DIGI screen at the first decode: put_line stored line seq S in slot S - 1, dg_lines read
+    # slot S - the DIGI screen's take() looped for ever on an empty slot) the line ring as dg_lines gives it: the newest lines,
+    # their texts among the decodes, seq without gaps
+    import test_fw_console as tc
+    tc.connect(s)
+    out = tc.cmd(s, "digi lines 4")
+    got = [ln for ln in out.splitlines() if ln.strip() and not ln.startswith(("digi lines", "=DONE", "fw>"))]
+    texts = [x["text"] for x in L.seen[-4:]]
+    ok(len(got) == 4 and texts[-1] in got[-1] and texts[-2] in got[-2], "digi lines 4 = %r, the newest decodes %r (want them last, in order)" % (got, texts[-2:]), bad)
     tb.common(s, bad)
     return dict(passed=not bad, bad=bad, periods=res, stats={k: v for k, v in d.items() if k != "raw"}, wall_s=round(wall), lines=len(L.seen),
                 other=L.other[-6:])
