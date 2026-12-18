@@ -240,7 +240,11 @@ done
 # E000000B +110/s, steady): the CW side tone rasped; 25S on the radio (20261217v05, its first form): 0 a second; receive only since 20261217v07 (cosim txpoll); from 20261217v08 also the FM / DV channel filters 8th-order Bessel instead of
 # Butterworth at the same -6 dB points (gen_rx_tables.py BQF; owner: FM rasps; model THD of a 1 kHz tone FIL2 2.5 kHz dev 5.5 % -> < 1 %). 25Q / 25R stay
 # as delivered (radio-tested, 20261216v07 .. 20261217v03; 25Q = main/firmware/images/O705RX25Q.LDR, rebuilt bit for bit from these sources without the isr_r flush).
-for v in 25S:dsp_trxconv 25T:dsp_trx; do
+# 25U (dsp_trxconv, the product image) / 25V (dsp_trx) = 25S / 25T + the other board variant (2026-12-18, a friend's IC-705 silent on v0.3):
+# board_init reads the codec straps FLAG11 / FLAG12 before driving them and programs ICOM's 0x18 codec lists where one reads low
+# (src/board.inc TITAB1 / TITAB2 / TITABS, BRDV, debug word E0000073; tools/pincheck.py group audio18). 25S / 25T stay as delivered
+# (release v0.3; 25S = main/firmware/images/O705RX25S.LDR).
+for v in 25U:dsp_trxconv 25V:dsp_trx; do
     n=O705RX${v%%:*}
     # (no pipe: a pipe's status is that of its last command, a failing mkradio.py would leave the old file and exit 0)
     $PY "$HERE/tools/mkradio.py" "$OUT/rx/${v#*:}.ldr" -o "$OUT/radio/$n.LDR.tmp" > "$OUT/radio/$n.txt.tmp" || exit 1

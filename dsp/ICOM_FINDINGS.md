@@ -871,6 +871,28 @@ Bits read by the DSP: **9..8, 5..4, 12; nothing else** (all references to b2c04:
   everything off. Route 1 also lowers the speaker channel gain to 3.0 and the limiter to 0.70 (12.1).
   (A second register list for another codec type at TWI address 0x18, registers 25, 33, 3A, 41, 48, is
   used when b2d2c = 0.) **sure** for the writes and AFOS; the register meanings are [D], not checked here.
+
+#### 12.3a The 0x18 codec board variant (read 2026-12-18 for 25U; a friend's IC-705 was silent on release v0.3)
+
+- **Straps** (`127603`): SYSCTL bit 20 cleared, SYSCTL |= 0x600000, a 100-pass loop, then FLAGS bit 22 (FLAG11 = PDN_CODEC1)
+  -> b2d2c, bit 24 (FLAG12 = PDN_CODEC2) -> b2d2d, both read while the pins are still inputs; only then the FLAGS directions /
+  values of `127644..12769b`. 1 = AK4951 at TWI 0x12, 0 = the other codec at TWI 0x18. b2d2c is read by `1276db` (IC251 init) and
+  the four route routines; b2d2d only by `127890` (IC301 init). **sure**
+- **IC301, 0x18** (`127950..1279f1`, no dummy, no reset): 07 = 0A, 09 = 20, 0E = 80, 0F = 00, 10 = 00, 13 = 04, 16 = 04, 25 = E0,
+  26 = 10, 2B = 00, 2C = 00, 36 = 80, 3A = 2F, 47 = 80, 48 = 0F. **sure**
+- **IC251, 0x18** (`1277a0..127883`): 00 = 00, 01 = 80, 07 = 0A, 09 = 20, 0E = 80, 0F = 2A, 10 = 2A, 13 = 00, 16 = 04, 25 = 20,
+  26 = 10, 2A = 4C, 2B = 00, 2F = 80, 33 = 06, 36 = 80, 3A = 06, 3D = 80, 41 = 06, 47 = 80, 48 = 06. **sure**
+- **Routes, 0x18** (IC251): 0 `127a68`: 25 = 20, 33 = 06, 3A = 06, 41 = 06, 48 = 06 (AFOS low); 1 `127afa`: 25 = A0, 33 = 06,
+  3A = 6F, 41 = 06, 48 = 6F, then AFOS high; 2 `127b86`: 25 = A0, 33 = 3F, 3A = 06, 41 = 3F, 48 = 06; 3 `127c0d`: 25 = A0, 33 = 3F,
+  3A = 06, 41 = 06, 48 = 06. **sure**
+- No other codec write exists in the program (every call of `1275cd` and every TWIMADDR write lies in `1276db..127c4d`); the SPORT
+  set-up does not depend on b2d2c / b2d2d. **sure**
+- By its registers the 0x18 part is a TI TLV320AIC3x-family codec (page select 00, software reset 01 bit 7, codec data path 07,
+  I2S / 24 bit 09, ADC PGA 0F / 10, line inputs 13 / 16, DAC power 25, DAC volumes 2B / 2C, routing 2F / 36 / 3D / 47, output
+  levels 33 / 3A / 41 / 48: HPLOUT / HPLCOM / HPROUT / HPRCOM). [D] from memory of the family's register map, not checked against a
+  TI data sheet; nothing on the service manual's drawing shows this part.
+- Ours (25U, `src/board.inc`): the same lists; IC251's ADC PGA 18 (+12 dB, as our AK list) instead of 2A; ~1 ms after the reset;
+  the route-1 list once at init (our firmware always selects route 1); the straps in BRDV, debug word E0000073.
 - The same routine then recomputes the audio low-pass (`1247bd`) from min(b2af7, b44be, b3d97) + 300 Hz;
   with receive on (word 00 bit 22) and the AF gate closed (word 01 bit 11 = 0) it uses 4000 Hz
   (`1262bd`..`1262d3`). **likely**

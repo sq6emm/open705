@@ -180,6 +180,28 @@
 .equ AKTABS, 0xB21F0            # IC251 speaker on
 .data AKTABS
 .word 0x00, 0xC6, 0x01, 0x01, 0x02, 0x84, 0x01, 0x03, 0x04, 0xE4, 0xFF
+# (26A) The OTHER board variant: ICOM's program reads FLAG11 (PDN_CODEC1) and FLAG12 (PDN_CODEC2) as inputs before driving them
+# [I 127603: SYSCTL |= 0x600000, 100 loop passes, FLAGS bit 22 -> b2d2c, bit 24 -> b2d2d]. High = an AK4951 at TWI 0x12 (the
+# service manual's part); LOW = another codec at TWI 0x18 with ICOM's own register lists below - by its registers a TI
+# TLV320AIC3x-family part (page 0: 01 = 80 software reset, 07 codec data path, 09 I2S 24 bit, 0F / 10 ADC PGA, 13 / 16 line inputs to
+# the ADCs, 25 / 26 DAC power and output drivers, 2B / 2C DAC volumes, 2F / 36 / 3D / 47 DAC routing, 33 / 3A / 41 / 48 the four
+# output levels) [D, not checked against a TI data sheet]. A radio of that variant was silent on 25S (owner's report 2026-12-18:
+# a friend's IC-705 on release v0.3, "no sound from the speakers"). The lists are ICOM's, value for value [I]; the one change is
+# the ADC PGA 0F / 10 = 18 (+12 dB) instead of 2A (+21 dB), as our AK list keeps +12 dB with the x 2.0 make-up of tx.inc (23W).
+.equ TITAB2, 0xB8070            # IC301, the 0x18 variant [I 127950..1279f1]: no dummy, no reset (ICOM sends none)
+.data TITAB2
+.word 0x07, 0x0A, 0x09, 0x20, 0x0E, 0x80, 0x0F, 0x00, 0x10, 0x00, 0x13, 0x04, 0x16, 0x04, 0x25, 0xE0
+.word 0x26, 0x10, 0x2B, 0x00, 0x2C, 0x00, 0x36, 0x80, 0x3A, 0x2F, 0x47, 0x80, 0x48, 0x0F, 0xFF
+.equ TITAB1, 0xB8090            # IC251, the 0x18 variant [I 1277a0..127883], after 00 = 00 (page 0) and 01 = 80 (software reset) from board_init
+.data TITAB1
+.word 0x07, 0x0A, 0x09, 0x20, 0x0E, 0x80, 0x0F, 0x18, 0x10, 0x18, 0x13, 0x00, 0x16, 0x04, 0x25, 0x20
+.word 0x26, 0x10, 0x2A, 0x4C, 0x2B, 0x00, 0x2F, 0x80, 0x33, 0x06, 0x36, 0x80, 0x3A, 0x06, 0x3D, 0x80
+.word 0x41, 0x06, 0x47, 0x80, 0x48, 0x06, 0xFF
+.equ TITABS, 0xB80C0            # IC251 speaker on (word 02 route 1), the 0x18 variant [I 127afa..127b2d]
+.data TITABS
+.word 0x25, 0xA0, 0x33, 0x06, 0x3A, 0x6F, 0x41, 0x06, 0x48, 0x6F, 0xFF
+.equ BRDV, 0xB80CC              # (26A) the straps as read at power-up: bit 0 FLAG11 (IC251 AK4951), bit 1 FLAG12 (IC301 AK4951)
+                                # (debug word E0000073 = 80000000 | BRDV)
 .data RINGTCB                   # chained DMA TCB (HWR 2 "TCB"): next CP, C, IM, II; CP -> II
 .word RINGTCB + 3, RINGN, 1, RING & 0x7FFFF     # (12) CP as ICOM keeps it in its TCB: the full address [I DM b86e2: 000b86e5]
 
@@ -202,6 +224,30 @@ board_init:
     R1 = 0x600000               # IIVT (bit 2) must stay 1, else every interrupt vectors into the internal ROM ([D] PGR rev
     R0 = R0 OR R1               # 2.4 table A-14). The absolute write 0x600000 of 03 / 04 cleared it: on the radio 04A's
     DM(SYSCTL) = R0             # link was never polled and HSK1 never rose after 020000A0 (2026-12-08 evening)
+    # (26A) the board straps, before FLAGS_INIT makes PDN_CODEC1 / 2 outputs: they are still inputs here (FLAGS after reset), at
+    # the level the board gives them (AK4951 variant: the AMI pins' internal pull-ups, no resistor drawn [C SM p.81]; the 0x18
+    # variant: low). ICOM waits 100 loop passes after ITS SYSCTL write [I 127610..12763f]; ours was written by boot_kernel.asm at the
+    # kernel's entry, milliseconds before (the pins are FLAG inputs since then), so a few passes only - board_init's length moves the
+    # frame in which later words are taken (tools/btcheck.py group same, tools/cosim.py txpoll stall60 margins).
+    R2 = 10
+bs1: R2 = R2 - 1
+    IF NE JUMP bs1
+    R0 = FLAGS
+    R13 = 0
+    R4 = PASS R13
+    R3 = 1
+    R2 = F_PDN1
+    R2 = R0 AND R2
+    COMP(R2, R13)
+    IF NE R4 = PASS R3
+    R5 = PASS R13
+    R3 = 2
+    R2 = F_PDN2
+    R2 = R0 AND R2
+    COMP(R2, R13)
+    IF NE R5 = PASS R3
+    R4 = R4 OR R5
+    DM(BRDV) = R4
     R0 = FLAGS_INIT
     FLAGS = R0                  # 1st write: the directions (a pin that becomes an output starts at its pin level)
     FLAGS = R0                  # 2nd write: the values (PGR p.A-12: never direction and value in one instruction)
@@ -309,8 +355,20 @@ bi_nh0:
     DM(SRU2_PBEN0 + 2) = R0
     BIT SET FLAGS F_PDN2
     CALL bwait
+    R0 = DM(BRDV)               # (26A) bit 1: IC301 is an AK4951 (strap FLAG12 high); else ICOM's 0x18 list [I 12789a]
+    R1 = 2
+    R0 = R0 AND R1
+    COMP(R0, R13)
+    IF EQ JUMP bi_t2
     I4 = AKTAB2
     CALL twi_tab
+    JUMP bi_c2
+bi_t2:
+    R0 = 0x18
+    DM(TWIMADDR) = R0
+    I4 = TITAB2
+    CALL twi_tab
+bi_c2:
     R0 = 3
     DM(LK_INIT) = R0
     # IC251 (speaker / microphone codec) on SCL / SDAT = DPI_P13 / P14; this bus stays selected
@@ -320,8 +378,15 @@ bi_nh0:
     DM(SRU2_PBEN0 + 2) = R0
     R0 = SRU2_BUS1_IN1
     DM(SRU2_INPUT0 + 1) = R0
+    R0 = 0x12                   # (26A) the AK4951 address again (IC301 may have been the 0x18 part)
+    DM(TWIMADDR) = R0
     BIT SET FLAGS F_PDN1
     CALL bwait
+    R0 = DM(BRDV)               # (26A) bit 0: IC251 is an AK4951 (strap FLAG11 high); else ICOM's 0x18 lists [I 1276ea]
+    R1 = 1
+    R0 = R0 AND R1
+    COMP(R0, R13)
+    IF EQ JUMP bi_t1
     I4 = AKTAB1
     CALL twi_tab
     R0 = 4
@@ -330,6 +395,24 @@ bi_nh0:
     # 127b34 AFOS high]; the amplifier leaves shutdown only after both codecs and the output path are set
     I4 = AKTABS
     CALL twi_tab
+    JUMP bi_c1
+bi_t1:                          # (26A) the 0x18 codec: page 0, software reset, ICOM's list, then ICOM's route-1 list (speaker on)
+    R0 = 0x18
+    DM(TWIMADDR) = R0
+    R0 = 0x00
+    R1 = 0x00
+    CALL twi_wr
+    R0 = 0x01
+    R1 = 0x80
+    CALL twi_wr
+    CALL bwait                  # (ours: ~1 ms after the software reset; ICOM writes on at once)
+    I4 = TITAB1
+    CALL twi_tab
+    R0 = 4
+    DM(LK_INIT) = R0
+    I4 = TITABS
+    CALL twi_tab
+bi_c1:
     # (no AFOS high here: ICOM's default word 02 is 02000000 = route 0 = amplifier shut down; rxfeat.inc xc_02 raises it
     # when the CPU's word 02 selects route 1 [I 126274, 127b34])
     R0 = 5
@@ -380,7 +463,7 @@ twx:
     R0 = R0 OR R1
 twx0:
     R1 = DM(TWLOGN)             # (23M) log: reg << 24 | value << 16 | (23O) bit 8 wait ran out | TWIIRPTL low byte (0x10 MCOM done, 0x20 MERR
-    R2 = 40                     # acknowledged, 0 = timed out), first 40 writes (debug words E0000023.., count E0000022)
+    R2 = 48                     # acknowledged, 0 = timed out), first 48 writes (debug words E0000023..4A, (26A) 74..7B; count E0000022)
     COMP(R1, R2)
     IF GE JUMP twx1
     R2 = DM(TWLOGR)
@@ -2723,11 +2806,33 @@ dm39: R7 = 35                   # (25Q) 71: 80000000 | the BT MOD gain in dB in 
     RTS
 dm40: R7 = 36                   # (25Q) 72: the BT term's mean square at the mix = E6F x BTG^2 (float bits; computed at the read: no frame cost)
     COMP(R5, R7)
-    IF NE JUMP dm_z
+    IF NE JUMP dm41
     F5 = DM(BTMS)
     F7 = DM(BTG)
     F7 = F7 * F7
     F5 = F5 * F7
+    RTS
+dm41: R7 = 37                   # (26A) 73: 80000000 | BRDV, the board straps read at power-up (bit 0 IC251 AK4951, bit 1 IC301 AK4951;
+    COMP(R5, R7)                #   a clear bit = ICOM's 0x18 codec variant, programmed with ICOM's lists)
+    IF NE JUMP dm42
+    R5 = DM(BRDV)
+    R7 = 0x80000000
+    R5 = R5 OR R7
+    RTS
+dm42: R7 = 38                   # (26A) 74 .. 7B: codec log entries 40 .. 47 (format: twi_wr; 23 .. 4A are entries 0 .. 39)
+    R5 = R5 - R7
+    R7 = 8
+    COMP(R5, R7)
+    IF GE JUMP dm_z
+    COMP(R5, R13)
+    IF LT JUMP dm_z
+    R7 = 40
+    R5 = R5 + R7
+    I4 = R5
+    MODIFY(I4, TWLOG)
+    NOP
+    NOP
+    R5 = DM(0, I4)
     RTS
 dm_z:
     R5 = 0

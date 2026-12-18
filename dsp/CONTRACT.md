@@ -444,6 +444,8 @@ IC301 LOUT (pin 20) -> BT_AF; BT MOD = IC301 LIN1 (pin 7) -> SDTO -> SPORT0 A sl
 | `7E 0A 00 gg` | (25Q) BT MOD gain gg dB (0..30, default 20): IN_BTH x BTG in the mix, IN_BT x BTG into the VOX detector; MIC1 untouched | `src/tx.inc` `tc_btg`, `bt_mix`, `tx_vox` |
 | E0000071 | (25Q) 80000000 OR the BT MOD gain in dB in effect (20 until a `7E 0A`; dsp_rx: always 20) | `src/board.inc` `dm39` |
 | E0000072 | (25Q) the BT term's mean square at the mix = E6F x BTG^2 (float bits; RMS dBFS = 10 log10). The radio's Shokz headset (RMS -41 dBFS at LIN1) reads about -21 dBFS with the default | `dm40` |
+| E0000073 | (25U) 80000000 OR the board straps read at power-up (BRDV): bit 0 FLAG11 = IC251 is an AK4951, bit 1 FLAG12 = IC301 is an AK4951; a clear bit = ICOM's 0x18 codec (ICOM_FINDINGS 12.3a), programmed with ICOM's lists | `src/board.inc` `dm41` |
+| E0000074..7B | (25U) codec write log entries 40..47 (format as E23..E4A: reg << 24, value << 16, bit 8 timed out, TWIIRPTL low byte: 0x10 done, 0x20 not acknowledged); E22 counts up to 48 | `dm42` |
 
 **The mix with BT MOD in it (BTON = word 00 bit 5 OR NOT word 01 bit 10)**: mic term = MIC1 (DC-blocked) x 2.0 (the 23W make-up) x M1F
 + BT MOD (DC-blocked, one pole 100 Hz) x BTG (25Q: 10^(gg / 20) of `7E 0A 00 gg`, default +20 dB; 25O / 25P: x 1.0), M1F = 0 with word 00 bit 5 or bit 2, else 1; then the SAME chain as the microphone:

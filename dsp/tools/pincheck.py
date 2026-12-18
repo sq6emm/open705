@@ -337,6 +337,45 @@ def g_audio(a):
           % (n301, n251))
 
 
+# (26A) the other board variant: ICOM's 0x18 codec where a strap (FLAG11 = IC251, FLAG12 = IC301) reads low [I 127603]; ICOM's
+# lists [I 127950..1279f1 IC301, 1277a0..127883 IC251, 127afa..127b2d route 1 = speaker on]; ours: ADC PGA 0F / 10 = 18 (+12 dB)
+TI301 = [(0x07, 0x0A), (0x09, 0x20), (0x0E, 0x80), (0x0F, 0x00), (0x10, 0x00), (0x13, 0x04), (0x16, 0x04), (0x25, 0xE0),
+         (0x26, 0x10), (0x2B, 0x00), (0x2C, 0x00), (0x36, 0x80), (0x3A, 0x2F), (0x47, 0x80), (0x48, 0x0F)]
+TI251 = [(0x00, 0x00), (0x01, 0x80), (0x07, 0x0A), (0x09, 0x20), (0x0E, 0x80), (0x0F, 0x18), (0x10, 0x18), (0x13, 0x00),
+         (0x16, 0x04), (0x25, 0x20), (0x26, 0x10), (0x2A, 0x4C), (0x2B, 0x00), (0x2F, 0x80), (0x33, 0x06), (0x36, 0x80),
+         (0x3A, 0x06), (0x3D, 0x80), (0x41, 0x06), (0x47, 0x80), (0x48, 0x06),
+         (0x25, 0xA0), (0x33, 0x06), (0x3A, 0x6F), (0x41, 0x06), (0x48, 0x6F)]
+
+
+def g_audio18(a):
+    """straps 0 / 1 / 2 (runner --straps, the model's 0x18 codec stub): each codec gets ICOM's list for its variant, in order,
+    acknowledged; the AK4951 one (if any) its usual writes; AFOS rises only after the last codec write"""
+    for straps in (0, 1, 2):
+        ln = run(a.run, ["--image", a.rx, "--cpu", "--ak", "--straps", str(straps), "--pinlog", "-n", "60000000", "-q"])
+        ev = events(ln)
+        w = {"IC251": [], "IC301": []}
+        last = None
+        for i, e in enumerate(ev):
+            if e[0] == "ak":
+                m = re.search(r"(IC251|IC301): reg ([0-9a-f]{2}) = ([0-9a-f]{2})( \(0x18 codec\))?", e[1])
+                if m:
+                    w[m.group(1)].append((int(m.group(2), 16), int(m.group(3), 16), bool(m.group(4))))
+                    last = i
+        afos = [i for i, e in enumerate(ev) if e[0] == "pin" and flag(e[2], 13) == (1, 1)]
+        tag = "audio18 straps %d" % straps
+        for name, ti, want_ti, n_ak in (("IC251", not straps & 1, TI251, 23), ("IC301", not straps & 2, TI301, 14)):
+            got = w[name]
+            if ti:
+                check([(r, v) for r, v, t in got] == want_ti and all(t for r, v, t in got), tag,
+                      "%s (0x18 codec): ICOM's %d writes in order, acknowledged at 0x18 (got %d: %s)"
+                      % (name, len(want_ti), len(got), " ".join("%02x=%02x" % (r, v) for r, v, t in got[:30])))
+            else:
+                check(len(got) == n_ak and not any(t for r, v, t in got), tag,
+                      "%s (AK4951): its %d usual writes at 0x12 (got %d)" % (name, n_ak, len(got)))
+        check(bool(afos) and last is not None and afos[0] > last, tag,
+              "AFOS high only after the last codec write (first AFOS high at event %s, last write %s)" % (afos[:1], last))
+
+
 # ---------------------------------------------------------------------------------------------
 # group conv: the converter routine's waveform
 # ---------------------------------------------------------------------------------------------
@@ -1002,7 +1041,7 @@ def main():
     ap.add_argument("--rx", required=True, help="dsp_rx_ic553.bin")
     ap.add_argument("--image", action="append", default=[], help="NAME=FILE: more images for the kernel group")
     ap.add_argument("--variant", action="append", default=[], help="NAME=FILE: dsp_trx / dsp_conv / dsp_trxconv images")
-    ap.add_argument("--group", required=True, choices=["kernel", "static", "flags", "handover", "audio", "conv"])
+    ap.add_argument("--group", required=True, choices=["kernel", "static", "flags", "handover", "audio", "audio18", "conv"])
     a = ap.parse_args()
     a.var = {"dsp_rx": a.rx}
     a.var.update(tuple(x.split("=", 1)) for x in a.variant)
@@ -1016,7 +1055,7 @@ def main():
         g_conv(a)
     else:
         fn, names = {"static": (g_static, static), "flags": (g_flags, static), "handover": (g_handover, every),
-                     "audio": (g_audio, every)}[a.group]
+                     "audio": (g_audio, every), "audio18": (g_audio18, every)}[a.group]
         over(a, names, fn)
     return 0 if results and all(results) else 1
 

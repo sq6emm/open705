@@ -456,6 +456,17 @@ static void ak_write(AK4951 *a, int r, uint8_t v)
 
 bool ak4951_i2c(AK4951 *a, int addr, int phase, bool rd, uint8_t *val)
 {
+    if (a->ti18) {                                  /* (open705 26A) the 0x18 codec stub: no dummy command, address 0x18 */
+        if (a->state == AK_RESET) return false;
+        a->state = AK_RUN;
+        if (phase == 0) return addr == 0x18;
+        if (addr != 0x18) return false;
+        if (rd) *val = a->treg[a->ptr & 0x7F];
+        else if (phase == 1) { a->ptr = *val & 0x7F; return true; }
+        else { a->treg[a->ptr & 0x7F] = *val; ak_log(a, "reg %02x = %02x (0x18 codec)", a->ptr, *val); }
+        a->ptr = (a->ptr + 1) & 0x7F;
+        return true;
+    }
     if (a->state == AK_RESET) {
         return false;                               /* PDN = L: powered down [G: no ACK] */
     }

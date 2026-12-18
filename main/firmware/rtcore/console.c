@@ -281,7 +281,24 @@ static void c_dsp(const char *a)
             else say("dsp bt: BT MOD RMS %s dBFS; no gain word (E71 %08x): an IF-DSP image before 25Q (BT MOD x 1.0 into the mix)", t1, g);
             say("dsp bt: transmit chain: modulator input %s dBFS (E5A), limiter %s dB now (E5B), lowest %s dB (E5C), ALC bound lowest %s dB (E5F)", t3, t4, t5, t6);
         }
-    } else say("usage: dsp words | dsp report | dsp bt");
+    } else if (streq(a, "codec")) {            /* 20261218v17 (IF-DSP 25U): the codec board variant and the codec register writes of the
+                                                 * IF-DSP's start (dsp/src/board.inc twi_wr log: E0000022 count, E23..E4A / E74..E7B entries) */
+        uint32_t n, e;
+        int b;
+        if (!rx_running()) { say("dsp codec: the receiver is not running"); return; }
+        b = rx_codec_board();
+        if (b < 0) say("dsp codec: board variant: no answer (IF-DSP image before 25U)");
+        else say("dsp codec: board variant (straps FLAG11 / FLAG12 = %u / %u): IC251 (speaker / mic) %s, IC301 (USB / BT) %s", b & 1, (b >> 1) & 1,
+                 (b & 1) ? "AK4951 at 0x12" : "ICOM's 0x18 codec", (b & 2) ? "AK4951 at 0x12" : "ICOM's 0x18 codec");
+        if (!ifd_dbg_raw(0xE0000022u, &n)) { say("dsp codec: write log: no answer"); return; }
+        say("dsp codec: %u register writes logged; per write the raw TWIIRPTL low byte after it (bit 4 MCOM done, bit 5 MERR) and whether the "
+            "wait ran out - raw, not judged: on the owner's working radio (AK4951) every write reads MERR set", n);
+        for (uint32_t k = 0; k < n && k < 48u; k++) {
+            if (!ifd_dbg_raw(k < 40u ? 0xE0000023u + k : 0xE0000074u + (k - 40u), &e)) { say("  %2u: no answer", k); continue; }
+            say("  %2u: reg %02x = %02x  TWIIRPTL %02x%s%s%s", k, e >> 24, (e >> 16) & 0xFFu, e & 0xFFu, (e & 0x10u) ? " MCOM" : "",
+                (e & 0x20u) ? " MERR" : "", (e & 0x100u) ? " WAIT RAN OUT" : "");
+        }
+    } else say("usage: dsp words | dsp report | dsp bt | dsp codec");
 }
 /* ---- v08: `touch` - the last touch sample as the RT-core read it (raw 12-bit X / Y of IC41, its screen point by ICOM's conversion
  * with the table in use: this radio's from the EEPROM or the stock one - 20261216v04) and what the application hit with its last

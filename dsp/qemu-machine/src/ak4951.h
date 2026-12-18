@@ -34,6 +34,9 @@ typedef struct { double x1, x2, w1, w2; } AkS2;
 typedef struct AK4951 {
     char name[8];
     uint8_t reg[AK_NREG];
+    bool ti18;                  /* (open705 26A) the board variant with ICOM's 0x18 codec on this bus: a stub that acknowledges TWI
+                                 * 0x18, keeps the bytes in treg[] and logs "reg rr = vv (0x18 codec)"; no audio (sharc_run --straps) */
+    uint8_t treg[128];
     int state;                  /* AK_RESET (PDN low), AK_DUMMY (PDN high, no dummy command
                                  * yet), AK_RUN */
     bool pdn;

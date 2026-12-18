@@ -2936,3 +2936,19 @@ other agent's; this goes into the next image).
   YES-BLUPDATE-e57a2ca7, region sha256 1166d75a.., `bootmenu` -> "menu: staying in the bootloader (asked by \OPEN705\CMD.TXT)",
   no failure notice), then on the owner's radio (region sha256 1166d75a.., fw 20261218v16 runs on it). Nightly pinned to 0.6
   (release.conf NIGHTLY_BL_IMAGE, prebuilt/). Release v0.3 package B now refuses this radio (bootloader older): expected.
+
+## 2026-12-18: fw 20261218v17 - the 0x18 codec board variant (IF-DSP 25U); a friend's IC-705 was silent on v0.3
+
+- Report: a friend installed release v0.3; everything worked but no sound from the speaker. The speaker codec, its PDN and the
+  amplifier enable (AFOS) belong to the IF-DSP only (SM p.81), and 25S knew only the AK4951 at TWI 0x12. ICOM's DSP program reads
+  straps FLAG11 / FLAG12 at power-up and programs a codec at TWI 0x18 (by its registers a TI TLV320AIC3x-family part) with its
+  own lists where a strap reads low (dsp/ICOM_FINDINGS.md 12.3a, read from the RE listing: data, no ICOM code).
+- IF-DSP 25U (dsp_trxconv) / 25V: board_init reads the straps (BRDV, debug word E0000073) and programs ICOM's 0x18 lists per codec;
+  the AK4951 path is unchanged. Model: codec stub `ti18`, runner `--straps`; pincheck group audio18 (all programs, straps 0/1/2:
+  ICOM's writes in order, acknowledged, AFOS last). DSP check.sh 137/137. The strap wait is 10 passes (boot_kernel set EPDATA long
+  before; 100 passes moved later words a frame: btcheck same / cosim stall60 failed, both PASS again with the baseline margin).
+- Firmware: `rx: codec board variant: ...` in the log at every receiver start; console `dsp codec` = the straps and the raw codec
+  write log (TWIIRPTL byte per write; the owner's working AK4951 radio reads 30 for the dummy, 70 for every other write).
+- Tests: fw 19/19 suites; emulator :8099 and the owner's radio on fw 20261218v17 c4b5a6e5ee3c (bootloader 0.6): straps 1 / 1,
+  AK path, USB AF recorded at -33 dBFS. Not verified: a radio of the 0x18 variant (the friend's) - its `dsp codec` output is the
+  first evidence.

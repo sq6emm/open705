@@ -178,6 +178,7 @@ static void scope_fmt_word(uint32_t w)
 #pragma weak akb_flags
 #pragma weak ak4951_read
 static bool ak_on;
+static int straps = 3;                      /* (open705 26A) the board straps FLAG11 / FLAG12: 3 = both AK4951 (the service manual) */
 static AkBoard akb;
 static struct { int codec, pin; double hz, amp; } ak_tone[8];
 static int ak_ntone;
@@ -401,6 +402,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(argv[a], "--feed")) { if (nfeed < 16) feed[nfeed++] = argv[++a]; else a++; }
         else if (!strcmp(argv[a], "--ak")) ak_on = true;
+        else if (!strcmp(argv[a], "--straps")) straps = (int)strtol(argv[++a], NULL, 0) & 3;   /* (open705 26A) bit 0 FLAG11, bit 1 FLAG12 */
         else if (!strcmp(argv[a], "--ain") && ak_ntone < 8) {
             static const char *pins[AK_NAIN] = { "LIN1", "RIN1", "LIN2", "RIN2", "LIN3", "RIN3" };
             char pin[8] = "";
@@ -515,6 +517,7 @@ int main(int argc, char **argv)
         for (int k = 0; k < 2; k++) {
             akb.c[k].log = ak_logmsg;
             akb.c[k].on_write = ak_onwrite;
+            akb.c[k].ti18 = !(straps & (k ? 2 : 1));     /* (open705 26A) a low strap = ICOM's 0x18 codec (IC251 = c[0], IC301 = c[1]) */
         }
         iop.host.twi_byte = run_twi_byte;
         iop.host.flags_changed = run_flags_changed;
@@ -596,8 +599,8 @@ int main(int argc, char **argv)
         c->flags = c->flags_ext;
     }
     if (flag0 >= 0) sharc_iop_set_flag_in(&iop, 0, flag0);
-    sharc_iop_set_flag_in(&iop, 11, 1);     /* straps: AK4951 codecs fitted (as sharc.c) */
-    sharc_iop_set_flag_in(&iop, 12, 1);
+    sharc_iop_set_flag_in(&iop, 11, straps & 1);     /* straps: AK4951 codecs fitted (as sharc.c); (open705 26A) --straps 0..3 */
+    sharc_iop_set_flag_in(&iop, 12, (straps >> 1) & 1);
     for (int k = 0; k < nfeed; k++) {
         char *e3;
         int net = strtol(feed[k], &e3, 0);

@@ -3,6 +3,21 @@
 Offline only. Nothing has run on a radio. Details: `README.md` (tools, results), `CONTRACT.md`
 (firmware-main against the programs, hardware unknowns).
 
+## 2026-12-18: the 0x18 codec board variant, images 25U / 25V
+
+- A friend's IC-705 on release v0.3 (IF-DSP 25S) had no sound at all from the speaker; everything else worked. ICOM's program
+  supports a second board variant: straps FLAG11 / FLAG12 (PDN_CODEC1 / 2) read low select a codec at TWI 0x18 (by its registers
+  a TI TLV320AIC3x-family part) with their own register lists (ICOM_FINDINGS 12.3a). 25S only knew the AK4951 at 0x12.
+- 25U (dsp_trxconv, the product image) / 25V (dsp_trx) = 25S / 25T + board_init reads the straps before FLAGS_INIT drives the pins
+  (BRDV, debug word E0000073) and programs, per codec, ICOM's 0x18 lists where its strap reads low (TITAB2, TITAB1 after page 0 /
+  software reset + ~1 ms, TITABS = ICOM's route 1); the AK4951 path is unchanged (pin audio 0 changes). Codec log 48 entries
+  (E74..7B for 40..47). ADC PGA +12 dB on the 0x18 IC251 (as our AK list) instead of ICOM's +21 dB.
+- Model: `qemu-machine/src/ak4951.c` `ti18` stub (acknowledges 0x18, logs the writes, no audio), runner `--straps 0..3`;
+  `tools/pincheck.py --group audio18`: straps 0 / 1 / 2 on all four programs get ICOM's lists in order, acknowledged, AFOS after the
+  last write. (PROVENANCE.sha256 now reports ak4951.c / .h and sharc_run.c as changed.)
+- Not verified on a radio of that variant (we have none): the audio level of its speaker / mic / USB paths and whether its data
+  format matches ours (ICOM's lists set I2S 24 bit, as the AK4951's) are open until the friend's radio runs it.
+
 ## 2026-12-16: Bluetooth headset audio, images 25O / 25P (simulation only)
 
 - 25O (dsp_trxconv, for the product firmware) / 25P (dsp_trx) = 25M / 25N + `docs/BT_HEADSET_PLAN.md` 8 step 1 (CONTRACT.md 7.1):

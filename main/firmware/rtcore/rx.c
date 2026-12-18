@@ -481,6 +481,15 @@ static int fail_start(int why, const char *fmt, const char *a)
     R.why = (uint8_t)why; set_rx(O705_RX_FAILED); rx_last_error_ms = ms_now();
     return O705_EIO;
 }
+/* 20261218v17: the codec board variant the IF-DSP read at its start (25U: debug word E0000073 = 80000000 | straps; bit 0 IC251, bit 1
+ * IC301 an AK4951; a clear bit = ICOM's 0x18 codec, programmed with ICOM's lists). -1 = no answer (an image before 25U). */
+int rx_codec_board(void)
+{
+    uint32_t v;
+    if (!ifd_dbg_raw(0xE0000073u, &v) || !(v >> 31) || (v & 0x7FFFFFFCu)) return -1;
+    return (int)(v & 3u);
+}
+
 static int start(void)
 {
     static const uint8_t idq[6] = { 2, 3, 0, 1, 4, 5 };
@@ -550,6 +559,12 @@ static int start(void)
         char v[3][5]; ver3(v[0], R.ident[0]); ver3(v[1], R.ident[2]); ver3(v[2], R.ident[4]);
         log_printf("rx: on %u Hz %s FIL%u, AF %u%s; IF-DSP program %s FPGA %s data %s (0x%x boot bytes, caps %x); receive only", S.hz, MD[S.mode].name, S.fil,
                    S.af, W.muted ? " MUTED (night rule)" : "", v[0], v[1], v[2], R.boot_bytes, R.caps);
+    }
+    {   /* 20261218v17 (IF-DSP 25U): which codec variant the board has (straps FLAG11 / FLAG12, debug word E0000073) */
+        int b = rx_codec_board();
+        if (b < 0) log_printf("rx: codec board variant: no answer (IF-DSP before 25U)");
+        else log_printf("rx: codec board variant: speaker / mic codec IC251 %s, USB / BT codec IC301 %s",
+                        (b & 1) ? "AK4951 (0x12)" : "0x18 codec (ICOM's other board)", (b & 2) ? "AK4951 (0x12)" : "0x18 codec (ICOM's other board)");
     }
     tune_say();
     return O705_OK;

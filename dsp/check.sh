@@ -96,7 +96,7 @@ done
 
 echo "== 9 dsp_rx pin state after init, as the runner sees it (tools/pincheck.py; SCHEMATIC_AUDIT.md items 1-4); dsp_trx / dsp_conv / dsp_trxconv where it applies; group conv = the converter routine waveform"
 VAR="--variant dsp_trx=$RX/dsp_trx_ic553.bin --variant dsp_conv=$RX/dsp_conv_ic553.bin --variant dsp_trxconv=$RX/dsp_trxconv_ic553.bin"
-for g in kernel static flags handover audio conv; do
+for g in kernel static flags handover audio audio18 conv; do
     if [ $g = kernel ]; then X="--image dsp_min=$EX/build/dsp_min_ic553.bin --image dsp_radio=$EX/build/dsp_radio_ic553.bin"; else X=""; fi
     $PY "$HERE/tools/pincheck.py" --group $g --run "$OUT/sharc_run_iq" --rx "$RX/dsp_rx_ic553.bin" $VAR $X; step pin_$g $?
 done
@@ -130,7 +130,7 @@ for g in boot probe8 probe9 probe10 probe14 scope txscope txclean txpoll txw00 t
     $PY "$HERE/tools/cosim.py" --group $g --run "$OUT/sharc_run_iq" --rx "$RX/dsp_rx_ic553.bin" --variant dsp_trx="$RX/dsp_trx_ic553.bin" \
         --variant dsp_probe="$RX/dsp_probe_ic553.bin" --variant dsp_probe8="$RX/dsp_probe8_ic553.bin" --variant dsp_probe9="$RX/dsp_probe9_ic553.bin" --variant dsp_probe10="$RX/dsp_probe10_ic553.bin" --variant dsp_probe14="$RX/dsp_probe14_ic553.bin" \
         --variant dsp_conv="$RX/dsp_conv_ic553.bin" --variant dsp_trxconv="$RX/dsp_trxconv_ic553.bin" --ldrdir "$RX" \
-        --radio "$OUT/radio/O705RX25T.LDR" --radiob "$OUT/radio/O705RX25S.LDR" --radio-var dsp_trx --radiob-var dsp_trxconv; step cosim_$g $?
+        --radio "$OUT/radio/O705RX25V.LDR" --radiob "$OUT/radio/O705RX25U.LDR" --radio-var dsp_trx --radiob-var dsp_trxconv; step cosim_$g $?
 done
 
 echo "== 14 command-link fuzz (tools/fuzzcheck.py, src/fz_hook.h): random and malformed words / lengths over the CPU link, simulated minutes per variant"
