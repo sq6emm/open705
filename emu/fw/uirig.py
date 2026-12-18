@@ -115,7 +115,7 @@ DUAL4 = _home_row([115, 115, 115, 115])             # DUAL: BAND MODE M<>S XVTR
 ANALOG5 = _home_row([91, 91, 91, 91, 92])           # ANALOG: BAND MODE FILTER XVTR METER
 SCOPE5 = _home_row([91, 91, 91, 91, 92])            # SCOPE: BAND MODE FILTER SPAN MAIN
 def menu_key(s, **kw): key(s, K_MENU, **kw)         # (the MENU soft key is gone from the home screens: the physical key)
-MENU_TILE = [centre(2 + 119 * (g % 4), 30 + 51 * (g // 4), 116, 48) for g in range(13)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12)
+MENU_TILE = [centre(2 + 119 * (g % 4), 30 + 51 * (g // 4), 116, 48) for g in range(14)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13)
 BAND_TILE = [centre(2 + 96 * (b % 5), 26 + 69 * (b // 5), 92, 66) for b in range(15)]
 def list_row(k, x=300): return x, 32 + 40 * k + 20              # GROUP / CHOICE: list y 32, 5 rows of 40 px (x: right two thirds = +)
 EDIT_INC, EDIT_DEC, EDIT_OK, EDIT_CANCEL = centre(326, 114, 150, 112), centre(4, 114, 150, 112), centre(244, 238, 232, 32), centre(4, 238, 232, 32)

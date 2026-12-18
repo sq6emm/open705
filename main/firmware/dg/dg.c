@@ -110,6 +110,7 @@ int dg_start(int mode, int sub)
     if (mode <= DG_OFF || mode >= DG_NMODES) return -1;
     if (mode == DG_JT4 && (sub < 0 || sub > 6)) return -1;
     if (mode == DG_Q65 && ((sub & 7) > 4 || ((sub >> 4) & 3) == 3)) return -1;
+    dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
     if (dg_g.mode != DG_OFF) dg_stop();
     dg_g.mode = (uint8_t)mode; dg_g.sub = (uint8_t)sub;
     if (!dg_g.budget_us) dg_g.budget_us = 5000u;
@@ -144,6 +145,7 @@ void dg_stop(void)
 void dg_fault(void)                     /* no library call: its state is undefined after a fault */
 {
     dg_g.faults++;
+    dg_lf_fault();                                       /* (20261218) */
     dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_in_poll = 0;
     dg_g.state = dg_g.mode ? DG_ST_FAULT : DG_ST_OFF;
     dg_g.fault_ms = api_time_ms();
@@ -321,7 +323,7 @@ static void step(void)
 void dg_poll(void)
 {
     uint32_t t0;
-    if (dg_g.mode == DG_OFF) return;
+    if (dg_g.mode == DG_OFF) { dg_in_poll = 1; dg_lf_poll(); dg_in_poll = 0; return; }   /* (20261218: the long-wave sync, when one runs; fault-guarded as the rest) */
     if (dg_g.state == DG_ST_FAULT || !dg_g.inited) {
         if (api_time_ms() - dg_g.fault_ms < 500u) return;
         dg_g.reinits++;

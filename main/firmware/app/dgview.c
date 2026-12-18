@@ -80,12 +80,12 @@ int dgv_action(int a, int arg)
         return 1; }
     case A_DG_CLR: nl = 0; clears++; rad_ui_mark(); return 1;
     case A_DG_TIME: {
-        struct o705_utc u; static const char *const src[5] = { "none", "RTC", "manual", "decodes", "GPS" };
+        struct o705_utc u; static const char *const src[8] = { "none", "RTC", "manual", "decodes", "GPS", "NTP", "DCF77", "e-CzasPL" };   /* (20261218: + NTP, DCF77, e-CzasPL) */
         struct dg_status st;
         dg_status(&st);
         if (api_utc_get(&u)) rad_say("UTC %02u:%02u:%02u.%u, source %s, quality %u, decode offset %d ms", u.unix_s / 3600u % 24u, u.unix_s / 60u % 60u, u.unix_s % 60u,
-                                     u.ms / 100u, src[u.source < 5 ? u.source : 0], u.quality, st.time_off_ms);
-        else rad_say("UTC unknown: the decoders wait for the time (RTC, TIME_SET or the decode servo)");
+                                     u.ms / 100u, src[u.source < 8 ? u.source : 0], u.quality, st.time_off_ms);
+        else rad_say("UTC unknown: MENU > Time (GPS, NTP, DCF77, e-CzasPL) or the decode servo");
         return 1; }
     default: return 0;
     }

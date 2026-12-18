@@ -30,9 +30,9 @@ struct xvtr ui_xv[4];
 int ui_xv_cur;
 
 enum { K_ENUM, K_INT, K_BOOL, K_ACT, K_RO, K_STR, K_IMG };
-enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
+enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
 static const char *const grp_name[G_N] = { "Display", "Audio", "Receiver", "Scope", "Meters", "Bands / Stacks", "Transverters", "Calibration",
-                                           "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth" };
+                                           "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth", "Time" };   /* (20261218: Time) */
 enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_AFSTART, I_MUTESTART, I_AFLIMIT, I_USBAF, I_BOOTMUTE,
        I_AGC, I_STEP, I_MSTEP, I_DIAL, I_PRE, I_ATT, I_NB, I_NR, I_VFO, I_VFOCOPY, I_RX, I_TX, I_AUTO, I_RUNALL, I_PRIME, I_RESTART,
@@ -47,9 +47,10 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_TXEN, I_TXPWR, I_TXTMO, I_CWBKIN, I_MICG, I_TXBW,
        I_EQTXON, I_EQTXL, I_EQTXM, I_EQTXH, I_EQRXON, I_EQRXL, I_EQRXM, I_EQRXH, I_MGATE, I_FIL,
        I_WLON, I_WLSSID, I_WLPASS, I_WLSEC, I_WLPORT, I_WLCTRL, I_WLPTT, I_WLSTAT, I_WLSCAN, I_WLAPSSID, I_WLAPPASS, I_WLAPSEC, I_WLAPCH, I_BTON, I_BTNAME, I_BTPIN, I_BTCTRL, I_BTPTT, I_BTSTAT,
-       I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT, I_NITEMS };   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
+       I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ, I_NITEMS };   /* (20261218: MENU > Time) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
-#define NET_ID(id) ((id) >= I_WLON && (id) <= I_HSSTAT)   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
+#define NET_ID(id) (((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_TMSECZ))   /* (20261218: + MENU > Time, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
 #define EQ_B(id) (((id) - I_EQTXL) % 4)                             /* v21: band of I_EQTXL..H / I_EQRXL..H (0 low, 1 mid, 2 high) */   /* (v12: transmit; v15: mic gain; v17 had I_TX630, the 630 m cap: gone in v19; v20: TX bandwidth) */
 struct item { uint8_t g, kind; uint16_t id; const char *name, *key; };
@@ -128,6 +129,13 @@ static void build(void)
     add(G_BTHS, K_INT, I_HSMIC, "Mic gain (dB)", 0);                /* 20261216v07: bthsmic, the IF-DSP's BT MOD gain (7E 0A) */
     add(G_BTHS, K_ENUM, I_HSPTT, "PTT", 0); add(G_BTHS, K_ENUM, I_HSTOT, "PTT time-out", 0); add(G_BTHS, K_ENUM, I_HSIDLE, "Audio off after", 0);
     add(G_BTHS, K_RO, I_HSSTAT, "Status", 0);
+    /* 20261218: MENU > Time - the RT-core's keys timesrc / gpson / ntpsrv (stored there, applied at once), the actions, one status
+     * row per source (SETTINGS_GET timestat / timegps / timentp / timedcf / timeecz every second while the group is shown) */
+    add(G_TIME, K_ENUM, I_TMSRC, "Source", 0); add(G_TIME, K_RO, I_TMSTAT, "Time now", 0);
+    add(G_TIME, K_BOOL, I_TMGPS, "GPS receiver", 0); add(G_TIME, K_RO, I_TMSGPS, "GPS", 0);
+    add(G_TIME, K_STR, I_TMNTP, "NTP server", 0); add(G_TIME, K_ACT, I_TMNTPSYNC, "NTP: sync now", 0); add(G_TIME, K_RO, I_TMSNTP, "NTP", 0);
+    add(G_TIME, K_ACT, I_TMDCF, "DCF77: sync now", 0); add(G_TIME, K_RO, I_TMSDCF, "DCF77", 0);
+    add(G_TIME, K_ACT, I_TMECZ, "e-CzasPL: sync now", 0); add(G_TIME, K_RO, I_TMSECZ, "e-CzasPL", 0);
 }
 /* v24: the QUICK list (the GROUP screen with set_grp = G_QUICK) and the MULTI pop-up's lists: item ids, looked up in it[] */
 static const uint16_t quick_ids[] = { I_TXPWR, I_MICG, I_TXBW, I_MGATE, I_EQTXON, I_EQRXON, I_AGC, I_SPAN, I_REF, I_TXEN };
@@ -143,12 +151,19 @@ char rad_hs_stat[64] = "?";
 char rad_wl_ssid[33], rad_wl_apssid[33], rad_bt_name[17], rad_wl_stat[64] = "?", rad_bt_stat[64] = "?";
 uint32_t net_puts;                                                  /* (tests) SETTINGS_PUT of WLAN / Bluetooth keys sent */
 static const char *const k_sec[3] = { "open", "wep", "wpa2" };
+/* 20261218: MENU > Time (defaults of rtcore/utc.c: auto, GPS receiver off, pool.ntp.org) */
+int rad_tm_src, rad_tm_gps;
+char rad_tm_ntp[49], rad_tm_stat[5][64] = { "?", "?", "?", "?", "?" };
+static const char *const k_tmsrc[6] = { "auto", "gps", "ntp", "dcf77", "eczas", "rtc" }, *const l_tmsrc[6] = { "Auto (best)", "GPS only", "NTP only", "DCF77 only", "e-CzasPL only", "RTC only" };
+static const char *const tm_keys[5] = { "timestat", "timegps", "timentp", "timedcf", "timeecz" };
+int ts_start(int kind); void ts_stop(void); int ts_active(void); void ts_poll(uint32_t now); int ts_text(int kind, char *o, int cap);   /* timesync.c */
 static struct { const char *key; int *v; int sent; } net_int[] = {      /* sent = the value the RT-core has (loaded / last PUT) */
     { "wlan", &rad_wl_on, 0 }, { "wlansec", &rad_wl_sec, 2 }, { "wlanport", &rad_wl_port, 50705 }, { "wlanctrl", &rad_wl_ctrl, 0 },
     { "wlanptt", &rad_wl_ptt, 0 }, { "wlanapsec", &rad_wl_apsec, 1 }, { "wlanapch", &rad_wl_apch, 6 },
     { "bt", &rad_bt_on, 0 }, { "btctrl", &rad_bt_ctrl, 0 }, { "btptt", &rad_bt_ptt, 0 },
     { "bthsauto", &rad_hs_auto, 1 }, { "bthsaf", &rad_hs_af, 1 }, { "bthslvl", &rad_hs_lvl, 40 }, { "bthsmic", &rad_hs_mic, 20 }, { "bthsptt", &rad_hs_pttm, 1 },   /* 20261216v05 */
-    { "bthstot", &rad_hs_tot, 180 }, { "bthsidle", &rad_hs_idle, 0 } };
+    { "bthstot", &rad_hs_tot, 180 }, { "bthsidle", &rad_hs_idle, 0 },
+    { "timesrc", &rad_tm_src, 0 }, { "gpson", &rad_tm_gps, 0 } };   /* (20261218) */
 static uint32_t net_stat_t;
 static void net_cmd(int put, const char *k, const char *v)
 {
@@ -171,6 +186,7 @@ static void net_flush(void)                                         /* every cha
         if (*net_int[i].v == net_int[i].sent) continue;
         if (net_int[i].v == &rad_wl_sec) snprintf_(v, sizeof v, "%s", k_sec[rad_wl_sec % 3]);
         else if (net_int[i].v == &rad_wl_apsec) snprintf_(v, sizeof v, "%s", rad_wl_apsec ? "wpa2" : "open");
+        else if (net_int[i].v == &rad_tm_src) snprintf_(v, sizeof v, "%s", k_tmsrc[rad_tm_src % 6]);    /* (20261218) */
         else snprintf_(v, sizeof v, "%d", *net_int[i].v);
         net_put(net_int[i].key, v);
         net_int[i].sent = *net_int[i].v;
@@ -285,11 +301,14 @@ static int net_load(const char *k, const char *v)                  /* EV_SETTING
     if (streq(k, "wlanpass")) { rad_wl_haspass = v[0] != 0; return 1; }       /* ("***": the RT-core never gives it out) */
     if (streq(k, "wlanappass")) { rad_wl_aphaspass = v[0] != 0; return 1; }
     if (streq(k, "btpin")) { rad_bt_haspin = v[0] != 0; return 1; }
+    if (streq(k, "ntpsrv")) { snprintf_(rad_tm_ntp, sizeof rad_tm_ntp, "%s", v); return 1; }   /* (20261218: "" = the default pool.ntp.org) */
+    for (int i = 0; i < 5; i++) if (streq(k, tm_keys[i])) { if (!streq(rad_tm_stat[i], v)) { snprintf_(rad_tm_stat[i], sizeof rad_tm_stat[i], "%s", v); rad_ui_mark(); } return 1; }
     for (unsigned i = 0; i < sizeof net_int / sizeof net_int[0]; i++) {
         if (!streq(k, net_int[i].key)) continue;
         if (!v[0]) return 1;                                        /* (not stored: the default stays) */
         if (net_int[i].v == &rad_wl_sec) { for (x = 0; x < 3 && !streq(v, k_sec[x]); x++) { } if (x == 3) return 1; }
         else if (net_int[i].v == &rad_wl_apsec) { if (streq(v, "open")) x = 0; else if (streq(v, "wpa2")) x = 1; else return 1; }
+        else if (net_int[i].v == &rad_tm_src) { for (x = 0; x < 6 && !streq(v, k_tmsrc[x]); x++) { } if (x == 6) return 1; }   /* (20261218) */
         else { for (const char *q = v; *q; q++) { if (*q < '0' || *q > '9') return 1; x = x * 10 + (*q - '0'); if (x > 65535) return 1; } }
         *net_int[i].v = net_int[i].sent = x;
         return 1;
@@ -298,11 +317,18 @@ static int net_load(const char *k, const char *v)                  /* EV_SETTING
 }
 static const char *const net_keys[] = { "wlan", "wlanssid", "wlanpass", "wlansec", "wlanport", "wlanctrl", "wlanptt", "wlanapssid", "wlanappass", "wlanapsec",
                                         "wlanapch", "bt", "btname", "btpin", "btctrl", "btptt", "wlanstat", "btstat",
-                                        "bthsauto", "bthsaf", "bthslvl", "bthsmic", "bthsptt", "bthstot", "bthsidle" };   /* (20261216v05: the headset) */
+                                        "bthsauto", "bthsaf", "bthslvl", "bthsmic", "bthsptt", "bthstot", "bthsidle", "timesrc", "gpson", "ntpsrv" };   /* (20261216v05: the headset; 20261218: MENU > Time) */
 static int choosing(void);
 static int e_k = -1;
 void set_poll(uint32_t t)                   /* (app_poll) the Status row of the group shown: SETTINGS_GET every second; the scan list */
 {
+    ts_poll(t);                                                     /* 20261218: a running long-wave sync (timesync.c) */
+    if (ui_cur == SC_GROUP && set_grp == G_TIME) {                  /* 20261218: MENU > Time - the five status rows every second */
+        if (net_stat_t && t - net_stat_t < 1000u) return;
+        net_stat_t = t | 1u;
+        for (int i = 0; i < 5; i++) net_cmd(0, tm_keys[i], 0);
+        return;
+    }
     if (choosing() && it[e_k].id == I_WLSCAN) {                     /* v04: the scan's state every 0.5 s until the list is in */
         if (scan_st == 1 && (!scan_t || t - scan_t >= 500u)) { scan_t = t | 1u; net_cmd(0, "wlanscan", 0); }
         return;
@@ -376,6 +402,7 @@ static void enum_info(int id, int *n)
     case I_DSPIMG: *n = img_n[0]; break;
     case I_WLSEC: *n = 3; break;
     case I_WLON: *n = 3; break;                                     /* v04: off / station / access point */
+    case I_TMSRC: *n = 6; break;                                    /* 20261218: auto / gps / ntp / dcf77 / eczas / rtc */
     case I_WLAPSEC: *n = 2; break;
     case I_WLSCAN: *n = scan_rows(); break;
     case I_HSSCAN: *n = hs_scan_rows(); break;                     /* 20261216v05 */
@@ -492,6 +519,8 @@ static int get(int id)
     case I_EQTXL: case I_EQTXM: case I_EQTXH: case I_EQRXL: case I_EQRXM: case I_EQRXH: return rad_eq[EQ_K(id)][EQ_B(id)];
     case I_MGATE: return rad_gate;
     case I_WLON: return rad_wl_on;
+    case I_TMSRC: return rad_tm_src % 6;                            /* 20261218 */
+    case I_TMGPS: return rad_tm_gps;
     case I_WLAPSEC: return rad_wl_apsec;
     case I_WLAPCH: return rad_wl_apch;
     case I_WLSCAN: return -1;
@@ -600,6 +629,8 @@ static void put(int id, int v)
     case I_EQTXON: case I_EQRXON: rad_eq_on[EQ_K(id)] = v != 0; rad_eq_send(EQ_K(id)); break;     /* v21 */
     case I_EQTXL: case I_EQTXM: case I_EQTXH: case I_EQRXL: case I_EQRXM: case I_EQRXH: rad_eq[EQ_K(id)][EQ_B(id)] = v; rad_eq_send(EQ_K(id)); break;
     case I_MGATE: rad_tx_gate(v); break;
+    case I_TMSRC: rad_tm_src = v >= 0 && v < 6 ? v : 0; break;      /* 20261218: sent at OK (net_flush) */
+    case I_TMGPS: rad_tm_gps = v != 0; break;
     case I_WLON: rad_wl_on = v >= 0 && v <= 2 ? v : 0; break;      /* M4: sent at OK / when the menu is left (net_flush); v04: 0 off, 1 station, 2 AP */
     case I_WLAPSEC: rad_wl_apsec = v != 0; break;
     case I_WLAPCH: rad_wl_apch = v; break;
@@ -673,6 +704,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_EQTXL: case I_EQTXM: case I_EQTXH: case I_EQRXL: case I_EQRXM: case I_EQRXH: snprintf_(o, cap, "%s%d dB", v > 0 ? "+" : "", v); return;   /* v21 */
     case I_WLSEC: snprintf_(o, cap, "%s", v == 0 ? "open" : v == 1 ? "WEP" : "WPA / WPA2"); return;
     case I_WLON: snprintf_(o, cap, "%s", v == 2 ? "access point" : v == 1 ? "station" : "off"); return;
+    case I_TMSRC: snprintf_(o, cap, "%s", l_tmsrc[v >= 0 && v < 6 ? v : 0]); return;   /* 20261218 */
     case I_WLAPSEC: snprintf_(o, cap, "%s", v ? "WPA2" : "open"); return;
     case I_WLAPCH: snprintf_(o, cap, "%d", v); return;
     case I_WLSCAN: scan_label(v, o, cap); return;
@@ -720,6 +752,8 @@ static void ro_text(int id, char *o, int cap)
     case I_WLSTAT: snprintf_(o, cap, "%s", rad_wl_stat); return;
     case I_BTSTAT: snprintf_(o, cap, "%s", rad_bt_stat); return;
     case I_HSSTAT: snprintf_(o, cap, "%s", rad_hs_stat); return;   /* 20261216v05 */
+    case I_TMSTAT: case I_TMSGPS: case I_TMSNTP: snprintf_(o, cap, "%s", rad_tm_stat[id == I_TMSTAT ? 0 : id == I_TMSGPS ? 1 : 2]); return;   /* 20261218 */
+    case I_TMSDCF: case I_TMSECZ: if (!ts_text(id == I_TMSDCF ? 1 : 2, o, cap)) snprintf_(o, cap, "%s", rad_tm_stat[id == I_TMSDCF ? 3 : 4]); return;
     case I_CHG: rad_charger_text(o, cap); return;                  /* 20261216 */
     default: o[0] = 0; return;
     }
@@ -740,6 +774,7 @@ static int e_val, e_old, e_cur, g_page, g_sel; static char e_str[66], e_old_str[
 static const char cs_xvtr[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
 static const char cs_ascii[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.!@#$%&*+=/?,:;'\"()[]{}<>^~`|\\";
 static const char cs_digits[] = "0123456789";
+static const char cs_host[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-";   /* 20261218: the NTP server */
 _Static_assert(sizeof cs_ascii - 1 == 95, "every printable ASCII character once");
 static void str_info(int id, int *max, const char **cs, int *mask)
 {
@@ -750,6 +785,7 @@ static void str_info(int id, int *max, const char **cs, int *mask)
     case I_WLPASS: *max = 63; *cs = cs_ascii; *mask = 1; return;
     case I_BTNAME: *max = 16; *cs = cs_ascii; return;
     case I_BTPIN: *max = 16; *cs = cs_digits; *mask = 1; return;
+    case I_TMNTP: *max = 48; *cs = cs_host; return;                 /* 20261218: a host name or an address */
     default: *max = 9; *cs = cs_xvtr; return;                       /* I_XNAME */
     }
 }
@@ -762,6 +798,7 @@ static void str_shown(int id, char *o, int cap)                     /* the GROUP
     case I_WLAPPASS: snprintf_(o, cap, "%s", rad_wl_aphaspass ? "***" : "(none)"); return;
     case I_BTNAME: snprintf_(o, cap, "%s", rad_bt_name[0] ? rad_bt_name : "(module's own)"); return;
     case I_BTPIN: snprintf_(o, cap, "%s", rad_bt_haspin ? "***" : "(none)"); return;
+    case I_TMNTP: snprintf_(o, cap, "%s", rad_tm_ntp[0] ? rad_tm_ntp : "pool.ntp.org"); return;   /* 20261218 */
     default: snprintf_(o, cap, "%s", ui_xv[ui_xv_cur].name); return;
     }
 }
@@ -791,7 +828,7 @@ static void kbd_put(char c)
     int max, mask, L = (int)strlen(e_str); const char *cs, *p;
     str_info(it[e_k].id, &max, &cs, &mask);
     for (p = cs; *p && *p != c; p++) { }
-    if (!*p) { rad_say("%s: %s only", it[e_k].name, it[e_k].id == I_BTPIN ? "digits" : "A-Z 0-9 space - / ."); return; }   /* (never the character: it may be a secret's) */
+    if (!*p) { rad_say("%s: %s only", it[e_k].name, it[e_k].id == I_BTPIN ? "digits" : it[e_k].id == I_TMNTP ? "letters, digits, . -" : "A-Z 0-9 space - / ."); return; }   /* (never the character: it may be a secret's) */
     if (L >= max || L >= (int)sizeof e_str - 1) { rad_say("%s: at most %d characters", it[e_k].name, max); return; }
     e_str[L] = c; e_str[L + 1] = 0;
     if (!kbd_pg && kbd_shift == 1) kbd_shift = 0;                   /* (one capital) */
@@ -863,7 +900,9 @@ void rad_menu_val(int i, char *o, int cap)
     if (k < 0) return;
     switch (it[k].kind) {
     case K_RO: ro_text(it[k].id, o, cap); return;
-    case K_ACT: snprintf_(o, cap, "%s", it[k].id == I_RX ? (rad_on ? "ON - tap: off" : "off - tap: on") : it[k].id == I_HSCONN ? "tap: paired / last headset" : it[k].id == I_HSDISC ? "tap" : "open"); return;
+    case K_ACT: if (it[k].id == I_TMDCF || it[k].id == I_TMECZ) { int kd = it[k].id == I_TMDCF ? 1 : 2; snprintf_(o, cap, "%s", ts_active() == kd ? "receiving - tap: stop" : kd == 1 ? "tap: start (2-5 min)" : "tap: start (10 s - 2 min)"); return; }   /* 20261218 */
+                if (it[k].id == I_TMNTPSYNC) { snprintf_(o, cap, "tap: request now"); return; }
+                snprintf_(o, cap, "%s", it[k].id == I_RX ? (rad_on ? "ON - tap: off" : "off - tap: on") : it[k].id == I_HSCONN ? "tap: paired / last headset" : it[k].id == I_HSDISC ? "tap" : "open"); return;
     case K_STR: str_shown(it[k].id, o, cap); return;
     case K_INT: case K_ENUM: case K_BOOL: case K_IMG:
         if (it[k].id == I_WLSCAN || it[k].id == I_HSSCAN) { snprintf_(o, cap, "tap: search"); return; }       /* v04 (20261216v05: the headset) */
@@ -874,7 +913,7 @@ void set_group_text(int g, char *o, int cap)
 {
     static const char *const sum[G_N] = { "theme, light", "AF at start, limit", "AGC, step, dial", "2D/3D, span", "S, Po, style",
                                           "stacks, entry", "4 profiles", "S-meter table", "versions, boot", "practice, speed", "TX / RX, mic gate",
-                                          "network, TCP port", "CI-V link, PIN" };   /* (<= 18: a tile) */
+                                          "network, TCP port", "CI-V link, PIN", "GPS, NTP, DCF77" };   /* (<= 18: a tile) */
     build();
     if (g == G_QUICK) { snprintf_(o, cap, "QUICK|common settings"); return; }   /* v24 */
     if (g == G_BTHS) { snprintf_(o, cap, "Bluetooth > Headset|HFP / HSP headset"); return; }   /* 20261216v05 */
@@ -973,6 +1012,8 @@ void rad_menu_do(int i, int dir)
         case I_BTHS: set_grp = G_BTHS; rad_sel = 0; rad_menu_page = 0; net_stat_t = 0; break;     /* 20261216v05: MENU > Bluetooth > Headset */
         case I_HSCONN: net_put("bthsconn", "1"); rad_say("headset: connecting"); break;
         case I_HSDISC: net_put("bthsdisc", "1"); rad_say("headset: disconnecting"); break;
+        case I_TMNTPSYNC: net_put("ntpsync", "1"); rad_say("NTP: request sent (MENU > WLAN must be a joined station)"); break;   /* 20261218 */
+        case I_TMDCF: case I_TMECZ: { int kd = id == I_TMDCF ? 1 : 2; if (ts_active() == kd) ts_stop(); else ts_start(kd); } break;
 
         default: break;
         }
@@ -983,7 +1024,7 @@ void rad_menu_do(int i, int dir)
     }
     e_k = k; e_cur = 0; g_page = rad_menu_page; g_sel = rad_sel;
     if (it[k].kind == K_STR) {                                      /* (the password / PIN: an empty editor - typed anew) */
-        snprintf_(e_str, sizeof e_str, "%s", id == I_WLSSID ? rad_wl_ssid : id == I_WLAPSSID ? (rad_wl_apssid[0] ? rad_wl_apssid : "IC-705") : id == I_BTNAME ? rad_bt_name : id == I_XNAME ? ui_xv[ui_xv_cur].name : "");
+        snprintf_(e_str, sizeof e_str, "%s", id == I_WLSSID ? rad_wl_ssid : id == I_WLAPSSID ? (rad_wl_apssid[0] ? rad_wl_apssid : "IC-705") : id == I_BTNAME ? rad_bt_name : id == I_XNAME ? ui_xv[ui_xv_cur].name : id == I_TMNTP ? (rad_tm_ntp[0] ? rad_tm_ntp : "pool.ntp.org") : "");
         snprintf_(e_old_str, sizeof e_old_str, "%s", e_str);
         kbd_open(id);                                               /* v04: the keyboard (KBD.LAY) */
     }
@@ -1082,6 +1123,8 @@ void set_edit_ok(void)
         if (id == I_WLPASS && sec == 2 && (pick_on || L) && L < 8) { rad_say("WLAN password: 8..63 chars (WPA2), not taken"); return; }
         if (id == I_XNAME) {                                        /* the transverter's name: in RADIO.CFG (set_save) */
             if (!streq(e_str, e_old_str)) { snprintf_(ui_xv[ui_xv_cur].name, sizeof ui_xv[0].name, "%s", e_str); set_dirty = 1; }
+        } else if (id == I_TMNTP) {                                 /* 20261218: the NTP server (empty = the default pool.ntp.org) */
+            if (!streq(e_str, e_old_str)) { snprintf_(rad_tm_ntp, sizeof rad_tm_ntp, "%s", e_str); net_put("ntpsrv", rad_tm_ntp); rad_say("NTP server: %s", e_str[0] ? e_str : "pool.ntp.org"); }
         } else if (id == I_WLPASS && pick_on) {                    /* v04: the scan's pick: security, password, SSID (last: the join) */
             pick_on = 0;
             rad_wl_sec = pick_sec % 3; net_put("wlansec", k_sec[rad_wl_sec]); net_sent(&rad_wl_sec);

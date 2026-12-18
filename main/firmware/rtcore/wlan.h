@@ -91,6 +91,13 @@ int  wli_send(int sd, const void *buf, int n);              /* n or error (call 
 int  wli_close(int sd);
 const char *wli_errstr(int e);
 uint32_t wli_counts(uint32_t *msgs, uint32_t *unknown);     /* commands sent; messages read; messages nobody waited for */
+/* 20261218: UDP + DNS for the NTP client (rtcore/ntp.c); every call returns within one command round trip */
+int  wli_dns_start(const char *name, uint32_t *ip);         /* 1 = a dotted address (*ip set, no lookup), 0 = lookup sent, < 0 error */
+int  wli_dns_poll(uint32_t *ip);                            /* WLI_AGAIN = no answer yet, 0 = *ip, < 0 = failed (-161: no address) */
+int  wli_udp_open(void);                                    /* a UDP socket or error (station with an address only) */
+int  wli_sendto(int sd, const void *buf, int n, uint32_t ip, uint16_t port);   /* n or error (call after wli_send_room()) */
+int  wli_recvfrom(int sd, void *buf, int max, uint32_t *ip, uint16_t *port);   /* one datagram: bytes, WLI_E_AGAIN = none yet */
+int  wlansvc_sta_up(void);      /* 20261218 (wlansvc.c): 1 = station mode, joined, address known (LISTEN / UP) */
 #define WLI_E_TIMEOUT (-30001)          /* (main/diag/m_wlan.h WL_E_*) */
 #define WLI_E_DEVICE (-30007)
 #define WLI_E_AGAIN (-30008)

@@ -1,0 +1,34 @@
+{
+ "dcf77": {
+  "cn0": 300.0,
+  "host_fix": {
+   "accuracy_us": 60.0,
+   "frac": -0.26,
+   "sample": 1917000,
+   "utc_s": 850888920
+  },
+  "kind": "dcf77",
+  "offset_hz": 100.0,
+  "pairs": 2280000,
+  "seconds": 190,
+  "seed": 7,
+  "t0": 850888760.25,
+  "t0_text": "2026-12-18 05:59:20.25"
+ },
+ "eczas": {
+  "cn0": 300.0,
+  "host_fix": {
+   "accuracy_us": 736.8,
+   "frac": 0.235,
+   "sample": 80998,
+   "utc_s": 850888767
+  },
+  "kind": "eczas",
+  "offset_hz": 100.0,
+  "pairs": 360000,
+  "seconds": 30,
+  "seed": 5,
+  "t0": 850888760.25,
+  "t0_text": "2026-12-18 05:59:20.25"
+ }
+}

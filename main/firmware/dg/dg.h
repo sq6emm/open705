@@ -54,6 +54,23 @@ void dg_set_dial(uint32_t hz);          /* the dial the lines' rf_hz refer to (t
 void dg_servo(int on);                  /* the decode-dt time servo on / off (default on) */
 extern volatile uint8_t dg_in_poll;     /* 1 while dg_poll runs: a CPU fault then belongs to the decoders (fault.c may call
                                          * dg_fault() and longjmp back to the main loop instead of a reset) */
+/* 20261218: the long-wave time decoders (dg_lf.c; docs/API.md 19). Instead of the period decoders, never beside them (one IQ ring
+ * consumer, one arena): dg_lf_start refuses while dg_start's decoder runs (-2), dg_start stops a running sync. The caller tunes the
+ * receiver: USB, the IQ centre (= the dial) offset_hz below the carrier. A confirmed fix -> TIME_OFFER (the RT-core's selector). */
+enum { DG_LF_DCF77 = 1, DG_LF_ECZAS = 2 };
+struct dg_lf_status {
+    uint8_t  on, kind, state, faulted, offered;  /* state: the decoder's 0 searching carrier, 1 carrier, 2 second marks / frames, 3 time, 4 confirmed */
+    uint8_t  last_q;
+    int16_t  cn0_db, freq_err_hz10;            /* C/N0 dB-Hz; carrier offset 0.1 Hz */
+    uint32_t secs, sets, lost, fixes, offers, restarts, step_us_max;
+    int32_t  last_err_ms;                      /* the last offer minus the clock it met (ms) */
+    uint32_t last_unix;                        /* the last offer's UTC (unix s) */
+};
+int  dg_lf_start(int kind, float offset_hz);    /* 0 = running; -1 bad kind, -2 the period decoders run, -3 no arena, -4 library init */
+void dg_lf_stop(void);
+void dg_lf_poll(void);                          /* (dg_poll) */
+void dg_lf_fault(void);                         /* (dg_fault) */
+int  dg_lf_status(struct dg_lf_status *st);     /* 1 = running */
 /* sub of dg_start: FT8 decoder profile 0..3 (0 default); JT4 0..6 = A..G; Q65 (period << 4) | submode, period 0 = 60 s,
  * 1 = 15 s, 2 = 30 s, submode 0..4 = A..E (Q65-60A = 0, Q65-15A = 0x10, Q65-30B = 0x21); others 0. The dial: dg_set_dial. */
 #endif
