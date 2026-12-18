@@ -644,7 +644,10 @@ def group_fm():
     for f, a, b in zip((300, 1000, 3000), r0, r1):
         rel0 = db(a) - db(r0[1])
         rel1 = db(b) - db(r1[1])
-        check(abs(rel0) <= 1.0 and abs(rel1 - want[f]) <= 1.5, "fm", "FM 2 kHz deviation, %d Hz: flat %+.1f dB without; with de-emphasis %+.1f dB (750 us: %+.1f +- 1.5)" % (f, rel0, rel1, want[f]))
+        # (25S) the FM audio has a 300 Hz high-pass (dsp_rx.asm s_fm, -3 dB at 300 Hz) with or without the de-emphasis: "flat" means
+        # within 1 dB of that high-pass, and the de-emphasis is judged by its own effect, rel1 - rel0
+        hp = -10 * math.log10(1 + (300.0 / f) ** 4)
+        check(abs(rel0 - hp) <= 1.0 and abs(rel1 - rel0 - want[f]) <= 1.5, "fm", "FM 2 kHz deviation, %d Hz: %+.1f dB without (300 Hz high-pass %+.1f); de-emphasis %+.1f dB (750 us: %+.1f +- 1.5)" % (f, rel0, hp, rel1 - rel0, want[f]))
     check(abs(db(r1[1]) - db(r0[1])) <= 0.5, "fm", "de-emphasis keeps 1 kHz: %.3f against %.3f" % (r1[1], r0[1]))
 
     # --- noise value as ICOM's [I 12b95b .. 12b9d2]: of the last 96 samples the number whose high-passed demodulator output exceeds

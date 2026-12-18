@@ -293,7 +293,16 @@ static void lock_watch(void)
  * stayed HELD until the next retune (fw-rx smeter_pavg_vhf with 25S: 14.074 -> 144.174 MHz held for good, FD 01 then FD 14 in the
  * sub-CPU model). Now: cached while the sub-CPU link is up; unknown -> asked; still unknown -> this tune fails visibly (NOT tuned,
  * the next tune asks again) instead of a wrong command. */
+#define RX_OPT_7E03 0x7E030015u     /* 20261217v10: 7E 03 receive options sent at every receiver start (see rx_start) */
 static int sub_ver_cache = -1;
+int rx_sub_version(void)                    /* 20261218v13: the cached open sub firmware version (FD 01 asked only while unknown; the
+                                             * link going down forgets it) - tune() and tx.c tx_arm (which asked FD 01 at every arm and
+                                             * refused the key "sub-CPU" when that one answer was missed: fw-tx tone_key on v12) */
+{
+    if (!hmi_sub_ok || sub_fw_open != 1) { sub_ver_cache = -1; return -1; }
+    if (sub_ver_cache < 0) { int v = sub_open_version(300); if (v >= 0) sub_ver_cache = v; }
+    return sub_ver_cache;
+}
 static int tune(uint32_t hz)
 {
     static uint8_t rep[SUB_REPLY];
@@ -309,7 +318,7 @@ static int tune(uint32_t hz)
         }
     }
     a[0] = (uint8_t)(hz >> 24); a[1] = (uint8_t)(hz >> 16); a[2] = (uint8_t)(hz >> 8); a[3] = (uint8_t)hz;
-    if ((v = sub_ver_cache) < 0 && (v = sub_open_version(300)) >= 0) sub_ver_cache = v;
+    v = rx_sub_version();
     if (v < 0) { snprintf_(R.tune_why, sizeof R.tune_why, "FD 01: the sub-CPU did not report its version"); return 0; }
     c = v >= SUB_OPEN_V2 ? SD_TUNE : SD_FPGA_FREQ;                         /* 2.00 and later: tuning word AND first LO (FD 15) */
     k = sub_diag(c, a, 4, d, sizeof d, &st, 300);
@@ -522,6 +531,11 @@ static int start(void)
     if ((r = put(0x30000502u)) != IFD_OK) goto badw;
     if ((r = gate(G_HOLD)) != IFD_OK || (r = release()) != IFD_OK) goto badw;
     rx_eq_start();                                                      /* v21: 7E 09 when the receive equalizer is on */
+    /* 20261217v10: 7E 03 receive options = the program's default 0x14 (bit 4 real FM noise detector, bit 2 noise words in AM) + bit 0
+     * FM de-emphasis (750 us, 6 dB / octave, unity at 1 kHz; dsp/CONTRACT.md 7). Never sent before: FM ran WITHOUT de-emphasis -
+     * every amateur FM transmitter pre-emphasises, so voice came out shrill and the hiss loud at any volume (owner: "FM sounds ugly
+     * even at AF 1"). The DSP applies it in FM / DV only (rxfeat.inc rxf_fm); the other modes do not read the bit. */
+    if (put(RX_OPT_7E03) != IFD_OK) log_printf("rx: 7E 03 (FM de-emphasis) not sent");
     BTR.mic_sent = 0xFF; if (BTR.route) BTR.dirty = 1;                  /* 20261216v07: the program starts at its own BT MOD gain default: ours again */
     iq_rx_started();                                                    /* M3: 7E 01 02 00 again when the IQ stream is open (rx_restart) */
     /* 6: what was asked beyond the start block */
@@ -785,6 +799,8 @@ void rx_poll(void)
                     rx_meter = ifd.m;
                     rx_dbm10 = rx_smeter_dbm10(S.hz, ifd.m.raw, rfp_preamp() != 0, rfp_att()); rx_floor = ifd.m.raw < O705_SM_FLOOR_RAW;
                     if (!(ifd.w[1] & 1u)) {                             /* (held: the DSP reports level 0 - the decision stays) */
+                        /* (20261217v12 tried an FM noise squelch on the IF-DSP's noise byte: on the radio that byte reads 0 on pure noise
+                         * and on a carrier alike - the `status` line shows it now; the S-meter squelch stays until the noise word is found) */
                         if (R.sql && (!ifd.m.raw || s_scale(S.hz, rx_dbm10) < R.sql)) open = 0;
                         (void)noise_mode;
                         if (open != R.sq_open) { R.sq_open = open; R.state_dirty = 1; gate(gate_word()); }
@@ -822,6 +838,8 @@ int rx_describe(char *o, int cap)
                   W.af, W.muted ? " MUTED" : "", W.agc, rfp_preamp(), rfp_att());
     if (R.on && n < cap) n += snprintf_(o + n, cap - n, ", S-meter %d.%d dBm (raw %u)%s, %s", rx_dbm10 / 10, (rx_dbm10 < 0 ? -rx_dbm10 : rx_dbm10) % 10,
                                         rx_meter.raw, rx_floor ? " floor" : "", R.tune_ok ? "tuned" : "NOT tuned");
+    if (R.on && n < cap) n += snprintf_(o + n, cap - n, ", SQL %u %s (noise %s%u)", R.sql, R.sq_open ? "open" : "closed",     /* 20261217v12 */
+                                        ifd.m.noise_valid ? "" : "-", ifd.m.noise);
     if (R.on && PV.ok && n < cap) {               /* v13 */
         int r = PV.key >> 2, st2 = PV.key & 3, a = rx_ext_dbm10 < 0 ? -rx_ext_dbm10 : rx_ext_dbm10, oa = PV.off[r][st2] < 0 ? -PV.off[r][st2] : PV.off[r][st2];
         n += snprintf_(o + n, cap - n, "; PAVG %d.%02d dB floor %d.%02d, offset %s%d.%02d dB (smcal row %d st %d, %u cal), shown %s%d.%d dBm%s%s (%u reads, %u not taken)",

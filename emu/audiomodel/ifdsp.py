@@ -64,7 +64,9 @@ class IfDsp:
             return
         self.words.append((t, mosi))
         op = mosi >> 24
-        if op not in OPS_SEEN_IN_STOCK: self.errors.append("opcode %02x never sent by the stock firmware (%08x)" % (op, mosi))
+        # (20261217v10) 7E 03 xx xx = our receive options (dsp/CONTRACT.md 7: FM de-emphasis ...), sent by firmware-main at every receiver
+        # start: a documented extension word of our program, not an unknown stock opcode
+        if op not in OPS_SEEN_IN_STOCK and (mosi >> 16) != 0x7E03: self.errors.append("opcode %02x never sent by the stock firmware (%08x)" % (op, mosi))
         for fop, mask, name in self.forbid:
             if op == fop and (mosi & mask):
                 self.tx_seen = True; self.errors.append("FORBIDDEN bit set: %s in %08x" % (name, mosi))

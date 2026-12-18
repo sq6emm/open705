@@ -59,7 +59,7 @@ def run_consuming(s, secs, step=0.4):
 
 def rx_errors_ok(s, bad):
     """dsprig's checks, the IF-DSP model's 'unknown opcode' notes of OUR extension words (7E 00 / 01 / 09, 6C scope) excepted"""
-    errs = [e for e in s.board.ifdsp.errors if not any(k in e for k in ("(7e00", "(7e01", "(7e09", "opcode 6c "))]
+    errs = [e for e in s.board.ifdsp.errors if not any(k in e for k in ("(7e00", "(7e01", "(7e03", "(7e09", "opcode 6c "))]
     ok(not errs, "IF-DSP word errors: %s" % errs[:3], bad)
     q = getattr(s.board, "iq", None)
     ok(q is None or not q.w7e02, "7E 02 sent by the receive side: %s" % (q and ["%08x" % w for w in q.w7e02]), bad)
@@ -152,7 +152,7 @@ def t_iq_no_ext():
     ok(c is not None and not c & 0x0080, "CAPS flags %s" % c, bad)
     st = p.call(F.STREAM_OPEN, iq_open())[0]
     ok(st == F.ENOTIMPL, "STREAM_OPEN IQ: %s, want ENOTIMPL" % st, bad)
-    ok([w for t, w in b.iq.w7e if w >> 16 != 0x7E00 and w >> 16 != 0x7E09] == [], "7E words: %s" % ["%08x" % w for t, w in b.iq.w7e], bad)
+    ok([w for t, w in b.iq.w7e if w >> 16 not in (0x7E00, 0x7E03, 0x7E09)] == [], "7E words: %s" % ["%08x" % w for t, w in b.iq.w7e], bad)
     txt = con(s, "iq_console", "stat")
     ok("caps none" in txt and "IQ no" in txt and "closed" in txt, "iq stat: %s" % txt, bad)
     rx_errors_ok(s, bad)
@@ -192,11 +192,11 @@ def t_stream():
     ok(int(txt.split("words/s ")[1].split(",")[0]) >= 95000 if "words/s " in txt else False, "iq stat words/s: %s" % txt, bad)   # (a 1 s window: 95904 when a set falls just outside)
     for k in ("stream OPEN", "lost 0 (DMA overruns 0", "ring overwrites 0", "lock YES", "seq gaps 0", "LJ32", "tone +1000.", "I rms -23.0", "Q rms -23.0"):
         ok(k in txt, "iq stat: %r missing: %s" % (k, txt), bad)
-    w7 = ["%08x" % w for t, w in b.iq.w7e if w >> 16 not in (0x7E00, 0x7E09)]
+    w7 = ["%08x" % w for t, w in b.iq.w7e if w >> 16 not in (0x7E00, 0x7E03, 0x7E09)]
     ok(w7 == ["7e010200"], "7E words: %s" % w7, bad)
     st = p.call(F.STREAM_CLOSE, F.u8(2))[0]
     s.run_for(0.3)
-    w7 = ["%08x" % w for t, w in b.iq.w7e if w >> 16 not in (0x7E00, 0x7E09)]
+    w7 = ["%08x" % w for t, w in b.iq.w7e if w >> 16 not in (0x7E00, 0x7E03, 0x7E09)]
     ok(st == F.OK and w7 == ["7e010200", "7e010000"], "STREAM_CLOSE: %s, 7E words %s" % (st, w7), bad)
     ok(not (b.dmac.ch[iqrig.DMA_CH]["stat"] & 1) and not (b.ssif[iqrig.SSIF].cr & 1), "DMA ch 8 / SSIF3 left on: %x %x" % (b.dmac.ch[iqrig.DMA_CH]["stat"], b.ssif[iqrig.SSIF].cr), bad)
     rx_errors_ok(s, bad)
@@ -248,7 +248,7 @@ def t_restart():
     run_consuming(s, 2.0)
     r1 = iqrig.ring(s); res["ring"] = (r0, r1)
     txt = res["stat"] = con(s, "iq_console", "stat")
-    w7 = ["%08x" % w for t, w in b.iq.w7e if w >> 16 not in (0x7E00, 0x7E09)]
+    w7 = ["%08x" % w for t, w in b.iq.w7e if w >> 16 not in (0x7E00, 0x7E03, 0x7E09)]
     ok(rr == 0 and r1["epoch"] == r0["epoch"] + 1 and b.iq.starts == 2 and w7 == ["7e010200", "7e010200"], "restart: %s epoch %d -> %d, 7E %s" % (rr, r0["epoch"], r1["epoch"], w7), bad)
     ok("lock YES" in txt and "restarts 1" in txt and "SR mismatches" not in txt and r1["head"] - r0["head"] >= 30, "after the restart: %s %s" % (r1, txt), bad)
     st = p.call(F.RX_STOP)[0]; s.run_for(0.2)

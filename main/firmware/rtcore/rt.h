@@ -71,6 +71,7 @@ extern uint32_t rt_cmds, rt_bad, rt_acks, rt_ev_drops;
 #define RX_HZ_MAX 470000000u
 int  rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail);   /* the receive commands of o705api.h: an O705_* status */
 int  rx_running(void);
+int  rx_sub_version(void);       /* 20261218v13: the open sub firmware version, cached (rx.c) */
 void rx_poll(void);                         /* main loop: meter, lock watch, EV_STATE on change */
 void rx_safe(void);                         /* safe_state(): receive path idle, FPGA / DSP in reset (rails dropped by the caller) */
 int  rx_describe(char *o, int cap);           /* one line for the service console */

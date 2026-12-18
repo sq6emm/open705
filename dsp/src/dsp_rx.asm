@@ -98,6 +98,9 @@
 .equ DCAVG, RD + 12
 .equ FMPI, RD + 13
 .equ FMPQ, RD + 14
+.equ FMHP1, 0xB76F0           # (25S) the FM 300 Hz high-pass state (s1, s2): free block-1 words after BQF (0xB76B0..0xB76EB)
+.equ FMHP2, 0xB76F1
+.equ FMD, 0xB76F2             # (25S) the FM noise detector's input of this sample (the old asin value)
 .equ SMCNT, RD + 15
 .equ UR, RD + 16
 .equ ZI, RD + 17
@@ -195,6 +198,8 @@ start:
     DM(SPCTL2) = R0
     DM(TXSP2B) = R13            # two words in the buffer for the first frame
     DM(TXSP2B) = R13
+    DM(FMHP1) = R13             # (25S) the FM high-pass from rest (block-1 RAM is not zero at power-up)
+    DM(FMHP2) = R13
     R0 = 0x020189F1             # (19) SPORT1 A = DAX_DET2 to the USB / BT codec IC301: transmit, SLEN 32, I2S, SPEN_A [I 12d6fb:
     DM(SPCTL1) = R0             # SPCTL1 0x24189f0 with DMA; ours core-driven]; clock / frame / data pin as ICOM's SRU (board_init)
     DM(TXSP1A) = R13
@@ -508,41 +513,127 @@ s_am:
     F0 = F0 - F3
     F1 = PASS F3                # AGC detector input: the carrier (mean of |u|)
     JUMP s_agc
-s_fm:                           # FM: s = (xi' xq - xq' xi) / (xi^2 + xq^2) = sin(dphi), ' = the previous sample
+s_fm:                           # FM: dphi = atan2(y, x) of z z'*, ' = the previous sample (25S, 20261217v11)
+    # (25S) atan2 instead of asin(y / |z|^2): the old s divided by the CURRENT power only, so s = (|z'| / |z|) sin(dphi) grew without
+    # bound when |z| dipped (noise, fading, multipath) and the cubic asin series turned it into spikes of thousands; past the limiter
+    # every one was a full-scale click whatever the volume - radio 20261217v10 on noise: 8179 clipped USB AF samples in 8 s, the
+    # energy at 46..62 Hz (owner: "FM farts, even at volume 1"; a clean carrier was quiet). atan2 is bounded (|dphi| <= pi) and needs
+    # no amplitude at all: t = min / max of |x|, |y|, atan(t) by a 9th-order odd polynomial (error 1.2e-5 rad), then the octant.
     F2 = DM(FMPI)
     F3 = DM(FMPQ)
     DM(FMPI) = F0
     DM(FMPQ) = F1
     F4 = F2 * F1
     F5 = F3 * F0
-    F4 = F4 - F5
-    F5 = F0 * F0
-    F6 = F1 * F1
-    F5 = F5 + F6
-    F6 = 1.0e-30
-    F5 = F5 + F6
-    F6 = RECIPS F5              # seed, then r = r (2 - d r) twice
+    F4 = F4 - F5                # y = Im(z z'*)
+    F5 = F2 * F0
+    F6 = F3 * F1
+    F5 = F5 + F6                # x = Re(z z'*)
+    # the noise detector's input stays the old asin(y / |z|^2) x 0.4584, computed in the same order as before 25S: ICOM's noise value
+    # (rxf_noise: HP-filtered samples above 0.35) is calibrated on its spikes - pure noise reads >= 80 (FIL1) - and the noise byte, the
+    # FM squelch and the gate tests stay bit for bit; only the AUDIO takes the bounded atan2 below
+    F2 = F0 * F0
+    F3 = F1 * F1
+    F2 = F2 + F3
+    F3 = 1.0e-30
+    F2 = F2 + F3
+    F6 = RECIPS F2              # seed, then r = r (2 - d r) twice
     F8 = 2.0
-    F7 = F5 * F6
+    F7 = F2 * F6
     F7 = F8 - F7
     F6 = F6 * F7
-    F7 = F5 * F6
+    F7 = F2 * F6
     F7 = F8 - F7
     F6 = F6 * F7
-    F0 = F4 * F6                # s
-    F5 = F0 * F0                # dphi = asin(s) = s (1 + s^2 (1/6 + 0.075 s^2))
+    F2 = F4 * F6                # s
+    F3 = F2 * F2
     F7 = 0.075
-    F7 = F7 * F5
+    F7 = F7 * F3
     F8 = 0.1666667
     F7 = F7 + F8
-    F7 = F7 * F5
+    F7 = F7 * F3
     F8 = 1.0
     F7 = F7 + F8
-    F0 = F0 * F7
+    F2 = F2 * F7
+    F8 = 0.4584
+    F2 = F2 * F8
+    DM(FMD) = F2
+    F6 = ABS F4
+    F7 = ABS F5
+    F2 = MIN(F6, F7)
+    F3 = MAX(F6, F7)
+    F8 = 1.0e-30
+    F3 = F3 + F8
+    F8 = RECIPS F3              # seed, then r = r (2 - d r) twice
+    F0 = 2.0
+    F1 = F3 * F8
+    F1 = F0 - F1
+    F8 = F8 * F1
+    F1 = F3 * F8
+    F1 = F0 - F1
+    F8 = F8 * F1
+    F2 = F2 * F8                # t = min / max, 0..1
+    F3 = F2 * F2
+    F1 = 0.0208351
+    F1 = F1 * F3
+    F8 = -0.0851330
+    F1 = F1 + F8
+    F1 = F1 * F3
+    F8 = 0.1801410
+    F1 = F1 + F8
+    F1 = F1 * F3
+    F8 = -0.3302995
+    F1 = F1 + F8
+    F1 = F1 * F3
+    F8 = 0.9998660
+    F1 = F1 + F8
+    F1 = F1 * F2                # atan(t)
+    COMP(F6, F7)
+    IF LE JUMP s_fa1
+    F8 = 1.5707963
+    F1 = F8 - F1                # |y| > |x|: pi / 2 - atan(|x| / |y|)
+s_fa1:
+    COMP(F5, F13)
+    IF GE JUMP s_fa2
+    F8 = 3.1415927
+    F1 = F8 - F1                # x < 0: the left half plane
+s_fa2:
+    COMP(F4, F13)
+    IF GE JUMP s_fa3
+    F1 = -F1
+s_fa3:
     F4 = 0.4584                 # 5 kHz deviation = 0.30 (0.30 / (2 pi 5000 / 48000)) into rxf_fm (its contract)
-    F0 = F0 * F4
+    F0 = F1 * F4
     CALL tone_rx                # class-A word (|instantaneous frequency| / 10 Hz) and tone hook (src/tone.inc)
-    CALL rxf_fm                 # de-emphasis, noise detector (src/rxfeat.inc)
+    R4 = DM(X_NOISE)            # (25S) the noise detector on the old value (above), then the de-emphasis on the atan2 audio
+    COMP(R4, R13)
+    IF EQ JUMP s_fn
+    F1 = PASS F0                # (xf_hp keeps F1..F4)
+    F0 = DM(FMD)
+    CALL xf_hp
+    F0 = PASS F1
+s_fn:
+    CALL xm_de                  # de-emphasis (src/rxfeat.inc rxf_fm's second half)
+    # (25S) 300 Hz high-pass, 2nd-order Butterworth (DF2T), after the de-emphasis: below the voice band (CTCSS, the de-emphasis' +13 dB
+    # at DC on noise bursts = the "farting"); FM / DV audio only. b0 = b2 = 0.97261, b1 = -1.94523, a1 = -1.94448, a2 = 0.94598
+    F5 = DM(FMHP1)
+    F4 = 9.726138985e-01
+    F6 = F4 * F0
+    F6 = F6 + F5                # y = b0 x + s1
+    F5 = -1.945227797e+00
+    F5 = F5 * F0
+    F7 = DM(FMHP2)
+    F5 = F5 + F7
+    F7 = -1.944477658e+00
+    F7 = F7 * F6
+    F5 = F5 - F7                # s1 = b1 x - a1 y + s2
+    DM(FMHP1) = F5
+    F5 = F4 * F0
+    F7 = 9.459779362e-01
+    F7 = F7 * F6
+    F5 = F5 - F7                # s2 = b2 x - a2 y
+    DM(FMHP2) = F5
+    F0 = PASS F6
     F4 = 1.6666667              # FM: 0.50 in front of the speaker mixer, ICOM's receiver audio level [G: ICOM's FM level was not read]
     F0 = F0 * F4
     JUMP s_af

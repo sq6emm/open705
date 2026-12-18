@@ -749,7 +749,7 @@ def filter_case_fm(name, fil):
     c, h = window(name, fil)
     words = mode_words(name, fil) + [w50(TEST_AF), GATE_OPEN]
     out = []
-    ref_f = 300.0
+    ref_f = 1000.0                                  # (25S) 1 kHz: FM audio has a 300 Hz high-pass now (dsp_rx.asm s_fm); 300 Hz read -3 dB
     for f in (0.4 * h, 0.8 * h, 1.0 * h, 1.9 * h, 2.6 * h):
         inband = "pb" if f < h * 0.9 else ("edge" if f == h else "sb")
         lp = -20.0 if inband != "sb" else -8.0
@@ -822,9 +822,9 @@ def passband_words():
     def fmw(c):
         w, f, inside = c
         words = [0x21000000 | w, w22(0x0C), w50(TEST_AF), GATE_OPEN]
-        x = tail(run(tones((0, -40), (300, -60), (f, -50)), words)[0])
-        k = math.sin(math.pi * f / FS) / math.sin(math.pi * 300.0 / FS)
-        return c, db(amp(x, f)) - db(amp(x, 300.0)) - 10 - db(k)
+        x = tail(run(tones((0, -40), (1000, -60), (f, -50)), words)[0])     # (25S) reference 1 kHz: the FM audio high-pass at 300 Hz
+        k = math.sin(math.pi * f / FS) / math.sin(math.pi * 1000.0 / FS)
+        return c, db(amp(x, f)) - db(amp(x, 1000.0)) - 10 - db(k)
     for (w, f, inside), r in pmap(fmw, cases):
         # (25S) Bessel classes: a tone at 0.91..0.96 x the half width is -3.7..-4.1 dB down, and 1.12 x is -5.8 dB (the -6 dB point of the
         # 10 kHz filter is 5700 Hz as before): inside -4.5..+1.5, outside <= -5 (it still tells the 7 / 10 / 15 kHz filters apart)
