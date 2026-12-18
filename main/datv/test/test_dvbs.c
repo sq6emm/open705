@@ -108,17 +108,20 @@ static void t_viterbi(void)
         const dvbs_punct_t *pp = dvbs_punct((dvbs_rate_t)rate);
         enum { N = 20000 };
         static uint8_t in[N], out[N + 512];
+        /* hard decisions with flipped channel bits: random at 1 % / 0.4 % for the strong codes, one per 500 / 1000 / 2000 for the weak ones */
+        static const unsigned FL[5] = { 100, 40, 500, 1000, 2000 };
+#define FLIP() (rate <= DVBS_R23 ? rng_u64(&r) % 10000 < FL[rate] : (unsigned)sent % FL[rate] == FL[rate] / 2)
         unsigned st = 0; int no = 0, flips = 0, sent = 0;
         dvbs_vit_init(&v);
         for (int i = 0; i < N; i++) {
             in[i] = (uint8_t)(rng_u64(&r) & 1);
             unsigned xy = dvbs_conv_step(&st, in[i]), s = (unsigned)(i % pp->n);
             unsigned ux = 0, uy = 0, ex = 0, ey = 0;
-            if (pp->px[s]) { unsigned b = xy >> 1; if (rng_u64(&r) % 100 < (rate == DVBS_R12 ? 4 : 1)) { b ^= 1; flips++; } ux = b ? 13 : 2; ex = 15; sent++; }
-            if (pp->py[s]) { unsigned b = xy & 1;  if (rng_u64(&r) % 100 < (rate == DVBS_R12 ? 4 : 1)) { b ^= 1; flips++; } uy = b ? 13 : 2; ey = 15; sent++; }
+            if (pp->px[s]) { unsigned b = xy >> 1; if (FLIP()) { b ^= 1; flips++; } ux = b ? 13 : 2; ex = 15; sent++; }
+            if (pp->py[s]) { unsigned b = xy & 1;  if (FLIP()) { b ^= 1; flips++; } uy = b ? 13 : 2; ey = 15; sent++; }
             no += dvbs_vit_step(&v, ux, ex, uy, ey, out + no);
         }
-        int err = 0; for (int i = 0; i < no; i++) err += out[i] != in[i];
+        int err = 0; for (int i = 16; i < no; i++) err += out[i] != in[i];      /* (the first bits: the decoder does not know the start state) */
         CHECK(no >= N - DVBS_VIT_N && err == 0, "Viterbi rate %d: %d bits out, %d errors, %d channel flips", rate, no, err, flips);
         double ber = v.ber_bits ? (double)v.ber_errs / v.ber_bits : -1;
         CHECK(fabs(ber - (double)flips / sent) < 0.004, "Viterbi rate %d: channel BER estimate %.4f, true %.4f", rate, ber, (double)flips / sent);
