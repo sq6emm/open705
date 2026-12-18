@@ -3003,3 +3003,22 @@ other agent's; this goes into the next image).
   bounds the level); no WLAN / BT transmit audio exists for a data mode (USB codec only). LSB-D / AM-D / FM-D have no tile.
 - Tests: fw-rx usbd_profile (new) + modes_controls, fw-tx data_mode, fw-input (USB-D tile), fw-civ sets, fw-digi q65_ui; golden
   sheet_mode regenerated (layout changed on purpose).
+## 2026-12-18: spot reporting - the radio's decodes to PSKReporter and WSPRnet over the WLAN station (fw 20261218v24 build)
+
+- New `main/firmware/rtcore/spot.c` (docs/API.md 19.4): FT8 / FT4 / JT4 / Q65 / PI4 / WSPR decodes (dg line ring) -> PSKReporter (UDP
+  IPFIX to report.pskreporter.info:4739, templates in the first 3 datagrams and hourly, one datagram per 5 min at most on an unaligned
+  timer, dedupe call + band per hour) and WSPR decodes -> WSPRnet (HTTP POST wsprnet.org/post/, one per spot, WSJT-X field set, 200 =
+  sent, back-off on refusal / 5xx / time-out). Main loop only: DNS, UDP, TCP connect / send / answer in steps (spot_poll max ~5 ms in
+  the emulator).
+- Keys `mycall`, `mygrid` (owner 2026-12-18: default `auto` = the GPS fix's 6-character square, recomputed when the fix moves; a manual
+  4 / 6-character locator wins), `pskrep`, `wsprnet`; live `spotloc`, `spotstat`; console `spot [stat|send]`. MENU > Spots (15th
+  tile): My call, My locator (empty = auto), Locator in use, PSKReporter, WSPRnet (WSPR), Status.
+- wlan_inc.c: non-blocking outbound TCP (`wli_tcp_open`, `wli_connect_start`, `wli_connect_poll`); one DNS lookup at a time
+  (WLI_E_BUSY; ntp.c waits a pass). gps_inc.c: `gps_fix_locator`.
+- Tests (emulator only, the network model's DNS names; nothing reaches the real services): fw-digi spot_psk (FT8 fixtures: no call ->
+  nothing; datagram 1 with templates, receiver SQ6EMM + the GPS locator KO02mf, 4 senders with dial + audio Hz / SNR / locators / period
+  start; datagram 2 after a manual locator: JO81lc, only the new call SP9QRP, sequence 4, same socket and id; pskrep=0 -> nothing),
+  spot_wspr (refused -> back-off, then 2 POSTs with the exact fields, 200 -> counted), fw-wlan spot_menu, spot_gps (no fix / KO02mf /
+  moved to 51.1 N 17.03 E -> JO81mc / manual wins / gpson=0), budget (+ the 4 keys). Golden menu.png regenerated (the new tile, on purpose);
+  fw-input QUICK = group 15 now.
+- Not verified on the radio: the real CC3120's sl_Connect event timing and the real services' answers.

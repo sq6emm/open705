@@ -73,6 +73,7 @@ void fw_entry(uint32_t r0)
     wlancfg_load();                                     /* M4: MENU > WLAN / Bluetooth from the settings store (no card files) */
     btcfg_load();
     { extern void utc_cfg_load(void); utc_cfg_load(); }   /* 20261218: MENU > Time (timesrc / gpson / ntpsrv) */
+    { extern void spot_cfg_load(void); spot_cfg_load(); } /* 20261218: MENU > Spots (mycall / mygrid / pskrep / wsprnet) */
     app_splash(eepcfg_active() ? "settings: EEPROM block" : "settings: built-in defaults");
     rtcore_boot_event();
     rtcore_poll();

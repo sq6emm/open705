@@ -16,6 +16,7 @@
 #include "wlan.h"                           /* M4 WP-C */
 #include "bt.h"                             /* M4 BT */
 #include "timesrc.h"                        /* 20261218: GPS / NTP / the selector */
+#include "spot.h"                           /* 20261218: the spot reporter (PSKReporter / WSPRnet) */
 
 /* ---- state the tests read */
 uint32_t rt_cmds, rt_bad, rt_acks, rt_ev_drops, rt_ring_resets;
@@ -187,7 +188,7 @@ static int h_settings_get(struct cmd *c)
     if (tx_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }
     if (rx_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }   /* v21: rxeq */
     if (vfo_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }  /* 0.9: "vfo" (read only) */
-    if (wlancfg_get(s.kv, O705_SETTING_MAX) || btcfg_get(s.kv, O705_SETTING_MAX) || utc_cfg_get(s.kv, O705_SETTING_MAX)) {     /* (20261218: timestat ..) M4: wlanpass / btpin masked "***", wlanstat / btstat live */
+    if (wlancfg_get(s.kv, O705_SETTING_MAX) || btcfg_get(s.kv, O705_SETTING_MAX) || utc_cfg_get(s.kv, O705_SETTING_MAX) || spot_cfg_get(s.kv, O705_SETTING_MAX)) {     /* (20261218: timestat .., spotstat) M4: wlanpass / btpin masked "***", wlanstat / btstat live */
         s.kv[O705_SETTING_MAX - 1] = 0; put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK;
     }
     r = eepcfg_get(&s);
@@ -211,8 +212,13 @@ static int h_settings_put(struct cmd *c)
     int tm = net || bt || q->kv[O705_SETTING_MAX - 1] ? 0 : utc_cfg_check(q->kv);  /* 20261218: timesrc / ntpsrv / gpson (stored), ntpsync=1 (action) */
     if (tm < 0) return -tm;
     if (tm == 2) return utc_cfg_action(q->kv);
-    int r = eepcfg_put(q->kv, &c->detail);
+    int sp = net || bt || tm || q->kv[O705_SETTING_MAX - 1] ? 0 : spot_cfg_check(q->kv);     /* 20261218: mycall / mygrid / pskrep / wsprnet (stored) */
+    if (sp < 0) return -sp;
+    char nk[O705_SETTING_MAX];
+    if (sp) { memcpy(nk, q->kv, sizeof nk); spot_cfg_norm(nk); }  /* (stored as used: the call in capitals, the locator AA00aa) */
+    int r = eepcfg_put(sp ? nk : q->kv, &c->detail);
     if (tm) utc_cfg_load();
+    if (sp) spot_cfg_load();
     if (net) { wlancfg_load(); wlansvc_apply(); }       /* (whatever the commit did - EBUSY / EIO keep it in RAM - what the store holds now is used) */
     if (bt) { btcfg_load(); btsvc_apply(); }
     if (r == O705_OK && q->kv[0] == 'w' && q->kv[1] == 'i' && q->kv[2] == 'd' && q->kv[3] == 'e' && q->kv[4] == 's' && q->kv[5] == 'p' && q->kv[6] == 'a' && q->kv[7] == 'n' && q->kv[8] == '=') { extern int rx_wide_ok; rx_wide_ok = q->kv[9] == '1'; }   /* v08 */
@@ -390,6 +396,6 @@ void rtcore_poll(void)
     PROF(RT_P_TX, tx_poll());
     PROF(RT_P_CW, cw_poll());
     PROF(RT_P_POWER, power_poll());
-    PROF(RT_P_IQ, iq_poll()); PROF(RT_P_UTC, { utc_poll(); gps_poll(); ntp_poll(); });   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client) */
+    PROF(RT_P_IQ, iq_poll()); PROF(RT_P_UTC, { utc_poll(); gps_poll(); ntp_poll(); spot_poll(); });   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
     api_clock_ms = ms_now();
 }

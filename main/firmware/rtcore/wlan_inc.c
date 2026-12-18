@@ -365,23 +365,29 @@ uint32_t wli_counts(uint32_t *msgs, uint32_t *unknown) { *msgs = wl.n_msg; *unkn
 /* ---- 20261218: UDP + DNS for the NTP client (ntp.c), non-blocking. The lookup: sl_NetAppDnsGetHostByName sent (one command
  * round trip), its answer arrives later as an event (wl_event: dns_done / dns_status / dns_ip), read by wli_pump() from the main loop
  * - diag's x_dns waits for it, never called here. A datagram goes only while the module has transmit buffers (wli_send_room). */
+static uint32_t dns_t0;                                 /* 20261218: ms_now() | 1 of the lookup in flight, 0 = none */
 static int x_dns_start(const char *name, uint32_t *ip)
 {
     uint8_t d[4 + 128];
-    int l = (int)strlen(name);
+    int l = (int)strlen(name), r;
     if (wlan_parse_ip(name, ip)) return 1;              /* a dotted address: no lookup */
     if (!wl.up || !wl.ip_ok) return WL_E_STATE;
     if (l < 1 || l > 127) return WL_E_PARAM;
+    if (dns_t0 && ms_now() - dns_t0 < 6000u) return WL_E_BUSY;     /* 20261218: one lookup at a time - NTP and the spot reporter share the
+                                                         * one answer slot: busy until the asker took its answer (wli_dns_poll) or 6 s */
     p16(d, (uint32_t)l); d[2] = 2; d[3] = 0;            /* {u16 Len, Family, pad} + name */
     memcpy(d + 4, name, (size_t)l);
     dns_done = 0; dns_status = 0; dns_ip = 0;
-    return wl_basic(0x9C20, d, 4 + l, 0, 0);
+    r = wl_basic(0x9C20, d, 4 + l, 0, 0);
+    dns_t0 = r < 0 ? 0 : ms_now() | 1u;
+    return r;
 }
 int wli_dns_start(const char *name, uint32_t *ip) { API(x_dns_start(name, ip)); }
 int wli_dns_poll(uint32_t *ip)
 {
     if (!wl.up) return WL_E_STATE;
     if (!dns_done) return WLI_AGAIN;
+    dns_t0 = 0;                                         /* (taken: the next lookup may go) */
     if (dns_status < 0) return dns_status;
     if (!dns_ip) return -161;
     *ip = dns_ip;
@@ -394,3 +400,31 @@ int wli_sendto(int sd, const void *buf, int n, uint32_t ip, uint16_t port)
     API(wl.txpool > 1 ? x_sendto(sd, buf, n, ip, port, 1) : WL_E_TXPOOL);
 }
 int wli_recvfrom(int sd, void *buf, int max, uint32_t *ip, uint16_t *port) { API(x_recvfrom(sd, buf, max, ip, port, 0, 1)); }
+
+/* ---- 20261218: outbound TCP for the spot reporter (spot.c: WSPRnet's HTTP POST), non-blocking. diag's x_tcp_connect waits for the
+ * "connect finished" event (wl_pump); here sl_Connect is sent (one command round trip) and the event is looked for by later passes
+ * (wli_pump from wlansvc_poll, or one message read here). Then wli_send_room + wli_send, wli_recv, wli_close as for the TCP port. */
+int wli_tcp_open(void) { API(wl.up && wl.ip_ok ? x_open(WL_TCP) : WL_E_STATE); }
+static int x_connect_start(int sd, uint32_t ip, uint16_t port)
+{
+    uint8_t d[12]; int e;
+    struct wsock *k = sk_live(sd, &e);
+    if (!k) return e;
+    if (k->type != WL_TCP) return WL_E_PARAM;
+    addr_put(d, sd, ip, port);
+    k->conn_done = 0; k->conn_status = 0;
+    return wl_basic(0x9406, d, 12, 0, 0);               /* sl_Connect: the response = started, the event 0x1006 = the outcome */
+}
+int wli_connect_start(int sd, uint32_t ip, uint16_t port) { API(x_connect_start(sd, ip, port)); }
+static int x_connect_poll(int sd)
+{
+    int e;
+    struct wsock *k = sk_live(sd, &e);
+    if (!k) return e;
+    if (!k->conn_done) {
+        if (irq_level() && (e = wl_read()) < 0) return e;  /* (one message at most: the event may be the one waiting) */
+        if (!k->conn_done) return WLI_AGAIN;
+    }
+    return k->conn_status;                              /* 0 = connected, < 0 = the module's error (-111 refused, ...) */
+}
+int wli_connect_poll(int sd) { API(x_connect_poll(sd)); }

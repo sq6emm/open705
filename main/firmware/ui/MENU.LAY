@@ -1,4 +1,4 @@
-# 04 Menu - docs/ui_ref/Menu.dc.html halved: the setting groups as tiles (tap = open; MULTI = select, push = open); M4: 13 groups in a 4 x 4 grid (WLAN, Bluetooth); 20261218: 14 (Time)
+# 04 Menu - docs/ui_ref/Menu.dc.html halved: the setting groups as tiles (tap = open; MULTI = select, push = open); M4: 13 groups in a 4 x 4 grid (WLAN, Bluetooth); 20261218: 14 (Time), 15 (Spots)
 screen MENU
 label  title  0   0  140 26 text=MENU fg=accent font=big tap=back
 label  saved  140 0  336 26 bind=saved fg=dim align=r
@@ -17,6 +17,7 @@ tile   g10   240 132 116 48 bind=menu.tile:10 tap=group.open:10
 tile   g11   359 132 116 48 bind=menu.tile:11 tap=group.open:11
 tile   g12   2   183 116 48 bind=menu.tile:12 tap=group.open:12
 tile   g13   121 183 116 48 bind=menu.tile:13 tap=group.open:13
+tile   g14   240 183 116 48 bind=menu.tile:14 tap=group.open:14
 sep    s2     0   234 480 1
 key    k1     4   238 75 32 text=BACK tap=back
 key    k2     83  238 75 32 text=SAVE tap=cfg.save

@@ -492,6 +492,51 @@ IN USE). Action: `ntpsync=1` (ESTATE unless timesrc is auto / ntp). Console: `ti
 GPS hardware (service manual p.85): GPS_TXD P4_14, GPS_RXD P4_15 (SCIF2, function 7, 115200 Bd), GPS_RST P11_2, GPSPWS P11_1, PSC P11_0.
 Not done: an automatic daily long-wave sync; the RTC is not written by any source (read only, as before).
 
+### 19.4 Spot reporting: PSKReporter and WSPRnet (20261218; main/firmware/rtcore/spot.c, wlan_inc.c; main/firmware/app/menu.c MENU > Spots; tests fw-digi spot_psk / spot_wspr, fw-wlan spot_menu / spot_gps)
+
+The radio's own decodes (dg.h line ring: FT8, FT4, JT4, Q65, PI4, WSPR; never CW) go to PSKReporter (`pskrep=1`) and the WSPR decodes to
+WSPRnet (`wsprnet=1`) over the WLAN station, from the main loop (never waiting for the network). Reporting needs: the service on, a valid
+`mycall`, a locator, the station joined with an address, the UTC known, a line with a dial (rf_hz != 0). Lines that come while that is not
+so are passed over. The station reported is the transmitting one ("CQ [DX|..] CALL [GRID]" -> CALL, "CALL1 CALL2 GRID|report|RR73|RRR|73"
+-> CALL2, "CALL1 CALL2 R GRID", JT4 / PI4 "CALL GRID" / "CALL", WSPR types 1 / 2 / 3); hashed `<...>`, free text and our own call never.
+
+Keys (RT-core, settings store; MENU > Spots):
+
+| key | values | default |
+|---|---|---|
+| `mycall` | 3..12 of A-Z 0-9 /, a part with a digit and a letter that ends in a letter; stored in capitals; "" = not set | "" |
+| `mygrid` | `auto` (or "") = the 6-character square of the GPS fix (gpson=1, a valid fix, recomputed every pass: a move into another square = the new locator in the next receiver record); or a manual 4 / 6-character Maidenhead locator (A-R A-R 0-9 0-9 [A-X A-X], stored AA00aa), which wins over GPS | `auto` |
+| `pskrep` | 0 / 1 | 0 |
+| `wsprnet` | 0 / 1 | 0 |
+
+Bad values: ERANGE. Live, read only (EDENIED on PUT): `spotloc` ("JO81lc (manual)", "KO02mf (GPS)", "none: GPS has no fix (mygrid=auto)"),
+`spotstat` (one short line per service: "PSK 5 sent, 0 queued; WSPRnet off", or why not: "off", "no call (My call)", "no locator: GPS has
+no fix", "no WLAN link"). Console: `spot` / `spot stat` (the receiver, the locator in use and its source, per service: state, address,
+spots sent, datagrams, queued, dropped, last send, next timed send, failures, the last error), `spot send` (send what is queued now).
+
+**PSKReporter** (https://pskreporter.info/pskdev.html): UDP to `report.pskreporter.info:4739` (looked up; again after an hour or a
+failure), one source socket. Datagram = IPFIX: header `00 0A`, length (u16), export time (u32 unix), sequence (u32, the sender records
+sent before), random id (u32, once per power-up); in the first three datagrams and then once an hour the receiver options template
+`00 03 00 24 99 92 00 03 00 01 80 02 FF FF 00 00 76 8F 80 04 FF FF 00 00 76 8F 80 08 FF FF 00 00 76 8F 00 00` and the sender template
+(variant D) `00 02 00 44 99 93 00 08 80 01 FF FF 00 00 76 8F 80 05 00 04 00 00 76 8F 80 06 00 01 00 00 76 8F 80 07 00 01 00 00 76 8F
+80 0A FF FF 00 00 76 8F 80 0B 00 01 00 00 76 8F 80 03 FF FF 00 00 76 8F 00 96 00 04`; then the receiver set `99 92 len` {receiverCallsign,
+receiverLocator, decodingSoftware "open705 <fw>"} and the sender set `99 93 len` with records {senderCallsign, frequency u32 Hz (dial +
+audio), sNR i8, iMD i8 = 0, mode "FT8|FT4|JT4|Q65|PI4|WSPR", informationSource u8 = 1, senderLocator ("" when unknown), flowStartSeconds
+u32 = the decode period's start}; strings length-prefixed (1 byte), each set null-padded to 4 bytes, a datagram at most 1400 bytes (the
+module's limit; the rest waits). One datagram every 5 minutes at most on a timer not aligned to the clock (the first 2..5 minutes after
+the reporter became active, from the random id), earlier only when the queue fills a datagram; an empty queue sends nothing. A call once
+per hour per band (128-entry table of call + MHz) and never twice within 5 minutes; a queued spot gets the locator of a later decode.
+Failures back off 15 s, 30 s, 60 s, then 5 min.
+
+**WSPRnet** (format of WSJT-X 2.x Network/wsprnet.cpp): one `POST /post/ HTTP/1.1` per spot to `wsprnet.org:80` (Host, User-Agent,
+Content-Type application/x-www-form-urlencoded, Content-Length, Connection: close), body
+`function=wspr&date=YYMMDD&time=HHMM&sig=<dB>&dt=<s, 1 decimal>&drift=0&tqrg=<MHz, 6 decimals>&tcall=&tgrid=&dbm=&version=open705-<fw>&rcall=&rgrid=&rqrg=<dial MHz>&mode=2`
+(url-encoded; the decoder gives no drift). Queue of 32, sent one after another as they come; the answer's status line: 200 = sent; no
+answer in 10 s, a refused connection or 5xx: tried again after the back-off (15 s, 30 s, 60 s, 5 min, the name looked up again from the
+second failure); another status drops that spot. Connect, send and the answer each in steps of the main loop (wlan_inc.c
+`wli_tcp_open`, `wli_connect_start`, `wli_connect_poll`: sl_Connect sent, its event looked for later). No `wsprstat` ("no spot")
+reports. `wli_dns_start` answers WLI_E_BUSY while another client's lookup (NTP / spots) is in flight (one answer slot in the driver).
+
 ## 20. Version 0.9 (20261218), continued: split, RIT / dTX, XFC (main/firmware/rtcore/vfo.c, rx.c, tx.c, civ.c; main/firmware/app/radio.c, input.c, menu.c; tests fw-civ split_* / rigctl_net, fw-tx split_*, fw-rx rit, fw-input rit_xfc_keys)
 
 Owner 2026-12-18: "split, RIT / dTX and XFC". Minor version: one command and one event added; `o705_set_freq.vfo` 1, `o705_set_mode.rsv[0]` 1 and

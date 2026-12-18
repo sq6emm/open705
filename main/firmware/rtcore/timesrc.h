@@ -31,7 +31,8 @@ void gps_irq(void);                         /* the 1 kHz interrupt: SCIF2's rece
 void gps_poll(void);                        /* main loop: power on / off as utc_cfg.gps_on says, the start-up commands, sentences, the time */
 int  gps_stat(char *o, int cap);            /* one short line: off / starting / searching, n sats / fix 3D, n sats */
 int  gps_describe(char *o, int cap);        /* console lines */
-extern uint32_t gps_lat_ms;                 /* receiver delay from the UTC second to the first byte of its sentence burst (0: not measured) */
+int  gps_fix_locator(char loc[7]);          /* 20261218: 1 = a valid fix, loc = its 6-character locator AA00aa (spot.c, mygrid=auto) */
+extern uint32_t gps_lat_ms;                /* receiver delay from the UTC second to the first byte of its sentence burst (0: not measured) */
 
 /* ---- ntp.c: SNTP client over the WLAN station */
 void ntp_poll(void);                        /* main loop: DNS, one request, the answer; every NTP_POLL_S while the station is up */
