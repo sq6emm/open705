@@ -2898,3 +2898,15 @@ other agent's; this goes into the next image).
   menu (0.4 did the same silently); 0.5 now shows the failed-operation notice. Cosmetic, to be tidied.
 - Packages pinned to bootloader 0.4 (release.conf, v0.2 and the nightly) now refuse to install on this radio
   (installer decision BL_E_OLDER: the package's bootloader is older than the running one) until 0.5 is pinned.
+
+## 2026-12-18: nightly builds carry bootloader 0.5; the owner's radio on the nightly package (owner order "zaktualizuj moje radio najpierw, a potem push do githuba")
+
+- `release.conf` NIGHTLY_BL_IMAGE = `prebuilt/bootloader/OPEN705_BOOTLOADER_0.5_d454066fbeef.bin` (SHA256SUMS updated);
+  `ci/build.sh nightly` uses it, the v0.2 release definition keeps 0.4. Nightly 20261218v00: package B 977680 B (margin
+  136432 B), BOOTLDR deflate 87330 -> 154276 B. rel-policy 533/533, rel-check 23/23.
+- Live emulator :8099 (bootloader 0.5): T1 package B by `recovery`: RESULT OK (bootloader decision 0, firmware-main 15 + 6
+  identical blocks).
+- Owner's radio: package B by `recovery` on bootloader 0.5, installer RESULT OK (FWMAIN deflate 810611 -> 1351796, sub-CPU
+  identical, bootloader decision 0, firmware-main 16 + 5 identical blocks, SHA-256 verified). The radio runs fw
+  20261218v00 82a9ffefe02f (same source as v15) on bootloader 0.5; muted, TX enable off in RAM (the TG may still be on
+  the antenna).

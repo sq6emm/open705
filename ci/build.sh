@@ -4,7 +4,7 @@
 #
 #   ci/build.sh release     the release defined in release.conf; fails unless the packages match its EXPECT_SHA256_*
 #                           (an empty EXPECT_SHA256_* - the first build of a new release - is printed instead of compared)
-#   ci/build.sh nightly     today's sources as version <UTC date>v00, same pinned bootloader + sub-CPU images
+#   ci/build.sh nightly     today's sources as version <UTC date>v00, bootloader NIGHTLY_BL_IMAGE (else BL_IMAGE), pinned sub-CPU
 #   ci/build.sh bootloader  build the bootloader from source (a check: its id differs from the pinned one when
 #                           main/bootloader/, the shared panel/LCD sources or their paths changed since that bootloader
 #                           was released)
@@ -23,7 +23,7 @@ images() {
 
 case "$MODE" in
   release) [ -n "$TAG" ] && [ -n "$FW_VERSION" ] && [ -n "$REL_VERSION" ] || { echo "release.conf defines no release yet (TAG, FW_VERSION, REL_VERSION are empty): nothing to build"; exit 2; } ;;
-  nightly) FW_VERSION="$(date -u +%Y%m%d)v00"; REL_VERSION="$FW_VERSION" ;;
+  nightly) FW_VERSION="$(date -u +%Y%m%d)v00"; REL_VERSION="$FW_VERSION"; BL_IMAGE="${NIGHTLY_BL_IMAGE:-$BL_IMAGE}" ;;
   bootloader) images; mkdir -p out build; scripts/build.sh; exit 0 ;;
   *) echo "unknown mode $MODE"; exit 2 ;;
 esac
