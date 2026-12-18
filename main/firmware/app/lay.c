@@ -37,7 +37,7 @@ static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", 
     "menu.tile", "menu.path", "edit.name", "edit.value", "edit.help", "saved", "dsp.own", "vd", "iin", "knob", "pop.name", "pop.value", "pop.level", "tx",
     "fn.tile", "mpop.title", "mpop.name", "mpop.value", "dg.mode", "dg.freq", "dg.info", "dg.utc",
     "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show",
-    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile" };
+    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd" };
 const char *ui_action_name(int a) { return a >= 0 && a < A_N ? act_name[a] : "?"; }
 
 uint16_t ui_col(int32_t c) { return c & UI_RGB ? (uint16_t)c : c >= 0 && c < K_N ? ui_pal[c] : ui_pal[K_BG]; }
@@ -273,7 +273,7 @@ void ui_go(int s)
     rad_view = s == SC_SCOPE;
     rad_overlay = s == SC_BAND ? 1 : s == SC_MENU ? 2 : s == SC_FREQ ? 3 : s == SC_XVTR ? 4 : s == SC_GROUP ? 5 : s == SC_EDIT ? 6 : s == SC_CHOICE ? 7 : s == SC_FUNC ? 8 : s == SC_KBD ? 9 : s == SC_MODE ? 10 : s == SC_FIL ? 11 : s == SC_DGMODE || s == SC_DGSUB ? 12 : 0;   /* (v24: FUNCTION 8: the dial does not tune there; v04: the keyboard 9) */
     if (s == SC_FUNC) rad_sel = 0;
-    if (s == SC_BAND) rad_sel = rad_band >= 0 ? rad_band : 0;
+    if (s == SC_BAND) { int c = xvtr_band_cur(); rad_sel = c >= 0 ? c : 0; }   /* (20261218v30: an active TRV band = its tile) */
     if (s == SC_MODE) { rad_sel = 0; for (int i = 0; i < MIF_NMODES; i++) if (sheet_mode[i] == rad_mode) rad_sel = i; }
     if (s == SC_FIL) rad_sel = rad_fil >= 1 && rad_fil <= 3 ? rad_fil - 1 : 1;
     if (s == SC_DGMODE) rad_sel = dgv_mode_index();
@@ -298,6 +298,17 @@ static uint32_t ent_hz(uint32_t unit)       /* the typed number x unit, 0 = noth
 #define xv ui_xv                            /* (the profiles live in m_settings.c) */
 #define xv_cur ui_xv_cur
 static void khz_text(uint32_t k, char *o, int cap) { if (!k) snprintf_(o, cap, "-"); else snprintf_(o, cap, "%u.%03u MHz", k / 1000u, k % 1000u); }
+static uint64_t ent_hz64(uint64_t unit)     /* 20261218v30: ent_hz without the radio's limit (the RF of an active TRV band), 0 = nothing valid */
+{
+    uint64_t v = 0, frac = 0, div = 1; int dot = 0;
+    for (int i = 0; i < ent_n; i++) {
+        if (ent[i] == '.') { dot = 1; continue; }
+        if (dot) { if (div < 1000000000u) { frac = frac * 10 + (uint64_t)(ent[i] - '0'); div *= 10; } }
+        else v = v * 10 + (uint64_t)(ent[i] - '0');
+    }
+    v = v * unit + frac * unit / div;
+    return v > 999999999999ull ? 0 : v;
+}
 
 /* ---------------------------------------------------------------- binds */
 /* 20261218: the pass band of filter fil (1..3) in mode as audio edges, Hz (the RT-core's table, rtcore/rx.c MD[], as data): SSB
@@ -348,7 +359,7 @@ static void tick_text(int i, char *o, int cap)      /* the 3D scale's labels 0..
     else snprintf_(o, cap, "%u.%03u", (unsigned)(f / 1000000u), (unsigned)(f / 1000u % 1000u));
 }
 #define span_hz_of rad_span_hz
-static void mhz_edge(uint32_t hz, char *o, int cap) { snprintf_(o, cap, "%u %03u.%02u", hz / 1000000u, hz / 1000u % 1000u, hz % 1000u / 10u); }   /* (v08: 10 Hz) */
+static void mhz_edge(uint64_t hz, char *o, int cap) { uint32_t k = (uint32_t)(hz / 1000u), h = (uint32_t)(hz % 1000u); snprintf_(o, cap, "%u %03u.%02u", k / 1000u, k % 1000u, h / 10u); }   /* (v08: 10 Hz; 20261218v30: 64 bit) */
 static int fn_tile(int i, char *o, int cap);   /* v24 (below) */
 int ui_bind_text(int b, int arg, char *o, int cap)
 {
@@ -399,7 +410,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         snprintf_(o, cap, "STEP %s", rad_step >= 1000000 ? "1M" : rad_step >= 100000 ? "100k" : rad_step >= 10000 ? "10k" : rad_step >= 1000 ? "1k" : rad_step >= 100 ? "100" : "10");
         return 0;
     case B_RIT: snprintf_(o, cap, "RIT OFF"); return 0;
-    case B_BAND: snprintf_(o, cap, "%s", rad_band >= 0 ? rad_bands[rad_band].name : "--"); return 0;
+    case B_BAND: if (xvtr_act >= 0) { snprintf_(o, cap, "%s", ui_xv[xvtr_act].name); return 1; } snprintf_(o, cap, "%s", rad_band >= 0 ? rad_bands[rad_band].name : "--"); return 0;   /* (20261218v30: the TRV band's name) */
     case B_INFO:
         if (rad_tx_warn_text()[0]) { snprintf_(o, cap, "%s", rad_tx_warn_text()); return 1; }   /* v19: while ON outside the standard bands, all the time */
         if (rad_msg[0] && (!rad_on || ms_now() - rad_msg_t < 5000u)) { snprintf_(o, cap, "%s", rad_msg); return 1; }
@@ -417,10 +428,10 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         return 0;
     case B_SMETER: if (rad_on) rad_meter_value_text(o, cap); return 0;
     case B_METER_NAME: snprintf_(o, cap, "%s", meter_defs[rad_meter_shown()].name); return 0;
-    case B_FREQ_MAIN: rad_freq_text(rad_hz, o, cap); return mif_held();     /* (v07: shown also while the receiver is not running: dimmed) */
+    case B_FREQ_MAIN: rad_freq_text64(rad_disp_hz(), o, cap); return mif_held();     /* (v07: shown also while the receiver is not running: dimmed; 20261218v30: the RF of a TRV band) */
     case B_FREQ_SUB: if (rad_on) rad_freq_text(rad_other.hz, o, cap); return 0;
     case B_SCOPE_LO: case B_SCOPE_HI:
-        if (rad_on && rad_scope) mhz_edge(rad_hz + (uint32_t)((b == B_SCOPE_HI ? 1 : -1) * span_hz_of(rad_span) / 2), o, cap);
+        if (rad_on && rad_scope) mhz_edge((uint64_t)((int64_t)rad_disp_hz() + (b == B_SCOPE_HI ? 1 : -1) * span_hz_of(rad_span) / 2), o, cap);   /* (20261218v30: the RF of a TRV band) */
         return 0;
     case B_SCOPE_HDR:
         if (!arg && rad_msg[0] && ms_now() - rad_msg_t < 5000u && ui_cur == SC_SCOPE) {     /* (arg 1: never the message) */ snprintf_(o, cap, "%s", rad_msg); if (cap > 39) o[38] = 0; return 1; }
@@ -431,15 +442,24 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         return 0;
     case B_PAGE: { int n = rad_menu_count(); snprintf_(o, cap, "page %d / %d", rad_menu_page + 1, (n + 4) / 5); } return 0;
     case B_ENTRY: snprintf_(o, cap, "%s_", ent); return ent_n;
-    case B_ENTRY_TUNE: { uint32_t f = ent_hz(1000000u); if (f) rad_freq_text(f, o, cap); else snprintf_(o, cap, "-"); } return 0;
+    case B_ENTRY_TUNE: { uint64_t f = xvtr_act >= 0 ? ent_hz64(1000000u) : ent_hz(1000000u); if (f) rad_freq_text64(f, o, cap); else snprintf_(o, cap, "-"); } return 0;   /* (20261218v30: the RF on a TRV band) */
     case B_XVTR_N: snprintf_(o, cap, "PROFILE %d", xv_cur + 1); return 0;
     case B_XVTR_NAME: snprintf_(o, cap, "%s", xv[xv_cur].name); return 0;
-    case B_XVTR_RF: { char a[16], c[16]; khz_text(xv[xv_cur].rf_lo_khz, a, sizeof a); khz_text(xv[xv_cur].rf_hi_khz, c, sizeof c); snprintf_(o, cap, "%s - %s", a, c); } return 0;
+    case B_XVTR_RF: khz_text(xv[xv_cur].rf_khz, o, cap); return 0;  /* (20261218v30: the RF the IF stands for; no RF range) */
     case B_XVTR_IF: khz_text(xv[xv_cur].if_khz, o, cap); return 0;
-    case B_XVTR_LO: { uint32_t lo = xv[xv_cur].rf_lo_khz > xv[xv_cur].if_khz ? xv[xv_cur].rf_lo_khz - xv[xv_cur].if_khz : 0; khz_text(lo, o, cap); } return 0;
+    case B_XVTR_LO: {                                               /* derived: RF - IF (IF - RF: a low-side LO) */
+        const struct xvtr *x = &xv[xv_cur];
+        if (!x->if_khz || !x->rf_khz || x->if_khz == x->rf_khz) { snprintf_(o, cap, "- (set IF and RF)"); return 0; }
+        khz_text(x->rf_khz > x->if_khz ? x->rf_khz - x->if_khz : x->if_khz - x->rf_khz, o, cap);
+        if (x->rf_khz < x->if_khz) { int n = ustrlen(o); snprintf_(o + n, cap - n, " (IF - RF)"); }
+        return 0; }
     case B_XVTR_ERR: snprintf_(o, cap, "%d Hz", xv[xv_cur].lo_err_hz); return 0;
-    case B_XVTR_TX: snprintf_(o, cap, "TX INHIBIT (TX disabled)"); return 1;
-    case B_XVTR_PWR: snprintf_(o, cap, "%u mW (not used)", xv[xv_cur].pwr_mw); return 0;
+    case B_XVTR_TXD: if (xv[xv_cur].txdelay_ms) snprintf_(o, cap, "%u ms", xv[xv_cur].txdelay_ms); else snprintf_(o, cap, "off"); return 0;
+    case B_XVTR_TX:                                                 /* state 1 = accent: transmit inhibited */
+        if (!xvtr_ok(xv_cur)) { snprintf_(o, cap, "- (not a band: set IF and RF)"); return 0; }
+        if (xv[xv_cur].pwr_mw < XVTR_MIN_MW) { snprintf_(o, cap, "TX INHIBITED (power limit %u mW)", xv[xv_cur].pwr_mw); return 1; }
+        snprintf_(o, cap, "%s, at most %u mW", xvtr_act == xv_cur ? "ACTIVE" : "band", xv[xv_cur].pwr_mw / 100u * 100u); return 0;
+    case B_XVTR_PWR: if (xv[xv_cur].pwr_mw) snprintf_(o, cap, "%u mW", xv[xv_cur].pwr_mw); else snprintf_(o, cap, "0 (TX inhibited)"); return 0;
     case B_BANDTILE:                                               /* "name|MHz|mode n/3"; state 1 in use, 2 selected */
         if (arg >= 0 && arg < RAD_NBAND) {
             const struct rad_vfo *v = &rad_stack[arg][rad_stack_pos[arg]];
@@ -501,6 +521,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         if (rad_split) n += snprintf_(o + n, cap - n, "SPLIT");
         if (r && r[0]) n += snprintf_(o + n, cap - n, "%s%s", n ? "  " : "", r);
         if (rad_xfc) n += snprintf_(o + n, cap - n, "%sXFC", n ? "  " : "");
+        if (xvtr_act >= 0) n += snprintf_(o + n, cap - n, "%sTRV %s", n ? "  " : "", ui_xv[xvtr_act].name);   /* 20261218v30: the TRV band in use */
         return 0;
     }
     case B_BANDSHEET:                                                                         /* "40m|7.074 USB"; state 1 in use, 2 selected */
@@ -508,9 +529,16 @@ int ui_bind_text(int b, int arg, char *o, int cap)
             const struct rad_vfo *v = &rad_stack[arg][rad_stack_pos[arg]];
             uint32_t f = v->hz ? v->hz : rad_bands[arg].def;
             snprintf_(o, cap, "%s|%u.%03u %s", rad_bands[arg].name, f / 1000000u, f / 1000u % 1000u, rad_mname[v->hz ? v->mode : rad_bands[arg].mode]);
-            return arg == rad_band ? 1 : arg == rad_sel ? 2 : 0;
+            return arg == xvtr_band_cur() ? 1 : arg == rad_sel ? 2 : 0;
         }
-        return 0;
+        if (arg >= XVTR_BAND0 && arg < XVTR_NSHEET && xvtr_ok(arg - XVTR_BAND0)) {             /* 20261218v30: a TRV band "10G|10368.100 USB" (its RF) */
+            int p = arg - XVTR_BAND0; const struct rad_vfo *v = xvtr_reg(p);
+            uint64_t f = (uint64_t)((int64_t)(v->hz ? v->hz : ui_xv[p].if_khz * 1000u) + xvtr_offset_hz(p));
+            uint32_t k = (uint32_t)(f / 1000u);
+            snprintf_(o, cap, "%s|%u.%03u %s", ui_xv[p].name, k / 1000u, k % 1000u, rad_mname[v->hz ? v->mode : MIF_USB]);
+            return arg == xvtr_band_cur() ? 1 : arg == rad_sel ? 2 : 0;
+        }
+        return 0;                                                   /* (an unused profile: no tile, view.c) */
     case B_MUTE: return rad_muted;
     case B_NB: return rad_nb;
     case B_NR: return rad_nr;
@@ -642,8 +670,8 @@ int ui_action(int a, int arg, int is_long)
     case A_METER_NEXT: rad_meter_sel = (rad_meter_sel + 1) % MT_N; rad_view_meter_reset(); break;
     case A_METER_STYLE: rad_meter_style = !rad_meter_style; rad_view_meter_reset(); break;
     case A_METER_SEL: rad_meter_sel = arg % MT_N; rad_view_meter_reset(); break;
-    case A_BAND_STACK: rad_band_pick(rad_band); break;
-    case A_BAND_GO: ui_go(ui_home); rad_band_pick(arg); break;
+    case A_BAND_STACK: rad_band_pick(xvtr_band_cur()); break;
+    case A_BAND_GO: if (arg >= XVTR_BAND0 && !xvtr_ok(arg - XVTR_BAND0)) break; ui_go(ui_home); rad_band_pick(arg); break;   /* (20261218v30: an unused profile: no band) */
     case A_SHEET:                                                   /* 20261218: a home screen B sheet (BAND / MODE / FILTER): the same again = closed,
                                                                      * another one = replaces the one shown (the header stays) */
         /* (owner 2026-12-18: the MODE key of every screen opens the MODE sheet: closing a sheet goes back to the screen it was
@@ -656,7 +684,11 @@ int ui_action(int a, int arg, int is_long)
     case A_BAND_NEXT: rad_band_go(1); break;
     case A_BAND_PREV: rad_band_go(-1); break;
     case A_ENTRY_UNIT: case A_ENTRY_ENTER: {
-        uint32_t f = ent_hz(a == A_ENTRY_UNIT && arg > 0 ? (uint32_t)arg : 1000000u);
+        uint32_t f;
+        if (xvtr_act >= 0) {                                        /* 20261218v30: on a TRV band the typed number is the RF: tuned as its IF */
+            uint64_t rf = ent_hz64(a == A_ENTRY_UNIT && arg > 0 ? (uint64_t)arg : 1000000u);
+            if (!rf || xvtr_rf_to_if(rf, &f)) { rad_say("%s: IF outside the radio (TRV %s)", ent[0] ? ent : "nothing typed", ui_xv[xvtr_act].name); break; }
+        } else f = ent_hz(a == A_ENTRY_UNIT && arg > 0 ? (uint32_t)arg : 1000000u);
         if (!f || rad_set_freq(f)) { rad_say("%s: not a frequency of this receiver", ent[0] ? ent : "nothing typed"); break; }
         ent_n = 0; ent[0] = 0; ui_go(ui_home);
         break; }

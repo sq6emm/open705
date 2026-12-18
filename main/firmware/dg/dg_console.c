@@ -22,6 +22,14 @@ int dg_fmt(char *o, int cap, const char *fmt, ...)
     va_start(ap, fmt); n = vsnprintf_(o, cap, fmt, ap); va_end(ap);
     return n < 0 ? 0 : n >= cap ? cap - 1 : n;
 }
+const char *dg_u64(uint64_t v, char b[24])                       /* 20261218v30: the dial / rf_hz of a transverter band (above 4.29 GHz) */
+{
+    char t[24]; int n = 0, k = 0;
+    do { t[n++] = (char)('0' + (int)(v % 10u)); v /= 10u; } while (v && n < 23);
+    while (n) b[k++] = t[--n];
+    b[k] = 0;
+    return b;
+}
 static int eq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
 static const char *word(const char *s, char *w, int cap)        /* next blank-separated word of s into w; returns the rest */
 {
@@ -45,14 +53,14 @@ static int stat(char *o, int cap)
     struct dg_status st;
     const digi_pstats_t *ps = dg_g.inited && dg_g.pd ? digi_pdec_stats(dg_g.pd) : 0;
     const struct o705_iqring *r = api_iq_ring();
-    int n;
+    int n; char db[24];
     dg_status(&st);
     n = dg_fmt(o, cap, "digi: mode %s sub %u state %s utc source %u lines %u periods %u skipped %u aborted %u damaged %u faults %u\n",
                dg_mode_name(st.mode), st.sub, st.state < 5 ? st_names[st.state] : "?", st.utc_source, st.lines, st.periods, st.skipped,
                st.aborted, st.damaged, st.faults);
-    n += dg_fmt(o + n, cap - n, "digi: iq sets %u lost %u epoch %u ring head %u tail %u lost %u; level %d.%u dBFS; dial %u; arena %u K\n",
+    n += dg_fmt(o + n, cap - n, "digi: iq sets %u lost %u epoch %u ring head %u tail %u lost %u; level %d.%u dBFS; dial %s; arena %u K\n",
                 st.iq_sets, st.iq_lost, st.iq_epoch, r->head_set, r->tail_set, r->lost_sets, st.level_db10 / 10,
-                (unsigned)(st.level_db10 < 0 ? -st.level_db10 : st.level_db10) % 10u, st.dial_hz, st.arena_bytes / 1024u);
+                (unsigned)(st.level_db10 < 0 ? -st.level_db10 : st.level_db10) % 10u, dg_u64(st.dial_hz, db), st.arena_bytes / 1024u);
     n += dg_fmt(o + n, cap - n, "digi: pass max %u us (all %u), budget %u us, servo %s: %u corrections, last %s%d ms, reinits %u",
                 st.step_us_max, dg_g.step_us_max_all, dg_g.budget_us, dg_g.servo_on ? "on" : "off", dg_g.sv_sets, DG_SG(st.time_off_ms), dg_g.reinits);
     if (ps)
@@ -91,9 +99,9 @@ int dg_console(const char *args, char *o, int cap)
         if (!k) return dg_fmt(o, cap, "digi: no lines");
         for (int i = 0; i < k; i++) {
             int c = l[i].dt_cs < 0 ? -l[i].dt_cs : l[i].dt_cs;
-            uint32_t t = l[i].utc_s % 86400u;
-            n += dg_fmt(o + n, cap - n, "%sdigi: %u %02u%02u%02u %s %s%d %c%d.%02d %u %u %s", i ? "\n" : "", l[i].seq, t / 3600u, t / 60u % 60u, t % 60u,
-                        dg_mode_name(l[i].mode), DG_SG(l[i].snr), l[i].dt_cs < 0 ? '-' : '+', c / 100, c % 100, l[i].audio_hz, l[i].rf_hz, l[i].text);
+            uint32_t t = l[i].utc_s % 86400u; char rb[24];
+            n += dg_fmt(o + n, cap - n, "%sdigi: %u %02u%02u%02u %s %s%d %c%d.%02d %u %s %s", i ? "\n" : "", l[i].seq, t / 3600u, t / 60u % 60u, t % 60u,
+                        dg_mode_name(l[i].mode), DG_SG(l[i].snr), l[i].dt_cs < 0 ? '-' : '+', c / 100, c % 100, l[i].audio_hz, dg_u64(l[i].rf_hz, rb), l[i].text);
         }
         return n;
     }

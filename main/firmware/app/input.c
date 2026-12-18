@@ -327,7 +327,7 @@ void rad_ui_input(uint32_t t)
     if (knob_c) {                                                   /* MULTI: the selection of a list; elsewhere its pop-up (v24) */
         int a = knob_c;
         knob_c = 0;
-        if (ui_cur == SC_BAND) rad_sel = (rad_sel + a % RAD_NBAND + RAD_NBAND) % RAD_NBAND;
+        if (ui_cur == SC_BAND) { int d = a > 0 ? 1 : -1; for (int k = 0; k < (a > 0 ? a : -a); k++) rad_sel = xvtr_sheet_next(rad_sel, d); }   /* (20261218v30: + the TRV bands) */
         else if (ui_cur == SC_MENU) { int n = set_ngroups(); rad_sel = (rad_sel + a % n + n) % n; }
         else if (ui_cur == SC_GROUP) { int n = rad_menu_count(); if (n) { rad_sel = (rad_sel + a % n + n) % n; rad_menu_page = rad_sel / 5; } }
         else if (ui_cur == SC_EDIT) for (int k = 0; k < (a > 0 ? a : -a); k++) set_edit_step(a > 0 ? 1 : -1);   /* every detent */
@@ -520,7 +520,7 @@ static void text_rows_build(void)
     } else if (!rad_on) snprintf_(rt[0], sizeof rt[0], "RADIO off - touch a key to start");
     else {
         static const char agcc[4] = { 'O', 'F', 'M', 'S' };
-        snprintf_(rt[0], sizeof rt[0], "%c %-4s %s FIL%d AGC-%c%s%s%s%s%s RX", rad_vfo ? 'B' : 'A', rad_band >= 0 ? rad_bands[rad_band].name : "--",
+        snprintf_(rt[0], sizeof rt[0], "%c %-4s %s FIL%d AGC-%c%s%s%s%s%s RX", rad_vfo ? 'B' : 'A', xvtr_act >= 0 ? ui_xv[xvtr_act].name : rad_band >= 0 ? rad_bands[rad_band].name : "--",
                   rad_mname[rad_mode], rad_fil, agcc[rad_agc & 3], rfp_preamp() ? " PRE" : "", rfp_att() ? " ATT" : "", rad_nb ? " NB" : "", rad_nr ? " NR" : "",
                   rad_muted ? " MUTE" : "");
     }

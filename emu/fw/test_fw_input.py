@@ -570,6 +570,76 @@ def t_rit_xfc_keys():
     return dict(passed=not bad, bad=bad)
 
 
+# ---------------------------------------------------------------- 20261218v30: transverter bands (owner 2026-12-18)
+def xv_set(s, i, name, if_khz, rf_khz, err=0, txd=0, pwr=0):
+    """a profile as MENU > Transverters leaves it (struct xvtr, app/ui.h: name[10], if_khz, rf_khz, lo_err_hz, txdelay_ms, pwr_mw)"""
+    s.m.uc.mem_write(s.syms["ui_xv"] + 28 * i, struct.pack("<10s2xIIiHH", name.encode(), if_khz, rf_khz, err, txd, pwr))
+def disp(s): return hz(s) + i64(s, "rad_disp_off")
+def i64(s, name): return struct.unpack("<q", s.m.mem(s.syms[name], 8))[0]
+
+@test
+def t_xvtr_band():
+    """20261218v30 (owner: transverters are extra BANDS): profile 1 = 10G (IF 144000 kHz, RF 10368000 kHz, TX delay 300 ms), profiles
+    2..4 unused. BAND sheet: the 10G tile (16th) = the TRV band: the radio on the IF 144.000 MHz USB, the home screen shows the RF
+    10.368.000.000 and "A 10G" in the status row, the display offset = RF - IF; txdelayx=300 sent. The dial moves IF and RF together;
+    typed 10368.2 MHz (RF) -> IF 144.200 MHz; typed 10900 MHz refused (the IF would be 676 MHz: outside the radio), nothing tuned.
+    The 40 m tile = the radio's own band stack again (7.074.000, offset 0, txdelayx=0); the 10G tile again = its own register (144.2).
+    MULTI on the BAND sheet: 70cm -> 10G -> 630m (the unused profiles are no bands). LO error +150 Hz: RF = IF + LO + 150 Hz.
+    DIGI on the TRV band: the decoders' dial = the RF dial (rad_hz + offset)"""
+    s = U.session(settle=1.0); bad = []; b = s.board; res = {}
+    off = (10368000 - 144000) * 1000
+    xv_set(s, 0, "10G", 144000, 10368000, 0, 300, 0)
+    for i in (1, 2, 3): xv_set(s, i, "XVTR%d" % (i + 1), 0, 0)
+    f40 = hz(s)
+    U.tap(s, *U.MAIN_BANDT)
+    ok(U.screen(s) == "BAND", "BAND sheet: %s" % U.screen(s), bad)
+    U.tap(s, *U.BAND_TILE[15], after=0.8)
+    r = U.rows(s)
+    ok(U.screen(s) == "MAIN" and U.i32(s, "xvtr_act") == 0 and hz(s) == 144000000 and s.u32("rad_mode") == 1, "10G tile: %s act %d hz %d mode %d" % (U.screen(s), U.i32(s, "xvtr_act"), hz(s), s.u32("rad_mode")), bad)
+    ok(r[0].startswith("A 10G ") and r[1] == "10.368.000.000" and i64(s, "rad_disp_off") == off, "10G rows %r offset %d" % (r[:2], i64(s, "rad_disp_off")), bad)
+    ok(U.i32(s, "xvtr_txd_sent") == 300, "txdelayx on activation: %d" % U.i32(s, "xvtr_txd_sent"), bad)
+    ok(rxrig.app_state(s)["hz"] == 144000000, "the RT-core tuned to the IF: %d" % rxrig.app_state(s)["hz"], bad)   # (EV_STATE: V/UHF sub-CPU frames are no plain Hz)
+    # the dial: IF and RF together
+    st = s.u32("rad_step"); U.dial(s, 3)
+    ok(hz(s) == 144000000 + 3 * st and disp(s) == 10368000000 + 3 * st, "dial +3: IF %d RF %d (step %d)" % (hz(s), disp(s), st), bad)
+    # typed RF
+    U.long_tap(s, *U.MAIN_FREQ)
+    for c in "10368.2": U.tap(s, *U.FREQ_PAD[c], hold=0.12, after=0.25)
+    U.tap(s, *U.FREQ_PAD["M"])
+    ok(U.screen(s) == "MAIN" and hz(s) == 144200000 and U.row(s, 1) == "10.368.200.000", "typed 10368.2 MHz: %s IF %d row %r" % (U.screen(s), hz(s), U.row(s, 1)), bad)
+    U.long_tap(s, *U.MAIN_FREQ)
+    for c in "10900": U.tap(s, *U.FREQ_PAD[c], hold=0.12, after=0.25)
+    U.tap(s, *U.FREQ_PAD["M"])
+    m = U.msg(s)
+    ok(U.screen(s) == "FREQ" and hz(s) == 144200000 and "IF" in m, "typed 10900 MHz: %s IF %d msg %r" % (U.screen(s), hz(s), m), bad)
+    U.tap(s, *U.KEYS6[0])
+    # a normal band: its own stack, the transverter off
+    U.tap(s, *U.MAIN_BANDT); U.tap(s, *U.BAND_TILE[4], after=0.8)
+    ok(U.i32(s, "xvtr_act") == -1 and hz(s) == f40 and U.row(s, 1) == "7.074.000" and i64(s, "rad_disp_off") == 0 and U.i32(s, "xvtr_txd_sent") == 0,
+       "40m tile: act %d hz %d row %r offset %d txdelayx %d" % (U.i32(s, "xvtr_act"), hz(s), U.row(s, 1), i64(s, "rad_disp_off"), U.i32(s, "xvtr_txd_sent")), bad)
+    U.tap(s, *U.MAIN_BANDT); U.tap(s, *U.BAND_TILE[15], after=0.8)
+    ok(U.i32(s, "xvtr_act") == 0 and hz(s) == 144200000 and U.row(s, 1) == "10.368.200.000", "10G again: its register %d %r" % (hz(s), U.row(s, 1)), bad)
+    # MULTI on the BAND sheet: only the configured profile is a band
+    U.tap(s, *U.MAIN_BANDT)
+    ok(s.u32("rad_sel") == 15, "BAND sheet on the TRV band: sel %d" % s.u32("rad_sel"), bad)
+    sel = []
+    for d in (1, -1, -1, 1): U.multi(s, d); sel.append(s.u32("rad_sel"))
+    ok(sel == [0, 15, 14, 15], "MULTI on the BAND sheet: %s (want 630m 10G 70cm 10G)" % sel, bad)
+    U.key(s, U.K_EXIT)
+    # LO error: RF = IF + LO + error
+    xv_set(s, 0, "10G", 144000, 10368000, 150, 300, 0); s.m.call("xvtr_activate", 0); s.run_for(0.4)
+    ok(disp(s) == hz(s) + off + 150 and U.row(s, 1) == "10.368.200.150", "LO error +150: RF %d row %r" % (disp(s), U.row(s, 1)), bad)
+    xv_set(s, 0, "10G", 144000, 10368000, 0, 300, 0); s.m.call("xvtr_activate", 0); s.run_for(0.4)
+    # DIGI: the decoders' dial is the RF dial
+    U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
+    dial = struct.unpack("<Q", s.m.mem(s.syms["dgv_dial"], 8))[0]
+    ok(s.u32("dgv_running") == 1 and U.i32(s, "xvtr_act") == 0 and dial == hz(s) + off, "DIGI on 10G: running %d IF %d decoders' dial %d (want %d)" % (s.u32("dgv_running"), hz(s), dial, hz(s) + off), bad)
+    res["digi_dial"] = dial
+    U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad, **res)
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)
     res = {}

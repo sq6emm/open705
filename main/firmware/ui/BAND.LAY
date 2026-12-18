@@ -1,6 +1,7 @@
 # BAND sheet of home screen B (docs/ui_proposal/png/sheet_band.png): opened by a tap on the amber MHz / GHz digits. The header stays
-# live (the band target framed); 15 tiles: band, its stack register's frequency and mode; the band in use marked. Tap a tile = that
-# band (the band in use again = its next stack register) and back home; the digits again, EXIT = closed; MULTI moves, push = go.
+# live (the band target framed); 15 tiles: band, its stack register's frequency and mode; the band in use marked (20261218v30: 4 rows,
+# tiles b15..b18 = the transverter profiles that are bands, the RF shown; unused profiles: no tile). Tap a tile = that band (the band
+# in use again = its next stack register) and back home; the digits again, EXIT = closed; MULTI moves, push = go.
 # (Transverter profiles: MENU > Transverters; direct entry: hold the digits; memories: not yet.)
 screen BAND
 label  utc    4   0   90  22 bind=utc fg=dim font=small
@@ -11,18 +12,22 @@ freq   f      8   22  324 52 bind=freq.main style=groups tap=sheet:BAND hold=fre
 key    mode   336 26  64  44 text= bind=mode bg=sel bd=none style=chip tap=sheet:MODE
 key    fil    404 26  64  44 text= bind=filter.w bg=sel bd=none style=chip tap=sheet:FILTER
 sep    s1     0   76  480 1
-tile   b0    8   84  88  56 bind=band.sheet:0 bg=sel bd=none style=chip tap=band.go
-tile   b1    102 84  88  56 bind=band.sheet:1 bg=sel bd=none style=chip tap=band.go
-tile   b2    196 84  88  56 bind=band.sheet:2 bg=sel bd=none style=chip tap=band.go
-tile   b3    290 84  88  56 bind=band.sheet:3 bg=sel bd=none style=chip tap=band.go
-tile   b4    384 84  88  56 bind=band.sheet:4 bg=sel bd=none style=chip tap=band.go
-tile   b5    8   146 88  56 bind=band.sheet:5 bg=sel bd=none style=chip tap=band.go
-tile   b6    102 146 88  56 bind=band.sheet:6 bg=sel bd=none style=chip tap=band.go
-tile   b7    196 146 88  56 bind=band.sheet:7 bg=sel bd=none style=chip tap=band.go
-tile   b8    290 146 88  56 bind=band.sheet:8 bg=sel bd=none style=chip tap=band.go
-tile   b9    384 146 88  56 bind=band.sheet:9 bg=sel bd=none style=chip tap=band.go
-tile   b10   8   208 88  56 bind=band.sheet:10 bg=sel bd=none style=chip tap=band.go
-tile   b11   102 208 88  56 bind=band.sheet:11 bg=sel bd=none style=chip tap=band.go
-tile   b12   196 208 88  56 bind=band.sheet:12 bg=sel bd=none style=chip tap=band.go
-tile   b13   290 208 88  56 bind=band.sheet:13 bg=sel bd=none style=chip tap=band.go
-tile   b14   384 208 88  56 bind=band.sheet:14 bg=sel bd=none style=chip tap=band.go
+tile   b0   8    84   88  44 bind=band.sheet:0 bg=sel bd=none style=chip tap=band.go
+tile   b1   102  84   88  44 bind=band.sheet:1 bg=sel bd=none style=chip tap=band.go
+tile   b2   196  84   88  44 bind=band.sheet:2 bg=sel bd=none style=chip tap=band.go
+tile   b3   290  84   88  44 bind=band.sheet:3 bg=sel bd=none style=chip tap=band.go
+tile   b4   384  84   88  44 bind=band.sheet:4 bg=sel bd=none style=chip tap=band.go
+tile   b5   8    131  88  44 bind=band.sheet:5 bg=sel bd=none style=chip tap=band.go
+tile   b6   102  131  88  44 bind=band.sheet:6 bg=sel bd=none style=chip tap=band.go
+tile   b7   196  131  88  44 bind=band.sheet:7 bg=sel bd=none style=chip tap=band.go
+tile   b8   290  131  88  44 bind=band.sheet:8 bg=sel bd=none style=chip tap=band.go
+tile   b9   384  131  88  44 bind=band.sheet:9 bg=sel bd=none style=chip tap=band.go
+tile   b10  8    178  88  44 bind=band.sheet:10 bg=sel bd=none style=chip tap=band.go
+tile   b11  102  178  88  44 bind=band.sheet:11 bg=sel bd=none style=chip tap=band.go
+tile   b12  196  178  88  44 bind=band.sheet:12 bg=sel bd=none style=chip tap=band.go
+tile   b13  290  178  88  44 bind=band.sheet:13 bg=sel bd=none style=chip tap=band.go
+tile   b14  384  178  88  44 bind=band.sheet:14 bg=sel bd=none style=chip tap=band.go
+tile   b15  8    225  88  44 bind=band.sheet:15 bg=sel bd=none style=chip tap=band.go
+tile   b16  102  225  88  44 bind=band.sheet:16 bg=sel bd=none style=chip tap=band.go
+tile   b17  196  225  88  44 bind=band.sheet:17 bg=sel bd=none style=chip tap=band.go
+tile   b18  290  225  88  44 bind=band.sheet:18 bg=sel bd=none style=chip tap=band.go

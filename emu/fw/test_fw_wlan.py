@@ -889,7 +889,7 @@ def t_budget():
     longest = ["bl=100", "theme=phosphor", "home=analog", "aa=1", "bootmute=1", "af=255", "mute=1", "aflimit=255", "agc=slow", "step=1000000",
                "mstep=100000", "dialdiv=8", "scope3d=1", "scopeauto=1", "wfmap=classic", "range=75", "wfspeed=5", "speed3d=5", "scopeacc=peak",
                "smooth=4", "meterstyle=needle", "meterdyn=analog", "pep=1", "smeterdbm=1", "widespan=1", "rows3d=96", "depth3d=80", "amp3d=60"] \
-        + ["xvtr%d=XVTR-NAME,300000000,300000000,470000,-99999,10000" % i for i in range(1, 5)] \
+        + ["xvtr%d=v2,XVTR-NAME,470000,300000000,-99999,500,10000" % i for i in range(1, 5)] \
         + ["cwprac=1", "cwmode=3", "cwwpm=50", "cwweight=75", "cwratio=45", "cwrev=1", "cwpitch=900", "cwlevel=100", "txpower=100", "cwbkin=100",
            "micgain=100", "ssbbw=2400", "eqtx=1", "eqtxl=-10", "eqtxm=-10", "eqtxh=-10", "eqrx=1", "eqrxl=-10", "eqrxm=-10", "eqrxh=-10", "micgate=1"] \
         + ["wlan=0", "wlanssid=" + "S" * 32, "wlanpass=" + "P" * 63, "wlansec=wpa2", "wlanport=65535", "wlanctrl=1", "wlanptt=1",

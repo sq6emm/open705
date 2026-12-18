@@ -45,11 +45,11 @@ static int q65_parse(const char *v)         /* "60A" / "30b" / "15C" -> sub; -1 
     return dg_q65_ok(sub) ? sub : -1;
 }
 
-static uint32_t dial_sent;
+uint64_t dgv_dial;                          /* 20261218v30: the dial given to the decoders: the RF of an active transverter band (rad_disp_hz), so the spots carry it */
 static void take(void)
 {
     struct dg_line b[8]; int n;
-    if (dgv_running && rad_hz != dial_sent) { dial_sent = rad_hz; dg_set_dial(rad_hz); }    /* (rf_hz = dial + audio: every tune) */
+    if (dgv_running && rad_disp_hz() != dgv_dial) { dgv_dial = rad_disp_hz(); dg_set_dial(dgv_dial); }    /* (rf_hz = dial + audio: every tune) */
     while ((n = dg_lines(b, 8, last_seq)) > 0) {
         if (b[n - 1].seq <= last_seq) break;                       /* (v21) no progress: never loop on a bad ring slot */
         for (int i = 0; i < n; i++) {
@@ -69,7 +69,7 @@ static void tune_dial(int mode, int row)
 static void run(void)                       /* the decoder on the dial as it is */
 {
     dgv_running = dg_start(dg_mode_cur, dg_mode_cur == DG_Q65 ? dgv_q65 : 0) == 0;    /* (Q65: the chosen period / submode) */
-    if (dgv_running) { dial_sent = rad_hz; dg_set_dial(rad_hz); }
+    if (dgv_running) { dgv_dial = rad_disp_hz(); dg_set_dial(dgv_dial); }
     if (!dgv_running) rad_say("%s decoder: not started", mname[dg_mode_cur]);
 }
 static void start(void)
@@ -170,7 +170,7 @@ int dgv_action(int a, int arg)
         int r = band_row(), dir = arg < 0 ? -1 : 1;
         for (int k = 0; k < RAD_NBAND; k++) {
             r = r < 0 ? (dir > 0 ? 0 : RAD_NBAND - 1) : (r + dir + RAD_NBAND) % RAD_NBAND;
-            if (dg_band_dial(dg_mode_cur, r)) { tune_dial(dg_mode_cur, r); break; }
+            if (dg_band_dial(dg_mode_cur, r)) { if (xvtr_act >= 0) xvtr_activate(-1); tune_dial(dg_mode_cur, r); break; }   /* (20261218v30: the radio's own bands only: a TRV band is left) */
         }
         rad_ui_mark();
         return 1; }
@@ -210,7 +210,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
         if (dg_mode_cur == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65-%s", t); }
         else snprintf_(o, cap, "%s", mname[dg_mode_cur]);
         return dgv_running;
-    case B_DG_FREQ: { char f[24]; rad_freq_text(rad_hz, f, sizeof f); snprintf_(o, cap, "%s %s", f, MIF_SSB_USB(rad_mode) ? rad_mname[rad_mode] : "(not USB)"); return 0; }
+    case B_DG_FREQ: { char f[24]; rad_freq_text64(rad_disp_hz(), f, sizeof f); snprintf_(o, cap, "%s %s", f, xvtr_act >= 0 ? "TRV" : MIF_SSB_USB(rad_mode) ? rad_mname[rad_mode] : "(not USB)"); return 0; }   /* (20261218v30: the RF of a TRV band) */
     case B_DG_INFO: {
         static const char *const sn[5] = { "off", "wait IQ", "wait time", "decoding", "FAULT" };
         dg_status(&st);

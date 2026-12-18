@@ -18,7 +18,11 @@
  * a change is sent with SETTINGS_PUT at OK (or when the menu is left) and the RT-core stores it and applies it at once (join again /
  * off / new port / new policy). The password and the PIN are never read back (SETTINGS_GET answers "***"): the editor starts empty
  * and shows them masked; Status rows = SETTINGS_GET wlanstat / btstat every second while the group is shown. The text editor
- * takes up to 63 characters of the printable ASCII set (the XVTR name keeps its 9-character set without ','). */
+ * takes up to 63 characters of the printable ASCII set (the XVTR name keeps its 9-character set without ',').
+ * 20261218v30 (owner 2026-12-18): MENU > Transverters - a profile is the radio IF + the transverter RF (kHz; LO derived), LO error,
+ * TX delay (0 or 10..500 ms) and power limit (mW); every number typed on the keyboard (K_NUM: the digits page with the current value, OK
+ * checks int_info's range - refused: the message, the keyboard stays). Stored as xvtr1..4 = "v2,name,if,rf,loerr,txdelay,pwr" (set_xvtr_parse
+ * also takes the old "name,rflo,rfhi,if,loerr,pwr"); xvtr.c runs the configured profiles as bands. */
 #include "ui.h"
 
 int *rad_cfg_int(const char *k);            /* m_radio.c: start values without a live variable */
@@ -29,7 +33,7 @@ int set_grp, set_dirty;
 struct xvtr ui_xv[4];
 int ui_xv_cur;
 
-enum { K_ENUM, K_INT, K_BOOL, K_ACT, K_RO, K_STR, K_IMG };
+enum { K_ENUM, K_INT, K_BOOL, K_ACT, K_RO, K_STR, K_IMG, K_NUM };   /* (20261218v30: K_NUM = a number typed on the keyboard, int_info's range) */
 enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
 static const char *const grp_name[G_N] = { "Display", "Audio", "Receiver", "Scope", "Meters", "Bands / Stacks", "Transverters", "Calibration",
                                            "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth", "Time", "Spots" };   /* (20261218: Time, Spots) */
@@ -39,7 +43,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_SCOPE, I_SCOPEAUTO, I_3D, I_WFMAP, I_RANGE, I_WFSPEED, I_3DSPEED, I_ACC, I_SMOOTH, I_SPAN, I_REF, I_RATE, I_EDGE,
        I_MSEL, I_MSTYLE, I_MDYN, I_MRATE, I_PEP, I_DBM,
        I_BANDSEL, I_FINP, I_STACK,                                  /* I_STACK + band: read-only */
-       I_XPROF = I_STACK + RAD_NBAND, I_XNAME, I_XRFLO, I_XRFHI, I_XIF, I_XERR, I_XPWR, I_XTX, I_XSCREEN,
+       I_XPROF = I_STACK + RAD_NBAND, I_XNAME, I_XIF, I_XRF, I_XLO, I_XERR, I_XTXD, I_XPWR, I_XTX, I_XSCREEN,   /* (20261218v30: IF + RF, no RF range; TX delay) */
        I_CALSRC, I_CAL,                                             /* I_CAL + row: read-only */
        I_TIMEH = I_CAL + 16, I_TIMEM, I_FW, I_DSPRUN, I_DSPIMG, I_FPGAIMG, I_SAVE,
        I_DIAGPG, I_TLOG, I_UIRELOAD, I_UIEXPORT, I_UIERR,
@@ -89,9 +93,11 @@ static void build(void)
     add(G_METERS, K_BOOL, I_PEP, "Po peak (PEP)", "pep"); add(G_METERS, K_BOOL, I_DBM, "S-meter dBm", "smeterdbm");
     add(G_BANDS, K_ACT, I_BANDSEL, "Band select", 0); add(G_BANDS, K_ACT, I_FINP, "Frequency entry", 0);
     for (int b = 0; b < RAD_NBAND; b++) add(G_BANDS, K_RO, I_STACK + b, band_label[b], 0);
-    add(G_XVTR, K_ENUM, I_XPROF, "Profile", 0); add(G_XVTR, K_STR, I_XNAME, "Name", "xvtr"); add(G_XVTR, K_INT, I_XRFLO, "RF from (kHz)", "xvtr");
-    add(G_XVTR, K_INT, I_XRFHI, "RF to (kHz)", "xvtr"); add(G_XVTR, K_INT, I_XIF, "Radio IF (kHz)", "xvtr"); add(G_XVTR, K_INT, I_XERR, "LO error (Hz)", "xvtr");
-    add(G_XVTR, K_INT, I_XPWR, "Power limit (mW)", "xvtr"); add(G_XVTR, K_RO, I_XTX, "Transmit", 0); add(G_XVTR, K_ACT, I_XSCREEN, "Profile screen", 0);
+    /* 20261218v30 (owner 2026-12-18): a profile = the radio IF + the transverter RF it stands for (LO derived), typed on the keyboard */
+    add(G_XVTR, K_ENUM, I_XPROF, "Profile", 0); add(G_XVTR, K_STR, I_XNAME, "Name", "xvtr"); add(G_XVTR, K_NUM, I_XIF, "Radio IF (kHz)", "xvtr");
+    add(G_XVTR, K_NUM, I_XRF, "Transverter RF (kHz)", "xvtr"); add(G_XVTR, K_RO, I_XLO, "LO (kHz)", 0); add(G_XVTR, K_NUM, I_XERR, "LO error (Hz)", "xvtr");
+    add(G_XVTR, K_NUM, I_XTXD, "TX delay (ms)", "xvtr"); add(G_XVTR, K_NUM, I_XPWR, "Power limit (mW)", "xvtr"); add(G_XVTR, K_RO, I_XTX, "Transmit", 0);
+    add(G_XVTR, K_ACT, I_XSCREEN, "Profile screen", 0);
     add(G_CAL, K_RO, I_CALSRC, "S-meter table", 0);
     for (int r = 0; r < smeter_cal_rows() && r < 16; r++) {
         uint32_t hi; int off, pre, att;
@@ -149,6 +155,7 @@ static void build(void)
 static const uint16_t quick_ids[] = { I_TXPWR, I_MICG, I_TXBW, I_MGATE, I_EQTXON, I_EQRXON, I_AGC, I_SPAN, I_REF, I_TXEN, I_SPLIT, I_QSPLIT };   /* (20261218: + SPLIT, Quick split) */
 static const uint16_t mp_home[] = { I_TXPWR, I_MICG, I_FIL, I_AGC }, mp_scope[] = { I_SPAN, I_REF, I_3D };
 static int k_of(int id) { for (int k = 0; k < n_it; k++) if (it[k].id == id) return k; return -1; }
+static int num(const char *s, int lo, int hi, int *v);           /* (below: a decimal in lo..hi) */
 
 /* ---------------------------------------------------------------- M4: WLAN / Bluetooth (the RT-core's keys) */
 int rad_wl_on, rad_wl_sec = 2, rad_wl_port = 50705, rad_wl_ctrl, rad_wl_ptt, rad_wl_haspass;   /* (the defaults of main/firmware/rtcore/wlancfg.c; v04: rad_wl_on = the mode 0 / 1 / 2) */
@@ -445,10 +452,11 @@ static void int_info(int id, int *lo, int *hi, int *digits)        /* digits > 0
     case I_REF: *lo = -30; *hi = 30; break;
     case I_TIMEH: *lo = 0; *hi = 23; break;
     case I_TIMEM: *lo = 0; *hi = 59; break;
-    case I_XRFLO: case I_XRFHI: *lo = 0; *hi = 300000000; *digits = 9; break;      /* kHz: up to 300 GHz */
-    case I_XIF: *lo = 0; *hi = 470000; *digits = 6; break;
-    case I_XERR: *lo = -99999; *hi = 99999; *digits = 5; break;
-    case I_XPWR: *lo = 0; *hi = 10000; *digits = 5; break;
+    case I_XRF: *lo = 0; *hi = 300000000; break;                    /* kHz: up to 300 GHz (20261218v30: K_NUM, typed) */
+    case I_XIF: *lo = 0; *hi = 470000; break;                       /* (0 = the profile unused) */
+    case I_XERR: *lo = -99999; *hi = 99999; break;
+    case I_XTXD: *lo = 0; *hi = 500; break;                         /* ms: 0 off, else 10..500 (set_edit_ok refuses 1..9) */
+    case I_XPWR: *lo = 0; *hi = 10000; break;
     case I_WLPORT: *lo = 1; *hi = 65535; *digits = 5; break;
     case I_WLAPCH: *lo = 1; *hi = 13; break;
     case I_HSLVL: *lo = 0; *hi = 100; break;                       /* 20261216v05 */
@@ -512,10 +520,10 @@ static int get(int id)
     case I_PEP: return rad_pep;
     case I_DBM: return rad_dbm;
     case I_XPROF: return ui_xv_cur;
-    case I_XRFLO: return (int)ui_xv[ui_xv_cur].rf_lo_khz;
-    case I_XRFHI: return (int)ui_xv[ui_xv_cur].rf_hi_khz;
+    case I_XRF: return (int)ui_xv[ui_xv_cur].rf_khz;
     case I_XIF: return (int)ui_xv[ui_xv_cur].if_khz;
     case I_XERR: return ui_xv[ui_xv_cur].lo_err_hz;
+    case I_XTXD: return ui_xv[ui_xv_cur].txdelay_ms;
     case I_XPWR: return ui_xv[ui_xv_cur].pwr_mw;
     case I_TIMEH: return (int)(utc_now(&ok) / 3600u % 24u);
     case I_TIMEM: return (int)(utc_now(&ok) / 60u % 60u);
@@ -628,11 +636,11 @@ static void put(int id, int v)
     case I_PEP: rad_pep = v; break;
     case I_DBM: rad_dbm = v; break;
     case I_XPROF: ui_xv_cur = v; break;
-    case I_XRFLO: ui_xv[ui_xv_cur].rf_lo_khz = (uint32_t)v; break;
-    case I_XRFHI: ui_xv[ui_xv_cur].rf_hi_khz = (uint32_t)v; break;
-    case I_XIF: ui_xv[ui_xv_cur].if_khz = (uint32_t)v; break;
-    case I_XERR: ui_xv[ui_xv_cur].lo_err_hz = v; break;
-    case I_XPWR: ui_xv[ui_xv_cur].pwr_mw = (uint16_t)v; break;
+    case I_XRF: ui_xv[ui_xv_cur].rf_khz = (uint32_t)v; xvtr_sync(); break;   /* (20261218v30: an active TRV band follows its profile) */
+    case I_XIF: ui_xv[ui_xv_cur].if_khz = (uint32_t)v; xvtr_sync(); break;
+    case I_XERR: ui_xv[ui_xv_cur].lo_err_hz = v; xvtr_sync(); break;
+    case I_XTXD: ui_xv[ui_xv_cur].txdelay_ms = (uint16_t)v; xvtr_sync(); break;
+    case I_XPWR: ui_xv[ui_xv_cur].pwr_mw = (uint16_t)v; xvtr_sync(); break;
     case I_TIMEH: { int ok; rtc_set(v, (int)(utc_now(&ok) / 60u % 60u)); } break;
     case I_TIMEM: { int ok; rtc_set((int)(utc_now(&ok) / 3600u % 24u), v); } break;
     case I_DSPIMG: case I_FPGAIMG: {
@@ -725,9 +733,10 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_FIL: { int was = rad_fil; rad_fil = v + 1; int w = rad_fil_hz(); rad_fil = was; snprintf_(o, cap, "FIL%d %d.%dk", v + 1, w / 1000, w % 1000 / 100); } return;
     case I_TIMEH: case I_TIMEM: snprintf_(o, cap, "%02d", v); return;
     case I_DSPIMG: case I_FPGAIMG: { int f = id == I_FPGAIMG; snprintf_(o, cap, "%s", v == 0 ? "ICOM (IC553)" : img_path[f][v % 10]); return; }
-    case I_XRFLO: case I_XRFHI: case I_XIF: snprintf_(t, sizeof t, "%d", v); snprintf_(o, cap, "%s kHz", t); return;
+    case I_XRF: case I_XIF: snprintf_(t, sizeof t, "%d", v); snprintf_(o, cap, "%s kHz", t); return;
     case I_XERR: snprintf_(o, cap, "%d Hz", v); return;
-    case I_XPWR: snprintf_(o, cap, "%d mW (not used)", v); return;
+    case I_XTXD: if (v) snprintf_(o, cap, "%d ms", v); else snprintf_(o, cap, "0 (off)"); return;
+    case I_XPWR: if (v) snprintf_(o, cap, "%d mW", v); else snprintf_(o, cap, "0 (TX inhibited)"); return;
     case I_AFSTART: snprintf_(o, cap, "%d", v); return;
     case I_CWMODE: { static const char *const m[4] = { "straight", "bug", "iambic A", "iambic B" }; snprintf_(o, cap, "%s", m[v & 3]); } return;
     case I_CWWPM: snprintf_(o, cap, "%d wpm", v); return;
@@ -783,7 +792,18 @@ static void ro_text(int id, char *o, int cap)
     }
     switch (id) {
     case I_TX: rad_tx_state_text(o, cap); return;
-    case I_XTX: snprintf_(o, cap, "TX inhibit (TX disabled)"); return;
+    case I_XLO: {                                                   /* 20261218v30: derived, RF - IF (IF - RF: a low-side LO) */
+        const struct xvtr *x = &ui_xv[ui_xv_cur];
+        if (!x->if_khz || !x->rf_khz || x->if_khz == x->rf_khz) snprintf_(o, cap, "- (set IF and RF)");
+        else if (x->rf_khz > x->if_khz) snprintf_(o, cap, "%u kHz (RF - IF)", x->rf_khz - x->if_khz);
+        else snprintf_(o, cap, "%u kHz (IF - RF)", x->if_khz - x->rf_khz);
+        return; }
+    case I_XTX: {                                                   /* 20261218v30: TX on an active TRV band, capped by the power limit */
+        const struct xvtr *x = &ui_xv[ui_xv_cur];
+        if (!x->pwr_mw) snprintf_(o, cap, "inhibited (power limit 0)");
+        else if (x->pwr_mw < XVTR_MIN_MW) snprintf_(o, cap, "inhibited (limit < %d mW)", XVTR_MIN_MW);
+        else snprintf_(o, cap, "allowed, at most %u mW", x->pwr_mw / 100u * 100u);
+        return; }
     case I_CALSRC: snprintf_(o, cap, "IARU R1, docs/SMETER_CAL.md (read only)"); return;
     case I_FW: snprintf_(o, cap, "%s", app_m.have_hello ? app_m.build : "?"); return;
     case I_APIV: snprintf_(o, cap, "%d.%d (RT-core %d.%d)", O705API_VERSION_MAJOR, O705API_VERSION_MINOR, app_m.caps.api_version >> 8, app_m.caps.api_version & 255); return;
@@ -818,6 +838,7 @@ static int e_val, e_old, e_cur, g_page, g_sel; static char e_str[66], e_old_str[
 static const char cs_xvtr[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
 static const char cs_ascii[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.!@#$%&*+=/?,:;'\"()[]{}<>^~`|\\";
 static const char cs_digits[] = "0123456789";
+static const char cs_signed[] = "-0123456789";                      /* 20261218v30: LO error (Hz) */
 static const char cs_host[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-";   /* 20261218: the NTP server */
 static const char cs_call[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/";       /* 20261218: My call (the keyboard gives capitals) */
 static const char cs_grid[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";        /* 20261218: My locator (stored AA00aa by the RT-core) */
@@ -848,6 +869,8 @@ static void str_info(int id, int *max, const char **cs, int *mask)
     case I_TMNTP: *max = 48; *cs = cs_host; return;                 /* 20261218: a host name or an address */
     case I_SPCALL: *max = 12; *cs = cs_call; return;                /* 20261218: MENU > Spots */
     case I_SPGRID: *max = 6; *cs = cs_grid; return;
+    case I_XIF: case I_XRF: case I_XTXD: case I_XPWR: *max = 9; *cs = cs_digits; return;   /* 20261218v30: K_NUM (the range: int_info) */
+    case I_XERR: *max = 6; *cs = cs_signed; return;
     default: *max = 9; *cs = cs_xvtr; return;                       /* I_XNAME */
     }
 }
@@ -877,7 +900,9 @@ static void str_trim(char *t) { int L = (int)strlen(t); while (L && t[L - 1] == 
  * keyboard stays), CANCEL / EXIT = set_edit_cancel. */
 static const char kbd_pages[3][27] = { "qwertyuiopasdfghjklzxcvbnm", "1234567890-/:;()$&@.,?!'\"_", "[]{}#%^*+=\\|~<>`$&@.,?!'\"_" };
 static int kbd_pg, kbd_shift, kbd_show;     /* page 0 letters 1 "123" 2 "#+="; shift 0 off 1 one capital 2 caps lock; 1 = in clear */
-static void kbd_open(int id) { kbd_pg = id == I_BTPIN; kbd_shift = 0; kbd_show = 0; }   /* (the PIN: on the digits) */
+static int kbd_num(void) { return e_k >= 0 && it[e_k].kind == K_NUM; }   /* 20261218v30: a number on the keyboard */
+static int kbd_on(void) { return e_k >= 0 && (it[e_k].kind == K_STR || it[e_k].kind == K_NUM); }
+static void kbd_open(int id) { int k = k_of(id); kbd_pg = id == I_BTPIN || (k >= 0 && it[k].kind == K_NUM); kbd_shift = 0; kbd_show = 0; }   /* (the PIN, a number: on the digits) */
 static int kbd_mask(void) { int max, mask; const char *cs; if (e_k < 0) return 0; str_info(it[e_k].id, &max, &cs, &mask); return mask; }
 static char kbd_char(int slot)
 {
@@ -892,7 +917,7 @@ static void kbd_put(char c)
     int max, mask, L = (int)strlen(e_str); const char *cs, *p;
     str_info(it[e_k].id, &max, &cs, &mask);
     for (p = cs; *p && *p != c; p++) { }
-    if (!*p) { rad_say("%s: %s only", it[e_k].name, it[e_k].id == I_BTPIN ? "digits" : it[e_k].id == I_TMNTP ? "letters, digits, . -" : it[e_k].id == I_SPCALL ? "A-Z 0-9 /" : it[e_k].id == I_SPGRID ? "A-Z 0-9" : "A-Z 0-9 space - / ."); return; }   /* (never the character: it may be a secret's) */
+    if (!*p) { rad_say("%s: %s only", it[e_k].name, it[e_k].id == I_XERR ? "digits and -" : it[e_k].id == I_BTPIN || kbd_num() ? "digits" : it[e_k].id == I_TMNTP ? "letters, digits, . -" : it[e_k].id == I_SPCALL ? "A-Z 0-9 /" : it[e_k].id == I_SPGRID ? "A-Z 0-9" : "A-Z 0-9 space - / ."); return; }   /* (never the character: it may be a secret's) */
     if (L >= max || L >= (int)sizeof e_str - 1) { rad_say("%s: at most %d characters", it[e_k].name, max); return; }
     e_str[L] = c; e_str[L + 1] = 0;
     if (!kbd_pg && kbd_shift == 1) kbd_shift = 0;                   /* (one capital) */
@@ -900,7 +925,7 @@ static void kbd_put(char c)
 int set_editing(void) { return e_k >= 0; }
 int kbd_action(int a, int arg)
 {
-    if (e_k < 0 || it[e_k].kind != K_STR) return 0;
+    if (!kbd_on()) return 0;                                       /* (20261218v30: + K_NUM) */
     switch (a) {
     case A_KBD_KEY: { char c = kbd_char(arg); if (c) kbd_put(c); break; }
     case A_KBD_SPACE: kbd_put(' '); break;
@@ -920,7 +945,7 @@ int kbd_bind(int b, int arg, char *o, int cap)
 {
     int max, mask, L = (int)strlen(e_str); const char *cs;
     o[0] = 0;
-    if (e_k < 0 || it[e_k].kind != K_STR || cap < 4) return 0;
+    if (!kbd_on() || cap < 4) return 0;
     str_info(it[e_k].id, &max, &cs, &mask);
     switch (b) {
     case B_KBD_KEY: o[0] = kbd_char(arg); o[1] = 0; return 0;
@@ -968,7 +993,7 @@ void rad_menu_val(int i, char *o, int cap)
                 if (it[k].id == I_TMNTPSYNC) { snprintf_(o, cap, "tap: request now"); return; }
                 snprintf_(o, cap, "%s", it[k].id == I_RX ? (rad_on ? "ON - tap: off" : "off - tap: on") : it[k].id == I_HSCONN ? "tap: paired / last headset" : it[k].id == I_HSDISC ? "tap" : "open"); return;
     case K_STR: str_shown(it[k].id, o, cap); return;
-    case K_INT: case K_ENUM: case K_BOOL: case K_IMG:
+    case K_INT: case K_NUM: case K_ENUM: case K_BOOL: case K_IMG:
         if (it[k].id == I_WLSCAN || it[k].id == I_HSSCAN) { snprintf_(o, cap, "tap: search"); return; }       /* v04 (20261216v05: the headset) */
         label(it[k].id, get(it[k].id), o, cap); return;
     }
@@ -1093,13 +1118,18 @@ void rad_menu_do(int i, int dir)
         snprintf_(e_old_str, sizeof e_old_str, "%s", e_str);
         kbd_open(id);                                               /* v04: the keyboard (KBD.LAY) */
     }
+    else if (it[k].kind == K_NUM) {                                 /* 20261218v30: the current value on the keyboard's digits page */
+        e_val = e_old = get(id);
+        snprintf_(e_str, sizeof e_str, "%d", e_val); snprintf_(e_old_str, sizeof e_old_str, "%s", e_str);
+        kbd_open(id);
+    }
     else if (id == I_WLSCAN) { scan_start(); ui_go(SC_CHOICE); e_val = e_old = -1; rad_sel = 0; rad_menu_page = 0; rad_ui_mark(); return; }   /* v04: the scan list */
     else if (id == I_HSSCAN) { hs_scan_start(); ui_go(SC_CHOICE); e_val = e_old = -1; rad_sel = 0; rad_menu_page = 0; rad_ui_mark(); return; }   /* 20261216v05: the headset list */
     else e_val = e_old = get(id);
     if (it[k].kind == K_ENUM || it[k].kind == K_BOOL || it[k].kind == K_IMG) {   /* a list of the choices, the current one marked */
         ui_go(SC_CHOICE);
         rad_sel = e_val; rad_menu_page = e_val / 5;
-    } else ui_go(it[k].kind == K_STR ? SC_KBD : SC_EDIT);          /* (v04: text -> the keyboard) */
+    } else ui_go(it[k].kind == K_STR || it[k].kind == K_NUM ? SC_KBD : SC_EDIT);   /* (v04: text -> the keyboard; 20261218v30: a number too) */
 }
 static void back_to_group(void)             /* OK / CANCEL: the group list where it was */
 {
@@ -1112,7 +1142,7 @@ void set_edit_step(int dir)
     if (e_k < 0) return;
     id = it[e_k].id;
     switch (it[e_k].kind) {
-    case K_STR: return;                                             /* (v04: text is typed on the keyboard, kbd_action) */
+    case K_STR: case K_NUM: return;                                            /* (v04: text is typed on the keyboard, kbd_action) */
     case K_INT: {
         int64_t v;
         int_info(id, &lo, &hi, &dg);
@@ -1179,6 +1209,15 @@ void set_edit_ok(void)
         rad_say("the password of %s", pick_ssid);
         return;
     }
+    if (e_k >= 0 && it[e_k].kind == K_NUM) {                        /* 20261218v30: a number from the keyboard: refused = the message, the keyboard stays */
+        int id = it[e_k].id, lo, hi, dg, v;
+        int_info(id, &lo, &hi, &dg); (void)dg;
+        if (!num(e_str, lo, hi, &v)) { rad_say("%s: %d..%d, not taken", it[e_k].name, lo, hi); return; }
+        if (id == I_XTXD && v > 0 && v < 10) { rad_say("TX delay: 0 (off) or 10..500 ms, not taken"); return; }
+        if ((id == I_XRF && v && v == (int)ui_xv[ui_xv_cur].if_khz) || (id == I_XIF && v && v == (int)ui_xv[ui_xv_cur].rf_khz)) { rad_say("RF and IF must differ, not taken"); return; }
+        if (v != get(id)) put(id, v);
+        { volatile char *w = e_str; for (unsigned i = 0; i < sizeof e_str; i++) w[i] = 0; }
+    }
     if (e_k >= 0 && it[e_k].kind == K_STR) {                        /* M4: the text to the RT-core (stored + applied there); v04: from the keyboard */
         int id = it[e_k].id, L, sec = (pick_on ? pick_sec : rad_wl_sec) % 3;
         if (!kbd_mask()) str_trim(e_str);                           /* (a name / SSID: trailing spaces dropped as before; a password / PIN exactly as typed) */
@@ -1227,7 +1266,7 @@ void set_edit_cancel(void)
 {
     pick_on = 0;
     if (e_k >= 0) {
-        if (it[e_k].kind == K_STR) { volatile char *w = e_str; for (unsigned i = 0; i < sizeof e_str; i++) w[i] = 0; kbd_show = 0; }   /* (v04: nothing was stored while typing) */
+        if (it[e_k].kind == K_STR || it[e_k].kind == K_NUM) { volatile char *w = e_str; for (unsigned i = 0; i < sizeof e_str; i++) w[i] = 0; kbd_show = 0; }   /* (v04: nothing was stored while typing) */
         else if (it[e_k].kind != K_IMG && it[e_k].id != I_WLSCAN && e_val != e_old) put(it[e_k].id, e_old);
     }
     e_k = -1;
@@ -1240,7 +1279,7 @@ void set_edit_texts(char *name, char *val, char *help, int cap)
     if (e_k < 0) return;
     snprintf_(name, cap, "%s > %s", grp_name[it[e_k].g], it[e_k].name);
     switch (it[e_k].kind) {
-    case K_STR: kbd_bind(B_KBD_TEXT, 0, val, cap); kbd_bind(B_KBD_COUNT, 0, help, cap); return;   /* (v04: the keyboard's; masked unless SHOW) */
+    case K_STR: case K_NUM: kbd_bind(B_KBD_TEXT, 0, val, cap); kbd_bind(B_KBD_COUNT, 0, help, cap); return;   /* (v04: the keyboard's; masked unless SHOW) */
     case K_INT:
         int_info(it[e_k].id, &lo, &hi, &dg);
         label(it[e_k].id, e_val, val, cap);
@@ -1254,9 +1293,9 @@ void set_edit_texts(char *name, char *val, char *help, int cap)
         return;
     }
 }
-void set_xvtr_open(int field)               /* XVTR screen rows: 0 name, 1 RF from, 2 RF to, 3 IF, 4 LO error, 5 power */
+void set_xvtr_open(int field)               /* XVTR screen rows (20261218v30): 0 name, 1 IF, 2 RF, 3 LO error, 4 TX delay, 5 power */
 {
-    static const int ids[6] = { I_XNAME, I_XRFLO, I_XRFHI, I_XIF, I_XERR, I_XPWR };
+    static const int ids[6] = { I_XNAME, I_XIF, I_XRF, I_XERR, I_XTXD, I_XPWR };
     build();
     set_grp = G_XVTR;
     for (int i = 0; i < rad_menu_count(); i++) if (it[item_of(G_XVTR, i)].id == ids[field % 6]) { rad_menu_do(i, 1); return; }
@@ -1265,7 +1304,7 @@ void set_xvtr_open(int field)               /* XVTR screen rows: 0 name, 1 RF fr
 /* ---------------------------------------------------------------- transverter profiles in RADIO.CFG */
 void set_xvtr_reset(void)
 {
-    for (int i = 0; i < 4; i++) { memset(&ui_xv[i], 0, sizeof ui_xv[i]); snprintf_(ui_xv[i].name, sizeof ui_xv[i].name, "XVTR%d", i + 1); ui_xv[i].txinh = 1; }
+    for (int i = 0; i < 4; i++) { memset(&ui_xv[i], 0, sizeof ui_xv[i]); snprintf_(ui_xv[i].name, sizeof ui_xv[i].name, "XVTR%d", i + 1); }   /* (unused: IF 0; power limit 0 = TX inhibited) */
 }
 static int field(const char **p, int32_t *v)
 {
@@ -1277,17 +1316,23 @@ static int field(const char **p, int32_t *v)
     *v = (int32_t)(neg ? -x : x);
     return 0;
 }
-int set_xvtr_parse(int n, const char *v)
+int set_xvtr_parse(int n, const char *v)    /* 20261218v30: "v2,name,if,rf,loerr,txdelay,pwr"; the old "name,rflo,rfhi,if,loerr,pwr" (RF = rflo, no TX delay) */
 {
-    struct xvtr x; int32_t a[5]; int L = 0;
+    struct xvtr x; int32_t a[5]; int L = 0, v2 = v[0] == 'v' && v[1] == '2' && v[2] == ',';   /* (a name is capitals: never "v2") */
     if (n < 0 || n > 3) return -1;
     memset(&x, 0, sizeof x);
+    if (v2) v += 3;
     while (*v && *v != ',' && L < 9) x.name[L++] = *v++;
     if (*v != ',') return -1;
     v++;
     for (int i = 0; i < 5; i++) if (field(&v, &a[i])) return -1;
-    x.rf_lo_khz = (uint32_t)a[0]; x.rf_hi_khz = (uint32_t)a[1]; x.if_khz = (uint32_t)a[2]; x.lo_err_hz = a[3]; x.pwr_mw = (uint16_t)a[4]; x.txinh = 1;
+    if (*v) return -1;
+    if (v2) { x.if_khz = (uint32_t)a[0]; x.rf_khz = (uint32_t)a[1]; x.lo_err_hz = a[2]; x.txdelay_ms = (uint16_t)a[3]; x.pwr_mw = (uint16_t)a[4]; }
+    else { x.rf_khz = (uint32_t)a[0]; x.if_khz = (uint32_t)a[2]; x.lo_err_hz = a[3]; x.pwr_mw = (uint16_t)a[4]; }   /* (a[1], the old "RF to": dropped) */
+    if (a[0] < 0 || a[1] < 0 || (v2 && (a[0] > 470000 || a[1] > 300000000 || a[3] > 500 || (a[3] > 0 && a[3] < 10)))) return -1;
+    if (a[v2 ? 2 : 3] < -99999 || a[v2 ? 2 : 3] > 99999 || a[4] < 0 || a[4] > 10000) return -1;
     ui_xv[n] = x;
+    xvtr_sync();
     return 0;
 }
 
@@ -1306,7 +1351,7 @@ static int line_of(int m, char *o, int cap)                         /* "key=valu
     const char *k = managed[m];
     if (k[0] == 'x' && k[1] == 'v') {
         const struct xvtr *x = &ui_xv[k[4] - '1'];
-        return snprintf_(o, cap, "%s=%s,%u,%u,%u,%d,%u", k, x->name, x->rf_lo_khz, x->rf_hi_khz, x->if_khz, x->lo_err_hz, x->pwr_mw);
+        return snprintf_(o, cap, "%s=v2,%s,%u,%u,%d,%u,%u", k, x->name, x->if_khz, x->rf_khz, x->lo_err_hz, x->txdelay_ms, x->pwr_mw);   /* (20261218v30: only the new format) */
     }
     if (streq(k, "theme")) return snprintf_(o, cap, "theme=%s", k_theme[rad_theme & 3]);
     if (streq(k, "home")) return snprintf_(o, cap, "home=%s", k_home[get(I_HOME)]);
@@ -1354,6 +1399,7 @@ int set_save(char *why, int cap)            /* (diag's name: the menu's "leave" 
 void set_request_all(void)
 {
     struct o705_setting s;
+    set_xvtr_reset();                                               /* 20261218v30: the profiles' defaults (XVTR1..4, unused) before the stored lines - it was never called: empty names */
     for (int i = 0; i < NMAN; i++) {
         memset(&s, 0, sizeof s);
         snprintf_(s.kv, (int)sizeof s.kv, "%s", managed[i]);

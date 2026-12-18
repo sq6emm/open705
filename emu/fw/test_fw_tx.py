@@ -1755,6 +1755,39 @@ def t_split_breakin():
     return bad
 
 
+@test
+def t_xvtr_tx():
+    """20261218v30 (owner: full transverter operation): TX on an active TRV band (profile 10G, IF 144 MHz, RF 10368 MHz). Power
+    limit 0 mW (a new profile's default) = TX inhibited: the TX key says so and nothing keys; limit 50 mW (below the radio's minimum
+    100 mW) refused too; limit 3000 mW with RF power 50 %: keyed at 30 % (the cap: 1 % = 100 mW of the 10 W scale) on the IF;
+    the TRV band left (a normal band): RF power 50 % again"""
+    import uirig as U
+    s, p = session(); bad = []
+    xv = lambda pwr: s.m.uc.mem_write(s.syms["ui_xv"], struct.pack("<10s2xIIiHH", b"10G", 144000, 10368000, 0, 0, pwr))
+    xv(0)
+    enable(p); s.run_for(0.3)
+    s.m.uc.mem_write(s.syms["rad_tx_pct"], struct.pack("<i", 50))
+    s.m.call("xvtr_activate", 0); s.run_for(0.5)
+    ok(i32(s, "xvtr_act") == 0 and i32(s, "rad_hz") == 144000000, "10G active: act %d IF %d" % (i32(s, "xvtr_act"), i32(s, "rad_hz")), bad)
+    U.key(s, U.K_MSCOPE)
+    U.tap(s, 454, 11); s.run_for(0.5)
+    ok(not sctxs(s) and "power limit 0" in uicstr(s, "rad_msg"), "limit 0: keyed %s msg %r" % (sctxs(s), uicstr(s, "rad_msg")), bad)
+    xv(50)
+    U.tap(s, 454, 11); s.run_for(0.5)
+    ok(not sctxs(s) and "minimum" in uicstr(s, "rad_msg"), "limit 50 mW: keyed %s msg %r" % (sctxs(s), uicstr(s, "rad_msg")), bad)
+    xv(3000)
+    U.tap(s, 454, 11, after=0.2); t0 = s.m.t()
+    s.m.run(until=lambda: sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
+    s.run_for(0.3)
+    ok(sctxs(s) and "power 30 %" in s.ram_log(), "limit 3000 mW: keyed %s (msg %r, log %s)" % (sctxs(s), uicstr(s, "rad_msg"), [l for l in s.ram_log().splitlines() if "tx: ON" in l][-2:]), bad)
+    U.tap(s, 454, 11); s.run_for(0.6)
+    ok(not sctxs(s), "TX key again: still keyed", bad)
+    s.m.call("xvtr_activate", -1); s.run_for(0.4)
+    ok(i32(s, "xvtr_act") == -1 and i32(s, "rad_tx_pct") == 50, "TRV left: act %d RF power %d" % (i32(s, "xvtr_act"), i32(s, "rad_tx_pct")), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
 if __name__ == "__main__":
     import json, time
     names = sys.argv[1:] or list(TESTS)

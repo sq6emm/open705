@@ -151,7 +151,7 @@ int ui_freq_digit_step(const struct uiw *w, int x)
 {
     if (w->flags & UIF_GROUPS) return fg_step(w, x);
     int16_t cx[16], cw[16]; char f[16]; int n, k = 0, idx = -1, total = 0, st = 1;
-    rad_freq_text(rad_hz, f, sizeof f);
+    rad_freq_text64(rad_disp_hz(), f, sizeof f);                     /* (20261218v30: as B_FREQ_MAIN shows it) */
     n = freq_cells(w, f, cx, cw);
     for (const char *s = f; *s; s++) if (*s != '.') total++;
     for (int i = 0; i < n; i++) { if (f[i] == '.') continue; if (x >= cx[i] && x < cx[i] + cw[i]) idx = k; k++; }
@@ -760,6 +760,7 @@ void ui_draw_widget(const struct uiw *cw, int full)
         text_in(w, w->x, w->y, w->w, w->h, t, fg, w->font, 1);
         break; }
     case W_TILE: {                                                  /* lines split at '|': the first in the label font, the rest small */
+        if ((w->flags & UIF_CHIP) && !t[0] && w->bind == B_BANDSHEET) { gfx_rect(w->x, w->y, w->w, w->h, ui_pal[K_BG]); break; }   /* 20261218v30: an unused transverter profile: no tile */
         if (w->flags & UIF_CHIP) {                                  /* 20261218: a sheet tile (BAND / MODE / FILTER sheets, mock-ups sheet_*.png) */
             char *l2 = t; int c = w->y + w->h / 2, f1, b1, b2, on1 = st == 1;
             uint16_t bg = on1 ? ui_pal[K_SHADE] : st == 2 ? ui_pal[K_SEL] : PC(w->bg), c1 = on1 ? ui_pal[K_ACCENT] : PC(w->fg), c2 = on1 ? ui_pal[K_TEXT] : ui_pal[K_DIM];
