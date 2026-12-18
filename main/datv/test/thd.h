@@ -8,7 +8,7 @@
 #include <math.h>
 #include "dvbs.h"
 
-static int th_fail, th_pass;
+static int th_fail __attribute__((unused)), th_pass __attribute__((unused));
 #define CHECK(cond, ...) do { if (cond) th_pass++; else { th_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 typedef struct { uint64_t s; int have; double spare; } rng_t;

@@ -5,7 +5,8 @@
  * Receive (dvbs_rx.c): complex baseband IQ (int8 or int16, I first) at fs -> 188-byte transport-stream packets.
  *   fs / symbol rate ("sps") may be any ratio from 1.25 to 8 (125 kS/s at 192 kS/s and 250 kS/s at 384 kS/s are 1.536).
  *   Chain: power-of-two input scaling, NCO mixer (carrier correction), root-raised-cosine (roll-off 0.35) matched filter
- *   as a 64-phase polyphase interpolator giving 2 samples per symbol, Gardner timing loop, symbol AGC, three-stage
+ *   as a 64-phase polyphase interpolator (symbol centres, and the half-way point of every second symbol for the
+ *   Gardner timing loop), symbol AGC, four-stage
  *   fourth-power frequency estimate (carrier within +-10 % of the symbol rate), decision-directed QPSK phase loop,
  *   4-bit soft decisions, depuncture, Viterbi K = 7 (171, 133), search over code rate (DVBS_RAUTO) / puncture phase /
  *   90 degree rotation / spectrum inversion with the MPEG sync bytes as the criterion (180 degrees = inverted data
@@ -15,6 +16,11 @@
  * Transmit (dvbs_tx.c): TS packets -> energy dispersal -> RS -> interleaver -> convolutional code + puncturing ->
  *   QPSK symbols as 2-bit values (dvbs_tx_symbols), and separately a floating-point RRC shaper / resampler to any
  *   sample rate (dvbs_shaper_*, for test signals; it uses libm and is host / test code).
+ * Measured (test/test_dvbs.c, test/sweep_dvbs.c, tools/icount.sh; 2026-12-18): error-free TS from Es/N0 2.4..2.65 dB
+ *   (rate 1/2), 4.1 (2/3), 5.2 (3/4), 6.1..6.4 (5/6), 7.0 dB (7/8) with 5 % carrier offset and 20 ppm clock offset; first
+ *   packet 0.2..1.2 s after the start with a given rate (up to about 2.3 s with DVBS_RAUTO); instructions on the
+ *   Cortex-A9 per input sample in lock: 294 (rate 1/2) .. 375 (7/8), i.e. at 192 MIPS about 59..75 % of the CPU for
+ *   250 kS/s at 384 kS/s and 30..38 % for 125 kS/s at 192 kS/s.  RAM: 41.2 kB per receiver, 6.6 kB of shared tables.
  * Limits: QPSK only (DVB-S, not DVB-S2); roll-off fixed at 0.35; a 90 degree cycle slip of the phase loop costs a
  *   re-search (about 25 packets); one instance decodes one carrier. */
 #ifndef DVBS_H
@@ -42,19 +48,22 @@ typedef struct { uint8_t n; uint8_t px[7], py[7]; } dvbs_punct_t;    /* n trelli
 const dvbs_punct_t *dvbs_punct(dvbs_rate_t r);
 
 #define DVBS_VIT_TB   160                             /* traceback depth (steps) */
-#define DVBS_VIT_BL   96                              /* decoded bits delivered per traceback */
+#define DVBS_VIT_BL   224                             /* decoded bits delivered per traceback */
 #define DVBS_VIT_N    (DVBS_VIT_TB + DVBS_VIT_BL)
 typedef struct {
     uint8_t metric[64] __attribute__((aligned(16)));
     uint8_t dec[DVBS_VIT_N][64] __attribute__((aligned(16)));
     uint8_t hard[DVBS_VIT_N];                         /* per step: bit 0 X hard, bit 1 Y hard, bit 2 X sent, bit 3 Y sent */
-    uint16_t wi, fill, odd;
+    uint16_t wi, fill, odd, tbn;
     uint32_t ber_bits, ber_errs;                      /* channel bits compared with the re-encoded decision / differing */
 } dvbs_vit_t;
 void dvbs_vit_init(dvbs_vit_t *v);
 /* one trellis step. ux, uy = soft values 0..15 (15 = surely a one), ex, ey = 15 if the bit was sent, 0 if punctured (u = 0 then).
  * Returns 0, or DVBS_VIT_BL when it wrote that many decoded bits (0 / 1) to out[]. */
 int  dvbs_vit_step(dvbs_vit_t *v, unsigned ux, unsigned ex, unsigned uy, unsigned ey, uint8_t *out);
+/* n steps at once, 4 bytes each (ux, ex, uy, ey).  Returns the number of decoded bits written to out[] (a multiple of
+ * DVBS_VIT_BL; out must hold DVBS_VIT_BL * (1 + n / DVBS_VIT_BL)). */
+int  dvbs_vit_run(dvbs_vit_t *v, const uint8_t *rec, unsigned n, uint8_t *out);
 
 /* ---- transmit coding (dvbs_tx.c) ---- */
 typedef struct {
@@ -96,27 +105,32 @@ typedef struct {
 
 #define DVBS_MF_MAXTAPS 64
 #define DVBS_MF_PHASES  64
+#define DVBS_RX_CHUNK   32                            /* input samples mixed at a time */
+#define DVBS_RX_NREC    32                            /* trellis steps decoded at a time */
 typedef struct dvbs_rx {
     /* configuration */
     uint32_t fs, symrate; dvbs_ts_cb cb; void *user; uint8_t rate_cfg;
     /* input scaling + mixer */
     int8_t sh; uint8_t sh_set; uint32_t lvl_acc, lvl_n;
-    uint32_t ph, dph;
+    uint32_t ph, dph;                                /* mixer in front of the matched filter: coarse carrier, constant over a chunk */
+    uint32_t pph; int32_t pfr;                       /* phase loop behind it, per symbol: phase, frequency (2^32 = one turn) */
+    float k_front, k_gard; uint32_t chunk_n; uint8_t shmax;
     /* matched filter / interpolator */
-    uint16_t nt, wp;
+    uint16_t nt;
     int32_t tper, tper0, td;                         /* Q24 samples: half-symbol period (with the loop integrator), nominal, time to the next strobe */
     uint8_t half;
-    int16_t bi[2 * DVBS_MF_MAXTAPS] __attribute__((aligned(16))), bq[2 * DVBS_MF_MAXTAPS] __attribute__((aligned(16)));
+    int16_t bi[DVBS_MF_MAXTAPS + DVBS_RX_CHUNK] __attribute__((aligned(16))), bq[DVBS_MF_MAXTAPS + DVBS_RX_CHUNK] __attribute__((aligned(16)));
     int16_t h[DVBS_MF_PHASES][DVBS_MF_MAXTAPS] __attribute__((aligned(16)));
     int16_t nco[1024];
     /* symbol rate */
     float g, zpi, zpq, zmi, zmq, m1, m2;
     float pll_kp, pll_ki, tkp, tki;
     uint8_t stage; uint32_t stage_n;
-    float wri[16], wrq[16]; uint8_t wn; float fai, faq;
+    float wri[32], wrq[32], fai, faq, ksoft, agc_k, tper_avg; uint8_t hadmid;
     /* decoder */
-    uint8_t rate, rot, conj, softq[8], nsoft, pstep, skip, trial;
-    uint32_t trial_bits, lost_n;
+    uint8_t rate, rot, conj, nsoft, pstep, skip, trial, pxm, pym, pn, nrec; uint32_t sq;
+    uint32_t rec[DVBS_RX_NREC + 2 * DVBS_RX_CHUNK];  /* depunctured trellis steps waiting for the Viterbi decoder */
+    uint32_t trial_bits;
     dvbs_vit_t vit;
     uint8_t hist[1632], hb[1632]; uint16_t bitpos; uint8_t sr;
     uint8_t synced, inv, nbit, cur, badsync, deint_fill, group, group_ok, rsfail;

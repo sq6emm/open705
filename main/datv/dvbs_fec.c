@@ -8,6 +8,7 @@
 /* ------------------------------------------------------------------ GF(256), x^8 + x^4 + x^3 + x^2 + 1 */
 static uint8_t gf_exp[512], gf_log[256], rs_gen[17], prbs_tab[DVBS_PRBS_LEN], tabs_ready;
 static uint8_t vit_xy[64][2];
+static uint8_t rs_syn[16][256];                         /* rs_syn[j][x] = x * alpha^j: the syndrome Horner step */
 static uint8_t vit_mx[32] __attribute__((aligned(16))), vit_my[32] __attribute__((aligned(16)));
 
 static inline uint8_t gmul(uint8_t a, uint8_t b) { return (a && b) ? gf_exp[gf_log[a] + gf_log[b]] : 0; }
@@ -34,6 +35,7 @@ static void tabs_init(void)
     for (unsigned s = 0; s < 64; s++)
         for (unsigned b = 0; b < 2; b++) { unsigned t = s; vit_xy[s][b] = (uint8_t)dvbs_conv_step(&t, b); }
     for (unsigned k = 0; k < 32; k++) { vit_mx[k] = (vit_xy[k][0] & 2) ? 0xFF : 0; vit_my[k] = (vit_xy[k][0] & 1) ? 0xFF : 0; }
+    for (unsigned j = 0; j < 16; j++) for (unsigned v = 0; v < 256; v++) rs_syn[j][v] = (uint8_t)(v ? gf_exp[gf_log[v] + j] : 0);
     tabs_ready = 1;
 }
 
@@ -61,7 +63,8 @@ int dvbs_rs_decode(uint8_t cw[DVBS_RS_LEN])
     tabs_init();
     for (int j = 0; j < 16; j++) {                       /* S_j = r(a^j), Horner from the highest power */
         unsigned s = 0;
-        for (int i = 0; i < 204; i++) s = (s ? gf_exp[gf_log[s] + j] : 0) ^ cw[i];
+        const uint8_t *t = rs_syn[j];
+        for (int i = 0; i < 204; i++) s = t[s] ^ (unsigned)cw[i];
         S[j] = (uint8_t)s; any |= s;
     }
     if (!any) return 0;
@@ -184,52 +187,96 @@ void dvbs_vit_init(dvbs_vit_t *v)
 {
     tabs_init();
     for (int i = 0; i < 64; i++) v->metric[i] = 0;
-    v->wi = v->fill = v->odd = 0; v->ber_bits = v->ber_errs = 0;
+    v->wi = v->fill = v->odd = v->tbn = 0; v->ber_bits = v->ber_errs = 0;
 }
 
+/* Walk back from the best state over all DVBS_VIT_N stored steps (newest first): the newest DVBS_VIT_TB only to reach
+ * the surviving path, the oldest DVBS_VIT_BL give their bits.  Every fourth call also compares the channel bits of
+ * those steps with the path (the BER estimate). */
 static void vit_traceback(dvbs_vit_t *v, uint8_t *out)
 {
-    unsigned s = 0, i = v->wi, bits = 0, errs = 0;
-    for (unsigned k = 1; k < 64; k++) if (v->metric[k] < v->metric[s]) s = k;      /* start from the best state */
-    for (int t = 0; t < DVBS_VIT_N; t++) {
-        i = i ? i - 1 : DVBS_VIT_N - 1;
-        unsigned bit = s & 1, p = (s >> 1) | (v->dec[i][s] ? 32u : 0u);
-        if (t >= DVBS_VIT_TB) {
-            unsigned xy = vit_xy[p][bit], h = v->hard[i];
-            out[DVBS_VIT_N - 1 - t] = (uint8_t)bit;
-            if (h & 4) { bits++; errs += ((h ^ (xy >> 1)) & 1); }
-            if (h & 8) { bits++; errs += (((h >> 1) ^ xy) & 1); }
+    unsigned s = 0, i = v->wi, rem;
+    for (unsigned k = 1; k < 64; k++) if (v->metric[k] < v->metric[s]) s = k;
+    for (rem = DVBS_VIT_TB; rem; ) {
+        if (!i) i = DVBS_VIT_N;
+        unsigned c = i < rem ? i : rem;
+        rem -= c;
+        for (const uint8_t *d = v->dec[i - 1]; c; c--, d -= 64, i--) s = (s >> 1) | (d[s] & 32u);
+    }
+    int ber = (v->tbn++ & 3) == 0; unsigned bits = 0, errs = 0;
+    for (rem = DVBS_VIT_BL; rem; ) {
+        if (!i) i = DVBS_VIT_N;
+        unsigned c = i < rem ? i : rem;
+        const uint8_t *d = v->dec[i - 1], *hd = &v->hard[i - 1];
+        uint8_t *o = out + rem - 1;
+        rem -= c; i -= c;
+        if (!ber) for (; c; c--, d -= 64) { *o-- = (uint8_t)(s & 1); s = (s >> 1) | (d[s] & 32u); }
+        else for (; c; c--, d -= 64) {
+            unsigned bit = s & 1, p = (s >> 1) | (d[s] & 32u), xy = vit_xy[p][bit], h = *hd--;
+            *o-- = (uint8_t)bit;
+            bits += ((h >> 2) & 1) + ((h >> 3) & 1);
+            errs += ((h ^ (xy >> 1)) & (h >> 2) & 1) + (((h >> 1) ^ xy) & (h >> 3) & 1);
+            s = p;
         }
-        s = p;
     }
     v->ber_bits += bits; v->ber_errs += errs;
-    if (v->ber_bits > 400000) { v->ber_bits >>= 1; v->ber_errs >>= 1; }
+    if (v->ber_bits > 200000) { v->ber_bits >>= 1; v->ber_errs >>= 1; }
+}
+
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#define VDUPB(p) ((v16)vld1q_dup_u8(p))
+#else
+#define VDUPB(p) vsplat(*(p))
+#endif
+
+int dvbs_vit_run(dvbs_vit_t *v, const uint8_t *rec, unsigned n, uint8_t *out)
+{
+    v16 *m = (v16 *)(void *)v->metric;
+    const v16 *mx = (const v16 *)(const void *)vit_mx, *my = (const v16 *)(const void *)vit_my;
+    const v16 mx0 = mx[0], mx1 = mx[1], my0 = my[0], my1 = my[1];
+    v16 m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3];
+    unsigned odd = v->odd; int nout = 0;
+    while (n) {
+        unsigned wi = v->wi, seg = n;
+        if (seg > DVBS_VIT_N - wi) seg = DVBS_VIT_N - wi;
+        if (seg > (unsigned)DVBS_VIT_N - v->fill) seg = (unsigned)DVBS_VIT_N - v->fill;
+        v16 *d = (v16 *)(void *)v->dec[wi];
+        uint8_t *hd = v->hard + wi;
+        for (unsigned k = 0; k < seg; k++, rec += 4, d += 4) {
+            v16 sx = VDUPB(rec), sex = VDUPB(rec + 1), sy = VDUPB(rec + 2), sey = VDUPB(rec + 3), n0, n1, n2, n3;
+#define HALF(MX, MY, lo, hi, na, nb, D) { \
+            v16 X = sx ^ (MX & sex), Y = sy ^ (MY & sey), c = X + Y, cc = (X ^ sex) + (Y ^ sey); \
+            v16 a0 = lo + c, a1 = hi + cc, b0 = lo + cc, b1 = hi + c; \
+            v16 e = VMIN(a0, a1), o = VMIN(b0, b1), de = VLT(a1, a0), dd = VLT(b1, b0); \
+            na = VZIPLO(e, o); nb = VZIPHI(e, o); d[D] = VZIPLO(de, dd); d[D + 1] = VZIPHI(de, dd); }
+            HALF(mx0, my0, m0, m2, n0, n1, 0)
+            HALF(mx1, my1, m1, m3, n2, n3, 2)
+#undef HALF
+            if (odd) {
+                v16 mn = vsplat(vhmin(VMIN(VMIN(n0, n1), VMIN(n2, n3))));
+                n0 -= mn; n1 -= mn; n2 -= mn; n3 -= mn;
+            }
+            odd ^= 1;
+            m0 = n0; m1 = n1; m2 = n2; m3 = n3;
+            hd[k] = (uint8_t)((rec[0] >> 3) | (rec[2] >> 3) << 1 | (rec[1] & 4) | (rec[3] & 8));
+        }
+        n -= seg;
+        v->wi = (uint16_t)(wi + seg == DVBS_VIT_N ? 0 : wi + seg);
+        v->fill = (uint16_t)(v->fill + seg);
+        if (v->fill == DVBS_VIT_N) {
+            m[0] = m0; m[1] = m1; m[2] = m2; m[3] = m3;
+            vit_traceback(v, out + nout);
+            nout += DVBS_VIT_BL;
+            v->fill = DVBS_VIT_TB;
+        }
+    }
+    m[0] = m0; m[1] = m1; m[2] = m2; m[3] = m3;
+    v->odd = (uint16_t)odd;
+    return nout;
 }
 
 int dvbs_vit_step(dvbs_vit_t *v, unsigned ux, unsigned ex, unsigned uy, unsigned ey, uint8_t *out)
 {
-    v16 *m = (v16 *)(void *)v->metric, *d = (v16 *)(void *)v->dec[v->wi];
-    const v16 *mx = (const v16 *)(const void *)vit_mx, *my = (const v16 *)(const void *)vit_my;
-    v16 sx = vsplat(ux), sex = vsplat(ex), sy = vsplat(uy), sey = vsplat(ey);
-    v16 n[4];
-    for (int h = 0; h < 2; h++) {
-        v16 X = sx ^ (mx[h] & sex), Y = sy ^ (my[h] & sey);
-        v16 c = X + Y, cc = (X ^ sex) + (Y ^ sey);
-        v16 a0 = m[h] + c, a1 = m[2 + h] + cc, b0 = m[h] + cc, b1 = m[2 + h] + c;
-        v16 e = VMIN(a0, a1), o = VMIN(b0, b1), de = VLT(a1, a0), dd = VLT(b1, b0);
-        n[2 * h] = VZIPLO(e, o); n[2 * h + 1] = VZIPHI(e, o);
-        d[2 * h] = VZIPLO(de, dd); d[2 * h + 1] = VZIPHI(de, dd);
-    }
-    if (v->odd) {
-        v16 mn = vsplat(vhmin(VMIN(VMIN(n[0], n[1]), VMIN(n[2], n[3]))));
-        n[0] -= mn; n[1] -= mn; n[2] -= mn; n[3] -= mn;
-    }
-    v->odd ^= 1;
-    m[0] = n[0]; m[1] = n[1]; m[2] = n[2]; m[3] = n[3];
-    v->hard[v->wi] = (uint8_t)((ux > 7) | (uy > 7) << 1 | (ex ? 4 : 0) | (ey ? 8 : 0));
-    if (++v->wi == DVBS_VIT_N) v->wi = 0;
-    if (++v->fill < DVBS_VIT_N) return 0;
-    vit_traceback(v, out);
-    v->fill = DVBS_VIT_TB;
-    return DVBS_VIT_BL;
+    uint8_t rec[4] = { (uint8_t)ux, (uint8_t)ex, (uint8_t)uy, (uint8_t)ey };
+    return dvbs_vit_run(v, rec, 1, out);
 }
