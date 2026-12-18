@@ -26,6 +26,17 @@ Third-party code in this repository, under its own licence:
 - dsp/qemu-machine/src/sharc_seeds.h
                                  SHARC reciprocal / square-root seed ROM values from MAME
                                  (src/devices/cpu/sharc/compute.hxx, copyright-holders: Ville Linde) - BSD-3-Clause.
+- main/codec2/src/, main/codec2/gen/
+                                 codec2 1.3.0 by David Rowe VK5DGR and the codec2 contributors (github.com/drowe67/codec2,
+                                 tag 1.3.0, tarball sha256 dce41072b0ae047c2037bdbeb5237e9ca7a7ac2738723a20f8f872f052123ff5)
+                                 - LGPL-2.1 (main/codec2/COPYING); the FreeDV 700D / 700E / 1600 parts, one change
+                                 (provenance and changes: main/codec2/PROVENANCE.md). LGPL-2.1 allows distribution under the
+                                 GPL-3.0 of the firmware image.
+- main/codec2/port/libm/
+                                 maths functions from musl 1.2.5 (musl.libc.org) - MIT (main/codec2/port/libm/COPYRIGHT.musl).
+- main/codec2/port/glibc/
+                                 sinf, cosf, exp10f, log10f, atan2f, atanf, acosf from the GNU C Library 2.36
+                                 (sysdeps/ieee754/flt-32) - LGPL-2.1-or-later (main/codec2/port/glibc/COPYING.LIB).
 - main/fonts/nunito/
                                  Nunito, Copyright 2014 The Nunito Project Authors - SIL Open Font License 1.1
                                  (main/fonts/nunito/OFL.txt). Rasterized glyphs of it are in the product firmware
