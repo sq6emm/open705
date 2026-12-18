@@ -2886,3 +2886,15 @@ other agent's; this goes into the next image).
   T5b package A through ICOM 1.41's SD Firmware Update: RESULT OK (sub-CPU 120E00101E00 -> O705D1211D01, 67 blocks;
   firmware-main 21 blocks, SHA-256), fw 20261218v00 up 37 s after YES. The emulator is left on fw 20261218v00 (source id
   82a9ffefe02f = v15) with bootloader 0.4.
+
+## 2026-12-18: bootloader 0.5 d454066fbeef on the owner's radio (owner order "wgraj bootloader 0.5")
+
+- Built from source (`ci/build.sh bootloader`): bootloader 0.5 d454066fbeef, md5 21bafcc0b0582a2c7883bc7927dd1a1e, the same as
+  the clean-clone CI build. Rehearsed on the live emulator :8099 first (0.4 -> 0.5 by `blupdate`, token
+  YES-BLUPDATE-14817466: "written (3 + 1 blocks) and verified", region sha256 d3be693d.. = the image), then on the radio the
+  same way: radio `ver` = bootloader 0.5 (500), `flash sha256 0 0xF0000` = d3be693d53fe.., fw 20261218v15 runs on it.
+- Seen on 0.5: after the firmware console's `bootmenu` the menu shows "The last operation failed - see 5 Info". By design
+  `bootmenu` writes CMD.TXT "stay-in-the-menu", which no bootloader knows: the failed command file keeps the radio in the
+  menu (0.4 did the same silently); 0.5 now shows the failed-operation notice. Cosmetic, to be tidied.
+- Packages pinned to bootloader 0.4 (release.conf, v0.2 and the nightly) now refuse to install on this radio
+  (installer decision BL_E_OLDER: the package's bootloader is older than the running one) until 0.5 is pinned.
