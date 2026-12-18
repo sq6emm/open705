@@ -1,4 +1,4 @@
-/* open705 bootloader - screen: LCD picture + backlight.
+/* open705 bootloader - screen: LCD picture + backlight; drawing (Nunito text of bl_fonts.h, 5x7 for the result page).
  *
  * Hardware code = the UI probes' code, compiled into the image unchanged (one copy of the register
  * values and of the sub-CPU frame allow-list for probes and image):
@@ -56,8 +56,18 @@ static uint8_t rx_fail;
 int disp_is_on(void) { return st_on; }
 int disp_lcd_on(void) { return st_on; }
 
-/* ---- drawing: the probes' 5x7 font (lcd.c), cell 6 x 8, integer scale ---- */
+/* ---- drawing ---- */
 void disp_rect(int x, int y, int w, int h, uint16_t c) { lcd_rect(x, y, w, h, c); }
+void disp_rrect(int x, int y, int w, int h, uint16_t c)       /* corner radius 6: the row insets of a quarter circle */
+{
+    static const uint8_t in[6] = {4, 2, 1, 1, 0, 0};
+    for (int j = 0; j < 6 && 2 * j < h; j++) {
+        lcd_rect(x + in[j], y + j, w - 2 * in[j], 1, c);
+        lcd_rect(x + in[j], y + h - 1 - j, w - 2 * in[j], 1, c);
+    }
+    if (h > 12) lcd_rect(x, y + 6, w, h - 12, c);
+}
+/* the probes' 5x7 font (lcd.c), cell 6 x 8, integer scale: only the result page (console output, fixed width) */
 void disp_text(int x, int y, int sc, uint16_t fg, const char *s)
 {
     for (; *s; s++, x += 6 * sc) {
@@ -67,28 +77,71 @@ void disp_text(int x, int y, int sc, uint16_t fg, const char *s)
                 if (g[cx] >> cy & 1) lcd_rect(x + cx * sc, y + cy * sc, sc, sc, fg);
     }
 }
-void disp_line(int y, int sc, uint16_t fg, const char *s)     /* centred; the whole row band is cleared first */
+
+/* Nunito, 4-bit alpha on a common baseline (the product firmware's app/font.c, cut down: the solid colour under the
+ * text is always known here, so an edge pixel is the mix of fg and bg; emu/uimodel/test_display.py renders the same) */
+#include "bl_fonts.h"
+#define NUF (int)(sizeof ufonts / sizeof ufonts[0])
+static const struct ufglyph *uglyph(const struct ufont *F, char c)
 {
-    lcd_rect(0, y, LCD_W, 8 * sc, C_BLACK);
-    while (sc > 1 && 6 * sc * (int)strlen(s) > LCD_W) sc--;       /* a line that does not fit is drawn smaller, never cut */
-    disp_text((LCD_W - 6 * sc * (int)strlen(s)) / 2, y, sc, fg, s);
+    unsigned u = (unsigned char)c;
+    if (u < F->first || u > F->last) u = ' ' >= F->first && ' ' <= F->last ? ' ' : F->first;
+    return &F->g[u - F->first];
+}
+int disp_uwidth(int f, const char *s)
+{
+    int w = 0;
+    if (f < 0 || f >= NUF) return 0;
+    for (; *s; s++) w += uglyph(&ufonts[f], *s)->adv;
+    return w;
+}
+static uint16_t mix(uint16_t fg, uint16_t bg, int a)                 /* a 0..15 */
+{
+    int r = ((fg >> 11) * a + (bg >> 11) * (15 - a)) / 15, g = (((fg >> 5) & 63) * a + ((bg >> 5) & 63) * (15 - a)) / 15,
+        b = ((fg & 31) * a + (bg & 31) * (15 - a)) / 15;
+    return (uint16_t)(r << 11 | g << 5 | b);
+}
+int disp_utext(int f, int x, int y, uint16_t fg, uint16_t bg, const char *s)
+{
+    uint16_t lut[16];
+    const struct ufont *F;
+    if (f < 0 || f >= NUF) return x;
+    F = &ufonts[f];
+    for (int a = 0; a < 16; a++) lut[a] = mix(fg, bg, a);
+    for (; *s; s++) {
+        const struct ufglyph *g = uglyph(F, *s);
+        const uint8_t *p = F->bits + g->off;
+        for (int j = 0; j < g->h; j++)
+            for (int i = 0; i < g->w; i++) {
+                int k = j * g->w + i, a = (p[k >> 1] >> ((k & 1) ? 0 : 4)) & 15;
+                if (a) lcd_pixel(x + g->x + i, y + g->y + j, lut[a]);
+            }
+        x += g->adv;
+    }
+    return x;
+}
+void disp_ucentre(int f, int y, uint16_t fg, uint16_t bg, const char *s)
+{
+    disp_utext(f, (LCD_W - disp_uwidth(f, s)) / 2, y, fg, bg, s);
 }
 
-/* Boot screen (emu/uimodel/test_display.py renders the same lines on the host and compares pixels):
- *   y  28  scale 3  title "open705"       y  60  scale 2  project URL (33 characters: 594 px at scale 3, too wide)
- *   y 112  scale 2  bootloader version + build id
- *   y 148  scale 2  firmware-main status  y 180  scale 2  what happens next
- *   y 240  scale 1  POWER-key hint */
-void disp_boot_screen(const char *status, uint16_t status_colour, const char *next, const char *hint)
+/* Boot screen (emu/uimodel/test_display.py renders the same on the host and compares every pixel):
+ *   baseline  96  title "open705" (48 px)        baseline 124  project URL (14 px, dim)
+ *   y 142..144    a short accent rule
+ *   baseline 186  firmware-main status (19 px)   baseline 214  what happens next (14 px, accent)
+ *   baseline 258  bootloader version left, POWER-key hint right (14 px, dim)
+ * Build id, flash id, boot counters and the rest: console `ver` / `info`, menu item Info. */
+#define BOOT_HINT "hold POWER: 3 s menu, 10 s recovery"
+void disp_boot_screen(const char *status, uint16_t status_colour, const char *next)
 {
-    lcd_fill(C_BLACK);
-    disp_line(28, 3, C_WHITE, "open705");
-    disp_line(60, 2, C_WHITE, "https://github.com/sq6emm/open705");
-    lcd_rect(33, 84, 414, 2, RGB(255, 140, 0));
-    disp_line(112, 2, C_CYAN, BL_VERSION_STR " build " __TIME__);
-    disp_line(148, 2, status_colour, status);
-    disp_line(180, 2, C_WHITE, next);
-    disp_line(240, 1, C_GREY, hint);
+    lcd_fill(UI_BG);
+    disp_ucentre(BF_TITLE, 96, UI_TEXT, UI_BG, "open705");
+    disp_ucentre(BF_LABEL, 124, UI_DIM, UI_BG, "https://github.com/sq6emm/open705");
+    lcd_rect(LCD_W / 2 - 20, 142, 40, 3, UI_ACC);
+    disp_ucentre(BF_BIG, 186, status_colour, UI_BG, status);
+    disp_ucentre(BF_LABEL, 214, UI_ACC, UI_BG, next);
+    disp_utext(BF_LABEL, 12, 258, UI_DIM, UI_BG, BL_VERSION_STR);
+    disp_utext(BF_LABEL, LCD_W - 12 - disp_uwidth(BF_LABEL, BOOT_HINT), 258, UI_DIM, UI_BG, BOOT_HINT);
 }
 
 /* reports the sub-CPU offers (keys + status after the wake, key changes): read and dropped, as the
@@ -179,7 +232,7 @@ int disp_on(int level)
     st_power = 1;
     lcd_power(1);
     for (int i = 0; i < 10; i++) { delay_ms(10); bg_poll(); }     /* 100 ms, as the probe waits before VDC5 */
-    disp_boot_screen("", C_BLACK, "", "");
+    disp_boot_screen("", UI_BG, "");
     if ((r = lcd_start()) != 0) {
         log_printf("display: skipped - VDC5 sequence stopped at step %d (clock acknowledge timeout)", -r);
         disp_off("VDC5 did not start");

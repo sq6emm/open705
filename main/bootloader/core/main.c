@@ -104,19 +104,18 @@ static const char *status_text(char *b, int cap, uint16_t *col)
 {
     struct att a;
     att_read(&a);
-    *col = 0x07E0;
-    if (fwm_state == FWM_OK && a.usable && a.streak >= FWM_MAX_UNCONFIRMED) { *col = 0xFFE0; snprintf_(b, cap, "firmware-main: %s  (3 starts unconfirmed)", fwm_version); }
-    else if (fwm_state == FWM_OK) snprintf_(b, cap, "firmware-main: %s", fwm_version);
-    else { *col = 0xFFE0; snprintf_(b, cap, "firmware-main: %s", fwm_state_text()); }
+    *col = UI_TEXT;
+    if (fwm_state == FWM_OK && a.usable && a.streak >= FWM_MAX_UNCONFIRMED) { *col = UI_ALARM; snprintf_(b, cap, "firmware %s did not start 3 times", fwm_version); }
+    else if (fwm_state == FWM_OK) snprintf_(b, cap, "firmware %s", fwm_version);
+    else { *col = UI_ALARM; snprintf_(b, cap, "firmware %s", fwm_state_text()); }
     return b;
 }
-#define HINT "hold POWER 3 s at power-on = menu, 10 s = recovery.dat"
 
 void boot_screen(const char *next)
 {
     char b[64]; uint16_t col;
     if (!disp_lcd_on()) return;
-    disp_boot_screen(status_text(b, sizeof b, &col), col, next, HINT);
+    disp_boot_screen(status_text(b, sizeof b, &col), col, next);
 }
 
 /* Screen (disp.c). Never needed by anything else; switches on the card:
@@ -226,8 +225,8 @@ static void boot_decide(void)
         while (key_boot_hold > 0) {
             uint32_t t = ms_now();
             bg_poll();
-            if (t >= 3000 && !forced) { forced = 1; led_key_override = -1; led_mode(LM_FAST, 0); log_printf("POWER held 3 s: menu forced (LED 10 Hz)"); boot_screen("POWER held: menu"); }
-            if (t >= 10000 && !rec) { rec = 1; led_mode(LM_REC, 0); log_printf("POWER held 10 s: recovery.dat requested (LED 2.5 Hz) - release POWER"); boot_screen("POWER held 10 s: recovery.dat"); }
+            if (t >= 3000 && !forced) { forced = 1; led_key_override = -1; led_mode(LM_FAST, 0); log_printf("POWER held 3 s: menu forced (LED 10 Hz)"); boot_screen("opening the menu"); }
+            if (t >= 10000 && !rec) { rec = 1; led_mode(LM_REC, 0); log_printf("POWER held 10 s: recovery.dat requested (LED 2.5 Hz) - release POWER"); boot_screen("release POWER: recovery.dat"); }
             if (t >= 60000) { log_printf("POWER still down after 60 s (stuck key?) - menu"); rec = 0; break; }
         }
         led_mode(LM_CODE, 0);
@@ -237,18 +236,18 @@ static void boot_decide(void)
         int k = recovery_kind();
         log_printf("recovery (POWER 10 s): \\recovery.dat: %s", recovery_kind_text(k));
         if (k == REC_FWM) {
-            boot_screen("installing recovery.dat");
+            boot_screen("installing recovery.dat ...");
             last_op_failed = cmd_action("recovery") != 0;
             if (!last_op_failed) cmd_action("boot");
         } else if (k == REC_ICOM) {
             uint32_t t0 = ms_now();
             int again = 0;
             log_printf("recovery: ICOM file - press POWER again within 5 s to REPLACE the bootloader and firmware-main by ICOM's firmware");
-            boot_screen("ICOM file: press POWER again = RESTORE ICOM");
+            boot_screen("ICOM file: press POWER again to restore ICOM");
             led_mode(LM_CONFIRM, 0);
             while (ms_now() - t0 < 5000 && !again) { bg_poll(); if (pwrk_pressed()) again = 1; }
             led_mode(LM_CODE, 0);
-            if (again) { boot_screen("Restore ICOM running - keep the power on"); last_op_failed = cmd_action("recovery YES-RESTORE-ICOM") != 0; }
+            if (again) { boot_screen("restoring ICOM - keep the power on"); last_op_failed = cmd_action("recovery YES-RESTORE-ICOM") != 0; }
             else log_printf("recovery: not confirmed - nothing written");
         } else last_op_failed = 1;
         menu_enter("recovery by POWER key");
@@ -260,12 +259,12 @@ static void boot_decide(void)
     fwm_check(0); att_read(&a);
     if (fwm_state != FWM_OK && recovery_kind() == REC_FWM) {
         log_printf("firmware-main %s and \\recovery.dat is a firmware-main package: installing it", fwm_state_text());
-        boot_screen("installing recovery.dat");
+        boot_screen("installing recovery.dat ...");
         last_op_failed = cmd_action("recovery") != 0;
     }
     if (fwm_state != FWM_OK) { menu_enter(fwm_state == FWM_MISSING ? "firmware-main missing" : "firmware-main invalid"); return; }
     if (a.usable && a.streak >= FWM_MAX_UNCONFIRMED) { menu_enter("firmware-main did not confirm 3 starts"); return; }
-    boot_screen("starting firmware-main");
+    boot_screen("starting ...");
     cmd_action("boot");
     menu_enter("firmware-main was not started");
 }

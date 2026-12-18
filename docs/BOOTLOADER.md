@@ -1,4 +1,4 @@
-# open705 bootloader (version 0.4)
+# open705 bootloader (version 0.5)
 
 Status: **emulation + live QEMU :8099, never on a radio.** 0.3 (build 2236e436080f, image md5 f2d66d1c...) passed the
 bootloader suites (`scripts/test_all.sh boot`, 15 suites incl. `boot-xipcache` and `boot-icomscan`) and on :8099 (2026-12-13):
@@ -117,7 +117,7 @@ the POWER key, the USB console or `CMD.TXT`. Every selection is logged (`menu: .
 | 6 | Reboot | `reboot` | restart the radio |
 
 Items 2, 3 and 4 all work on `\recovery.dat` on the card: item 2 installs it when it is an open705 firmware-main
-package, item 3 when it is an original ICOM file (this removes open705). The header line shows which of the two the
+package, item 3 when it is an original ICOM file (this removes open705). The status line under the header shows which of the two the
 file is. The card may be changed while the menu is shown: it is unmounted when pulled and mounted again about
 0.3 s after it is pushed in.
 
@@ -227,6 +227,38 @@ programmer. In the emulated run that window is every one of the 300 flash comman
    2 body), forever.
 5. Good: VBAR = `0x20005000`, D-cache cleaned, MMU/caches/branch prediction off, jump with
    `r0 = 0x4F373035`, `r1 = 0x18000400` (ICOM passes `r0 = 0x20005000`; that is the only difference).
+
+## Bootloader 0.5: what changed against 0.4 (owner request 2026-12-18: nicer fonts, less information)
+
+Only the screen. Every function stays as it was: the six menu items and their commands, the POWER-key gestures
+(3 s / 10 s at power-on, short / 1.5 s / 6 s in the menu), the confirm dialog of Restore ICOM, the recovery paths,
+the USB console, LED codes, flash map, `.fwm` format, service block and `confirm()` (only the `bl_version` word says
+`0x500`). Version texts `bootloader 0.5` (svc.h, `BL_VERSION_WORD`, scripts/build.sh `BLVER`); `release.conf` and
+`prebuilt/` are unchanged (releasing 0.5 is a separate decision).
+
+- **Type and colour**: the 5x7 pixel font is replaced by Nunito (the product firmware's typeface, SIL OFL 1.1),
+  anti-aliased 4-bit glyphs in three sizes: 48 px (only the letters of "open705"), 19 px and 14 px. The glyphs are
+  made by `tools/fontgen_bl.py` (tools/fontgen.py, the o705-fonttool container) and committed as
+  `main/bootloader/core/bl_fonts.h`, so the bootloader build has no font step and the build id covers them. Palette of
+  docs/ui_proposal/README.md: background `#0B0F14`, tiles `#18212C`, text `#E8EEF4`, secondary `#93A1B2`, one accent
+  `#FFB224` (selection, progress), alarm `#FF5A4F` (faults, Restore ICOM). Image 137,756 bytes (0.4: 119,868), inside
+  the 160 KiB budget with the 16 KiB reserve that `boot-display budget` asks for.
+- **Boot screen**: `open705` (48 px), the project URL (14 px), a short accent rule, the firmware-main line
+  (`firmware <version>`; alarm colour when it is missing / invalid / did not start 3 times), the progress line
+  (`starting ...`, `opening the menu`, `installing recovery.dat ...`, ...), and a footer: `bootloader 0.5` on the left,
+  `hold POWER: 3 s menu, 10 s recovery` on the right. The build id is gone from the screen (console `ver`, menu Info).
+- **Menu**: header `open705` + `bootloader 0.5`, one status line (`firmware <version>` and `recovery.dat: open705
+  package | ICOM firmware | unknown file | none`, or `The last operation failed - see 5 Info.`), six rounded buttons
+  (2 x 3, 228 x 50 px, the number in grey; the selected one has an accent frame and accent text), one hint line
+  `tap a button, or POWER: press = next, hold = select`. Removed from the screen: the line explaining items 2-4 and
+  the 6 s restart in the hint (both still work and are documented above).
+- **Confirm dialog**: `Restore ICOM firmware?` in the alarm colour, three lines of explanation, NO (selected, where
+  the opening button was) and YES (alarm fill) at the same places as before.
+- **Info / result page**: unchanged content (the console output of the item, fixed-width 5x7 font = the details page),
+  new colours; hint `tap = back to the menu, POWER = next item`.
+- Tests: `emu/uimodel/test_display.py` renders the boot screen, the menu (header, buttons, hint, status line), the
+  dialog and the result hint on the host from the same bl_fonts.h with the same arithmetic and compares every pixel.
+  Screenshots before / after: `out/bl05/before/`, `out/bl05/after/` (build output, not in git).
 
 ## Bootloader 0.4: what changed against 0.3 (owner decision 2026-12-17)
 

@@ -48,28 +48,41 @@ static void out_hook(const char *line)
     snprintf_(out[out_n++], OUT_COLS + 1, "%s", line);
 }
 
-/* ---- screen ---- */
-#define COL_BG    0x0000
-#define COL_BTN   0x2946        /* dark blue-grey */
-#define COL_SEL   0xFC60        /* orange */
-#define COL_TXT   0xFFFF
-#define COL_DIM   0x8410
-#define COL_WARN  0xF800
-#define COL_OK    0x07E0
+/* ---- screen (bootloader 0.5: the palette and type of docs/ui_proposal/README.md, Nunito 14 / 19 px) ---- */
 #define BTN_W 228
-#define BTN_H 56
+#define BTN_H 50
 #define NO_X  40                /* confirm dialog: NO lies over the button that opened it, YES does not */
 #define YES_X 260
 #define YN_Y  130
 #define YN_W  180
 #define YN_H  70
-static void btn_xy(int i, int *x, int *y) { *x = 8 + (i & 1) * 236; *y = 44 + (i >> 1) * 62; }
-static void button(int x, int y, int w, int h, const char *label, int hot, uint16_t fill)
+static void btn_xy(int i, int *x, int *y) { *x = 8 + (i & 1) * 236; *y = 72 + (i >> 1) * 58; }
+/* a rounded tile; selected = accent frame + accent text on the dark amber fill (never colour alone: the frame) */
+static void tile(int x, int y, int w, int h, int hot, uint16_t fill)
 {
-    int sc = (int)strlen(label) * 12 <= w - 8 ? 2 : 1;
-    disp_rect(x, y, w, h, hot ? COL_SEL : fill);
-    disp_rect(x + 3, y + 3, w - 6, h - 6, fill);
-    disp_text(x + (w - 6 * sc * (int)strlen(label)) / 2, y + (h - 8 * sc) / 2, sc, COL_TXT, label);
+    if (hot) { disp_rrect(x, y, w, h, UI_ACC); disp_rrect(x + 2, y + 2, w - 4, h - 4, UI_SELBG); }
+    else disp_rrect(x, y, w, h, fill);
+}
+static void menu_button(int i, int hot)
+{
+    int x, y;
+    char n[4];
+    uint16_t bg = hot ? UI_SELBG : UI_SURF;
+    btn_xy(i, &x, &y);
+    tile(x, y, BTN_W, BTN_H, hot, UI_SURF);
+    snprintf_(n, sizeof n, "%d", i + 1);
+    disp_utext(BF_BIG, x + 16, y + 32, hot ? UI_ACC : UI_DIM, bg, n);
+    disp_utext(BF_BIG, x + 40, y + 32, hot ? UI_ACC : UI_TEXT, bg, items[i].label);
+}
+static void yn_button(int x, const char *label, int hot, uint16_t fill, uint16_t fg)
+{
+    tile(x, YN_Y, YN_W, YN_H, hot, fill);
+    disp_utext(BF_BIG, x + (YN_W - disp_uwidth(BF_BIG, label)) / 2, YN_Y + 42, fg, hot ? UI_SELBG : fill, label);
+}
+static const char *rec_short(void)
+{
+    int k = recovery_kind();
+    return k == REC_FWM ? "open705 package" : k == REC_ICOM ? "ICOM firmware" : k == REC_UNKNOWN ? "unknown file" : "none";
 }
 
 /* ---- touch screen ---- */
@@ -89,35 +102,34 @@ void menu_redraw(void)
     if (!disp_is_on()) return;
     touch_start();
     if (!menu_active) { boot_screen(""); return; }
-    disp_rect(0, 0, 480, 272, COL_BG);
+    disp_rect(0, 0, 480, 272, UI_BG);
     if (view == V_CONFIRM && confirm >= 0) {
-        disp_line(16, 3, COL_WARN, "RESTORE ICOM ?");
-        disp_line(60, 1, COL_TXT, "This REPLACES the open705 bootloader and firmware-main");
-        disp_line(74, 1, COL_TXT, "by ICOM's firmware from \\recovery.dat on the card.");
-        disp_line(88, 1, COL_TXT, "Keep the power on until the radio restarts.");
-        button(NO_X, YN_Y, YN_W, YN_H, "NO", 1, COL_BTN);
-        button(YES_X, YN_Y, YN_W, YN_H, "YES", 0, COL_WARN);
-        disp_line(240, 1, COL_DIM, "touch YES / NO   or POWER: hold 1.5 s = YES, short press = NO");
+        disp_ucentre(BF_BIG, 40, UI_ALARM, UI_BG, "Restore ICOM firmware?");
+        disp_ucentre(BF_LABEL, 72, UI_TEXT, UI_BG, "This replaces the open705 bootloader and firmware");
+        disp_ucentre(BF_LABEL, 92, UI_TEXT, UI_BG, "with ICOM's firmware from \\recovery.dat on the card.");
+        disp_ucentre(BF_LABEL, 112, UI_DIM, UI_BG, "Keep the power on until the radio restarts.");
+        yn_button(NO_X, "NO", 1, UI_SURF, UI_ACC);
+        yn_button(YES_X, "YES", 0, UI_ALARM, UI_BG);
+        disp_ucentre(BF_LABEL, 262, UI_DIM, UI_BG, "POWER: press = NO, hold = YES");
         return;
     }
     if (view == V_RESULT) {
-        for (int i = 0; i < out_n; i++) disp_text(2, 2 + i * 11, 1, !strncmp(out[i], "ERR", 3) ? COL_WARN : !strncmp(out[i], "OK", 2) ? COL_OK : COL_TXT, out[i]);
-        disp_line(258, 1, COL_DIM, "touch the screen = back to the menu   POWER = next item");
+        for (int i = 0; i < out_n; i++) disp_text(4, 4 + i * 11, 1, !strncmp(out[i], "ERR", 3) ? UI_ALARM : !strncmp(out[i], "OK", 2) ? UI_ACC : UI_TEXT, out[i]);
+        disp_ucentre(BF_LABEL, 264, UI_DIM, UI_BG, "tap = back to the menu, POWER = next item");
         return;
     }
-    disp_line(4, 2, COL_TXT, "open705 " BL_VERSION_STR);
-    snprintf_(b, sizeof b, "firmware-main: %s   recovery.dat: %s", fwm_state_text(),
-              recovery_kind() == REC_FWM ? "firmware-main" : recovery_kind() == REC_ICOM ? "ICOM file" : recovery_kind() == REC_UNKNOWN ? "unknown file" : "none");
-    disp_line(26, 1, fwm_state == FWM_OK ? COL_OK : 0xFFE0, b);
-    for (int i = 0; i < NITEM; i++) {
-        int x, y;
-        btn_xy(i, &x, &y);
-        snprintf_(b, sizeof b, "%d %s", i + 1, items[i].label);
-        button(x, y, BTN_W, BTN_H, b, i == sel, COL_BTN);
+    disp_utext(BF_BIG, 12, 28, UI_TEXT, UI_BG, "open705");
+    disp_utext(BF_LABEL, 468 - disp_uwidth(BF_LABEL, BL_VERSION_STR), 28, UI_DIM, UI_BG, BL_VERSION_STR);
+    if (last_op_failed) disp_utext(BF_LABEL, 12, 54, UI_ALARM, UI_BG, "The last operation failed - see 5 Info.");
+    else {
+        snprintf_(b, sizeof b, "firmware %s", fwm_state_text());
+        disp_utext(BF_LABEL, 12, 54, fwm_state == FWM_OK ? UI_DIM : UI_ALARM, UI_BG, b);
+        snprintf_(b, sizeof b, "recovery.dat: %s", rec_short());
+        disp_utext(BF_LABEL, 468 - disp_uwidth(BF_LABEL, b), 54, UI_DIM, UI_BG, b);
     }
-    disp_line(226, 1, COL_DIM, "2-4 use \\recovery.dat on the card:  2 = open705 firmware  3 = ICOM firmware");
-    disp_line(238, 1, last_op_failed ? COL_WARN : COL_DIM, last_op_failed ? "the last operation FAILED - see Info / the log" : "");
-    disp_line(250, 1, COL_DIM, "touch a button   or POWER: short = next, hold 1.5 s = select, 6 s = reboot");
+    disp_rect(12, 63, 456, 1, UI_LINE);
+    for (int i = 0; i < NITEM; i++) menu_button(i, i == sel);
+    disp_ucentre(BF_LABEL, 262, UI_DIM, UI_BG, "tap a button, or POWER: press = next, hold = select");
 }
 
 /* ---- actions ---- */
@@ -132,7 +144,7 @@ static void run_item(int i)
     confirm = -1;
     out_n = 0; oprintf_hook = out_hook;
     log_printf("menu: item %d selected: %s", i + 1, items[i].what);
-    if (disp_is_on()) { disp_rect(0, 232, 480, 40, COL_BG); disp_line(240, 2, COL_SEL, "working ..."); }
+    if (disp_is_on()) { disp_rect(0, 242, 480, 30, UI_BG); disp_ucentre(BF_BIG, 264, UI_ACC, UI_BG, "working ..."); }
     r = cmd_action(items[i].cmd);
     oprintf_hook = 0;
     last_op_failed = r != 0;

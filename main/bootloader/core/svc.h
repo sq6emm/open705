@@ -9,8 +9,8 @@
 #include "plat.h"
 #include "con.h"
 
-#define BL_VERSION     0x00000400u
-#define BL_VERSION_STR "bootloader 0.4"
+#define BL_VERSION     0x00000500u
+#define BL_VERSION_STR "bootloader 0.5"
 #ifndef BL_BUILD_FULL
 #define BL_BUILD_FULL  "unknown"         /* full build id (main/bootloader/core/Makefile, scripts/build.sh) */
 #endif
@@ -88,9 +88,23 @@ int  disp_lcd_on(void);         /* the LCD shows the frame buffer (also without 
 extern int disp_boot_enable;
 /* drawing into the frame buffer (480 x 272); colours are RGB565 */
 void disp_rect(int x, int y, int w, int h, uint16_t c);
-void disp_text(int x, int y, int sc, uint16_t fg, const char *s);        /* 5x7 font, cell 6 x 8, integer scale */
-void disp_line(int y, int sc, uint16_t fg, const char *s);               /* centred, row band cleared first */
-void disp_boot_screen(const char *status, uint16_t status_colour, const char *next, const char *hint);
+void disp_text(int x, int y, int sc, uint16_t fg, const char *s);        /* 5x7 font, cell 6 x 8, integer scale (the result page) */
+void disp_rrect(int x, int y, int w, int h, uint16_t c);                 /* filled, corner radius 6 */
+/* anti-aliased Nunito (bl_fonts.h, tools/fontgen_bl.py): y = the baseline, bg = the solid colour under the text */
+enum { BF_LABEL, BF_BIG, BF_TITLE };    /* 14 px ASCII, 19 px ASCII, 48 px "open705" only */
+int  disp_uwidth(int f, const char *s);
+int  disp_utext(int f, int x, int y, uint16_t fg, uint16_t bg, const char *s);   /* -> x after the text */
+void disp_ucentre(int f, int y, uint16_t fg, uint16_t bg, const char *s);
+void disp_boot_screen(const char *status, uint16_t status_colour, const char *next);
+/* the palette (docs/ui_proposal/README.md, owner-approved 2026-12-17): one accent on a dark ground, RGB565 */
+#define UI_BG     0x0862        /* #0B0F14 background */
+#define UI_SURF   0x1905        /* #18212C buttons */
+#define UI_LINE   0x29C9        /* #2B3848 separators */
+#define UI_TEXT   0xEF7E        /* #E8EEF4 text */
+#define UI_DIM    0x9516        /* #93A1B2 secondary text */
+#define UI_ACC    0xFD84        /* #FFB224 accent: selected, progress */
+#define UI_SELBG  0x2922        /* #2A2415 fill of the selected button */
+#define UI_ALARM  0xFAC9        /* #FF5A4F faults, Restore ICOM */
 
 /* ---- menu.c ---- */
 void menu_enter(const char *why);       /* the bootloader stays: draw the menu, take the POWER key and the touch screen */

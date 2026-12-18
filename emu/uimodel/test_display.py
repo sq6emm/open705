@@ -5,9 +5,9 @@
 
 The image brings the LCD up with the stock VDC5 sequence (the code of main/probes/common/lcd.c), switches
 the backlight on through the sub-CPU (main/probes/common/subcpu.c with its frame allow-list) and draws
-"open705" with the project URL under it, its version + build id and a status line. Checked here on the same board
+"open705" with the project URL under it, the firmware-main status and a progress line (Nunito, bootloader 0.5). Checked here on the same board
 models as the UI probes (board.py):
-  boot     the picture (pixel-exact against a host-side render of the same font), VDC5 = stock,
+  boot     the picture (pixel-exact against a host-side render of the same glyphs, bl_fonts.h), VDC5 = stock,
            frames = wake + backlight only, PNG written to out/svc_display.png
   cmd      `display off | on [level]` on the console
   reset    `reset` on the console: backlight 0, sub-CPU standby, LCD off BEFORE the watchdog starts
@@ -36,15 +36,17 @@ OUT = os.path.join(ROOT, "out")
 EV = []
 W, H = 480, 272
 TITLE = "open705"
-URL = "https://github.com/sq6emm/open705"                  # bootloader 0.4: the project URL, no author line
+URL = "https://github.com/sq6emm/open705"                  # since bootloader 0.4: the project URL, no author line
 VERSION = testlib.BL_TEXT
-HINT = "hold POWER 3 s at power-on = menu, 10 s = recovery.dat"
-MENU_HINT = "touch a button   or POWER: short = next, hold 1.5 s = select, 6 s = reboot"
+HINT = "hold POWER: 3 s menu, 10 s recovery"               # bootloader 0.5 (disp.c BOOT_HINT)
+MENU_HINT = "tap a button, or POWER: press = next, hold = select"
+RESULT_HINT = "tap = back to the menu, POWER = next item"
+CONFIRM_HINT = "POWER: press = NO, hold = YES"
 LEVEL = 40                                  # default backlight level (of 100)
-# layout of the boot screen: (y, scale); every line is centred: x = (480 - 6 * scale * len) // 2
-Y_TITLE, Y_URL, Y_VER, Y_STATUS, Y_NEXT, Y_HINT = (28, 3), (60, 2), (112, 2), (148, 2), (180, 2), (240, 1)
-RULE = (80, 92)                             # rows that may hold a decoration (rule under the title)
 ALLOWED = re.compile(r"^(fba4a4fe|fba3a3fe|fc0000[0-6][0-9a-f]fe)$")
+# the palette (main/bootloader/core/svc.h UI_*, docs/ui_proposal/README.md), RGB565
+BG, SURF, LINE, TEXT, DIM, ACC, SELBG, ALARM = 0x0862, 0x1905, 0x29C9, 0xEF7E, 0x9516, 0xFD84, 0x2922, 0xFAC9
+LABEL, BIG, TITLEF = 0, 1, 2                # svc.h BF_LABEL, BF_BIG, BF_TITLE
 
 
 def ev(title, text=""):
@@ -54,85 +56,159 @@ def ev(title, text=""):
 def frames_hex(fr): return [f.hex() for f in fr]
 
 
-# ---------------------------------------------------------------- host-side renderer (same font table)
-_font = []
+# ---------------------------------------------------------------- host-side renderer (the same glyph tables, the same arithmetic)
+_fonts = []
 
 
-def font():
-    if not _font:
-        src = open(os.path.join(ROOT, "main", "probes", "common", "lcd.c")).read()
-        body = re.search(r"font\[95\]\[5\] = \{(.*?)\n\};", src, re.S).group(1)
-        v = [int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]{2})", body)]
-        assert len(v) == 95 * 5
-        _font.extend(v[i:i + 5] for i in range(0, len(v), 5))
-    return _font
+def fonts():
+    """main/bootloader/core/bl_fonts.h (tools/fontgen_bl.py): [(first, last, glyphs [(off, w, h, x, y, adv)], bits)] in table order"""
+    if not _fonts:
+        src = open(os.path.join(ROOT, "main", "bootloader", "core", "bl_fonts.h")).read()
+        for name, first, last in re.findall(r'\{ "(\w+)", (\d+), (\d+), ', src):
+            g = re.search(r"ufg_%s\[\d+\] = \{(.*?)\n\};" % name, src, re.S).group(1)
+            b = re.search(r"ufb_%s\[\d+\] = \{(.*?)\n\};" % name, src, re.S).group(1)
+            _fonts.append((int(first), int(last), [tuple(int(v) for v in t) for t in re.findall(r"\{ (-?\d+), (-?\d+), (-?\d+), (-?\d+), (-?\d+), (-?\d+) \}", g)],
+                           bytes(int(v, 16) for v in re.findall(r"0x([0-9a-f]{2})", b))))
+        assert len(_fonts) == 3, "bl_fonts.h: %d fonts" % len(_fonts)
+    return _fonts
 
 
-def text_box(s, y, scale):
-    """-> (x0, y0, width, height, mask rows) of a centred line"""
-    f = font()
-    w, h = 6 * scale * len(s), 8 * scale
-    rows = [[False] * w for _ in range(h)]
-    for i, ch in enumerate(s):
-        g = f[ord(ch) - 0x20] if 0x20 <= ord(ch) <= 0x7E else f[0]
-        for cx in range(5):
-            for cy in range(7):
-                if g[cx] >> cy & 1:
-                    for dy in range(scale):
-                        for dx in range(scale): rows[cy * scale + dy][(i * 6 + cx) * scale + dx] = True
-    return (W - w) // 2, y, w, h, rows
+def _glyph(f, ch):
+    first, last, gl, _ = fonts()[f]
+    u = ord(ch)
+    if not first <= u <= last: u = 32 if first <= 32 <= last else first
+    return gl[u - first]
 
 
-def check_text(pix, s, where, bg=(0, 0, 0)):
-    """the line `s` is drawn exactly (glyph pixels in ONE colour, the rest of its box background)"""
-    x0, y0, w, h, mask = text_box(s, *where)
-    if x0 < 0: return ["line %r does not fit" % s]
-    wrong, colours = 0, set()
-    for j in range(h):
-        for i in range(w):
-            p = pix[y0 + j][x0 + i]
-            if (p != bg) != mask[j][i]: wrong += 1
-            elif mask[j][i]: colours.add(p)
-    bad = []
-    if wrong: bad.append("%r at y=%d scale %d: %d of %d pixels differ" % (s, y0, where[1], wrong, w * h))
-    if len(colours) != 1: bad.append("%r: %d foreground colours" % (s, len(colours)))
-    return bad
+def rgb(p): return ((p >> 11) * 255 // 31, (p >> 5 & 63) * 255 // 63, (p & 31) * 255 // 31)
+def uwidth(f, s): return sum(_glyph(f, c)[5] for c in s)
 
 
-def check_screen(pix, lines, bg=(0, 0, 0)):
-    """every expected line is there and nothing else is drawn (except in the decoration rows)"""
-    bad = []
-    used = [[False] * W for _ in range(H)]
-    for s, where in lines:
-        bad += check_text(pix, s, where, bg)
-        x0, y0, w, h, _ = text_box(s, *where)
-        for j in range(h):
-            for i in range(max(w, 0)): used[y0 + j][x0 + i] = True
-    stray = sum(1 for y in range(H) if not RULE[0] <= y < RULE[1] for x in range(W) if pix[y][x] != bg and not used[y][x])
-    if stray: bad.append("%d drawn pixels outside the text lines" % stray)
-    return bad
+def _mix(fg, bg, a):
+    r = ((fg >> 11) * a + (bg >> 11) * (15 - a)) // 15
+    g = (((fg >> 5) & 63) * a + ((bg >> 5) & 63) * (15 - a)) // 15
+    b = ((fg & 31) * a + (bg & 31) * (15 - a)) // 15
+    return r << 11 | g << 5 | b
 
 
-def expected_lines(build, status, nxt):
+class Canvas:
+    """the frame buffer as disp.c draws it (RGB565), for a pixel-exact comparison"""
+    def __init__(self, c=BG): self.p = [[c] * W for _ in range(H)]
+
+    def rect(self, x, y, w, h, c):
+        for j in range(max(0, y), min(H, y + h)):
+            for i in range(max(0, x), min(W, x + w)): self.p[j][i] = c
+
+    def rrect(self, x, y, w, h, c):                                  # disp_rrect: radius 6
+        ins = (4, 2, 1, 1, 0, 0)
+        for j in range(6):
+            if 2 * j >= h: break
+            self.rect(x + ins[j], y + j, w - 2 * ins[j], 1, c); self.rect(x + ins[j], y + h - 1 - j, w - 2 * ins[j], 1, c)
+        if h > 12: self.rect(x, y + 6, w, h - 12, c)
+
+    def text(self, f, x, y, fg, bg, s):
+        bits = fonts()[f][3]
+        for ch in s:
+            off, gw, gh, gx, gy, adv = _glyph(f, ch)
+            for j in range(gh):
+                for i in range(gw):
+                    k = j * gw + i
+                    a = (bits[off + (k >> 1)] >> (0 if k & 1 else 4)) & 15
+                    xx, yy = x + gx + i, y + gy + j
+                    if a and 0 <= xx < W and 0 <= yy < H: self.p[yy][xx] = fg if a == 15 else _mix(fg, bg, a)
+            x += adv
+        return x
+
+    def centre(self, f, y, fg, bg, s): self.text(f, (W - uwidth(f, s)) // 2, y, fg, bg, s)
+
+    def rgb(self):                                                   # as board.framebuffer() shows RGB565 (backlight on)
+        return [[((p >> 11) * 255 // 31, (p >> 5 & 63) * 255 // 63, (p & 31) * 255 // 31) for p in row] for row in self.p]
+
+
+def compare(pix, want, box=(0, 0, W, H), what="screen"):
+    """pixel-exact comparison of a box (x, y, w, h) of the screen with the host render"""
+    x0, y0, w, h = box
+    exp = want.rgb()
+    wrong = sum(1 for y in range(y0, y0 + h) for x in range(x0, x0 + w) if pix[y][x] != exp[y][x])
+    return ["%s: %d of %d pixels differ from the host render" % (what, wrong, w * h)] if wrong else []
+
+
+def boot_canvas(status, status_colour, nxt):
     """the boot screen (main/bootloader/core/disp.c disp_boot_screen)"""
-    return [(TITLE, Y_TITLE), (URL, Y_URL), ("%s build %s" % (VERSION, build), Y_VER), (status, Y_STATUS), (nxt, Y_NEXT), (HINT, Y_HINT)]
+    c = Canvas()
+    c.centre(TITLEF, 96, TEXT, BG, TITLE)
+    c.centre(LABEL, 124, DIM, BG, URL)
+    c.rect(W // 2 - 20, 142, 40, 3, ACC)
+    c.centre(BIG, 186, status_colour, BG, status)
+    c.centre(LABEL, 214, ACC, BG, nxt)
+    c.text(LABEL, 12, 258, DIM, BG, VERSION)
+    c.text(LABEL, W - 12 - uwidth(LABEL, HINT), 258, DIM, BG, HINT)
+    return c
 
 
-def btn_xy(i): return 8 + (i & 1) * 236, 44 + (i >> 1) * 62
-def btn_centre(i): x, y = btn_xy(i); return x + 114, y + 28
+ITEMS = ["Start firmware", "Install open705", "Restore ICOM", "Check recovery", "Info", "Reboot"]
+def btn_xy(i): return 8 + (i & 1) * 236, 72 + (i >> 1) * 58
+def btn_centre(i): x, y = btn_xy(i); return x + 114, y + 25
+BTN_W, BTN_H = 228, 50
 YES, NO = (350, 165), (130, 165)
 
 
-def check_menu(pix, bg=(0, 0, 0)):
-    """the menu screen (main/bootloader/core/menu.c): title and hint lines exact, six buttons drawn, the selected one differs"""
-    bad = check_text(pix, "open705 " + VERSION, (4, 2), bg) + check_text(pix, MENU_HINT, (250, 1), bg)
-    fills = []
-    for i in range(6):
-        x, y = btn_xy(i)
-        if pix[y + 6][x + 6] == bg: bad.append("button %d not drawn" % (i + 1))
-        fills.append(pix[y + 1][x + 1])                             # its frame: the selected button has another one
-    if sorted(fills.count(c) for c in set(fills)) != [1, 5]: bad.append("exactly one button must be highlighted (frames %s)" % sorted(set(fills)))
-    return bad
+def tile(c, x, y, w, h, hot, fill):
+    if hot: c.rrect(x, y, w, h, ACC); c.rrect(x + 2, y + 2, w - 4, h - 4, SELBG)
+    else: c.rrect(x, y, w, h, fill)
+
+
+def menu_canvas(sel):
+    """the menu (main/bootloader/core/menu.c menu_redraw) without the status line (y 40..60: depends on the radio's state)"""
+    c = Canvas()
+    c.text(BIG, 12, 28, TEXT, BG, "open705")
+    c.text(LABEL, 468 - uwidth(LABEL, VERSION), 28, DIM, BG, VERSION)
+    c.rect(12, 63, 456, 1, LINE)
+    for i, label in enumerate(ITEMS):
+        x, y = btn_xy(i); hot = i == sel; bg = SELBG if hot else SURF
+        tile(c, x, y, BTN_W, BTN_H, hot, SURF)
+        c.text(BIG, x + 16, y + 32, ACC if hot else DIM, bg, str(i + 1))
+        c.text(BIG, x + 40, y + 32, ACC if hot else TEXT, bg, label)
+    c.centre(LABEL, 262, DIM, BG, MENU_HINT)
+    return c
+
+
+def check_menu(pix):
+    """the menu screen: header, separator, six buttons and the hint pixel-exact, exactly one button highlighted
+    (whichever it is); the status line between them is checked by its text in the tests that know the state"""
+    for sel in range(6):
+        x, y = btn_xy(sel)
+        if pix[y + BTN_H // 2][x] == rgb(ACC): break
+    else: return ["no button highlighted"]
+    c = menu_canvas(sel)
+    return compare(pix, c, (0, 0, W, 38), "menu header") + compare(pix, c, (0, 62, W, H - 62), "menu buttons + hint (item %d selected)" % (sel + 1))
+
+
+def check_status(pix, left, right=None, colour=DIM):
+    """the menu's status line (baseline 54) exactly"""
+    c = Canvas()
+    c.text(LABEL, 12, 54, colour, BG, left)
+    if right: c.text(LABEL, 468 - uwidth(LABEL, right), 54, DIM, BG, right)
+    return compare(pix, c, (0, 38, W, 24), "status line")
+
+
+def confirm_canvas():
+    """the Restore ICOM question (menu.c, V_CONFIRM)"""
+    c = Canvas()
+    c.centre(BIG, 40, ALARM, BG, "Restore ICOM firmware?")
+    c.centre(LABEL, 72, TEXT, BG, "This replaces the open705 bootloader and firmware")
+    c.centre(LABEL, 92, TEXT, BG, "with ICOM's firmware from \\recovery.dat on the card.")
+    c.centre(LABEL, 112, DIM, BG, "Keep the power on until the radio restarts.")
+    for x, label, hot, fill, fg in ((NO[0] - 90, "NO", 1, SURF, ACC), (YES[0] - 90, "YES", 0, ALARM, BG)):
+        tile(c, x, 130, 180, 70, hot, fill)
+        c.text(BIG, x + (180 - uwidth(BIG, label)) // 2, 172, fg, SELBG if hot else fill, label)
+    c.centre(LABEL, 262, DIM, BG, CONFIRM_HINT)
+    return c
+
+
+def check_result_hint(pix):
+    c = Canvas(); c.centre(LABEL, 264, DIM, BG, RESULT_HINT)
+    return compare(pix, c, (0, 246, W, H - 246), "result page hint")
 
 
 # ---------------------------------------------------------------- common checks
@@ -227,8 +303,8 @@ def t_boot():
     st = b.picture_state()
     geo = b.vdc5.geometry()
     pix = s.png(os.path.join(OUT, "svc_display.png"))
-    lines = [("open705 " + VERSION, (4, 2)), (MENU_HINT, (250, 1))]
-    scr = check_menu(pix)
+    lines = [("open705", "header, 19 px"), (VERSION, "header right, 14 px"), (MENU_HINT, "hint, 14 px"), ("firmware missing | recovery.dat: none", "status line")]
+    scr = check_menu(pix) + check_status(pix, "firmware missing", "recovery.dat: none", ALARM)
     vm = vdc5_matches(b, fb)
     fr = frames_hex(b.sub.frames)
     log = ram_log(m)
@@ -242,7 +318,7 @@ def t_boot():
           and VERSION in info and "display on" in disp and "backlight %d" % LEVEL in disp
           and URL in open(os.path.join(ROOT, "build", "svc.bin"), "rb").read().decode("latin1")
           and "SQ6EMM" not in open(os.path.join(ROOT, "build", "svc.bin"), "rb").read().decode("latin1") and mode == "menu")
-    ev("boot screen", ["lines expected on the screen:"] + ["  y=%d scale %d: %s" % (w[0], w[1], t) for t, w in lines] +
+    ev("menu screen (no firmware-main)", ["texts expected on the screen:"] + ["  %s: %s" % (w, t) for t, w in lines] +
        ["screen vs host render: %s" % (scr or "identical"), "VDC5 vs stock: %s" % (vm or "identical"), "layer: %s" % geo, "picture state: %s" % st,
         "frames to the sub-CPU: %s" % fr, "events: %s" % b.events, "safety: %s" % (saf or "ok"), "`display`: %s" % disp.strip(),
         "log:", "\n".join(l for l in log.splitlines() if "display" in l or "step:" in l)])
@@ -469,16 +545,15 @@ def t_sdflags():
     res["plain"]["ok"] = (r == "until" and res["plain"]["on"] and not res["plain"]["try_left"] and res["plain"]["fsck"] == 0 and not res["plain"]["safety"]
                           and res["plain"]["led_code"] == 1 and res["plain"]["flash_unchanged"])
     pix = b.framebuffer(m.mem)[2]
-    res["plain"]["screen"] = check_menu(pix)[:3]
+    res["plain"]["screen"] = (check_menu(pix) + check_status(pix, "firmware dummy-ok 1.0", "recovery.dat: none"))[:3]
     res["plain"]["ok"] = res["plain"]["ok"] and not res["plain"]["screen"]
     write_png(os.path.join(OUT, "svc_display_chain.png"), W, H, pix)
     # the boot screen: POWER down for 2.5 s (a short press = normal start); looked at 0.4 s after the display came on
     m2, _, _ = _chain({}, pwrk=lambda t: 0 if t < 2.5 else 1, until_display=True)
-    build = re.search(r"bootloader [\d.]+ build (\w+)", ram_log(m2))
     pix2 = m2.ui.framebuffer(m2.mem)[2]
     write_png(os.path.join(OUT, "svc_display.png"), W, H, pix2)
-    lines = expected_lines(build.group(1) if build else "?", "firmware-main: dummy-ok 1.0", "starting ...")
-    res["boot_screen"] = dict(lines=[t for t, w in lines], screen=check_screen(pix2, lines)[:3], t=round(m2.t(), 2), on=m2.ui.picture_visible())
+    lines = ["open705", URL, "firmware dummy-ok 1.0", "starting ...", VERSION, HINT]          # bootloader 0.5: no build id on the screen (console `ver`, menu Info)
+    res["boot_screen"] = dict(lines=lines, screen=compare(pix2, boot_canvas("firmware dummy-ok 1.0", TEXT, "starting ..."), what="boot screen")[:3], t=round(m2.t(), 2), on=m2.ui.picture_visible())
     res["boot_screen"]["ok"] = not res["boot_screen"]["screen"] and res["boot_screen"]["on"]
     for tag, files, needle in (("nodisplay", {"OPEN705/NODISPLAY": b""}, "NODISPLAY"), ("try_guard", {"OPEN705/DISPLAY.TRY": b""}, "DISPLAY.TRY")):
         m, fl, r = _chain(files)
@@ -536,7 +611,7 @@ def t_touch():
     lg = _log_since(m, n0)
     res["info_by_touch"] = "menu: touch at" in lg and ": item 5" in lg and "action: info -> ok" in lg
     pix = shot("menu_result.png")
-    res["result_page"] = check_text(pix, "touch the screen = back to the menu   POWER = next item", (258, 1))[:2]
+    res["result_page"] = check_result_hint(pix)[:2]
     tap(240, 100)
     res["back_to_menu"] = check_menu(shot("menu_again.png"))[:3]
     # Restore ICOM: the finger stays down on the button -> the question appears and is NOT answered by that touch
@@ -544,7 +619,7 @@ def t_touch():
     tch.touch(*btn_centre(2)); wait(3.0)
     lg = _log_since(m, n1)
     pix = shot("menu_confirm.png")
-    res["confirm_dialog"] = check_text(pix, "RESTORE ICOM ?", (16, 3))[:2]
+    res["confirm_dialog"] = compare(pix, confirm_canvas(), what="confirm dialog")[:2]
     res["held_finger_does_not_answer"] = "needs a confirmation" in lg and ": YES" not in lg and ": NO" not in lg and "cancelled" not in lg and "action:" not in lg
     tch.release(); wait(0.3)
     tap(*NO)

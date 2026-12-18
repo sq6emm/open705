@@ -28,6 +28,7 @@ Third-party code in this repository, under its own licence:
                                  (src/devices/cpu/sharc/compute.hxx, copyright-holders: Ville Linde) - BSD-3-Clause.
 - main/fonts/nunito/
                                  Nunito, Copyright 2014 The Nunito Project Authors - SIL Open Font License 1.1
-                                 (main/fonts/nunito/OFL.txt).
+                                 (main/fonts/nunito/OFL.txt). Rasterized glyphs of it are in the product firmware
+                                 and in the bootloader (main/bootloader/core/bl_fonts.h, since bootloader 0.5).
 
 Vendor datasheets and the IC-705 service manual are not included (docs/DATASHEETS.md).

@@ -14,7 +14,7 @@ IDFULL=$( (find main/bootloader/core main/bootloader/start -type f; ls $SHARED t
 # BUILD_ID_OVERRIDE=<id>: build with this full id instead (proof that a change moved files but not code: same id = same image bytes)
 IDFULL="${BUILD_ID_OVERRIDE:-$IDFULL}"
 ID=$(echo "$IDFULL" | cut -c1-12)
-BLVER="bootloader 0.4"
+BLVER="bootloader 0.5"
 # build/ is emptied first, except what other parts of the tree keep there: build/stale_* (kept copies),
 # build/diag* (diagnostics, scripts/build_diag.sh), build/m_dvdsp_ref (emu/diag/m_dvdsp_ref/build.sh).
 # KEEP_BUILD=1: remove only the bootloader's own outputs (other work in build/ - fw, inst, release, probes - stays)
