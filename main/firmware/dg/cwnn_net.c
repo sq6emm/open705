@@ -63,6 +63,31 @@ static void matvec(const cwnn_mat_t *m, const float *x, float *y)
     if (mx == 0.0f) { for (r = 0; r < m->rows; r++) y[r] = m->b[r]; return; }
     xs = mx / 32767.0f; inv = 32767.0f / mx;
     for (c = 0; c < n; c++) { float v = x[c] * inv; xq[c] = (int16_t)(v >= 0.0f ? v + 0.5f : v - 0.5f); }
+#ifdef CWNN_NEON
+    if (!(n & 15u) && !(m->rows & 1u)) {             /* two rows at a time: the x loads shared (the same sums, exact) */
+        for (r = 0; r < m->rows; r += 2u) {
+            const int8_t *w0 = m->q + r * n, *w1 = w0 + n;
+            int32x4_t a0 = vdupq_n_s32(0), a1 = a0, b0 = a0, b1 = a0;
+            int32x2_t t0, t1;
+            for (c = 0; c < n; c += 16u) {
+                int8x16_t q0 = vld1q_s8(w0 + c), q1 = vld1q_s8(w1 + c);
+                int16x8_t xl = vld1q_s16(xq + c), xh = vld1q_s16(xq + c + 8u);
+                int16x8_t l0 = vmovl_s8(vget_low_s8(q0)), h0 = vmovl_s8(vget_high_s8(q0));
+                int16x8_t l1 = vmovl_s8(vget_low_s8(q1)), h1 = vmovl_s8(vget_high_s8(q1));
+                a0 = vmlal_s16(a0, vget_low_s16(l0), vget_low_s16(xl)); a1 = vmlal_s16(a1, vget_high_s16(l0), vget_high_s16(xl));
+                a0 = vmlal_s16(a0, vget_low_s16(h0), vget_low_s16(xh)); a1 = vmlal_s16(a1, vget_high_s16(h0), vget_high_s16(xh));
+                b0 = vmlal_s16(b0, vget_low_s16(l1), vget_low_s16(xl)); b1 = vmlal_s16(b1, vget_high_s16(l1), vget_high_s16(xl));
+                b0 = vmlal_s16(b0, vget_low_s16(h1), vget_low_s16(xh)); b1 = vmlal_s16(b1, vget_high_s16(h1), vget_high_s16(xh));
+            }
+            a0 = vaddq_s32(a0, a1); b0 = vaddq_s32(b0, b1);
+            t0 = vadd_s32(vget_low_s32(a0), vget_high_s32(a0)); t1 = vadd_s32(vget_low_s32(b0), vget_high_s32(b0));
+            t0 = vpadd_s32(t0, t1);
+            y[r] = (float)vget_lane_s32(t0, 0) * m->sc[r] * xs + m->b[r];
+            y[r + 1u] = (float)vget_lane_s32(t0, 1) * m->sc[r + 1u] * xs + m->b[r + 1u];
+        }
+        return;
+    }
+#endif
     for (r = 0; r < m->rows; r++) {
         const int8_t *w = m->q + r * n;
         int32_t s;

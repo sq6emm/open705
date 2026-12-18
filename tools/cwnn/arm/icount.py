@@ -53,7 +53,7 @@ def main():
         st["slices"] += 1
         pc = uc.reg_read(UC_ARM_REG_PC)
         pcs[pc] = pcs.get(pc, 0) + 1
-        if done <= pc < done + 8:
+        if pc == done:
             break
         if uc.reg_read(UC_ARM_REG_CPSR) & 0x20:
             pc |= 1

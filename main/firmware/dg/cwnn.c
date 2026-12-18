@@ -230,23 +230,10 @@ static void make_frame(cwnn_t *d)
 static inline float spec_at(const cwnn_t *d, uint32_t f, uint32_t b) { return (float)d->ring[(f % CWNN_RING) * CWNN_NBIN + b] * 0.001f; }
 static inline uint32_t avail(const cwnn_t *d) { return d->frames > CWNN_RING ? d->frames - CWNN_RING : 0u; }
 
-/* ---- percentiles (numpy "linear") */
-static void sortf(float *a, uint32_t n)
-{
-    static const uint32_t gaps[] = { 301, 132, 57, 23, 10, 4, 1 };
-    uint32_t g, i, j;
-    for (g = 0; g < sizeof gaps / sizeof gaps[0]; g++) {
-        uint32_t h = gaps[g];
-        for (i = h; i < n; i++) { float v = a[i]; for (j = i; j >= h && a[j - h] > v; j -= h) a[j] = a[j - h]; a[j] = v; }
-    }
-}
-static float pct_sorted(const float *a, uint32_t n, float q)
-{
-    float pos = q * 0.01f * (float)(n - 1u);
-    uint32_t lo = (uint32_t)pos;
-    if (lo + 1u >= n) return a[n - 1u];
-    return a[lo] + (pos - (float)lo) * (a[lo + 1u] - a[lo]);
-}
+/* ---- percentiles (numpy "linear"): by selection (the long scan section) */
+static float pct_sel(float *a, uint32_t n, float q);
+static inline float p10(float x);
+static inline float flog10(float x);
 
 /* ---- the scan */
 static float contrast(cwnn_t *d, uint32_t f0, uint32_t b)   /* EMM _contrast over frames f0 .. f0+SCAN_N-1 */
@@ -255,11 +242,11 @@ static float contrast(cwnn_t *d, uint32_t f0, uint32_t b)   /* EMM _contrast ove
     float lo, hi, son = 0.0f, soff = 0.0f;
     for (t = 0; t < n; t++) {
         float a = spec_at(d, f0 + t, b), c = spec_at(d, f0 + t + 2u, b);
-        d->col[t] = cwnn_log10f(0.5f * (cwnn_expf(a * 2.302585093f) + cwnn_expf(c * 2.302585093f)) + 1e-30f);
+        d->col[t] = flog10(0.5f * (p10(a) + p10(c)) + 1e-30f);
     }
     memcpy(d->col2, d->col, n * sizeof(float));
-    sortf(d->col2, n);
-    lo = pct_sorted(d->col2, n, 30.0f); hi = pct_sorted(d->col2, n, 90.0f);
+
+    lo = pct_sel(d->col2, n, 30.0f); hi = pct_sel(d->col2, n, 90.0f);
     for (t = 0; t < n; t++) {
         float m = spec_at(d, f0 + t + 1u, b);
         if (d->col[t] > lo + 0.5f * (hi - lo)) { son += m; non++; } else { soff += m; noff++; }
@@ -318,8 +305,8 @@ static void scan(cwnn_t *d)
     for (b = SCAN_B0; b < SCAN_B1; b++) {
         uint32_t t;
         for (t = 0; t < SCAN_N; t++) d->col[t] = spec_at(d, f0 + t, b);
-        sortf(d->col, SCAN_N);
-        p30[b] = pct_sorted(d->col, SCAN_N, 30.0f); p90[b] = pct_sorted(d->col, SCAN_N, 90.0f);
+
+        p30[b] = pct_sel(d->col, SCAN_N, 30.0f); p90[b] = pct_sel(d->col, SCAN_N, 90.0f);
     }
     for (b = SCAN_B0; b < SCAN_B1; b++) {                   /* np.convolve(p90 - p30, ones(3) / 3, "same") */
         float s = p90[b] - p30[b];
@@ -411,7 +398,50 @@ static float pct_sel(float *a, uint32_t n, float q)          /* numpy percentile
     }
     return v;
 }
-static inline float p10(float x) { return cwnn_expf(x * 2.302585093f); }
+/* fast 10^x and log10 for the scans (relative error < 2e-4: thresholds only; the network path keeps cwnn_expf / cwnn_log10f) */
+static inline float p10(float x)
+{
+    union { uint32_t u; float f; } v;
+    float y = x * 3.321928095f, fr, p;
+    int32_t i;
+    if (y < -126.0f) return 0.0f;
+    if (y > 126.0f) y = 126.0f;
+    i = (int32_t)(y + 127.0f) - 127; fr = y - (float)i;           /* (floor for y > -127) */
+    p = 1.0f + fr * (0.69583356f + fr * (0.22606716f + fr * 0.078024521f));
+    v.u = (uint32_t)(i + 127) << 23;
+    return p * v.f;
+}
+static inline float flog10(float x)
+{
+    union { uint32_t u; float f; } v;
+    float m, l;
+    if (!(x > 1e-30f)) return -30.0f;
+    v.f = x;
+    m = (float)((int32_t)((v.u >> 23) & 0xFFu) - 127);
+    v.u = (v.u & 0x007FFFFFu) | 0x3F800000u;                  /* 1 .. 2 */
+    l = v.f - 1.0f;
+    l = l * (1.4425449f + l * (-0.7181452f + l * (0.4575485f + l * (-0.2779042f + l * (0.121797f + l * -0.0258411f)))));
+    return (m + l) * 0.30102999566f;
+}
+/* two percentiles of a long column by a 1024-bin histogram over its range (linear inside the bin): a resolution of
+ * range / 1024 (a few thousandths of a log10 unit here), a few instructions a sample instead of a selection */
+static void hist_pct(const float *a, uint32_t n, float q1, float q2, float *o1, float *o2)
+{
+    static uint16_t h[1024];
+    float mn = a[0], mx = a[0], sc, qs[2], *os[2];
+    uint32_t i, k, cum = 0, b = 0;
+    qs[0] = q1; qs[1] = q2; os[0] = o1; os[1] = o2;
+    for (i = 1; i < n; i++) { if (a[i] < mn) mn = a[i]; if (a[i] > mx) mx = a[i]; }
+    if (!(mx > mn)) { *o1 = *o2 = mn; return; }
+    sc = 1023.99f / (mx - mn);
+    memset(h, 0, sizeof h);
+    for (i = 0; i < n; i++) h[(uint32_t)((a[i] - mn) * sc)]++;
+    for (k = 0; k < 2; k++) {
+        float pos = qs[k] * 0.01f * (float)(n - 1u);           /* rank (0-based) */
+        while (b < 1023u && (float)(cum + h[b]) <= pos) cum += h[b++];
+        *os[k] = mn + ((float)b + (h[b] ? (pos - (float)cum + 0.5f) / (float)h[b] : 0.5f)) / sc;
+    }
+}
 #define LE(t, i) d->le[(t) * LONG_NB + (i)]
 
 /* one slice of the long job; 1 = finished */
@@ -425,7 +455,7 @@ static int long_slice(cwnn_t *d)
         c[0] = 0.0;
         for (i = 0; i < LONG_NB; i++) { cs += (double)p10(spec_at(d, f, SCAN_B0 + i)); c[i + 1u] = cs; }
         for (i = 0; i < nbw; i++) {
-            float e = cwnn_log10f((float)(c[i + w] - c[i]) + 1e-30f) * 1000.0f;
+            float e = flog10((float)(c[i + w] - c[i]) + 1e-30f) * 1000.0f;
             LE(d->lj_k, i) = (int16_t)(e >= 0.0f ? e + 0.5f : e - 0.5f);
             d->lj_y[i] = (float)LE(d->lj_k, i) * 0.001f;
         }
@@ -434,7 +464,7 @@ static int long_slice(cwnn_t *d)
         return 0; }
     case 1:                                                  /* a band: its floor (median over time, before the row median goes) */
         for (t = 0; t < d->lj_T; t++) d->lj_x[t] = (float)LE(t, d->lj_k) * 0.001f;
-        d->lj_floor[d->lj_k] = pct_sel(d->lj_x, d->lj_T, 50.0f);
+        { float dm; hist_pct(d->lj_x, d->lj_T, 50.0f, 50.0f, &d->lj_floor[d->lj_k], &dm); }
         if (++d->lj_k == nbw) {
             float mf;
             for (i = 0; i < nbw; i++) d->lj_y[i] = d->lj_floor[i];
@@ -448,9 +478,9 @@ static int long_slice(cwnn_t *d)
         float lo, hi, s1 = 0.0f, s0 = 0.0f;
         i = d->lj_k;
         for (t = 0; t < d->lj_T; t++) d->lj_x[t] = p10((float)LE(t, i) * 0.001f - d->lj_rowmed[t]);
-        for (t = 0; t < n; t++) d->lj_y[t] = cwnn_log10f(0.25f * (d->lj_x[t] + d->lj_x[t + 1u] + d->lj_x[t + 3u] + d->lj_x[t + 4u]) + 1e-30f);
+        for (t = 0; t < n; t++) d->lj_y[t] = flog10(0.25f * (d->lj_x[t] + d->lj_x[t + 1u] + d->lj_x[t + 3u] + d->lj_x[t + 4u]) + 1e-30f);
         for (t = 0; t < n; t++) d->lj_x[t] = d->lj_y[t];
-        lo = pct_sel(d->lj_x, n, 30.0f); hi = pct_sel(d->lj_x, n, 90.0f);
+        hist_pct(d->lj_x, n, 30.0f, 90.0f, &lo, &hi);
         for (t = 0; t < n; t++) {
             float mid = (float)LE(t + 2u, i) * 0.001f - d->lj_rowmed[t + 2u];
             if (d->lj_y[t] > lo + 0.5f * (hi - lo)) { s1 += mid; n1++; } else { s0 += mid; n0++; }
@@ -780,7 +810,7 @@ int cwnn_step(cwnn_t *d, uint32_t budget)
         make_frame(d);
         if (d->frames >= SCAN_N && d->frames - d->last_scan >= SCAN_EVERY) { d->last_scan = d->frames; scan(d); }
         if (!(d->cfg.flags & CWNN_F_NO_LONG)) {
-            if (!d->lj_state && d->frames >= SCAN_N && d->frames - d->last_long >= (d->frames < LONG_N ? SCAN_EVERY : LONG_EVERY)) long_start(d);
+            if (!d->lj_state && d->frames >= SCAN_N && d->frames - d->last_long >= (d->frames < LONG_N ? 2u * SCAN_EVERY : LONG_EVERY)) long_start(d);
             if (d->lj_state && d->frames >= d->lj_f0 + d->lj_T + LONG_APPLY) {   /* (the result at a fixed frame: host = target) */
                 while (d->lj_state == 1) if (long_slice(d)) d->lj_state = 2;
                 long_pick(d); d->lj_state = 0;
