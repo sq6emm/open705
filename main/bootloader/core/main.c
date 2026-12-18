@@ -255,6 +255,7 @@ static void boot_decide(void)
     }
     if (forced) { menu_enter("POWER held 3 s"); return; }
     if (cmd_ran && cmd_failed) { last_op_failed = 1; menu_enter("the command file failed"); return; }
+    if (cmd_ran && cmd_stay) { pending_boot = 0; menu_enter("asked by \\OPEN705\\CMD.TXT"); return; }
     if (pending_boot) { int f = pending_boot == 2; pending_boot = 0; cmd_action(f ? "boot force" : "boot"); menu_enter("firmware-main was not started"); return; }
     fwm_check(0); att_read(&a);
     if (fwm_state != FWM_OK && recovery_kind() == REC_FWM) {

@@ -44,7 +44,9 @@ RAM while the bootloader runs: start code stage `0x20004000-0x20004FFF`, bootloa
 3. Decision:
    - POWER (P8_7) held at power-on: LED solid; at 3 s LED fast (10 Hz) = **menu** when released;
      at 10 s LED 2.5 Hz = **install `\recovery.dat`** when released; a short press = normal start.
-   - a command in `CMD.TXT` failed -> menu;
+   - a command in `CMD.TXT` failed -> menu ("the last operation failed", LED code 6);
+   - `CMD.TXT` holds `stay-in-the-menu` (written by the firmware's `bootmenu`; since 0.6 a command, before it failed the
+     file) -> menu, without a failed operation;
    - firmware-main missing / invalid: `\recovery.dat` of type firmware-main package is installed
      automatically ONCE (the file is renamed to `recovery.done` after success); otherwise menu, LED code 4;
    - three starts of firmware-main in a row without confirmation -> menu, LED code 5;
@@ -150,6 +152,7 @@ file is. The card may be changed while the menu is shown: it is unmounted when p
 | `idle <minutes> \| off` | idle restart in the menu |
 | `display \| display off \| display on [level]` | screen |
 | `token`, `nonce <id>` | session token for raw writes of the monitor; run a `CMD.TXT` only once |
+| `stay-in-the-menu` | in `CMD.TXT` (since 0.6): stay in the menu after the file, also over a `boot` in it (the firmware's `bootmenu`) |
 | `ver`, `help` and the memory / GDB commands of the monitor | unchanged (docs/INTEGRATION.md); since 0.3 `ver` prints a second line `build id <64 hex digits>` (the full source hash; the 12-digit id is its prefix) |
 
 ## Power LED

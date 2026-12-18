@@ -496,6 +496,17 @@ static int c_display(int argc, char **argv)
 }
 static int c_nonce(int argc, char **argv) { (void)argv; if (argc != 2) { oprintf("ERR nonce <id>"); return -1; } oprintf("OK"); return 0; }
 static int c_menu(int argc, char **argv) { return menu_cmd(argc, argv); }
+/* `stay-in-the-menu` (written to CMD.TXT by the firmware's and diag's `bootmenu`): keep the bootloader in its menu after the
+ * command file, as an ordinary result - not as a failed file (until 0.5 the unknown line failed the file, which kept the
+ * menu too, but showed "the last operation failed" / LED code 6). It wins over a `boot` in the same file. */
+int cmd_stay;
+static int c_stay(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    if (from_file) { cmd_stay = 1; oprintf("OK the bootloader stays in its menu after this command file"); }
+    else oprintf("OK (only in \\OPEN705\\CMD.TXT: keeps the bootloader in its menu; here you are in it already)");
+    return 0;
+}
 
 static const struct { const char *name, *help; mon_cmd_fn fn; } cmds[] = {
     {"info", "status: bootloader, firmware-main, boot attempts, flash, sd, usb", c_info},
@@ -516,6 +527,7 @@ static const struct { const char *name, *help; mon_cmd_fn fn; } cmds[] = {
     {"idle", "idle <minutes> | off  (restart into firmware-main when idle in the menu; default 20)", c_idle},
     {"display", "display | display off | display on [level 1..100]  (screen: LCD + backlight)", c_display},
     {"nonce", "nonce <id>  (in CMD.TXT: run this file only once, recorded in LOG.TXT)", c_nonce},
+    {"stay-in-the-menu", "stay-in-the-menu  (in CMD.TXT: stay in the menu after the file, e.g. from the firmware's bootmenu)", c_stay},
 };
 
 void cmd_register_all(void)

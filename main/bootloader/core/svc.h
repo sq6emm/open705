@@ -9,8 +9,8 @@
 #include "plat.h"
 #include "con.h"
 
-#define BL_VERSION     0x00000500u
-#define BL_VERSION_STR "bootloader 0.5"
+#define BL_VERSION     0x00000600u
+#define BL_VERSION_STR "bootloader 0.6"
 #ifndef BL_BUILD_FULL
 #define BL_BUILD_FULL  "unknown"         /* full build id (main/bootloader/core/Makefile, scripts/build.sh) */
 #endif
@@ -215,7 +215,7 @@ enum { REC_NONE, REC_FWM, REC_ICOM, REC_UNKNOWN };
 int  recovery_kind(void);                            /* what \recovery.dat is */
 const char *recovery_kind_text(int k);
 void sec_init(void);
-extern int sd_mounted, pending_reset, pending_boot;
+extern int sd_mounted, pending_reset, pending_boot, cmd_stay;
 int  flash_writable(void);                           /* id 9D6018, SR: no BP, QE set */
 extern uint32_t session_token;
 extern uint32_t flash_id, flash_sr;

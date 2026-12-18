@@ -124,8 +124,9 @@ def t_screenshot():
 @test
 def t_bootmenu():
     """`bootmenu`: \\OPEN705\\CMD.TXT = "stay-in-the-menu", receiver off (PWRS off), watchdog reset. Then the real bootloader on that
-    card, with this product image as firmware-main: it runs the file once, the line is no command -> it stays in its menu (main
-    loop, CMD.ERR, firmware-main NOT entered). Control: the same flash and card without CMD.TXT -> it hands over to firmware-main"""
+    card, with this product image as firmware-main: it runs the file once; since bootloader 0.6 the line is a command that keeps
+    it in its menu without a failed operation (before: an unknown line, the failed file kept the menu) -> it stays in its menu (main
+    loop, CMD.DONE, firmware-main NOT entered). Control: the same flash and card without CMD.TXT -> it hands over to firmware-main"""
     s = rxrig.session(); bad = []; res = {}
     connect(s)
     s.h.write(b"bootmenu\r")
@@ -142,7 +143,7 @@ def t_bootmenu():
     m = testlib.Machine(fl, testlib.SDCard(bytearray(s.card.img)), testlib.syms(), usb=False)
     r = testlib.go(m); files = testlib.names(m)
     res["with_cmd"] = dict(run=r, files=files)
-    ok(r == "menu" and "CMD.ERR" in files and "CMD.TXT" not in files and m.phase != "fwm", "bootloader with CMD.TXT: %s %s" % (r, files), bad)
+    ok(r == "menu" and "CMD.DONE" in files and "CMD.ERR" not in files and "CMD.TXT" not in files and m.phase != "fwm", "bootloader with CMD.TXT: %s %s" % (r, files), bad)
     card2 = bytearray(m.card.img)
     m2 = testlib.Machine(m.flash_now(), testlib.SDCard(card2), m.syms, usb=False)
     r2 = testlib.go(m2, insns_after=200000)

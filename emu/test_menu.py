@@ -210,7 +210,26 @@ def t_key_during_operation():
     return res
 
 
-TESTS = dict(power_at_start=t_power_at_start, power_menu=t_power_menu, console_menu=t_console_menu, led_codes=t_led_codes, key_during_operation=t_key_during_operation)
+def t_stay_in_menu():
+    """\\OPEN705\\CMD.TXT = "stay-in-the-menu" (written by the firmware's / diag's `bootmenu`): the bootloader stays in its menu
+    WITHOUT a failed operation (LED code 1, no "last operation failed" notice), the file is retired as CMD.DONE; the line wins
+    over a `boot` in the same file. Before bootloader 0.6 the unknown line failed the file - the menu came up the same way, as
+    "the last operation failed" (LED code 6)"""
+    fl = mk_flash(fwm("ok"))
+    out = {}
+    for name, txt in (("alone", b"stay-in-the-menu\r\n"), ("with_boot", b"stay-in-the-menu\nboot\n")):
+        m = mach(fl, {CMD: txt}); r = go(m); wait(m, 0.6); log = sdlog(m)
+        out[name] = dict(run=r, led_code=var(m, "led_cur_code"), last_op_failed=var(m, "last_op_failed"), files=names(m), started=fw_state(m)["entered"],
+                         log=[l for l in log.splitlines() if "cmd" in l or "menu: staying" in l][-4:], violations=m.violations)
+        o = out[name]
+        o["ok"] = bool(r == "menu" and o["led_code"] == 1 and o["last_op_failed"] == 0 and "CMD.DONE" in o["files"] and "CMD.ERR" not in o["files"]
+                       and not o["started"] and "menu: staying in the bootloader (asked by \\OPEN705\\CMD.TXT)" in log and not m.violations)
+    out["pass"] = all(v["ok"] for v in out.values())
+    return out
+
+
+TESTS = dict(power_at_start=t_power_at_start, power_menu=t_power_menu, console_menu=t_console_menu, led_codes=t_led_codes, key_during_operation=t_key_during_operation,
+             stay_in_menu=t_stay_in_menu)
 
 if __name__ == "__main__":
     sys.exit(run_tests(TESTS, "menu", sys.argv[1:]))

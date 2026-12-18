@@ -2921,3 +2921,14 @@ other agent's; this goes into the next image).
   bootloader 0.5: OK; T5b package A through ICOM 1.41's SD Firmware Update (file list page 4/4): RESULT OK, sub-CPU
   120E00101E00 -> O705D1211D01, firmware-main 21 blocks, fw 20261218v16 up 33 s after YES.
 - Owner's radio: package B by `recovery`: fw 20261218v16 82a9ffefe02f on bootloader 0.5; muted, TX enable off in RAM.
+
+## 2026-12-18: bootloader 0.6 2a2864e62388 (sources only): `bootmenu` no longer shows "the last operation failed"; README for v0.3
+
+- `bootmenu` (firmware / diag console) writes \OPEN705\CMD.TXT "stay-in-the-menu". No bootloader knew the line: the failed
+  file kept the menu, and 0.5 showed it as "The last operation failed - see 5 Info" (LED code 6). Bootloader 0.6 has the
+  command `stay-in-the-menu`: from CMD.TXT it keeps the menu as an ordinary result (file -> CMD.DONE, LED code 1), also over a
+  `boot` in the same file. The firmware is unchanged (old bootloaders still stay in the menu, as before).
+- Test first: emu/test_menu.py `stay_in_menu` RED on 0.5 (CMD.ERR, "the command file failed"), GREEN on 0.6; fw-console
+  `bootmenu` now expects CMD.DONE. All 15 bootloader suites pass (menu 6/6, icom_scan clean), fw-console 5/5.
+- NOT on the radio and NOT pinned: the radio, release v0.3 and the nightly keep bootloader 0.5 d454066fbeef.
+- README.md: features / install / reproducibility for v0.3 (bootloader 0.5, package B needs its bootloader, deflate parts).

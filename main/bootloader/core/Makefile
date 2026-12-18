@@ -8,7 +8,7 @@ ASMS  := $(wildcard *.S) $(wildcard usb/*.S) $(wildcard mon/*.S)
 OBJS  := $(patsubst %.c,$(B)/%.o,$(SRCS)) $(patsubst %.S,$(B)/%.o,$(ASMS))
 CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -ffreestanding -fno-builtin \
           -ffunction-sections -fdata-sections -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
-          -Iinclude -I. -I../../probes/common -DBL_VERSION_WORD=0x00000500 \
+          -Iinclude -I. -I../../probes/common -DBL_VERSION_WORD=0x00000600 \
           -Wno-builtin-macro-redefined -D__DATE__='"src"' -D__TIME__='"$(BUILD_ID)"' -DBL_BUILD_FULL='"$(BUILD_ID_FULL)"'
 # reproducible builds: the "build date" strings are replaced by a hash of the sources (set by build.sh)
 BUILD_ID ?= unknown
