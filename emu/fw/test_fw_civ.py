@@ -313,6 +313,77 @@ def t_rigctl():
 
 
 @test
+def t_ptt_send():
+    """20261218v29: CI-V keying and the [ALC/SEND] jack - 1C 00 01 closes SEND (TRAS P5_0 high) BEFORE SCTXS and the drive, 1C 00 00 opens it
+    after SCTXS low and the drive at 0; the model echoes our TRAS on SENI (TXIO low) as the radio does: after the key-down nothing keys
+    again from SENI; with txdelayhf=20 the drive starts >= 20 ms after TRAS"""
+    import test_fw_tx as T
+    s, p, a1 = session(tx=True); bad = []; b = s.board
+    p.call(F.SET_FREQ, F.freq(T.HZ)); p.call(F.SET_MODE, F.mode(1, 2)); T.enable(p); s.run_for(0.5)
+    for dly in (0, 20):
+        ok(T.sput(p, "txdelayhf=%d" % dly) == F.OK, "txdelayhf=%d" % dly, bad)
+        n = len(b.rfbus.ev)
+        r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0)
+        t0 = s.m.t(); s.m.run(until=lambda: T.sctxs(s) or s.m.t() - t0 > 1.0, chunk=20000, max_seconds=600)
+        s.run_for(0.2)
+        tT = T.bus_ev(s, n, "TRAS"); tS = T.bus_ev(s, n, "SCTXS"); tD = T.drive_on(s, n)
+        ok(r == FB and T.sctxs(s) and T.tras_hi(s) and tT and tT[0][1] == 1 and tS and tD and tT[0][0] < tS[0][0] and tD - tT[0][0] >= dly / 1000.0,
+           "delay %d: 1C 00 01 %s: TRAS %s SCTXS %s drive %s" % (dly, r.hex(), tT[:1], tS[:1], tD), bad)
+        n2 = len(b.rfbus.ev)
+        r = q(s, a1, civ(0x1C, 0x00, 0x00), 0.5); s.run_for(1.5)
+        tTo = [t for t, v in T.bus_ev(s, n2, "TRAS") if v == 0]; tSo = [t for t, v in T.bus_ev(s, n2, "SCTXS") if v == 0]; tDo = T.drive_off(s, n2)
+        ok(r == FB and not T.sctxs(s) and not T.tras_hi(s) and tTo and tSo and tDo is not None and tTo[0] >= max(tSo[0], tDo),
+           "delay %d: 1C 00 00 %s: TRAS low %s SCTXS low %s drive off %s" % (dly, r.hex(), tTo[:1], tSo[:1], tDo), bad)
+        ok([v for t, v in T.bus_ev(s, n2, "SCTXS")] == [0], "delay %d: keyed again after the CI-V key-down (SENI echo): %s" % (dly, T.bus_ev(s, n2, "SCTXS")), bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+@test
+def t_ptt_air():
+    """20261218v29 (owner): 118.100 MHz AM, TX enabled: 1C 00 01 -> FA and nothing transmitted (the RT-core's gate: aviation band 108-137 MHz
+    blocked, reason in the log); txair=1 -> 1C 00 01 -> FB and keyed, 1C 00 00 -> off; txair=0 again"""
+    import test_fw_tx as T
+    s, p, a1 = session(tx=True); bad = []
+    p.call(F.SET_FREQ, F.freq(118100000)); p.call(F.SET_MODE, F.mode(2, 2)); T.enable(p); s.run_for(0.5)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0); s.run_for(0.3)
+    ok(r == FA and not T.sctxs(s) and not T.bus_ev(s, 0, "SCTXS"), "118.1 MHz locked: 1C 00 01 %s, SCTXS %s" % (r.hex(), T.bus_ev(s, 0, "SCTXS")), bad)
+    ok("aviation band 108-137 MHz" in s.ram_log(), "no airband reason in the log", bad)
+    ok(T.sput(p, "txair=1") == F.OK, "txair=1", bad)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0)
+    t0 = s.m.t(); s.m.run(until=lambda: T.sctxs(s) or s.m.t() - t0 > 1.0, chunk=20000, max_seconds=600)
+    ok(r == FB and T.sctxs(s), "118.1 MHz unlocked: 1C 00 01 %s, SCTXS %s (%s)" % (r.hex(), T.sctxs(s), T.tx_lines(s)[-4:]), bad)
+    r = q(s, a1, civ(0x1C, 0x00, 0x00), 0.5); s.run_for(1.0)
+    ok(r == FB and not T.sctxs(s), "1C 00 00: %s" % r.hex(), bad)
+    ok(T.sput(p, "txair=0") == F.OK, "txair=0", bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+@test
+def t_ptt_nofilter():
+    """20261219 (owner: "the filter cuts it"): no transmit filter path 200..390 MHz (SM p.91, api/o705api.h o705_notxf_of) = blocked for
+    every source: 300.000 MHz FM, TX enabled, 1C 00 01 -> FA, nothing transmitted, reason "no TX filter for 300.000 MHz" in the log;
+    26.965 MHz USB (outside the amateur bands, with a filter path: class 1) -> FB, keyed, the warning logged; 1C 00 00 -> off"""
+    import test_fw_tx as T
+    s, p, a1 = session(tx=True); bad = []
+    p.call(F.SET_FREQ, F.freq(300000000)); p.call(F.SET_MODE, F.mode(T.API_MODE["FM"], 2)); T.enable(p); s.run_for(0.5)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0); s.run_for(0.3)
+    ok(r == FA and not T.sctxs(s) and not T.bus_ev(s, 0, "SCTXS"), "300 MHz FM: 1C 00 01 %s, SCTXS %s" % (r.hex(), T.bus_ev(s, 0, "SCTXS")), bad)
+    ok("no TX filter for 300.000 MHz" in s.ram_log(), "no 'no TX filter' reason in the log: %s" % T.tx_lines(s)[-3:], bad)
+    p.call(F.SET_FREQ, F.freq(26965000)); p.call(F.SET_MODE, F.mode(T.API_MODE["USB"], 2)); s.run_for(0.5)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0)
+    t0 = s.m.t(); s.m.run(until=lambda: T.sctxs(s) or s.m.t() - t0 > 1.0, chunk=20000, max_seconds=600)
+    s.run_for(0.2)
+    ok(r == FB and T.sctxs(s), "26.965 MHz: 1C 00 01 %s, SCTXS %s (%s)" % (r.hex(), T.sctxs(s), T.tx_lines(s)[-4:]), bad)
+    ok("tx: WARNING 26965000 Hz: OUTSIDE the standard bands" in s.ram_log(), "26.965 MHz: no out-of-band warning: %s" % T.tx_lines(s)[-4:], bad)
+    r = q(s, a1, civ(0x1C, 0x00, 0x00), 0.5); s.run_for(1.0)
+    ok(r == FB and not T.sctxs(s), "1C 00 00: %s" % r.hex(), bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+@test
 def t_ptt_data():
     """data mode keying (TX enabled on the aux port, 14.1 MHz): 1A 06 01 01 (USB-D FIL1) then 1C 00 01 -> FB and keyed, the key word 00 with
     bit 1 CLEAR (USB MOD) and bit 2 SET (MIC muted), word 58 = 58320000 (USB MOD 50); DTR drop -> un-keyed at once, word 58 back to 0"""

@@ -3147,3 +3147,44 @@ other agent's; this goes into the next image).
 - Not verified on the radio: the IQ centre in AM / FM / LSB (assumed = the dial), real off-air signals (all tests are generated
   signals, ACARS also a real recording on the host). Open: QPSK31, picking a PSK / RTTY signal on the waterfall, SSTV without a VIS,
   WEFAX 60 / 90 LPM.
+
+## 2026-12-18: fw 20261218v29 - the [ALC/SEND] jack: amplifier keying (TRAS), external PTT (SENI), TX delay
+
+- Until v28 the firmware kept TRAS (P5_0) low and never read SENI (P5_1): an amplifier on the SEND jack was never keyed, a footswitch
+  on it did nothing. Hardware from the service manual (p77 jack, p80 / p88 circuit, p85 balls A11 / B11) and stock 1.40 (PM5 bit 0
+  output; P5_1 = 1 keys): TRAS high = SEND to ground (Q31 / Q32), SENI high = TXIO pulled low (Q172).
+- SEND output (`sendout`, default on): TRAS high at every key-up from any source before the TX request, SCTXS and the drive; low only
+  after the drive is 0 and SCTXS low; never left high (interrupt guard, interlocks, tx_safe). TX delay per band group HF / 50 / 144 /
+  430 MHz (`txdelayhf` .. `txdelay430`: OFF, 10 .. 30 ms, stored) and the transverter's `txdelayx` (0 or 10 .. 500 ms, RAM, set by the
+  application): SEND closes at the start of the key-up set-up (~135 ms, nothing transmitting) and the rest waits as a state (no busy wait)
+  until the delay is over - a delay shorter than the set-up adds no PTT -> RF latency; a key-down / abort / lease loss in the delay =
+  TRAS low, nothing transmitted.
+- SEND input (`sendin`, default on): debounced in the 1 kHz interrupt like the mic PTT, ignored until seen open after power-up and
+  while our own TRAS holds the line; EV_KEY SEND -> the application keys PTT(source SEND) through every gate (TX enable, txtimeout,
+  the interlocks); un-keyed when it opens; TRAS not driven then. Console `send` / `tx send`. MENU > Receiver: SEND output, SEND input,
+  TX delay HF / 50 MHz / 144 MHz / 430 MHz. docs/API.md 24 (after the v45 merge).
+- Tests (RED on v28 first): fw-tx send_out / send_in / send_echo / send_menu / send_breakin, refused + data_mode (PTT source 4 now SEND, 5 EINVAL), fw-civ
+  ptt_send, fw-settings send_keys. Emulator: SENI = the external switch OR our TRAS (as the hardware).
+- Aviation band (owner 2026-12-18 night): 108-137 MHz transmit blocked by default in the RT-core's gate (every source; reason O705_TXR_BAND,
+  CI-V FA); stored `txair=1` (MENU > Receiver > Airband TX) unlocks. `o705_tx_freq_class()` (api/o705api.h; app `rad_tx_class`, console
+  `tx class`): 0 amateur band, 1 outside (warning), 2 not possible - for the frequency colours. Tests fw-tx airband, fw-civ ptt_air.
+- Suites on e3b3f5448dea: fw-tx 49/49, fw-civ 12/12, fw-bt 22/22, fw-boot 11/11, fw-input 9/9, fw-ui 9/9 (no golden changed), fw-settings
+  11/11, fw-ext 8/8, fw-api 8/8, fw-console 5/5. fw-input keys_touch failed (scope double tap: FD 15 not answered, the second tap
+  late) with the Airband TX row placed right after TX enable and passed with it after TX time-out: a timing-sensitive spot, not
+  understood yet.
+- Not checked on the radio yet: the real TRAS / SENI levels (owner: a meter on the jack tip while keying; a switch to ground).
+
+## 2026-12-19: fw 20261218v45 - the [ALC/SEND] jack merged; no TX filter path 200-390 MHz = blocked
+
+- Merge of the SEND / TX delay / airband branch (v29 there; docs/API.md 24, renumbered from 21): TRAS amplifier keying, SENI
+  external PTT, TX delay per band group, txdelayx (the transverter code of v37 sends it; now the RT-core takes it: fw-input
+  xvtr_band checks the RT-core's "txdelayx 300 ms" on activation and 0 on leaving), aviation band lock (txair), o705_tx_freq_class.
+- Owner 2026-12-19 ("the filter cuts it"): no transmit filter path = class 2, refused by the RT-core gate for every source
+  ("TX blocked: no TX filter for <f> MHz"). Service manual: RF UNIT 3/3 p.91 drive filters TXf 74.8~200 MHz and 390~470 MHz,
+  0.03~75 MHz for HF / 50 / 70 MHz (FILTER UNIT p.95, PA-A 1/3 p.92) -> blocked 200..390 MHz (390..400 MHz has the UHF path).
+  Below 1.8 MHz stays a warning (the 0.03~2 MHz low-pass exists; NOLPF = the 2nd harmonic passes). fw-civ ptt_nofilter (300 MHz FM
+  -> FA; 26.965 MHz keys with the warning), fw-tx airband class table + 199 / 300 / 395 MHz.
+- Emulator: the SubCpu model sends one frame per offer (emu/uimodel/board.py, the coordinator's fix): the dropped reply made a
+  SET_FREQ block the main loop 303 ms and lose a touch (fw-input keys_touch scope double tap). Firmware unchanged by it.
+- Suites on 20261218v45 (source id 0dfb5116732a): fw-tx 50/50, fw-civ 14/14, fw-bt 22/22, fw-boot 11/11, fw-input 10/10,
+  fw-ui 11/11, fw-settings 11/11, fw-ext 8/8, fw-api 8/8, fw-console 5/5, fw-state 6/6, fw-digi 32/32.

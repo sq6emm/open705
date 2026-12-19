@@ -613,6 +613,8 @@ def t_xvtr_band():
     ok(U.screen(s) == "MAIN" and U.i32(s, "xvtr_act") == 0 and hz(s) == 144000000 and s.u32("rad_mode") == 1, "10G tile: %s act %d hz %d mode %d" % (U.screen(s), U.i32(s, "xvtr_act"), hz(s), s.u32("rad_mode")), bad)
     ok(r[0].startswith("A 10G ") and r[1] == "10.368.000.000" and i64(s, "rad_disp_off") == off, "10G rows %r offset %d" % (r[:2], i64(s, "rad_disp_off")), bad)
     ok(U.i32(s, "xvtr_txd_sent") == 300, "txdelayx on activation: %d" % U.i32(s, "xvtr_txd_sent"), bad)
+    lg = s.ram_log()                                                # (20261218v45: the RT-core accepts it - end to end)
+    ok("tx: transverter TX delay (txdelayx) 300 ms" in lg and "txdelayx refused" not in lg, "RT-core txdelayx 300: %s" % [l for l in lg.splitlines() if "txdelayx" in l][-3:], bad)
     ok(rxrig.app_state(s)["hz"] == 144000000, "the RT-core tuned to the IF: %d" % rxrig.app_state(s)["hz"], bad)   # (EV_STATE: V/UHF sub-CPU frames are no plain Hz)
     # the dial: IF and RF together
     st = s.u32("rad_step"); U.dial(s, 3)
@@ -632,6 +634,7 @@ def t_xvtr_band():
     U.tap(s, *U.MAIN_BANDT); U.tap(s, *U.BAND_TILE[4], after=0.8)
     ok(U.i32(s, "xvtr_act") == -1 and hz(s) == f40 and U.row(s, 1) == "7.074.000" and i64(s, "rad_disp_off") == 0 and U.i32(s, "xvtr_txd_sent") == 0,
        "40m tile: act %d hz %d row %r offset %d txdelayx %d" % (U.i32(s, "xvtr_act"), hz(s), U.row(s, 1), i64(s, "rad_disp_off"), U.i32(s, "xvtr_txd_sent")), bad)
+    ok("tx: transverter TX delay (txdelayx) 0 ms (none: the band's)" in s.ram_log(), "RT-core txdelayx 0 after leaving the TRV band", bad)
     U.tap(s, *U.MAIN_BANDT); U.tap(s, *U.BAND_TILE[15], after=0.8)
     ok(U.i32(s, "xvtr_act") == 0 and hz(s) == 144200000 and U.row(s, 1) == "10.368.200.000", "10G again: its register %d %r" % (hz(s), U.row(s, 1)), bad)
     # MULTI on the BAND sheet: only the configured profile is a band

@@ -374,7 +374,7 @@ title)`, `dgx_img_row(im, y, r, g, b, n)` (n pixels scaled to w; RGB565 in the a
 `dgx_img_end(im)`. `dgx_fmd_t` is the shared FM tone demodulator (IQ -> instantaneous frequency). The rest is generic:
 `dg_image()` (dg.h) gives the view the picture; `ui/DGIMG.LAY` (a `deco` widget with `rows=300` = the picture, scaled to fit)
 shows it (the SSTV / WEFAX tiles open it, the header label switches between it and the line list); when `done` is set `dg.c`
-asks the RT-core to save it (`O705_MSG_IMG_SAVE`, docs/API.md 22): `\OPEN705\IMG\<prefix>nnnn.BMP`, 24-bit, written a few rows
+asks the RT-core to save it (`O705_MSG_IMG_SAVE`, docs/API.md 23): `\OPEN705\IMG\<prefix>nnnn.BMP`, 24-bit, written a few rows
 a main-loop pass. A new image decoder adds its mode to `is_img()` (dgview.c) and its prefix in `img_autosave()` (dg.c).
 
 **Signal paths and their limits.** The IQ the decoders get is stream mode 2: 12 kS/s complex, flat +-4.5 kHz (-3 dB at 5.6 kHz),

@@ -128,6 +128,7 @@ void tick_init(void)
 #if TX_BUILD
     REG8(STBCR5) = REG8(STBCR5) & (uint8_t)~0x02u; (void)REG8(STBCR5);     /* OSTM0 clock on (bit 1) */
     REG16(GPIO_PIBC(5)) = REG16(GPIO_PIBC(5)) | 0x0020u;                  /* v12: MICPTT P5_5 readable (an input since reset; tx.c mic_irq) */
+    REG16(GPIO_PIBC(5)) = REG16(GPIO_PIBC(5)) | 0x0002u;                  /* 20261218v29: SENI P5_1 readable (the SEND jack input; tx.c send_irq) */
     REG8(OSTM_TT) = 1;
     REG8(OSTM_CTL) = 0;                                                   /* interval mode, no TINT at start */
     REG32(OSTM_CMP) = P0_HZ / 1000u - 1u;

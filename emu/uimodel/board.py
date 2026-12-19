@@ -382,6 +382,7 @@ class SubCpu:
         self.unknown = []
         self.last_word = None
         self.announced = False
+        self.frame_done = False                 # a frame ended in this SCTXD-low session (no next frame before SCTXD high)
         self.ident = b"120E00101E00"            # identity string of the analysed firmware (tests: another one)
         self.no_ident = False                   # test: a firmware that does not answer the identity request
 
@@ -392,6 +393,7 @@ class SubCpu:
     def rxd(self):
         if self.dead: return 1
         if self.cur is not None or self.announced: return 0
+        if self.b.gpio.level(*PIN["SCTXD"]) == 1: self.frame_done = False   # the session of the last frame is over (SCTXD high)
         if self.txq and self.b.gpio.level(*PIN["SCTXD"]) == 1:  # a report is offered only while SCTXD is high
             self.announced = True
             return 0
@@ -527,10 +529,13 @@ class SubCpu:
         g = self.b.gpio
         if self.cur is None:
             if not self.txq or self.dead: return 0xFF
+            # one frame per offer (sub/subfw/link.c: link_send() needs LS_IDLE + SCTXD high, tx_go() DMAs exactly one frame): clocks
+            # after a frame's FE in the same SCTXD-low session shift no byte of the next queued frame - it waits for SCTXD high + a new offer
+            if self.frame_done and g.driven(*PIN["SCTXD"]) == 0: return 0xFF
             if g.driven(*PIN["SCTXD"]) != 0: self.b.violation("report clocked out without SCTXD driven low (stock 'go' level)")
-            self.cur = bytearray(self.txq.pop(0))
+            self.cur = bytearray(self.txq.pop(0)); self.frame_done = False
         x = self.cur.pop(0)
-        if not self.cur: self.cur = None; self.announced = False
+        if not self.cur: self.cur = None; self.announced = False; self.frame_done = True
         return x
 
 

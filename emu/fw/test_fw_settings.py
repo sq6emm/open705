@@ -346,6 +346,30 @@ def t_radio_build_writes():
     return dict(passed=not bad, bad=bad)
 
 
+@test
+def t_send_keys():
+    """20261218v29: the SEND jack's keys belong to the RT-core and are stored in block S: GET before any PUT = the defaults (sendout=1,
+    sendin=1, txdelayhf / txdelay50 / txdelay144 / txdelay430 = 0); bad values ERANGE and nothing written; sendout=0, sendin=0,
+    txdelayhf=20, txdelay430=30 stored (copy text); after a "reboot" GET gives them (loaded at start); txdelayx (the transverter's,
+    RAM only) is never stored"""
+    s = new(); bad = []; pair = s.pair
+    for k, v in (("sendout", 1), ("sendin", 1), ("txdelayhf", 0), ("txdelay50", 0), ("txdelay144", 0), ("txdelay430", 0), ("txdelayx", 0), ("txair", 0)):
+        ok(get(s, k) == "%s=%d" % (k, v), "default %s: %s" % (k, get(s, k)), bad)
+    n = len(pair.txn)
+    for kv in ("txdelayhf=12", "txdelay50=40", "sendout=3", "sendin=", "txdelayx=501", "txdelayx=9"):
+        ok(put(s, kv)[0] == F.ERANGE, "%s: want ERANGE" % kv, bad)
+    ok(len(pair.txn) == n, "a refused value was written", bad)
+    for kv in ("sendout=0", "sendin=0", "txdelayhf=20", "txdelay430=30", "txdelayx=300", "txair=1"): ok(put(s, kv)[0] == F.OK, "PUT %s" % kv, bad)
+    h, text = copy(pair, 0x51) if (copy(pair, 0x51)[0] or {}).get("seq", 0) >= (copy(pair, 0x53)[0] or {}).get("seq", 0) else copy(pair, 0x53)
+    ok(text and all(x in text for x in ("sendout=0\n", "sendin=0\n", "txdelayhf=20\n", "txdelay430=30\n", "txair=1\n")) and "txdelayx" not in text, "stored text %r" % text, bad)
+    ok(get(s, "txdelayhf") == "txdelayhf=20" and get(s, "txdelayx") == "txdelayx=300", "GET after PUT", bad)
+    s2 = new(halves=pair.halves_mem, card=s.card, run=0.6); bad2 = []
+    got = [get(s2, k) for k in ("sendout", "sendin", "txdelayhf", "txdelay50", "txdelay430", "txdelayx", "txair")]
+    ok(got == ["sendout=0", "sendin=0", "txdelayhf=20", "txdelay50=0", "txdelay430=30", "txdelayx=0", "txair=1"], "after the reboot %s" % got, bad)
+    end(s, bad); end(s2, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 if __name__ == "__main__":
     for f, b in (EEPW, RADIO):
         if not os.path.exists(f): print("FAIL settings: %s missing - scripts/build_fw.sh first" % f); sys.exit(1)

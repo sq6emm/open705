@@ -204,6 +204,9 @@ static int h_settings_put(struct cmd *c)
     if (t) return t > 0 ? O705_OK : -t;
     t = q->kv[O705_SETTING_MAX - 1] ? 0 : vfo_setting(q->kv, 1, tb, sizeof tb);      /* 0.9: "vfo" is read only (EDENIED) */
     if (t) return t > 0 ? O705_OK : -t;
+    int sd = q->kv[O705_SETTING_MAX - 1] ? 0 : tx_send_check(q->kv);               /* 20261218v29: sendout / sendin / txdelayhf .. txdelay430 (stored) */
+    if (sd < 0) return -sd;
+    if (sd) { int r0 = eepcfg_put(q->kv, &c->detail); tx_send_load(); return r0; }
     int net = wlancfg_check(q->kv), bt = net ? 0 : btcfg_check(q->kv);             /* M4: MENU > WLAN / Bluetooth keys (checked first) */
     if (net < 0) return -net;
     if (net == 2) return wlansvc_scan_start();          /* 20261216v04: wlanscan=1 - an action, not stored */

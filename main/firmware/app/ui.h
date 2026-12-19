@@ -263,6 +263,7 @@ void rad_tx_pressed(void);                  /* v12: the TX key: PTT on (the rece
 void rad_tune_pressed(void);                /* v12: the TUNE key (held TX key): the carrier on / off */
 void rad_mic_ptt(int down);                 /* v12: EV_KEY MICPTT */
 void rad_hs_ptt(int down);                  /* 20261216v05: EV_KEY BTPTT (the RT-core's level / one-touch state of the headset PTT) */
+void rad_send_ptt(int down);                /* 20261218v29: EV_KEY SEND (the [ALC/SEND] jack closed / open) */
 int rad_tx_stop_any(void);                  /* v04: any stop action while transmitting (a key, POWER, a touch): 1 = stopped */
 extern int rad_tx_stops;
 void rad_tx_enable(int on);                 /* v12: SETTINGS_PUT txenable (RT-core, RAM only, off at power-on) */
@@ -279,6 +280,8 @@ const char *rad_tx_reason_text(int r);
 void rad_tx_state_text(char *o, int cap);
 extern int rad_tx_en, rad_tx_st, rad_tx_reason, rad_tx_pct, rad_tx_tune, rad_tx_src, rad_bkin, rad_tx_tmo;   /* (rad_bkin: CW break-in delay x 10 ms, 0 = off) */
 extern int rad_tx_flags;                    /* v19: EV_TX_STATE flags (O705_TXF_*): out-of-band warning */
+extern int rad_tx_air;                      /* 20261218v29: the RT-core's stored txair (MENU > Receiver > Airband TX): 1 = 108..137 MHz transmit unlocked */
+int  rad_tx_class(uint32_t hz);             /* 20261218v29: O705_TXC_HAM / OUTSIDE / NONE of the radio's TX frequency hz (api/o705api.h o705_tx_freq_class): the frequency's colour */
 const char *rad_tx_warn_text(void);         /* v19: "TX POZA PASMEM[ - brak filtra LPF]" while ON outside the standard bands, else "" */
 int  rad_pbt(int width, int shift);         /* 0 ok: word 20 edges (SSB / AM); -1 not in this mode */
 void rad_pbt_knob(int counts);              /* DIAL-A: shift 25 Hz / width 50 Hz a count */

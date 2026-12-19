@@ -11,7 +11,7 @@
  * on it. In the other modes the label is the MODE key (tapped or held = the next mode).
  * CLR = the list emptied, TIME = the time and its source on the message line. Leaving to a home screen or SCOPE stops the decoder;
  * the overlays (MENU, BAND, ...) keep it running. Nothing here touches the RT-core except through radio.c / the API.
- * 20261218: + RTTY, NAVTEX, ACARS, PSK, SSTV, WEFAX (dg/dgx.h, docs/API.md 22): 13 picker tiles; RTTY / NAVTEX / PSK choices on the header
+ * 20261218: + RTTY, NAVTEX, ACARS, PSK, SSTV, WEFAX (dg/dgx.h, docs/API.md 23): in the paged picker; RTTY / NAVTEX / PSK choices on the header
  * label; NAVTEX / ACARS / WEFAX step through their channel lists with BAND; SSTV / WEFAX show their picture on DGIMG.LAY (the label
  * switches between it and the line list). */
 #include "app.h"
