@@ -2823,7 +2823,7 @@ dm42: R7 = 38                   # (26A) 74 .. 7B: codec log entries 40 .. 47 (fo
     R5 = R5 - R7
     R7 = 8
     COMP(R5, R7)
-    IF GE JUMP dm_z
+    IF GE JUMP dm43
     COMP(R5, R13)
     IF LT JUMP dm_z
     R7 = 40
@@ -2833,6 +2833,31 @@ dm42: R7 = 38                   # (26A) 74 .. 7B: codec log entries 40 .. 47 (fo
     NOP
     NOP
     R5 = DM(0, I4)
+    RTS
+dm43: R7 = 8                    # (27A) 7C: the CPU audio paths (src/apath.inc): bit 31 = this image has them (TX_ENABLE = 1; the CPU's capability test,
+    COMP(R5, R7)                #   rtcore/apath.c: no 7E 00 bit is free), bits 23..16 = the 7E 0D word's vv, 7..0 = the 7E 0C word's m; 0 in dsp_rx / dsp_conv
+    IF NE JUMP dm44
+    R5 = DM(AP_W0D)
+    R5 = LSHIFT R5 BY 16
+    R7 = 0xFF0000
+    R5 = R5 AND R7
+    R7 = DM(AP_W0C)
+    R8 = 0xFF
+    R7 = R7 AND R8
+    R5 = R5 OR R7
+    R7 = TX_ENABLE
+    R7 = LSHIFT R7 BY 31
+    R5 = R5 OR R7
+    RTS
+dm44: R7 = 9                    # (27A) 7D: DCX_REC frames not written (SPORT7 B buffer full) since power-up (the microphone tap, 7E 0C)
+    COMP(R5, R7)
+    IF NE JUMP dm45
+    R5 = DM(AP_DROP)
+    RTS
+dm45: R7 = 10                   # (27A) 7E: DCR_PLAY words read in receive since SPORT5 B was last enabled by 7E 0D bit 0
+    COMP(R5, R7)
+    IF NE JUMP dm_z
+    R5 = DM(AP_N5)
     RTS
 dm_z:
     R5 = 0

@@ -229,4 +229,16 @@ int  vplay_console(const char *args, char *o, int cap);
 void iq_rx_stopped(void);                   /* rx.c stop(): the SSIF5 DMA off (rx_restart keeps the stream wanted) */
 void iq_rx_started(void);                   /* rx.c start() done: 7E 01 02 00 again when the stream is open, epoch + 1 */
 int  utc_setting(const char *kv, int put, char *out, int cap);   /* utc_off=<minutes> (RAM): 1 handled, -status refused, 0 not this key */
+/* 20261219v12: the CPU audio paths (rtcore/apath.c, apath.h; IF-DSP 27A words 7E 0C / 7E 0D, dsp/CONTRACT.md 7.2) */
+int  rx_ap_word(uint32_t w);                /* 7E 0C / 7E 0D through the receive guard (receive only): an O705_* status */
+int  tx_ap_word(uint32_t w);                /* 7E 0C / 7E 0D while the transmitter holds the IF-DSP: 0 = sent */
+void apath_rx_started(void);                /* rx.c start() done: the 7E 0D state (mute) again */
+void apath_cap_reset(void);                 /* ask the IF-DSP for the paths again (tests)  */
+void apath_poll(void);                      /* main loop: the receive playback's idle stop, the words after a transmission */
+void apath_key_end(void);                   /* txa.c txa_key(0): the transmission's stream stopped */
+void apath_rx_fill(uint32_t *frames, uint32_t n);   /* txa.c: n DCR_PLAY frames of the receive playback (L = sample << 16, R = 0) */
+int  txa_play_start(void);                  /* txa.c: SSIF0 transmit in receive for the playback (0 = running) */
+void txa_play_stop(void);
+int  txa_play_running(void);
+int  apath_describe(char *o, int cap);
 #endif

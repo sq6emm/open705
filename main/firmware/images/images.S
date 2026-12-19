@@ -15,7 +15,7 @@ img_fpga_end:
     .balign 4
 img_dsp:
 #if TX_BUILD
-    .incbin "images/O705RX25W.LDR"              /* 20261219v07: 25W = 25U + src/wide.inc + the receive tone squelch 7E 0B */
+    .incbin "images/O705RX27A.LDR"              /* 20261219v12: 27A = 25W + src/apath.inc (the CPU audio paths 7E 0C / 7E 0D) */
 #else
     .incbin "images/O705RX24D.LDR"
 #endif

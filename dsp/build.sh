@@ -252,7 +252,11 @@ done
 # 25W (dsp_trxconv, the product image) / 25X (dsp_trx) = 25U / 25V + src/wide.inc (the wide IQ routes 7E 57 / 7E 58, docs/BANDWIDTH.md; the wide
 # branch built them under the names 25U / 25V) + the receive tone squelch above (25Y / 25Z on the PMR446 branch): the ONE IF-DSP program of
 # the 20261219v06 session firmware (FPGA OWN22AT). 7E 0B reaches tn_cmd through wd_cmd (ext_cmd: one jump for both).
-for v in 25W:dsp_trxconv 25X:dsp_trx; do
+# 27A (dsp_trxconv, the product image) / 27B (dsp_trx) = 25W / 25X + src/apath.inc: the two CPU audio paths (CONTRACT.md 7.2) - 7E 0C 00 0m the
+# microphone term (after the mic gain, low-passed at 3 kHz) on DCX_REC (SPORT7 B) while keyed, 7E 0D 00 vv DCR_PLAY L (SPORT5 B) into the speaker /
+# phones / BT audio in receive with the demodulator muted by bit 1; capability bit 14 of the 7E 00 reply; debug words E000007C..7E. With both words
+# off the outputs are those of 25W / 25X (tools/apathcheck.py, check.sh step 18). 25W / 25X stay as delivered (25W = main/firmware/images/O705RX25W.LDR).
+for v in 27A:dsp_trxconv 27B:dsp_trx; do
     n=O705RX${v%%:*}
     # (no pipe: a pipe's status is that of its last command, a failing mkradio.py would leave the old file and exit 0)
     $PY "$HERE/tools/mkradio.py" "$OUT/rx/${v#*:}.ldr" -o "$OUT/radio/$n.LDR.tmp" > "$OUT/radio/$n.txt.tmp" || exit 1

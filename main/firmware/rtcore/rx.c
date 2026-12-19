@@ -261,6 +261,8 @@ int rx_allowed(uint32_t w)
         if (sub == 0x01u) return (mm <= 3u || mm == 0xFFu) && (w & 0xFFu) <= 2u;
         if (sub == 0x57u) return mm <= 3u && !(w & 0xFFu);          /* wide IQ: the IF-DSP route word 7E 57 0m 00 (never 7E 58 = the transmit route) */
         if (sub == 0x0Au) return mm == 0u && (w & 0xFFu) <= 30u;      /* 20261216v07: 7E 0A 00 gg, the BT MOD (headset mic) gain 0..30 dB (25Q) */
+        if (sub == 0x0Cu) return mm == 0u && (w & 0xFFu) <= 1u;       /* 20261219v12: 7E 0C 00 0m, the microphone to DCX_REC (IF-DSP 27A; rtcore/apath.c) */
+        if (sub == 0x0Du) return mm == 0u && (w & 0xFFu) <= 3u;       /* 20261219v12: 7E 0D 00 vv, DCR_PLAY to the speaker / the demodulator muted (27A; apath.c) */
         return sub == 0x00u || sub == 0x03u || sub == 0x09u;
     }
     return 1;
@@ -588,6 +590,7 @@ static int start(void)
     if (put(RX_OPT_7E03) != IFD_OK) log_printf("rx: 7E 03 (FM de-emphasis) not sent");
     BTR.mic_sent = 0xFF; if (BTR.route) BTR.dirty = 1;                  /* 20261216v07: the program starts at its own BT MOD gain default: ours again */
     iq_rx_started();                                                    /* M3: 7E 01 02 00 again when the IQ stream is open (rx_restart) */
+    apath_rx_started();                                                 /* 20261219v12: the CPU audio paths' 7E 0D state again (rtcore/apath.c) */
     /* 6: what was asked beyond the start block */
     if ((W.width || W.shift) && pbt(W.width, W.shift) != O705_OK) log_printf("rx: PBT %d / %d not applied", W.width, W.shift);
     if (W.sql) R.sq_open = 1;
@@ -1032,6 +1035,16 @@ int rx_iq_word(uint32_t w)
 {
     uint32_t h = w >> 16; int r;
     if (h != 0x7E00u && h != 0x7E01u && h != 0x7E03u) return O705_EINVAL;
+    if (tx_rx_busy()) return O705_ESTATE;
+    if ((r = chk()) != O705_OK) return r;
+    return put(w) == IFD_OK ? O705_OK : O705_EIO;
+}
+/* 20261219v12 (rtcore/apath.c): the CPU audio paths' words 7E 0C 00 0m / 7E 0D 00 vv (IF-DSP 27A, dsp/CONTRACT.md 7.2) in receive -
+ * through the receive guard, never while the transmitter holds the IF-DSP (then tx.c sends them: tx_ap_word) */
+int rx_ap_word(uint32_t w)
+{
+    uint32_t h = w >> 16; int r;
+    if ((h != 0x7E0Cu && h != 0x7E0Du) || !rx_allowed(w)) return O705_EINVAL;
     if (tx_rx_busy()) return O705_ESTATE;
     if ((r = chk()) != O705_OK) return r;
     return put(w) == IFD_OK ? O705_OK : O705_EIO;

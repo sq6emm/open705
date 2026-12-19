@@ -132,7 +132,7 @@ static void hw_start(void)
       rmw16(GPIO_PBDC(pt), pn, 0); rmw16(GPIO_PFC(pt), pn, HW->pfc); rmw16(GPIO_PFCE(pt), pn, HW->pfce); rmw16(GPIO_PFCAE(pt), pn, 0);
       rmw16(GPIO_PIPC(pt), 0, pn); rmw16(GPIO_PMC(pt), 0, pn); }
     REG8(STBCR8) = (uint8_t)(REG8(STBCR8) & ~0x02u); (void)REG8(STBCR8);      /* SCUX: owns the pin-sharing register */
-    REG32(SWRSR_CIM) = 0; REG32(SWRSR_CIM) = 1;
+    if (!txa_play_running()) { REG32(SWRSR_CIM) = 0; REG32(SWRSR_CIM) = 1; }   /* (20261219v12) no SCUX reset under the receive playback (txa.c) */
     REG32(SSIPMD_CIM) = 0x4101u;                    /* stock: SSIF3 / SSIF5 take BCLK / FRM from the SSIF0 pins */
     SSICRN = cr_idle(); SSIFCRN = 0xC3u; SSISRN = 0;
     dma_arm(Q.g);
@@ -147,10 +147,10 @@ static void hw_stop(void)
     if (!Q.run) return;
     dma_stop();
     SSICRN = cr_idle() & ~0x3u; SSIFCRN = 0xC0u;
-    rmw16(GPIO_PMC(2), P2_CLK, 0); rmw16(GPIO_PIPC(2), P2_CLK, 0);
+    if (!txa_play_running()) { rmw16(GPIO_PMC(2), P2_CLK, 0); rmw16(GPIO_PIPC(2), P2_CLK, 0); }   /* (20261219v12) the receive playback keeps the clock pins */
     rmw16(GPIO_PMC(HW->port), HW->pin, 0); rmw16(GPIO_PIPC(HW->port), HW->pin, 0);
-    REG8(STBCR11) = (uint8_t)(REG8(STBCR11) | STB_BITS); (void)REG8(STBCR11);
-    REG8(STBCR8) = (uint8_t)(REG8(STBCR8) | 0x02u); (void)REG8(STBCR8);
+    REG8(STBCR11) = (uint8_t)(REG8(STBCR11) | (txa_play_running() ? HW->stb : STB_BITS)); (void)REG8(STBCR11);   /* (20261219v12: the SSIF0 clock stays for the playback) */
+    if (!txa_play_running()) { REG8(STBCR8) = (uint8_t)(REG8(STBCR8) | 0x02u); (void)REG8(STBCR8); }
     Q.run = 0;
 }
 
@@ -293,6 +293,7 @@ int iq_open(const struct o705_stream_open *o)
     return O705_OK;
 }
 int iq_is_open(void) { return Q.want; }
+int iq_hw_running(void) { return Q.run; }      /* (20261219v12, txa.c: the receive playback shares the SSIF0 pins / clock with this DMA) */
 int iq_close(void)
 {
     if (!Q.want) return O705_OK;

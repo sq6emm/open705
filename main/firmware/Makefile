@@ -37,6 +37,9 @@ RT    += rtcore/gps_inc.c rtcore/ntp.c
 RT    += rtcore/spot.c
 # 20261218: the pictures of the image decoders (SSTV, WEFAX) to the SD card (O705_MSG_IMG_SAVE)
 RT    += rtcore/imgsave.c
+# 20261219v12: the transmit sample stream (CPU samples -> DCR_PLAY -> the IF-DSP modulator; the APRS branch 15f22c8) + the CPU audio paths of
+# rtcore/apath.h (FreeDV: microphone -> CPU over DCX_REC, CPU -> speaker over DCR_PLAY in receive; IF-DSP 27A words 7E 0C / 7E 0D)
+RT    += rtcore/txa.c rtcore/apath.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
 # 20261218: the continuous text / data decoders (dg/dg_dec.c + dg/dec_*.c; host tests dg/test/run.sh)
 DGOBJS += $(B)/dg/dg_dec.o $(B)/dg/dg_dec_util.o $(patsubst dg/%.c,$(B)/dg/%.o,$(wildcard dg/dec_*.c))
@@ -79,7 +82,7 @@ clean:
 # the built-in images (main/firmware/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
 imgcheck:
 	@python3 images/imgcheck.py
-$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN22AT.RBF images/O705RX25W.LDR images/O705DV13.BIN
+$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN22AT.RBF images/O705RX27A.LDR images/O705DV13.BIN
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
 .PHONY: imgcheck

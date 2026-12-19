@@ -720,7 +720,8 @@ s_bt3:
     IF NE F0 = F0 + F1
     R4 = DM(BTIDLE)             # (25O) DAX_DET2 slot 0 (Bluetooth AF) for the next frame: word 01 bits 21 / 22, word 52; keeps F0. Idle (the
     COMP(R4, R13)               #   stock bits, slot 0 = 0): 3 instructions
-    IF EQ CALL bt_out
+    IF EQ CALL bt_ap            # (27A) bt_out, behind the CPU audio paths while any of them is on (src/apath.inc: BTIDLE is held 0 then;
+                                #   no instruction more a frame while they are off)
     F1 = DM(FIXF)               # fixed factor, then level law B of word 50 byte 0, smoothed per sample [I 12fa2d: 0.99 / 0.01]
     F0 = F0 * F1
     F2 = DM(VOL)
@@ -1536,3 +1537,4 @@ rc_st:
 .include "wfm.inc"
 .include "tone.inc"
 .include "scope.inc"
+.include "apath.inc"            # (27A) the CPU audio paths 7E 0C / 7E 0D

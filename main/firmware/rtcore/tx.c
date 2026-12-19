@@ -117,7 +117,7 @@ static const uint16_t thml_level[5] = { 0, 371, 531, 598, 1023 };
 uint8_t tx_mon_keyed;                       /* v05: 0 = no monitor batch while keyed (default; global: the tests turn it on) */
 static uint32_t dsp_ms = DSP_MS;            /* v05: the word-00 refresh period (50 .. 600 ms; < DSP_DEAD) */
 #define FPGA_T_CRC 0x9565D86Du              /* 20261219v07: FPGA OWN22AT (RDS + wide IQ + DV boot buffer); OWN19T de6d816b until 20261218v48; 20261218v33: FPGA OWN19T (OWN18T + RDS in WFM); OWN18T 1b367ea5 until v31 */
-#define DSP_T_CRC  0xC6861A06u              /* 20261219v07: IF-DSP 25W (25U + wide.inc + tone squelch); 25U 1f87abe6 until 20261218v48; 20261218v17: IF-DSP 25U (25S + the 0x18 codec board variant); 20261218v13: IF-DSP 25S (FM atan2 + 300 Hz high-pass; c07758f4 20261217v09) (25Q e6370b05 until 20261217v03, 25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
+#define DSP_T_CRC  0x5891B3D8u              /* 20261219v12: IF-DSP 27A (25W + apath.inc); 25W c6861a06 until 20261219v11; 20261219v07: IF-DSP 25W (25U + wide.inc + tone squelch); 25U 1f87abe6 until 20261218v48; 20261218v17: IF-DSP 25U (25S + the 0x18 codec board variant); 20261218v13: IF-DSP 25S (FM atan2 + 300 Hz high-pass; c07758f4 20261217v09) (25Q e6370b05 until 20261217v03, 25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
 #define W_RX  0x00400902u
 #define W_TX2 0x00800902u
 #define W_TX3 0x00800912u
@@ -549,8 +549,12 @@ static int slot_of(uint32_t w)
 }
 extern int rx_allowed(uint32_t w);
 extern uint32_t rx_refused_n;
+/* 20261218 (API 0.9 + 20261218, rtcore/txa.c): the transmit sample stream - while it is open a voice key-up takes the CPU's samples */
+int  txa_is_open(void); uint32_t txa_src_word(int fm); void txa_key(int on); int txa_done(void); void txa_pump(void);
+static uint8_t txa_src;                     /* 1 = this key-up's source is the stream (7E 02 01 / 02): back to 7E 02 00 at the un-key */
 static int guard(uint32_t w)                /* the receive guard + exactly what a transmission needs, while it needs it */
 {
+    if (X.hw != HW_IDLE && (w == 0x7E020100u || w == 0x7E020200u)) return txa_src;   /* (20261218) the stream source, only for its key-up */
     uint32_t op = w >> 24;
     if (op == 0x00) {
         if (w & 0x00800000u) return X.keyok && (X.hw == HW_KEYED || X.hw == HW_SETUP || X.unkeying) && !(w & 0x00400000u);
@@ -790,6 +794,7 @@ static void give_back(int fast)
     X.bt_keyed = 0;                         /* 20261216v05 */
     if (X.scope_tx && !fast) { X.scope_tx = 0; (void)rx_scope_tx(0); }   /* v22: the transmit monitor off before the un-key words (after an interlock: below) */
     X.unkeying = 1;                         /* (keyok stays until the un-key word 00800902 is out) */
+    txa_key(0);                             /* 20261218: the CPU's transmit stream stops first (DCR_PLAY silent: the ramp falls on silence) */
     mic_blank();                            /* v15: MICBS / supplies switch back: the mic PTT line is not judged meanwhile */
     if (keyed) {
         if (X.cwdown && !fast) { if (put(X.w_tx3)) log_printf("tx: key-up word %08x NOT taken", X.w_tx3); }   /* v12: the CW key up first */
@@ -799,6 +804,7 @@ static void give_back(int fast)
          * switch. v16..v22 switched the source tone -> microphone at full RF (a step of the modulation) and cut the 3.5 ms linear ramp. */
         if (!fast) { if (put(X.w_tx2)) log_printf("tx: un-key word %08x NOT taken", X.w_tx2); pause_us(X.voice ? 10000u : 3500u); }
         if (X.tone && !fast) { if (put(W7E_SRC)) log_printf("tx: tone-off word %08x NOT taken", W7E_SRC); }   /* v16: the test tone off (v23: after the ramp) */
+        if (txa_src && !fast) { if (put(W7E_SRC)) log_printf("tx: stream-off word %08x NOT taken", W7E_SRC); txa_src = 0; }   /* 20261218 */
         rx_pins(1);
         REG32(GPIO_PSR(4)) = (uint32_t)B_SCTXS << 16;
         if (fast && put(X.w_tx2)) log_printf("tx: un-key word %08x NOT taken", X.w_tx2);
@@ -822,6 +828,7 @@ static void give_back(int fast)
         X.txbit = 0; f_freq(f, X.hz, 0); sub_tx(f, sizeof f);       /* (v14: the TX bit off: the panel asks for its keys as usual again) */
     }
     if (X.tone) { (void)put(W7E_SRC); X.tone = 0; }                 /* v17: a key-up that failed after `tx key <s> tone` set the tone source */
+    if (txa_src) { (void)put(W7E_SRC); txa_src = 0; }               /* 20261218: (an interlock / a failed key-up) the source back to the microphone */
     X.tone_arm = 0;
     X.keyok = 0;
     REG32(GPIO_PSR(4)) = (uint32_t)B_SCTXS << 16;
@@ -864,7 +871,7 @@ static int ready(char *why, int cap)        /* the checks before arming and befo
     }
     if (S.capblk) { snprintf_(why, cap, "TX blocked: transverter profile power limit 0"); return O705_TXR_BAND; }   /* 20261219: txcapx=block, every source */
     if (!rx_running() || !ifd_alive()) { snprintf_(why, cap, "the receiver is not running"); return O705_TXR_STATE; }
-    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN22AT + 25W", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
+    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN22AT + 27A", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
     if (!hmi_sub_ok || sub_link_dead() || sub_fw_open != 1 || rx_sub_version() < SUB_OPEN_V2) {     /* 20261218v13: cached (rx.c) */ snprintf_(why, cap, "the sub-CPU is not the open firmware 2.00 or later"); return O705_TXR_SUBCPU; }
     caps = rx_caps_bits();
     if (caps >= 0 && !(caps & 2)) { snprintf_(why, cap, "the IF-DSP reports no transmit (7E 00 caps %04x)", (unsigned)caps); return O705_TXR_DSP; }
@@ -956,6 +963,11 @@ static int key_up_a(void)
             X.tone_arm = 1;
             if (put(tone_req == 2 ? W7E_TWO : W7E_TONE)) { X.tone_arm = 0; return key_fail(O705_TXR_DSP, "word 7E 02 03 (test tone source) was not taken by the IF-DSP link"); }
             X.tone_arm = 0; X.tone = 1;
+        } else if (X.voice && txa_is_open()) {                     /* 20261218 (API 0.9 + 20261218): the CPU's transmit stream is the source */
+            uint32_t sw = txa_src_word(X.code == 0x0B || X.code == 0x0C);
+            if (sw == 0xFFFFFFFFu) return key_fail(O705_TXR_STATE, "the FM-frequency transmit stream needs FM");
+            txa_src = 1;
+            if (put(sw)) return key_fail(O705_TXR_DSP, "word 7E 02 01 / 02 (the transmit stream source) was not taken by the IF-DSP link");
         } else if (X.voice && put(W7E_SRC)) return key_fail(O705_TXR_DSP, "word 7E 02 00 00 (transmit source) was not taken by the IF-DSP link");
         if (X.voice && put(k7e06())) return key_fail(O705_TXR_DSP, "word 7E 06 (SSB low pass / mic blank) was not taken by the IF-DSP link");   /* v20: 23U, before the mode words */
         X.relmute = 0; X.relmute_said = 0; X.relmute_n = 0; X.relmute_lat = 0; X.relmute_log = 0; X.relmute_irq = 0;              /* (the count is per over: `tx status`, the un-key log) */
@@ -1044,6 +1056,7 @@ static int key_fin_a(void)                  /* 20261218v29: (from key_up, or onc
     pause_us(4000);
     if (X.hw != HW_KEYED) return 0;                                /* (an interlock already acted) */
     if (put(X.w_tx3)) return key_fail(O705_TXR_DSP, "key word (state 3) not taken");
+    if (txa_src) txa_key(1);                                       /* 20261218: the stream from the CPU, from the modulation-on word */
     X.w00key = X.w_tx3; X.t_w00 = ms_now();
     if (htx) { while (ms_now() - t < 11u) pause_us(500); pa_frame(ptx, 0, 0); }
     rfb_close();
@@ -1147,7 +1160,7 @@ static void drain_ka(void)                  /* 20261216v01: read what waits on t
     }
     ka_pre();
 }
-void tx_ka_hook(void) { ka_service(); if (!tx_link_main) relmute_do(0); }   /* v03: + the mic-release mute: the interrupt cannot send while a reply waits (HSK0) and the main loop may be in a long UI draw */
+void tx_ka_hook(void) { ka_service(); txa_pump(); if (!tx_link_main) relmute_do(0); }   /* v03: + the mic-release mute: the interrupt cannot send while a reply waits (HSK0) and the main loop may be in a long UI draw */
 /* 20261216v01: the transmit monitor's panorama frames (TX scope on) come periodically and take ~30 ms each on the emulated link
  * (~7 ms on the radio). A debug read started just after one was read (the window) finds none announced under its word; one started
  * anywhere else may wait behind up to two (fw-tx/txscope: monitor pass 64..96 ms, the keep-alive gap with it). With the TX scope on,
@@ -1501,6 +1514,29 @@ int tx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
     return O705_EUNKNOWN;
 }
 int tx_rx_busy(void) { return X.hw != HW_IDLE; }
+/* 20261218 (apath.c, FreeDV): a voice transmission already keyed takes the CPU's transmit stream from now on (the source word now, the
+ * DCR_PLAY stream started); 1 = the stream is the source */
+int tx_stream_join(void)
+{
+    uint32_t sw;
+    if (txa_src) return 1;
+    if (X.hw != HW_KEYED || X.unkeying || !X.voice || !txa_is_open()) return 0;
+    sw = txa_src_word(X.code == 0x0B || X.code == 0x0C);
+    if (!sw || sw == 0xFFFFFFFFu) return 0;
+    txa_src = 1;
+    if (put(sw)) { txa_src = 0; log_printf("tx: word %08x (the transmit stream source) not taken", sw); return 0; }
+    txa_key(1);
+    log_printf("tx: the CPU's transmit stream is the source from now on (%08x)", sw);
+    return 1;
+}
+/* 20261219v12 (apath.c): 1 = a voice transmission is keyed and not un-keying (the CPU audio paths may join it) */
+int tx_voice_keyed(void) { return X.hw == HW_KEYED && !X.unkeying && X.voice; }
+/* 20261219v12 (apath.c): a 7E 0C / 7E 0D word while the transmitter holds the IF-DSP (the receive guard rx_allowed admits both); 0 = sent */
+int tx_ap_word(uint32_t w)
+{
+    if (X.hw == HW_IDLE || ((w >> 16) != 0x7E0Cu && (w >> 16) != 0x7E0Du) || !rx_allowed(w)) return -1;
+    return put(w);
+}
 void tx_vfo_note(void) { if (X.hw != HW_KEYED && txflags(vfo_tx_hz()) != X.sent_flags) X.dirty = 1; }
 void tx_rx_note(uint16_t type, const uint8_t *p, int status)
 {
@@ -1714,7 +1750,7 @@ static void cw_pump(int irq)
     }
     X.in_pump = 0;
 }
-void tx_cw_pump(void) { cw_pump(0); }       /* rtcore_poll + the UI's api_sample(): never from inside a transfer of the transmitter */
+void tx_cw_pump(void) { txa_pump(); cw_pump(0); }       /* rtcore_poll + the UI's api_sample(): never from inside a transfer of the transmitter */
 static void cw_pump_irq(void) { cw_pump(1); }
 static void mic_poll(void)
 {
@@ -1907,6 +1943,8 @@ void tx_poll(void)
     if (X.hw == HW_KEYED) {
         int win;
         ka_service();                       /* v25: the FD 31 keep-alive first, independent of the monitor and the scope */
+        txa_pump();
+        if (txa_src && !X.unkeying && txa_done()) { unkey(0, 0); log_printf("tx: the transmit stream ended (eos): un-keyed"); return; }   /* 20261218: a burst ends by itself */
         if (X.btg_sent != 0xFFu && X.btg_sent != rx_bt_mic_db() && !X.unkeying && !put(W7E_BTG | rx_bt_mic_db())) X.btg_sent = (uint8_t)rx_bt_mic_db();   /* 20261216v07: MENU > Headset > Mic gain while keyed */
         mon_dump = 0;                       /* v25: keyed again: the last un-key's monitor lines are dropped (their words were reset) */
         if (X.scope_tx) drain_ka();         /* 20261216v01: frames waiting: read one at a time, keep-alive between (forwarded below) */
@@ -2253,6 +2291,9 @@ void tx_bt_set(int link, int mode, unsigned tot_s) { (void)link; (void)mode; (vo
 int tx_bt_active(void) { return 0; }
 int tx_bt_describe(char *o, int cap) { return snprintf_(o, cap, "PTT: no transmitter in this build"); }
 int tx_rx_busy(void) { return 0; }
+int tx_stream_join(void) { return 0; }
+int tx_ap_word(uint32_t w) { (void)w; return -1; }
+int tx_voice_keyed(void) { return 0; }
 void tx_vfo_note(void) { }
 void tx_rx_note(uint16_t type, const uint8_t *p, int status) { (void)type; (void)p; (void)status; }
 int tx_setting(const char *kv, int put_, char *out, int cap) { (void)put_; (void)out; (void)cap; return !strncmp(kv, "txenable", 8) ? -O705_EDENIED : 0; }
