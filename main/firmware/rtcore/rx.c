@@ -232,7 +232,7 @@ static void build(const struct rxset *s, uint32_t t[NWORDS], const uint32_t *pre
 int rx_allowed(uint32_t w)
 {
     static const uint8_t ok[] = { 0x00, 0x01, 0x02, 0x11, 0x12, 0x13, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x27, 0x30, 0x31, 0x40, 0x41, 0x42,
-                                  0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x52, 0x57, 0x58, 0x59, 0x61, 0x62, 0x6C, 0x71, 0x7E, 0xE0 };
+                                  0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x52, 0x57, 0x58, 0x59, 0x61, 0x62, 0x6C, 0x71, 0x7E, 0xAB, 0xE0 };   /* AB: wide IQ receive (rx_wide_word; AC = transmit samples is not here) */
     static const uint8_t modes[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x0A, 0x0B, 0x0C, 0x0F, 0x10 };
     uint32_t op = w >> 24, i;
     for (i = 0; i < sizeof ok && ok[i] != op; i++) { }
@@ -586,7 +586,7 @@ bad:
 static int stop(void)
 {
     if (!R.on) { if (R.rx != O705_RX_NOT_STARTED) set_rx(O705_RX_NOT_STARTED); return O705_OK; }
-    iq_rx_stopped();                                    /* M3: the SSIF5 DMA off before the DSP goes into reset */
+    iqw_rx_stopped(); iq_rx_stopped();                                    /* M3: the SSIF5 DMA off before the DSP goes into reset */
     if (ifd_alive()) { if (SC.on) put(0x6C000000u); gate(G_HOLD); dl_off(); mif_teardown(); }
     SC.on = 0;
     dsp_touched = 0;                                    /* (everything in reset, RSPI clocks off: nothing for the fault path to do) */
@@ -913,7 +913,7 @@ int rx_scope_cfg(const struct o705_scope_cfg *c)
 {
     if (c->span > 8 || c->avg > 8) return O705_EINVAL;
     if ((R.on ? S.hz : W.hz) > 25000000u && c->span > 5) return O705_ERANGE;  /* the IF window above 25 MHz (SM p76) */
-    if (c->span > 3 && !rx_wide_ok) return O705_ERANGE;         /* v08: the wide path hung the IF-DSP on the radio: off until widespan=1 */
+    if (c->span > 3 && (!rx_wide_ok || rx_wide_iq)) return O705_ERANGE;         /* v08: the wide path hung the IF-DSP on the radio: off until widespan=1 */
     SC.span = c->span; SC.avg = c->avg;
     if (!SC.on || !R.on) return O705_OK;
     if (chk() != O705_OK) return O705_EIO;
@@ -926,7 +926,7 @@ int rx_scope_open(const struct o705_stream_open *o)
     if (!R.on) return O705_ESTATE;
     if (chk() != O705_OK) return O705_EIO;
     if (S.hz > 25000000u && SC.span > 5) SC.span = 5;
-    if (SC.span > 3 && !rx_wide_ok) SC.span = 0;               /* (v08: the wide path only with widespan=1) */
+    if (SC.span > 3 && (!rx_wide_ok || rx_wide_iq)) SC.span = 0;               /* (v08: the wide path only with widespan=1) */
     SC.rate = (uint8_t)(o->rate / 10u);
     if (!scope_word()) log_printf("rx: scope word 6C not taken by the IF-DSP link: stream open all the same, sent again within 1 s");   /* (v04: v03 gave EIO and stayed closed) */
     ifd_scope_unfresh();
@@ -1004,6 +1004,22 @@ int rx_iq_word(uint32_t w)
     if (h != 0x7E00u && h != 0x7E01u && h != 0x7E03u) return O705_EINVAL;
     if (tx_rx_busy()) return O705_ESTATE;
     if ((r = chk()) != O705_OK) return r;
+    return put(w) == IFD_OK ? O705_OK : O705_EIO;
+}
+/* wide IQ (rtcore/iqw.c, docs/BANDWIDTH.md): the word AB mm gg oo that the FPGA OWN20W and the IF-DSP (src/wide.inc) take - receive only
+ * (AC, the transmit sample word, is never sent from here). While mm != 0 the FPGA's scope links carry samples: the panorama stays on
+ * the narrow spans (rx_scope_cfg / rx_scope_open refuse or clamp 4..8). */
+int rx_wide_iq;
+int rx_wide_word(uint32_t w)
+{
+    int r;
+    if ((w >> 24) != 0xABu) return O705_EINVAL;
+    if (tx_rx_busy()) return O705_ESTATE;
+    if ((r = chk()) != O705_OK) return r;
+    if (w & 0x00030000u) {
+        if (SC.span > 3) { SC.span = 3; if (SC.on) (void)scope_word(); R.state_dirty = 1; }
+        rx_wide_iq = 1;
+    } else rx_wide_iq = 0;
     return put(w) == IFD_OK ? O705_OK : O705_EIO;
 }
 int rx_cw_tone(int on, unsigned pitch_hz)   /* 0 = sent */

@@ -81,6 +81,7 @@ fw-bt|scripts/dk.sh t-fw-bt python3 -u emu/fw/test_fw_bt.py
 fw-platform|scripts/dk.sh t-fw-platform python3 -u emu/fw/test_fw_platform.py
 fw-time|scripts/dk.sh t-fw-time python3 -u emu/fw/test_fw_time.py
 fw-iq|scripts/dk.sh t-fw-iq python3 -u emu/fw/test_fw_iq.py
+fw-iqw|scripts/dk.sh t-fw-iqw python3 -u emu/fw/test_fw_iqw.py
 fw-digi|scripts/dk.sh t-fw-digi python3 -u emu/fw/test_fw_digi.py
 rel-check|scripts/dk.sh t-rel-check python3 -u emu/test_release.py
 rel-policy|docker run --rm --name o705-inst-t-rel-policy --label owner=claude --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work gcc:13 sh emu/inst/run_policy.sh

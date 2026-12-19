@@ -19,7 +19,7 @@ DRV   := ../drivers/subcpu.c ../drivers/dspfpga.c ../drivers/ifdsp.c ../drivers/
 SVC   := ../bootloader/core/util.c ../bootloader/core/sdhi.c ../bootloader/core/diskio.c ../bootloader/core/fatfs/ff.c ../bootloader/core/fatfs/ffunicode.c
 PRB   := ../probes/common/lcd.c ../probes/common/rails.c ../probes/panel/touch.c
 # M3 (docs/M3_PLAN.md WP0): IQ stream, UTC, MMU (soft-float rtcore); main/firmware/dg glue + main/digi/ library built softfp + NEON (rules at the end)
-RT    += rtcore/iq.c rtcore/utc.c rtcore/mmu.c
+RT    += rtcore/iq.c rtcore/iqw.c rtcore/datv.c rtcore/utc.c rtcore/mmu.c
 APP   += app/dgview.c app/timesync.c
 # M4 (docs/M4_PLAN.md, rtcore/ext.h): external API sessions + lease + TX ownership, CI-V engine (the USB composite: usbcon.c / usbcdc.c)
 RT    += rtcore/extport.c rtcore/civ.c rtcore/usbcdc.c
@@ -34,6 +34,7 @@ RT    += rtcore/gps_inc.c rtcore/ntp.c
 # 20261218: the spot reporter - the radio's own decodes to PSKReporter (UDP) and WSPRnet (HTTP) over the WLAN station
 RT    += rtcore/spot.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
+DATV_OBJS := $(B)/datv/dvbs_rx.o $(B)/datv/dvbs_fec.o      # main/datv: the DVB-S receiver (rule below, beside the digi library)
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
 VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel
@@ -53,8 +54,8 @@ $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h)
 $(B)/start.o: start.S
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
-$(B)/fw.elf: $(OBJS) $(DGOBJS) $(B)/libdigi.a link.ld
-	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(B)/libdigi.a -lgcc
+$(B)/fw.elf: $(OBJS) $(DGOBJS) $(DATV_OBJS) $(B)/libdigi.a link.ld
+	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(DATV_OBJS) $(B)/libdigi.a -lgcc
 $(B)/fw.bin: $(B)/fw.elf
 	$(CROSS)objcopy -O binary $< $@
 	$(CROSS)size $<
@@ -103,6 +104,9 @@ $(B)/digi/ft8/%.o: ../digi/src/owner/ft8/ft8/%.c
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIFLAGS) $(DIGIOWNW) -include ../digi/src/owner/ft8/ft8_port.h -c $< -o $@
 $(B)/digi/ft8/ft8_port.o: ../digi/src/owner/ft8/ft8_port.c
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIFLAGS) $(DIGIOWNW) -include ../digi/src/owner/ft8/ft8_port.h -c $< -o $@
+# main/datv: the DVB-S receiver (rtcore/datv.c feeds it from the wide IQ stream), built like the digi library (NEON, softfp)
+$(DATV_OBJS): $(B)/datv/%.o: ../datv/%.c ../datv/dvbs.h
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIBASE) -isystem ../digi/tools/arm_compat -I../datv -c $< -o $@
 $(B)/libdigi.a: $(DIGI_OBJS)
 	@rm -f $@; $(CROSS)ar rcs $@ $^
 $(DGOBJS): $(B)/dg/%.o: dg/%.c $(wildcard dg/*.h api/*.h ../digi/include/*.h)

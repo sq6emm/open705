@@ -3,7 +3,7 @@
 // DAC word (two's complement) = sat12(rnd(I*cos - Q*sin, P_DAC_SH)); bit-exact with ic705model.duc()
 // up to a fixed latency. Timing: in_v once per 1344 clk, fir ticks every 168 clk (from the
 // frame counter in timing.v), ce_hi = every clock.
-// Wide IQ transmit (OWN19, w_on = 1, docs/BANDWIDTH.md): the two DFX_TXIF words of a frame hold four
+// Wide IQ transmit (OWN20W, w_on = 1, docs/BANDWIDTH.md): the two DFX_TXIF words of a frame hold four
 // 8 + 8 bit samples of a 192 kS/s stream (w_l = {Q1, I1, Q0, I0}, w_r = {Q3, I3, Q2, I2}), taken with
 // w_ld; w_push (4 per frame) moves the next one into the wide FIR as x18 = sat18(s8 * w_gain <<
 // P_WT_IN_SH); w_tick (16 per frame, 4 after every push) produces the 768 kS/s samples of the FIR x4

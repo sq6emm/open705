@@ -246,7 +246,7 @@ module tb_top;
         #200 sh_cs = 1; #200 sh_drv = 0;
     endtask
 
-    reg [31:0] fpw, offw, w30, w31, aaw, w2, w3, w4; integer ncyc, txat, nofp, r1opt, rdat, w3at;
+    reg [31:0] fpw, offw, w30, w31, aaw, w2, w3, w4, w22; integer ncyc, txat, nofp, r1opt, rdat, w3at;
     // A9 debug read (disc_frame() framing, 1 us per DSPCK period): n words from addr, printed as tag
     task dbg_read(input [6:0] a, input integer n, input integer tag);
         integer k, i; reg [15:0] h; reg [31:0] v;
@@ -307,6 +307,7 @@ module tb_top;
         if ($value$plusargs("r1opt=%d", r1opt)) cmd_send(32'hA8000000 | r1opt);   // our option word A8
         cmd_send(w30);
         cmd_send(w31);
+        if ($value$plusargs("w22=%h", w22)) cmd_send(w22);   // 20261218: the demodulator word (22 0F 0F 13 = WFM: RDS on DFR_RXIF)
         if ($value$plusargs("w2=%h", w2)) cmd_send(w2);          // extra words (wide IQ: AB / AC), before the ADC starts
         if ($value$plusargs("w4=%h", w4)) cmd_send(w4);
         if (!$value$plusargs("w3at=%d", w3at)) w3at = 0;

@@ -437,6 +437,34 @@ DC-DC default `A7 55 38 15` (DCCLK1 = clk / 56: no harmonic in 160..12 m or CB, 
 docs/BIRDIES.md 4). OWN18 047e888d (370 173 B), OWN18T 618af177 (386 152 B); timing met, pin check
 PASS, suite green. VHF SINAD analysis and measurement plan: docs/VHF_SINAD.md.
 
+## OWN19T (2026-12-18, VERSION 0x46441208): the RDS baseband on DFR_RXIF in WFM
+
+`wfm_rx.v` mixes the MPX with 57 kHz and decimates it (FIR 256 /8) to 48 kS/s complex; `ic705_core.v` sends it on DFR_RXIF while the
+demodulator byte (opcode 22) is 0x0F. Model `ic705model.wfm_rds`, tests `sim/test_chains.py` (bit-exact) and `sim/test_rds.py` (top).
+Built only as the transmit image (`IC705_TX=1 quartus/build.sh`): OWN19T de6d816b, 391 842 B, 23 150 LE (94 %), 84 multipliers,
+265 504 memory bits, timing met, pin check PASS. Not run on a radio yet. `docs/WFM_RDS.md`, `docs/DAB_FEASIBILITY.md`.
+
+## OWN20W / OWN20WT (2026-12-19, VERSION 0x46441308): OWN19 (RDS) + wide IQ - never loaded on a radio
+
+The RDS change above merged with the wide IQ work (`docs/BANDWIDTH.md` 5.1):
+- wide IQ receive, word `AB mm gg oo`: the scope DDC + `wide_rx.v`, 96 / 192 / 384 kS/s continuous on DFR_SCIF / DFR_WFM;
+- wide transmit samples, word `AC 01 gg 3C` (3C is a key: any other AC word switches the path off): 192 kS/s 8 + 8 bit on
+  DFX_TXIF, FIR x4 + CIC5 x84 in `duc.v`;
+- the receiver gain stage (`rxg`: shift, then the -5 dB multiplier) in two clocks instead of one. It was the critical path:
+  with both changes in the device (98 %) five fitter seeds missed timing by 0.2..1.2 ns there. Same values on DFR_RXIF, one
+  clock later.
+
+After reset the behaviour is OWN19's (every earlier suite passes, `sim/run_all.sh` incl. `test_rds.py` and `test_wide.py`).
+
+| Image | Bytes | CRC-32 | Logic | Setup / hold slack (slow 100 C) |
+|---|---|---|---|---|
+| OWN20W | 383 003 | 30a0ce22 | 22 606 LE (92 %) | +1.442 / +0.224 ns |
+| OWN20WT (IC705_TX) | 406 267 | 29ad8f59 | 23 986 LE (97 %), 94 / 132 multipliers, 284 512 memory bits (47 %) | +0.408 / +0.212 ns |
+
+LE budget of the transmit image: OWN18T 22 602; + RDS 23 150 (the WFM / RDS branch's figure); + wide IQ alone 23 930;
+both 23 986 (638 LE free). Pin check PASS. Copies: `main/firmware/images/OWN20W.RBF` / `OWN20WT.RBF` (MANIFEST; not built
+in). Build: `fpga/quartus/build.sh`, `IC705_TX=1 fpga/quartus/build.sh` (`QSEED=n` for another fitter seed).
+
 ## Modules (`rtl/`)
 
 | File | What |
@@ -452,6 +480,7 @@ PASS, suite green. VHF SINAD analysis and measurement plan: docs/VHF_SINAD.md.
 | `cic_var.v` | serial CIC10 with run-time decimation D and shift ROM |
 | `scope_ddc.v` | scope DDC: NCO (FP + offset) -> CIC5 /21 -> CIC10 /D |
 | `scope_link.v` | scope burst/stream sender with trigger and filler pairs, 2048 FIFO |
+| `wide_rx.v` | wide IQ receive (OWN19): FIR /2 behind the scope DDC, gain, 16 / 8 bit packing, preamble, test pattern |
 | `fm_disc.v` | serial CORDIC phase discriminator + magnitude |
 | `wfm_rx.v` | wide-FM receiver: discriminator, 15 kHz audio FIR /8, level byte |
 | `fir_int.v` | polyphase interpolating FIR x8 (TX) |

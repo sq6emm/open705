@@ -11,9 +11,10 @@ pattern c:SEED of src/iq_hook.h (word k = (k + SEED) x 2654435761, all 32 bits),
   rx3     AB 03: both lines; AB 00: both back, and the 12 kS/s IQ stream (7E 01 02 00) then runs on DCX_FMT
   quiet   without AB nothing of DFR_SCIF / DFR_WFM reaches the CPU nets; no acknowledge without bit 6
   audio   the speaker audio and the status replies are the same with and without the wide stream (mode 3:
-          the samples on DFR_WFM are not read as ICOM's overload side channel)
+          SPORT4 B is fed zero words, the samples on DFR_WFM are not read as ICOM's overload side channel)
   budget  instructions per frame added while the wide stream runs
-  tx      (dsp_trx) AC 01: DFX_TXIF repeats DCR_PLAY; AC 00: back to the program's own transmit words
+  tx      (dsp_trx) AC 01 gg 3C: DFX_TXIF repeats DCR_PLAY; any other AC word: back to the program's own transmit words;
+          without the key nothing switches; dsp_rx ignores AC
 Exit 1 when a check fails."""
 import argparse
 import os
@@ -98,11 +99,19 @@ def group_audio():
 
 
 def group_tx(image):
+    rx_image = Q.IMAGE
     Q.IMAGE = image
-    r = Q.run(tcmd="300:ac010040,700:ac000040", secs=1.0, nets=(TXIF,), extra=stim((PLAY, 77)))
+    r = Q.run(tcmd="300:ac01003c,700:ac000000", secs=1.0, nets=(TXIF,), extra=stim((PLAY, 77)))
     i, k, n = run_of(r["nets"][TXIF], 77)
     Q.check(int(0.39 * 96000) <= n <= int(0.41 * 96000), "tx DFX_TXIF repeats DCR_PLAY between AC 01 and AC 00", "%d consecutive pattern words (0.4 s = 38400)" % n)
     Q.check(0xFE571001 in r["replies"] and 0xFE570001 in r["replies"], "tx acknowledges", "FE571001 and FE570001")
+    r = Q.run(tcmd="300:ac010000,400:ac01003d,500:ac0100c3", secs=0.8, nets=(TXIF,), extra=stim((PLAY, 77)))
+    Q.check(run_of(r["nets"][TXIF], 77)[2] == 0 and 0xFE571001 not in r["replies"], "tx AC without the key 3C does not switch",
+            "%d words on DFX_TXIF, none of DCR_PLAY" % len(r["nets"][TXIF]))
+    Q.IMAGE = rx_image
+    r = Q.run(tcmd="300:ac01003c", secs=0.6, nets=(TXIF,), extra=stim((PLAY, 77)))
+    Q.check(not r["nets"][TXIF] and not any(x >> 16 == 0xFE57 for x in r["replies"]), "tx the receive-only program ignores AC",
+            "%d words on DFX_TXIF, no acknowledge" % len(r["nets"][TXIF]))
 
 
 def main():

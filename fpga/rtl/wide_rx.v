@@ -1,4 +1,4 @@
-// Wide IQ receive (OWN19, docs/BANDWIDTH.md): the scope DDC's output (3.072 MHz / d, 24 bit) ->
+// Wide IQ receive (OWN20W, docs/BANDWIDTH.md): the scope DDC's output (3.072 MHz / d, 24 bit) ->
 // x18 = sat18(rnd(s >> P_WB_IN_SH)) -> compensating FIR /2 (fir_dec, coef_wb.hex) -> gain 2^g ->
 // 16-bit (modes 1, 2) or 8-bit (mode 3) samples, packed into the words of the coming 48 kHz frame:
 //   mode 1   96 kS/s  line A (DFR_SCIF) L = s0, R = s1              word = {Q16, I16}

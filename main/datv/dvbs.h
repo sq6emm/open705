@@ -140,6 +140,9 @@ typedef struct dvbs_rx {
 } dvbs_rx_t;
 
 /* rate = the code rate, or DVBS_RAUTO to search it.  Returns 0, or -1 if fs / symrate is outside 1.25 .. 8. */
+/* optional: called a few hundred times during dvbs_rx_init (the filter tables take some 10 ms on the target): a firmware feeds
+ * its watchdog here */
+extern void (*dvbs_idle)(void);
 int  dvbs_rx_init(dvbs_rx_t *r, uint32_t fs, uint32_t symrate, dvbs_rate_t rate, dvbs_ts_cb cb, void *user);
 void dvbs_rx_s8(dvbs_rx_t *r, const int8_t *iq, uint32_t npairs);
 void dvbs_rx_s16(dvbs_rx_t *r, const int16_t *iq, uint32_t npairs);

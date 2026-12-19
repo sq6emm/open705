@@ -1,4 +1,4 @@
-"""Wide IQ (OWN19, docs/BANDWIDTH.md): the word AB mm gg oo turns the scope links into a continuous
+"""Wide IQ (OWN20W, docs/BANDWIDTH.md): the word AB mm gg oo turns the scope links into a continuous
 IQ stream of 96 / 192 / 384 kS/s (2 / 4 / 8 samples per 48 kHz frame on DFR_SCIF and DFR_WFM); the word
 AC 01 gg 00 makes DFX_TXIF carry 192 kS/s 8 + 8 bit samples for the up-converter.
 
@@ -159,9 +159,9 @@ def top_run(cmd, x, words, ncyc, tag, txwords=None, txat=None):
         S.write_col(fti, 0 * k, 0 * k)
     else:
         S.write_col(fti, S32(w[0] for w in txwords), S32(w[1] for w in txwords))
-    outs = {q: S.work('widetop_%s_%s.txt' % (q, tag)) for q in ('frames', 'dac', 'boot', 'txdec')}
+    outs = {q: S.work('widetop_%s_%s.txt' % (q, tag)) for q in ('frames', 'dac', 'boot', 'txdec', 'sharc')}
     args = {'adc': fadc, 'txin': fti, 'frames': outs['frames'], 'dacout': outs['dac'], 'bootout': outs['boot'],
-            'txdec': outs['txdec'], 'fp': '%08x' % F0, 'off': '12000000', 'w30': '30000002', 'w31': '31000001',
+            'txdec': outs['txdec'], 'sharc': outs['sharc'], 'fp': '%08x' % F0, 'off': '12000000', 'w30': '30000002', 'w31': '31000001',
             'ncyc': ncyc, 'txat': ncyc - 1000 if txat is None else txat, 'adcfmt': 1}
     args.update(words)
     if txwords is not None:
@@ -186,6 +186,8 @@ def top(sim):
         ncyc = nfr * 1344 + 80000
         x = adc_comb(tones + [alias_in], amp, ncyc + 4000)
         fr, _ = top_run(cmd, x, {'w2': '%08x' % (0xAB000000 | mode << 16 | gain << 8)}, ncyc, 'm%d' % mode)
+        # the frame words of this run: copied to emu/fw/fixtures/ they are what emu/fw/test_fw_iqw.py replays through the firmware
+        open(S.work('wide_m%d.bin' % mode), 'wb').write(np.asarray(fr[:, 2:6], dtype='<u4').tobytes())
         k, data = split(fr[:, 2:6], mode)
         tag = 'top mode %d (%d kS/s, %d bit)' % (mode, fs // 1000, c['bits'])
         if k is None or len(data) * c['n'] < nfft + 40 * c['n']:
@@ -239,7 +241,7 @@ def top(sim):
     i8 = np.round(100 * np.cos(2 * np.pi * ft * n / 192e3)).astype(np.int64)
     q8 = np.round(100 * np.sin(2 * np.pi * ft * n / 192e3)).astype(np.int64)
     ncyc = nfr * 1344
-    _, outs = top_run(cmd, np.zeros(ncyc + 4000, np.int64), {'w2': 'ac012000'}, ncyc, 'tx', txwords=M.wide_tx_words(i8, q8), txat=2000)
+    _, outs = top_run(cmd, np.zeros(ncyc + 4000, np.int64), {'w2': 'ac01203c'}, ncyc, 'tx', txwords=M.wide_tx_words(i8, q8), txat=2000)
     dac = np.array([int(l) for l in open(outs['dac']) if l.strip()], dtype=np.int64)
     dac = dac - 2048                                                    # offset binary -> signed
     if len(dac) < 60000 + (1 << 16):

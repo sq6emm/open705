@@ -28,7 +28,7 @@
 /* ------------------------------------------------------------------ small math */
 static double dv_sin(double x)
 {
-    double k = x / (2 * PI); long long n = (long long)(k + (k >= 0 ? 0.5 : -0.5));
+    double k = x / (2 * PI); int n = (int)(k + (k >= 0 ? 0.5 : -0.5));   /* (int: one VFP instruction on the target; long long would call libgcc) */
     x -= (double)n * 2 * PI;                              /* -pi .. pi */
     if (x > PI / 2) x = PI - x; else if (x < -PI / 2) x = -PI - x;
     double x2 = x * x;
@@ -90,6 +90,7 @@ static void acq_restart(dvbs_rx_t *r)
     for (unsigned i = 0; i < sizeof r->hist; i++) r->hist[i] = 0;
 }
 
+void (*dvbs_idle)(void);
 int dvbs_rx_init(dvbs_rx_t *r, uint32_t fs, uint32_t symrate, dvbs_rate_t rate, dvbs_ts_cb cb, void *user)
 {
     if (!symrate || 4 * (uint64_t)fs < 5 * (uint64_t)symrate || fs > 8 * (uint64_t)symrate) return -1;
@@ -107,6 +108,7 @@ int dvbs_rx_init(dvbs_rx_t *r, uint32_t fs, uint32_t symrate, dvbs_rate_t rate, 
     double peak = 0;
     for (int pass = 0; pass < 2; pass++)
         for (unsigned p = 0; p < DVBS_MF_PHASES; p++) {
+            if (dvbs_idle) dvbs_idle();
             double sum = 0;
             for (unsigned j = 0; j < nt; j++) {
                 double k = (double)(nt - 1 - j), v = rrc((k - (double)p / DVBS_MF_PHASES - nt / 2) / sps, 0.35);
@@ -115,7 +117,7 @@ int dvbs_rx_init(dvbs_rx_t *r, uint32_t fs, uint32_t symrate, dvbs_rate_t rate, 
             }
             if (!pass && sum > peak) peak = sum;
         }
-    for (int i = 0; i < 1024; i++) { double c = 16384.0 * dv_cos(2 * PI * i / 1024.0); r->nco[i] = (int16_t)(c + (c >= 0 ? 0.5 : -0.5)); }
+    for (int i = 0; i < 1024; i++) { double c = 16384.0 * dv_cos(2 * PI * i / 1024.0); r->nco[i] = (int16_t)(c + (c >= 0 ? 0.5 : -0.5)); if (dvbs_idle && !(i & 63)) dvbs_idle(); }
     r->tper0 = (int32_t)(sps / 2 * 16777216.0 + 0.5); r->tper = r->td = r->tper0;
     r->g = 1e-7f; r->m1 = 1; r->m2 = 1.2f; r->ksoft = 6.0f; r->agc_k = 0.02f;
     r->k_front = (float)((double)symrate / fs * 4294967296.0);       /* cycles per symbol -> mixer phase step per sample */

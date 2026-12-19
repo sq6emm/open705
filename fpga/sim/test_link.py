@@ -67,7 +67,7 @@ def check_dbg(name, log, w0):
     st = r[7]
     why, ph = (st >> 25) & 7, (st >> 22) & 7
     flags = {k: (st >> b) & 1 for k, b in (('started', 21), ('ds_on', 20), ('last', 19), ('done', 18), ('fin', 17))}
-    ok = (r[0] == 0x705DF0D1 and r[1] == 0x46441208 and why == 1 and ph == 5 and all(flags.values())
+    ok = (r[0] == 0x705DF0D1 and r[1] == 0x46441308 and why == 1 and ph == 5 and all(flags.values())
           and r[10] == 0x03040008 and r[11] == w0 and (r[4] & 3) == 2 and r[14] > 0 and (r[15] >> 13) & 1)
     S.check('%s: debug read-out (ID, released at FINAL_INIT, command 03040008, first word, MCLK, PLL lock)' % name,
             ok, 'id %08x state %08x (why %d ph %d %s) cmd %08x w0 %08x mclk %08x live %08x'

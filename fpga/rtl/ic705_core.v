@@ -107,7 +107,7 @@ module ic705_core #(
     wire cw_v, tx; wire [31:0] cw; wire signed [23:0] sc_off; wire sc_off_v;
     wire [23:0] dial; wire [7:0] demod;
     wire [1:0] rt_mode; wire sc_hidden, sc_restart; wire [8:0] sc_d;
-    // wide IQ (OWN19, words AB / AC): receive mode 0..3, gain, test pattern; transmit sample mode, gain
+    // wide IQ (OWN20W, words AB / AC): receive mode 0..3, gain, test pattern; transmit sample mode, gain
     wire [1:0] wb_mode; wire [3:0] wb_gain; wire wb_pat, wb_restart, wt_mode; wire [7:0] wt_gain;
     wire wb_on = (wb_mode != 2'd0);
     cmd_snoop u_cmd (.clk(clk), .rst(rst), .dspcs_n(dspcs), .dspck(dspck), .dspr(dspr),
@@ -167,8 +167,9 @@ module ic705_core #(
 
     // ---------------- wide FM -> DFR_WFM L (+ the level word on the RXIF status nibbles)
     wire wa_v; wire signed [23:0] wa; wire [23:0] wl24; wire [7:0] wl8;
+    wire rd_v; wire signed [23:0] rd_i, rd_q;      // 20261218 (OWN19): the RDS baseband (wfm_rx.v), on DFR_RXIF in WFM
     wfm_rx u_wfm (.clk(clk), .rst(rst), .ce(adc_v), .adc(adc_x), .inc(inc_rx),
-                  .dv(wa_v), .audio(wa), .lvl24(wl24), .lvl8(wl8));
+                  .dv(wa_v), .audio(wa), .lvl24(wl24), .lvl8(wl8), .rd_v(rd_v), .rd_i(rd_i), .rd_q(rd_q));
 
     // ---------------- receive-path monitor (debug read-out words 16..31, SPEC 4.5)
     // counters since reset; min / max / peaks over windows of 2^20 clk_sys (16.3 ms), latched
@@ -311,14 +312,21 @@ module ic705_core #(
             mul_fg = (p > 42'sd8388607) ? 24'sh7FFFFF : (p < -42'sd8388608) ? 24'sh800000 : p[23:0];
         end
     endfunction
-    reg rxg_v; reg signed [23:0] rxg_i, rxg_q;
+    // (OWN20W) two clocks: the shift, then the multiplier - as one path it was the design's critical one and missed timing by
+    // 0.2..1.2 ns once the RDS and wide IQ logic filled the device to 98 %. Same values, one clock later (a frame is 1344).
+    reg rxg_v, rxs_v; reg signed [23:0] rxg_i, rxg_q, rxs_i, rxs_q;
     always @(posedge clk) begin
-        rxg_v <= rx_v;
-        if (rx_v) begin rxg_i <= mul_fg(shl_sat(rx_i, rx_g), fg); rxg_q <= mul_fg(shl_sat(rx_q, rx_g), fg); end
+        rxs_v <= rx_v; rxg_v <= rxs_v;
+        if (rx_v) begin rxs_i <= shl_sat(rx_i, rx_g); rxs_q <= shl_sat(rx_q, rx_g); end
+        if (rxs_v) begin rxg_i <= mul_fg(rxs_i, fg); rxg_q <= mul_fg(rxs_q, fg); end
     end
-    assign lk_v = tp_on ? tp_v : rxg_v;
-    wire signed [23:0] lk_i = tp_on ? tp_i : rxg_i;
-    wire signed [23:0] lk_q = tp_on ? tp_q : rxg_q;
+    // 20261218 (OWN19): while the demodulator byte (opcode 22) is WFM the receiver IQ is of no use (the WFM audio comes on
+    // DFR_WFM L): DFR_RXIF carries the RDS baseband instead (57 kHz at 0 Hz, 48 kS/s), the status nibbles stay. The IF-DSP's
+    // IQ stream to the CPU (mode 2, 12 kS/s) then carries it to the RDS decoder (main/digi/src/modes/digi_rds.c).
+    wire rd_on = (demod == `P_RD_MODE);
+    assign lk_v = tp_on ? tp_v : rd_on ? rd_v : rxg_v;
+    wire signed [23:0] lk_i = tp_on ? tp_i : rd_on ? rd_i : rxg_i;
+    wire signed [23:0] lk_q = tp_on ? tp_q : rd_on ? rd_q : rxg_q;
 
     // ---------------- links
     wire tx_v; wire [23:0] tx_i, tx_q; wire [31:0] tx_wl, tx_wr;

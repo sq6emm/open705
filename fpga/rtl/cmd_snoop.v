@@ -137,12 +137,12 @@ module cmd_snoop (
                     sc_restart <= 1'b1;
                 end
                 `P_DC_OPCODE: dc_cfg <= word[23:0];
-                // wide IQ (OWN19): AB mm gg oo receive, AC mm gg 00 transmit (ic705_params.vh)
+                // wide IQ (OWN20W): AB mm gg oo receive, AC 01 gg 3C transmit (ic705_params.vh)
                 `P_WB_OPCODE: begin
                     wb_mode <= word[17:16]; wb_gain <= word[11:8]; wb_pat <= word[0];
                     wb_restart <= (word[17:16] != wb_mode) | word[7];
                 end
-                `P_WT_OPCODE: begin wt_mode <= (word[23:16] == 8'd1); wt_gain <= word[15:8]; end
+                `P_WT_OPCODE: begin wt_mode <= (word[23:16] == 8'd1) && (word[7:0] == `P_WT_KEY); wt_gain <= word[15:8]; end   // any other AC word: off
                 // A8 bits 23..16 (OWN16): the ADC SPI write as diag's `fpga adcreplay` sends it (a88k0000 =
                 // the full list on candidate k, a8ck0000 = only the probe 14 = 80 + FF = 01). The fine-gain
                 // override that r13..OWN15 kept here is gone (the -5 dB default is fixed).
