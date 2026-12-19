@@ -426,6 +426,7 @@ int  gfx_overlay_on(void);
 /* ==== the product's additions (M1.5) ==== */
 void gfx_flush(void);                       /* the rectangles shown since the last call -> LCD_FLIP (kept while the ring is full) */
 uint16_t *gfx_canvas(void);
+void gfx_copy(uint16_t *d, const uint16_t *s, int n);   /* n pixels, 32 bytes a step when both are word aligned (the waterfall scroll, gfx_present) */
 extern uint32_t gfx_flips, gfx_flip_px;
 /* radio.c: the receiver model fed by events */
 void radio_state_event(const struct o705_state *s);
@@ -507,6 +508,7 @@ void xvtr_activate(int p);                  /* p >= 0: that TRV band (its own re
 void xvtr_sync(void);                       /* a profile edited: the display offset and txdelayx again (a profile no band any more: left) */
 int  xvtr_txdelay_ms(void);                 /* the active profile's TX delay, ms (0 = none active / off) */
 int64_t xvtr_offset_hz(int p);              /* displayed (RF) = radio dial + this */
+void xvtr_cap_sync(void);                  /* 20261219: txcapx = the active profile's limit now (sent before every key-up of the application) */
 const char *xvtr_tx_refusal(void);          /* 0 = TX allowed; else why not (the active profile's power limit) */
 int  xvtr_tx_pct(int pct);                  /* the RF power % capped by the active profile's power limit */
 int  xvtr_band_cur(void);                   /* the BAND sheet index in use: XVTR_BAND0 + p while active, else rad_band */

@@ -236,6 +236,9 @@ static void c_scope(const char *a)
         say("app: records taken %u (bad %u), frames %u, drawn %u, last drawn %u ms ago (draw %u us), waterfall lines pushed %u, LCD_FLIPs %u (%u px)",
             scope_records, scope_bad, rad_scope_frames, rad_scope_drawn, rad_scope_t_draw ? ms_now() - rad_scope_t_draw : 0u, rad_scope_us, rad_hist_lines, gfx_flips, gfx_flip_px);
         { extern uint32_t app_poll_us, app_poll_us_max, rad_3d_frames, rad_3d_px; say("app: pass %u us (longest %u us since the last `scope ui`), 3D frames %u (%u px last)", app_poll_us, app_poll_us_max, rad_3d_frames, rad_3d_px); app_poll_us_max = 0; }
+        { extern uint32_t rad_prof_us[4], rad_3d_us, rad_wf_rows; extern int rad_3d_fast;     /* 20261219: docs/WATERFALL.md */
+          say("app: scope draw us: spectrum %u waterfall %u 3D strip %u present %u; 3D surface %u us (%s), waterfall rows %u", rad_prof_us[0], rad_prof_us[1],
+              rad_prof_us[2], rad_prof_us[3], rad_3d_us, rad_3d_fast ? "fast: every frame" : "10 a second", rad_wf_rows); }
         { extern int rad_mpop, rad_mstep, rad_step; extern uint32_t rad_mpop_t, rad_mpop_opens, rad_mpop_closes, rad_mpop_timeouts, rad_mpop_resets;
           say("app: MULTI pop-up %s (last activity %d ms ago), opened %u closed %u (by the 10 s time-out %u), activity %u; MULTI step %s%d Hz (VFO step %d)", rad_mpop ? "OPEN" : "closed",
               rad_mpop ? (int)(ms_now() - rad_mpop_t) : -1, rad_mpop_opens, rad_mpop_closes, rad_mpop_timeouts, rad_mpop_resets, rad_mstep ? "" : "Auto ", rad_mstep ? rad_mstep : rad_step * 10, rad_step); }   /* v02 */

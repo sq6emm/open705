@@ -361,6 +361,7 @@ static void wfall(struct uiw *w, int full)
 {
     uint32_t h = h32(h32(2166136261u, wf_rows), (uint32_t)rad_theme);
     int n = w->h < WFH ? w->h : WFH;
+    static uint16_t gp[64]; static int gk = -1;                     /* the strip's shades (K_WF .. K_WFHI) of the theme gk */
     if (!full && h == w->sig) return;
     w->sig = h;
     if (!rad_view_can) return;
@@ -372,9 +373,18 @@ static void wfall(struct uiw *w, int full)
             uint32_t sum = 0; int mean;
             for (int i = 0; i < 256; i++) sum += b[i];
             mean = (int)(sum / 256u);
-            for (int x = 0; x < w->w; x++) {
-                int v = b[x * 256 / w->w] - mean, a = v <= 0 ? 0 : v * 16 / 50;        /* 25 dB above the row's mean = full */
-                p[x] = aa_mix(ui_pal[K_WFHI], ui_pal[K_WF], a > 16 ? 16 : a);
+            if (gk != rad_theme) {                                  /* 20261219: 64 shades (was aa_mix's 16: bands), 8-bit maths, rounded */
+                uint16_t c0 = ui_pal[K_WF], c1 = ui_pal[K_WFHI];
+                for (int i = 0; i < 64; i++) {
+                    int rd = ((c0 >> 11) * (63 - i) + (c1 >> 11) * i + 31) / 63, g = (((c0 >> 5) & 63) * (63 - i) + ((c1 >> 5) & 63) * i + 31) / 63, bl = ((c0 & 31) * (63 - i) + (c1 & 31) * i + 31) / 63;
+                    gp[i] = (uint16_t)(rd << 11 | g << 5 | bl);
+                }
+                gk = rad_theme;
+            }
+            for (int x = 0; x < w->w; x++) {                        /* 20261219: the 256 bins interpolated across the strip (no 2 px blocks) */
+                int q = x * 255 * 256 / (w->w > 1 ? w->w - 1 : 1), i = q >> 8, f = q & 255;
+                int v8 = (b[i] << 8) + (i < 255 ? (b[i + 1] - b[i]) * f : 0) - (mean << 8), a = v8 <= 0 ? 0 : v8 * 63 / (50 << 8);   /* 25 dB above the row's mean = full */
+                p[x] = gp[a > 63 ? 63 : a];
             }
         }
         if (!(r & 7)) m_radio_sample();

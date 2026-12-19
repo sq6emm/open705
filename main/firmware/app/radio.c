@@ -339,7 +339,7 @@ static struct { uint32_t arm_seq, ptt_seq, t_hb, t_arm, t_stop; int arm_mode, ar
 #define TX_HB_EVERY 150u
 const char *rad_tx_reason_text(int r)
 {
-    static const char *const t[] = { "-", "not enabled (MENU > Receiver > TX enable)", "blocked here: aviation band 108-137 MHz (MENU > Receiver > Airband TX) or no TX filter (200-390 MHz)", "PLL unlocked", "PA supply low",
+    static const char *const t[] = { "-", "not enabled (MENU > Receiver > TX enable)", "blocked here: aviation band 108-137 MHz (MENU > Receiver > Airband TX), no TX filter (200-390 MHz) or the transverter power limit 0", "PLL unlocked", "PA supply low",
                                      "PA temperature", "SWR too high", "PA current", "time-out", "sub-CPU", "lease lost (no heartbeat)", "fault",
                                      "IF-DSP (no TX / TXERR)", "not ready (receiver / mode)", "aborted" };
     return r >= 0 && r < (int)(sizeof t / sizeof t[0]) ? t[r] : "?";
@@ -377,6 +377,7 @@ static void tx_start(int tune, int src)
     ts_tx_guard();
     w = tx_why(tune);
     if (w) { rad_say("TX disabled: %s", w); return; }
+    xvtr_cap_sync();                                                /* 20261219: the RT-core's txcapx follows the profile (queued before the ARM) */
     if ((w = xvtr_tx_refusal())) { rad_say("%s", w); return; }   /* 20261218v30: the active TRV band's power limit */
     tx_arm(tune ? (int)O705_TXMODE_TUNE : (int)to_api[rad_mode]);
     tx_ptt(1, src);

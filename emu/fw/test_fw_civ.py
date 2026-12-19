@@ -397,6 +397,38 @@ def t_ptt_nofilter():
 
 
 @test
+def t_ptt_xvtr_cap():
+    """20261219: the transverter power cap applies to CI-V keyed TX too (RT-core key txcapx, RAM, set by the application with the TRV
+    band): profile 10G (IF 144 MHz) power limit 300 mW active -> txcapx=3; CI-V RF power 14 0A 0255 (100 %), 1C 00 01 -> FB, keyed at
+    3 %; limit 0 -> txcapx=block, 1C 00 01 -> FA ("transverter profile power limit 0"), nothing transmitted; the TRV band left ->
+    txcapx=0"""
+    import test_fw_tx as T
+    s, p, a1 = session(tx=True); bad = []
+    xv = lambda pwr: s.m.uc.mem_write(s.syms["ui_xv"], struct.pack("<10s2xIIiHH", b"10G", 144000, 10368000, 0, 0, pwr))
+    xv(300); T.enable(p); s.run_for(0.3)
+    s.m.call("xvtr_activate", 0); s.run_for(0.8)
+    ok(T.sget(p, "txcapx") == "txcapx=3", "10G 300 mW active: %s (want txcapx=3)" % T.sget(p, "txcapx"), bad)
+    ok(q(s, a1, civ(0x14, 0x0A, 0x02, 0x55)) == FB, "14 0A 0255", bad)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0)
+    t0 = s.m.t(); s.m.run(until=lambda: T.sctxs(s) or s.m.t() - t0 > 1.5, chunk=20000, max_seconds=600)
+    s.run_for(0.2)
+    on = [l for l in s.ram_log().splitlines() if "tx: ON " in l and " Hz band row" in l]
+    ok(r == FB and T.sctxs(s) and on and " power 3 %" in on[-1], "CI-V key-up on the TRV band: %s SCTXS %s %s" % (r.hex(), T.sctxs(s), on[-1:]), bad)
+    r = q(s, a1, civ(0x1C, 0x00, 0x00), 0.5); s.run_for(1.0)
+    ok(r == FB and not T.sctxs(s), "1C 00 00: %s" % r.hex(), bad)
+    xv(0); s.m.call("xvtr_sync"); s.run_for(0.5)
+    ok(T.sget(p, "txcapx") == "txcapx=block", "limit 0: %s (want txcapx=block)" % T.sget(p, "txcapx"), bad)
+    n = len(s.board.rfbus.ev)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0); s.run_for(0.5)
+    ok(r == FA and not T.sctxs(s) and not T.bus_ev(s, n, "SCTXS"), "limit 0: 1C 00 01 %s, SCTXS %s" % (r.hex(), T.bus_ev(s, n, "SCTXS")), bad)
+    ok("TX blocked: transverter profile power limit 0" in s.ram_log(), "no reason in the log: %s" % T.tx_lines(s)[-3:], bad)
+    s.m.call("xvtr_activate", -1); s.run_for(0.5)
+    ok(T.sget(p, "txcapx") == "txcapx=0", "TRV left: %s (want txcapx=0)" % T.sget(p, "txcapx"), bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+@test
 def t_ptt_data():
     """data mode keying (TX enabled on the aux port, 14.1 MHz): 1A 06 01 01 (USB-D FIL1) then 1C 00 01 -> FB and keyed, the key word 00 with
     bit 1 CLEAR (USB MOD) and bit 2 SET (MIC muted), word 58 = 58320000 (USB MOD 50); DTR drop -> un-keyed at once, word 58 back to 0"""

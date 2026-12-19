@@ -3248,3 +3248,20 @@ other agent's; this goes into the next image).
   and AMBER.
 - Suites on 20261218v48 (source id 41642333e153; final bc4022954d35 = + the orange palette and a comment): fw-rx 18/18, fw-input
   11/11, fw-tx 50/50, fw-state 6/6, fw-digi 32/32, fw-ui 12/12 and fw-civ 15/15 (re-run on bc4022954d35).
+
+## 2026-12-19: fw 20261218v49 - the transverter power cap for every TX source (txcapx)
+
+- New live RT-core key `txcapx=0|1..100|block` (RAM, 0 at power-up): min(power, cap) at every key-up and every TX_ARM from any
+  source (CI-V 1C, USB / WLAN / BT sessions, mic PTT, SEND input, console); `block` refuses every key-up ("TX blocked: transverter
+  profile power limit 0"). The application sets it with the TRV band (power limit mW / 100; < 100 mW = block), 0 when the band is
+  left, and again before each of its own key-ups. docs/API.md 22 (the old "CI-V keyed TX is not capped" limit removed) and 24.
+- fw-civ ptt_xvtr_cap (RED on v48: keyed at 100 %): 10G 300 mW -> txcapx=3, CI-V RF 100 % keys at 3 %; limit 0 -> block, 1C 00 01
+  FA; TRV left -> 0.
+- Suites on 20261218v49 (source id 8f6540d7ca2d): fw-tx 50/50, fw-civ 16/16, fw-input 11/11, fw-state 6/6.
+
+## 2026-12-19: fw 20261218v50 - smoother, finer waterfall and 3D scope merged (docs/WATERFALL.md)
+
+- Merge of the waterfall branch (b796691: interpolated bins, dithered colour map, frame-locked cadence, 3D at 10/s with glide; its
+  11 goldens regenerated there on v48, deliberately). No conflict with v49; no golden of mine changed.
+- Suites on 20261218v50: fw-ui 13/13 (+ wfall_perf), fw-input 11/11, fw-rx 18/18, fw-digi 32/32, fw-state 6/6, fw-boot 11/11,
+  fw-tx 50/50. Image 71 %.
