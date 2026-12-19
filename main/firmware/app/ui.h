@@ -426,6 +426,7 @@ int  gfx_overlay_on(void);
 /* ==== the product's additions (M1.5) ==== */
 void gfx_flush(void);                       /* the rectangles shown since the last call -> LCD_FLIP (kept while the ring is full) */
 uint16_t *gfx_canvas(void);
+void gfx_copy(uint16_t *d, const uint16_t *s, int n);   /* n pixels, 32 bytes a step when both are word aligned (the waterfall scroll, gfx_present) */
 extern uint32_t gfx_flips, gfx_flip_px;
 /* radio.c: the receiver model fed by events */
 void radio_state_event(const struct o705_state *s);

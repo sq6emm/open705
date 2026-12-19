@@ -14,6 +14,20 @@ static int ox, oy, ow, oh; static uint16_t okey;
 static struct { int16_t x, y, w, h; } dirty[NDIRTY];
 static int ndirty;
 uint16_t *gfx_canvas(void) { return canvas; }
+/* 20261219 (waterfall): a row copy 32 bytes a step (memcpy in util.c moves one word a loop): gfx_present and the waterfall scroll */
+__attribute__((optimize("O2"))) void gfx_copy(uint16_t *d, const uint16_t *s, int n)
+{
+    if (((((__UINTPTR_TYPE__)d) ^ ((__UINTPTR_TYPE__)s)) & 3) == 0) {
+        if (((__UINTPTR_TYPE__)d & 3) && n > 0) { *d++ = *s++; n--; }
+        {
+            uint32_t *a = (uint32_t *)(void *)d; const uint32_t *b = (const uint32_t *)(const void *)s; int k = n >> 1;
+            for (; k >= 8; k -= 8, a += 8, b += 8) { uint32_t r0 = b[0], r1 = b[1], r2 = b[2], r3 = b[3], r4 = b[4], r5 = b[5], r6 = b[6], r7 = b[7]; a[0] = r0; a[1] = r1; a[2] = r2; a[3] = r3; a[4] = r4; a[5] = r5; a[6] = r6; a[7] = r7; }
+            for (; k > 0; k--) *a++ = *b++;
+            d = (uint16_t *)(void *)a; s = (const uint16_t *)(const void *)b; n &= 1;
+        }
+    }
+    while (n-- > 0) *d++ = *s++;
+}
 
 void gfx_rect(int x, int y, int w, int h, uint16_t c)
 {
@@ -53,7 +67,7 @@ void gfx_present(int x, int y, int w, int h)
     if (x + w > LCD_W) w = LCD_W - x;
     if (y + h > LCD_H) h = LCD_H - y;
     if (w <= 0 || h <= 0 || gfx_fb != canvas) return;
-    for (int j = 0; j < h; j++) memcpy(bk + (y + j) * LCD_W + x, canvas + (y + j) * LCD_W + x, (__SIZE_TYPE__)w * 2u);
+    for (int j = 0; j < h; j++) gfx_copy(bk + (y + j) * LCD_W + x, canvas + (y + j) * LCD_W + x, w);
     if (ow) {                                                       /* the overlay where it meets this rectangle */
         int x0 = x > ox ? x : ox, x1 = x + w < ox + ow ? x + w : ox + ow, y0 = y > oy ? y : oy, y1 = y + h < oy + oh ? y + h : oy + oh;
         for (int j = y0; j < y1; j++)

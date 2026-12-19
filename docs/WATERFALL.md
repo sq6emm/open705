@@ -1,0 +1,116 @@
+# Waterfall and 3D scope: smoothness and resolution (fw 20261219v05)
+
+Owner, 2026-12-19: "the waterfall is not smooth enough - from the very beginning - and its resolution looks blocky; make it less
+blocky and smoother." This file has the measurements before and after the change, what was changed, and what a DSP / FPGA change
+could still add.
+
+## 1. Where the picture comes from
+
+- **IF-DSP** (`dsp/src/scope.inc`, our own program): command word `6C rr ss aa` (rate 10 / 20 / 30 frames a second, span, average).
+  Narrow spans 0..3 (48 / 24 / 12 / 6 kHz): a 1024-point FFT of the complex baseband (Blackman-Harris), wide spans 4..8: a 2048-point
+  FFT of the FPGA scope link. Either way the frame has **240 bins**: each bin is the max-hold of ~4.3 FFT bins (narrow), 8 bits,
+  (dBFS + 160) x 2 = 0.5 dB a unit, bin 120 = the dial. Frame = header + 60 words of 4 bins on the SPI link (reply class C).
+- **RT-core** (`main/firmware/rtcore/rx.c` scope_poll, `main/drivers/ifdsp.c`): one frame -> one `o705_scope_frame` record (240 bins)
+  in the scope stream ring (8 slots). The ring record is exactly one 256-byte slot (`_Static_assert` in `api/o705api.h`).
+- **Application** (`main/firmware/app/input.c`, `radio.c` mif_scope_frame): takes the newest frame each pass (older ones are counted
+  in `scope_records`), the floor (REF), then `ui_view_scope_frame` (`app/view.c`).
+- **Defaults**: frame rate 20 a second (`rad_scope_rate` 2, MENU "Frame rate"), 2D waterfall 10 lines a second (`wfspeed`), 3D 10 lines
+  a second (`speed3d`), 64 3D rows (`rows3d`), trace smoothing 1/4 (`smooth`), history line = average of the frames since the last
+  line (`scopeacc`), display range 60 dB (`range`), colour map classic (`wfmap`).
+- **Screens**: home screen B (`MAIN.LAY`: scope 480 x 130, style=3d - the 3D surface only), SCOPE (480 x 142, 64 px spectrum + 78 px
+  waterfall, or the 3D surface over the waterfall), DUAL (480 x 64: 34 + 30), ANALOG (480 x 48: 30 + 18). The DIGI screen's decoder
+  waterfall (`dgview.c`, 256 audio bins over 480 px, rows from the decoders) is a separate widget.
+- **Drawing**: into the canvas (`gfx_fb`), then `gfx_present(rect)` copies the rectangle into the API back buffer and queues an
+  LCD_FLIP; the RT-core copies it into the VDC5 front buffer. The application has no access to the VDC5 layers (no layer-address
+  scrolling is possible from the application; it is also not needed, see the costs below).
+
+## 2. Before (fw 20261218v47, emulator)
+
+Measured with `emu/fw/wfall_probe.py before` on the live-band rig `emu/fw/wfall_rig.py` (every frame different: noise, a keyed CW
+signal, a drifting carrier, FT8-like tones, an SSB hump), sampled every 5 ms of emulated time over 3 s. The emulator runs the image at
+8 cycles an instruction (48 MIPS: pessimistic; the radio's Cortex-A9 is several times faster), so the times are upper bounds. The
+drawing time was measured with the cycle counter (the old `rad_scope_us` had millisecond resolution and read 0).
+
+| screen | frames drawn / s | history lines / s (interval ms) | 3D surfaces / s (interval ms) | scope draw, longest (ms) | longest app pass (ms) |
+|---|---|---|---|---|---|
+| home B (3D) | 19.3 | 9.0 (100..155, 4 of 27 off by > 25 %) | **4.7 (201..256)** | 9.6 (a quarter strip) | 13.6 |
+| SCOPE 2D | **15.0** | **7.3 (130..137)** | - | **25.2** | 27.5 |
+| SCOPE 3D | 16.3 | 8.0 (117..127) | 8.3 (116..127) | 26.6 | 28.7 |
+| DUAL | 18.0 | 9.0 (106..117) | - | 16.6 | 19.1 |
+
+Why it looked blocky and jerky:
+
+- **Bins vs pixels**: 240 bins on 480 px, nearest bin (`bin_at`): every bin 2 px wide - square blocks in the waterfall, stair steps in
+  the 3D rows (the 3D comment promised interpolation, the code took the nearest bin) and in the spectrum trace.
+- **Rows**: 1 px each (no doubling), 10 lines a second - but a line was due "100 ms after the last one", checked only when a frame
+  came (every 50 ms): lines 100 / 150 ms apart in turn, and on SCOPE (frames at 15 a second) only 7.3 a second.
+- **Lost rows**: a line pushed on a frame that was not drawn (the draw throttle) was never painted.
+- **Colour map**: 256 entries, but in RGB565 the dark-blue part of the classic map (black -> 0,0,96 -> 0,40,220) has 12..28 blue
+  steps: visible bands in the noise floor. The 3D surface used 64 colours.
+- **3D rate**: home screen B drew its surface in 4 strips, one a frame, a new surface every 200 ms (4.7 a second) while the history
+  moved 10 rows a second - every new surface jumped 2 rows (~13 px at the front).
+- **SCOPE screen cost**: the spectrum trace was an anti-aliased line per pixel step (`aa_line` + `aa_px` per pixel of every steep noise
+  segment): 17 of the 25 ms; the main loop then took only 15 frames a second. The waterfall scroll (memcpy of 78 rows) was ~1.3 ms,
+  the present (the whole 142-row widget every frame) ~2 ms: copies were never the problem.
+
+## 3. What changed (app/view.c, app/gfx.c, app/dgview.c)
+
+- **Horizontal interpolation**: pixel x of a w-px widget is at bin x * 240 / w; even pixels sit exactly on a bin (a peak keeps its full
+  height, bin 120 = the centre pixel), odd pixels interpolate linearly (Q8). Used by the 2D waterfall, the spectrum trace and every
+  3D row (Q16 bin step for the trapezoid rows).
+- **Finer levels and dither**: the level is computed from the interpolated value (Q8 bin units -> 0..255); the colour map is built in
+  8-bit RGB and converted to RGB565 with the four thresholds of a 2 x 2 ordered dither (Bayer); the waterfall picks the table by the
+  pixel's column parity and the row's sequence parity (the pattern travels with the row). ~2 extra bits per channel, no bands.
+- **3D surface**: each history row's levels are computed once when it is pushed (`h3l`; again only when the display range changes);
+  128 colours (was 64); the 8 depth shades are built once per colour map (were rebuilt every row of every strip); the inner loop is
+  its own small function (`span3d`, -O2, the marker column handled apart). A full 480 x 130 surface costs ~19 ms in the emulator
+  (was ~38 ms for the 4 strips).
+- **Glide**: the history moves back continuously - the fraction of the time between two lines (`ph`) puts every history row that much
+  deeper; at slow speeds (5 / 2 / 1 lines a second) the surface slides instead of jumping.
+- **Steady cadence, locked to the DSP's frame clock**: every frame received (`scope_records`, also the ones a newer frame superseded)
+  adds the line rate to an accumulator; a line is due when it reaches the frame rate (20 frames, 10 lines = exactly every 2nd frame).
+  The 3D surface likewise every 2nd frame. Lines pushed while frames were not drawn are painted later (`wf_pend`, up to 12): none
+  lost.
+- **Home screen B**: a new surface 10 times a second in 2 strips (was 5 in 4). **Adaptive**: when a whole surface takes under 8 ms
+  (`rad_3d_fast_us`; the radio's CPU), one is drawn every frame in one pass (20 a second, the glide in half rows), back to 10 a second
+  above 10 ms. Either way the 3D costs about the same CPU share as before (~19 % of the emulator's CPU).
+- **Spectrum trace** drawn per column (the polyline from the left midpoint through the point to the right midpoint as one vertical run,
+  its two end pixels blended by coverage - Wu's result for flat pieces), the area under it filled from the run down: 7.5 ms (was 17).
+- **Present** only what changed: the spectrum alone when no waterfall row came; `gfx_copy` (32 bytes a step) for the present and the
+  scroll.
+- **DIGI decoder waterfall**: the 256 bins interpolated over the 480 px, 64 shades (was `aa_mix`'s 16).
+- Console `scope ui`: one more line - the draw time of each part (spectrum / waterfall / 3D strip / present), the last 3D surface time,
+  fast or 10 a second, waterfall rows painted.
+
+Settings kept as they were (Frame rate, wfspeed, speed3d, smooth, scopeacc, rows3d, depth3d, amp3d, wfmap, range); the defaults
+already were the best trade-off once the cadence is steady (20 frames, 10 lines a second, 60 dB, classic).
+
+## 4. After (fw 20261219v05, emulator, same rig)
+
+| screen | frames drawn / s | history lines / s (interval ms) | 3D surfaces / s (interval ms) | scope draw, longest (ms) | longest app pass (ms) |
+|---|---|---|---|---|---|
+| home B (3D) | 19.0 | 9.3 (95..156, 1 of 28 off: a frame the link lost) | **9.7 (100..155, 1 off)** | 11.0 (a half strip; 3D 9.6) | 12.3 |
+| SCOPE 2D | **19.0** | **9.7 (100..112)**, rows painted 9.3..9.7 | - | **11.3** (spectrum 7.5, waterfall 1.3, present 2.0) | 13.2 |
+| SCOPE 3D | 19.3 | 9.7 (96..107) | 9.7 (100..108) | 15.0 (3D 13.7) | 17.0 |
+| DUAL | 19.7 | 10.0 (96..107) | - | 7.0 | 9.2 |
+| home B, fast path forced (rad_3d_fast_us 60 ms) | 16.5 | 8.5 | 16 (57..69): the emulator's CPU is then full | 19 (whole surface) | 21.5 |
+
+Suite check: `fw-ui wfall_perf` (emu/fw/test_fw_ui.py) asserts these rates, the intervals, the pass lengths and the fast path.
+
+Pictures for the owner (out/waterfall/, made by `emu/fw/wfall_probe.py before|after|compare` and ffmpeg):
+`compare_<screen>.png` (before | after), `zoom_<screen>.png` (4 x, before above, after below), `before_after_<screen>.gif` (3 s at 20
+captures a second, before above, after below), `<tag>_<screen>_strip.png` (6 captures 0.25 s apart), screens main / scope2d / scope3d
+/ dual.
+
+## 5. What a DSP / FPGA change could add (not done: needs a new IF-DSP image and the coordinator's radio test)
+
+- **480 bins a frame** (one per pixel): the narrow FFT has 1024 points (46.9 Hz a point at 48 kHz), the frame carries 240 max-hold
+  groups of ~4.3 points (200 Hz). 480 groups of ~2.1 points (100 Hz) would double the real resolution at every span. Needs: `scope.inc`
+  sw_bin with 480 outputs and 120 words a frame (link time per frame doubles, still far below the frame period), a new stream format
+  `O705_SCOPE_FMT_480` with a 2-slot record (the ring record is one 256-byte slot today), the app's bins per frame as a variable.
+  The display side is ready (the interpolation maps any bin count to the width).
+- **Peak vs average groups**: max-hold groups keep weak carriers but widen the noise; a mean-of-groups option would give a smoother
+  floor (the waterfall's "grass").
+- **30 frames a second** is already possible (MENU Frame rate 30: the cadence logic handles 1.5 frames a line); the DSP's FFT slices
+  and the link have room; the main CPU then draws 30 spectra a second.
+- **Finer levels**: 0.5 dB a unit is enough for the display (60 dB over 120 units, interpolated to 256 colours).
