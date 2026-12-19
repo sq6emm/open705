@@ -2,8 +2,10 @@
  * Called by rtcore/console.c with the arguments after `digi`; returns lines separated by '\n' (each printed as one line).
  *   digi [stat]                 state, mode, UTC source, stream, decoder statistics, CPU
  *   digi <mode> [sub]           ft8 [profile 0..3] | ft4 | wspr | jt4 [A..G] | pi4 | q65 [15|30|60][A..E] | cw
+ *                               | rtty [0..3 +8] | navtex [0|1] | acars | psk31 [0..2] | sstv [16 = LSB] | wefax [0|1 = IOC 288] (20261218, dgx.h)
  *   digi off                    decoder off, IQ stream closed
  *   digi lines [n]              the newest n (default 10) decoded lines
+ *   digi msgs                   (20261218) the NAVTEX message list (id, subject, characters, errors, times seen, age)
  *   digi dial <hz>              the dial the RF frequencies of the lines refer to
  *   digi budget <us>            step budget per pass (>= 1000; adaptive x2 / x4 late in a period)
  *   digi servo on|off           the decode-dt time servo
@@ -29,6 +31,13 @@ const char *dg_u64(uint64_t v, char b[24])                       /* 20261218v30:
     while (n) b[k++] = t[--n];
     b[k] = 0;
     return b;
+}
+int dgx_fmt(char *o, int cap, const char *fmt, ...)            /* (dgx.h: the own decoders' snprintf) */
+{
+    va_list ap; int n;
+    if (cap <= 0) return 0;
+    va_start(ap, fmt); n = vsnprintf_(o, cap, fmt, ap); va_end(ap);
+    return n < 0 ? 0 : n >= cap ? cap - 1 : n;
 }
 static int eq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
 static const char *word(const char *s, char *w, int cap)        /* next blank-separated word of s into w; returns the rest */
@@ -108,6 +117,7 @@ int dg_console(const char *args, char *o, int cap)
         }
         return n;
     }
+    if (eq(w, "msgs")) return dg_x_msgs(o, cap);                 /* (20261218) the NAVTEX message list */
     if (eq(w, "dial")) { word(rest, w2, sizeof w2); v = num(w2, &ok); if (!ok) return dg_fmt(o, cap, "usage: digi dial <hz>"); dg_set_dial(v); return dg_fmt(o, cap, "digi: dial %u", v); }
     if (eq(w, "budget")) {
         word(rest, w2, sizeof w2); v = num(w2, &ok);
@@ -126,6 +136,6 @@ int dg_console(const char *args, char *o, int cap)
         dg_g.inject = eq(w2, "guard") ? 2u : 1u;
         return dg_fmt(o, cap, "digi: inject %s at the next pass", dg_g.inject == 2u ? "guard" : "fault");
     }
-    return dg_fmt(o, cap, "usage: digi [stat] | ft8 [0..3] | ft4 | wspr | jt4 [a..g] | pi4 | q65 [15|30|60][a..e] | cw | off | lines [n] | dial <hz> | "
-                          "budget <us> | servo on|off | wf on|off | inject fault|guard");
+    return dg_fmt(o, cap, "usage: digi [stat] | ft8 [0..3] | ft4 | wspr | jt4 [a..g] | pi4 | q65 [15|30|60][a..e] | cw | rtty [0..3 +8] | navtex [0|1] | acars | psk31 [0..2] | sstv [16] | wefax [0|1] | off | lines [n] | msgs |\n"
+                          "usage: digi dial <hz> | budget <us> | servo on|off | wf on|off | inject fault|guard");
 }

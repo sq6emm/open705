@@ -1,0 +1,20 @@
+# (20261218) the picture view of the image decoders (SSTV, WEFAX; app/dgview.c): the DIGI header, the picture being received (a deco
+# widget with rows=300 = the picture, scaled
+# to fit, the aspect kept; rows not yet received dark) and the keys. Opened by the SSTV / WEFAX tiles of the decoder picker or the
+# header label of DIGI in those modes; the label here = back to the line list. A finished picture is saved to \OPEN705\IMG\ (the
+# message line says so). CLR = the picture forgotten (not while one is being received).
+screen DGIMG
+label  dgm    4   0  58 22 bind=dg.mode fg=accent on=dg.mode tap=dg.mode:1 hold=dg.mode:2 font=small
+label  frq    64  0  122 22 bind=dg.freq tap=dg.band hold=dg.band:-1 font=small
+label  inf    186 0  170 22 bind=dg.info fg=dim font=small
+label  utc    356 0  120 22 bind=dg.utc align=r tap=dg.time font=small
+sep    s1     0   22 480 1
+deco   pic    0   23 480 199 rows=300
+label  msg    0   222 480 15 bind=msg fg=accent font=small
+sep    s3     0   237 480 1
+key    k1     4   238 75 32 text=BACK tap=back
+key    k2     83  238 75 32 text= bind=dg.mode tap=dg.mode hold=dg.mode:3
+key    k3     162 238 75 32 text=BAND tap=dg.band hold=dg.band:-1
+key    k4     241 238 75 32 text=CLR tap=dg.clr
+key    k5     320 238 75 32 text=TIME tap=dg.time
+key    k6     399 238 77 32 text=MENU tap=menu

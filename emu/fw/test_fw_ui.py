@@ -354,6 +354,62 @@ def t_digi():
 
 
 @test
+def t_digi_x():
+    """20261218: the own decoders on the DIGI screen - the picker's second page (MORE); PSK (index 16): 40 m 7.040, the label = PSK63; SSTV (17): LSB 7.165 and the picture view DGIMG (golden digi_picture); WEFAX (18): DWD 3855 -> USB-D 3853.1, BAND 7878.1; FT8 from the picture view = the list; ACARS (15): AM on 131.725 MHz, BAND = 131.525; RTTY (13): USB-D on the 40 m RTTY dial 7.040, the header
+    label tapped = the next profile (50 Bd), held = reverse; NAVTEX (14): USB-D 516.3 kHz (the 518 kHz carrier 1700 Hz up), BAND = the
+    next channel (490 kHz: 488.3), the label = SITOR-B; the decoder running after each choice"""
+    import rxrig
+    s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
+    U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.dg_pick(s, U.DG_IDX["RTTY"], after=1.0)
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 7040000 and a["mode"] == 11 and s.u32("dgv_running") == 1, "RTTY tile: %d Hz mode %d running %d" % (a["hz"], a["mode"], s.u32("dgv_running")), bad)
+    U.tap(s, *U.centre(4, 0, 58, 22), after=0.8)
+    ok(s.u32("dgv_rtty") == 1 and s.u32("dgv_running") == 1, "RTTY label tapped: profile %d running %d" % (s.u32("dgv_rtty"), s.u32("dgv_running")), bad)
+    U.long_tap(s, *U.centre(4, 0, 58, 22), after=0.8)
+    ok(s.u32("dgv_rtty") == 9 and s.u32("dgv_running") == 1, "RTTY label held: reverse (profile %d) running %d" % (s.u32("dgv_rtty"), s.u32("dgv_running")), bad)
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.dg_pick(s, U.DG_IDX["NAVTEX"], after=1.0)
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 516300 and a["mode"] == 11 and s.u32("dgv_running") == 1, "NAVTEX tile: %d Hz mode %d running %d" % (a["hz"], a["mode"], s.u32("dgv_running")), bad)
+    U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)
+    ok(rxrig.app_state(s)["hz"] == 488300, "BAND: NAVTEX 490 kHz channel %d" % rxrig.app_state(s)["hz"], bad)
+    U.tap(s, *U.centre(4, 0, 58, 22), after=0.8)
+    ok(s.u32("dgv_navtex") == 1 and s.u32("dgv_running") == 1, "NAVTEX label: SITOR-B %d running %d" % (s.u32("dgv_navtex"), s.u32("dgv_running")), bad)
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.dg_pick(s, U.DG_IDX["ACARS"], after=1.0)     # ACARS: AM on 131.725 MHz, BAND = 131.525
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 131725000 and a["mode"] == 2 and s.u32("dgv_running") == 1, "ACARS tile: %d Hz mode %d (want AM = 2) running %d" % (a["hz"], a["mode"], s.u32("dgv_running")), bad)
+    U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)
+    ok(rxrig.app_state(s)["hz"] == 131525000, "BAND: ACARS 131.525 %d" % rxrig.app_state(s)["hz"], bad)
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.dg_pick(s, U.DG_IDX["PSK"], after=1.0)    # PSK: off band -> 40 m 7.040 USB-D; the label = PSK63
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 7040000 and a["mode"] == 11 and s.u32("dgv_running") == 1, "PSK tile: %d Hz mode %d running %d" % (a["hz"], a["mode"], s.u32("dgv_running")), bad)
+    U.tap(s, *U.centre(4, 0, 58, 22), after=0.8)
+    ok(s.u32("dgv_psk") == 1 and s.u32("dgv_running") == 1, "PSK label: PSK63 %d running %d" % (s.u32("dgv_psk"), s.u32("dgv_running")), bad)
+    # SSTV (17): 40 m 7.165 in LSB (API LSB = 0), the picture view (DGIMG) waiting for a VIS; the label = back to the list
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.dg_pick(s, U.DG_IDX["SSTV"], after=1.0)
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 7165000 and a["mode"] == 0 and s.u32("dgv_running") == 1 and s.u32("ui_cur") == U.SC["DGIMG"],
+       "SSTV tile: %d Hz mode %d running %d screen %d" % (a["hz"], a["mode"], s.u32("dgv_running"), s.u32("ui_cur")), bad)
+    s.run_for(MSG_GONE)
+    golden(s, "digi_picture", bad, res, mask=((356, 0, 124, 22),))
+    U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)                          # BAND: 20 m 14.230, USB-D (SSTV above 10 MHz)
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 14230000 and a["mode"] == 11 and s.u32("dgv_running") == 1, "SSTV BAND: %d Hz mode %d running %d" % (a["hz"], a["mode"], s.u32("dgv_running")), bad)
+    U.tap(s, *U.centre(4, 0, 58, 22), after=0.8)
+    ok(s.u32("ui_cur") == U.SC["DIGI"] and s.u32("dgv_running") == 1, "SSTV label: the list (screen %d)" % s.u32("ui_cur"), bad)
+    # WEFAX (18): DWD 3855 kHz -> the USB-D dial 3853.1; BAND = 7880 -> 7878.1
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.dg_pick(s, U.DG_IDX["WEFAX"], after=1.0)
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 3853100 and a["mode"] == 11 and s.u32("ui_cur") == U.SC["DGIMG"], "WEFAX tile: %d Hz mode %d screen %d" % (a["hz"], a["mode"], s.u32("ui_cur")), bad)
+    U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)
+    ok(rxrig.app_state(s)["hz"] == 7878100, "BAND: WEFAX 7880 %d" % rxrig.app_state(s)["hz"], bad)
+    U.tap(s, *U.DG_MODEKEY, after=0.5); U.dg_pick(s, U.DG_IDX["FT8"], after=1.0)      # FT8 from the picture view: the list again
+    ok(s.u32("ui_cur") == U.SC["DIGI"] and s.u32("dgv_running") == 1, "FT8 from the picture view: screen %d" % s.u32("ui_cur"), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+
+
+@test
 def t_kbd():
     """20261216v04: the on-screen keyboard (KBD.LAY) of every MENU text field, by touch. MENU > WLAN, Mode station:
     SSID opens the keyboard (title, "0/32", the letters page, SHIFT 123 CLR); "Ham-Shack 5" typed (SHIFT = one capital, 123 for the

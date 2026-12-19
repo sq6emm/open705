@@ -113,6 +113,7 @@ enum o705_msg_type {
     O705_MSG_SETTINGS_IMPORT= 0x0507,   /* M1  o705_path       (\OPEN705\RADIO.CFG -> EEPROM block, optional, confirm screen) */
     O705_MSG_SUB_UPDATE     = 0x0508,   /*     o705_sub_update */
     O705_MSG_TIME_OFFER     = 0x0509,   /* 0.9 o705_time_offer (a UTC the application measured: DCF77 / e-CzasPL) */
+    O705_MSG_IMG_SAVE       = 0x050A,   /* 20261218 o705_img_save (in-chip only: a decoded picture -> \OPEN705\IMG\<prefix>nnnn.BMP, in the background) */
 
     /* RT-core -> application 0x80xx */
     O705_MSG_ACK            = 0x8000,   /* o705_ack */
@@ -449,6 +450,13 @@ _Static_assert(sizeof(struct o705_utc) == 8, "o705_utc");
  * else EINVAL. The selector decides whether it becomes the base (ACK OK either way: the offer is recorded for the status keys). */
 struct o705_time_offer { uint32_t unix_s; uint16_t ms; uint8_t source; uint8_t quality; uint32_t at_ms; } __attribute__((packed));
 _Static_assert(sizeof(struct o705_time_offer) == 12, "o705_time_offer");
+/* IMG_SAVE (20261218, the image decoders SSTV / WEFAX of main/firmware/dg): RGB565 pixels at addr (the decoder arena
+ * 0x20700000..0x208FFFFF only), w x h; the RT-core writes them as a 24-bit BMP \OPEN705\IMG\<prefix><nnnn>.BMP (prefix 1..5 of A-Z 0-9,
+ * nnnn the first free 0001..9999) a few rows a main-loop pass; the pixels must stay put until the log line "img: saved .." (about
+ * 1 s). ACK OK = started; EBUSY a save running; ESTATE no SD card; EINVAL outside the arena / a bad prefix. Refused to external
+ * sessions (an address).*/
+struct o705_img_save { uint32_t addr; uint16_t w, h; char prefix[8]; } __attribute__((packed));
+_Static_assert(sizeof(struct o705_img_save) == 16, "o705_img_save");
 _Static_assert(sizeof(struct o705_time) == 8, "o705_time");
 
 #endif

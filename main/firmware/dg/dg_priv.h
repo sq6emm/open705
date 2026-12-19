@@ -9,6 +9,7 @@
 #include "digi_cw.h"
 #include "digi_deframe.h"
 #include "digi_mem.h"
+#include "dgx.h"
 
 #define DG_LINES        64u                 /* line ring (BSS) */
 #define DG_WF_ROWS      4u                  /* waterfall rows waiting for dg_wf_take */
@@ -42,6 +43,7 @@ struct dg_g {
     /* decoder */
     struct dg_work *w;
     digi_pdec_t *pd; digi_cw_t *cw;
+    union dgx_any *x;                       /* 20261218: the own stream decoder (DG_IS_X modes) in the arena slot, else 0 */
     digi_fe_t *fe; digi_wf_t *wf; digi_queue_t *q;
     uint32_t arena_bytes;
     uint32_t budget_us, dec_t0_ms; uint8_t decoding, rsv2[3];
@@ -66,6 +68,7 @@ extern struct dg_g dg_g;
 #define DG_SG(v) ((v) < 0 ? "-" : "+"), (int)((v) < 0 ? -(v) : (v))    /* "%s%d" with an explicit sign (snprintf_ has no %+d) */
 int  dg_fmt(char *o, int cap, const char *fmt, ...);   /* main/bootloader/core/util.c snprintf_ (the only libc of the image) */
 const char *dg_u64(uint64_t v, char b[24]);              /* 20261218v30: decimal text of a 64-bit value (snprintf_ has no %llu) */
+int  dg_x_msgs(char *o, int cap);                       /* dg.c (20261218): `digi msgs`, the NAVTEX message list */
 const char *dg_mode_name(int mode);
 /* dg_time.c */
 int  dg_time_ms_of_day(uint32_t *ms_of_day);           /* 1 = UTC known: ms of day now */

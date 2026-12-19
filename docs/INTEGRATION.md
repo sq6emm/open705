@@ -26,3 +26,6 @@ Unicorn itself: the harness injects undef / svc / bkpt / data-abort / prefetch-a
 harness hooks `ccnt_ret` and returns a virtual 384 MHz cycle count (`Machine.cycles`).
 `Machine.run(until=callable, max_seconds=...)` runs until the callable returns true; it can be
 called repeatedly (state is kept), so a host-side script can pump the machine.
+
+> **Decoders (20261218):** the integration of the decoders is main/digi/INTEGRATION.md; the own stream decoders of the product
+> firmware (RTTY, NAVTEX, ACARS, PSK, SSTV, WEFAX), the continuous-decoder pattern and the picture view are its section 7a.

@@ -609,6 +609,346 @@ def t_cw():
     return dict(passed=not bad, bad=bad, tones=res, lines=len(L.seen), stats={k: v for k, v in d.items() if k != "raw"})
 
 
+# ================================================================ 20261218: the own stream decoders (main/firmware/dg/dgx*.c) - signals of
+# known content from emu/fw/dgxgen.py (pure Python, seeded; the generator checked against minimodem / multimon-ng in a container)
+import dgxgen as X
+DG_RTTY, DG_NAVTEX, DG_ACARS, DG_PSK31, DG_SSTV, DG_WEFAX = 14, 15, 16, 17, 18, 19   # (dg.h: after the dg_dec.c modes DG_OLIVIA 8 .. DG_AX25 13)
+
+
+class XStream(Stream):
+    """a finite signal (12 kS/s IQ pairs) instead of the period fixtures: sample k at UTC u0 + k / 12000, zeros after the end"""
+    def __init__(self, s, pairs, u_start_ms):
+        self.s = s; self.per = 15000; self.fx = None; self.px = pairs
+        self.u0 = u_start_ms; self.t0 = s.m.t()
+        self.n = 0; self.seq = 0; self.skip = set(); self.pushed = 0; self.hold = 0
+        self.head = struct.unpack("<I", s.m.mem(IQ + 16, 4))[0]
+        self.cal_t = s.m.t(); self.cal_ms = s.m.call("ms_now")
+
+    def set_pairs(self, n):
+        k = n * 600; p = self.px; L = len(p)
+        return [p[k + j] if k + j < L else (0, 0) for j in range(600)]
+
+    def secs(self): return len(self.px) / 12000.0
+
+
+def xsetup(mode, sub, pairs, boot_settle=2.5):
+    """boot, UTC by TIME_SET, the decoder on, the signal streamed from now"""
+    s = tb.session(); bad = []
+    run_until_t(s, s.m.t() + boot_settle)
+    st = XStream(s, pairs, DAY0 * 1000 + 12 * 3600 * 1000)
+    ok(time_set(s, st.utc_ms()) == F.OK, "TIME_SET", bad)
+    r = s.m.call("dg_start", mode, sub)
+    ok(r == 0, "dg_start %d %d: %d" % (mode, sub, r - (1 << 32) if r >> 31 else r), bad)
+    return s, st, bad
+
+
+def xrun(mode, sub, pairs, extra_s=3.0):
+    s, st, bad = xsetup(mode, sub, pairs)
+    L = Lines(s); w0 = time.time()
+    st.run(st.secs() + extra_s); L.poll()
+    return s, st, bad, L, time.time() - w0
+
+
+def char_ratio(sent, got):
+    """character similarity of the decoded text to the sent one (difflib ratio over the texts with single spaces: 1 - ~CER)"""
+    import difflib
+    return difflib.SequenceMatcher(None, " ".join(sent.split()), " ".join(got.split()), autojunk=False).ratio()
+
+
+def words_cover(sent, got):
+    """share of the sent words found in the decoded text (as a multiset, in any order)"""
+    from collections import Counter
+    a, b = Counter(sent.split()), Counter(got.split())
+    return sum(min(v, b[k]) for k, v in a.items()) / max(1, sum(a.values()))
+
+
+def x_common(s, bad, d, pass_us=25000):
+    """the CPU budget: no dg_poll pass over pass_us (the main loop keeps feeding: rtcore/tick.c late_tick 80 ms), no fault"""
+    ok(d.get("faults") == 0 and d.get("reinits") == 0, "faults %s" % d, bad)
+    ok(d.get("pass_max_us", 1 << 30) < pass_us, "longest dg_poll pass %s us >= %d" % (d.get("pass_max_us"), pass_us), bad)
+    ok(s.wdt_reset_at is None, "watchdog reset", bad)
+    tb.common(s, bad)
+
+
+def rtty_case(snr, cover_min, baud=45.45, shift=170.0, sub=0, fc=1500.0, exact=False):
+    audio = X.rtty(X.RTTY_TEXT, baud=baud, shift=shift, fc=fc, snr_db=snr, seed=int(snr * 10) + 7)
+    s, st, bad, L, wall = xrun(DG_RTTY, sub, G.iq12(audio))
+    got = [x for x in L.seen if x["mode"] == "rtty"]
+    text = " ".join(x["text"] for x in got)
+    cov = char_ratio(X.RTTY_TEXT, text); wcov = words_cover(X.RTTY_TEXT, text)
+    ok(got, "no rtty lines (%s)" % L.other[-4:], bad)
+    if exact: ok(" ".join(X.RTTY_TEXT.split()) == " ".join(text.split()), "text %r" % text, bad)
+    ok(cov >= cover_min, "characters %.0f %% (words %.0f %%) %r" % (cov * 100, wcov * 100, text), bad)
+    ok(all(abs(x["freq"] - fc) < 15 for x in got), "audio Hz %s" % [x["freq"] for x in got], bad)
+    if snr >= 5: ok(all(abs(x["snr"] - snr) <= 3 for x in got), "SNR %s (sent %+d dB)" % ([x["snr"] for x in got], snr), bad)
+    ok(all(x["aux"] == int(round(baud * 100)) for x in got), "aux (baud x 100) %s" % [x["aux"] for x in got], bad)
+    cons = console(s, "digi lines 4", "digi stat")
+    ok("rtty" in cons["digi lines 4"] and "mode rtty" in cons["digi stat"], "console %s" % cons, bad)
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, chars=round(cov, 3), words=round(wcov, 2), lines=[(x["snr"], x["freq"], x["text"]) for x in got], wall_s=round(wall),
+                stats={k: v for k, v in d.items() if k != "raw"})
+
+@test
+def t_rtty():
+    """RTTY 45.45 Bd / 170 Hz at +10 dB (2500 Hz): the whole text exactly (lines at CR LF / word wrap), the audio frequency within 15 Hz,
+    SNR within 3 dB, aux = 4545, the console's `digi lines` / `digi stat`; the longest pass under 25 ms"""
+    return rtty_case(10, 1.0, exact=True)
+
+@test
+def t_rtty_weak():
+    """RTTY 45.45 / 170 at -6 dB (2500 Hz; minimodem copies about as well): character similarity >= 80 % (minimodem copies about as well; the words are 60..85 %)"""
+    return rtty_case(-6, 0.8)
+
+@test
+def t_rtty_850():
+    """RTTY 50 Bd / 850 Hz (sub 2, the DWD weather profile) at +5 dB, tones at 1800 +- 425 Hz: character similarity >= 98 %"""
+    return rtty_case(5, 0.98, baud=50, shift=850, sub=2, fc=1800.0)
+
+
+def navtex_case(snr, ratio_min, exact=False):
+    audio = X.navtex(snr_db=snr, seed=int(snr * 10) + 11)
+    s, st, bad, L, wall = xrun(DG_NAVTEX, 0, G.iq12(audio))
+    got = [x for x in L.seen if x["mode"] == "navtex"]
+    texts = [x["text"] for x in got]
+    (id1, body1), (id2, body2) = X.NAVTEX_MSGS
+    hdr = [t for t in texts if t.startswith("ZCZC ")]
+    want_hdr = ["ZCZC %s navigational warning" % id1, "ZCZC %s navigational warning (repeat)" % id1, "ZCZC %s weather forecast" % id2]
+    ok(hdr == want_hdr, "headers %s" % hdr, bad)
+    def body(mid):                                            # the lines after the header of mid (the first copy) up to its NNNN
+        i = texts.index("ZCZC %s" % mid + (" navigational warning" if mid == id1 else " weather forecast")) if any(t.startswith("ZCZC " + mid) for t in texts) else -1
+        if i < 0: return "", ""
+        out = []
+        for t in texts[i + 1:]:
+            if t.startswith("NNNN"): return " ".join(out), t
+            out.append(t)
+        return " ".join(out), ""
+    res = {}
+    for mid, b in ((id1, body1), (id2, body2)):
+        txt, end = body(mid); r = char_ratio(b.replace("\r\n", " "), txt); res[mid] = (round(r, 3), end)
+        if exact: ok(" ".join(b.split()) == txt and end.startswith("NNNN %s " % mid) and end.endswith(" ch 0 err"), "%s: %r / %r" % (mid, txt, end), bad)
+        ok(r >= ratio_min, "%s: characters %.0f %% %r" % (mid, r * 100, txt), bad)
+    ok(all(abs(x["freq"] - 1700) < 15 for x in got), "audio Hz %s" % [x["freq"] for x in got], bad)
+    cons = console(s, "digi msgs")["digi msgs"]
+    ok(re.search(r"%s weather forecast: \d+ ch \d+ err, seen 1" % id2, cons) and re.search(r"%s navigational warning: \d+ ch \d+ err, seen 2" % id1, cons),
+       "digi msgs %r" % cons, bad)
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, bodies=res, lines=texts, msgs=cons, wall_s=round(wall), stats={k: v for k, v in d.items() if k != "raw"})
+
+@test
+def t_navtex():
+    """NAVTEX (SITOR-B FEC, 100 Bd / 170 Hz at 1700 Hz audio = the 518 kHz carrier on the USB-D dial 516.3 kHz) at +10 dB: two messages,
+    the first sent twice: the headers "ZCZC SA42 navigational warning", the repeat marked and not shown again, "ZCZC SE07 weather
+    forecast"; the texts exact, NNNN with 0 errors; `digi msgs` lists both (SA42 seen twice)"""
+    return navtex_case(10, 1.0, exact=True)
+
+@test
+def t_navtex_weak():
+    """NAVTEX at -3 dB (2500 Hz): the three headers, the message texts >= 97 % of the characters"""
+    return navtex_case(-3, 0.97)
+
+
+def acars_expect(m):
+    """the lines dgx_acars.c makes of an ACARS_MSGS entry: the header line, then the text (CR LF breaks, 38 characters a line)"""
+    reg = m["reg"].lstrip("."); lab = m["label"].replace("\x7f", "d")
+    if m["bid"].isdigit(): head = "%s %s %s %s" % (reg, m["flight"], lab, m["msn"])
+    else: head = "%s %s %s up" % (reg, lab, m["bid"])
+    body = []
+    for part in m["text"].replace("\r\n", "\n").split("\n"):
+        while part: body.append(part[:38]); part = part[38:]
+    return [head] + body
+
+
+def acars_case(snr, need, seed=5):
+    msgs = X.ACARS_MSGS
+    pairs = X.acars_iq([X.acars_frame(**m) for m in msgs], snr_db=snr, seed=seed)
+    s, st, bad, L, wall = xrun(DG_ACARS, 0, pairs, extra_s=1.0)
+    got = [x["text"] for x in L.seen if x["mode"] == "acars"]
+    found = 0
+    for m in msgs:
+        e = acars_expect(m)
+        if e[0] in got:
+            i = got.index(e[0])
+            ok(got[i:i + len(e)] == e, "block %s: %s (want %s)" % (e[0], got[i:i + len(e)], e), bad)
+            found += 1
+    known = set(l for m in msgs for l in acars_expect(m))
+    ok(all(g in known for g in got), "lines that were not sent: %s" % [g for g in got if g not in known], bad)
+    ok(found >= need, "%d of %d blocks (need %d): %s (%s)" % (found, len(msgs), need, got, L.other[-3:]), bad)
+    aux = [x["aux"] for x in L.seen if x["mode"] == "acars"]
+    ok(all(a in (0x4831, 0x355A, 0x5F64) for a in aux), "aux (the label) %s" % aux, bad)
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, blocks=found, lines=got, wall_s=round(wall), stats={k: v for k, v in d.items() if k != "raw"})
+
+@test
+def t_acars():
+    """ACARS from the IQ (AM, the carrier 250 Hz off the dial, MSK 2400 bit/s, audio SNR +20 dB in 2500 Hz): the three blocks (two
+    downlinks with message number / flight id / text, one uplink "_d" without text), every line exact, nothing else; aux = the label"""
+    return acars_case(20, 3)
+
+@test
+def t_acars_weak():
+    """ACARS at +11 dB (about the threshold of the one-bit differential detector: 15 of 18 blocks on the host): >= 2 of the 3 blocks,
+    exact (the BCS lets no wrong block through)"""
+    return acars_case(11, 2, seed=41)
+
+
+def psk_case(snr, ratio_min, sub=0, baud=31.25, fc=1000.0, exact=False, df=3.0):
+    audio = X.psk(X.PSK_TEXT, baud=baud, fc=fc, snr_db=snr, seed=int(snr * 10) + 23, df=df)
+    s, st, bad, L, wall = xrun(DG_PSK31, sub, G.iq12(audio))
+    got = [x for x in L.seen if x["mode"] == "psk31"]
+    text = " ".join(x["text"] for x in got)
+    r = char_ratio(X.PSK_TEXT, text)
+    ok(got, "no psk31 lines (%s)" % L.other[-4:], bad)
+    if exact: ok(" ".join(X.PSK_TEXT.split()) == " ".join(text.split()), "text %r" % text, bad)
+    ok(r >= ratio_min, "characters %.0f %% %r" % (r * 100, text), bad)
+    ok(all(abs(x["freq"] - fc - df) < 4 for x in got), "audio Hz %s (sent %.0f)" % ([x["freq"] for x in got], fc + df), bad)
+    ok(all(x["aux"] == int(round(baud * 100)) for x in got), "aux %s" % [x["aux"] for x in got], bad)
+    if snr >= 5: ok(all(abs(x["snr"] - snr) <= 3 for x in got), "SNR %s (sent %+d dB)" % ([x["snr"] for x in got], snr), bad)
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, chars=round(r, 3), lines=[(x["snr"], x["freq"], x["text"]) for x in got], wall_s=round(wall),
+                stats={k: v for k, v in d.items() if k != "raw"})
+
+@test
+def t_psk31():
+    """PSK31 at +10 dB, the transmitter 3 Hz off 1000 Hz (AFC): the text exactly (incl. the 10-bit varicodes of Z and ?), freq within 4 Hz,
+    SNR within 3 dB, aux = 3125"""
+    return psk_case(10, 1.0, exact=True)
+
+@test
+def t_psk31_weak():
+    """PSK31 at -9 dB (2500 Hz; about 1 dB above the usual limit of the mode; the first word or two go by before the lock): >= 90 % of the characters"""
+    return psk_case(-9, 0.9)
+
+@test
+def t_psk63_125():
+    """PSK63 at 0 dB on 1700 Hz and PSK125 at +3 dB on 1200 Hz (sub 1 / 2): the text exactly each"""
+    a = psk_case(0, 1.0, sub=1, baud=62.5, fc=1700.0, exact=True, df=0.0)
+    b = psk_case(3, 1.0, sub=2, baud=125.0, fc=1200.0, exact=True, df=0.0)
+    return dict(passed=a["passed"] and b["passed"], bad=a["bad"] + b["bad"], psk63=a, psk125=b)
+
+
+# ---- the image decoders: the picture in the image's memory (dg_img) against the reference, the BMP the RT-core saved on the card
+def img_session(mode, sub, pairs):
+    import testlib, svcemu
+    card = svcemu.SDCard(testlib.mk_sd({}, size_mb=64))
+    s = tb.session(card=card); bad = []
+    run_until_t(s, s.m.t() + 2.5)
+    st = XStream(s, pairs, DAY0 * 1000 + 12 * 3600 * 1000)
+    ok(time_set(s, st.utc_ms()) == F.OK, "TIME_SET", bad)
+    r = s.m.call("dg_start", mode, sub)
+    ok(r == 0, "dg_start %d %d: %d" % (mode, sub, r), bad)
+    return s, st, bad, card
+
+
+def img_read(s):
+    """dg_img (dgx.h dgx_img_t): px, w, h, rows, done, busy, seq -> (w, h, rows, done, [[(r, g, b)]])"""
+    a = s.syms["dg_img"]
+    px, w, h, rows, done = struct.unpack("<IHHHB", s.m.mem(a, 11))
+    raw = s.m.mem(px, w * max(rows, 1) * 2) if px and w else b""
+    out = []
+    for y in range(rows):
+        row = []
+        for x in range(w):
+            c = raw[(y * w + x) * 2] | raw[(y * w + x) * 2 + 1] << 8
+            row.append(((c >> 8) & 0xF8, (c >> 3) & 0xFC, (c << 3) & 0xF8))
+        out.append(row)
+    return w, h, rows, done, out
+
+
+def card_file(card, path):
+    """a file of the emulated SD card (mtools in the tools container), None when absent"""
+    import tempfile, subprocess, testlib
+    d = tempfile.mkdtemp(); img = os.path.join(d, "sd.img"); out = os.path.join(d, "f")
+    open(img, "wb").write(bytes(card.img))
+    r = subprocess.run(["mcopy", "-n", "-i", testlib._mi(img), "::" + path, out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return open(out, "rb").read() if r.returncode == 0 and os.path.exists(out) else None
+
+
+def bmp_check(data, w, h, pic, bad, name):
+    """a 24-bit bottom-up BMP of w x h whose pixels are the picture's (RGB565 widened: within 8)"""
+    ok(data is not None and data[:2] == b"BM", "%s: no BMP on the card" % name, bad)
+    if not data or data[:2] != b"BM": return
+    off, bw, bh, bpp = struct.unpack("<I", data[10:14])[0], struct.unpack("<i", data[18:22])[0], struct.unpack("<i", data[22:26])[0], struct.unpack("<H", data[28:30])[0]
+    ok(bw == w and bh == h and bpp == 24, "%s: BMP %dx%d %d bit (want %dx%d 24)" % (name, bw, bh, bpp, w, h), bad)
+    stride = (w * 3 + 3) & ~3; worst = 0
+    for y in range(0, h, max(1, h // 16)):
+        for x in range(0, w, max(1, w // 16)):
+            o = off + (h - 1 - y) * stride + x * 3
+            b, g, r = data[o], data[o + 1], data[o + 2]
+            pr, pg, pb = pic[y][x]
+            worst = max(worst, abs(r - pr), abs(g - pg), abs(b - pb))
+    ok(worst <= 8, "%s: BMP pixels differ from the picture by up to %d" % (name, worst), bad)
+
+
+def pic_error(got, ref, rows):
+    e = [0.0, 0.0, 0.0]; n = 0
+    for y in range(rows):
+        for x in range(len(ref[0])):
+            for c in range(3): e[c] += abs(got[y][x][c] - ref[y][x][c])
+            n += 1
+    return [round(v / max(1, n), 1) for v in e]
+
+
+def sstv_case(mode, snr, ppm, err_max, sub=0):
+    vis, W, H = X.SSTV_MODES[mode][:3]
+    f, ref = X.sstv_freqs(mode)
+    pairs = X.fm_iq(f, snr_db=snr, clock_ppm=ppm, seed=int(snr) + 3, tail_s=2.0)
+    s, st, bad, card = img_session(DG_SSTV, sub, pairs)
+    L = Lines(s); w0 = time.time()
+    st.run(st.secs() + 3.0); L.poll()
+    got = [x["text"] for x in L.seen if x["mode"] == "sstv"]
+    name = [m[1] for m in (("M1", "Martin M1"), ("M2", "Martin M2"), ("S1", "Scottie S1"), ("S2", "Scottie S2"), ("R36", "Robot 36"),
+                           ("R72", "Robot 72"), ("PD90", "PD90"), ("PD120", "PD120")) if m[0] == mode][0]
+    ok(got[:2] == ["SSTV %s (VIS %d)" % (name, vis), "SSTV %s done, %d rows" % (name, H)], "lines %s" % got, bad)
+    w, h, rows, done, pic = img_read(s)
+    ok(w == W and h == H and rows == H and done == 1, "picture %dx%d rows %d done %d" % (w, h, rows, done), bad)
+    err = pic_error(pic, ref, min(rows, H)) if rows else [255, 255, 255]
+    ok(max(err) <= err_max, "mean abs error per channel %s (max %d)" % (err, err_max), bad)
+    s.run_for(3.0)
+    ok(any("img: saved /OPEN705/IMG/SSTV0001.BMP" in l for l in s.ram_log().splitlines()), "no 'img: saved' log line", bad)
+    if rows: bmp_check(card_file(card, "/OPEN705/IMG/SSTV0001.BMP"), W, H, pic, bad, "SSTV0001.BMP")
+    pu = s.u32("imgsave_us_max")
+    ok(pu < 30000, "imgsave_poll took %d us" % pu, bad)
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, lines=got, error=err, imgsave_us_max=pu, wall_s=round(time.time() - w0),
+                stats={k: v for k, v in d.items() if k != "raw"})
+
+@test
+def t_sstv_m1():
+    """SSTV Martin M1 (VIS 44) from the IQ at +15 dB (2500 Hz), the transmitter's clock 60 ppm fast (slant): the VIS line, the whole
+    picture (320 x 256, done), mean abs error per channel <= 25 against the reference (colour bars, ramp, checkerboard); the RT-core
+    saved \\OPEN705\\IMG\\SSTV0001.BMP (24 bit, the same pixels); imgsave_poll short"""
+    return sstv_case("M1", 15, 60, 25)
+
+@test
+def t_sstv_r36():
+    """SSTV Robot 36 (VIS 8, YCrCb, chroma every other line) at +12 dB, the clock 80 ppm slow: the whole picture (320 x 240), mean abs
+    error <= 60 (noise: the 44 ms chroma lines; at +30 dB the host decoder is at 10 / 6 / 15)"""
+    return sstv_case("R36", 12, -80, 60)
+
+@test
+def t_wefax():
+    """WEFAX (120 lines a minute, IOC 576) from the IQ at +15 dB: start tone, phasing, the chart (160 lines = 80 rows of 904), the stop
+    tone ends it; mean abs error <= 25 (grey levels 0..255) against the chart; saved as \\OPEN705\\IMG\\WEFAX0001.BMP"""
+    chart = X.wefax_chart()
+    pairs = X.fm_iq(X.wefax_freqs(chart), snr_db=15.0, lead_s=3.0, tail_s=3.0, seed=17)
+    s, st, bad, card = img_session(DG_WEFAX, 0, pairs)
+    L = Lines(s); w0 = time.time()
+    st.run(st.secs() + 3.0); L.poll()
+    got = [x["text"] for x in L.seen if x["mode"] == "wefax"]
+    ok(got[:3] == ["WEFAX start IOC 576", "WEFAX phasing", "WEFAX picture"] and len(got) == 4 and got[3].startswith("WEFAX done, ") and
+       got[3].endswith("(stop tone)"), "lines %s" % got, bad)
+    w, h, rows, done, pic = img_read(s)
+    ok(w == 904 and rows >= 78 and done == 1, "picture %dx%d rows %d done %d" % (w, h, rows, done), bad)
+    ref = [[(int((chart[2 * y][x] + chart[2 * y + 1][x]) / 2 * 252),) * 3 for x in range(904)] for y in range(min(rows, 79))]
+    err = pic_error(pic, ref, min(rows, 79)) if rows else [255]
+    ok(max(err) <= 25, "mean abs error %s" % err, bad)
+    s.run_for(3.0)
+    ok(any("img: saved /OPEN705/IMG/WEFAX0001.BMP" in l for l in s.ram_log().splitlines()), "no 'img: saved' log line", bad)
+    if rows: bmp_check(card_file(card, "/OPEN705/IMG/WEFAX0001.BMP"), 904, rows, pic, bad, "WEFAX0001.BMP")
+    d = stats(s); x_common(s, bad, d)
+    return dict(passed=not bad, bad=bad, lines=got, error=err, wall_s=round(time.time() - w0), stats={k: v for k, v in d.items() if k != "raw"})
+
+
 # ================================================================ 20261218: spot reporting (rtcore/spot.c) - PSKReporter (UDP / IPFIX) and
 # WSPRnet (HTTP POST) of the radio's own decodes over the WLAN station of the emulator's network model (emu/diag/models/cc3120_net.py:
 # nothing leaves the harness; report.pskreporter.info / wsprnet.org are names of the model's DNS table)

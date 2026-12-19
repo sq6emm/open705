@@ -21,7 +21,7 @@ import test_m_ifdsp as ti
 import test_m_radio as tr
 
 # screens (main/firmware/app/ui.h enum order)
-SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17, DGMODE=18, DGSUB=19)   # (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
+SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17, DGMODE=18, DGSUB=19, DGIMG=20)   # (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
 SC_NAME = {v: k for k, v in SC.items()}
 K_PBT, K_MULTI, K_RIT, K_MENU, K_AFPUSH, K_CALL, K_VOX, K_FUNCTION, K_MSCOPE, K_QUICK, K_EXIT, K_SPEECH, K_AUTOTUNE, K_SCAN, K_MPAD, K_XFC = range(16)
 STATIONS = ((7075000, -73.0), (7080000, -60.0))
@@ -88,6 +88,12 @@ def key(s, bit, hold=0.3, after=0.5):
 def tap(s, x, y, hold=0.2, after=0.4):
     s.board.touch.touch(x, y); s.run_for(hold); s.board.touch.release(); s.run_for(after)
 def long_tap(s, x, y, after=0.5): tap(s, x, y, hold=1.0, after=after)
+def dg_pick(s, i, after=0.8):
+    """the decoder picker (DGMODE, open): MORE until the page of index i is shown, then its tile"""
+    for _ in range(4):
+        if s.u32("rad_sel") // DG_PAGE == i // DG_PAGE: break
+        tap(s, *DG_PAGEKEY, after=0.3)
+    tap(s, *DG_TILE[i % DG_PAGE], after=after)
 def dial(s, n, after=0.4): s.board.mtu.rotate(1, n); s.run_for(after)
 def _enc(s, ch, n, per=1, after=0.3):
     for i in range(abs(n) * per): s.board.enc_step(ch, 1 if n > 0 else -1); s.run_for(0.01)
@@ -120,7 +126,13 @@ MAIN_BANDT = (24, 50)                               # the band target ("7" of 7.
 MAIN_MODE, MAIN_FIL = centre(336, 26, 64, 44), centre(404, 26, 64, 44)
 BAND_TILE = [centre(8 + 94 * (b % 5), 84 + 47 * (b // 5), 88, 44) for b in range(19)]   # (20261218v30: 4 rows; 15..18 = the transverter bands)
 MODE_TILE = [centre(8 + 117 * (m % 4), 84 + 63 * (m // 4), 111, 57) for m in range(11)]   # MODE.LAY (20261218: 4 x 3, tile 10 = USB-D)
-DG_TILE = [centre(8 + 94 * (m % 5), 40 + 93 * (m // 5), 88, 87) for m in range(7)]     # DGMODE.LAY (20261218): FT8 FT4 WSPR JT4 PI4 / Q65 CW
+DG_PAGE = 10                                                                              # DGMODE.LAY tiles a page (20261218: paged, MORE key k4)
+DG_TILE = [centre(8 + 94 * (m % 5), 40 + 93 * (m // 5), 88, 87) for m in range(DG_PAGE)]   # DGMODE.LAY (20261218): the 10 tiles of the page shown
+DG_PAGEKEY = centre(320, 238, 156, 32)                                                    # DGMODE.LAY k4: MORE n/2 = the next page
+DG_N = 19                                                                                 # decoders in the picker: FT8 .. MFSK | DSC POCSAG AX.25 RTTY NAVTEX ACARS PSK SSTV WEFAX
+# DG_IDX: the picker index of a decoder (dg.h DG_* - DG_FT8)
+DG_IDX = dict(FT8=0, FT4=1, WSPR=2, JT4=3, PI4=4, Q65=5, CW=6, OLIVIA=7, CONTESTIA=8, MFSK=9, DSC=10, POCSAG=11, AX25=12,
+              RTTY=13, NAVTEX=14, ACARS=15, PSK=16, SSTV=17, WEFAX=18)
 DG_SUB = [centre(8 + 94 * (i if i < 3 else i - 3 if i < 7 else i - 7), 30 + 68 * (0 if i < 3 else 1 if i < 7 else 2), 88, 62) for i in range(12)]   # DGSUB.LAY (v27): 15A-C 30A-D 60A-E
 DG_MODEKEY = centre(83, 238, 75, 32)                                                                   # DIGI.LAY k2: the decoder picker     # LSB USB CW CW-R RTTY / RTTY-R AM FM WFM DV
 FIL_TILE = [centre(8 + 157 * f, 84, 150, 180) for f in range(3)]                         # FIL1 FIL2 FIL3

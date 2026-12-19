@@ -243,6 +243,7 @@ static int h_stream_close(struct cmd *c)
 static int h_scope_cfg(struct cmd *c) { return rx_scope_cfg((const void *)c->p); }
 static int h_time_set(struct cmd *c) { return utc_set((const void *)c->p); }                        /* M3 */
 static int h_time_offer(struct cmd *c) { return utc_offer_msg((const void *)c->p); }                 /* 0.9: DCF77 / e-CzasPL from the application */
+static int h_img_save(struct cmd *c) { return imgsave_cmd((const void *)c->p); }                     /* 20261218: rtcore/imgsave.c */
 static int h_set_cw(struct cmd *c) { return cw_set((const void *)c->p); }
 
 /* receiver commands: rx.c */
@@ -278,6 +279,7 @@ static const struct { uint16_t type, len; handler fn; } table[] = {
     { O705_MSG_REBOOT_BL, 0, h_reboot_bl },
     { O705_MSG_TIME_SET, sizeof(struct o705_time), h_time_set },                                    /* M3: rtcore/utc.c */
     { O705_MSG_TIME_OFFER, sizeof(struct o705_time_offer), h_time_offer },                          /* 0.9: rtcore/utc.c */
+    { O705_MSG_IMG_SAVE, sizeof(struct o705_img_save), h_img_save },                                /* 20261218: rtcore/imgsave.c */
     { O705_MSG_SETTINGS_GET, sizeof(struct o705_setting), h_settings_get },
     { O705_MSG_SETTINGS_PUT, sizeof(struct o705_setting), h_settings_put },
     { O705_MSG_SETTINGS_EXPORT, sizeof(struct o705_path), h_notimpl },
@@ -396,6 +398,6 @@ void rtcore_poll(void)
     PROF(RT_P_TX, tx_poll());
     PROF(RT_P_CW, cw_poll());
     PROF(RT_P_POWER, power_poll());
-    PROF(RT_P_IQ, iq_poll()); PROF(RT_P_UTC, { utc_poll(); gps_poll(); ntp_poll(); spot_poll(); });   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
+    PROF(RT_P_IQ, iq_poll()); PROF(RT_P_UTC, { utc_poll(); gps_poll(); ntp_poll(); spot_poll(); imgsave_poll(); });   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
     api_clock_ms = ms_now();
 }

@@ -188,6 +188,7 @@ static int denied(uint16_t t)
     case O705_MSG_SETTINGS_PUT: case O705_MSG_SETTINGS_EXPORT: case O705_MSG_SETTINGS_IMPORT: case O705_MSG_POWER_OFF:
     case O705_MSG_REBOOT_BL: case O705_MSG_SUB_UPDATE: case O705_MSG_LCD_FLIP: case O705_MSG_BACKLIGHT: case O705_MSG_LED:
     case O705_MSG_BEEP: case O705_MSG_STREAM_OPEN: case O705_MSG_STREAM_CLOSE: case O705_MSG_SCOPE_CFG: case O705_MSG_SET_CW:
+    case O705_MSG_IMG_SAVE:                         /* (20261218: an address in the application's memory) */
         return 1;
     }
     return 0;

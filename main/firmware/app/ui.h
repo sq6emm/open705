@@ -77,7 +77,7 @@ enum { F_SMALL, F_LABEL, F_BIG, F_DIGL, F_DIGM, F_DIGS, F_HUGE, F_SEGL, F_SEGM, 
 enum { K_BG, K_TEXT, K_DIM, K_LINE, K_ACCENT, K_CYAN, K_KEY, K_KEYB, K_SCOPE, K_WF, K_HZ, K_BARBG, K_FILL, K_SHADE, K_SEL, K_WFHI, K_KEYON, K_CUR, K_N };   /* (K_CUR, v08: the current value of a choice list) */
 #define UI_NONE  (-1)                      /* colour: not drawn */
 #define UI_RGB   0x10000                   /* colour: UI_RGB | rgb565 = a literal colour */
-enum { SC_MAIN, SC_SCOPE, SC_ANALOG, SC_DUAL, SC_BAND, SC_MENU, SC_XVTR, SC_FREQ, SC_GROUP, SC_EDIT, SC_CHOICE, SC_POPUP, SC_FUNC, SC_MPOP, SC_DIGI, SC_KBD, SC_MODE, SC_FIL, SC_DGMODE, SC_DGSUB, SC_N };   /* (20261218: SC_MODE / SC_FIL the mode and filter pickers of home screen B) */   /* (M3: SC_DIGI the decoder screen, dgview.c; 20261216v04: SC_KBD the keyboard of the text fields, menu.c) */
+enum { SC_MAIN, SC_SCOPE, SC_ANALOG, SC_DUAL, SC_BAND, SC_MENU, SC_XVTR, SC_FREQ, SC_GROUP, SC_EDIT, SC_CHOICE, SC_POPUP, SC_FUNC, SC_MPOP, SC_DIGI, SC_KBD, SC_MODE, SC_FIL, SC_DGMODE, SC_DGSUB, SC_DGIMG, SC_N };   /* (20261218: SC_DGIMG the picture view of SSTV / WEFAX, dgview.c) */   /* (20261218: SC_MODE / SC_FIL the mode and filter pickers of home screen B) */   /* (M3: SC_DIGI the decoder screen, dgview.c; 20261216v04: SC_KBD the keyboard of the text fields, menu.c) */
 /* (SC_POPUP is not a screen: the knob popup's layout, drawn over the screen shown; v24: SC_FUNC = the FUNCTION key's tiles, SC_MPOP =
  * the MULTI pop-up - not a screen either: drawn over the screen shown like the knob popup) */
 #define UI_MAXW 56                          /* widgets a screen */

@@ -337,6 +337,53 @@ only prepares (table above); the transmission itself is `tx ...` of the transmit
 protections (`m_tx.c`, `m_txmod.h:1-5`), started by the operator at the time `digi tx` printed. Any console line but
 `digi ...` ends decoding, like `lftime` (and frees the arena for `audio rec`, `ic553`, the RAM test: `MEMORY_PLAN.md` 3).
 
+## 7a. The own stream decoders of the product firmware (20261218: `main/firmware/dg/dgx*.c`, GPL-3)
+
+RTTY, NAVTEX / SITOR-B, ACARS, PSK31 / 63 / 125, SSTV and WEFAX are not in this library: they are own code in
+`main/firmware/dg/` (`dgx.h`), written after the published standards (ITA2, CCIR 476 / ITU-R M.476 + M.625 + M.540, ARINC 618,
+the G3PLX varicode, the SSTV mode timings, the WMO radiofax practice), nothing ported. They share two patterns that a new decoder
+(another agent's Olivia, DSC, ...) should reuse.
+
+**The continuous decoder pattern.** A decoder is a plain C struct in the arena slot (`union dgx_any` in `dgx.h`; `dg.c` puts it
+at the start of `digi_mem_acquire(DIGI_FT8)`'s slot, ~2 MB) with three functions:
+
+    int  dgx_<m>_init(dgx_<m>_t *d, int sub, [dgx_img_t *img,] digi_result_fn fn, void *user);   /* 0 or DIGI_ERR_ARG */
+    void dgx_<m>_feed(dgx_<m>_t *d, const int16_t *pcm, uint32_t n);      /* audio: 8 kS/s USB of the front end, or */
+    void dgx_<m>_feed(dgx_<m>_t *d, const int32_t *iq, uint32_t npairs);  /* IQ: 12 kS/s pairs (I, Q) of stream mode 2, 0 Hz = the dial */
+
+- All the work happens in feed, sample by sample (no step function, no thread): the cost of a `dg_poll` pass is proportional to
+  the signal pumped (at most `DG_SETS_PASS` = 4 sets = 200 ms of IQ a pass). Measured longest passes in the emulator (192 MIPS):
+  RTTY 6.3 ms, NAVTEX 7.3, ACARS 6.4, PSK31 6.3, SSTV 9.4, WEFAX 8.4 ms (FT8 / CW: 6.3 / 7.4) - the front end and the waterfall
+  included; the RT-core's late-tick limit is 80 ms.
+- Results go to the library's queue: `fn = digi_queue_put, user = &queue` (`dgx_emit` / `dgx_text_*` build a `digi_result_t`);
+  `dg.c` drains it into the line ring (`dg_lines`, the `=DIGI <mode> ...` log line, the DIGI list) exactly as the period decoders'.
+  freq = audio Hz, snr = dB in 2500 Hz, aux = mode specific (RTTY / PSK: baud x 100, ACARS: the label, SSTV: the VIS code).
+- Text decoders use `dgx_text_t`: a line at CR / LF, at 38 characters on a word boundary, or after an idle time; lines of mostly
+  `*` (errors) are dropped.
+- Squelch: the decoders print nothing without a signal (FSK / PSK: the spectrum's search lock + a quality measure; ACARS: the
+  BCS; SSTV: a VIS; WEFAX: an APT tone or 20 s of a smooth FM signal).
+- Glue in `dg.c`: a `DG_*` mode in `dg.h` (`DG_IS_X`), its name in `mode_names`, a case in `x_init` / `x_feed_audio` /
+  `x_feed_iq`, the sub check in `dg_start`; `rtcore/spot.c` reports only the modes its `mode_name()` knows (FT8 FT4 WSPR JT4 PI4
+  Q65): a new mode is never spotted unless added there.
+- Tests: a generator of known content in `emu/fw/dgxgen.py` (pure Python, seeded, no stored fixtures; checked against a
+  reference decoder in a container where one exists: minimodem for RTTY, acarsdec's own recording for ACARS), the IQ streamed
+  into the ring by `XStream` (`emu/fw/test_fw_digi.py`); a host runner `emu/fw/dgx_host.c` (gcc:13) for quick sweeps.
+
+**The image view.** A decoder that makes pictures takes a `dgx_img_t *` (`dgx.h`, `dgx_img.c`): `dgx_img_begin(im, w, h,
+title)`, `dgx_img_row(im, y, r, g, b, n)` (n pixels scaled to w; RGB565 in the arena after the decoder, up to 1024 x 800),
+`dgx_img_end(im)`. `dgx_fmd_t` is the shared FM tone demodulator (IQ -> instantaneous frequency). The rest is generic:
+`dg_image()` (dg.h) gives the view the picture; `ui/DGIMG.LAY` (a `deco` widget with `rows=300` = the picture, scaled to fit)
+shows it (the SSTV / WEFAX tiles open it, the header label switches between it and the line list); when `done` is set `dg.c`
+asks the RT-core to save it (`O705_MSG_IMG_SAVE`, docs/API.md 22): `\OPEN705\IMG\<prefix>nnnn.BMP`, 24-bit, written a few rows
+a main-loop pass. A new image decoder adds its mode to `is_img()` (dgview.c) and its prefix in `img_autosave()` (dg.c).
+
+**Signal paths and their limits.** The IQ the decoders get is stream mode 2: 12 kS/s complex, flat +-4.5 kHz (-3 dB at 5.6 kHz),
+0 Hz = the sub-CPU's tuning word = the dial [the AM / FM / LSB centre being the dial too: to verify on the radio]. Enough for
+ACARS (AM: the envelope; the MSK audio is 1.2 .. 2.4 kHz, the whole double sideband fits) and for SSTV / WEFAX (taken from the
+IQ, not the 8 kS/s audio: 12 kS/s FM demodulation, LSB = conj). An FM channel (APRS: 3 kHz deviation + 2.2 kHz tones, Carson
+~10.4 kHz) only just fits: the outer Bessel lines above 5.6 kHz are cut; stream mode 3 (48 kS/s, the receiver's channel filter)
+would be the clean path for it.
+
 ## 8. Open questions
 
 For the diag owner: MMU / D-cache (who owns the page table, which sections cached; `MEMORY_PLAN.md` 4); the arena range

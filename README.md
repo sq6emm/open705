@@ -22,7 +22,9 @@ It also has digital-mode decoders on board, a touch UI, WLAN, USB and Bluetooth.
 - **Receive and transmit:** SSB, CW (with keyer and break-in), AM, FM and data modes (USB-D: wide filter, AGC fast, NB / NR
   off, transmit from USB audio only). All bands; transmit at any frequency, with a warning outside the amateur bands.
 - **Split, RIT / dTX and XFC**, also over CI-V (WSJT-X "Split Operation: Rig" works).
-- **Built-in digital decoders:** FT8, FT4, WSPR, JT4, Q65 (sub-modes 15A-C, 30A-D, 60A-E), PI4, CW.
+- **Built-in digital decoders:** FT8, FT4, WSPR, JT4, Q65 (sub-modes 15A-C, 30A-D, 60A-E), PI4, CW, RTTY (45 / 50 / 75 Bd),
+  NAVTEX / SITOR-B (with the message list), ACARS (VHF airband, AM), PSK31 / 63 / 125, SSTV (Martin, Scottie, Robot, PD) and
+  WEFAX weather fax. SSTV and fax pictures are shown on their own view and saved to the SD card as BMP.
 - **Spot reporting** over WLAN: decodes to PSKReporter, WSPR decodes to WSPRnet (MENU > Spots; call entered by hand,
   locator from GPS or entered by hand; off by default).
 - **Clock:** UTC from GPS, NTP over WLAN, or the DCF77 and e-CzasPL time signals (MENU > Time).
@@ -122,7 +124,7 @@ FPGA and `dsp/` on the IF-DSP. The rest is host-side: emulator, tools, build scr
 | `main/diag/` | main CPU | diagnostics firmware: every hardware function with PASS / FAIL / SKIP |
 | `main/installer/` | main CPU | the installer that package A / B carries |
 | `main/drivers/` | main CPU | drivers shared by the firmware, the diagnostics and the installer (sub-CPU link and programmer, DSP/FPGA boot, RF bus, I²C) |
-| `main/digi/` | main CPU | digital-mode library (FT8, FT4, WSPR, JT4, Q65, PI4, CW, time signals) |
+| `main/digi/` | main CPU | digital-mode library (FT8, FT4, WSPR, JT4, Q65, PI4, CW, time signals); RTTY, NAVTEX, ACARS, PSK, SSTV, WEFAX are in `main/firmware/dg/dgx*.c` |
 | `main/probes/` | main CPU | small hardware probes run from the bootloader console |
 | `main/fonts/` | (data) | the Nunito UI font, rasterized at build time |
 | `sub/` | sub-CPU (STM32L0) | sub-CPU firmware, its bootloader, the programmer the main CPU runs, models and tests |

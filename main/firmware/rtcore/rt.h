@@ -186,6 +186,8 @@ int  iq_console(const char *args, char *o, int cap);   /* `iq stat|...` lines ('
 void utc_init(void);
 int  utc_set(const struct o705_time *t);    /* TIME_SET: an O705_* status */
 int  utc_offer_msg(const struct o705_time_offer *o);   /* 0.9 TIME_OFFER (DCF77 / e-CzasPL): an O705_* status */
+int  imgsave_cmd(const struct o705_img_save *m);   /* 20261218 IMG_SAVE (rtcore/imgsave.c): an O705_* status */
+void imgsave_poll(void);                    /* the save in the background, a few rows a pass */
 void utc_poll(void);                        /* 1 Hz: RTC re-read / quality */
 int  utc_console(const char *args, char *o, int cap);
 /* mmu.c (WP1): flat map + D-cache, enabled once after confirm() (MMU=0 build: never) */

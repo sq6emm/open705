@@ -1,6 +1,7 @@
 # Decoder picker of the DIGI screen (owner 2026-12-18: the MODE key shows the decoder in use and opens this list, as MODE everywhere).
-# 10 tiles a page (the decoder in use marked; 20261218: paged, MORE = the next page - FT8 .. MFSK and the decoders that follow). Tap = that decoder and back to DIGI (the new decoder starts there); MODE again, EXIT = closed;
-# MULTI moves, push = take. Q65's tile shows the period / submode in use (changed on the DIGI header label).
+# 10 tiles a page (the decoder in use marked; 20261218: paged, MORE = the next page - 19 decoders on 2 pages: FT8 .. MFSK, then DSC POCSAG AX.25
+# RTTY NAVTEX ACARS PSK SSTV WEFAX). Tap = that decoder and back to DIGI (the new decoder starts there); MODE again, EXIT = closed;
+# MULTI moves, push = take. Q65's tile shows the period / submode in use, RTTY's the profile, NAVTEX's NAVTEX / SITOR-B (changed on the DIGI header label).
 screen DGMODE
 label  dgm    4   0  58 22 bind=dg.mode fg=accent font=small
 label  frq    64  0  122 22 bind=dg.freq font=small

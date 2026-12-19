@@ -370,7 +370,7 @@ differ on purpose: a key the RT-core answers itself never reaches the store. IF-
 | `TIME_SET` | `o705_time {unix_s, ms 0..999, source, rsv}`; source 2 MANUAL or 3 DECODES (the decode-dt servo), else EINVAL. `main/firmware/rtcore/utc.c` |
 | `api_utc_get(struct o705_utc *)` | `{unix_s, ms, source (0 none, 1 RTC, 2 manual, 3 decodes, 4 GPS), quality 0..100}`; 1 = known. The RT-core keeps a base (`api_utc_base`), the call extrapolates it with the RT-core ms clock (no RT-core call) |
 | `main/firmware/dg/dg.h` | the decoders' interface for the UI: `dg_start(mode, sub)`, `dg_stop`, `dg_poll` (main loop), `dg_lines(out, max, since_seq)` with `struct dg_line {utc_s, snr, dt_cs, audio_hz, rf_hz, mode, text[40], seq}`, `dg_status`, `dg_wf_take(row[256])`, `dg_console`, `dg_fault`, `dg_band_dial(mode, band_row)`. main/firmware/dg and main/digi/ are built softfp + NEON; app/ may include dg.h; dg/ includes only api/ + main/digi/ headers (`make boundary`); tick.o / tx.o must stay VFP-free (`make vfpcheck`) |
-| console | `digi [stat] \| ft8\|ft4\|wspr\|jt4\|pi4\|q65\|cw \| off`, `iq stat`, `utc` |
+| console | `digi [stat] \| ft8\|ft4\|wspr\|jt4\|pi4\|q65\|cw\|rtty\|navtex\|acars\|psk31\|sstv\|wefax [sub] \| off \| lines [n] \| msgs`, `iq stat`, `utc` (20261218: the own decoders and `digi msgs`, section 22) |
 
 ### 14.1 M3 platform and UI (WP1)
 
@@ -596,3 +596,27 @@ up to 500 ms, minimum 10 ms", then "full transverter operation; transverters are
 | decoders / spots | the DIGI decoders' dial (`dg_set_dial`, now 64 bit like `dg_line.rf_hz` and `dg_status.dial_hz`) is the RF dial while a TRV band is active: the decode lines and WSPRnet spots carry the real RF (e.g. 10368.174 MHz + audio). PSKReporter's frequency field is u32: lines above 4 294 967 295 Hz are not sent to PSKReporter (WSPRnet only) |
 | CI-V | CI-V (USB / WLAN / Bluetooth) keeps reporting and setting the radio's own frequency, the IF: WSJT-X / hamlib then show 144.174 MHz, not 10368.174 MHz (set the transverter offset in the PC program) |
 | persistence | `xvtr_active()` (-1 none) / `xvtr_activate(p)` (ui.h) are the hooks for the radio state persistence (`rstate`): store the active profile with the state, call `xvtr_activate(p)` after the profiles are loaded at start (not connected in this change) |
+
+## 23. Product 20261218v44 (API version unchanged 0.9 + one in-chip message): more decoders on the DIGI screen (main/firmware/dg/dgx*.c, dg.c, dg.h; main/firmware/app/dgview.c, ui/DGMODE.LAY, ui/DGIMG.LAY; main/firmware/rtcore/imgsave.c; tests fw-digi rtty* navtex* acars* psk* sstv_* wefax, fw-ui digi_x)
+
+Owner 2026-12-18: RTTY, SSTV, ACARS "and other useful ones" in the DIGI screen. Own code (GPL-3, `dgx.h`; the pattern:
+main/digi/INTEGRATION.md 7a). All receive only.
+
+| mode (`dg.h`) | `dg_start` sub | input | the radio (DIGI screen) | lines |
+|---|---|---|---|---|
+| `DG_RTTY` 14 | profile 0 45.45 Bd / 170 Hz, 1 50 / 170, 2 50 / 850, 3 75 / 170; + 8 = reverse (mark the lower tone) | 8 kS/s audio | USB-D, the band's RTTY dial (3.580 7.040 10.140 14.080 18.100 21.080 24.920 28.080 MHz; signals 0 .. 3 kHz above); header label tap = next profile, hold = reverse | the text (CR / LF, 38 characters, 2 s idle); aux = baud x 100 |
+| `DG_NAVTEX` 15 | 0 NAVTEX, 1 SITOR-B (text only); + 8 reverse | 8 kS/s audio | USB-D 1700 Hz below the carrier (518 / 490 / 4209.5 kHz: BAND = the next); label = NAVTEX / SITOR-B | "ZCZC SA42 navigational warning", the text, "NNNN SA42 66 ch 0 err"; a repeat of an id received with < 4 % errors: "(repeat)" and not shown (B3B4 = 00 always) |
+| `DG_ACARS` 16 | 0 | 12 kS/s IQ (AM) | AM, 131.725 (BAND: 131.525 131.825 131.550 129.125 130.025 130.450 MHz) | "D-AIRA LH1234 H1 M12A" (downlink: registration, flight, label, message number) / "G-EUPT _d A up" (uplink), then the text; aux = the label (2 characters); only blocks whose BCS checks (one parity error corrected by it) |
+| `DG_PSK31` 17 | 0 PSK31, 1 PSK63, 2 PSK125 | 8 kS/s audio | USB-D, the PSK dial (1.838 3.580 7.040 10.142 14.070 18.097 21.070 24.920 28.120 50.290 144.138 MHz); label = next rate | the text of the strongest signal 300 .. 3000 Hz (AFC); aux = baud x 100 |
+| `DG_SSTV` 18 | + 0x10 (`DG_SSTV_LSB`) = LSB | 12 kS/s IQ (FM tones) | the calling frequency (3.735 7.165 LSB; 14.230 21.340 28.680 50.510 144.500 USB-D); the picture view DGIMG | "SSTV Martin M1 (VIS 44)", "SSTV Martin M1 done, 256 rows"; aux = the VIS code. Modes: Martin M1 / M2, Scottie S1 / S2 / DX, Robot 36 / 72, PD90 / PD120 / PD180 |
+| `DG_WEFAX` 19 | bit 0 = IOC 288 when free-running (the start tone says it otherwise); + 0x10 LSB | 12 kS/s IQ | USB-D 1.9 kHz below the assigned frequency: DWD Pinneberg 3855 / 7880 / 13882.5 kHz, Northwood 2618.5 / 4610 / 8040 / 11086.5 kHz (BAND); the picture view | "WEFAX start IOC 576", "WEFAX phasing", "WEFAX picture", "WEFAX done, n lines (stop tone)" |
+
+| Item | Rule |
+|---|---|
+| `dg.h` additions | `dg_chan_dial(mode, i)` (NAVTEX / ACARS / WEFAX channel list), `dg_navtex_dial(carrier)`, `dg_wefax_dial(assigned)`, `dg_sstv_lsb(dial)`, `struct dg_image` + `dg_image(&im)` (the picture: RGB565 `px`, `w`, `h`, `rows` received, `done`, `busy`, `seq`, `changed`, `title`), `dg_image_clear()` |
+| `O705_MSG_IMG_SAVE` 0x050A | `o705_img_save {addr, w, h, prefix[8]}` (16 bytes): RGB565 at addr (the decoder arena 0x20700000..0x208FFFFF only) -> `\OPEN705\IMG\<prefix><nnnn>.BMP` (24 bit, bottom-up; nnnn the first free 0001..9999), written by `rtcore/imgsave.c` 4 rows a main-loop pass (emulator: longest pass 7.9 ms). ACK OK = started, EBUSY a save running, ESTATE no card, EINVAL. Refused to external sessions (EDENIED: it carries an address). Log `img: saved /OPEN705/IMG/SSTV0001.BMP (320x256, 1234 ms)`. `dg.c` sends it when a picture is done |
+| DIGI picker (DGMODE.LAY) | one paged picker (10 tiles a page, the MORE key `dg.page` = the next page): page 1 FT8 FT4 WSPR JT4 PI4 / Q65 CW OLIVIA CONTESTIA MFSK, page 2 DSC POCSAG AX.25 RTTY NAVTEX / ACARS PSK SSTV WEFAX; the mode numbers follow the continuous decoders of dg_dec.c (`DG_OLIVIA` 8 .. `DG_AX25` 13) |
+| picture view (DGIMG.LAY) | the DIGI header, the picture scaled to fit (a `deco` widget with `rows=300`), the message line, keys BACK MODE BAND CLR TIME MENU; CLR = forget the picture (not while one comes in); the header label = the line list (and back). Golden `digi_picture` |
+| console | `digi rtty [0..3, +8]`, `digi navtex [0\|1]`, `digi acars`, `digi psk31 [0..2]`, `digi sstv [16]`, `digi wefax [0\|1]`; `digi msgs` = the NAVTEX message list (id, subject, characters, errors, times seen, age) |
+| spots | never: `rtcore/spot.c` reports only FT8 FT4 WSPR JT4 PI4 Q65 lines (`mode_name()`); RTTY / PSK lines with a call could be reported later |
+| not done | APRS (another agent: RX + TX + maps), QPSK31, a waterfall click to pick the PSK / RTTY signal (the strongest is taken), SSTV free-run without a VIS, WEFAX 60 / 90 LPM and slant correction, the AM / FM / LSB IQ centre on the radio (assumed = the dial) |
