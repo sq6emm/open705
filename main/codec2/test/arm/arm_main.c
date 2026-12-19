@@ -1,5 +1,5 @@
 /* open705 - the target-side harness of the FreeDV reference comparison and CPU measurement (docs/FREEDV.md): the codec2 port +
- * the engine (main/firmware/fdv/fdv_eng.c), built exactly as in the firmware (softfp + NEON, -O2), run on the emulated
+ * the engine (main/modules/fdv/fdv_eng.c), built exactly as in the firmware (softfp + NEON, -O2), run on the emulated
  * Cortex-A9 by main/codec2/test/arm/arm_run.py (Unicorn, svc705-tools:1). Freestanding: no C library, our heap and libm.
  *
  * arm_run.py writes `job` and the input samples (at IN_ADDR), starts at _start and stops at done(). The engine gets the

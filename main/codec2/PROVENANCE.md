@@ -43,7 +43,7 @@ decoder to 10 iterations and replace the dot products).
    order and the same final sums, so it is bit-identical to the scalar code with FPSCR.FZ set (the firmware runs FZ + DN): 21 ms
    per frame. Marked with an "open705 port" comment.
 
-No other upstream file is changed. The firmware calls a few internals of `freedv_api` from `main/firmware/fdv/fdv_eng.c`
+No other upstream file is changed. The firmware calls a few internals of `freedv_api` from `main/modules/fdv/fdv_eng.c`
 (`freedv_api_internal.h`: `f->codec2`, `f->tx_payload_bits`, `freedv_comptx_ofdm()`, `freedv_comptx_fdmdv_1600()`, `f->stats`,
 `f->fdmdv`) to split `freedv_tx()` at its codec frames and to read foff / clock offset without copying the 136 KB `MODEM_STATS`;
 the reference comparison proves it equals `freedv_tx()` / `freedv_get_modem_extended_stats()` bit for bit.

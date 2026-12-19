@@ -2,7 +2,7 @@
 
 open705 runs FreeDV on the main CPU (RZ/A1H Cortex-A9, VFPv3 + NEON): the modem, the FEC and the Codec 2 speech codec of codec2
 1.3.0, ported to the firmware (`main/codec2/`, provenance in `main/codec2/PROVENANCE.md`), behind a small engine
-(`main/firmware/fdv/fdv_eng.c`), the firmware glue (`main/firmware/fdv/fdv.c`) and the FDV screen (`main/firmware/app/fdview.c`,
+(`main/modules/fdv/fdv_eng.c`), the firmware glue (`main/firmware/fdv/fdv.c`) and the FDV screen (`main/firmware/app/fdview.c`,
 `main/firmware/ui/FDV.LAY`). Status 2026-12-18: receive complete in the firmware (emulator); transmit complete up to the PCM-path
 interface (`main/firmware/rtcore/apath.h`), whose real implementation (CPU PCM into the modulator, CPU PCM to the speaker) is
 another work package. Until it is merged the firmware links a stub: FreeDV decodes but its speech is not heard, and it makes

@@ -159,3 +159,22 @@ Pictures (out/waterfall/): `zoom_v50_r64_main.png`, `zoom_v50_r64_scope3d.png` (
 `compare_v50_r64_main.png`, `compare_v50_r64_scope3d.png` (whole panel), `zoom_r64_r128_main.png` (64 vs 128 rows),
 `v50_v11_main.gif`, `v50_v11_scope3d.gif` (3 s, v50 above, v11 below). `fw-ui wfall_perf` now also asserts the depth continuity
 (< 0.03), the longest pass on home B (< 20 ms) and the 192-row case (>= 2.5 surfaces a second, passes < 30 ms, continuous).
+
+### Deterministic cadence and goldens (integrator: the 3D tests flipped with code-layout changes)
+
+The 3D tests depended on where the main loop's passes happened to fall (an extra C wrapper moved the 3D frame phase). Now:
+- history lines are counted in DSP frames (`scope_records`, as before); the 3D surface begins with the line when a line comes every
+  surface (`line3`: a line since the last surface began, also one pushed on a frame that was not drawn) and its glide phase is then 0
+  by definition (the glide matters at slower line rates); the strip count follows the row count (64: 2, 96: 3, 128: 4, 192: 6), not a
+  measured time;
+- the trace smoothing (`smooth`) and the receiver's floor median (`sc_med16`, app/input.c) are rounded away from zero, so a steady
+  band reaches its value exactly - truncated, they stopped up to one unit short, where depended on how many frames the main loop had
+  taken (the floor and the live row differed by a bin unit between builds);
+- tests: `wfall_perf` checks the cadence in DSP frames (`frames_steps`: a line exactly every 2nd frame, a surface begun every 2nd
+  frame, at most one other step), independent of pass timing, plus a loose 210 ms bound; goldens of 3D screens are captured right
+  after a surface with glide phase 0 (`uirig.sync3d`); fw-ui host calls into the image are made outside the ring code
+  (emu/diag/rig.py call: a host call while the CPU was stopped inside `o705_ring_put` lost a command - seen in fw-ui freq_txcolour
+  and fw-state lazy).
+
+Checked by a build with a dummy 1700-iteration function at the top of `app_poll` (code and timing moved): home, scope,
+scope_3d_multi, home_b, v24_panels and wfall_perf pass against the same goldens.

@@ -31,7 +31,7 @@ MSG_GONE = 5.3                                  # the message line shows a messa
 
 def golden(s, name, bad, res, mask=(), stable=0.3):
     """the front buffer now against emu/fw/golden/<name>.png (exact outside mask); first: stable over `stable` seconds"""
-    a = U.grab(s); s.run_for(stable); got = U.grab(s)
+    U.sync3d(s); a = U.grab(s); s.run_for(stable); U.sync3d(s); got = U.grab(s)   # (20261219v11: a 3D screen captured right after a surface of glide phase 0)
     n, bb = U.compare(a, got, mask)
     if n:
         U.write_png(os.path.join(OUT, name + "_unstable.png"), *U.diff_picture(a, got, mask))
@@ -673,7 +673,8 @@ def t_wfall_perf():
     """20261219 (owner: the waterfall not smooth, blocky; docs/WATERFALL.md): the scope's motion on a LIVE band (wfall_rig.py: noise,
     keyed CW, a drifting carrier, FT8-like tones - every frame different), sampled every 5 ms of emulated time over 3 s:
     home screen B - 3D surfaces >= 9 a second (before: 4.7, 200..256 ms apart), history lines 9..11 a second (before: 96..155 ms
-    apart), at most one interval of each more than 25 % off the mean (a frame the link lost) and none over 160 ms; SCOPE 2D - frames
+    apart): counted in DSP frames (independent of the main loop's pass timing and of the code layout) a line exactly every 2nd frame, a
+    surface begun every 2nd frame (at most one other step, none over 4), no interval over 210 ms (one frame lost on the link + a pass); SCOPE 2D - frames
     drawn >= 18 a second (before 15: the spectrum took 25 ms), waterfall rows painted = lines pushed, 9..11 a second, as steady (before
     7.3 a second, 130..137 ms); every application pass under 40 ms; the fast 3D path (rad_3d_fast: a surface every frame when one costs
     under rad_3d_fast_us - on the radio; the emulator's 48 MIPS needs the threshold raised to run it, and its CPU is then full): >= 12
@@ -685,8 +686,10 @@ def t_wfall_perf():
     s = W.session(settle=8.0); bad = []; res = {}
     m = W.measure(s, 3.0); res["main"] = m
     ok(U.screen(s) == "MAIN", "screen %s" % U.screen(s), bad)
-    ok(m["rad_3d_frames"]["per_s"] >= 9.0 and m["rad_3d_frames"]["off"] <= 1 and m["rad_3d_frames"]["dt_ms_max"] <= 160, "home B: 3D surfaces %r" % m["rad_3d_frames"], bad)
-    ok(9.0 <= m["rad_hist_lines"]["per_s"] <= 11.0 and m["rad_hist_lines"]["off"] <= 1 and m["rad_hist_lines"]["dt_ms_max"] <= 160, "home B: history lines %r" % m["rad_hist_lines"], bad)
+    def steady(x, slack):                                           # (the cadence counted in DSP frames: 2 frames a line / a surface at 20 frames
+        fs = x["frames_steps"]; return sum(v for k, v in fs.items() if k != "2") <= slack and all(int(k) <= 4 for k in fs)   #  and 10 a second)
+    ok(m["rad_3d_frames"]["per_s"] >= 9.0 and steady(m["rad_3d_starts"], 1) and m["rad_3d_frames"]["dt_ms_max"] <= 210, "home B: 3D surfaces %r starts %r" % (m["rad_3d_frames"], m["rad_3d_starts"]), bad)
+    ok(9.0 <= m["rad_hist_lines"]["per_s"] <= 11.0 and steady(m["rad_hist_lines"], 0) and m["rad_hist_lines"]["dt_ms_max"] <= 210, "home B: history lines %r" % m["rad_hist_lines"], bad)
     ok(m["pass_us_max"] < 40000, "home B: longest pass %d us" % m["pass_us_max"], bad)
     ds = W.depth_steps(U.grab(s), U.MAIN_SCOPE); res["main"]["depth_steps"] = ds; res["main"]["surface_us"] = s.u32("rad_3d_us")
     ok(ds < 0.03, "home B: the 3D surface not continuous in depth: %.4f of the vertical neighbours jump (v50 with rows as strips: 0.057)" % ds, bad)
@@ -709,13 +712,14 @@ def t_wfall_perf():
     ok(U.screen(s) == "SCOPE" and s.u32("rad_scope3d") == 0, "SCOPE 2D: %s 3d %d" % (U.screen(s), s.u32("rad_scope3d")), bad)
     ok(m["rad_scope_drawn"]["per_s"] >= 18.0, "SCOPE 2D: frames drawn %r" % m["rad_scope_drawn"], bad)
     # (20261219 integration: rows painted and lines pushed are counted in the same 3 s window - one line pushed just before the window
-    #  and painted inside it counts once more on one side: equal within one count, 1 / 3 s; v52 gave 30 rows / 29 lines)
-    ok(abs(m["rad_wf_rows"]["per_s"] - m["rad_hist_lines"]["per_s"]) <= 0.34 and 9.0 <= m["rad_wf_rows"]["per_s"] <= 11.0 and m["rad_wf_rows"]["off"] <= 1 and m["rad_wf_rows"]["dt_ms_max"] <= 160,
+    #  and painted inside it counts once more on one side: equal within one count at each end of the window, 2 / 3 s; v52 gave 30 rows / 29 lines, v11 28 / 29 - a
+    #  line pushed on a frame not drawn is painted on the next drawn one. That no row is lost is the frame-step check: a row every 2nd frame)
+    ok(abs(m["rad_wf_rows"]["per_s"] - m["rad_hist_lines"]["per_s"]) <= 0.67 and 9.0 <= m["rad_wf_rows"]["per_s"] <= 11.0 and steady(m["rad_wf_rows"], 1) and steady(m["rad_hist_lines"], 0) and m["rad_wf_rows"]["dt_ms_max"] <= 210,
        "SCOPE 2D: rows %r lines %r" % (m["rad_wf_rows"], m["rad_hist_lines"]), bad)
     ok(m["pass_us_max"] < 40000, "SCOPE 2D: longest pass %d us" % m["pass_us_max"], bad)
     U.key(s, U.K_MSCOPE)
     U.sane(s, bad)
-    for k in res: res[k] = {n: v for n, v in res[k].items() if n in ("pass_us_max", "prof_us_max", "rad_3d_frames", "rad_wf_rows", "rad_hist_lines", "rad_scope_drawn", "depth_steps", "surface_us", "surface_us_max")}
+    for k in res: res[k] = {n: v for n, v in res[k].items() if n in ("pass_us_max", "prof_us_max", "rad_3d_frames", "rad_wf_rows", "rad_hist_lines", "rad_scope_drawn", "rad_3d_starts", "depth_steps", "surface_us", "surface_us_max")}
     return dict(passed=not bad, bad=bad, res=res)
 
 

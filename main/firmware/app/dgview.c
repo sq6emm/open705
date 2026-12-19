@@ -28,6 +28,8 @@ static int wf_head, wf_n;
 static uint32_t wf_rows;
 static int dg_mode_cur = DG_FT8;            /* FT8 = the default profile (owner 2026-12-08) */
 int dgv_q65 = 0x00;                         /* Q65 dg_start sub: (period << 4) | submode (dg.h); default Q65-60A (6 m / 2 m) */
+int dgv_cweng;                              /* 20261218 (tools/cwnn): CW engine 0 = neural (default), 1 = classic; settings key dgcw = "neural" / "classic" */
+uint32_t dgv_cw_puts;                       /* (tests) SETTINGS_PUT dgcw sent */
 static int q65_asked;                       /* SETTINGS_GET dgq65 sent */
 uint32_t dgv_q65_puts;                      /* (tests) SETTINGS_PUT dgq65 sent */
 int dgv_running;                            /* (tests) */
@@ -48,7 +50,7 @@ int dgv_psk = 0;                                  /* PSK sub: 0 PSK31, 1 PSK63, 
 static const char *const psk_rate[3] = { "31", "63", "125" };
 static int dg_chan;                               /* NAVTEX / ACARS / WEFAX: the channel in use (dg_chan_dial) */
 static int is_chan(int m) { return m == DG_NAVTEX || m == DG_ACARS || m == DG_WEFAX; }
-static int sub_of(int m) { return m == DG_Q65 ? dgv_q65 : m == DG_RTTY ? dgv_rtty : m == DG_NAVTEX ? dgv_navtex : m == DG_PSK31 ? dgv_psk :
+static int sub_of(int m) { return m == DG_Q65 ? dgv_q65 : m == DG_RTTY ? dgv_rtty : m == DG_NAVTEX ? dgv_navtex : m == DG_PSK31 ? dgv_psk : m == DG_CW ? (dgv_cweng ? DG_CW_CLASSIC : DG_CW_NEURAL) :
                                   m == DG_SSTV ? (rad_mode == MIF_LSB ? DG_SSTV_LSB : 0) : DG_IS_X(m) ? 0 : dgv_sub[m]; }   /* (SSTV below 10 MHz: LSB; Olivia etc.: dgv_sub) */
 static uint32_t chan_hz(int m, int i) { uint32_t c = dg_chan_dial(m, i); return !c ? 0 : m == DG_NAVTEX ? dg_navtex_dial(c) : m == DG_WEFAX ? dg_wefax_dial(c) : c; }
 static void sub_text(char *o, int cap, int m)     /* the header label of a decoder with its choice */
@@ -156,9 +158,24 @@ static void q65_set(int sub, int store)
 }
 /* the DIGI screen's stored keys ("dgq65" = "60A"): 1 = taken (menu.c set_load_key, the EV_SETTING answers: the choice comes back
  * after a restart at the first DIGI entry) */
+/* 20261218 (tools/cwnn): the CW engine (0 neural, 1 classic): stored as dgcw, the decoder restarted on it when it runs */
+static void cw_set(int e, int store)
+{
+    dgv_cweng = e ? 1 : 0;
+    if (store) {
+        char kv[O705_SETTING_MAX];
+        memset(kv, 0, sizeof kv);
+        snprintf_(kv, (int)sizeof kv, "dgcw=%s", dgv_cweng ? "classic" : "neural");
+        if (app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0) == 0) dgv_cw_puts++;
+    }
+    if (dg_mode_cur == DG_CW && dgv_running) { dg_stop(); dgv_running = 0; run(); }
+    if (store) rad_say("CW decoder: %s (hold the label: neural / classic)", dgv_cweng ? "classic" : "neural");
+    rad_ui_mark();
+}
 int dgv_load_key(const char *k, const char *v)
 {
     int sub;
+    if (streq(k, "dgcw")) { int e = streq(v, "classic"); if (e != dgv_cweng) cw_set(e, 0); return 1; }
     if (!streq(k, "dgq65") || (sub = q65_parse(v)) < 0) return 0;
     if (sub != dgv_q65) q65_set(sub, 0);
     return 1;
@@ -171,6 +188,9 @@ void dgv_screen(int from, int to)
         memset(&s, 0, sizeof s);
         snprintf_(s.kv, (int)sizeof s.kv, "dgq65");
         q65_asked = app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0) == 0;
+        memset(&s, 0, sizeof s);
+        snprintf_(s.kv, (int)sizeof s.kv, "dgcw");                  /* (tools/cwnn) the stored CW engine */
+        app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0);
     }
     if ((to == SC_DIGI || to == SC_DGIMG) && !dgv_running) start();
     else if (from == SC_DIGI || dgv_running) {
@@ -188,6 +208,7 @@ int dgv_action(int a, int arg)
     switch (a) {
     case A_DG_MODE:                         /* arg 0: MODE key; 1 / 2: the header label tapped / held (Q65: submode / period) */
         if (dg_mode_cur == DG_Q65 && (arg == 1 || arg == 2)) { q65_set(arg == 1 ? q65_next_sub(dgv_q65) : q65_next_per(dgv_q65), 1); return 1; }
+        if (dg_mode_cur == DG_CW && arg == 2) { cw_set(!dgv_cweng, 1); return 1; }    /* (tools/cwnn) the label held: neural <-> classic (tapped: the picker) */
         if (arg == 3 && dg_mode_cur == DG_Q65) { ui_action(A_SHEET, SC_DGSUB, 0); return 1; }   /* v27: the key held in Q65 = the submode picker */
         if (nsubs(dg_mode_cur) && (arg == 1 || arg == 2)) {        /* 20261218: Olivia / Contestia / MFSK: tap = the next submode, hold = the previous */
             int n = nsubs(dg_mode_cur); char t[24];
@@ -308,6 +329,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
         return q65_tab[arg] == dgv_q65 && dg_mode_cur == DG_Q65 ? 1 : arg == rad_sel ? 2 : 0; }
     case B_DG_MODE:
         if (dg_mode_cur == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65-%s", t); }
+        else if (dg_mode_cur == DG_CW && dgv_cweng) snprintf_(o, cap, "CW classic");
         else sub_text(o, cap, dg_mode_cur);                         /* (20261218: "OLIVIA 8/250", "MFSK16", "RTTY-45", "PSK63") */
         return dgv_running;
     case B_DG_FREQ: {                       /* the dial and the mode; "(not USB)" etc. when the receiver is not in the decoder's mode; "TRV" on a transverter band (20261218v30: its RF) */

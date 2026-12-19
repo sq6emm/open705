@@ -80,16 +80,16 @@ def measure(s, secs=3.0, step=0.005):
     """the scope's motion over `secs`: times of each history line pushed (rad_hist_lines), each 2D waterfall row painted
     (rad_wf_rows, when the image has it), each 3D frame finished (rad_3d_frames), each scope draw (rad_scope_drawn); the longest
     application pass; the scope drawing time"""
-    names = [n for n in ("rad_hist_lines", "rad_wf_rows", "rad_3d_frames", "rad_scope_drawn", "rad_scope_frames", "scope_records", "rt_passes") if has(s, n)]
+    names = [n for n in ("rad_hist_lines", "rad_wf_rows", "rad_3d_frames", "rad_3d_starts", "rad_scope_drawn", "rad_scope_frames", "scope_records", "rt_passes") if has(s, n)]
     s.m.uc.mem_write(s.syms["app_poll_us_max"], b"\0\0\0\0")
     if has(s, "rad_scope_us_max"): s.m.uc.mem_write(s.syms["rad_scope_us_max"], b"\0\0\0\0")
-    last = {n: s.u32(n) for n in names}; ev = {n: [] for n in names}; t0 = s.m.t(); us = []; prof = []; s3 = []
+    last = {n: s.u32(n) for n in names}; ev = {n: [] for n in names}; rec = {n: [] for n in names}; t0 = s.m.t(); us = []; prof = []; s3 = []
     while s.m.t() - t0 < secs:
         s.run_for(step)
         t = s.m.t() - t0
         for n in names:
             v = s.u32(n)
-            if v != last[n]: ev[n].extend([t] * (v - last[n])); last[n] = v
+            if v != last[n]: ev[n].extend([t] * (v - last[n])); rec[n].extend([s.u32("scope_records")] * (v - last[n])); last[n] = v
         us.append(s.u32("app_poll_us"))
         if has(s, "rad_prof_us"):
             pr = struct.unpack("<4I", s.m.mem(s.syms["rad_prof_us"], 16)); prof.append(pr)
@@ -104,6 +104,8 @@ def measure(s, secs=3.0, step=0.005):
                       dt_ms_mean=round(sum(d) / len(d), 1) if d else None,
                       same_step=sum(1 for a, b in zip(e, e[1:]) if b == a),
                       off=sum(1 for x in d if abs(x - sum(d) / len(d)) > 0.25 * sum(d) / len(d)) if d else 0)   # (intervals more than 25 % off the mean)
+        rs = [b - a for a, b in zip(rec[n], rec[n][1:])]               # (the same in DSP frames: independent of the main loop's timing)
+        out[n]["frames_steps"] = {str(k): rs.count(k) for k in sorted(set(rs))}
     return out
 
 

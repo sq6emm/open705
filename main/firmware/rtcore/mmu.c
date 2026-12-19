@@ -3,7 +3,8 @@
  * One flat 4096 x 1 MiB section table (VA = PA), enabled ONCE after confirm() has returned (main.c loop_pass), never before:
  * a start that dies in this step still counts as confirmed, but the bootloader's contract (nothing cached, 0x20000000-0x20004FFF
  * untouched before confirm) holds. L2 (PL310) stays off.
- *   0x201, 0x202  IMAGE (code, rodata, data)         normal write-back write-allocate (0x85C06, the bootloader's RAM attribute)
+ *   0x200         module arena 0x20010000-0x200FFFFF   normal write-back write-allocate (20261219, rtcore/mod.c)
+ *   0x201, 0x202  IMAGE (code, rodata, data)          normal write-back write-allocate (0x85C06, the bootloader's RAM attribute)
  *   0x207, 0x208  digi arena (libdigi .bss + decoders) normal write-back write-allocate
  *   everything else                                  strongly ordered (as with the MMU off): BSS, the API / IQ rings (DMA),
  *                                                    LCD buffers, stacks, peripherals, the SPI flash window
@@ -51,6 +52,7 @@ static void dcache_invalidate_all(void)
 static void table_fill(void)
 {
     for (uint32_t i = 0; i < 4096u; i++) mmu_tt[i] = (i << 20) | SEC_SO;
+    mmu_tt[0x200u] = (0x200u << 20) | SEC_WB;                     /* 20261219: the module arena 0x20010000-0x200FFFFF (rtcore/mod.c; the bootloader page below it is not used after confirm) */
     for (uint32_t i = 0x201u; i <= 0x202u; i++) mmu_tt[i] = (i << 20) | SEC_WB;
     for (uint32_t i = 0x207u; i <= 0x208u; i++) mmu_tt[i] = (i << 20) | SEC_WB;
 }
@@ -84,3 +86,13 @@ void mmu_after_confirm(void)
                mmu_sctlr, mmu_enable_us);
 }
 int mmu_on(void) { return mmu_enabled; }
+/* 20261219 (rtcore/mod.c): code written by the CPU becomes executable - D-cache clean to the point of unification, I-cache +
+ * branch predictor invalidated (also right with the MMU / D-cache off: the I-cache is on from start.S) */
+void mmu_sync_code(uint32_t a, uint32_t n)
+{
+    for (uint32_t p = a & ~31u; p < a + n; p += 32u) MCR(0, c7, c11, 1, p);       /* DCCMVAU */
+    DSB();
+    MCR(0, c7, c5, 0, 0u);                  /* ICIALLU */
+    MCR(0, c7, c5, 6, 0u);                  /* BPIALL */
+    DSB(); ISB();
+}

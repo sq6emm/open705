@@ -35,6 +35,7 @@ extern void (*api_sample_hook)(void);           /* set by the RT-core: its encod
 /* M3 (docs/M3_PLAN.md WP0): the IQ stream ring (o705api.h struct o705_iqring at O705_IQ_AREA) and UTC */
 struct o705_iqring *api_iq_ring(void);          /* application: read head_set / data, write tail_set only */
 int  api_utc_get(struct o705_utc *u);           /* the current UTC: 1 = known (u filled, source != NONE), 0 = unknown (u zeroed) */
+uint32_t api_cycles(void);                      /* 20261219: the CPU cycle counter (384 MHz, wraps), for profiling only (app/view.c); = ccnt_read in start.S */
 uint32_t api_time_us(void);                     /* M3: the RT-core's free-running microseconds (wraps at 2^32; digi_set_clock) */
 /* RT-core side: rtcore/utc.c sets the base; api_utc_get() extrapolates it with api_clock_ms (no RT-core call from the app) */
 struct api_utc_base { uint32_t unix_s; uint16_t ms; uint8_t source, quality; uint32_t at_ms; };

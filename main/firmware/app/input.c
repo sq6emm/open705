@@ -461,7 +461,10 @@ static int scope_prepare(uint8_t *bins, unsigned fl)
     for (int i = clip; i < MIF_SCOPE_BINS; i++) h[bins[i]]++;
     while (med < 255 && n + h[med] <= half) n += h[med++];
     for (int i = 0; i < clip; i++) bins[i] = (uint8_t)med;
-    sc_med16 = sc_med16 < 0 ? med * 16 : sc_med16 + (med * 16 - sc_med16) / 8;
+    { int dm = med * 16 - sc_med16;                                  /* 20261219v11: rounded away from 0 - it reaches the median exactly (truncated, it
+                                                                     * stopped up to 7/16 short, where depended on how many frames the main loop took:
+                                                                     * the floor - and a steady 3D picture - differed by a bin unit between builds) */
+      sc_med16 = sc_med16 < 0 ? med * 16 : sc_med16 + (dm > 0 ? dm + 7 : dm - 7) / 8; }
     rad_scope_floor = sc_med16 / 16 - 12 + 2 * rad_scope_ref;      /* 0.5 dB a bin unit: 6 dB under the noise, REF in dB */
     return rad_scope_floor;
 }

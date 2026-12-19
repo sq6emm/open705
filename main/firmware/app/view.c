@@ -763,17 +763,18 @@ static int frames_since(uint32_t *last)
  * one pass, the glide in half rows at 10 lines a second); over 10 ms (the emulator's pessimistic 48 MIPS: ~19 ms) = 10 a second (home
  * screen B in HOME3D_PARTS strips). At most ~16 % of the CPU either way; the hysteresis keeps it from switching to and fro. */
 int rad_3d_fast;
+uint32_t rad_3d_starts; int rad_3d_ph;     /* 3D surfaces begun; the glide phase of the last whole one (tests: capture a steady picture) */
 uint32_t rad_3d_us;                         /* the last whole 3D surface, microseconds (all its strips) */
 uint32_t rad_3d_fast_us = 8000;              /* the threshold (tests raise it to run the fast path in the emulator) */
 static void fast3(uint32_t us) { rad_3d_us = us; rad_3d_fast = rad_3d_fast ? us < rad_3d_fast_us * 5u / 4u : us < rad_3d_fast_us; }
-uint32_t ccnt_read(void);
-static uint32_t us_since(uint32_t c0) { return (ccnt_read() - c0) / 384u; }   /* (the cycle counter, 384 MHz) */
+static uint32_t us_since(uint32_t c0) { return (api_cycles() - c0) / 384u; }   /* (the cycle counter, 384 MHz; 20261219: through api_cycles - the app may not read it itself, fw-api boundary) */
 uint32_t rad_scope_drawn, rad_scope_t_draw;  /* frames drawn (rad_scope_frames: received), when the last one was drawn */
 void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
 {
     const struct uiw *w = scope_w();
-    uint32_t t = ms_now(), c0 = ccnt_read(), c1;
+    uint32_t t = ms_now(), c0 = api_cycles(), c1;
     static int last3d = -1, accn, sm_ok, lacc, f3;
+    static int line3;
     static uint32_t acc[MIF_SCOPE_BINS], nf_last;
     static uint8_t accmax[MIF_SCOPE_BINS], live[MIF_SCOPE_BINS];
     static int32_t sm[MIF_SCOPE_BINS];
@@ -784,7 +785,10 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
     df = frames_since(&nf_last); f3 = f3 + df > 1000 ? 1000 : f3 + df;   /* (frames since the last 3D surface) */
     for (int i = 0; i < MIF_SCOPE_BINS; i++) {                     /* the live trace (smoothed) and the pending history line */
         int32_t v = (int32_t)bins[i] << 8;
-        if (!sm_ok || !rad_scope_smooth) sm[i] = v; else sm[i] += (v - sm[i]) >> rad_scope_smooth;
+        if (!sm_ok || !rad_scope_smooth) sm[i] = v;
+        else { int32_t d = v - sm[i], r = (1 << rad_scope_smooth) - 1; sm[i] += d >= 0 ? (d + r) >> rad_scope_smooth : -((-d + r) >> rad_scope_smooth); }   /* (20261219v11: rounded away
+                                                                    * from 0: a steady band reaches its value exactly from either side - truncated, where it stopped
+                                                                    * depended on how many frames the main loop took) */
         live[i] = (uint8_t)(sm[i] >> 8);
         acc[i] += bins[i];
         if (!accn || bins[i] > accmax[i]) accmax[i] = bins[i];
@@ -803,6 +807,7 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
         h3_push(l, floor);                                                 /* (v09: the 3D surface's own, longer history) */
     }
     ph = lacc * 4096 / fr10;                                        /* the glide of the 3D history: 0 .. 4095 between two lines */
+    if (push) line3 = 1;                                            /* (a line since the last 3D surface began, also on a frame not drawn) */
     if (!rad_view_can || !draw || !w) return;
     if (wfc_key != (rad_theme | rad_wfmap << 4)) wfc_init();
     if (last3d != is3d) { last3d = is3d; scope_empty(w); }
@@ -814,31 +819,36 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
         static int part, parts = HOME3D_PARTS, head3, n3, ph3; static uint32_t sum; static uint8_t live3[MIF_SCOPE_BINS + 1];
         static const struct uiw *w3;
         int done = 0, start = 0, rows2;
+        int rows3 = rad_3d_rows < 8 ? 8 : rad_3d_rows > N3D ? N3D : rad_3d_rows;
         int need3 = rad_3d_fast ? 1 : fr10 * (int)HOME3D_MS / 10000, lpf = fr10 % speed_t10[sp] ? 0 : fr10 / speed_t10[sp];   /* (frames a surface, frames a line) */
         if (w != w3) { w3 = w; part = 0; }
-        if (!part && f3 >= need3 && (push || lpf != need3 || f3 >= 2 * need3)) {     /* a new surface: 10 a second (fast: every frame); when a line comes every
+        if (!part && f3 >= need3 && (line3 || lpf != need3 || f3 >= 2 * need3)) {     /* a new surface: 10 a second (fast: every frame); when a line comes every
                                                                        * surface, the surface starts with the line (the same glide phase every time) */
-            f3 = 0; start = 1;
-            parts = rad_3d_fast ? 1 : rad_3d_us <= 30000u ? HOME3D_PARTS : rad_3d_us > 60000u ? 6 : (int)((rad_3d_us + 11999u) / 12000u);   /* (emulator: 64 rows 2 strips, more rows ~12 ms a strip, at most 6) */
-            sum = 0;
-            levels(live3, live, floor, kl12()); head3 = h3_head; n3 = h3_n; ph3 = ph;
+            f3 = 0; start = 1; line3 = 0;
+            parts = rad_3d_fast ? 1 : rows3 <= 64 ? HOME3D_PARTS : rows3 <= 96 ? 3 : rows3 <= 128 ? 4 : 6;   /* (the strips by the row count, not by a measured time:
+                                                                       * the same on every build; emulator ~14 ms a strip, the radio ~4 x less) */
+            sum = 0; rad_3d_starts++;
+            levels(live3, live, floor, kl12()); head3 = h3_head; n3 = h3_n;
+            ph3 = lpf == need3 ? 0 : ph;                             /* (a line every surface: the surface begins with its line, glide phase 0 by
+                                                                       * definition - also when that frame was not drawn and it begins one frame later; the
+                                                                       * glide matters at slower lines; a steady band gives the same picture every time) */
         }
         if (part || start) {
-            c1 = ccnt_read();
+            c1 = api_cycles();
             scope_3d(w, live3, w->w * part / parts, w->w * (part + 1) / parts, head3, n3, ph3);
             rad_prof_us[2] = us_since(c1); sum += rad_prof_us[2];
-            if (++part >= parts) { part = 0; fast3(sum); done = 1; }
+            if (++part >= parts) { part = 0; fast3(sum); done = 1; rad_3d_ph = ph3; }
         }
-        c1 = ccnt_read(); rows2 = waterfall_2d(w, floor); rad_prof_us[1] = us_since(c1);   /* (home screen B: no waterfall, 0) */
+        c1 = api_cycles(); rows2 = waterfall_2d(w, floor); rad_prof_us[1] = us_since(c1);   /* (home screen B: no waterfall, 0) */
         if (!done) py = w->rows;                                    /* (the surface not whole yet: only the waterfall below) */
         if (!rows2) ph_ = w->rows;
         if (!done && !rows2) { rad_scope_us = us_since(c0); return; }
     }
     else {
-        c1 = ccnt_read(); spec_2d(w, live, floor); rad_prof_us[0] = us_since(c1);
-        c1 = ccnt_read(); if (!waterfall_2d(w, floor)) ph_ = w->rows; rad_prof_us[1] = us_since(c1);   /* (no new row: only the spectrum to show) */
+        c1 = api_cycles(); spec_2d(w, live, floor); rad_prof_us[0] = us_since(c1);
+        c1 = api_cycles(); if (!waterfall_2d(w, floor)) ph_ = w->rows; rad_prof_us[1] = us_since(c1);   /* (no new row: only the spectrum to show) */
     }
-    c1 = ccnt_read();
+    c1 = api_cycles();
     if (ph_ > w->h) ph_ = w->h;
     if (py < ph_) gfx_present(w->x, w->y + py, w->w, ph_ - py);   /* the finished frame, in one copy: no half-drawn scope on the panel */
     rad_prof_us[3] = us_since(c1);
