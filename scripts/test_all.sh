@@ -86,6 +86,8 @@ fw-iq|scripts/dk.sh t-fw-iq python3 -u emu/fw/test_fw_iq.py
 fw-iqw|scripts/dk.sh t-fw-iqw python3 -u emu/fw/test_fw_iqw.py
 fw-digi|scripts/dk.sh t-fw-digi python3 -u emu/fw/test_fw_digi.py
 fw-dec|scripts/dk.sh t-fw-dec python3 -u emu/fw/test_fw_dec.py
+fw-dvdsp|scripts/dk.sh t-fw-dvdsp python3 -u emu/fw/test_fw_dvdsp.py
+fw-dvsim|scripts/dk.sh t-fw-dvsim python3 -u emu/dvdsp/test_dvdsp_sim.py
 fw-dechost|docker run --rm --name o705-dechost-t --label owner=claude --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work gcc:13 sh main/firmware/dg/test/run.sh
 rel-check|scripts/dk.sh t-rel-check python3 -u emu/test_release.py
 rel-policy|docker run --rm --name o705-inst-t-rel-policy --label owner=claude --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work gcc:13 sh emu/inst/run_policy.sh

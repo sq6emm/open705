@@ -32,7 +32,7 @@ module ic705_core #(
     input  wire        rbt_do_i,         // RBT_DO pad (CPU MOSI to IC553): debug capture of the READ command
     input  wire        rbt_di,
     input  wire        rbt_cs_dv, input wire rbt_ck_dv, input wire rbt_do_dv, output wire rbt_di_dv,
-    output wire        rbt_di_dv_oe,     // RBT_DI_DV driven only in route 3 (DV-DSP boot)
+    output wire        rbt_di_dv_oe,     // RBT_DI_DV driven only while the DV boot buffer serves (dvboot.v, OWN21D)
     output wire        rbt_cs_if_o, output wire rbt_ck_if_o, output wire rbt_do_if_o, output wire rbt_if_oe,
     input  wire        rbt_cs_if_i, input wire rbt_ck_if_i, input wire rbt_do_if_i,
     output wire        rbt_di_if,
@@ -378,13 +378,19 @@ module ic705_core #(
     boot_ctrl u_boot (.clk(clk), .rst(rst), .mode(rt_mode),
         .rbt_cs_o(rbt_cs_o), .rbt_ck_o(rbt_ck_o), .rbt_do_o(rbt_do_o), .rbt_oe(rbt_oe),
         .rbt_cs_i(rbt_cs_i), .rbt_ck_i(rbt_ck_i), .rbt_do_i(rbt_do_i), .rbt_di(rbt_di),
-        .rbt_cs_dv(rbt_cs_dv), .rbt_ck_dv(rbt_ck_dv), .rbt_do_dv(rbt_do_dv), .rbt_di_dv(rbt_di_dv), .rbt_di_dv_oe(rbt_di_dv_oe),
+        .rbt_cs_dv(rbt_cs_dv), .rbt_ck_dv(rbt_ck_dv), .rbt_do_dv(rbt_do_dv), .rbt_di_dv(), .rbt_di_dv_oe(),
         .rbt_cs_if_o(rbt_cs_if_o), .rbt_ck_if_o(rbt_ck_if_o), .rbt_do_if_o(rbt_do_if_o), .rbt_if_oe(rbt_if_oe),
         .rbt_cs_if_i(rbt_cs_if_i), .rbt_ck_if_i(rbt_ck_if_i), .rbt_do_if_i(rbt_do_if_i), .rbt_di_if(rbt_di_if),
         .scs_adc(scs_adc), .adc_csb(adc_csb), .adc_sclk(adc_sclk), .adc_sdio_o(adc_sdio_o),
         .adc_sdio_oe(adc_sdio_oe), .adc_sdio_i(adc_sdio_i),
         .r1_opt(r1_opt), .dbg_state(b_state), .dbg_bits(b_bits), .dbg_csedges(b_cse),
         .dbg_cmd(b_cmd), .dbg_w0(b_w0), .dbg_tag(b_tag), .dbg_cnt(b_cnt));
+
+    // ---------------- DV-DSP boot buffer (OWN21D, dvboot.v): the C5517 boots from here, never from IC553
+    wire [32*10-1:0] dvb_dbg;
+    dvboot u_dvb (.clk(clk), .rst(rst), .word_v(cw_v), .word(cw), .route3(rt_mode == 2'd3),
+        .cs_n(rbt_cs_dv), .sck(rbt_ck_dv), .mosi(rbt_do_dv), .miso(rbt_di_dv), .miso_oe(rbt_di_dv_oe),
+        .dbg(dvb_dbg));
 
     // ---------------- ADC control observation (2026-12-09): does the IF-DSP try to write the AD9266?
     // ICOM's program sends its ADC list with SCS_ADC (FLAG7, to C14 only) low and the data on its SPI
@@ -421,7 +427,8 @@ module ic705_core #(
         .regs({ {2*32{1'b0}},                                   // 63..62 read 0
                 {tx_on, tx, tx_tout, dac_rev_w, (TX_EN != 0), 3'd0, tx_touts, 16'd0}, // 61 TX: [31] on, [30] key bit, [29] timed out, [28] DAC order reversed, [27] TX image, [23:16] timeouts
                 {12'd0, spi_busy, spi_k, spi_runs, 8'd0},       // 60 ADC SPI: [19] busy, [18:16] last k, [15:8] sequences sent
-                {15*32{1'b0}},                                  // 59..45 read 0
+                dvb_dbg,                                        // 59..50 DV boot buffer (dvboot.v): 59 RBT_CK_DV rises, 58 last READ address, 57 serving / last command / fetched, 56 written + sum, 55 CS falls / frames, 54..52 first / second / last frame header, 51 address sum, 50 bytes fetched
+                {5*32{1'b0}},                                   // 49..45 read 0
                 {wb_mode, 1'b0, wt_mode, wb_gain, wt_gain, wb_slips}, // 44 wide IQ: [31:30] RX mode, [28] TX sample mode, [27:24] RX gain, [23:16] TX gain, [15:0] RX frames with a wrong sample count
                 {8'd0, adc_spi_w},                              // 43 last 24 bits on RBT_DO_IF while SCS_ADC was low (the DSP's AD9266 word)
                 {b2_lvl, 3'd0, scs_n[7:0], adc_spi_n[15:0]}, // 42 [31:27] J2 J1 N1 P2 P1 live, [23:16] SCS_ADC falls, [15:0] bits clocked with SCS_ADC low

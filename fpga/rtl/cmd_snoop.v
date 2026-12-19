@@ -57,7 +57,8 @@ module cmd_snoop (
     // strict words: our own opcodes, accepted only as exactly 32 bits between two idle gaps
     function strict_op(input [7:0] op);
         strict_op = (op == `P_DC_OPCODE) || (op == `P_R1_OPCODE) || (op == `P_DBG_MAGIC) || (op == `P_ADC_SPI_OPCODE) ||
-                    (op == `P_WB_OPCODE) || (op == `P_WT_OPCODE);
+                    (op == `P_WB_OPCODE) || (op == `P_WT_OPCODE) ||
+                    (op == `P_DVB_OPCODE) || (op == `P_DVB_DATA);       // OWN21D: the DV-DSP boot buffer (dvboot.v)
     endfunction
     // Framing (fixed 2026-12-08 after the radio run out/radio2/fpga_own.txt): the CPU's RSPI3 runs
     // with SPCMD0 = 0xE70C, i.e. 8-bit frames and SSLKP = 0: DSPCS is NEGATED BETWEEN THE FOUR BYTES

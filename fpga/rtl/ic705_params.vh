@@ -51,9 +51,13 @@
 `define P_DS_QUIET     15'd27095  // 420 us of clk_sys
 `define P_DBG_MAGIC    8'hA9      // debug read-out frame (dbg_port.v)
 `define P_DBG_ID       32'h705DF0D1
-`define P_DBG_VERSION  32'h46441308  // "FD" design revision 19 (OWN20W: OWN19 (the RDS baseband on DFR_RXIF in WFM, 46441208) + wide IQ, words AB / AC; OWN18 was 46441108)
+`define P_DBG_VERSION  32'h46441708  // "FD" design revision 23 (OWN22A: OWN20W (OWN19 RDS + wide IQ words AB / AC, 46441308) + the DV-DSP boot buffer of OWN21E (46441608) on words AD / AE; OWN18 was 46441108)
 `define P_ADC_SPI_OPCODE 8'hAA  // AA 00 cc kk: write the AD9266 list on candidate kk (adc_spi.v), cc bit 7 = go,
                                 // bit 0 = only the format probe 14 = 80 / 81 + FF = 01, bit 1 = probe value 81
+// ---- DV-DSP boot buffer (dvboot.v, OWN21D, docs/DVDSP.md 3): our own words, strict commit like A7 / A8 / AA
+`define P_DVB_OPCODE   8'hAD      // AD 0f 00 00: f bit 0 serve, bit 1 clear the counters
+`define P_DVB_DATA     8'hAE      // AE 0a aa dd: one byte at address aaa (OWN21E; ignored while serving)
+`define P_DVB_AW       12         // 4 KiB buffer (4 M9K)
 `define P_DAC_REV_DEFAULT 1'b0  // DAC ball order after reset: 0 forward (R11 = DB0), 1 reversed (R11 = DB11)
 `define P_ADC_SPI_BOOT_K 5      // candidate written at start-up: k = 5 = CSB P2, SCLK P1, SDIO N1 (radio probe
                                 // 2026-12-09, out/radio2/adcprobe_run.txt: format flipped at once, twice)

@@ -55,6 +55,7 @@ set_global_assignment -name VERILOG_FILE ../rtl/fm_disc.v
 set_global_assignment -name VERILOG_FILE ../rtl/wfm_rx.v
 set_global_assignment -name VERILOG_FILE ../rtl/mclk_gen.v
 set_global_assignment -name VERILOG_FILE ../rtl/dbg_port.v
+set_global_assignment -name VERILOG_FILE ../rtl/dvboot.v
 set_global_assignment -name VERILOG_MACRO "IC705_SYNTH=1"
 set_global_assignment -name SEARCH_PATH ../rtl
 set_location_assignment PIN_T9 -to CLK64

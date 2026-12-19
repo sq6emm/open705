@@ -464,6 +464,26 @@ After reset the behaviour is OWN19's (every earlier suite passes, `sim/run_all.s
 LE budget of the transmit image: OWN18T 22 602; + RDS 23 150 (the WFM / RDS branch's figure); + wide IQ alone 23 930;
 both 23 986 (638 LE free). Pin check PASS. Copies: `main/firmware/images/OWN20W.RBF` / `OWN20WT.RBF` (MANIFEST; not built
 in). Build: `fpga/quartus/build.sh`, `IC705_TX=1 fpga/quartus/build.sh` (`QSEED=n` for another fitter seed).
+## OWN21E (2026-12-19, VERSION 0x46441608): DV-DSP boot buffer, addressed words, SPI diagnostics
+
+After radio run 1 (docs/DVDSP.md 7.0): `AC 0a aa dd` = one byte at its own address (a word repeated by the receive link's
+resend insurance is harmless; OWN21D's auto-incrementing `AC d0 d1 d2` was not); debug words 50..59 (bytes sent, address sum,
+first / second / last SPI frame header, RBT_CS_DV falls / frames, written count + sum, state, last address, RBT_CK_DV edges).
+OWN21E 743e58e1 (390 107 B): 23 209 LE (94 %, +607 against OWN18T), 36 / 66 M9K, timing met (clk64 setup 1.92 ns, hold
+0.23 ns), pin check PASS; `sim/test_dvboot.py` 18 / 18.
+
+## OWN21D (2026-12-19, VERSION 0x46441508): DV-DSP boot buffer (TX image)
+
+`rtl/dvboot.v` (docs/DVDSP.md 3): the C5517 boots from a 4 KiB buffer the CPU fills with our words `AB 0f aa aa` /
+`AC d0 d1 d2` (strict commit), answered like a serial flash on RBT_*_DV (READ 03 / FAST READ 0B / RDSR 05, clocked by
+RBT_CK_DV itself, M9K instantiated under IC705_SYNTH). **Route 3 no longer connects IC553 to the C5517** (boot_ctrl.v): ICOM's
+DV program cannot reach it. Debug words 56..58. `quartus/build.sh` takes `IC705_TX=1` for the TX image; `.sdc` clock
+`rbt_ck_dv` 20 MHz.
+OWN21D 74d1e4ca (390 193 B) = OWN18T (1b367ea5, rebuilt bit-identical from HEAD as the baseline) + this: **23 027 LE
+(94 %) against 22 602 (92 %): +425 LE, +4 M9K (36 / 66), +32 768 memory bits**; timing met (clk64 setup slack 1.52 ns,
+rbt_ck_dv 13.8 ns), pin check PASS. `sim/test_dvboot.py` 17 / 17, `sim/run_all.sh` all PASS. Merge note: OWN19T (RDS) and
+OWN20W (wide IQ, 97 % LE) touch the same version word and need a refit with this module; the buffer could shrink to 2 KiB
+(`P_DVB_AW` 11, 2 M9K) if M9K become short - the phase-1 program is 2702 bytes.
 
 ## Modules (`rtl/`)
 
@@ -493,7 +513,8 @@ in). Build: `fpga/quartus/build.sh`, `IC705_TX=1 fpga/quartus/build.sh` (`QSEED=
 | `dcsync.v` | DC-DC sync outputs DCCLK1_P/N, DCCLK2_P/N: static low after reset; clock (divider inside each converter's range), high or low by command word 0xA7 |
 | `mclk_gen.v` | MCLK 12.288 MHz = clk_sys x 4/21 (ALTPLL in synthesis, divider in sim) |
 | `dsp_links.v` | I2S frames DFR_RXIF / DFR_SCIF / DFR_WFM out, DFX_TXIF in |
-| `boot_ctrl.v` | SPI router for the DSP boots (CPU-selected mode) + AD9266 SPI bridge |
+| `boot_ctrl.v` | SPI router for the DSP boots (CPU-selected mode) + AD9266 SPI bridge; route 3 routes nothing since OWN21D |
+| `dvboot.v` | DV-DSP boot buffer: 4 KiB the CPU fills (words AB / AC), served to the C5517 boot ROM like a serial flash (OWN21D) |
 | `*.hex` | ROMs (NCO, 4 FIR coefficient sets, scope shift), from `model/gen_tables.py` |
 
 Also: `model/ic705model.py` (bit-accurate numpy reference), `model/gen_tables.py` (ROM

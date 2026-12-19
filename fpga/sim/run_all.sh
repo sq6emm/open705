@@ -10,7 +10,7 @@ mkdir -p "$OUT"
 rc=0
 python3 ../model/gen_tables.py --check || rc=1
 python3 ../model/gen_m2.py --check || rc=1
-for t in test_units.py test_adcfifo.py test_ddc.py test_chains.py test_duc.py test_top.py test_scope_wide.py test_own16.py test_wide.py test_link.py test_dcsync.py test_rds.py test_disc.py; do
+for t in test_units.py test_adcfifo.py test_ddc.py test_chains.py test_duc.py test_top.py test_scope_wide.py test_own16.py test_wide.py test_link.py test_dvboot.py test_dcsync.py test_rds.py test_disc.py; do
   echo "== $t"
   python3 $t > "$OUT/$t.log" 2>&1 || rc=1
   grep -E '^(PASS|FAIL|----)' "$OUT/$t.log"
