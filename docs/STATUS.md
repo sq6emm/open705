@@ -3282,3 +3282,16 @@ other agent's; this goes into the next image).
 - Image 1771576 bytes = 84.5 % (v50: 71 %). The next queued merges (decoders-3, APRS, PMR, CW neural) do not fit under the 90 %
   sizecheck: they wait for the module system (coordinator 2026-12-19).
 - Suites on 20261218v51: fw-fdv 13/13, fw-ui 13/13, fw-input 11/11, fw-digi 32/32, fw-tx 50/50, fw-boot 11/11.
+
+## 2026-12-19: fw 20261218v52 - decoder headers without status noise (owner)
+
+- DIGI / DGMODE / DGSUB / DGIMG headers: the "wait IQ / wait time / decoding, N lines, skip N" field is gone; it shows only what is
+  wrong, in the accent: "decoder fault", "no signal path (IQ)" (no IQ 3 s after the start), "no time sync" (a period decoder
+  without UTC 3 s after the start). FDV: the CPU line removed. The counters stay in the console (`digi stat`, `fdv`).
+- Goldens regenerated on purpose (looked at): digi, digi_picker, digi_picture (the emulator's DIGI test has no IQ stream, so the
+  header now says "no signal path (IQ)"); main_10ghz, main_999ghz (the 3D surface of the new waterfall is captured at another
+  frame: the image's timing moved - only the scope area differs).
+- Test timing fixes (not weaker checks): fw-fdv rx_case lets the firmware process the IQ sets already received before the status
+  (1600: 130 / 133 sync frames between builds by the main loop's phase); fw-ui wfall_perf compares rows painted and lines pushed
+  within one count of the 3 s window (30 / 29 on v52).
+- Suites on 20261218v52: fw-ui 13/13 (after the golden update), fw-digi 32/32, fw-input 11/11, fw-fdv 13/13.

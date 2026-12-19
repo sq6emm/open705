@@ -78,6 +78,7 @@ static int q65_parse(const char *v)         /* "60A" / "30b" / "15C" -> sub; -1 
     return dg_q65_ok(sub) ? sub : -1;
 }
 
+static uint32_t dgv_t_start;               /* 20261219: when the decoder was started (B_DG_INFO: a wait is reported after 3 s) */
 uint64_t dgv_dial;                          /* 20261218v30: the dial given to the decoders: the RF of an active transverter band (rad_disp_hz), so the spots carry it */
 static void take(void)
 {
@@ -106,7 +107,7 @@ static void tune_dial(int mode, int row)
 static void run(void)                       /* the decoder on the dial as it is */
 {
     dgv_running = dg_start(dg_mode_cur, sub_of(dg_mode_cur)) == 0;    /* (Q65: the chosen period / submode; Olivia etc.: dgv_sub; RTTY: the profile; NAVTEX / SITOR-B) */
-    if (dgv_running) { dgv_dial = rad_disp_hz(); dg_set_dial(dgv_dial); }
+    if (dgv_running) { dgv_dial = rad_disp_hz(); dg_set_dial(dgv_dial); dgv_t_start = api_time_ms(); }
     if (!dgv_running) rad_say("%s decoder: not started", mname[dg_mode_cur]);
 }
 static void start(void)
@@ -315,12 +316,14 @@ int dgv_bind(int b, int arg, char *o, int cap)
         rad_freq_text64(rad_disp_hz(), f, sizeof f);
         snprintf_(o, cap, "%s %s", f, xvtr_act >= 0 ? "TRV" : ok ? rad_mname[rad_mode] : dg_mode_cur == DG_ACARS ? "(not AM)" : dg_mode_cur == DG_CW ? "(not CW)" : "(not USB)");
         return 0; }
-    case B_DG_INFO: {
-        static const char *const sn[5] = { "off", "wait IQ", "wait time", "decoding", "FAULT" };
+    case B_DG_INFO: {                       /* 20261219 (owner): no status counters on the screen (`digi stat` has them) - only what is wrong */
         dg_status(&st);
-        if (!dgv_running) snprintf_(o, cap, "stopped");
-        else snprintf_(o, cap, "%s  %u lines  skip %u", sn[st.state < 5 ? st.state : 0], st.lines, st.skipped);
-        return st.state == DG_ST_FAULT; }
+        o[0] = 0;
+        if (!dgv_running) return 0;
+        if (st.state == DG_ST_FAULT) snprintf_(o, cap, "decoder fault");
+        else if (st.state == DG_ST_WAIT_IQ && api_time_ms() - dgv_t_start > 3000u) snprintf_(o, cap, "no signal path (IQ)");
+        else if (st.state == DG_ST_WAIT_TIME && api_time_ms() - dgv_t_start > 3000u) snprintf_(o, cap, "no time sync");
+        return o[0] != 0; }
     case B_DG_UTC: {
         static const char *const sc[5] = { "--", "RTC", "MAN", "DEC", "GPS" };
         if (!api_utc_get(&u)) { snprintf_(o, cap, "--:--:-- no time"); return 0; }

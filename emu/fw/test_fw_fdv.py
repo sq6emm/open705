@@ -230,6 +230,8 @@ def rx_case(mode, testframes=False):
     w0 = time.time()
     p.run(len(audio) / 8000.0 + (0.0 if testframes else 0.3), every=st.poll)
     st.poll()
+    s.run_for(0.1); st.poll()   # (20261219: the IQ sets already in the ring are processed - no new signal is fed; the count depended on the
+                                #  main loop's phase at the last set: 130 / 133 sync frames of 1600 between two builds with the same decoder)
     d = status(s)
     out = dict(mode=mode, wall_s=round(time.time() - w0, 1), status=d.get("raw", "")[-700:], rx_us=d.get("rxus"), heap=d.get("heap"))
     fr = d.get("frames", ("0", "0", "0"))
