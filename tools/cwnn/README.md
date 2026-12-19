@@ -74,3 +74,10 @@ long scans included); two stations 69.6 M/s (36 %). The longest cwnn_step call: 
 Memory: 240 k int8 weights = 253 KB in the image; 1.25 MB of the decoder arena (ring of 33 s of spectra 535 KB,
 long-scan band powers 390 KB + envelopes 96 KB, convolution weights in float 68 KB).
 The emulator's own clock (`digi` console: "cpu ... %") is not a CPU measure: virtual time there advances per timer read.
+
+## Skimmer (2026-12-19)
+
+Rows per signal, the cheap channels (one classic digi_cw per tone the neural reader does not read), CW spots and the
+RBN telnet port: docs/RBN.md. Instruction counts of a cheap channel: `arm/icount.py <bin> <sym> <audio> <channels> 256`
+(flags 0x100 = classic channels only): 3.4 M instructions a second each (1.8 % of the A9); 8 channels 27.5 M/s (14.3 %).
+Spots on the comparison set: `bench/spots_score.py` (0 spots on the 66 fragments without CW).

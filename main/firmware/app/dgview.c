@@ -125,7 +125,7 @@ static void cw_set(int e, int store)
         if (app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0) == 0) dgv_cw_puts++;
     }
     if (dg_mode_cur == DG_CW && dgv_running) { dg_stop(); dgv_running = 0; run(); }
-    if (store) rad_say("CW decoder: %s (hold the label: neural / classic)", dgv_cweng ? "classic" : "neural");
+    if (store) rad_say("CW decoder: %s", dgv_cweng ? "classic" : "neural");
     rad_ui_mark();
 }
 int dgv_load_key(const char *k, const char *v)

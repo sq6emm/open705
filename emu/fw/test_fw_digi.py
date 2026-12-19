@@ -612,12 +612,12 @@ CW_ROWS_SIG = [(700, 18, "CQ CQ DE SP6ABC SP6ABC K", 0.5, 60.0), (1000, 26, "TES
                (1700, 32, "VVV DE OK1TEH OK1TEH VVV", 0.8, 16.0)]
 
 
-def cw_rows_audio(seed=3):
+def cw_rows_audio(seed=3, sig=None):
     """60 s of 8 kS/s audio: the CW_ROWS_SIG signals (5 ms raised-cosine edges, the text repeated) in white noise"""
     import random, math
     rng = random.Random(seed); n = 60 * 8000
     a = [rng.gauss(0.0, 1500.0) for _ in range(n)]
-    for f, wpm, text, t0, t1 in CW_ROWS_SIG:
+    for f, wpm, text, t0, t1 in (sig or CW_ROWS_SIG):
         dot = 1.2 / wpm; marks = []; t = t0
         while t < t1:
             for wd in text.split():
@@ -642,8 +642,8 @@ def cw_rows(s):
     """the rows (dg.h struct dg_cwrow, cwnn_rows.c cwr_rows / cwr_used, read from RAM: the console is not attached in the
     receiver rig), by frequency, without the ones past dg_cw_drop_ms: [dict(id, hz, wpm, age, text)]"""
     now = s.m.call("ms_now"); drop = u32(s, "dg_cw_drop_ms"); out = []
-    used = s.m.mem(s.syms["cwr_used"], 6)
-    for k in range(6):
+    used = s.m.mem(s.syms["cwr_used"], 12)
+    for k in range(12):
         b = s.m.mem(s.syms["cwr_rows"] + 284 * k, 284)
         rid, hz, wpm, snr, rf, t0, t1, chars, ln = struct.unpack("<IHBbIIIIH", b[:26])
         age = (now - t1) & 0xFFFFFFFF
@@ -654,20 +654,20 @@ def cw_rows(s):
 @test
 def t_cw_rows():
     """CW screen (owner 2026-12-19): three generated CW signals (700 Hz 18 WPM, 1000 Hz 26 WPM, 1700 Hz 32 WPM, the last one
-    silent from 16 s) on the DIGI screen in CW, the neural reader on 3 stations: each station's text lands in its own row
-    (sorted by frequency, the calls in the right rows); the silent one dims (dim time 8 s here) and leaves (18 s); a tap on
+    silent from 16 s) on the DIGI screen in CW (the neural reader on 2 of them, a skimmer channel - the classic decoder - on the other): each station's text lands in its own row
+    (sorted by frequency, the calls in the right rows); the silent one dims (dim time 8 s here) and leaves (25 s); a tap on
     a row tunes it onto the CW pitch (the dial moves by its offset) and shows its whole text, a tap there = the rows again.
     Golden digi_cw_rows (the rows, one dimmed); pictures out/fw_test/digi_cw_rows.png, digi_cw_open.png"""
     import uirig as U, rxrig
     import test_fw_ui as TU
     s = U.session(stations=(), settle=6.0); bad = []; res = {}   # (no rig stations: the IQ is the test's audio only)
     os.makedirs(os.path.join(ROOT, "out", "fw_test"), exist_ok=True)
-    s.m.call("dg_cw_stations", 3)
-    s.m.uc.mem_write(s.syms["dg_cw_dim_ms"], struct.pack("<I", 8000)); s.m.uc.mem_write(s.syms["dg_cw_drop_ms"], struct.pack("<I", 18000))   # (shorter for the test)
+
+    s.m.uc.mem_write(s.syms["dg_cw_dim_ms"], struct.pack("<I", 8000)); s.m.uc.mem_write(s.syms["dg_cw_drop_ms"], struct.pack("<I", 25000))   # (shorter for the test)
     s.m.uc.mem_write(s.syms["iq_test_external"], struct.pack("<I", 1))   # (the IQ ring = the test's audio only: the rig's IF-DSP stream not taken)
     U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
     U.tap(s, *U.DG_MODEKEY, after=0.5); U.tap(s, *U.DG_TILE[6], after=0.8)   # CW
-    ok(s.u32("dgv_running") == 1 and rxrig.app_state(s)["mode"] == 3 and s.m.mem(s.syms["dg_cw_nst"], 1)[0] == 3,
+    ok(s.u32("dgv_running") == 1 and rxrig.app_state(s)["mode"] == 3,
        "CW on the DIGI screen: running %d, stations %d" % (s.u32("dgv_running"), s.m.mem(s.syms["dg_cw_nst"], 1)[0]), bad)
     st = Stream(s, ["cw"], DAY0 * 1000 + 12 * 3600 * 1000)
     st.pairs["cw"] = G.iq12(cw_rows_audio())
@@ -682,12 +682,14 @@ def t_cw_rows():
         ok(call in texts[f], "%d Hz row has %s: %r" % (f, call, texts[f]), bad)
         ok(sum(1 for r in rows if abs(r["hz"] - f) < 60) == 1, "one row at %d Hz: %s" % (f, [r["hz"] for r in rows]), bad)
     c = [r for r in rows if abs(r["hz"] - 1700) < 60]
-    ok(c and c[0]["age"] > 8000 and s.u32("cwv_dimmed") >= 1, "the silent 1700 Hz row dimmed: %s dimmed %d" % (c, s.u32("cwv_dimmed")), bad)
+    st.run(10.0)
+    c = [r for r in cw_rows(s) if abs(r["hz"] - 1700) < 60]
+    ok(c and c[0]["age"] > 8000 and s.u32("cwv_dimmed") >= 1, "the silent 1700 Hz row dimmed at 40 s: %s dimmed %d" % (c, s.u32("cwv_dimmed")), bad)
     TU.golden(s, "digi_cw_rows", bad, res, mask=((356, 0, 124, 22), (0, 158, 480, 15), (0, 174, 480, 60)))   # (UTC, message, waterfall)
     U.write_png(os.path.join(ROOT, "out", "fw_test", "digi_cw_rows.png"), *U.grab(s))
-    st.run(25.0)
+    st.run(17.0)
     rows = cw_rows(s)
-    res["rows_45s"] = rows
+    res["rows_58s"] = rows
     ok(not [r for r in rows if abs(r["hz"] - 1700) < 60] and len(rows) == 2, "the silent row left: %s" % [r["hz"] for r in rows], bad)
     # a tap on the 1000 Hz row (the second): onto the CW pitch, its whole text shown
     hz0 = rxrig.app_state(s)["hz"]
@@ -704,6 +706,49 @@ def t_cw_rows():
     else: bad.append("no 1000 Hz row to tap: %s" % rows)
     tb.common(s, bad)
     return dict(passed=not bad, bad=bad, **{k: v for k, v in res.items()})
+
+
+# ---- 20261219 (owner): the CW skimmer's spots to the RBN Aggregator over telnet (rtcore/rbn.c, dg/cwnn_rows.c spots; docs/RBN.md)
+RBN_LINE = re.compile(r"DX de (?P<spotter>[A-Z\d\\/-]+)-#:\s*(?P<freq>[\d.]+)\s+(?P<call>[A-Z\d\\/-]+)\s+(?P<mode>[A-Z\d]+)\s+(?P<snr>[\d-]+) dB\s+"
+                      r"(?P<wpm>\d+) WPM\s+(?P<msg>[A-Za-z\d ]+?)\s*(?P<time>[0-9]{4})Z")   # (the regex of rbn-lib 0.1.4 src/packet.rs)
+
+
+@test
+def t_rbn():
+    """RBN feed (owner 2026-12-19): rbnfeed=1, mycall SQ6EMM, the WLAN station up; a telnet client on tcp 7300 gets "Please enter
+    your callsign: ", sends its call, gets the greeting and the prompt "SQ6EMM-#>"; generated CW on the 7.025 MHz dial: 800 Hz
+    "CQ CQ DE DL1ABC DL1ABC K" (repeated) and 1300 Hz "SP9XYZ DE OK1AB OK1AB 599 TU" (a QSO, no CQ) -> exactly ONE spot line,
+    as CW Skimmer's (parsed with rbn-lib's regex): spotter SQ6EMM, 7025.8 kHz, DL1ABC, CW, the SNR, the WPM, CQ, the UTC hhmm;
+    the repeated CQs are not spotted again (10 min), the QSO is not spotted; `rbn` console status"""
+    s, W, bad = spot_session([("mycall", MYCALL), ("rbnfeed", "1")], {})
+    s, st, bad2 = setup(7, 0, ("cw",), pre_s=0.5, s=s); bad += bad2
+    s.m.call("dg_set_dial", 7025000)
+    sig = [(800, 22, "CQ CQ DE DL1ABC DL1ABC K", 0.5, 60.0), (1300, 20, "SP9XYZ DE OK1AB OK1AB 599 TU", 1.0, 60.0)]
+    st.pairs["cw"] = G.iq12(cw_rows_audio(seed=5, sig=sig))
+    c = s.net.net_connect(7300)
+    ok(c is not None, "nothing listens on tcp 7300", bad)
+    if c is None: return dict(passed=False, bad=bad)
+    st.run(1.0); g = c.take().decode(errors="replace")
+    ok("Please enter your callsign:" in g, "login prompt %r" % g, bad)
+    c.send(b"SQ6EMM-1\r\n"); st.run(1.0); g = c.take().decode(errors="replace")
+    ok("Hello SQ6EMM-1" in g and "SQ6EMM-#>" in g, "greeting %r" % g, bad)
+    st.run(50.0); t = c.take().decode(errors="replace")
+    spots = [m.groupdict() for m in RBN_LINE.finditer(t)]
+    res = dict(lines=[ln for ln in t.splitlines() if ln.startswith("DX de")], spots=spots)
+    ok(len(spots) == 1, "one spot: %s" % res["lines"], bad)
+    if spots:
+        p = spots[0]
+        utc = st.utc_ms() // 1000 % 86400
+        ok(p["spotter"] == MYCALL and p["call"] == "DL1ABC" and p["mode"] == "CW" and abs(float(p["freq"]) - 7025.8) < 0.15 and
+           p["msg"].strip() == "CQ" and 15 <= int(p["wpm"]) <= 30 and -20 < int(p["snr"]) < 40, "spot fields %s" % p, bad)
+        ok(abs((int(p["time"][:2]) * 60 + int(p["time"][2:])) - utc // 60) <= 1, "spot time %s (UTC now %02d%02d)" % (p["time"], utc // 3600, utc // 60 % 60), bad)
+    ok("OK1AB" not in t, "the QSO (no CQ) spotted: %r" % t[-300:], bad)
+    r = console(s, "rbn")["rbn"]
+    res["console"] = r.strip()[-300:]
+    ok("rbn: on, tcp port 7300, listening" in r and "spot lines 1" in r, "rbn console %r" % r, bad)
+    c.close()
+    tb.common(s, bad)
+    return dict(passed=not bad, bad=bad, **res)
 
 
 # the texts gen_capture2 keys into the cw fixture (main/digi/test/gen_capture2.c)

@@ -74,7 +74,7 @@ int rbn_line(const struct dg_cwspot *p, const char *mycall, char *o, int cap)
     char sp[24];
     uint32_t t = p->utc_s % 86400u, d10 = (p->rf_hz + 50u) / 100u;      /* (0.1 kHz) */
     snprintf_(sp, sizeof sp, "%s-#:", mycall);
-    return snprintf_(o, cap, "DX de %-12s%9u.%u  %-12s CW   %3d dB  %2u WPM  %-6s  %02u%02uZ\r\n", sp, d10 / 10u, d10 % 10u, p->call, p->snr, p->wpm,
+    return snprintf_(o, cap, "DX de %-12s%6u.%u  %-12s CW   %3d dB  %2u WPM  %-6s  %02u%02uZ\r\n", sp, d10 / 10u, d10 % 10u, p->call, p->snr, p->wpm,
                      p->kw, t / 3600u, t / 60u % 60u);
 }
 

@@ -45,8 +45,12 @@ static void draw_open(struct uiw *w, const struct dg_cwrow *r, int rows, int rh)
     {
         int len = r->len, lines = 0, start[DG_CWTEXT];
         while (len > 0 && lines < DG_CWTEXT) {      /* lines from the end backwards */
-            const char *s = tail_fit(r->text, len, w->w - 8);
+            char cut[DG_CWTEXT];                          /* (tail_fit measures to the NUL: the text cut at len) */
+            const char *s;
+            memcpy(cut, r->text, (unsigned)len); cut[len] = 0;
+            s = r->text + (tail_fit(cut, len, w->w - 8) - cut);
             int st = (int)(s - r->text);
+            if (st > 0 && r->text[st - 1] != ' ') { int q = st; while (q < len && r->text[q] != ' ') q++; if (q < len - 1) st = q + 1; }   /* (at a word) */
             if (st >= len) st = len - 1;
             start[lines++] = st; len = st;
         }
@@ -112,7 +116,7 @@ void cwv_tap(struct uiw *w, int x, int y)
             dg_cw_rows_shift(dhz);
             cwv_tuned++; cwv_last_dhz = dhz;
         }
-        rad_say("CW %d Hz onto the pitch %d Hz: dial %s%d Hz", (int)hz0, (int)pitch, dhz < 0 ? "-" : "+", (int)(dhz < 0 ? -dhz : dhz));
+        { char m[64]; snprintf_(m, sizeof m, "CW %d Hz to pitch %d: dial %s%d Hz", (int)hz0, (int)pitch, dhz < 0 ? "-" : "+", (int)(dhz < 0 ? -dhz : dhz)); rad_say("%s", m); }
     }
     w->sig = 0;
     rad_ui_mark();

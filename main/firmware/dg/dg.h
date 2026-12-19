@@ -57,7 +57,7 @@ int  dg_cw_info(char *o, int cap);
  * DG_CWTEXT - 1 characters of its station. Rows not heard for dg_cw_drop_ms go (dg_cw_rows); the view dims them after
  * dg_cw_dim_ms. dg_cw_rows_shift: the dial moved by dhz (the rows' audio offsets follow, their RF stays). dg_cw_stations:
  * signals the neural reader reads at once (1..4, default 2: CPU, tools/cwnn/README.md); a running CW decoder restarts on it. */
-#define DG_CWROWS  6
+#define DG_CWROWS  12
 #define DG_CWTEXT  256
 struct dg_cwrow {
     uint32_t id;                /* +1 per new row, never 0 */
