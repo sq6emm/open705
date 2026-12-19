@@ -79,6 +79,12 @@ int main(int argc, char **argv)
     for (i = 2; i < argc; i++) {
         if (!strncmp(argv[i], "st=", 3)) c.max_stations = (uint32_t)atoi(argv[i] + 3);
         if (!strcmp(argv[i], "hold=0")) c.flags |= CWNN_F_NO_HOLD;
+        if (!strcmp(argv[i], "hold=all")) c.flags |= CWNN_F_HOLD_ALL;
+        if (!strcmp(argv[i], "junk=0")) c.flags |= CWNN_F_NO_JUNK;
+        if (!strncmp(argv[i], "wl=", 3)) c.wide_ok = (uint32_t)atoi(argv[i] + 3);
+        if (!strncmp(argv[i], "wz=", 3)) c.wide_z = (float)atof(argv[i] + 3);
+        if (!strncmp(argv[i], "mc=", 3)) c.min_chars = (uint32_t)atoi(argv[i] + 3);
+        if (!strncmp(argv[i], "no=", 3)) c.narrow_ok = (uint32_t)atoi(argv[i] + 3);
         if (!strcmp(argv[i], "long=0")) c.flags |= CWNN_F_NO_LONG;
         if (!strcmp(argv[i], "stats=1")) stats = 1;
     }

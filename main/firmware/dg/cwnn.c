@@ -17,6 +17,8 @@
 
 #define FRAME_S      0.02f
 #define SCAN_N       400u              /* 8 s */
+#define SCAN_MIN     200u              /* the first scan after 4 s (on a shorter window) */
+#define NB0          4u                /* the narrow scan from 100 Hz (EMM's ear listens from 50 Hz, its network scan from 200 Hz) */
 #define SCAN_EVERY   125u              /* 2.5 s */
 #define SCAN_B0      8u                /* 200 Hz */
 #define SCAN_B1      140u              /* 3500 Hz (exclusive) */
@@ -27,6 +29,7 @@
 #define SCAN_SEP     75.0f
 #define SCAN_LOST    500u              /* 10 s */
 #define SCAN_NARROW  0.4f
+#define SCAN_APPLY   25u               /* the sliced scan's result is taken 0.5 s after its window */
 #define SAME_HZ      50.0f
 #define CTX          4u
 #define WARM         250u
@@ -64,6 +67,10 @@ typedef struct { char w[WORD_MAX + 1]; uint32_t t0, t1; float wpm; } cwnn_word_t
 
 typedef struct {
     uint8_t  used, confirmed, wide, prev;      /* prev: the last argmax (CTC) */
+    uint32_t nscan;                            /* narrow scans that found it */
+    uint8_t  closing;                          /* lost: read up to now (in the normal slices), then finished */
+    uint32_t nlong;                            /* long scans that found it */
+    uint8_t  ok_scan;                          /* found often enough (scans): out once the held text is plausible (cfg min_chars) */
     uint32_t id;
     float    lo, hi;                           /* Hz */
     uint32_t first_mark, last_seen;            /* frames */
@@ -109,6 +116,10 @@ struct cwnn {
     float    lj_floor[LONG_NB], lj_c[LONG_NB], lj_frac[LONG_NB];
     uint8_t  lj_inside[LONG_NB];
     float    lc_z[LONG_NC]; uint8_t lc_w[LONG_NC], lc_i[LONG_NC]; uint32_t nlc;
+    /* the narrow scan (EMM _scan_py), sliced: 1 percentiles, 2 candidates, 3 done (waits for its frame) */
+    uint32_t sc_state, sc_f0, sc_b, sc_nf, sc_n;
+    float    sc_p30[SCAN_B1], sc_p90[SCAN_B1], sc_c[SCAN_B1], sc_found[16], sc_snr[16], sc_memo[SCAN_B1 + 8u];
+    uint8_t  sc_have[SCAN_B1 + 8u], sc_taken[SCAN_B1];
 };
 
 /* ---- init-time trigonometry (double, small-angle series + rotation) */
@@ -151,6 +162,9 @@ int cwnn_init(void *mem, uint32_t bytes, const cwnn_cfg_t *cfg)
     if (!need || bytes < need) return DIGI_ERR_ARENA;
     memset(d, 0, sizeof *d);
     d->cfg = *cfg;
+    if (!d->cfg.wide_ok) d->cfg.wide_ok = 1;                 /* (defaults: tuned on the dev split of EMMdecoder's comparison set, tools/cwnn/README.md) */
+    if (!d->cfg.min_chars) d->cfg.min_chars = 6;
+    if (!d->cfg.narrow_ok) d->cfg.narrow_ok = CWNN_SEEN_OK;
     d->nmax = cfg->max_stations ? cfg->max_stations : 2u;
     if (d->nmax > CWNN_MAXST) d->nmax = CWNN_MAXST;
     p = (uint8_t *)d + ((sizeof *d + 7u) & ~7u);
@@ -232,21 +246,20 @@ static inline uint32_t avail(const cwnn_t *d) { return d->frames > CWNN_RING ? d
 
 /* ---- percentiles (numpy "linear"): by selection (the long scan section) */
 static float pct_sel(float *a, uint32_t n, float q);
+static void hist_pct(const float *a, uint32_t n, float q1, float q2, float *o1, float *o2);
 static inline float p10(float x);
 static inline float flog10(float x);
 
 /* ---- the scan */
-static float contrast(cwnn_t *d, uint32_t f0, uint32_t b)   /* EMM _contrast over frames f0 .. f0+SCAN_N-1 */
+static float contrast(cwnn_t *d, uint32_t f0, uint32_t b)   /* EMM _contrast over frames f0 .. f0+sc_n-1 */
 {
-    uint32_t t, non = 0, noff = 0, n = SCAN_N - 2u;
+    uint32_t t, non = 0, noff = 0, n = d->sc_n - 2u;
     float lo, hi, son = 0.0f, soff = 0.0f;
     for (t = 0; t < n; t++) {
         float a = spec_at(d, f0 + t, b), c = spec_at(d, f0 + t + 2u, b);
         d->col[t] = flog10(0.5f * (p10(a) + p10(c)) + 1e-30f);
     }
-    memcpy(d->col2, d->col, n * sizeof(float));
-
-    lo = pct_sel(d->col2, n, 30.0f); hi = pct_sel(d->col2, n, 90.0f);
+    hist_pct(d->col, n, 30.0f, 90.0f, &lo, &hi);
     for (t = 0; t < n; t++) {
         float m = spec_at(d, f0 + t + 1u, b);
         if (d->col[t] > lo + 0.5f * (hi - lo)) { son += m; non++; } else { soff += m; noff++; }
@@ -258,6 +271,9 @@ static float contrast(cwnn_t *d, uint32_t f0, uint32_t b)   /* EMM _contrast ove
 static float st_centre(const cwnn_st_t *s) { return 0.5f * (s->lo + s->hi); }
 static void st_finish(cwnn_t *d, cwnn_st_t *s);
 static void norm_frame(cwnn_t *d, cwnn_st_t *s, uint32_t f, float *out);
+static void release(cwnn_t *d, cwnn_st_t *s);
+static void try_release(cwnn_t *d, cwnn_st_t *s);
+static int plausible(const cwnn_t *d, const cwnn_st_t *s);
 static cwnn_st_t *st_new(cwnn_t *d, float lo, float hi, uint32_t first, float snr)
 {
     uint32_t i, k, frm;
@@ -295,79 +311,101 @@ static cwnn_st_t *st_new(cwnn_t *d, float lo, float hi, uint32_t first, float sn
     return s;
 }
 
-static void scan(cwnn_t *d)
+/* the scan as a sliced job: started at a frame, one bin (percentiles) or one candidate per slice, applied SCAN_APPLY
+ * frames later (or when finished, if the slices were starved): no long stall in one cwnn_step call */
+static void scan_start(cwnn_t *d)
 {
-    uint32_t f0 = d->frames - SCAN_N, b, i, nf = 0;
-    float p30[SCAN_B1], p90[SCAN_B1], c[SCAN_B1], found[16], snr[16];
-    float ctr_memo[SCAN_B1 + 8]; uint8_t ctr_have[SCAN_B1 + 8];
-    uint8_t taken[SCAN_B1];
-    memset(ctr_have, 0, sizeof ctr_have); memset(taken, 0, sizeof taken);
-    for (b = SCAN_B0; b < SCAN_B1; b++) {
-        uint32_t t;
-        for (t = 0; t < SCAN_N; t++) d->col[t] = spec_at(d, f0 + t, b);
+    d->sc_n = d->frames - avail(d) < SCAN_N ? d->frames - avail(d) : SCAN_N;      /* (8 s; less at the start of the stream, from 4 s on) */
+    d->sc_f0 = d->frames - d->sc_n; d->sc_state = 1; d->sc_b = NB0; d->sc_nf = 0;
+    memset(d->sc_have, 0, sizeof d->sc_have); memset(d->sc_taken, 0, sizeof d->sc_taken);
+}
 
-        p30[b] = pct_sel(d->col, SCAN_N, 30.0f); p90[b] = pct_sel(d->col, SCAN_N, 90.0f);
+static float scan_ctr(cwnn_t *d, uint32_t b)
+{
+    if (!d->sc_have[b]) { d->sc_memo[b] = contrast(d, d->sc_f0, b); d->sc_have[b] = 1; }
+    return d->sc_memo[b];
+}
+
+/* one slice; 1 = finished */
+static int scan_slice(cwnn_t *d)
+{
+    uint32_t f0 = d->sc_f0, b, i, t, best = 0, on_n = 0, edges = 0, prev_on = 0;
+    float bc = -1e30f, thr, ctr_j, side = 0.0f, fr;
+    int have_side = 0, k;
+    if (d->sc_state == 1) {                                  /* a bin: its 30th / 90th percentile over the 8 s */
+        b = d->sc_b;
+        for (t = 0; t < d->sc_n; t++) d->col[t] = spec_at(d, f0 + t, b);
+        hist_pct(d->col, d->sc_n, 30.0f, 90.0f, &d->sc_p30[b], &d->sc_p90[b]);
+        if (++d->sc_b < SCAN_B1) return 0;
+        for (b = NB0; b < SCAN_B1; b++) {                /* np.convolve(p90 - p30, ones(3) / 3, "same") */
+            float s = d->sc_p90[b] - d->sc_p30[b];
+            if (b > NB0) s += d->sc_p90[b - 1] - d->sc_p30[b - 1];
+            if (b + 1u < SCAN_B1) s += d->sc_p90[b + 1] - d->sc_p30[b + 1];
+            d->sc_c[b] = s / 3.0f;
+        }
+        d->sc_state = 2;
+        return 0;
     }
-    for (b = SCAN_B0; b < SCAN_B1; b++) {                   /* np.convolve(p90 - p30, ones(3) / 3, "same") */
-        float s = p90[b] - p30[b];
-        if (b > SCAN_B0) s += p90[b - 1] - p30[b - 1];
-        if (b + 1u < SCAN_B1) s += p90[b + 1] - p30[b + 1];
-        c[b] = s / 3.0f;
+    /* a candidate, by falling c (argsort(-c)) */
+    for (b = NB0; b < SCAN_B1; b++) if (!d->sc_taken[b] && d->sc_c[b] > bc) { bc = d->sc_c[b]; best = b; }
+    if (bc < SCAN_DB || d->sc_nf >= 16u) { d->sc_state = 3; return 1; }
+    d->sc_taken[best] = 1;
+    fr = (float)best * 25.0f;
+    for (i = 0; i < d->sc_nf; i++) if (fr - d->sc_found[i] < SCAN_SEP && d->sc_found[i] - fr < SCAN_SEP) return 0;
+    thr = d->sc_p30[best] + 0.5f * (d->sc_p90[best] - d->sc_p30[best]);
+    for (t = 0; t < d->sc_n; t++) {
+        uint32_t on = spec_at(d, f0 + t, best) > thr;
+        on_n += on;
+        if (t && on && !prev_on) edges++;
+        prev_on = on;
     }
-    for (;;) {                                               /* candidates by falling c (argsort(-c)) */
-        uint32_t best = 0, t, on_n = 0, edges = 0, prev_on = 0;
-        float bc = -1e30f, thr, ctr_j, side = 0.0f, fr;
-        int have_side = 0, k;
-        for (b = SCAN_B0; b < SCAN_B1; b++) if (!taken[b] && c[b] > bc) { bc = c[b]; best = b; }
-        if (bc < SCAN_DB || nf >= 16u) break;
-        taken[best] = 1;
-        fr = (float)best * 25.0f;
-        for (i = 0; i < nf; i++) if (fr - found[i] < SCAN_SEP && found[i] - fr < SCAN_SEP) break;
-        if (i < nf) continue;
-        thr = p30[best] + 0.5f * (p90[best] - p30[best]);
-        for (t = 0; t < SCAN_N; t++) {
-            uint32_t on = spec_at(d, f0 + t, best) > thr;
-            on_n += on;
-            if (t && on && !prev_on) edges++;
-            prev_on = on;
-        }
-        {
-            float frac = (float)on_n / (float)SCAN_N;
-            if (frac < SCAN_ON_LO || frac > SCAN_ON_HI || edges < SCAN_EDGES) continue;
-        }
-        ctr_j = contrast(d, f0, best);
-        for (k = -6; k <= 6; k += 2) {
-            int j = (int)best + k;
-            if (k == -2 || k == 0 || k == 2) continue;
-            if (j < (int)SCAN_B0 || j >= (int)SCAN_B1) continue;
-            if (!ctr_have[j]) { ctr_memo[j] = contrast(d, f0, (uint32_t)j); ctr_have[j] = 1; }
-            if (!have_side || ctr_memo[j] > side) side = ctr_memo[j];
-            have_side = 1;
-        }
-        if (!have_side) side = 0.0f;
-        if (ctr_j - side < SCAN_NARROW) continue;
-        found[nf] = fr;
-        {   /* key-down power over the noise of the bin, in 2500 Hz (Hann ENBW 37.5 Hz) */
-            float on = cwnn_expf(p90[best] * 2.302585093f), off = cwnn_expf(p30[best] * 2.302585093f);
-            snr[nf] = 10.0f * cwnn_log10f((on - off) / off + 1e-9f) - 18.239f;
-        }
-        nf++;
+    {
+        float frac = (float)on_n / (float)d->sc_n;
+        if (frac < SCAN_ON_LO || frac > SCAN_ON_HI || edges < SCAN_EDGES) return 0;
     }
-    for (i = 0; i < nf; i++) {
+    ctr_j = scan_ctr(d, best);
+    for (k = -6; k <= 6; k += 2) {                           /* narrower than the bins 100-150 Hz beside it */
+        int j = (int)best + k;
+        if (k == -2 || k == 0 || k == 2) continue;
+        if (j < (int)NB0 || j >= (int)SCAN_B1) continue;
+        if (!have_side || scan_ctr(d, (uint32_t)j) > side) side = scan_ctr(d, (uint32_t)j);
+        have_side = 1;
+    }
+    if (ctr_j - side < SCAN_NARROW) return 0;
+    d->sc_found[d->sc_nf] = fr;
+    {   /* key-down power over the noise of the bin, in 2500 Hz (Hann ENBW 37.5 Hz) */
+        float on = cwnn_expf(d->sc_p90[best] * 2.302585093f), off = cwnn_expf(d->sc_p30[best] * 2.302585093f);
+        d->sc_snr[d->sc_nf] = 10.0f * cwnn_log10f((on - off) / off + 1e-9f) - 18.239f;
+    }
+    d->sc_nf++;
+    return 0;
+}
+
+static void scan_apply(cwnn_t *d)
+{
+    uint32_t i, now = d->sc_f0 + d->sc_n;
+    for (i = 0; i < d->sc_nf; i++) {
         uint32_t k;
+        float f = d->sc_found[i];
         cwnn_st_t *s = 0;
         for (k = 0; k < d->nmax; k++) {
             cwnn_st_t *q = &d->st[k];
-            if (!q->used) continue;
-            if ((st_centre(q) - found[i] < SCAN_SEP && found[i] - st_centre(q) < SCAN_SEP) || (q->wide && q->lo <= found[i] && found[i] <= q->hi)) { s = q; break; }
+            if (!q->used || q->closing) continue;
+            if ((st_centre(q) - f < SCAN_SEP && f - st_centre(q) < SCAN_SEP) || (q->wide && q->lo <= f && f <= q->hi)) { s = q; break; }
         }
-        if (s) { s->last_seen = d->frames; s->snr_db = snr[i]; continue; }
-        st_new(d, found[i] - 50.0f, found[i] + 50.0f, d->frames - SCAN_N, snr[i]);
+        if (s) {
+            s->last_seen = now; s->snr_db = d->sc_snr[i];
+            if (++s->nscan >= (d->cfg.narrow_ok ? d->cfg.narrow_ok : CWNN_SEEN_OK) && !s->wide && !(d->cfg.flags & CWNN_F_HOLD_ALL) && !s->confirmed) { s->ok_scan = 1; try_release(d, s); }
+            continue;
+        }
+        s = st_new(d, f - 50.0f, f + 50.0f, d->sc_f0, d->sc_snr[i]);
+        if (s) { s->nscan = 1; if (d->cfg.narrow_ok == 1u && !(d->cfg.flags & CWNN_F_HOLD_ALL)) s->ok_scan = 1; }
     }
-    for (i = 0; i < d->nmax; i++) {                          /* EMM _drop: not seen for 10 s */
+    for (i = 0; i < d->nmax; i++) {                          /* EMM _drop: not seen for 10 s (wide: 20 s) */
         cwnn_st_t *s = &d->st[i];
-        if (s->used && d->frames - s->last_seen > (s->wide ? LONG_LOST : SCAN_LOST)) st_finish(d, s);
+        if (s->used && !s->closing && now - s->last_seen > (s->wide ? LONG_LOST : SCAN_LOST) && now > s->last_seen) s->closing = 1;
     }
+    d->sc_state = 0;
 }
 
 /* ---- the long scan (EMM _long_py, _band_contrast, _long_pick): wide keyed bands (rain scatter, aurora) over 30 s */
@@ -533,7 +571,7 @@ static float env_dot(const cwnn_t *d, uint32_t a, uint32_t b)
 static void long_pick(cwnn_t *d)
 {
     uint32_t now = d->lj_f0 + d->lj_T, order[LONG_NC], taken[LONG_NC], ntaken = 0, nm = 0, i, j, k;
-    float mlo[LONG_NC], mhi[LONG_NC]; uint32_t mtk[LONG_NC];
+    float mlo[LONG_NC], mhi[LONG_NC], mz[LONG_NC]; uint32_t mtk[LONG_NC];
     for (i = 0; i < d->nlc; i++) order[i] = i;
     for (i = 1; i < d->nlc; i++) for (j = i; j && d->lc_z[order[j - 1u]] < d->lc_z[order[j]]; j--) { k = order[j]; order[j] = order[j - 1u]; order[j - 1u] = k; }
     for (k = 0; k < d->nlc; k++) {
@@ -550,21 +588,22 @@ static void long_pick(cwnn_t *d)
             continue;
         }
         taken[ntaken] = c;
-        mlo[nm] = lo; mhi[nm] = hi; mtk[nm] = ntaken; nm++; ntaken++;
+        mlo[nm] = lo; mhi[nm] = hi; mtk[nm] = ntaken; mz[nm] = d->lc_z[c]; nm++; ntaken++;
     }
     for (i = 0; i < nm; i++) {
         cwnn_st_t *v = 0;
         for (j = 0; j < d->nmax; j++) {
             cwnn_st_t *q = &d->st[j];
             float dc = 0.5f * (q->lo + q->hi - mlo[i] - mhi[i]);
-            if (!q->used) continue;
+            if (!q->used || q->closing) continue;
             if ((q->lo > mlo[i] ? q->lo : mlo[i]) <= (q->hi < mhi[i] ? q->hi : mhi[i]) || (q->wide && dc < LONG_JOIN && dc > -LONG_JOIN)) { v = q; break; }
         }
         if (!v) {
             v = st_new(d, mlo[i], mhi[i], now > LONG_BACK ? now - LONG_BACK : 0u, 0.0f);
             if (!v) continue;
         } else if (!v->wide) { if (mlo[i] < v->lo) v->lo = mlo[i]; if (mhi[i] > v->hi) v->hi = mhi[i]; }
-        v->wide = 1; v->last_seen = d->frames;
+        v->wide = 1; v->last_seen = d->frames; v->nlong++;
+        if (!v->confirmed && !(d->cfg.flags & CWNN_F_HOLD_ALL) && ((d->cfg.wide_ok && v->nlong >= d->cfg.wide_ok) || (d->cfg.wide_z > 0.0f && mz[i] >= d->cfg.wide_z))) { v->ok_scan = 1; try_release(d, v); }
     }
 }
 
@@ -692,9 +731,41 @@ static void seen_put(cwnn_st_t *s, const char *w, uint32_t t)
     s_cpy(s->seen[s->nseen].w, w); s->seen[s->nseen].t = t; s->nseen++;
 }
 
+static void release(cwnn_t *d, cwnn_st_t *s)               /* the station is confirmed: everything held goes out */
+{
+    uint32_t i;
+    s->confirmed = 1;
+    for (i = 0; i < s->nheld; i++) out_word(d, s, &s->held[i]);
+    s->nheld = 0;
+}
+
+/* the held text looks like CW traffic: cfg.min_chars characters, or a call, a 6-character locator or a QSO word in it
+ * (noise and voice read as a few scattered letters) */
+static int plausible(const cwnn_t *d, const cwnn_st_t *s)
+{
+    static const char *const qso[] = { "CQ", "DE", "TEST", "QRZ", "TU", "TNX", "73", "RR", "RRR", "5NN", "599", "UR", "QSL", "PSE", "BK" };
+    uint32_t i, k, n = 0;
+    for (i = 0; i < s->nheld; i++) {
+        const char *w = s->held[i].w;
+        n += s_len(w);
+        if (is_call(w) || is_loc6(w)) return 1;
+        for (k = 0; k < sizeof qso / sizeof qso[0]; k++) if (!s_cmp(w, qso[k])) return 1;
+    }
+    return n >= d->cfg.min_chars;
+}
+static void try_release(cwnn_t *d, cwnn_st_t *s) { if (!s->confirmed && plausible(d, s)) release(d, s); }
+
+static int junk(const char *w)                              /* (rscw / EMM) noise reads as short words of the shortest codes */
+{
+    uint32_t n = 0;
+    for (; *w; w++, n++) if (!s_chr("ETIANM", *w)) return 0;
+    return n <= 3u;
+}
+
 static void emit(cwnn_t *d, cwnn_st_t *s, const cwnn_word_t *w)
 {
     uint32_t i;
+    if (!(d->cfg.flags & CWNN_F_NO_JUNK) && junk(w->w)) return;
     if (!s->confirmed && !(d->cfg.flags & CWNN_F_NO_HOLD)) {
         const char *x = w->w;
         uint32_t t = w->t1;
@@ -718,6 +789,7 @@ static void emit(cwnn_t *d, cwnn_st_t *s, const cwnn_word_t *w)
         }
         if (s->nheld == HELD_MAX) { memmove(&s->held[0], &s->held[1], (HELD_MAX - 1u) * sizeof s->held[0]); s->nheld--; }
         s->held[s->nheld++] = *w;
+        if (!s->confirmed && s->ok_scan && plausible(d, s)) s->confirmed = 1;
         if (!s->confirmed) return;
         for (i = 0; i < s->nheld; i++) out_word(d, s, &s->held[i]);
         s->nheld = 0;
@@ -804,33 +876,39 @@ static int st_reads(const cwnn_t *d, const cwnn_st_t *s)
 
 int cwnn_step(cwnn_t *d, uint32_t budget)
 {
-    uint32_t i, work = 0;
+    uint32_t i, work = 0, nw = 0, cap = (budget + 1u) / 2u;    /* (per call: <= budget spectrum frames and scan slices, <= budget / 2 network frames) */
     while (budget && (d->frames + 1u) * CWNN_HOP + (CWNN_WIN - CWNN_HOP) <= d->au_w) {
         if (d->au_w - d->frames * CWNN_HOP > AUDIO_RING) { d->frames = (d->au_w - AUDIO_RING / 2u) / CWNN_HOP; d->dropped++; continue; }
         make_frame(d);
-        if (d->frames >= SCAN_N && d->frames - d->last_scan >= SCAN_EVERY) { d->last_scan = d->frames; scan(d); }
+        if (!d->sc_state && d->frames >= SCAN_MIN && d->frames - d->last_scan >= SCAN_EVERY) { d->last_scan = d->frames; scan_start(d); }
+        if (d->sc_state == 3 && d->frames >= d->sc_f0 + d->sc_n + SCAN_APPLY) scan_apply(d);
+        else if (d->sc_state && d->sc_f0 < avail(d)) { d->sc_state = 0; d->dropped++; }
         if (!(d->cfg.flags & CWNN_F_NO_LONG)) {
             if (!d->lj_state && d->frames >= SCAN_N && d->frames - d->last_long >= (d->frames < LONG_N ? 2u * SCAN_EVERY : LONG_EVERY)) long_start(d);
-            if (d->lj_state && d->frames >= d->lj_f0 + d->lj_T + LONG_APPLY) {   /* (the result at a fixed frame: host = target) */
-                while (d->lj_state == 1) if (long_slice(d)) d->lj_state = 2;
-                long_pick(d); d->lj_state = 0;
-            }
+            /* the result at a fixed frame (host = target) unless the slices have not finished it by then (a starved CPU: then
+             * when they have; never a stall here); dropped when its window leaves the ring */
+            if (d->lj_state == 2 && d->frames >= d->lj_f0 + d->lj_T + LONG_APPLY) { long_pick(d); d->lj_state = 0; }
+            else if (d->lj_state == 1 && d->lj_f0 < avail(d)) { d->lj_state = 0; d->dropped++; }
         }
         work++;
         if (work >= budget) break;
     }
-    for (i = 0; i < d->nmax && work < budget * 2u; i++) {
+    for (i = 0; i < d->nmax && nw < cap; i++) {
         cwnn_st_t *s = &d->st[i];
         if (!s->used) continue;
         if (s->pos < avail(d)) { s->pos = avail(d); cwnn_ns_reset(&d->net, &s->ns); d->dropped++; }   /* (fell behind the ring) */
-        if (!st_reads(d, s)) { s->pos = d->frames; if (s->start < d->frames) s->start = d->frames; continue; }
-        while (s->pos < d->frames && work < budget * 2u) { st_frame(d, s, 0); work++; }
+        if (!st_reads(d, s)) { s->pos = d->frames; if (s->start < d->frames) s->start = d->frames; if (s->closing) st_finish(d, s); continue; }
+        while (s->pos < d->frames && nw < cap) { st_frame(d, s, 0); nw++; }
+        if (s->closing && s->pos >= d->frames) st_finish(d, s);
     }
-    for (i = 0; i < budget && d->lj_state == 1; i++) if (long_slice(d)) d->lj_state = 2;   /* (the long scan in the spare slices) */
+    for (i = 0; i < budget && ((d->sc_state && d->sc_state < 3u) || d->lj_state == 1); i++) {   /* (the scans in the spare slices) */
+        if (d->sc_state && d->sc_state < 3u) scan_slice(d);
+        else if (long_slice(d)) d->lj_state = 2;
+    }
     {
         int pending = (d->frames + 1u) * CWNN_HOP + (CWNN_WIN - CWNN_HOP) <= d->au_w;
         for (i = 0; i < d->nmax; i++) if (d->st[i].used && d->st[i].pos < d->frames && st_reads(d, &d->st[i])) pending = 1;
-        if (d->lj_state == 1) pending = 1;
+        if (d->lj_state == 1 || (d->sc_state && d->sc_state < 3u)) pending = 1;
         return pending ? DIGI_BUSY : DIGI_IDLE;
     }
 }
@@ -840,8 +918,9 @@ void cwnn_flush(cwnn_t *d)
     uint32_t i;
     while (cwnn_step(d, 64) == DIGI_BUSY) ;
     /* end of the stream: a last scan of what is there (stations that started in the last seconds) */
-    if (d->frames >= SCAN_N && d->last_scan != d->frames) { d->last_scan = d->frames; scan(d); }
-    if (!(d->cfg.flags & CWNN_F_NO_LONG) && d->frames >= SCAN_N) {
+    if (d->frames >= SCAN_MIN && !d->sc_state && d->last_scan != d->frames) { d->last_scan = d->frames; scan_start(d); }
+    if (d->sc_state) { while (d->sc_state != 3) scan_slice(d); scan_apply(d); }
+    if (!(d->cfg.flags & CWNN_F_NO_LONG) && d->frames >= SCAN_MIN) {
         if (!d->lj_state) long_start(d);
         while (d->lj_state == 1) if (long_slice(d)) d->lj_state = 2;
         long_pick(d); d->lj_state = 0;

@@ -31,9 +31,19 @@ typedef struct {
     uint32_t flags;                    /* CWNN_F_* */
     digi_result_fn on_result;
     void    *user;
+    /* when a station's words go out (besides EMM's gate: a call / locator twice, or call + report / locator + DE / UR in 30 s):
+     * found by narrow_ok scans (0 = CWNN_SEEN_OK) or wide_ok long scans (0 = 1), or a long-scan z >= wide_z (0 = off), and
+     * then once its held text has min_chars characters (0 = 6) or a call, a 6-character locator or a QSO word in it */
+    uint32_t wide_ok;
+    float    wide_z;
+    uint32_t narrow_ok;
+    uint32_t min_chars;
 } cwnn_cfg_t;
 #define CWNN_F_NO_LONG   1u            /* no wide-band (rain / aurora) scan */
 #define CWNN_F_NO_HOLD   2u            /* every word out at once (no confirmation gate; tests) */
+#define CWNN_F_HOLD_ALL  4u            /* EMM's gate alone on every station (EMM: network-only stations) */
+#define CWNN_F_NO_JUNK   8u            /* keep words of only E T I A N M up to 3 characters (noise reads as those) */
+#define CWNN_SEEN_OK     2u
 
 typedef struct cwnn cwnn_t;
 

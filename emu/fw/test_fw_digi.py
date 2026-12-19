@@ -591,22 +591,45 @@ def t_q65_store():
 @test
 def t_cw():
     """CW (stretch): the library's CW test capture (gen_capture2 cw: 20 wpm at 700 Hz, 30 wpm at 1500 Hz, +3 dB) played for 75 s:
-    the words the firmware decodes on each tone cover >= 80 % of the host decoder's words on that tone, both calls are there"""
-    s, st, bad = setup(7, 0, ("cw",), pre_s=0.5)
+    the words the firmware decodes on each tone cover >= 80 % of the host decoder's words on that tone, both calls are there.
+    The default engine (20261218: the neural reader, main/firmware/dg/cwnn.c; dg_start(DG_CW, 0))"""
+    return cw_case(0)
+
+
+@test
+def t_cw_classic():
+    """CW, the classic engine (digi_cw; dg_start(DG_CW, 1)): the same capture and the same checks as t_cw"""
+    return cw_case(1)
+
+
+# the texts gen_capture2 keys into the cw fixture (main/digi/test/gen_capture2.c)
+CW_SENT = {700: "CQ CQ DE SP6ABC SP6ABC K CQ CQ DE SP6ABC SP6ABC PSE K TEST 12345 67890",
+           1500: "VVV DE SR6LEG JO81 VVV DE SR6LEG JO81 VVV DE SR6LEG JO81 VVV DE SR6LEG JO81 VVV DE SR6LEG JO81 AR"}
+
+
+def cw_case(sub):
+    """>= 80 % of the sent words on each tone (both engines); the classic engine also >= 80 % of the host decoder's words (that
+    reference is the classic decoder itself: its misreads, e.g. "UV" for the first VVV or "E" from noise, are in it)"""
+    s, st, bad = setup(7, sub, ("cw",), pre_s=0.5)
     L = Lines(s)
     st.run(75.0); L.poll()
     host = G.meta()["cw"]["host"]; res = {}
     for f0 in (700, 1500):
         hw = set(" ".join(h["text"] for h in host if abs(h["freq"] - f0) < 50).split())
         fw = set(" ".join(x["text"] for x in L.seen if abs(x["freq"] - f0) < 50).split())
-        cov = len(hw & fw) / max(1, len(hw))
-        res[f0] = dict(host=sorted(hw), fw=sorted(fw), cover=round(cov, 2))
-        ok(cov >= 0.8, "tone %d: %.0f %% of the host words %s" % (f0, cov * 100, res[f0]), bad)
+        sw = set(CW_SENT[f0].split())
+        cov, scov = len(hw & fw) / max(1, len(hw)), len(sw & fw) / len(sw)
+        res[f0] = dict(host=sorted(hw), fw=sorted(fw), cover=round(cov, 2), sent_cover=round(scov, 2))
+        ok(scov >= 0.8, "tone %d: %.0f %% of the sent words %s" % (f0, scov * 100, res[f0]), bad)
+        if sub == 1: ok(cov >= 0.8, "tone %d: %.0f %% of the host words %s" % (f0, cov * 100, res[f0]), bad)
     ok("SP6ABC" in res[700]["fw"] and "SR6LEG" in res[1500]["fw"], "calls %s" % res, bad)
     d = stats(s)
     ok(d.get("faults") == 0, "stats %s" % d, bad)
+    eng = re.search(r"digi: cw (neural|classic)[^\n]*", d.get("raw", ""))
+    ok(eng is not None and eng[1] == ("classic" if sub == 1 else "neural"), "engine line %s" % (eng[0] if eng else None), bad)
     tb.common(s, bad)
-    return dict(passed=not bad, bad=bad, tones=res, lines=len(L.seen), stats={k: v for k, v in d.items() if k != "raw"})
+    return dict(passed=not bad, bad=bad, tones=res, lines=len(L.seen), engine=eng[0] if eng else None,
+                stats={k: v for k, v in d.items() if k != "raw"})
 
 
 # ================================================================ 20261218: spot reporting (rtcore/spot.c) - PSKReporter (UDP / IPFIX) and

@@ -217,7 +217,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
     case B_DGTILE:                          /* 20261218: DGMODE tile arg: "FT8" / "Q65|60A" / "CW|decoder"; state 1 in use, 2 selected */
         if (arg < 0 || arg > DG_CW - DG_FT8) return 0;
         if (DG_FT8 + arg == DG_Q65) { char t[8]; q65_text(t, sizeof t, dgv_q65); snprintf_(o, cap, "Q65|%s", t); }
-        else if (DG_FT8 + arg == DG_CW) snprintf_(o, cap, "CW|%s", dgv_cweng ? "classic" : "neural");
+        else if (DG_FT8 + arg == DG_CW) snprintf_(o, cap, "CW|decoder");          /* (the engine: the header label and the info line) */
         else snprintf_(o, cap, "%s", mname[DG_FT8 + arg]);
         return DG_FT8 + arg == dg_mode_cur ? 1 : arg == rad_sel ? 2 : 0;
     case B_DGSUB: {                         /* v27: DGSUB tile arg: "Q65|30D"; state 1 in use, 2 selected; a choice the library refuses: "-" */

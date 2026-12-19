@@ -20,6 +20,8 @@ int memcmp(const void *x, const void *y, size_t n) { const uint8_t *a = x, *b = 
 
 void icount_mark(void);
 __attribute__((noinline)) void icount_mark(void) { __asm__ volatile(""); }
+void icount_call(void);                                   /* around each cwnn_step call: the longest call */
+__attribute__((noinline)) void icount_call(void) { __asm__ volatile(""); }
 static void on_res(void *u, const digi_result_t *r)
 {
     uint32_t i;
@@ -42,7 +44,7 @@ int main(void)
     icount_mark();
     for (i = 0; i + 400u <= icount_job.nsamp; i += 400u) {
         cwnn_feed(d, AUDIO + i, 400u);
-        while (cwnn_step(d, 4) == DIGI_BUSY) ;
+        for (;;) { int rc; icount_call(); rc = cwnn_step(d, 4); icount_call(); if (rc != DIGI_BUSY) break; }
     }
     icount_mark();
     cwnn_flush(d);

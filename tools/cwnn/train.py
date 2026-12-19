@@ -14,6 +14,7 @@ import argparse
 import glob
 import json
 import os
+import sys
 import time
 
 import numpy as np
@@ -60,6 +61,8 @@ def main():
     ap.add_argument("--threads", type=int, default=12)
     ap.add_argument("--eval-every", type=int, default=1000)
     ap.add_argument("--init", default="")
+    ap.add_argument("--teacher", default="", help="EMMdecoder reader checkpoint (nn/model/reader.pt): per-frame distillation")
+    ap.add_argument("--alpha", type=float, default=0.5, help="weight of the distillation term (the rest: CTC)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     torch.set_num_threads(a.threads)
@@ -98,6 +101,16 @@ def main():
     if a.init:
         net.load_state_dict(torch.load(a.init, map_location=dev)["state"])
     print("parameters", sum(p.numel() for p in net.parameters()), flush=True)
+    teacher = None
+    if a.teacher:                                  # (EMMdecoder nn/model.py, the owner's code: imported from its own directory)
+        import importlib.util
+        sys.path.insert(0, os.path.dirname(a.teacher.rstrip("/")) + "/..")
+        spec = importlib.util.spec_from_file_location("emm_model", os.path.join(os.path.dirname(a.teacher), "..", "model.py"))
+        em = importlib.util.module_from_spec(spec); spec.loader.exec_module(em)
+        tck = torch.load(a.teacher, map_location=dev)
+        teacher = em.Reader(hidden=tck.get("hidden", 256), layers=tck.get("layers", 2)).to(dev)
+        teacher.load_state_dict(tck["state"]); teacher.eval().requires_grad_(False)
+        print("teacher", a.teacher, sum(p.numel() for p in teacher.parameters()), "parameters", flush=True)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps, pct_start=0.05)
     ctc = nn.CTCLoss(blank=0, zero_infinity=True)
@@ -105,7 +118,7 @@ def main():
     for step in range(a.steps):
         net.train()
         idx_all = torch.from_numpy(rng.integers(0, len(ytr), (a.batch, a.stream)))
-        state = None
+        state = tstate = None
         opt.zero_grad(set_to_none=True)
         lt = 0.0
         for k in range(a.stream):
@@ -122,9 +135,20 @@ def main():
                 keep = torch.from_numpy((rng.random(a.batch) >= a.reset).astype(np.float32)).to(dev)
                 state = state.detach() * keep[None, :, None]
             logits, state = net(x, state)
+            if teacher is not None:
+                with torch.no_grad(), torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+                    if tstate is not None:
+                        tstate = tstate * keep[None, :, None]
+                    tl_, tstate = teacher(x, tstate)
+                tstate = tstate.float()
+                tp = tl_.float().log_softmax(-1)
             lp = logits.log_softmax(-1).transpose(0, 1)
             il = torch.full((a.batch,), lp.shape[0], dtype=torch.long, device=dev)
-            loss = ctc(lp, ytr_g[idx].to(dev), il, ltr[idx].to(dev)) / a.stream
+            loss = ctc(lp, ytr_g[idx].to(dev), il, ltr[idx].to(dev))
+            if teacher is not None:
+                kl = (tp.exp() * (tp - logits.log_softmax(-1))).sum(-1).mean()
+                loss = (1.0 - a.alpha) * loss + a.alpha * kl
+            loss = loss / a.stream
             loss.backward()
             lt += float(loss.detach())
         gn = nn.utils.clip_grad_norm_(net.parameters(), 1.0)

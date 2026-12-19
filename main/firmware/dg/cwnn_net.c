@@ -154,13 +154,14 @@ static uint32_t walk(cwnn_net_t *n, const uint8_t *blob, uint32_t len, float *me
             if (mem) {
                 if (used + rows * cols > cap) return 0;
                 m->w = mem + used;
-                for (r = 0; r < rows; r++) for (c = 0; c < cols; c++) m->w[r * cols + c] = m->sc[r] * (float)m->q[r * cols + c];
+                for (r = 0; r < rows; r++) for (c = 0; c < cols; c++)   /* blocked by 4 outputs: w[((r / 4) * cols + c) * 4 + r % 4] */
+                    m->w[((r / 4u) * cols + c) * 4u + (r & 3u)] = m->sc[r] * (float)m->q[r * cols + c];
             }
             used += rows * cols;
         }
         n->params += m == &n->ln ? 2u * rows : rows * cols + rows;
     }
-    for (i = 0; i < 4; i++) if (n->conv[i].rows != n->cout[i] || n->conv[i].cols != n->cin[i] * 9u) return 0;
+    for (i = 0; i < 4; i++) if (n->conv[i].rows != n->cout[i] || (n->cout[i] & 3u) || n->conv[i].cols != n->cin[i] * 9u) return 0;
     if (n->proj.rows != n->h || n->proj.cols != n->c2 * (n->k / 8u) || n->ln.rows != n->h || n->ln.cols != 0) return 0;
     for (l = 0; l < n->l; l++)
         if (n->ih[l].rows != 3u * n->h || n->ih[l].cols != n->h || n->hh[l].rows != 3u * n->h || n->hh[l].cols != n->h) return 0;
@@ -203,32 +204,38 @@ static void conv_col(const cwnn_net_t *n, const cwnn_ns_t *s, uint32_t l, float 
     for (i = 0; i < ci; i++)
         for (kt = 0; kt < 3; kt++)                   /* (frames t-3 .. t-1 = slots (t)%3 .. (t+2)%3); x[0] = pad, x[1 + f] = bin f */
             for (kf = 0; kf < 3; kf++) rp[i * 9u + kt * 3u + kf] = s->ring[l] + ((t + kt) % 3u) * ci * W + i * W + kf;
+    /* weights blocked by 4 outputs (cwnn_net_load): wb[j * 4 + 0..3] = outputs o..o+3 at row j */
+    for (o = 0; o < m->rows; o += 4u) {
+        const float *wb = m->w + o * J;
 #ifdef CWNN_NEON
-    if (!(m->rows & 1u) && !(K & 7u)) {              /* 2 outputs x 8 bins at a time: 4 accumulators */
-        for (o = 0; o < m->rows; o += 2u) {
-            const float *w0 = m->w + o * m->cols, *w1 = w0 + m->cols;
+        if (!(K & 7u)) {                             /* 4 outputs x 8 bins: 8 accumulators */
             for (f = 0; f < K; f += 8u) {
-                float32x4_t a0 = vdupq_n_f32(m->b[o]), a1 = a0, b0 = vdupq_n_f32(m->b[o + 1u]), b1 = b0, z = vdupq_n_f32(0.0f);
+                float32x4_t a0 = vdupq_n_f32(m->b[o]), a1 = a0, b0 = vdupq_n_f32(m->b[o + 1u]), b1 = b0;
+                float32x4_t c0 = vdupq_n_f32(m->b[o + 2u]), c1 = c0, e0 = vdupq_n_f32(m->b[o + 3u]), e1 = e0, z = vdupq_n_f32(0.0f);
                 for (j = 0; j < J; j++) {
                     const float *p = rp[j] + f;
-                    float32x4_t x0 = vld1q_f32(p), x1 = vld1q_f32(p + 4u);
-                    a0 = vmlaq_n_f32(a0, x0, w0[j]); a1 = vmlaq_n_f32(a1, x1, w0[j]);
-                    b0 = vmlaq_n_f32(b0, x0, w1[j]); b1 = vmlaq_n_f32(b1, x1, w1[j]);
+                    float32x4_t x0 = vld1q_f32(p), x1 = vld1q_f32(p + 4u), w = vld1q_f32(wb + j * 4u);
+                    float32x2_t wl = vget_low_f32(w), wh = vget_high_f32(w);
+                    a0 = vmlaq_lane_f32(a0, x0, wl, 0); a1 = vmlaq_lane_f32(a1, x1, wl, 0);
+                    b0 = vmlaq_lane_f32(b0, x0, wl, 1); b1 = vmlaq_lane_f32(b1, x1, wl, 1);
+                    c0 = vmlaq_lane_f32(c0, x0, wh, 0); c1 = vmlaq_lane_f32(c1, x1, wh, 0);
+                    e0 = vmlaq_lane_f32(e0, x0, wh, 1); e1 = vmlaq_lane_f32(e1, x1, wh, 1);
                 }
                 vst1q_f32(out + o * K + f, vmaxq_f32(a0, z)); vst1q_f32(out + o * K + f + 4u, vmaxq_f32(a1, z));
                 vst1q_f32(out + (o + 1u) * K + f, vmaxq_f32(b0, z)); vst1q_f32(out + (o + 1u) * K + f + 4u, vmaxq_f32(b1, z));
+                vst1q_f32(out + (o + 2u) * K + f, vmaxq_f32(c0, z)); vst1q_f32(out + (o + 2u) * K + f + 4u, vmaxq_f32(c1, z));
+                vst1q_f32(out + (o + 3u) * K + f, vmaxq_f32(e0, z)); vst1q_f32(out + (o + 3u) * K + f + 4u, vmaxq_f32(e1, z));
             }
+            continue;
         }
-        return;
-    }
 #endif
-    for (o = 0; o < m->rows; o++) {
-        const float *w = m->w + o * m->cols;
-        float *y = out + o * K;
-        for (f = 0; f < K; f++) {
-            float a = m->b[o];
-            for (j = 0; j < J; j++) a += w[j] * rp[j][f];
-            y[f] = a > 0.0f ? a : 0.0f;
+        for (kf = 0; kf < 4u; kf++) {                /* (kf: the output within the block) */
+            float *y = out + (o + kf) * K;
+            for (f = 0; f < K; f++) {
+                float a = m->b[o + kf];
+                for (j = 0; j < J; j++) a += wb[j * 4u + kf] * rp[j][f];
+                y[f] = a > 0.0f ? a : 0.0f;
+            }
         }
     }
 }
