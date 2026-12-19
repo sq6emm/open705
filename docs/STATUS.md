@@ -1,5 +1,27 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# FreeDV digital voice: 700D, 700E, 1600 (2026-12-18, fw 20261218v36)
+
+- **New:** FreeDV on the main CPU (`docs/FREEDV.md`). codec2 1.3.0 ported (`main/codec2/`, LGPL-2.1, provenance in
+  `main/codec2/PROVENANCE.md`): the FreeDV API, the OFDM and FDMDV modems, LDPC, Codec 2 700C / 1300, with a freestanding heap and
+  maths (glibc 2.36 / musl 1.2.5 parts). One change to upstream: a NEON version of the OFDM dot product (same arithmetic; the 700D
+  acquisition 108 -> 21 ms a frame).
+- **Reference comparison** (`main/codec2/tools/ref.sh`): upstream freedv_tx / freedv_rx / ch against our port on the host and on the
+  emulated Cortex-A9, 29 cases (TX speech / test frames / clipper; RX clean, hard SNR, +20 Hz, noise only): **all bit-identical**,
+  the target included (modem samples, speech, every frame's sync / SNR / errors, BER, text).
+- **CPU** (192 MIPS convention): 700D RX 9.3 % clean, 15.8 % at -0.9 dB SNR, 13.3 % with no signal; TX 27 %. 700E RX 10.6 / 28.3 %,
+  TX 27 %. 1600 RX 20 %, TX 23 %. Longest single call 50 ms (700D LDPC on a failing frame). Heap 254 KB at most, stack 21 KB.
+  2020 not possible (LPCNet ~3 GFLOPS against the A9's 1.5 GFLOPS peak).
+- **Firmware:** `main/firmware/fdv/` (glue: IQ ring -> the DIGI front end -> the engine -> the PCM paths), `app/fdview.c` + `ui/FDV.LAY`
+  (the FDV screen: submode, sync, SNR, BER / frames, text, squelch, TEST), the MODE sheet's 12th tile "FreeDV", the `fdv` console;
+  FreeDV and the DIGI decoders exclusive (one IQ ring, one arena); faults inside FreeDV drop it only.
+- **Phase 2 interface:** `rtcore/apath.h` (`apath_rx_play`, `apath_rx_mute`, `apath_tx_write`, `apath_tx_space`, `apath_mic_read`)
+  with a stub (`rtcore/apath_stub.c`) until the CPU PCM paths are merged.
+- **Tests:** new suite fw-fdv (13 cases): test frames 0 bit errors in all modes through the IQ ring and the front end; 700D / 700E
+  speech handed to the PCM path = upstream's decode sample for sample; TX by the application's TX key through the RT-core's gates:
+  the modem samples = upstream freedv_tx's bit for bit; TX not enabled = nothing; fault recovery; the UI path.
+- **Not done:** no sound and no transmission until the PCM paths exist; not tried on the radio.
+
 # Own FPGA design: why `run ifdsp` failed, fixed (2026-12-08)
 
 - **2026-12-08**: the full design's `run ifdsp` FAIL ("HSK0 stays high") was our command snooper: the CPU's RSPI3
