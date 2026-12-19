@@ -37,9 +37,9 @@ struct xvtr ui_xv[4];
 int ui_xv_cur;
 
 enum { K_ENUM, K_INT, K_BOOL, K_ACT, K_RO, K_STR, K_IMG, K_NUM };   /* (20261218v30: K_NUM = a number typed on the keyboard, int_info's range) */
-enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_APRS, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
+enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_APRS, G_FMT, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
 static const char *const grp_name[G_N] = { "Display", "Audio", "Receiver", "Scope", "Meters", "Bands / Stacks", "Transverters", "Calibration",
-                                           "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth", "Time", "Spots", "APRS" };   /* (20261218: Time, Spots) */
+                                           "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth", "Time", "Spots", "APRS", "FM tones" };   /* (20261219 merge: + FM tones, pmr.c)   /* (20261218: Time, Spots) */
 enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_AFSTART, I_MUTESTART, I_AFLIMIT, I_USBAF, I_BOOTMUTE,
        I_AGC, I_STEP, I_MSTEP, I_DIAL, I_PRE, I_ATT, I_NB, I_NR, I_VFO, I_VFOCOPY, I_RX, I_TX, I_AUTO, I_RUNALL, I_PRIME, I_RESTART,
@@ -57,7 +57,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
-       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_APRS0, I_APRS_END = I_APRS0 + 32, I_NITEMS };   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_APRS0, I_APRS_END = I_APRS0 + 32, I_NITEMS };   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXAIR))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
@@ -83,6 +83,9 @@ static void build(void)
     add(G_RX, K_BOOL, I_SPLIT, "SPLIT", 0); add(G_RX, K_ACT, I_QSPLIT, "Quick split", 0); add(G_RX, K_INT, I_SPLITOFS, "SPLIT offset", "splitofs");   /* 20261218 */
     add(G_RX, K_BOOL, I_RIT, "RIT", 0); add(G_RX, K_BOOL, I_DTX, "dTX", 0); add(G_RX, K_INT, I_RITHZ, "RIT / dTX shift", 0);
     add(G_RX, K_BOOL, I_TXEN, "TX enable", 0);                     /* v12: the RT-core's txenable - RAM only, off at every power-on */
+    add(G_RX, K_BOOL, I_TXPMR, "PMR446 TX", "pmrtx");             /* 20261218: the RT-core's txpmr (RAM) - stored here; off = PMR446 blocked (docs/PMR.md) */
+    add(G_FMT, K_ENUM, I_FMTM, "Tone mode", "fmtmode"); add(G_FMT, K_ENUM, I_FMTONE, "Tone", "fmtone");   /* 20261218: FM TONE / TSQL / DTCS (pmr.c) */
+    add(G_FMT, K_ENUM, I_FMDCS, "DTCS code", "fmdcs"); add(G_FMT, K_ENUM, I_FMDCSP, "DTCS polarity", "fmdcsp");
     add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, "Mic gain", "micgain"); add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */
     add(G_RX, K_ENUM, I_TXTMO, "TX time-out", 0);
     add(G_RX, K_BOOL, I_TXAIR, "Airband TX", 0);                  /* 20261218v29 (owner): the RT-core's stored txair - 108..137 MHz transmit unlocked (default locked) */
@@ -457,6 +460,7 @@ static void enum_info(int id, int *n)
     case I_TXDHF: case I_TXD50: case I_TXD144: case I_TXD430: *n = N(v_txd); break;   /* 20261218v29 */
     case I_HSIDLE: *n = N(v_hsidle); break;
     case I_FPGAIMG: *n = img_n[1]; break;
+    case I_FMTM: case I_FMTONE: case I_FMDCS: case I_FMDCSP: *n = rad_fmt_n(id - I_FMTM); break;   /* 20261218 */
     default: *n = 2; break;
     }
 }
@@ -560,6 +564,11 @@ static int get(int id)
     case I_CWPITCH: return app_cwset.pitch;
     case I_CWLVL: return app_cwset.level;
     case I_TXEN: return rad_tx_en;
+    case I_TXPMR: return rad_txpmr;                                 /* 20261218 */
+    case I_FMTM: return rad_fmt_mode;
+    case I_FMTONE: return rad_fmt_ct;
+    case I_FMDCS: return rad_fmt_dcs;
+    case I_FMDCSP: return rad_fmt_inv;
     case I_TXPWR: return rad_tx_pct;
     case I_SPLIT: return rad_split;                                 /* 20261218 */
     case I_SPLITOFS: return rad_qsplit_khz;
@@ -683,6 +692,11 @@ static void put(int id, int v)
     case I_CWPITCH: app_cwset.pitch = (uint16_t)v; cw_send(); break;
     case I_CWLVL: app_cwset.level = (uint8_t)v; cw_send(); break;
     case I_TXEN: rad_tx_enable(v); break;
+    case I_TXPMR: rad_txpmr_set(v); break;                          /* 20261218 */
+    case I_FMTM: rad_fmt_mode = v & 3; rad_fmt_apply(); break;
+    case I_FMTONE: rad_fmt_ct = v; rad_fmt_apply(); break;
+    case I_FMDCS: rad_fmt_dcs = v; rad_fmt_apply(); break;
+    case I_FMDCSP: rad_fmt_inv = v != 0; rad_fmt_apply(); break;
     case I_TXPWR: rad_tx_pct = v; rad_tx_power_changed(); break;
     case I_SPLIT: if (rad_split != (v != 0)) rad_split_set(v); break;   /* 20261218 */
     case I_SPLITOFS: rad_qsplit_khz = v < -9999 ? -9999 : v > 9999 ? 9999 : v; break;
@@ -795,6 +809,8 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_TXDHF: case I_TXD50: case I_TXD144: case I_TXD430: { int d_ = v_txd[(v < 0 ? 0 : v) % N(v_txd)]; if (d_) snprintf_(o, cap, "%d ms", d_); else snprintf_(o, cap, "OFF"); } return;   /* 20261218v29 */
     case I_TXAIR: snprintf_(o, cap, "%s", v ? "UNLOCKED (108-137 MHz)" : "locked"); return;   /* 20261218v29 */
     case I_HSIDLE: { int s_ = v_hsidle[v % N(v_hsidle)]; if (s_) snprintf_(o, cap, "%d s", s_); else snprintf_(o, cap, "off"); } return;
+    case I_TXPMR: snprintf_(o, cap, "%s", v ? "UNLOCKED 0.5 W - not legal in EU" : "blocked (RX only)"); return;   /* 20261218 */
+    case I_FMTM: case I_FMTONE: case I_FMDCS: case I_FMDCSP: rad_fmt_label(id - I_FMTM, v, o, cap); return;
     case I_WLPORT: snprintf_(o, cap, "%d", v); return;
     case I_WLCTRL: case I_BTCTRL: snprintf_(o, cap, "%s", v ? "allowed (lease)" : "read only"); return;
     case I_WLPTT: case I_BTPTT: snprintf_(o, cap, "%s", v ? "allowed (needs control)" : "off"); return;
@@ -1034,7 +1050,7 @@ void set_group_text(int g, char *o, int cap)
 {
     static const char *const sum[G_N] = { "theme, light", "AF at start, limit", "AGC, step, dial", "2D/3D, span", "S, Po, style",
                                           "stacks, entry", "4 profiles", "S-meter table", "versions, boot", "practice, speed", "TX / RX, mic gate",
-                                          "network, TCP port", "CI-V link, PIN", "GPS, NTP, DCF77", "PSKRep / WSPRnet", "D-PRS, beacon, map" };   /* (<= 18: a tile) */
+                                          "network, TCP port", "CI-V link, PIN", "GPS, NTP, DCF77", "PSKRep / WSPRnet", "D-PRS, beacon, map", "TONE, TSQL, DTCS" };   /* (<= 18: a tile) */
     build();
     if (g == G_QUICK) { snprintf_(o, cap, "QUICK|common settings"); return; }   /* v24 */
     if (g == G_BTHS) { snprintf_(o, cap, "Bluetooth > Headset|HFP / HSP headset"); return; }   /* 20261216v05 */
@@ -1375,7 +1391,7 @@ int set_xvtr_parse(int n, const char *v)    /* 20261218v30: "v2,name,if,rf,loerr
 static const char *const managed[] = { "bl", "theme", "home", "aa", "bootmute", "af", "mute", "aflimit", "agc", "step", "mstep", "dialdiv",
                                        "scope3d", "scopeauto", "wfmap", "range", "wfspeed", "speed3d", "scopeacc", "smooth", "meterstyle", "meterdyn", "pep",
                                        "smeterdbm", "widespan", "rows3d", "depth3d", "amp3d", "xvtr1", "xvtr2", "xvtr3", "xvtr4", "cwprac", "cwmode", "cwwpm", "cwweight", "cwratio", "cwrev", "cwpitch", "cwlevel", "txpower", "cwbkin", "micgain", "ssbbw",
-                                       "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate", "splitofs" };   /* (v21: the Equalizer group; 20261218: splitofs) */
+                                       "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate", "splitofs", "pmrtx", "fmtmode", "fmtone", "fmdcs", "fmdcsp" };   /* (20261218: PMR446 TX, FM tones) */   /* (v21: the Equalizer group; 20261218: splitofs) */
 static const char *const eq_keys[8] = { "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh" };   /* v21: k = 4 x rx + 0 on / 1..3 band */
 static int eq_key(const char *k) { for (int i = 0; i < 8; i++) if (streq(k, eq_keys[i])) return i; return -1; }
 #define NMAN (int)(sizeof managed / sizeof managed[0])
@@ -1396,6 +1412,7 @@ static int line_of(int m, char *o, int cap)                         /* "key=valu
     if (streq(k, "meterdyn")) return snprintf_(o, cap, "meterdyn=%s", k_dyn[rad_meter_dyn % 3]);
     if (eq_key(k) >= 0) { int e = eq_key(k); return snprintf_(o, cap, "%s=%d", k, e % 4 ? rad_eq[e / 4][e % 4 - 1] : rad_eq_on[e / 4]); }   /* v21 */
     if (streq(k, "micgate")) return snprintf_(o, cap, "micgate=%d", rad_gate);
+    if (rad_fmt_line(k, o, cap)) return (int)strlen(o);            /* 20261218: fmtmode / fmtone / fmdcs / fmdcsp (pmr.c) */
     {
         int v = streq(k, "bl") ? rad_bl : streq(k, "aa") ? rad_aa : streq(k, "bootmute") ? rad_bootmute : streq(k, "aflimit") ? rad_aflimit
               : streq(k, "step") ? rad_step : streq(k, "mstep") ? rad_mstep : streq(k, "dialdiv") ? rad_dialdiv : streq(k, "scope3d") ? rad_scope3d : streq(k, "scopeauto") ? rad_scopeauto
@@ -1403,7 +1420,7 @@ static int line_of(int m, char *o, int cap)                         /* "key=valu
               : streq(k, "smeterdbm") ? rad_dbm : streq(k, "widespan") ? rad_widespan : streq(k, "rows3d") ? rad_3d_rows : streq(k, "depth3d") ? rad_3d_depth : streq(k, "amp3d") ? rad_3d_amp : streq(k, "cwprac") ? app_cwset.practice : streq(k, "cwmode") ? app_cwset.mode : streq(k, "cwwpm") ? app_cwset.wpm
               : streq(k, "cwweight") ? app_cwset.weight : streq(k, "cwratio") ? app_cwset.ratio : streq(k, "cwrev") ? app_cwset.reverse
               : streq(k, "cwpitch") ? app_cwset.pitch : streq(k, "cwlevel") ? app_cwset.level : streq(k, "txpower") ? rad_tx_pct : streq(k, "cwbkin") ? rad_bkin : streq(k, "micgain") ? rad_mic_gain : streq(k, "ssbbw") ? rad_tx_bw
-              : streq(k, "splitofs") ? rad_qsplit_khz : *rad_cfg_int(k);
+              : streq(k, "splitofs") ? rad_qsplit_khz : streq(k, "pmrtx") ? rad_txpmr : *rad_cfg_int(k);
         return snprintf_(o, cap, "%s=%d", k, v);
     }
 }
@@ -1444,6 +1461,7 @@ void set_request_all(void)
         app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0);
     }
     aprs_request_keys();                                            /* 20261218: MENU > APRS */
+    pmr_request();                                                  /* 20261218: pmrch / pmrtones / pmrsql */
     rad_state_request();                                            /* 20261218v25: the operating state last (its step / AF win over the keys above) */
 }
 static int num(const char *s, int lo, int hi, int *v)
@@ -1517,6 +1535,8 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     }
     else if (streq(k, "micgate") && num(v, 0, 1, &x)) rad_tx_gate(x);
     else if (streq(k, "splitofs") && num(v, -9999, 9999, &x)) rad_qsplit_khz = x;   /* 20261218: the quick-split offset, kHz */
+    else if (streq(k, "pmrtx") && num(v, 0, 1, &x)) rad_txpmr_set(x);   /* 20261218: PMR446 TX (default 0) */
+    else if (pmr_load_key(k, v)) { }                                /* 20261218: pmrch / pmrtones / pmrsql, fmtmode / fmtone / fmdcs / fmdcsp */
     else if (!dgv_load_key(k, v) && !aprs_load_key(k, v)) set_loaded--;     /* 20261218: the DIGI screen's stored Q65 choice (dgq65) */
 }
 int set_group_back(void)                    /* 20261216v05: BACK / EXIT on MENU > Bluetooth > Headset = MENU > Bluetooth (its Headset row): 1 = done */

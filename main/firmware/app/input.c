@@ -243,6 +243,7 @@ static void pkey_act(int bit, int is_long)
     else if (bit == 10 && rad_mpop) rad_mpop_close();               /* v24: EXIT closes the MULTI pop-up */
     else if (bit == 10 && ui_cur == ui_home) { }                     /* EXIT on the home screen: nothing to leave */
     else if (bit == 4 && is_long) { if (rad_on) rad_set_mute(!rad_muted); rad_say(rad_muted ? "MUTE" : "MUTE off"); rad_ui_mark(); }   /* owner 2026-12-16: AF/RF/SQL held = MUTE on / off */
+    else if (bit == 13 && ui_cur == SC_PMR && !is_long) pmr_scan_key();   /* 20261218: SCAN on the PMR screen = the channel scan */
     else if (bit == 8 && is_long) ui_go(ui_cur == SC_DIGI ? ui_home : SC_DIGI);   /* M3: M.SCOPE held = the DIGI screen (FT8 decoder); again = home */
     else if (bit == 14) ui_go(is_long ? (ui_cur == SC_MAP ? ui_home : SC_MAP) : (ui_cur == SC_APRS ? ui_home : SC_APRS));   /* 20261218: MPAD = APRS, held = MAP (again = home) */
     else {
@@ -327,6 +328,7 @@ void rad_ui_input(uint32_t t)
     if (knob_main) {
         int steps = knob_main; knob_main = 0;
         if (!rad_overlay && rad_on) rad_tune_by(steps);             /* (the dial tunes on the home / SCOPE screens only) */
+        else if (ui_cur == SC_PMR && rad_on) pmr_step(steps);   /* 20261218: the PMR screen: one channel a step (no free tuning) */
     }
     if (knob_b) { int a = knob_b; knob_b = 0; if (rad_on) { rad_knob(a); t_kfn = t; rad_knob_t = t | 1; rad_pop(kfn_pop()); } fresh = 1; }
     if (knob_a) { int a = knob_a; knob_a = 0; if (!rad_overlay && rad_on) { rad_pbt_knob(a); rad_pop(rad_pbt_fn ? 5 : 4); } fresh = 1; }   /* TWIN PBT: shift / width */
@@ -342,7 +344,8 @@ void rad_ui_input(uint32_t t)
             s2 = s2 < 0 ? 0 : s2 >= n ? n - 1 : s2;
             rad_sel = s2; rad_menu_page = s2 / 5; rad_menu_do(s2, 1);
         }
-        else if (ui_cur == SC_MODE) rad_sel = (rad_sel + a % MIF_NMODES + MIF_NMODES) % MIF_NMODES;   /* 20261218: the pickers */
+        else if (ui_cur == SC_MODE) rad_sel = (rad_sel + a % (MIF_NMODES + 1) + MIF_NMODES + 1) % (MIF_NMODES + 1);   /* (20261218: + the PMR tile) */
+        else if (ui_cur == SC_PMR) pmr_step(a);                        /* 20261218: MULTI = the channel on the PMR screen */   /* 20261218: the pickers */
         else if (ui_cur == SC_FIL) rad_sel = (rad_sel + a % 3 + 3) % 3;
         else if (ui_cur == SC_DGMODE) { int nd = dgv_ntiles(); rad_sel = (rad_sel + a % nd + nd) % nd; }   /* (20261218: every decoder, paged 10 a page) */
         else if (ui_cur == SC_DGSUB) rad_sel = (rad_sel + a % 12 + 12) % 12;   /* v27: the 12 Q65 period / submodes */   /* 20261218: the decoder picker (7 decoders) */
@@ -484,6 +487,12 @@ static void text_rows_build(void)
     else if (ui_cur == SC_FIL) snprintf_(rt[0], sizeof rt[0], "FILTER  tap = take");
     else if (ui_cur == SC_DGMODE) snprintf_(rt[0], sizeof rt[0], "DECODER  tap = take");
     else if (ui_cur == SC_DGSUB) snprintf_(rt[0], sizeof rt[0], "Q65  tap = take");
+    else if (ui_cur == SC_PMR) {                                    /* 20261218: "PMR CH 5 446.05625 MHz", the tone, RX / BUSY / TX + SQL + SCAN */
+        char a[24], c[28], d[12], e[12], f[12];
+        pmr_bind(0, a, sizeof a); pmr_bind(1, c, sizeof c); snprintf_(rt[0], sizeof rt[0], "PMR %s %s", a, c);
+        pmr_bind(2, rt[1], sizeof rt[1]);
+        pmr_bind(3, d, sizeof d); pmr_bind(4, e, sizeof e); pmr_bind(5, f, sizeof f); snprintf_(rt[2], sizeof rt[2], "%s %s %s", d, e, f);
+    }
     else if (ui_cur == SC_MENU) {                                   /* row 0 the title, rows 1.. the groups */
         snprintf_(rt[0], sizeof rt[0], "MENU  %s", set_dirty ? "(changed)" : "");
         for (int g = 0; g < set_ngroups() && g + 1 < NROW; g++) {
@@ -532,8 +541,8 @@ static void text_rows_build(void)
                   rad_muted ? " MUTE" : "");
     }
     if (ui_cur == SC_MENU) return;
-    if (rad_on) rad_freq_groups(rad_disp_hz(), rt[1], sizeof rt[1]);   /* (20261218: as the screen shows it, 1 Hz in groups of three) */
-    ui_bind_text(B_SCOPE_HDR, 1, b, sizeof b); snprintf_(rt[2], sizeof rt[2], "%s", b);   /* row 2: the scope header */
+    if (rad_on && ui_cur != SC_PMR) rad_freq_groups(rad_disp_hz(), rt[1], sizeof rt[1]);   /* (PMR: rows 1 / 2 its own, above) */   /* (20261218: as the screen shows it, 1 Hz in groups of three) */
+    if (ui_cur != SC_PMR) { ui_bind_text(B_SCOPE_HDR, 1, b, sizeof b); snprintf_(rt[2], sizeof rt[2], "%s", b); }   /* row 2: the scope header */
     {   /* row 7: the meter's value label | the knob label (08L) */
         char ml[24], kb[24];
         rad_meter_label(ml, sizeof ml); ui_bind_text(B_KNOB, 0, kb, sizeof kb);

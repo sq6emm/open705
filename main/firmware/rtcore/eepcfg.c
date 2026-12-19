@@ -482,7 +482,7 @@ uint32_t eep_lazy_commits, eep_flushes, eep_t_commit;   /* 10-min commits; power
 int eep_flush_rc = 1;                                   /* the last eepcfg_flush(): O705_* (1 = none yet) */
 static int lazy_key(const char *k, int kn)              /* rstate, rstk0..rstk99 */
 {
-    if (is(k, kn, "rstate")) return 1;
+    if (is(k, kn, "rstate") || is(k, kn, "pmrch")) return 1;     /* (20261218: + pmrch, the PMR screen's channel: a dial step is no commit) */
     if (kn < 5 || kn > 6 || k[0] != 'r' || k[1] != 's' || k[2] != 't' || k[3] != 'k') return 0;
     for (int i = 4; i < kn; i++) if (k[i] < '0' || k[i] > '9') return 0;
     return 1;

@@ -21,7 +21,7 @@ import test_m_ifdsp as ti
 import test_m_radio as tr
 
 # screens (main/firmware/app/ui.h enum order)
-SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17, DGMODE=18, DGSUB=19, DGIMG=20, FDV=21)   # (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
+SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17, DGMODE=18, DGSUB=19, DGIMG=20, FDV=21, APRS=22, MAP=23, PMR=24)   # (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
 SC_NAME = {v: k for k, v in SC.items()}
 K_PBT, K_MULTI, K_RIT, K_MENU, K_AFPUSH, K_CALL, K_VOX, K_FUNCTION, K_MSCOPE, K_QUICK, K_EXIT, K_SPEECH, K_AUTOTUNE, K_SCAN, K_MPAD, K_XFC = range(16)
 STATIONS = ((7075000, -73.0), (7080000, -60.0))
@@ -121,12 +121,12 @@ DUAL4 = _home_row([111, 111, 111, 111])             # DUAL: BAND MODE M<>S XVTR
 ANALOG5 = _home_row([88, 88, 88, 88, 88])           # ANALOG: BAND MODE FILTER XVTR METER
 SCOPE5 = _home_row([88, 88, 88, 88, 88])            # SCOPE: BAND MODE FILTER SPAN MAIN
 def menu_key(s, **kw): key(s, K_MENU, **kw)         # (the MENU soft key is gone from the home screens: the physical key)
-MENU_TILE = [centre(8 + 117 * (g % 4), 28 + 50 * (g // 4), 111, 44) for g in range(16)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13, Spots 14, APRS 15)
+MENU_TILE = [centre(8 + 94 * (g % 5), 28 + 50 * (g // 5), 88, 44) for g in range(17)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13, Spots 14, APRS 15)
 # 20261218 home screen B (main/firmware/ui/MAIN.LAY, BAND.LAY, MODE.LAY, FILTER.LAY): no key row; the amber MHz digits = BAND sheet, two value chips
 MAIN_BANDT = (24, 50)                               # the band target ("7" of 7.074.000: x 8..39, the frequency y 22..73)
 MAIN_MODE, MAIN_FIL = centre(336, 26, 64, 44), centre(404, 26, 64, 44)
 BAND_TILE = [centre(8 + 94 * (b % 5), 84 + 47 * (b // 5), 88, 44) for b in range(19)]   # (20261218v30: 4 rows; 15..18 = the transverter bands)
-MODE_TILE = [centre(8 + 117 * (m % 4), 84 + 63 * (m // 4), 111, 57) for m in range(11)]   # MODE.LAY (20261218: 4 x 3, tile 10 = USB-D)
+MODE_TILE = [centre(8 + 94 * (m % 5), 84 + 63 * (m // 5), 88, 57) for m in range(13)]   # MODE.LAY (20261219: 5 x 3, tile 10 = USB-D, 11 FreeDV, 12 PMR)
 DG_PAGE = 10                                                                              # DGMODE.LAY tiles a page (20261218: paged, MORE key k4)
 DG_TILE = [centre(8 + 94 * (m % 5), 40 + 93 * (m // 5), 88, 87) for m in range(DG_PAGE)]   # DGMODE.LAY (20261218): the 10 tiles of the page shown
 DG_PAGEKEY = centre(320, 226, 152, 44)                                                    # DGMODE.LAY k4: MORE n/2 = the next page
@@ -134,6 +134,7 @@ DG_N = 19                                                                       
 # DG_IDX: the picker index of a decoder (dg.h DG_* - DG_FT8)
 DG_IDX = dict(FT8=0, FT4=1, WSPR=2, JT4=3, PI4=4, Q65=5, CW=6, OLIVIA=7, CONTESTIA=8, MFSK=9, DSC=10, POCSAG=11, AX25=12,
               RTTY=13, NAVTEX=14, ACARS=15, PSK=16, SSTV=17, WEFAX=18)
+PMR_KEY = [centre(8 + 67 * k, 226, 61, 44) for k in range(7)]       # PMR.LAY keys: BACK CH- CH+ TONE- TONE+ SCAN SQL (20261219: the common key row)
 DG_SUB = [centre(8 + 94 * (i if i < 3 else i - 3 if i < 7 else i - 7), 30 + 68 * (0 if i < 3 else 1 if i < 7 else 2), 88, 62) for i in range(12)]   # DGSUB.LAY (v27): 15A-C 30A-D 60A-E
 DG_MODEKEY = centre(86, 226, 72, 44)                                                                   # DIGI.LAY k2: the decoder picker     # LSB USB CW CW-R RTTY / RTTY-R AM FM WFM DV
 FIL_TILE = [centre(8 + 157 * f, 84, 150, 180) for f in range(3)]                         # FIL1 FIL2 FIL3

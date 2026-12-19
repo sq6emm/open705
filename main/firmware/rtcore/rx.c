@@ -257,6 +257,7 @@ int rx_allowed(uint32_t w)
         uint32_t sub = (w >> 16) & 0xFFu, mm = (w >> 8) & 0xFFu;
         if (sub == 0x01u) return (mm <= 3u || mm == 0xFFu) && (w & 0xFFu) <= 2u;
         if (sub == 0x0Au) return mm == 0u && (w & 0xFFu) <= 30u;      /* 20261216v07: 7E 0A 00 gg, the BT MOD (headset mic) gain 0..30 dB (25Q) */
+        if (sub == 0x0Bu) return (w & 0x0E00u) == 0u && ((w >> 12) & 0xFu) <= 3u;   /* 20261218: 7E 0B the receive tone squelch (kind 0..3, bits 8..0) */
         return sub == 0x00u || sub == 0x03u || sub == 0x09u;
     }
     return 1;
@@ -472,6 +473,8 @@ static int s_scale(uint32_t hz, int dbm10)                /* 0..255: S0 .. S9 = 
 /* 20261218 (split / RIT / XFC, rtcore/vfo.c): the receiver tunes at dial + vfo_rx_offset(dial); W.hz and EV_STATE.hz stay the dial */
 static uint32_t s_dial;                     /* the dial S.hz was tuned for */
 static uint32_t tuned(uint32_t dial) { return o705_rx_clamp((int64_t)dial + vfo_rx_offset(dial)); }   /* (20261219: never into the gap) */
+static int rx_tsql(void), rx_tone_ok(void);             /* 20261218: the receive tone squelch (below, rx_tone_*) */
+static void rx_tone_start(void), rx_tone_poll(void), rx_tone_heard(void);
 /* ------------------------------------------------------------------ state event */
 static void state_send(void)
 {
@@ -481,7 +484,7 @@ static void state_send(void)
     s.filter = R.on ? S.fil : W.fil; s.why = R.rx == O705_RX_FAILED ? R.why : 0;
     s.flags = (uint16_t)((W.muted ? O705_ST_MUTED : 0) | (pre == 1 ? O705_ST_PRE1 : pre == 2 ? O705_ST_PRE2 : 0) | (rfp_att() ? O705_ST_ATT : 0)
             | (R.tune_ok && R.on ? O705_ST_TUNED : 0) | (R.sq_open ? O705_ST_SQL_OPEN : 0) | (W.nb ? O705_ST_NB : 0) | (W.nr ? O705_ST_NR : 0)
-            | (uint16_t)W.agc << 8 | (SC.on && R.on ? O705_ST_SCOPE : 0));
+            | (uint16_t)W.agc << 8 | (SC.on && R.on ? O705_ST_SCOPE : 0) | (R.on && rx_tsql() ? O705_ST_TSQL : 0) | (R.on && rx_tone_ok() ? O705_ST_TONE : 0));
     if (rt_event(O705_EV_STATE, &s, sizeof s)) { R.state_dirty = 0; vfo_mark(); }
 }
 static void set_rx(int rx) { if (R.rx != rx) { R.rx = (uint8_t)rx; } R.state_dirty = 1; }
@@ -570,6 +573,7 @@ static int start(void)
     if ((r = put(0x30000502u)) != IFD_OK) goto badw;
     if ((r = gate(G_HOLD)) != IFD_OK || (r = release()) != IFD_OK) goto badw;
     rx_eq_start();                                                      /* v21: 7E 09 when the receive equalizer is on */
+    rx_tone_start();                                                    /* 20261218: 7E 0B when a receive tone is set */
     /* 20261217v10: 7E 03 receive options = the program's default 0x14 (bit 4 real FM noise detector, bit 2 noise words in AM) + bit 0
      * FM de-emphasis (750 us, 6 dB / octave, unity at 1 kHz; dsp/CONTRACT.md 7). Never sent before: FM ran WITHOUT de-emphasis -
      * every amateur FM transmitter pre-emphasises, so voice came out shrill and the hiss loud at any volume (owner: "FM sounds ugly
@@ -861,6 +865,7 @@ void rx_poll(void)
                     struct o705_meter m;
                     int open = 1;
                     rx_meter = ifd.m;
+                    rx_tone_heard();                                            /* 20261218: the class-A word of the tone squelch */
                     rx_dbm10 = rx_smeter_dbm10(S.hz, ifd.m.raw, rfp_preamp() != 0, rfp_att()); rx_floor = ifd.m.raw < O705_SM_FLOOR_RAW;
                     if (!(ifd.w[1] & 1u)) {                             /* (held: the DSP reports level 0 - the decision stays) */
                         /* (20261217v12 tried an FM noise squelch on the IF-DSP's noise byte: on the radio that byte reads 0 on pure noise
@@ -885,6 +890,7 @@ void rx_poll(void)
     }
     if (R.on && SC.on) scope_poll(t);
     if (R.on) rx_eq_poll();                 /* v21: a changed receive equalizer (also one made while the transmitter held the IF-DSP) */
+    if (R.on) rx_tone_poll();               /* 20261218: a changed receive tone (also one made while the transmitter held the IF-DSP) */
     if (R.on) health(t);
     { static int led = -1; static uint32_t t_led; int want = R.on; if (want != led && t - t_led >= 500u) { t_led = t; if (hmi_rx_led(want) == 0) led = want; } }   /* v09: the RX LED (green) while receiving */
     if (R.state_dirty) state_send();
@@ -1156,10 +1162,48 @@ static void rx_eq_send(void)
 static void rx_eq_start(void) { RQ.pending = 0; if (RQ.on) rx_eq_send(); }      /* (the DSP starts with the equalizer off) */
 static void rx_eq_poll(void) { if (RQ.pending && chk() == O705_OK) rx_eq_send(); }
 static void rx_eq_changed(void) { RQ.pending = 1; if (R.on && !tx_rx_busy() && chk() == O705_OK) rx_eq_send(); }
+/* 20261218 (PMR446, FM tones; docs/PMR.md): the receive tone squelch. Key rxtone (RAM; tone.c tokens "0" / "c885" / "d023n"), sent as our
+ * IF-DSP's 7E 0B word (dsp/CONTRACT.md: bits 15..12 kind 1 CTCSS / 2 DCS normal / 3 DCS inverted, bits 8..0 the CTCSS table index or the
+ * 9-bit DCS code): in FM the IF-DSP keeps the speaker gate closed unless that tone / code is heard and reports it in the class-A word
+ * (bit 8 on, bit 9 heard). EV_STATE: O705_ST_TSQL while a tone is set in FM, O705_ST_TONE while it is heard (the PMR scan's busy test). */
+static struct { int8_t kind; int16_t val; uint8_t pending, heard; uint32_t sent_n; } RT;
+static uint32_t rt_word(void) { return 0x7E0B0000u | (RT.kind ? ((uint32_t)RT.kind << 12 | (uint32_t)RT.val) : 0u); }
+static void rx_tone_send(void) { if (put(rt_word()) == IFD_OK) { RT.pending = 0; RT.sent_n++; } }
+static void rx_tone_start(void) { RT.pending = 0; RT.heard = 0; if (RT.kind) rx_tone_send(); }   /* (the program starts with it off) */
+static void rx_tone_poll(void) { if (RT.pending && chk() == O705_OK) rx_tone_send(); }
+static int rx_tsql(void) { return RT.kind && S.mode == M_FM; }
+static int rx_tone_ok(void) { return rx_tsql() && RT.heard; }
+static void rx_tone_heard(void)             /* after a status poll: the class-A word's bit 9 */
+{
+    int h = rx_tsql() && ifd.m.cla_valid && (ifd.m.cla & 0x200u);
+    if (h != RT.heard) { RT.heard = (uint8_t)h; R.state_dirty = 1; }
+}
+/* 20261219 (integration, coordinator): the tone module is in IF-DSP 25Y, which is HELD BACK (a unified IF-DSP image is being built);
+ * this build runs 25U, which has no 7E 0B. So a receive tone is refused (ENOTIMPL, logged once) and nothing is sent: plain carrier
+ * squelch as before. RX_TONE_DSP = 1 again with the image that has the tone module. */
+#define RX_TONE_DSP 0
+static int rx_tone_setting(const char *kv, int put_, char *out, int cap)
+{
+    int k, v;
+    static uint8_t said;
+    if (strncmp(kv, "rxtone", 6) || (kv[6] != '=' && kv[6])) return 0;
+    if (!put_) { int n = snprintf_(out, cap, "rxtone="); tone_text(out + n, cap - n, RT.kind, RT.val); return 1; }
+    if (kv[6] != '=' || tone_parse(kv + 7, &k, &v)) return -O705_ERANGE;
+    if (k && !RX_TONE_DSP) {
+        if (!said) { said = 1; log_printf("rx: receive tone squelch (CTCSS / DCS) not available: IF-DSP 25U has no tone module (held back until the unified IF-DSP image)"); }
+        return -O705_ENOTIMPL;
+    }
+    if (k != RT.kind || v != RT.val) {
+        RT.kind = (int8_t)k; RT.val = (int16_t)v; RT.pending = 1; RT.heard = 0; ifd.m.cla_valid = 0; R.state_dirty = 1;
+        if (R.on && !tx_rx_busy() && chk() == O705_OK) rx_tone_send();
+    }
+    return 1;
+}
 int rx_setting(const char *kv, int put_, char *out, int cap)
 {
     uint8_t on; int8_t g[3];
     { int u = utc_setting(kv, put_, out, cap); if (u) return u; }      /* M3: utc_off (rtcore/utc.c, RAM only) */
+    { int u = rx_tone_setting(kv, put_, out, cap); if (u) return u; }  /* 20261218: rxtone */
     if (strncmp(kv, "rxeq", 4) || (kv[4] != '=' && kv[4])) return 0;
     if (!put_) { snprintf_(out, cap, "rxeq=%u,%d,%d,%d", RQ.on, RQ.g[0], RQ.g[1], RQ.g[2]); return 1; }
     if (kv[4] != '=' || eq_parse(kv + 5, &on, g)) return -O705_ERANGE;

@@ -20,7 +20,7 @@ import test_m_ifdsp as ti
 
 TXB = os.environ.get("FW_TX_BUILD", "1") == "1"             # M2: a TX_BUILD=1 image has the transmit pair OWN18T + 23U built in (23S until v19, 23Q until v18)
 OWN18 = open(os.path.join(ROOT, "main", "firmware", "images", "OWN18T.RBF" if TXB else "OWN18.RBF"), "rb").read()
-LDR24B = open(os.path.join(ROOT, "main", "firmware", "images", "O705RX25U.LDR" if TXB else "O705RX24D.LDR"), "rb").read()
+LDR24B = open(os.path.join(ROOT, "main", "firmware", "images", "O705RX25Y.LDR" if TXB else "O705RX24D.LDR"), "rb").read()
 
 
 def setup_rx(stations=((7075000, -73.0),), sub="open2", after=None):

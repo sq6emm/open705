@@ -43,7 +43,7 @@ def sane(s, bad, rx_on=True):
     ok(not m.violations, "violations: %s" % m.violations[:4], bad)
     ok(not getattr(m, "exc_log", None), "CPU exceptions: %s" % [(k, "%08x" % p) for k, p, a in getattr(m, "exc_log", [])[:3]], bad)
     ok(s.wdt_reset_at is None, "watchdog reset at %s" % s.wdt_reset_at, bad)
-    errs = [e for e in s.board.ifdsp.errors if "(7e000000)" not in e and "(7e09" not in e and "(7e03" not in e and "opcode 6c " not in e]       # 7E 00: the capability query, 6C: the scope stream (API 0.3) - OUR program only; v21: 7E 09 the receive equalizer; 20261217v10: 7E 03 the receive options (FM de-emphasis)
+    errs = [e for e in s.board.ifdsp.errors if "(7e000000)" not in e and "(7e09" not in e and "(7e03" not in e and "(7e0b" not in e and "opcode 6c " not in e]       # (20261218: + 7E 0B the receive tone squelch) 7E 00: the capability query, 6C: the scope stream (API 0.3) - OUR program only; v21: 7E 09 the receive equalizer; 20261217v10: 7E 03 the receive options (FM de-emphasis)
     ok(not errs, "IF-DSP word errors: %s" % errs[:3], bad)
     ok(not s.board.sub.txs and not s.board.tx_seen, "transmit seen: TXS %s %s" % (s.board.sub.txs, s.board.tx_seen), bad)
     tb.eeprom_ok(s, bad)                            # (20261216v03: the settings store may write block S)
@@ -51,7 +51,7 @@ def sane(s, bad, rx_on=True):
     ok(s.u32("rx_refused_n") == 0, "words refused by the receive guard: %d" % s.u32("rx_refused_n"), bad)
     if not rx_on:
         ok(not s.board.pwrs_on, "PWRS left on", bad)
-        bad += [x for x in dsprig.idle_problems(s) if not ("IF-DSP word errors" in x and all("(7e000000)" in e or "(7e09" in e or "(7e03" in e or "opcode 6c " in e for e in s.board.ifdsp.errors))]
+        bad += [x for x in dsprig.idle_problems(s) if not ("IF-DSP word errors" in x and all("(7e000000)" in e or "(7e09" in e or "(7e03" in e or "(7e0b" in e or "opcode 6c " in e for e in s.board.ifdsp.errors))]
 
 def tuning_word(hz): return hz if hz < 25000000 else hz % 1000000 + 25162000
 def png(s, name):
@@ -72,7 +72,7 @@ def t_start():
     ok(a["flags"] & 0x10 and not a["flags"] & 0x01 and a["hz"] == 7074000 and a["band"] == 4 and a["filter"] == 2 and a["mode"] == F.MODE["USB"], "state %s" % a, bad)
     ok(fb.fpga.design == "icom" and fb.fpga.conf_done and fb.fpga.clocks == (385753 if rxrig.TXB else 370173), "FPGA: %s %s %s" % (fb.fpga.design, fb.fpga.conf_done, fb.fpga.clocks), bad)
     ok("boot stream accepted: 104568 bytes" in " ".join(t for k, t in fb.trace if k == "sharc") or b.sharc.n >= 104568, "SHARC: %s" % [t for k, t in fb.trace if k == "sharc"][-3:], bad)
-    ok(("images: open705 FPGA OWN18T 385753 bytes crc32 1b367ea5, open705 IF-DSP 25U 129000 bytes crc32 1f87abe6" if rxrig.TXB else "images: open705 FPGA OWN18 370173 bytes crc32 047e888d, open705 IF-DSP 24D 104568 bytes crc32 c56bcd3c") in log, "images line", bad)   # M2: TX_BUILD=1 = the transmit pair
+    ok(("images: open705 FPGA OWN18T 385753 bytes crc32 1b367ea5, open705 IF-DSP 25Y 130928 bytes crc32 13d561be" if rxrig.TXB else "images: open705 FPGA OWN18 370173 bytes crc32 047e888d, open705 IF-DSP 24D 104568 bytes crc32 c56bcd3c") in log, "images line", bad)   # M2: TX_BUILD=1 = the transmit pair
     ok(b.sub.fp_words[-1:] == [7074000] and b.sub.lo[-1:] == [0], "tuning: %s %s" % (b.sub.fp_words, b.sub.lo), bad)
     ok(any(f[1] == "rf" and f[2] == bytes.fromhex("001d4c4832") for f in b.rfbus.frames), "40 m RF frame missing: %s" % [f[2].hex() for f in b.rfbus.frames if f[1] == "rf"][-3:], bad)
     p = b.ifdsp.p
@@ -474,9 +474,9 @@ def t_guard():
     s = rxrig.session(run=False); bad = []
     s.run_for(0.2)
     deny = [0x00800000, 0x00410106, 0x00408106, 0x00400116, 0x00400506, 0x00600106, 0x0040010e, 0x00500106, 0x00480106, 0x58000001,
-            0x59000100, 0x02000090, 0x020001b0, 0x220c0b13, 0x4007bdee, 0x7e020100, 0x7e020000, 0x7e010400, 0x7e010003, 0x7e04000a, 0x7e050010, 0x7e060000, 0xe0000008, 0x6c040101, 0x6c010901, 0x99000000, 0x7e0a001f, 0x7e0a0114, 0x7e0a00ff]   # (20261217v01: 7E 0A 00 gg only gg <= 30; API 0.3: 6C allowed within rate 0..3, span 0..8, avg 0..8)
+            0x59000100, 0x02000090, 0x020001b0, 0x220c0b13, 0x4007bdee, 0x7e020100, 0x7e020000, 0x7e010400, 0x7e010003, 0x7e04000a, 0x7e050010, 0x7e060000, 0xe0000008, 0x6c040101, 0x6c010901, 0x99000000, 0x7e0a001f, 0x7e0a0114, 0x7e0a00ff, 0x7e0b4000, 0x7e0b1200, 0x7e0bf013]   # (20261218: 7E 0B only kind 0..3, bits 11..9 clear) (20261217v01: 7E 0A 00 gg only gg <= 30; API 0.3: 6C allowed within rate 0..3, span 0..8, avg 0..8)
     allow = [0x00400106, 0x01845e50, 0x020001a4, 0x13011454, 0x2082986c, 0x220c0c13, 0x2300ff07, 0x27004a00, 0x4007bdef, 0x50808033, 0xe0000005, 0x6c010101,
-             0x7e000000, 0x7e010200, 0x7e010000, 0x7e01ff00, 0x7e010302, 0x7e030010, 0x7e09294a, 0x7e0a0000, 0x7e0a0014, 0x7e0a001e]   # (M3 IQ stream / v21 equalizer / 20261217v01 the BT MOD gain)
+             0x7e000000, 0x7e010200, 0x7e010000, 0x7e01ff00, 0x7e010302, 0x7e030010, 0x7e09294a, 0x7e0a0000, 0x7e0a0014, 0x7e0a001e, 0x7e0b0000, 0x7e0b1008, 0x7e0b2013, 0x7e0b31ec]   # (20261218: 7E 0B the tone squelch) (M3 IQ stream / v21 equalizer / 20261217v01 the BT MOD gain)
     for w in deny: ok(s.m.call("rx_allowed", w) == 0, "allowed: %08x" % w, bad)
     for w in allow: ok(s.m.call("rx_allowed", w) == 1, "refused: %08x" % w, bad)
     return dict(passed=not bad, bad=bad)
