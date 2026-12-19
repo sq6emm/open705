@@ -1,6 +1,6 @@
 # tools/cwnn - the neural CW reader of open705
 
-The CW decoder `dg_start(DG_CW, 0)` (the default since 2026-12-18; `digi cw neural`, DIGI screen: tap the
+The CW decoder `dg_start(DG_CW, 0)` (the default since 2026-12-18; `digi cw neural`, DIGI screen: hold the
 CW label to toggle, stored as settings key `dgcw`) runs `main/firmware/dg/cwnn*.c`. The classic decoder
 (`main/digi` digi_cw) stays: `dg_start(DG_CW, 1)`, `digi cw classic`, `dgcw=classic`.
 
@@ -38,9 +38,9 @@ for validation (`recipe.json` in the run directory lists every file).
 
 The GPU run (RTX 5070 Ti, memory capped at half) takes 0.12 s a step (0.25 with the teacher); CPU only it works, much slower.
 
-The shipped weights (`cwnn_w.c`): run s128, the best streaming validation CER (23.4 %, step 28000). The distilled
-fine-tune s128kd (22.3 %) scored 36 % against 33 % on the dev readings but invented text on 6 of 32 dev fragments
-without CW against 2: s128 kept (chosen on dev only).
+The shipped weights (`cwnn_w.c`): run s128kd (the CTC run s128, 30000 steps, streaming validation CER 23.4 %, then
+24000 steps distilled from EMM's reader, 22.3 %). Against s128 on the dev split: readings 36 % vs 33 %, text on 6 vs 2 of
+32 dev fragments without CW; s128 also merged words at 30 WPM (fw-digi cw: "JO81VVV"), s128kd did not.
 
 ## Benchmark (2026-12-19)
 
@@ -52,7 +52,7 @@ on the dev split only.
 | decoder | rain dev / test | invents | HF letters | rain: calls (files) | aurora: calls (files) | HF: calls (files) |
 |---|---|---|---|---|---|---|
 | open705 classic (digi_cw) | 23 / 31 % | 3/66 | 63 % | 4 (2/21) | 55 (29/62) | 213 (34/40) |
-| open705 neural (this) | 34 / 36 % | 10/66 | 83 % | 8 (4/21) | 60 (24/62) | 287 (38/40) |
+| open705 neural (this) | 36 / 34 % | 12/66 | 83 % | 12 (7/21) | 67 (27/62) | 302 (38/40) |
 | EMM network (reference, PC) | 46 / 57 % | 5/66 | 71 % | 20 (10/21) | 107 (40/62) | 306 (38/40) |
 | EMM choice (reference, PC) | 46 / 57 % | 5/66 | 69 % | 20 (9/21) | 103 (37/62) | 312 (38/40) |
 | DeepCW (reference) | 12 / 15 % | 11/66 | 59 % | 1 (1/21) | 2 (2/62) | 165 (31/40) |
@@ -63,7 +63,7 @@ CER against SNR (HF units, MorseFun's measured SNR of the scored station; `bench
 | CER | < 0 dB (10) | 0..5 (17) | 5..10 (3) | 10..15 (4) | > 15 (6) |
 |---|---|---|---|---|---|
 | open705 classic | 54 % | 42 % | 14 % | 21 % | 15 % |
-| open705 neural | 23 % | 19 % | 9 % | 12 % | 10 % |
+| open705 neural | 21 % | 19 % | 10 % | 13 % | 11 % |
 | DeepCW | 51 % | 39 % | 35 % | 38 % | 36 % |
 | fldigi | 61 % | 56 % | 26 % | 39 % | 28 % |
 

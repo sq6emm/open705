@@ -125,7 +125,7 @@ static void cw_set(int e, int store)
         if (app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0) == 0) dgv_cw_puts++;
     }
     if (dg_mode_cur == DG_CW && dgv_running) { dg_stop(); dgv_running = 0; run(); }
-    if (store) rad_say("CW decoder: %s (tap the label: neural / classic)", dgv_cweng ? "classic" : "neural");
+    if (store) rad_say("CW decoder: %s (hold the label: neural / classic)", dgv_cweng ? "classic" : "neural");
     rad_ui_mark();
 }
 int dgv_load_key(const char *k, const char *v)
@@ -163,7 +163,7 @@ int dgv_action(int a, int arg)
     switch (a) {
     case A_DG_MODE:                         /* arg 0: MODE key; 1 / 2: the header label tapped / held (Q65: submode / period) */
         if (dg_mode_cur == DG_Q65 && (arg == 1 || arg == 2)) { q65_set(arg == 1 ? q65_next_sub(dgv_q65) : q65_next_per(dgv_q65), 1); return 1; }
-        if (dg_mode_cur == DG_CW && (arg == 1 || arg == 2)) { cw_set(!dgv_cweng, 1); return 1; }    /* (tools/cwnn) the label: neural <-> classic */
+        if (dg_mode_cur == DG_CW && arg == 2) { cw_set(!dgv_cweng, 1); return 1; }    /* (tools/cwnn) the label held: neural <-> classic (tapped: the picker) */
         if (arg == 3 && dg_mode_cur == DG_Q65) { ui_action(A_SHEET, SC_DGSUB, 0); return 1; }   /* v27: the key held in Q65 = the submode picker */
         ui_action(A_SHEET, SC_DGMODE, 0);   /* (owner 2026-12-18: the MODE key opens the decoder picker, as MODE everywhere) */
         return 1;
