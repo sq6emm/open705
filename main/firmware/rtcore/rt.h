@@ -193,10 +193,35 @@ int  utc_console(const char *args, char *o, int cap);
 /* mmu.c (WP1): flat map + D-cache, enabled once after confirm() (MMU=0 build: never) */
 void mmu_after_confirm(void);
 int  mmu_on(void);
+void mmu_sync_code(uint32_t a, uint32_t n);  /* 20261219: after writing code to RAM (rtcore/vplay.c) */
 /* plat.c (WP1): free-running microseconds, wraps at 2^32 (digi_set_clock) */
 uint32_t rt_us_now(void);
 /* M3-B (WP2): rx.c <-> iq.c / utc.c */
 int  rx_iq_word(uint32_t w);                /* 7E 00 / 7E 01 / 7E 03 to the IF-DSP through the receive guard: an O705_* status */
+int  rx_wide_word(uint32_t w);              /* wide IQ: AB mm gg oo to the FPGA / IF-DSP through the receive guard (never AC = transmit) */
+extern int rx_wide_iq;                      /* wide IQ stream on: the FPGA scope links carry samples, spans 4..8 refused */
+void iqw_init(void);                        /* rtcore/iqw.c (docs/BANDWIDTH.md): the wide IQ stream 96 / 192 / 384 kS/s */
+int  iqw_open(unsigned mode, unsigned gain, unsigned pat);   /* mode 1..3, gain 2^0..2^15, pat 1 = the FPGA's counter pattern: an O705_* status */
+int  iqw_close(void);
+int  iqw_gain(unsigned gain);
+int  iqw_is_open(void);
+unsigned iqw_read(uint32_t *dst, unsigned max_frames);   /* whole 48 kHz frames (2 or 4 words each), oldest first: the count */
+void iqw_poll(void);
+void iqw_rx_stopped(void);
+void iqw_safe(void);
+int  iqw_console(const char *args, char *o, int cap);
+int  iq_is_open(void);                      /* iq.c: the 12 kS/s stream is wanted */
+void datv_poll(void);                       /* rtcore/datv.c: DVB-S receive on the wide IQ stream (a slice of work per call) */
+int  datv_open(uint32_t symrate, unsigned rate);   /* rate 0..4 = 1/2 .. 7/8, 5 = search */
+int  datv_close(void);
+int  datv_console(const char *args, char *o, int cap);
+struct o705_datv;
+void datv_status(struct o705_datv *d);       /* 20261219: the receiver part of api_datv_get */
+void vplay_poll(void);                       /* rtcore/vplay.c (docs/DATV_VIDEO.md): the DATV picture player, a coroutine slice per call */
+int  vplay_open(void);
+void vplay_close(void);
+int  vplay_arena_busy(void);                 /* 1 while the player holds the decoder arena (dg_start refuses) */
+int  vplay_console(const char *args, char *o, int cap);
 void iq_rx_stopped(void);                   /* rx.c stop(): the SSIF5 DMA off (rx_restart keeps the stream wanted) */
 void iq_rx_started(void);                   /* rx.c start() done: 7E 01 02 00 again when the stream is open, epoch + 1 */
 int  utc_setting(const char *kv, int put, char *out, int cap);   /* utc_off=<minutes> (RAM): 1 handled, -status refused, 0 not this key */

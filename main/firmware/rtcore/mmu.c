@@ -84,3 +84,13 @@ void mmu_after_confirm(void)
                mmu_sctlr, mmu_enable_us);
 }
 int mmu_on(void) { return mmu_enabled; }
+/* 20261219 (rtcore/vplay.c): code written to RAM as data (the DATV video module unpacked into the arena) made executable: D-cache
+ * lines cleaned to the point of unification, I-cache and branch predictor invalidated. Harmless with the caches off. */
+void mmu_sync_code(uint32_t a, uint32_t n)
+{
+    for (uint32_t p = a & ~31u; p < a + n; p += 32u) MCR(0, c7, c11, 1, p);       /* DCCMVAU */
+    DSB();
+    MCR(0, c7, c5, 0, 0u);                  /* ICIALLU */
+    MCR(0, c7, c5, 6, 0u);                  /* BPIALL */
+    DSB(); ISB();
+}

@@ -28,7 +28,14 @@ Third-party code in this repository, under its own licence:
                                  fldigi 4.2.13 src/include/jalocha/pj_mfsk.h, pj_fht.h (Pawel Jalocha SP9VRC); the MFSK varicode
                                  table, interleaver and transmitter rules from fldigi src/mfsk/ (W1HKJ and the fldigi authors,
                                  after gMFSK / IZ8BLY) - GPL-3.0-or-later. Receivers' structure own.
-- tools/dec2ref/                 reference decoders run in a container only (fldigi GPL-3, multimon-ng GPL-2+, direwolf GPL-2+,
+- main/h264/ffmpeg/
+                                 the H.264 decoder of FFmpeg 7.1.3 (ffmpeg.org/releases/ffmpeg-7.1.3.tar.xz, sha256
+                                 f0bf0432...adbe) with the libavcodec / libavutil files it needs - LGPL-2.1-or-later (used here
+                                 under GPL-3 as the LGPL allows; main/h264/ffmpeg/COPYING.LGPLv2.1, LICENSE.md, CREDITS).
+                                 Patched for open705 (8 bit only, no film grain, smaller buffers; main/h264/tools/patch_open705.pl);
+                                 provenance, configure line and file list: main/h264/PROVENANCE.md. It is in the product firmware
+                                 image (deflate-compressed, the DATV video module) and decodes only; no encoder is included.
+- tools/dec2ref/                reference decoders run in a container only (fldigi GPL-3, multimon-ng GPL-2+, direwolf GPL-2+,
                                  minimodem GPL-3): not part of any image.
 - dsp/qemu-machine/src/sharc_seeds.h
                                  SHARC reciprocal / square-root seed ROM values from MAME

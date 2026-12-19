@@ -107,11 +107,15 @@ module ic705_core #(
     wire cw_v, tx; wire [31:0] cw; wire signed [23:0] sc_off; wire sc_off_v;
     wire [23:0] dial; wire [7:0] demod;
     wire [1:0] rt_mode; wire sc_hidden, sc_restart; wire [8:0] sc_d;
+    // wide IQ (OWN20W, words AB / AC): receive mode 0..3, gain, test pattern; transmit sample mode, gain
+    wire [1:0] wb_mode; wire [3:0] wb_gain; wire wb_pat, wb_restart, wt_mode; wire [7:0] wt_gain;
+    wire wb_on = (wb_mode != 2'd0);
     cmd_snoop u_cmd (.clk(clk), .rst(rst), .dspcs_n(dspcs), .dspck(dspck), .dspr(dspr),
                      .word_v(cw_v), .word(cw), .tx(tx), .scope_off(sc_off), .scope_off_v(sc_off_v),
                      .dial_100hz(dial), .demod(demod), .rt_mode(rt_mode), .rt_flag(rt_flag),
                      .sc_span(), .sc_hidden(sc_hidden), .sc_restart(sc_restart), .sc_d(sc_d),
                      .dc_cfg(dc_cfg), .r1_opt(r1_opt), .adc_opt(adc_opt), .gain_opt(gain_opt), .spi_cmd(spi_cmd), .spi_go(spi_go), .tx_key(tx_key), .dac_rev(dac_rev_w), .words(sn_words),
+                     .wb_mode(wb_mode), .wb_gain(wb_gain), .wb_pat(wb_pat), .wb_restart(wb_restart), .wt_mode(wt_mode), .wt_gain(wt_gain),
                      .dropped(sn_dropped), .cs_falls(sn_csf), .ck_rises(sn_ckr));
     // Tuning source (2026-12-08): the sub-CPU's FP-link word (bits 29..0 Hz, the DDC frequency).
     // Fallback while NO FP frame has arrived since configuration: the CPU's word 13 (dial frequency /
@@ -142,21 +146,30 @@ module ic705_core #(
 
     // ---------------- band scope -> DFR_SCIF + DFR_WFM R
     reg [3:0] scr;                               // restart the CIC10 after d / sh have settled
-    always @(posedge clk) scr <= rst ? 4'd0 : {scr[2:0], sc_restart};
+    // while the wide IQ stream runs the scope words (30 / 31 / 6C) must not restart the shared DDC
+    always @(posedge clk) scr <= rst ? 4'd0 : {scr[2:0], wb_restart | (sc_restart & ~wb_on)};
+    wire [8:0] sc_d_eff = (wb_mode == 2'd1) ? `P_WB_D1 : (wb_mode == 2'd2) ? `P_WB_D2 : (wb_mode == 2'd3) ? `P_WB_D3 : sc_d;
     wire sc_v; wire signed [23:0] sc_i, sc_q;
     scope_ddc u_sc (.clk(clk), .rst(rst), .clr(scr[3]), .ce(adc_v), .adc(adc_x), .inc(inc_sc),
-                    .d(sc_d), .dv(sc_v), .i_out(sc_i), .q_out(sc_q));
+                    .d(sc_d_eff), .dv(sc_v), .i_out(sc_i), .q_out(sc_q));
     wire sc_ld; wire [31:0] w3l, w3r, w4r;
     wire [8:0] sc_dd = (sc_d == 0) ? 9'd1 : sc_d;
     scope_link #(.NBURST(SC_NBURST), .PERIOD(SC_PERIOD)) u_scl (
-        .clk(clk), .rst(rst), .d(sc_dd), .hidden(sc_hidden), .restart(scr[3]),
+        .clk(clk), .rst(rst), .d(sc_dd), .hidden(sc_hidden | wb_on), .restart(scr[3]),
         .sv(sc_v), .si(sc_i), .sq(sc_q), .ld(sc_ld), .w3l(w3l), .w3r(w3r), .w4r(w4r),
         .periods(dbg_sc_periods), .sent(dbg_sc_sent));
+    // wide IQ receive: the same DDC output, continuous, on the scope words (and the WFM L slot for two lines)
+    wire [31:0] wal, war, wbl, wbr; wire [15:0] wb_slips;
+    wide_rx u_wb (.clk(clk), .rst(rst), .mode(wb_mode), .gain(wb_gain), .pat(wb_pat), .restart(scr[3]),
+                  .sv(sc_v), .si(sc_i), .sq(sc_q), .ld(rxl_ld), .wal(wal), .war(war), .wbl(wbl), .wbr(wbr), .slips(wb_slips));
+    wire wb_two = wb_mode[1];                 // modes 2 / 3: DFR_WFM too
+    wire [31:0] lw3l = wb_on ? wal : w3l, lw3r = wb_on ? war : w3r, lw4r = wb_two ? wbr : w4r;
 
     // ---------------- wide FM -> DFR_WFM L (+ the level word on the RXIF status nibbles)
     wire wa_v; wire signed [23:0] wa; wire [23:0] wl24; wire [7:0] wl8;
+    wire rd_v; wire signed [23:0] rd_i, rd_q;      // 20261218 (OWN19): the RDS baseband (wfm_rx.v), on DFR_RXIF in WFM
     wfm_rx u_wfm (.clk(clk), .rst(rst), .ce(adc_v), .adc(adc_x), .inc(inc_rx),
-                  .dv(wa_v), .audio(wa), .lvl24(wl24), .lvl8(wl8));
+                  .dv(wa_v), .audio(wa), .lvl24(wl24), .lvl8(wl8), .rd_v(rd_v), .rd_i(rd_i), .rd_q(rd_q));
 
     // ---------------- receive-path monitor (debug read-out words 16..31, SPEC 4.5)
     // counters since reset; min / max / peaks over windows of 2^20 clk_sys (16.3 ms), latched
@@ -299,31 +312,47 @@ module ic705_core #(
             mul_fg = (p > 42'sd8388607) ? 24'sh7FFFFF : (p < -42'sd8388608) ? 24'sh800000 : p[23:0];
         end
     endfunction
-    reg rxg_v; reg signed [23:0] rxg_i, rxg_q;
+    // (OWN20W) two clocks: the shift, then the multiplier - as one path it was the design's critical one and missed timing by
+    // 0.2..1.2 ns once the RDS and wide IQ logic filled the device to 98 %. Same values, one clock later (a frame is 1344).
+    reg rxg_v, rxs_v; reg signed [23:0] rxg_i, rxg_q, rxs_i, rxs_q;
     always @(posedge clk) begin
-        rxg_v <= rx_v;
-        if (rx_v) begin rxg_i <= mul_fg(shl_sat(rx_i, rx_g), fg); rxg_q <= mul_fg(shl_sat(rx_q, rx_g), fg); end
+        rxs_v <= rx_v; rxg_v <= rxs_v;
+        if (rx_v) begin rxs_i <= shl_sat(rx_i, rx_g); rxs_q <= shl_sat(rx_q, rx_g); end
+        if (rxs_v) begin rxg_i <= mul_fg(rxs_i, fg); rxg_q <= mul_fg(rxs_q, fg); end
     end
-    assign lk_v = tp_on ? tp_v : rxg_v;
-    wire signed [23:0] lk_i = tp_on ? tp_i : rxg_i;
-    wire signed [23:0] lk_q = tp_on ? tp_q : rxg_q;
+    // 20261218 (OWN19): while the demodulator byte (opcode 22) is WFM the receiver IQ is of no use (the WFM audio comes on
+    // DFR_WFM L): DFR_RXIF carries the RDS baseband instead (57 kHz at 0 Hz, 48 kS/s), the status nibbles stay. The IF-DSP's
+    // IQ stream to the CPU (mode 2, 12 kS/s) then carries it to the RDS decoder (main/digi/src/modes/digi_rds.c).
+    wire rd_on = (demod == `P_RD_MODE);
+    assign lk_v = tp_on ? tp_v : rd_on ? rd_v : rxg_v;
+    wire signed [23:0] lk_i = tp_on ? tp_i : rd_on ? rd_i : rxg_i;
+    wire signed [23:0] lk_q = tp_on ? tp_q : rd_on ? rd_q : rxg_q;
 
     // ---------------- links
-    wire tx_v; wire [23:0] tx_i, tx_q;
+    wire tx_v; wire [23:0] tx_i, tx_q; wire [31:0] tx_wl, tx_wr;
     // A8 bits 13..12: DFR_RXIF status byte mode (dsp_links.v stmode), SINAD discriminator
     dsp_links u_lnk (.clk(clk), .rst(rst), .en(run), .stmode(adc_opt[5:4]), .fcnt(fcnt), .bit_i2s(bit_i2s), .bph(bph),
         .rx_v(lk_v), .rx_i(lk_i), .rx_q(lk_q), .status(wl24), .dfr_rxif(dfr_rxif),
-        .sc_ld(sc_ld), .sc_w3l(w3l), .sc_w3r(w3r), .sc_w4r(w4r), .dfr_scif(dfr_scif),
-        .wa_v(wa_v), .wa_audio(wa), .wa_lvl(wl8), .dfr_wfm(dfr_wfm),
-        .dfx_txif(dfx_txif), .tx_v(tx_v), .tx_i(tx_i), .tx_q(tx_q),
+        .sc_ld(sc_ld), .sc_w3l(lw3l), .sc_w3r(lw3r), .sc_w4r(lw4r), .dfr_scif(dfr_scif),
+        .wa_v(wa_v), .wa_audio(wa), .wa_lvl(wl8), .wfl_ov(wb_two), .wfl_w(wbl), .dfr_wfm(dfr_wfm),
+        .dfx_txif(dfx_txif), .tx_v(tx_v), .tx_i(tx_i), .tx_q(tx_q), .tx_wl(tx_wl), .tx_wr(tx_wr),
         .rxif_l(rxl_w), .rxif_r(rxr_w), .rxif_ld(rxl_ld));
 
     // ---------------- transmitter
     wire signed [11:0] dac_s;
+    reg [6:0] wtc; reg w_tick_c;             // fcnt mod 84 (1344 = 16 x 84): a tick at fcnt = 16 + 84 k
+    always @(posedge clk) begin
+        if (rst) wtc <= 0; else if (run) wtc <= (fcnt == 11'd1343 || wtc == 7'd83) ? 7'd0 : wtc + 1'b1;
+    end
+    always @(*) w_tick_c = (wtc == 7'd16);
     duc u_duc (.clk(clk), .rst(rst), .in_v(tx_v), .i_in(tx_i), .q_in(tx_q),
                .fir_tick(run && (fcnt == 11'd16 || fcnt == 11'd184 || fcnt == 11'd352 || fcnt == 11'd520 ||
                          fcnt == 11'd688 || fcnt == 11'd856 || fcnt == 11'd1024 || fcnt == 11'd1192)),
-               .inc(inc_rx), .dac(dac_s));
+               .inc(inc_rx),
+               // wide IQ transmit: 4 samples per frame (pushes at fcnt 8 + 336 k), 16 FIR ticks (fcnt 16 + 84 k)
+               .w_on(wt_mode), .w_gain(wt_gain), .w_ld(tx_v), .w_l(tx_wl), .w_r(tx_wr),
+               .w_push(run && (fcnt == 11'd8 || fcnt == 11'd344 || fcnt == 11'd680 || fcnt == 11'd1016)), .w_tick(run && w_tick_c),
+               .dac(dac_s));
     // two's complement -> offset binary; mid-scale while receiving. With TX_EN = 0 (the synthesised
     // design) the snooped TX bit never reaches the DAC or AMS: constant mid-scale, AMS low.
     // Transmit gate (OWN16, docs/TX_OWN.md). The FPGA sees no TXS / SCTXS (SM p.83 carries neither;
@@ -392,7 +421,8 @@ module ic705_core #(
         .regs({ {2*32{1'b0}},                                   // 63..62 read 0
                 {tx_on, tx, tx_tout, dac_rev_w, (TX_EN != 0), 3'd0, tx_touts, 16'd0}, // 61 TX: [31] on, [30] key bit, [29] timed out, [28] DAC order reversed, [27] TX image, [23:16] timeouts
                 {12'd0, spi_busy, spi_k, spi_runs, 8'd0},       // 60 ADC SPI: [19] busy, [18:16] last k, [15:8] sequences sent
-                {16*32{1'b0}},                                  // 59..44 read 0
+                {15*32{1'b0}},                                  // 59..45 read 0
+                {wb_mode, 1'b0, wt_mode, wb_gain, wt_gain, wb_slips}, // 44 wide IQ: [31:30] RX mode, [28] TX sample mode, [27:24] RX gain, [23:16] TX gain, [15:0] RX frames with a wrong sample count
                 {8'd0, adc_spi_w},                              // 43 last 24 bits on RBT_DO_IF while SCS_ADC was low (the DSP's AD9266 word)
                 {b2_lvl, 3'd0, scs_n[7:0], adc_spi_n[15:0]}, // 42 [31:27] J2 J1 N1 P2 P1 live, [23:16] SCS_ADC falls, [15:0] bits clocked with SCS_ADC low
                 {slip0, slip2},                                 // 41 DFR_RXIF frames with no new sample / with >= 2 (samples lost)

@@ -153,6 +153,9 @@ for g in rxout tones txmix vox dbg gain same; do
         --convimage "$RX/dsp_trxconv_ic553.bin" --ref25n "$OUT/radio/O705RX25N.LDR" --ref25m "$OUT/radio/O705RX25M.LDR"; step bt_$g $?
 done
 
+echo "== 17 wide IQ pass-through (src/wide.inc, docs/BANDWIDTH.md): words AB / AC route DFR_SCIF / DFR_WFM to DCX_LAN / DCX_FMT and DCR_PLAY to DFX_TXIF pin to pin (tools/widecheck.py)"
+$PY "$HERE/tools/widecheck.py" --run "$OUT/sharc_run_iq" --image "$RX/dsp_rx_ic553.bin" --trx "$RX/dsp_trx_ic553.bin"; step wide $?
+
 echo "$SUM"
 } 2>&1 | tee "$LOG"
 grep -q '^CHECK .* FAIL' "$LOG" && exit 1

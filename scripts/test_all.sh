@@ -78,9 +78,11 @@ fw-civ|scripts/dk.sh t-fw-civ python3 -u emu/fw/test_fw_civ.py
 fw-ext|scripts/dk.sh t-fw-ext python3 -u emu/fw/test_fw_ext.py
 fw-wlan|scripts/dk.sh t-fw-wlan python3 -u emu/fw/test_fw_wlan.py
 fw-bt|scripts/dk.sh t-fw-bt python3 -u emu/fw/test_fw_bt.py
+fw-datv|main/datv/video_tools/streams.sh && scripts/dk.sh t-fw-datv python3 -u emu/fw/test_fw_datv.py
 fw-platform|scripts/dk.sh t-fw-platform python3 -u emu/fw/test_fw_platform.py
 fw-time|scripts/dk.sh t-fw-time python3 -u emu/fw/test_fw_time.py
 fw-iq|scripts/dk.sh t-fw-iq python3 -u emu/fw/test_fw_iq.py
+fw-iqw|scripts/dk.sh t-fw-iqw python3 -u emu/fw/test_fw_iqw.py
 fw-digi|scripts/dk.sh t-fw-digi python3 -u emu/fw/test_fw_digi.py
 fw-dec|scripts/dk.sh t-fw-dec python3 -u emu/fw/test_fw_dec.py
 fw-dechost|docker run --rm --name o705-dechost-t --label owner=claude --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work gcc:13 sh main/firmware/dg/test/run.sh

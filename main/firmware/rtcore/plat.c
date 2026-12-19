@@ -147,7 +147,7 @@ void safe_state(void)
      * the pins of the idle set released (main/probes/common/rails.c), LED off. The transmitter joins here in M2. */
     tx_safe();                              /* M2: SCTXS low first */
     cw_safe();
-    iq_safe();                              /* M3: the IQ DMA off before the receive path goes idle */
+    iqw_safe(); iq_safe();                              /* M3: the IQ DMA off before the receive path goes idle */
     rx_safe();
     if (rails_pwrs_is_on()) rails_pwrs_off();
     led_set(0);

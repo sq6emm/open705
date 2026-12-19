@@ -56,7 +56,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
-       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_NITEMS };   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_DATV, I_NITEMS };   /* (20261219: I_DATV the DATV screen) */   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXAIR))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
@@ -89,6 +89,7 @@ static void build(void)
     add(G_RX, K_ENUM, I_TXDHF, "TX delay HF", 0); add(G_RX, K_ENUM, I_TXD50, "TX delay 50 MHz", 0);    /* 20261218v29: txdelayhf .. txdelay430 (stock TX DELAY) */
     add(G_RX, K_ENUM, I_TXD144, "TX delay 144 MHz", 0); add(G_RX, K_ENUM, I_TXD430, "TX delay 430 MHz", 0);
     add(G_RX, K_RO, I_TX, "Transmit", 0);
+    add(G_RX, K_ACT, I_DATV, "DATV (digital TV) screen", 0);   /* 20261219: DVB-S RB-TV with pictures (datvview.c, docs/DATV_VIDEO.md) */
     add(G_SCOPE, K_BOOL, I_SCOPE, "Scope", 0); add(G_SCOPE, K_BOOL, I_SCOPEAUTO, "Start with the receiver", "scopeauto"); add(G_SCOPE, K_ENUM, I_3D, "Waterfall", "scope3d");
     add(G_SCOPE, K_ENUM, I_WFMAP, "Colour map", "wfmap"); add(G_SCOPE, K_ENUM, I_RANGE, "Display range", "range");
     add(G_SCOPE, K_ENUM, I_WFSPEED, "Speed (2D)", "wfspeed"); add(G_SCOPE, K_ENUM, I_3DSPEED, "Speed (3D)", "speed3d");
@@ -1118,6 +1119,7 @@ void rad_menu_do(int i, int dir)
         case I_BANDSEL: ui_go(SC_BAND); break;
         case I_FINP: ui_action(A_FREQ_ENTRY, 0, 0); break;
         case I_XSCREEN: ui_go(SC_XVTR); break;
+        case I_DATV: ui_go(SC_DATV); break;                        /* 20261219 */
         case I_SAVE: ui_action(A_CFG_SAVE, 0, 0); break;
         case I_BOOTMENU: app_cmd(O705_MSG_REBOOT_BL, 0, 0, 0); rad_say("restart into the boot menu ..."); break;
         case I_UIRELOAD: ui_load(); rad_say("layouts reloaded%s", ui_err[0] ? " (errors: see Layout errors)" : ""); break;

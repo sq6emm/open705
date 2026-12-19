@@ -707,7 +707,7 @@ void ui_draw_widget(const struct uiw *cw, int full)
         h = hashi(hashi(hashi(h, rad_scope), rad_theme), ui_cur);
         if ((full || h != w->sig) && rad_view_can) { w->sig = h; scope_empty(w); gfx_present(w->x, w->y, w->w, w->h); }
         return;
-    case W_DECO: case W_WFALL: dgv_widget(w, full); return;           /* M3: the decode list, the decoder waterfall (dgview.c) */
+    case W_DECO: case W_WFALL: if (w->type == W_DECO && w->rows == 301) datv_widget(w, full); else dgv_widget(w, full); return;           /* M3: the decode list, the decoder waterfall (dgview.c) */   /* (20261219: rows=301 = the DATV picture, datvview.c) */
     case W_LIST: {
         int n = rad_menu_count(), page = rad_menu_page * w->rows;
         h = hashi(hashi(hashi(h, rad_sel), page), rad_theme);

@@ -442,6 +442,25 @@ struct o705_iqring {
 _Static_assert(sizeof(struct o705_iqring) == 128, "o705_iqring");
 #define O705_IQ_DATA(r, set) ((const uint32_t *)((const uint8_t *)(r) + sizeof(struct o705_iqring)) + ((set) % O705_IQ_SETS) * O705_IQ_SET_WORDS)
 #define O705_IQ_AREA_BYTES  (sizeof(struct o705_iqring) + O705_IQ_SETS * O705_IQ_SET_WORDS * 4u)
+/* ---- wide IQ (docs/BANDWIDTH.md; rtcore/iqw.c): the FPGA OWN19 stream of 96 / 192 / 384 kS/s ------------------------------------ */
+/* A fixed area behind the IQ ring: struct o705_iqwring, then line A's 16 sets of 4800 words (DCX_LAN, SSIF5), then line B's (DCX_FMT,
+ * SSIF3), exactly as the DMA delivered them. Applications do not read the area themselves (the two lines start at different words):
+ * iqw_open(mode, gain, pattern) / iqw_read(dst, max_frames) / iqw_gain / iqw_close (rtcore/rt.h), main loop context only.
+ * iqw_read copies whole 48 kHz frames, oldest first: 2 words a frame in mode 1 (2 samples of int16 I, int16 Q), 4 words in mode 2
+ * (4 samples of int16 I, Q) and in mode 3 (8 samples of int8 I, int8 Q); the little-endian memory image is I, Q, I, Q, ...
+ * The header mirrors the state (read only). Exclusive with the 12 kS/s stream (O705_RING_IQ) for now. */
+#define O705_IQW_AREA       0x2064C000u
+#define O705_IQW_MAGIC      0x57514F37u     /* "7OQW" */
+#define O705_IQW_SET_WORDS  4800u           /* one DMA set of a line = 50 ms */
+#define O705_IQW_SETS       16u
+struct o705_iqwring {
+    uint32_t magic, set_words, n_sets;
+    volatile uint32_t mode, rate, bits, lines, gain, state, epoch, frames, lost;    /* state: 0 closed, 1 synchronising, 2 running, 3 paused */
+    uint32_t rsv[20];
+    /* uint32_t line_a[n_sets][set_words], line_b[n_sets][set_words] follow */
+};
+_Static_assert(sizeof(struct o705_iqwring) == 128, "o705_iqwring");
+_Static_assert(O705_IQW_AREA >= O705_IQ_AREA + O705_IQ_AREA_BYTES && O705_IQW_AREA + 128u + 2u * O705_IQW_SETS * O705_IQW_SET_WORDS * 4u <= 0x20700000u, "wide IQ rings inside the rings region");
 /* UTC (api_utc_get, TIME_SET): source of the time; quality = 0 unknown .. 100 (RTC 1 s resolution = 10, decodes servo = its
  * confidence, GPS = 100). TIME_SET.source: O705_UTC_MANUAL or O705_UTC_DECODES (the decode-dt servo); others EINVAL.
  * 0.9: NTP (the RT-core's client over the WLAN station), DCF77 / ECZAS (the application's long-wave decoders, main/firmware/dg/dg_lf.c,
@@ -517,4 +536,26 @@ static inline int o705_tx_freq_class(uint32_t hz, int air_unlocked)   /* O705_TX
     return o705_ham_of(hz) >= 0 ? O705_TXC_HAM : O705_TXC_OUTSIDE;
 }
 
+/* 20261219 (DATV pictures, docs/DATV_VIDEO.md): the state of the DVB-S receiver, the transport stream and the video player, read
+ * with api_datv_get() (application side, a direct call like api_utc_get; not a ring message). */
+enum { O705_DATV_V_OFF = 0, O705_DATV_V_LOADING, O705_DATV_V_WAIT, O705_DATV_V_PLAY, O705_DATV_V_FAIL };
+struct o705_datv {
+    uint8_t  rx_on, lock, rate, rate_cfg;        /* receiver running; lock flags T 1, C 2, S 4, P 8 (dvbs.h); code rate 0..4 = 1/2..7/8 (5 = searching) */
+    uint32_t symrate;                            /* symbols/s */
+    int16_t  mer_db10;                           /* MER in 0.1 dB (-1 = none) */
+    int16_t  carrier_hz10;                       /* carrier offset in 10 Hz */
+    uint32_t ber_ppm, packets, uncorrectable, relocks, cc_errors;
+    uint16_t vpid, apid;                         /* 0x1FFF = none */
+    uint8_t  vtype, atype, service_type, have_sdt;   /* stream_type of the video / audio (0 none; 0x1B H.264, 0x24 H.265, 0x02 MPEG-2, 0x03 MP2, 0x0F AAC) */
+    char     service[24], provider[24];          /* SDT names ("" = none) */
+    uint8_t  vstate, cabac;                      /* O705_DATV_V_*; CABAC seen */
+    uint16_t w, h;                               /* decoded picture size (0 = none yet) */
+    uint8_t  profile, level;                     /* H.264 profile_idc (66 baseline, 77 main, 100 high), level_idc */
+    uint16_t fps10;                              /* pictures shown per second, last second, x10 */
+    uint32_t pics, dropped, skipped;             /* pictures decoded; elementary-stream bytes dropped (decoder behind); pictures skipped by policy */
+    uint8_t  cpu_pct, backlog_pct, skip_level, rsv;   /* share of the last second spent decoding; elementary-stream backlog; 0 / 1 / 2 (vdec.h vd_skip) */
+    uint32_t heap_peak, heap_total;
+    uint32_t pic_seq;                            /* changes with every new picture */
+    char     why[32];                            /* why there is no picture ("" = none) */
+} __attribute__((packed));
 #endif

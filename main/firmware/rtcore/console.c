@@ -374,10 +374,12 @@ static void run(char *l)
     else if (streq(l, "span")) { char d[240]; rad_console_span(a, d, sizeof d); say("%s", d); }   /* v24: the scope span as the SPAN key */
     else if (streq(l, "ref")) { char d[120]; rad_console_ref(a, d, sizeof d); say("%s", d); }     /* v24: the scope REF offset */
     else if (streq(l, "vfo")) { char d[300]; vfo_describe(d, sizeof d); say("%s", d); }           /* 0.9: split / RIT / dTX / XFC (vfo.c) */
-    else if (streq(l, "digi") || streq(l, "iq") || streq(l, "utc")) {          /* M3: main/firmware/dg dg_console, rtcore/iq.c, rtcore/utc.c */
+    else if (streq(l, "digi") || streq(l, "iq") || streq(l, "iqw") || streq(l, "datv") || streq(l, "utc")) {          /* M3: main/firmware/dg dg_console, rtcore/iq.c, rtcore/utc.c */
         static char d[2048]; char *s0 = d;
         if (streq(l, "digi") && streq(a, "selftest")) dg_selftest(d, sizeof d);      /* (M3-LEAD: NEON FFT check) */
-        else if (streq(l, "digi")) dg_console(a, d, sizeof d); else if (streq(l, "iq")) iq_console(a, d, sizeof d); else utc_console(a, d, sizeof d);
+        else if (streq(l, "digi")) dg_console(a, d, sizeof d); else if (streq(l, "iq")) iq_console(a, d, sizeof d);
+        else if (streq(l, "iqw")) iqw_console(a, d, sizeof d); else if (streq(l, "datv")) datv_console(a, d, sizeof d);   /* wide IQ (rtcore/iqw.c), DVB-S (rtcore/datv.c) */
+        else utc_console(a, d, sizeof d);
         for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; }
     }
     else if (streq(l, "time")) {                                  /* 20261218: the UTC sources (rtcore/utc.c) + `time lf dcf77|eczas|stop|status` (app/timesync.c) */

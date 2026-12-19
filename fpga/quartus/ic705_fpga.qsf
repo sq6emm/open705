@@ -192,6 +192,7 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to NASBS
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DAC_D[*]
 # FAST_INPUT_REGISTER removed 2026-12-08: an I/O register samples ON the data transition (edge-aligned AD9266, see .sdc)
 set_global_assignment -name VERILOG_FILE ../rtl/adc_spi.v
+set_global_assignment -name VERILOG_FILE ../rtl/wide_rx.v
 # bank-2 candidates (J2 J1 N1 P2 P1): driven only while adc_spi.v writes the AD9266; weakest drive,
 # so a wrong candidate against an ADC output (e.g. OR) stays a few mA (2026-12-09)
 set_instance_assignment -name CURRENT_STRENGTH_NEW 2MA -to ADC_SCLK
