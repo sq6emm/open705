@@ -11,9 +11,13 @@ const char *exc_name(int kind) { return (kind >= 1 && kind <= 11) ? names[kind] 
 
 int fault_dg_recover(struct regs *r, int kind);     /* M3: below */
 int fault_fdv_recover(struct regs *r, int kind);    /* 20261218: FreeDV, below */
+int mod_fault_recover(struct regs *r, int kind);    /* 20261219: rtcore/mod.c (a guarded call into a module) */
+int mod_fault_note(uint32_t pc, uint32_t lr);
 void fault_c(struct regs *r, int kind)
 {
-    if (fault_dg_recover(r, kind)) return;                          /* M3: a fault of the decoders only (never returns when taken) */
+    if (mod_fault_recover(r, kind)) return;                         /* 20261219: a module's init / fini / test call faulted: the module only */
+    mod_fault_note(r->pc, r->lr);                                   /* 20261219: inside a loaded module: it is dropped (no fini) at the next mod_poll */
+    if (fault_dg_recover(r, kind)) return;                         /* M3: a fault of the decoders only (never returns when taken) */
     if (fault_fdv_recover(r, kind)) return;                         /* 20261218: a fault of FreeDV only (never returns when taken) */
     volatile struct fw_crumb *c = FW_CRUMB;
     c->magic = FW_CRUMB_MAGIC; c->kind = (uint32_t)kind; c->pc = r->pc; c->lr = r->lr;

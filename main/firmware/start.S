@@ -109,13 +109,14 @@ reset_h:
 _start_ref:
     .ltorg
 
-    .global ccnt_read, ccnt_ret
+    .global ccnt_read, ccnt_ret, api_cycles
 /* Time base. ccnt_read() returns a free-running count in units of 1/384 MHz, as every delay in the reused
  * sources expects, but derived from OSTM1 (free-running on P0 = 32 MHz, x12): the PMU cycle counter is not
  * a clock on every platform (QEMU counts it at 1 GHz of virtual time, a real core stops it in WFI).
  * The 32-bit product is accumulated from OSTM differences so it wraps cleanly. Fallback to the PMU
  * counter when OSTM1 does not count (timebase_init() in plat.c sets ccnt_use_pmu). IRQs are masked. */
 ccnt_read:
+api_cycles:                             /* 20261219: the same counter for the application (api.h api_cycles: profiling, app/view.c) */
     ldr   r2, =ccnt_state
     ldr   r3, [r2, #8]                  /* ccnt_use_pmu */
     cmp   r3, #0

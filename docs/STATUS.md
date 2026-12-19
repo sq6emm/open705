@@ -3295,3 +3295,19 @@ other agent's; this goes into the next image).
   (1600: 130 / 133 sync frames between builds by the main loop's phase); fw-ui wfall_perf compares rows painted and lines pushed
   within one count of the 3 s window (30 / 29 on v52).
 - Suites on 20261218v52: fw-ui 13/13 (after the golden update), fw-digi 32/32, fw-input 11/11, fw-fdv 13/13.
+
+## 2026-12-19: fw 20261218v53 - loadable modules (docs/MODULES.md); FreeDV and the neural CW reader are modules
+
+- Merge of the module system (1082808: o705mod ABI 1.0, modules linked at 0 + relocations, O705MODZ containers after the resident
+  image in the FWM payload, manifest SHA-256, rtcore/mod.c, `mod` console, fw-mod). It carries FreeDV (FDV module, the int-fdv merge
+  of v51) and the neural CW reader (CWNN module, the CW branch's state then). Conflict: dgview.c B_DG_INFO (kept v52's: only
+  problems shown; the CW engine name is no longer in the header).
+- Resident IMAGE 1 572 872 B = 75 % (v52: 84.5 %); FWM payload 2 000 942 B (resident + module directory); the .fwm 2 001 198 B
+  (above ICOM's 0x110000 package-A limit: release packaging unchanged, the owner decides).
+- fw-api boundary: fdview.c may include fdv.h (the test now allows fdv.h / fdv_* like dg.h / dg_*, as the Makefile's rule); the
+  waterfall's app/view.c read the RT-core's ccnt_read directly - now api_cycles(), an API alias label of the same code in start.S
+  (instruction-identical: the waterfall timing tests are sensitive to a single extra call - a C wrapper made fw-ui wfall_perf fail
+  by two late frames). The planted-include check copies the whole main/ (the Makefile includes ../modules and ../codec2).
+- Golden regenerated on purpose: scope_3d (the 3D surface captured at another frame; only the scope area).
+- Suites on 20261218v53: fw-mod 9/9, fw-fdv 13/13, fw-digi 33/33, fw-api 8/8, fw-console 5/5, fw-boot 11/11, fw-ui 13/13 (after
+  scope_3d), fw-input 11/11, fw-tx 50/50, fw-state 6/6.

@@ -16,7 +16,7 @@ RT    := rtcore/plat.c rtcore/log.c rtcore/boot.c rtcore/fault.c rtcore/power.c 
 APP   := app/home.c app/gfx.c app/fmt.c app/aa.c app/font.c app/meter.c app/lay.c app/view.c app/input.c app/menu.c app/radio.c
 API   := api/ring.c api/api.c
 DRV   := ../drivers/subcpu.c ../drivers/dspfpga.c ../drivers/ifdsp.c ../drivers/bootimg.c ../drivers/rf_bus.c ../drivers/i2c.c ../drivers/dsp_link_inc.c ../drivers/dsp_aud_inc.c
-SVC   := ../bootloader/core/util.c ../bootloader/core/sdhi.c ../bootloader/core/diskio.c ../bootloader/core/fatfs/ff.c ../bootloader/core/fatfs/ffunicode.c
+SVC   := ../bootloader/core/util.c ../bootloader/core/sdhi.c ../bootloader/core/diskio.c ../bootloader/core/fatfs/ff.c ../bootloader/core/fatfs/ffunicode.c ../bootloader/core/sha256.c ../installer/inflate.c
 PRB   := ../probes/common/lcd.c ../probes/common/rails.c ../probes/panel/touch.c
 # M3 (docs/M3_PLAN.md WP0): IQ stream, UTC, MMU (soft-float rtcore); main/firmware/dg glue + main/digi/ library built softfp + NEON (rules at the end)
 RT    += rtcore/iq.c rtcore/utc.c rtcore/mmu.c
@@ -35,6 +35,8 @@ RT    += rtcore/gps_inc.c rtcore/ntp.c
 RT    += rtcore/spot.c
 # 20261218: the pictures of the image decoders (SSTV, WEFAX) to the SD card (O705_MSG_IMG_SAVE)
 RT    += rtcore/imgsave.c
+# 20261219: the module manager (docs/MODULES.md): loadable modules from the module directory in the flash (main/modules)
+RT    += rtcore/mod.c
 # 20261218: FreeDV (docs/FREEDV.md): the PCM-path interface rtcore/apath.h (its stub until the real paths are merged), the screen app/fdview.c,
 # the glue main/firmware/fdv (softfp + NEON, rules at the end) and the codec2 port main/codec2 (libcodec2.a, main/codec2/codec2.mk)
 RT    += rtcore/apath_stub.c
@@ -44,15 +46,15 @@ DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftes
 DGOBJS += $(B)/dg/dg_dec.o $(B)/dg/dg_dec_util.o $(patsubst dg/%.c,$(B)/dg/%.o,$(wildcard dg/dec_*.c))
 # 20261218: the own stream decoders of the DIGI screen (dg/dgx.h: RTTY, NAVTEX, ACARS, PSK31, SSTV)
 DGOBJS += $(B)/dg/dgx.o $(B)/dg/dgx_fsk.o $(B)/dg/dgx_rtty.o $(B)/dg/dgx_navtex.o $(B)/dg/dgx_acars.o $(B)/dg/dgx_psk.o $(B)/dg/dgx_img.o $(B)/dg/dgx_sstv.o $(B)/dg/dgx_wefax.o
-FDVOBJS := $(B)/fdv/fdv.o $(B)/fdv/fdv_eng.o
+FDVOBJS := $(B)/fdv/fdv.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
-OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
-VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel
+OBJS  := $(B)/start.o $(B)/imgdata.o $(B)/mod_manifest.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
+VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel ../installer
 CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns \
           -ffunction-sections -fdata-sections -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
-          -I. -Irtcore -Irtcore/drvenv -Iapp -Iapi -I../drivers -I../probes/dsp_common -I../probes/audio_common -I../bootloader/core/include -I../bootloader/core -I../bootloader/core/usb -I../probes/common -I../probes/panel -I$(B) -I../../build/fonts_fw \
+          -I. -Irtcore -Irtcore/drvenv -Iapp -Iapi -I../drivers -I../probes/dsp_common -I../probes/audio_common -I../bootloader/core/include -I../bootloader/core -I../bootloader/core/usb -I../probes/common -I../probes/panel -I../modules/include -I$(B) -I../../build/fonts_fw \
           -DFW_VERSION='"$(FW_VERSION)"' -DFW_BUILD_ID='"$(BUILD_ID)"' -DEEP_WRITE_ENABLE=$(EEP_WRITE_ENABLE) -DTX_BUILD=$(TX_BUILD)
-all: boundary imgcheck $(B)/fw.bin vfpcheck sizecheck
+all: boundary imgcheck $(B)/fw.bin $(B)/fw_full.bin vfpcheck sizecheck
 # static layer check (PRODUCT_FW_PLAN 2.4): app/ includes only api/ headers and its own, and uses no register macros
 boundary:
 	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' app/*.c app/*.h | grep -vE '"(app\.h|ui\.h|api\.h|o705api\.h|ui_fonts\.h|ui_builtin\.h|dg\.h|fdv\.h)"|<std(int|arg)\.h>'; \
@@ -64,8 +66,8 @@ $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h)
 $(B)/start.o: start.S
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
-$(B)/fw.elf: $(OBJS) $(DGOBJS) $(FDVOBJS) $(B)/libdigi.a $(B)/libcodec2.a link.ld
-	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(FDVOBJS) $(B)/libdigi.a $(B)/libcodec2.a -lgcc
+$(B)/fw.elf: $(OBJS) $(DGOBJS) $(FDVOBJS) $(B)/libdigi.a link.ld
+	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(FDVOBJS) $(B)/libdigi.a -lgcc
 $(B)/fw.bin: $(B)/fw.elf
 	$(CROSS)objcopy -O binary $< $@
 	$(CROSS)size $<
@@ -98,7 +100,7 @@ DIGIBASE := -mcpu=cortex-a9 -marm -mno-unaligned-access -g -ffreestanding -fno-t
           -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Wno-unused-function -Wno-unused-parameter
 DIGIFLAGS := $(DIGIBASE) -isystem ../digi/tools/arm_compat -I../digi/include -I../digi/src/core -I../digi/src/owner -I../digi/src/owner/ft8 -I../digi/src/modes -Dto_upper=digi_ft8_to_upper
 DIGIOWNW := -Wno-sign-compare -Wno-shadow -Wno-missing-field-initializers -Wno-unused-variable -Wno-unused-but-set-variable -Wno-type-limits -Wno-extra -Wno-misleading-indentation -Wno-parentheses
-DGFLAGS := $(DIGIBASE) -isystem ../digi/tools/arm_compat -Idg -Iapi -I../digi/include
+DGFLAGS := $(DIGIBASE) -isystem ../digi/tools/arm_compat -Idg -Iapi -I../digi/include -I../modules/include -I../modules/cwnn
 DIGI_CORE := $(patsubst ../digi/src/core/%.c,$(B)/digi/core/%.o,$(wildcard ../digi/src/core/*.c))
 DIGI_MODE := $(patsubst ../digi/src/modes/%.c,$(B)/digi/modes/%.o,$(wildcard ../digi/src/modes/*.c))
 DIGI_OWN  := $(patsubst ../digi/src/owner/%.c,$(B)/digi/owner/%.o,$(wildcard ../digi/src/owner/*.c))
@@ -120,7 +122,7 @@ $(DGOBJS): $(B)/dg/%.o: dg/%.c $(wildcard dg/*.h api/*.h ../digi/include/*.h)
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DGFLAGS) -c $< -o $@
 # main/firmware/dg includes only api/ + main/digi/ headers and its own (dg.h, dg_priv.h); app/ may include dg.h (boundary rule above)
 dgboundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|dg_dec\.h|dgx\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h)"|<(stdint|stdarg|stddef|string)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|dg_dec\.h|dgx\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h|cwnn[a-z_]*\.h|mod\.h)"|<(stdint|stdarg|stddef|string|arm_neon)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' dg/*.c dg/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: main/firmware/dg reaches past api/ + main/digi/:"; echo "$$bad"; exit 1; fi
 boundary: dgboundary
@@ -131,27 +133,27 @@ vfpcheck: $(B)/fw.elf
 	 if [ -n "$$bad" ]; then echo "vfpcheck: VFP/NEON instruction in tick.o / tx.o:"; echo "$$bad"; exit 1; fi; \
 	 echo "vfpcheck: tick.o tx.o tx_tab.o VFP-free"
 # IMAGE and BSS must keep 10 % headroom (docs/M3_PLAN.md WP1); the arena must hold the library .bss + 1.5 MiB of decoder arena
-sizecheck: $(B)/fw.elf
+sizecheck: $(B)/fw.elf $(B)/fw_full.bin
+	@python3 ../../tools/mkmod.py info $(B)/fw_full.bin | sed 's/^/sizecheck: /'
+	@echo "sizecheck: firmware-main payload $$(wc -c < $(B)/fw_full.bin) bytes (resident + module directory) of at most 9306112 (the bootloader's RAM copy ends below 0x209E0000)"
 	@$(CROSS)nm -t d $(B)/fw.elf | awk '{ s[$$3] = $$1 + 0 } END { img = s["__image_end"] - 537919488; bss = s["__bss_end"] - 540016640; ar = s["__dg_arena_end"] - s["__dg_arena_start"]; \
 	  printf "sizecheck: IMAGE %d of 2097152 (%.0f %%), BSS %d of 2097152 (%.0f %%), decoder arena %d bytes\n", img, img * 100 / 2097152, bss, bss * 100 / 2097152, ar; \
 	  if (img > 1887436 || bss > 1887436 || ar < 1572864) { print "sizecheck: FAILED (IMAGE / BSS over 90 %, or the arena under 1.5 MiB)"; exit 1 } }'
 .PHONY: dgboundary vfpcheck sizecheck
 # ---- 20261218: FreeDV (docs/FREEDV.md). The codec2 port (main/codec2, flags and sources in main/codec2/codec2.mk: the softfp + NEON set
-# above, -O2) as libcodec2.a; the glue main/firmware/fdv the same way as main/firmware/dg (main loop only, never reachable from tick.o / tx.o:
-# vfpcheck above still holds). fdvboundary: fdv.c includes only api/, rtcore/apath.h, the engine, digi and the port's c2_port.h.
+# above, -O2) and the engine are the loadable module FDV since 20261219 (main/modules/fdv, docs/MODULES.md); the glue main/firmware/fdv
+# stays resident, built the same way as main/firmware/dg (main loop only, never reachable from tick.o / tx.o: vfpcheck above still holds).
+# fdvboundary: fdv.c includes only api/, rtcore/apath.h, the engine's and the module's headers, digi and the port's c2_port.h.
 C2DIR := ../codec2
 include ../codec2/codec2.mk
-C2_OBJS := $(patsubst ../codec2/%.c,$(B)/codec2/%.o,$(C2_SRCS))
-$(C2_OBJS): $(B)/codec2/%.o: ../codec2/%.c $(wildcard ../codec2/src/*.h ../codec2/port/*.h ../codec2/port/include/*.h ../codec2/port/libm/*.h ../codec2/port/glibc/*.h)
-	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(C2_FLAGS) $(C2_FILEFLAGS) -c $< -o $@
-$(B)/libcodec2.a: $(C2_OBJS)
-	@rm -f $@; $(CROSS)ar rcs $@ $^
-FDVFLAGS := $(DIGIBASE) -isystem ../codec2/port/include -Ifdv -Iapi -Irtcore -I../digi/include -I../codec2/src -I../codec2/gen -I../codec2/port $(C2_DEFS)
+FDVFLAGS := $(DIGIBASE) -isystem ../codec2/port/include -Ifdv -I../modules/fdv -I../modules/include -Iapi -Irtcore -I../digi/include -I../codec2/src -I../codec2/gen -I../codec2/port $(C2_DEFS)
 $(FDVOBJS): $(B)/fdv/%.o: fdv/%.c $(wildcard fdv/*.h api/*.h rtcore/apath.h ../digi/include/*.h ../codec2/src/*.h ../codec2/port/*.h)
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(FDVFLAGS) -c $< -o $@
 fdvboundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' fdv/fdv.c fdv/fdv.h | grep -vE '"(fdv\.h|fdv_eng\.h|api\.h|o705api\.h|apath\.h|digi\.h|digi_deframe\.h|c2_port\.h)"|<(stdint|string)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' fdv/fdv.c fdv/fdv.h | grep -vE '"(fdv\.h|fdv_eng\.h|api\.h|o705api\.h|apath\.h|digi\.h|digi_deframe\.h|c2_port\.h|fdv_mod\.h|mod\.h)"|<(stdint|string)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' fdv/*.c fdv/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: main/firmware/fdv reaches past api/ + apath.h + the engine:"; echo "$$bad"; exit 1; fi
 boundary: fdvboundary
 .PHONY: fdvboundary
+# ---- 20261219: the loadable modules (docs/MODULES.md, main/modules/MODULES): built before the image links (its manifest is in it)
+include ../modules/modules.mk

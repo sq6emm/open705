@@ -723,13 +723,12 @@ int rad_3d_fast;
 uint32_t rad_3d_us;                         /* the last whole 3D surface, microseconds (all its strips) */
 uint32_t rad_3d_fast_us = 8000;              /* the threshold (tests raise it to run the fast path in the emulator) */
 static void fast3(uint32_t us) { rad_3d_us = us; rad_3d_fast = rad_3d_fast ? us < rad_3d_fast_us * 5u / 4u : us < rad_3d_fast_us; }
-uint32_t ccnt_read(void);
-static uint32_t us_since(uint32_t c0) { return (ccnt_read() - c0) / 384u; }   /* (the cycle counter, 384 MHz) */
+static uint32_t us_since(uint32_t c0) { return (api_cycles() - c0) / 384u; }   /* (the cycle counter, 384 MHz; 20261219: through api_cycles - the app may not read it itself, fw-api boundary) */
 uint32_t rad_scope_drawn, rad_scope_t_draw;  /* frames drawn (rad_scope_frames: received), when the last one was drawn */
 void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
 {
     const struct uiw *w = scope_w();
-    uint32_t t = ms_now(), c0 = ccnt_read(), c1;
+    uint32_t t = ms_now(), c0 = api_cycles(), c1;
     static int last3d = -1, accn, sm_ok, lacc, f3;
     static uint32_t acc[MIF_SCOPE_BINS], nf_last;
     static uint8_t accmax[MIF_SCOPE_BINS], live[MIF_SCOPE_BINS], livel[MIF_SCOPE_BINS + 1];
@@ -773,7 +772,7 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
                 f3 = 0; parts = rad_3d_fast ? 1 : HOME3D_PARTS; sum = 0;
                 levels(live3, live, floor, kl12()); head3 = h3_head; n3 = h3_n; ph3 = ph;
             }
-            c1 = ccnt_read();
+            c1 = api_cycles();
             scope_3d(w, live3, w->w * part / parts, w->w * (part + 1) / parts, head3, n3, ph3);
             rad_prof_us[2] = us_since(c1); sum += rad_prof_us[2];
             wf_pend = 0;
@@ -784,16 +783,16 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
             int d3 = f3 >= (rad_3d_fast ? 1 : fr10 / 100);              /* (10 surfaces a second; fast: every frame) */
             if (d3) f3 = 0;
             if (!d3 && !push && !wf_pend) return;
-            if (d3) { c1 = ccnt_read(); levels(livel, live, floor, kl12()); scope_3d(w, livel, 0, w->w, h3_head, h3_n, ph); rad_prof_us[2] = us_since(c1); fast3(rad_prof_us[2]); }
+            if (d3) { c1 = api_cycles(); levels(livel, live, floor, kl12()); scope_3d(w, livel, 0, w->w, h3_head, h3_n, ph); rad_prof_us[2] = us_since(c1); fast3(rad_prof_us[2]); }
             else py = w->rows;                                      /* (only the waterfall below changes) */
-            c1 = ccnt_read(); if (!waterfall_2d(w, floor)) ph_ = w->rows; rad_prof_us[1] = us_since(c1);
+            c1 = api_cycles(); if (!waterfall_2d(w, floor)) ph_ = w->rows; rad_prof_us[1] = us_since(c1);
         }
     }
     else {
-        c1 = ccnt_read(); spec_2d(w, live, floor); rad_prof_us[0] = us_since(c1);
-        c1 = ccnt_read(); if (!waterfall_2d(w, floor)) ph_ = w->rows; rad_prof_us[1] = us_since(c1);   /* (no new row: only the spectrum to show) */
+        c1 = api_cycles(); spec_2d(w, live, floor); rad_prof_us[0] = us_since(c1);
+        c1 = api_cycles(); if (!waterfall_2d(w, floor)) ph_ = w->rows; rad_prof_us[1] = us_since(c1);   /* (no new row: only the spectrum to show) */
     }
-    c1 = ccnt_read();
+    c1 = api_cycles();
     if (ph_ > w->h) ph_ = w->h;
     if (py < ph_) gfx_present(w->x, w->y + py, w->w, ph_ - py);   /* the finished frame, in one copy: no half-drawn scope on the panel */
     rad_prof_us[3] = us_since(c1);

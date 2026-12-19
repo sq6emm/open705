@@ -1,7 +1,7 @@
 /* open705 product firmware - `digi ...` service console (docs/M3_PLAN.md WP3, owner: agent M3-C; main/digi/INTEGRATION.md 7).
  * Called by rtcore/console.c with the arguments after `digi`; returns lines separated by '\n' (each printed as one line).
  *   digi [stat]                 state, mode, UTC source, stream, decoder statistics, CPU
- *   digi <mode> [sub]           ft8 [profile 0..3] | ft4 | wspr | jt4 [A..G] | pi4 | q65 [15|30|60][A..E] | cw
+ *   digi <mode> [sub]           ft8 [profile 0..3] | ft4 | wspr | jt4 [A..G] | pi4 | q65 [15|30|60][A..E] | cw [neural|classic]
  *                               | rtty [0..3 +8] | navtex [0|1] | acars | psk31 [0..2] | sstv [16 = LSB] | wefax [0|1 = IOC 288] (20261218, dgx.h)
  *   digi off                    decoder off, IQ stream closed
  *   digi lines [n]              the newest n (default 10) decoded lines
@@ -78,6 +78,14 @@ static int stat(char *o, int cap)
     if (ps)
         n += dg_fmt(o + n, cap - n, "\ndigi: decoder decoded %u last_us %u max_slice_us %u stack_peak %u time_jumps %u dropped %u last_rc %d queue_dropped %u",
                     ps->decoded, ps->last_us, ps->max_slice_us, ps->stack_peak, ps->time_jumps, ps->dropped_samples, ps->last_rc, dg_g.q->dropped);
+    if (dg_g.inited && dg_g.nn) {                    /* (tools/cwnn) the neural CW reader */
+        struct cwnn_stat s;
+        uint32_t ms = api_time_ms() - dg_nn_ms0;
+        dg_nnx->stats(dg_g.nn, &s);
+        n += dg_fmt(o + n, cap - n, "\ndigi: cw neural frames %u net %u stations %u (now %u) results %u held %u dropped %u; cpu %u us in %u ms = %u.%u %%",
+                    s.frames, s.net_frames, s.stations, s.nst, s.results, s.held_words, s.dropped, dg_nn_us, ms,
+                    ms ? (uint32_t)((uint64_t)dg_nn_us / 10u / ms) : 0u, ms ? (uint32_t)((uint64_t)dg_nn_us / ms % 10u) : 0u);
+    } else if (dg_g.inited && dg_g.cw) n += dg_fmt(o + n, cap - n, "\ndigi: cw classic");
     return n;
 }
 
@@ -98,7 +106,8 @@ int dg_console(const char *args, char *o, int cap)
             v = (uint32_t)((w2[0] - '0') * 10 + (w2[1] - '0'));
             sub = v == 15 ? 0x10 : v == 30 ? 0x20 : 0;
             if (w2[2]) sub |= (w2[2] | 0x20) - 'a';
-        } else if (w2[0]) { v = num(w2, &ok); if (!ok) return dg_fmt(o, cap, "refused: sub '%s'", w2); sub = (int)v; }
+        } else if (m == DG_CW && (eq(w2, "classic") || eq(w2, "neural"))) sub = eq(w2, "classic") ? DG_CW_CLASSIC : DG_CW_NEURAL;
+        else if (w2[0]) { v = num(w2, &ok); if (!ok) return dg_fmt(o, cap, "refused: sub '%s'", w2); sub = (int)v; }
         int rc = dg_start(m, sub);
         return dg_fmt(o, cap, rc ? "refused: digi %s sub %d: %d" : "digi: start %s sub %d: %d", dg_mode_name(m), sub, rc);
     }
