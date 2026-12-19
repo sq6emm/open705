@@ -9,7 +9,7 @@
 #define DG_H
 #include <stdint.h>
 
-enum dg_mode { DG_OFF = 0, DG_FT8, DG_FT4, DG_WSPR, DG_JT4, DG_PI4, DG_Q65, DG_CW, DG_NMODES };
+enum dg_mode { DG_OFF = 0, DG_FT8, DG_FT4, DG_WSPR, DG_JT4, DG_PI4, DG_Q65, DG_CW, DG_JS8, DG_NMODES };   /* (20261218 group 3: JS8, sub = submode 0 Normal 1 Fast 2 Turbo 3 Slow) */
 enum dg_state { DG_ST_OFF = 0, DG_ST_WAIT_IQ, DG_ST_WAIT_TIME, DG_ST_RUN, DG_ST_FAULT };
 
 /* one decoded line (FT8 etc.: one message of a period; CW: a chunk of text) */

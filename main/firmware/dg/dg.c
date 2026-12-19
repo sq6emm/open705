@@ -20,14 +20,14 @@ struct dg_g dg_g;
 volatile uint8_t dg_in_poll;                    /* 1 while dg_poll runs (fault.c: a fault inside the decoders) */
 extern uint8_t __dg_arena_start[], __dg_arena_end[];
 
-static const char *const mode_names[DG_NMODES] = { "off", "ft8", "ft4", "wspr", "jt4", "pi4", "q65", "cw" };
+static const char *const mode_names[DG_NMODES] = { "off", "ft8", "ft4", "wspr", "jt4", "pi4", "q65", "cw", "js8" };
 const char *dg_mode_name(int mode) { return mode >= 0 && mode < DG_NMODES ? mode_names[mode] : "?"; }
 
 static digi_mode_t lib_mode(int m)
 {
     switch (m) {
     case DG_FT8: return DIGI_FT8;  case DG_FT4: return DIGI_FT4;  case DG_WSPR: return DIGI_WSPR;
-    case DG_JT4: return DIGI_JT4;  case DG_PI4: return DIGI_PI4;  case DG_Q65: return DIGI_Q65;
+    case DG_JT4: return DIGI_JT4;  case DG_PI4: return DIGI_PI4;  case DG_Q65: return DIGI_Q65;  case DG_JS8: return DIGI_JS8;
     default:     return DIGI_CW;
     }
 }
@@ -102,6 +102,7 @@ static int lib_init(void)
         case DG_WSPR: rc = digi_wspr_init(dg_g.pd, &pc, arena, bytes); break;
         case DG_JT4:  rc = digi_jt4_init(dg_g.pd, &pc, arena, bytes); break;
         case DG_PI4:  rc = digi_pi4_init(dg_g.pd, &pc, arena, bytes); break;
+        case DG_JS8:  rc = digi_js8_init(dg_g.pd, &pc, arena, bytes); break;
         default:      pc.period_s = dg_q65_period(dg_g.sub); rc = digi_q65_init(dg_g.pd, &pc, arena, bytes); break;
         }
     }
@@ -117,6 +118,7 @@ int dg_start(int mode, int sub)
     int rc;
     if (mode <= DG_OFF || mode >= DG_NMODES) return -1;
     if (mode == DG_JT4 && (sub < 0 || sub > 6)) return -1;
+    if (mode == DG_JS8 && (sub < 0 || sub > 3)) return -1;
     if (mode == DG_Q65 && !dg_q65_ok(sub)) return -1;
     dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
     if (dg_g.mode != DG_OFF) dg_stop();
@@ -372,6 +374,9 @@ static const uint32_t dial_wspr[15] = { 474200u, 1836600u, 3568600u, 5364700u, 7
  * ionoscatter / meteor scatter dial; 50.211 = the EME one), 2 m 144.116, 70 cm 432.065 MHz. WSJT-X has no Q65 dial on
  * HF and none on 4 m: those rows are 0 (BAND skips them, entering Q65 there keeps the dial). */
 static const uint32_t dial_q65[15]  = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 50275000u, 0u, 144116000u, 432065000u };
+/* JS8: JS8Call FrequencyList.cpp (a7ff1be0), every region: 160 m .. 2 m; no 630 m / 60 m / 4 m / 70 cm dial */
+static const uint32_t dial_js8[15]  = { 0u, 1842000u, 3578000u, 0u, 7078000u, 10130000u, 14078000u, 18104000u, 21078000u, 24922000u,
+                                        28078000u, 50318000u, 0u, 144178000u, 0u };
 uint32_t dg_band_dial(int mode, int band_row)
 {
     if (band_row < 0 || band_row >= 15) return 0;
@@ -379,5 +384,6 @@ uint32_t dg_band_dial(int mode, int band_row)
     if (mode == DG_FT4) return dial_ft4[band_row];
     if (mode == DG_WSPR) return dial_wspr[band_row];
     if (mode == DG_Q65) return dial_q65[band_row];
+    if (mode == DG_JS8) return dial_js8[band_row];
     return 0;
 }

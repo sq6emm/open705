@@ -14,4 +14,6 @@ tile   d3    290 40  88  87 bind=dg.tile:3 bg=sel bd=none style=chip tap=dg.set:
 tile   d4    384 40  88  87 bind=dg.tile:4 bg=sel bd=none style=chip tap=dg.set:4
 tile   d5    8   133 88  87 bind=dg.tile:5 bg=sel bd=none style=chip tap=dg.set:5
 tile   d6    102 133 88  87 bind=dg.tile:6 bg=sel bd=none style=chip tap=dg.set:6
+# 20261218 group-3 decoders (JS8 ...): after the first seven; the coordinator moves them to the paged picker at merge
+tile   d7    196 133 88  87 bind=dg.tile:7 bg=sel bd=none style=chip tap=dg.set:7
 key    k2     83  238 75 32 text= bind=dg.mode tap=sheet:DGMODE

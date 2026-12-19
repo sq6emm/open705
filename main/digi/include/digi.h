@@ -32,7 +32,7 @@ extern "C" {
 #define DIGI_ERR_CORRUPT   (-5)     /* period decoder: an arena guard word was overwritten (work area / mode state overrun); as above */
 
 typedef enum {
-    DIGI_FT8 = 0, DIGI_FT4, DIGI_WSPR, DIGI_JT4, DIGI_PI4, DIGI_CW, DIGI_DCF77, DIGI_ECZAS, DIGI_Q65, DIGI_NMODES
+    DIGI_FT8 = 0, DIGI_FT4, DIGI_WSPR, DIGI_JT4, DIGI_PI4, DIGI_CW, DIGI_DCF77, DIGI_ECZAS, DIGI_Q65, DIGI_JS8, DIGI_X, DIGI_NMODES
 } digi_mode_t;
 
 /* ---------------------------------------------------------------------------------------------- results */
@@ -331,6 +331,18 @@ int digi_q65_init(digi_pdec_t *d, const digi_pcfg_t *cfg, void *arena, uint32_t 
 #define digi_q65_set_time  digi_pdec_set_time
 #define digi_q65_feed      digi_pdec_feed
 #define digi_q65_step      digi_pdec_step
+/* JS8 (JS8Call; src/modes/digi_js8.c, js8dec.c, js8msg.c; receive only): cfg.submode 0 Normal (15 s), 1 Fast (10 s), 2 Turbo
+ * (6 s), 3 Slow (30 s); cfg.f_lo / f_hi: search range of tone 0, default 200 .. 3000 Hz.  Start times searched: the submode's
+ * start delay -1.0 .. +2.0 s.  Results: text = the frame as JS8Call shows it ("SQ6EMM: @HB HEARTBEAT JO81", "N0CALL SNR?", a data
+ * frame's text ...), freq_hz = tone 0, quality = sync score, aux = the frame-type bits (1 first, 2 last, 4 data), flags = the
+ * submode.  One arena size for every submode: Normal / Fast / Turbo two whole-period slots, Slow one 28 s slot. */
+#define DIGI_JS8_WORK_NORMAL  (240u * 1024u)
+#define DIGI_JS8_WORK_FAST    (160u * 1024u)
+#define DIGI_JS8_WORK_TURBO   (100u * 1024u)
+#define DIGI_JS8_WORK_SLOW    (432u * 1024u)
+#define DIGI_JS8_ARENA_MIN    (912u * 1024u)    /* Slow: stack 32 K + results 4.8 K + state 5 K + work 432 K + slot 28 s 437.5 K */
+#define DIGI_JS8_ARENA_REC    DIGI_JS8_ARENA_MIN  /* (Normal, two slots: 741 K) */
+int digi_js8_init(digi_pdec_t *d, const digi_pcfg_t *cfg, void *arena, uint32_t arena_bytes);
 
 /* -------------------------------------------------------------------------------- encoders / modulators */
 #define DIGI_TX_MAXSYM 208u         /* JT4: 206 */
