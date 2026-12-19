@@ -39,7 +39,7 @@ RT    += rtcore/imgsave.c
 # the glue main/firmware/fdv (softfp + NEON, rules at the end) and the codec2 port main/codec2 (libcodec2.a, main/codec2/codec2.mk)
 RT    += rtcore/apath_stub.c
 APP   += app/fdview.c
-DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
+DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o $(B)/dg/cwnn.o $(B)/dg/cwnn_net.o $(B)/dg/cwnn_w.o
 # 20261218: the continuous text / data decoders (dg/dg_dec.c + dg/dec_*.c; host tests dg/test/run.sh)
 DGOBJS += $(B)/dg/dg_dec.o $(B)/dg/dg_dec_util.o $(patsubst dg/%.c,$(B)/dg/%.o,$(wildcard dg/dec_*.c))
 # 20261218: the own stream decoders of the DIGI screen (dg/dgx.h: RTTY, NAVTEX, ACARS, PSK31, SSTV)
@@ -120,7 +120,7 @@ $(DGOBJS): $(B)/dg/%.o: dg/%.c $(wildcard dg/*.h api/*.h ../digi/include/*.h)
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DGFLAGS) -c $< -o $@
 # main/firmware/dg includes only api/ + main/digi/ headers and its own (dg.h, dg_priv.h); app/ may include dg.h (boundary rule above)
 dgboundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|dg_dec\.h|dgx\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h)"|<(stdint|stdarg|stddef|string)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|dg_dec\.h|dgx\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h|cwnn[a-z_]*\.h)"|<(stdint|stdarg|stddef|string|arm_neon)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' dg/*.c dg/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: main/firmware/dg reaches past api/ + main/digi/:"; echo "$$bad"; exit 1; fi
 boundary: dgboundary
