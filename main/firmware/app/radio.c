@@ -383,6 +383,17 @@ static void tx_start(int tune, int src)
     rad_tx_tune = tune; rad_tx_src = src == O705_PTT_SRC_MIC ? 2 : src == O705_PTT_SRC_BT ? 3 : src == O705_PTT_SRC_SEND ? 4 : 1;   /* (20261216v05: 3 = the Bluetooth headset; 20261218v29: 4 = the SEND jack) */
 }
 static int tx_keyed(void) { return rad_tx_st == 2 || TX.ptt_req; }
+/* 20261218 (aprs.c): a transmission whose modulation is the application's transmit stream (opened before): armed in the receiver's mode,
+ * PTT with the lease as the TX key; the RT-core un-keys by itself at the end of the samples. 0 = asked */
+int rad_tx_keyed(void) { return tx_keyed(); }
+int rad_tx_data(void)
+{
+    const char *w = tx_why(0);
+    if (w || tx_keyed()) return -1;
+    tx_start(0, O705_PTT_SRC_SCREEN);
+    rad_tx_src = 4;                         /* (4 = data: APRS / D-PRS) */
+    return TX.ptt_req ? 0 : -1;
+}
 /* v04 (owner, radio v03: a TUNE started by an accidental touch could not be stopped - the radio had to be switched off): a stop is PTT off
  * AND TX_ABORT (the RT-core un-keys on either, whatever keyed it), and it is REPEATED from tx_poll every 200 ms while the RT-core still
  * reports ON (as TX_ABORT: a lost command can no longer leave the carrier on); the lease heartbeat goes only while the application WANTS the

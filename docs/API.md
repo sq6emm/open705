@@ -657,3 +657,59 @@ frequency grey - `rx: HELD (PLL not locked), 343800000 Hz FM`: the radio had bee
 | application | the dial / MULTI (VFO A, and VFO B with XFC in split) step across the gap to the other side on the step's grid (400.000 MHz - 100 kHz = 199.900 MHz, 199.9 + 0.1 = 400.000 MHz); `rad_set_freq` refuses a frequency in the gap ("<f> MHz: no receive 200-400 MHz": a typed frequency, a scope tap, the console `freq`); a stored state in the gap is not restored; a transverter IF must be receivable |
 | lock wait | the receiver's PLL lock wait no longer blocks the main loop: after a retune at 25 MHz and above the hold (word 01 bit 0) stays and rx_poll's lock watch releases it when UNLK reads locked; after 300 ms unlocked: EV_STATE HELD and the log "rx: HELD: PLL not locked within 300 ms at <Hz> Hz" (the same audible behaviour and time-out as before; the state shown in the wait stays RUNNING). The transmitter's own lock waits (key-up, the receiver given back after TX) stay blocking: only around a transmission, no RF before lock |
 | tune requests | a SET_FREQ (VFO A) followed in the ring by another one is answered OK and not applied (only the newest is tuned: `rt_freq_coalesced`); one SET_FREQ is applied a main-loop pass, the rest of the ring waits for the next pass. Emulator, 30 steps of 100 kHz at 430 MHz with the PLL never locking: the RT-core's part of a pass <= 15 ms (it was 300 ms a lock wait, 2.5 s for the burst), the whole pass <= 40 ms (the application's redraw of the new frequency ~22 ms) |
+
+## 26. Product 20261218v35 (merged in 20261218v56; API version unchanged 0.9, additions): the transmit sample stream, receive audio (reserved), file read, EV_GPS, APRS keys (main/firmware/rtcore/txa.c, tx.c, sd.c, gps_inc.c; main/firmware/app/aprs.c; docs/APRS.md; tests emu/fw/test_fw_aprs.py)
+
+Generic paths for every signal the main CPU makes or plays: APRS / D-PRS now, FreeDV (Codec2 + OFDM) next.
+
+### 26.1 Transmit: the CPU's samples into the IF-DSP's modulator (`O705_STREAM_TX_AUDIO`)
+
+| Item | Rule |
+|---|---|
+| STREAM_OPEN | `{ kind O705_STREAM_TX_AUDIO, ring_id O705_RING_TXA (3), format, rsv bit 0 = keep, rate }`: rate 8000 / 12000 / 16000 / 24000 / 48000 (EINVAL otherwise), ESTATE while it streams. Resets the ring (head = tail = eos = 0) unless keep = 1 with the same format and rate. From then on EVERY key-up in a voice mode (USB, LSB, AM, FM and the data modes) takes its modulation from the ring instead of the microphone, until STREAM_CLOSE(O705_RING_TXA) (ESTATE while streaming: the stream of a transmission ends with its un-key) |
+| ring | `struct o705_txaring` at `O705_TXA_AREA` 0x20580000 (64-byte header + 65536 int16, uncached): the application writes `data[head % n]` then `head`, sets `eos = 1` after the last sample of a transmission; the RT-core moves `tail` and counts `played`, `underruns`, `sets`, `restarts`; `keyed` = 1 while it streams |
+| `O705_TXA_FMT_AUDIO` (1) | int16 PCM = the audio of the mode's normal modulator: IF-DSP source `7E 02 01 00` (DCR_PLAY L, unity: 32767 = full drive = the microphone path's full scale; the mode's band pass / pre-emphasis / limiter apply). For SSB (FreeDV), AM, FM voice. Level control: the samples' amplitude (the application scales) |
+| `O705_TXA_FMT_FMFREQ` (2) | int16 = the instantaneous frequency in Hz; FM only (a key-up in another mode is refused, STATE): the RT-core integrates it into z = 0.37733 exp(j phi) (the IF-DSP's FM carrier: the TX power setting holds) and sends it as baseband IQ (`7E 02 02 00`: limiter and RF ramp only) - DC coupled, exact deviation: AFSK, GMSK, FSK |
+| rate conversion | linear interpolation to the 48 kS/s DCR_PLAY frames (SSIF0 transmit, DMA channel 4, two 100 ms register sets) |
+| underrun rule | an empty ring while keyed sends silence (AUDIO 0, FMFREQ 0 Hz = the plain carrier) and counts `underruns`; an empty ring with `eos` set UN-KEYS by itself once the last set has gone out (EV_TX_STATE back to ARMED, reason 0): a burst ends without a PTT off |
+| key-up / un-key | the source word before the mode words; the stream starts with the modulation-on word (state 3) and stops first thing in the un-key; the source goes back to `7E 02 00 00` after the RF ramp. The IQ stream's SSIF3 is paused before SSIF0 is reconfigured (iq.c resumes it after the un-key) |
+| gates | every transmit rule applies unchanged: txenable, TX_ARM / PTT / lease heartbeat, the time-out, the interlocks, the band rules |
+| log | `txa: transmit stream open ...`, `txa: streaming to the IF-DSP ...`, `txa: stream stopped: N samples played, N underruns ...`, `tx: the transmit stream ended (eos): un-keyed` |
+
+### 26.2 Receive audio from the CPU to the speaker / phones (`O705_STREAM_RX_AUDIO`) - reserved
+
+`O705_RING_RXA` (4), area `O705_RXA_AREA` 0x205B0000 (64 KiB): STREAM_OPEN kind RX_AUDIO is answered ENOTIMPL in this release. The
+planned contract (for the FreeDV receiver): int16 8 kS/s mono, the same ring discipline as 22.1 (head / tail / eos), the RT-core plays
+it into DCR_PLAY L (the IF-DSP's playback slot, as ICOM's voice memory playback; dsp/CONTRACT.md: the IF-DSP program must add it to
+the speaker path, which dsp_rx does not do yet) and asks the IF-DSP to mute the demodulated audio while the stream is open; an
+underrun plays silence. Needs: an IF-DSP word (playback on / demod mute) and SSIF0 transmit in receive (today only while keyed).
+
+### 26.3 Read-only files for the application (`api_file_read`, `api_file_size`)
+
+`int api_file_read(const char *path, uint32_t off, void *buf, uint32_t n)`: bytes read (0 at the end), -1 no card, -2 no such file,
+-3 read error; `api_file_size(path)`. Synchronous, main loop only (FatFs is not re-entrant), never writes. The RT-core keeps the last
+file open. Used by the map (`/OPEN705/MAPS/MAP.PAK`).
+
+### 26.4 EV_GPS (`O705_EV_GPS` 0x8025, `struct o705_gps`, 24 bytes)
+
+Once a second while the GPS receiver (MENU > Time > GPS receiver) has a position not older than 5 s; one event with `fix` = 0 when it
+is lost: fix, sats, course (deg, 0xFFFF unknown), unix_s (0), lat_e7 / lon_e7, speed (0.1 km/h), altitude (m).
+
+### 26.5 Application memory
+
+`O705_APP_AREA` 0x2064C000 .. 0x206FFFFF (720 KiB, uncached, after the IQ ring): the application's scratch (the map's tile cache).
+
+### 26.6 Settings keys of APRS (stored by the application; docs/APRS.md 2)
+
+`aprs`, `aprstx`, `aprscall`, `aprssym`, `aprscmt`, `aprspath`, `aprsint`, `aprspos`, `aprslat`, `aprslon`, `aprsfreq`, `dprs`,
+`dprsr1`, `dprsr2`.
+
+### 26.7 The CPU PCM paths for FreeDV (`main/firmware/rtcore/apath.h`, implemented in `rtcore/apath.c`)
+
+The FreeDV agent's interface (branch 5aa9414), RT-core side, main loop only:
+
+| Call | Implementation |
+|---|---|
+| `apath_tx_write(s, n, rate)`, `apath_tx_space(rate)` | the transmit sample stream (22.1), format AUDIO at `rate` (8 / 12 / 16 / 24 / 48 kS/s), x2 = +6 dB saturating (FreeDV peaks at -6 dBFS); keys nothing: the first write of a voice transmission already ON opens the stream and switches that transmission's source to it (`tx_stream_join`: `7E 02 01 00` mid-over), the stream closes itself at the un-key (the next microphone key-up is the microphone). Back-pressure: at most 2048 samples queued; underrun = silence. Tested: fw-aprs/apath_tx |
+| `apath_mic_read(s, max, rate)` | CPU side done: the R slot of DCX_REC (received anyway while the stream runs), averaged to `rate`. **Missing in the IF-DSP (25U): the microphone (IN_MICH, after the DC block) on DCX_REC R while keyed** - proposed extension word `7E 0B 01 00` (mic to DCX_REC R on / `00` off); until then the samples are not the microphone (`apath_mic_ok()` = 0) |
+| `apath_rx_play(s, n, rate)`, `apath_rx_mute(on)` | **Missing**: needs DCR_PLAY L mixed into the speaker path in receive and the demodulator muted (IF-DSP word, e.g. `7E 0C 01 00` playback on + demod mute) and SSIF0 transmit in receive (22.2). Today: taken and dropped (counted `apath_rx_dropped`, logged once); the mute flag is kept |

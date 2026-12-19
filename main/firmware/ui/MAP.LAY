@@ -1,0 +1,16 @@
+# 20261218 MAP - the offline map (\OPEN705\MAPS\MAP.PAK, tools/maps) with my position (green cross) and the stations heard (red APRS,
+# blue D-PRS / D-STAR, call labels). Drag = pan, tap a marker = its details, MULTI or - / + = zoom, arrows = pan, ME = centre on me.
+# Map data (C) OpenStreetMap contributors (ODbL), shown in the corner. Entry: MPAD held, MENU > APRS > Map, MAP on the APRS screen.
+# 20261219 (UI consistency, docs/UI_CONSISTENCY.md): header / message line on 8 px margins, the key row y 226..270 (44 px)
+screen MAP
+map    map    0   0  480 202
+label  hdr    8   204 464 18 bind=aprs:1 fg=dim font=small
+key    k1    8   226 46 44 text=BACK tap=back
+key    k2    60  226 46 44 text=- tap=aprs:7
+key    k3    112 226 46 44 text=+ tap=aprs:6
+key    k4    164 226 46 44 text=ME tap=aprs:8
+key    k5    216 226 46 44 text=< tap=aprs:9
+key    k6    268 226 46 44 text=^ tap=aprs:11
+key    k7    320 226 46 44 text=v tap=aprs:12
+key    k8    372 226 46 44 text=> tap=aprs:10
+key    k9    424 226 48 44 text=LIST tap=aprs:5

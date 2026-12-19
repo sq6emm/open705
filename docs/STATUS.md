@@ -3265,3 +3265,29 @@ other agent's; this goes into the next image).
 - fw-civ ptt_xvtr_cap (RED on v48: keyed at 100 %): 10G 300 mW -> txcapx=3, CI-V RF 100 % keys at 3 %; limit 0 -> block, 1C 00 01
   FA; TRV left -> 0.
 - Suites on 20261218v49 (source id 8f6540d7ca2d): fw-tx 50/50, fw-civ 16/16, fw-input 11/11, fw-state 6/6.
+## 2026-12-18: fw 20261218v35 - APRS + D-PRS receive / transmit, offline OpenStreetMap maps (docs/APRS.md)
+
+- APRS receive: the IQ stream (12 kS/s, the whole FM channel) -> FM discriminator + Bell 202 AFSK demodulator + HDLC + AX.25 on the
+  CPU (main/firmware/dg/aprs_*.c); parser for positions (uncompressed / compressed / Mic-E / with time), objects, items, status,
+  messages / acks, weather, NMEA; station list with distance / bearing (fixed position or EV_GPS), messages to my call stored and acked.
+- APRS transmit (off by default; MENU > APRS > Transmit + TX enable): beacons (BCN, every N min, smart beaconing), messages with 3
+  tries until the ack, acks. NEW generic transmit path: the RT-core's transmit sample stream (rtcore/txa.c, docs/API.md 22): the CPU's
+  samples over DCR_PLAY into the IF-DSP (`7E 02 01 00` audio / `7E 02 02 00` FM baseband IQ), un-key at the end of the samples; every
+  TX gate unchanged. Ready for FreeDV (audio format for SSB); the receive-audio stream is reserved (API 22.2, needs an IF-DSP word).
+- D-PRS: D-STAR GMSK modem + header FEC + slow data on the CPU (dg/dstar.c), receive into the same list, D-PRS beacon transmit
+  (GMSK through the same stream). No voice. Not yet checked against an ICOM radio in DV.
+- Maps: tools/maps/mkmap.sh (one command, Docker: osmium + a pure-Python renderer) makes \OPEN705\MAPS\MAP.PAK from a Geofabrik
+  extract; the MAP screen (MPAD held): tiles from the card, markers, drag / zoom / arrows / ME, tap = details; works without a pack.
+- New suites: fw-aprs (emulator: RX of 8 packet types + noise, TX on the DCR_PLAY wire decoded = the expected frame, loopback,
+  message ack, TX gates, D-PRS RX / TX loopback, map goldens, screens, the map tool), fw-aprs-host (host modem / parser / D-STAR),
+  fw-aprs-ref (multimon-ng decodes the firmware's AFSK, also as captured from the emulated wire).
+- Not on the radio yet (TX ban tonight): the first real APRS beacon (into the Siglent / a dummy load first) and an off-air RX check
+  on 144.800.
+- Found, not fixed (not APRS code): fw-time/dcf77 hangs the main loop at 106.9 s with this build (watchdog reset; base e5ca00d
+  passes, and so do builds with a few bytes more or less code): the stack is dg_poll -> dg_lf_poll -> digi_dcf77_step (make_fix:
+  `(int64_t)(c + 0.5)` in softfp = the soft-float libgcc __fixdfdi / __fixunsdfdi) -> __aeabi_dmul spinning in its denormal
+  normalisation loop (Thumb `it eq` loop). Timing / layout dependent; on the radio it would be a watchdog reset during a DCF77 sync.
+  Suggested: do the conversion without libgcc (int64 from two float halves) or build digi_dcf77.c with the double conversion in VFP.
+- FreeDV PCM paths (rtcore/apath.h of the FreeDV branch) implemented on the transmit stream: TX audio (+6 dB, joins a running voice
+  transmission, closes at the un-key; fw-aprs/apath_tx); microphone to the CPU and CPU audio to the speaker need IF-DSP words that
+  25U does not have (docs/API.md 22.7: proposed 7E 0B / 7E 0C).

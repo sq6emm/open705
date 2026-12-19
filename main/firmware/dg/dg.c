@@ -17,6 +17,7 @@
 #include "o705api.h"
 #include "js8_mod.h"
 #include "jtty_mod.h"
+#include "aprs.h"
 
 struct dg_g dg_g;
 volatile uint8_t dg_in_poll;                    /* 1 while dg_poll runs (fault.c: a fault inside the decoders) */
@@ -244,6 +245,7 @@ int dg_start(int mode, int sub)
     if (mode == DG_WEFAX && (sub & ~(DGX_WEFAX_LSB | 1))) return -1;   /* 0 IOC 576, 1 IOC 288; | LSB */
     dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
     { void fdv_stop(void); fdv_stop(); }                 /* (20261218: so does FreeDV, main/firmware/fdv) */
+    aprs_rx_stop();                                      /* (20261218: so does the APRS / D-PRS receiver) */
     if (dg_g.mode != DG_OFF) dg_stop();
     dg_g.mode = (uint8_t)mode; dg_g.sub = (uint8_t)sub;
     if (!dg_g.budget_us) dg_g.budget_us = 5000u;
@@ -283,6 +285,7 @@ void dg_fault(void)                     /* no library call: its state is undefin
 {
     dg_g.faults++;
     dg_lf_fault();                                       /* (20261218) */
+    aprs_rx_fault();
     dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_g.x = 0; dg_g.nn = 0; dg_in_poll = 0; dg_dec_stop(); dg_skim_off();
     dg_mod_wait = 0;
     if (dg_nnx) { mod_put("CWNN"); dg_nnx = 0; }       /* 20261219: (a fault inside the module itself: the manager drops it, this put is then void) */
@@ -477,7 +480,7 @@ static void step(void)
 void dg_poll(void)
 {
     uint32_t t0;
-    if (dg_g.mode == DG_OFF) { dg_in_poll = 1; dg_lf_poll(); dg_in_poll = 0; return; }   /* (20261218: the long-wave sync, when one runs; fault-guarded as the rest) */
+    if (dg_g.mode == DG_OFF) { dg_in_poll = 1; dg_lf_poll(); aprs_rx_poll(); dg_in_poll = 0; return; }   /* (20261218: the long-wave sync, when one runs; fault-guarded as the rest) */
     if (dg_g.state == DG_ST_FAULT || !dg_g.inited) {
         int rc;
         if (!dg_mod_wait && api_time_ms() - dg_g.fault_ms < 500u) return;

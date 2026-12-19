@@ -65,7 +65,43 @@ def scr(s):                                        # the screen's name (ui_scr_n
 
 
 class Stub:
-    """the PCM-path stub (rtcore/apath_stub.c) seen from the rig: drain the TX / RX capture rings, fill the microphone ring"""
+    """20261219 (the APRS merge: rtcore/apath.c, the REAL PCM paths, replaces apath_stub.c): the same view for the tests, taken at the
+    real interface - tx = the samples FreeDV handed to apath_tx_write as they stand in the transmit sample ring (O705_TXA_AREA; apath
+    doubles them, +6 dB, saturating - tx_case compares with upstream's samples doubled the same way), rx = what it handed to apath_rx_play (a hook: the real function drops
+    them - no CPU audio to the speaker with IF-DSP 25U), mute = the last apath_rx_mute, txcalls = apath_tx_write calls, the microphone
+    = apath_mic_read answered from mic_put's queue (a hook: IF-DSP 25U does not put the microphone on DCX_REC yet)"""
+    def __init__(self, s):
+        from unicorn import UC_HOOK_CODE
+        from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_LR, UC_ARM_REG_PC
+        self.s = s; self.tx, self.rx = [], []; self.mute = 0; self.txcalls = 0; self.mic = []; self.idx = 0
+        def at(name, fn): a = s.syms[name] & ~1; s.m.uc.hook_add(UC_HOOK_CODE, fn, None, a, a)
+        def rx_play(uc, addr, size, ud):
+            p, n = uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1)
+            if 0 < n < 100000: self.rx += struct.unpack("<%dh" % n, bytes(uc.mem_read(p, 2 * n)))
+        def rx_mute(uc, addr, size, ud): self.mute = 1 if uc.reg_read(UC_ARM_REG_R0) else 0
+        def tx_write(uc, addr, size, ud): self.txcalls += 1
+        def mic_read(uc, addr, size, ud):
+            p, mx = uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1)
+            n = min(mx, len(self.mic)) if mx < 100000 else 0
+            if n: uc.mem_write(p, struct.pack("<%dh" % n, *self.mic[:n])); del self.mic[:n]
+            uc.reg_write(UC_ARM_REG_R0, n); uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        at("apath_rx_play", rx_play); at("apath_rx_mute", rx_mute); at("apath_tx_write", tx_write); at("apath_mic_read", mic_read)
+    def poll(self):
+        s = self.s; a = 0x20580000                                  # O705_TXA_AREA: magic, fmt, rate, n, head, eos, tail, ...
+        magic, fmt, rate, n, head = struct.unpack("<5I", s.m.mem(a, 20))
+        if magic != 0x41545837 or not n: return                    # (O705_TXA_MAGIC)
+        if head < self.idx: self.idx = 0                            # (opened again: from its start)
+        while self.idx < head:
+            i = self.idx % n; k = min(head - self.idx, n - i)
+            self.tx += list(struct.unpack("<%dh" % k, s.m.mem(a + 64 + 2 * i, 2 * k)))
+            self.idx += k
+    def mic_room(self): return 1 << 20
+    def mic_put(self, pcm): self.mic += list(pcm)
+    def u(self, off): return {A_MUTE: self.mute, A_TXCALLS: self.txcalls}[off]
+
+
+class _OldStub:
+    """(the apath_stub.c rig, before 20261219; kept for reference)"""
     def __init__(self, s):
         self.s, self.a = s, s.syms["apath_stub"]; self.tx, self.rx = [], []
     def _drain(self, h, t, off):
@@ -208,7 +244,7 @@ def t_interface():
     console (status, sql, text, test, off) ends with =DONE; FreeDV and the DIGI decoders exclusive (fdv_start stops dg, dg_start stops
     FreeDV: one IQ ring consumer, one arena); fdv_stop un-mutes"""
     s = setup(); bad = []; c = s.m.call; st = Stub(s)
-    ok(st.u(0) == 0x48544150, "apath_stub magic %08x" % st.u(0), bad)
+    ok("apath_tx_write" in s.syms and "apath_stub" not in s.syms, "the real PCM paths (rtcore/apath.c) are in the image", bad)
     ok(c("fdv_start", 7) != 0 and c("fdv_start", 0xFFFFFFFF) != 0, "fdv_start bad mode", bad)
     ok(c("fdv_start", 0) == 0 and c("fdv_running") == 1 and st.u(A_MUTE) == 1, "fdv_start 700D: running %d mute %d" % (c("fdv_running"), st.u(A_MUTE)), bad)
     tc.connect(s)
@@ -315,7 +351,7 @@ def tx_case(mode, enable=True):
         n_after = len(st.tx); s.run_for(0.5); st.poll()
         ok(not tt.sctxs(s), "still keyed after the second tap", bad)
         ok(len(st.tx) == n_after, "modem samples after un-keying: %d" % (len(st.tx) - n_after), bad)
-        want = load("tx_" + mode)
+        want = [max(-32768, min(32767, 2 * v)) for v in load("tx_" + mode)]   # (20261219: as rtcore/apath.c puts them in the ring: x2, saturating)
         got = st.tx[:len(want)]
         diff = sum(1 for a, b in zip(want, got) if a != b)
         ok(len(got) == len(want) and diff == 0, "%s: %d modem samples handed to apath_tx_write, %d of upstream's %d, %d differ" % (mode, len(st.tx), len(got), len(want), diff), bad)

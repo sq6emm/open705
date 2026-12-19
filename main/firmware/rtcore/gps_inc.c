@@ -310,3 +310,24 @@ int gps_describe(char *o, int cap)
                      g_st_name[G.st], utc_cfg.gps_on, G.version[0] ? G.version : "?", G.starts, G.acked, G.sent, gps.n_ok, gps.n_cksum, G.rmc_ok, G.offers,
                      gps.n_sat, gps.used_gga, gps_fix_name(), why ? why : "valid", g_orer, g_rx_drop, gps_lat_ms);
 }
+/* 20261218 (API 0.9 addition, APRS): EV_GPS once a second while the receiver has a position (the application's APRS beacon, map, distances),
+ * one event with fix = 0 when it is lost */
+int rt_event(uint16_t type, const void *payload, uint16_t n);
+void gps_ev_poll(void)
+{
+    static uint32_t t_last; static uint8_t had;
+    struct o705_gps e;
+    uint32_t now = ms_now();
+    int ok;
+    if (now - t_last < 1000u) return;
+    t_last = now;
+    ok = utc_cfg.gps_on && G.st == GS_RUN && !G.no_data && gps.pos_valid && now - gps.t_any_ms <= 5000u;
+    if (!ok && !had) return;
+    for (unsigned i = 0; i < sizeof e; i++) ((uint8_t *)&e)[i] = 0;
+    e.fix = (uint8_t)(ok ? 1 : 0); e.sats = (uint8_t)gps.used_gga;
+    e.lat_e7 = gps.lat_e7; e.lon_e7 = gps.lon_e7;
+    e.course_deg = gps.sog_valid ? (uint16_t)(gps.course_cdeg / 100u % 360u) : 0xFFFFu;
+    e.speed_kmh10 = gps.sog_valid ? (uint16_t)(gps.speed_ckmh / 10u) : 0u;
+    e.alt_m = gps.alt_valid ? (int16_t)(gps.alt_dm / 10) : 0;
+    if (rt_event(O705_EV_GPS, &e, sizeof e)) had = (uint8_t)ok;
+}

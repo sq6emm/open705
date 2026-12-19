@@ -69,3 +69,8 @@ Third-party code in this repository, under its own licence:
                                  decode_ff_impl.cc unchanged in a container for the ALE 2G cross-check only: not part of any image.
 
 Vendor datasheets and the IC-705 service manual are not included (docs/DATASHEETS.md).
+
+Map data (tools/maps/, the packs made with it, the MAP screen of the product firmware): (C) OpenStreetMap contributors,
+ODbL 1.0 (https://www.openstreetmap.org/copyright). tools/maps/test/tiny.osm is made up, not OSM data. The APRS / AX.25 /
+D-STAR code (main/firmware/dg/aprs*.c, dstar.c) is written for open705; multimon-ng (GPL-2+) and osmium-tool (BSL-1.0) only run
+in test / tool containers and are not part of any image.

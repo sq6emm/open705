@@ -536,3 +536,17 @@ section 9 holds.
 | AGC detector on \|u\|^2 (ICOM: real IF at fs / 4); notch on audio (ICOM at 12 kHz); 48-tap NR (ICOM 8 / 32) | by design |
 | Not done: 24-block mute after receiver on, word 20 bit 23 / word 21 bit 10 shapes, words 51 / 52 outputs, per-route codec writes, tone filter bank for the CPU stream (word 00 bits 18 / 17), manual-notch widths | open |
 | dsp_trx with frames 40..100 times faster than the wire allows repeated DFX_TXIF words (fuzz group `trx_overrun`) | fixed 2026-12-08: link_poll takes 2 frames per call always, more only within 2500 cycles (EMUCLK); group in check.sh step 14. Open: a steady stream of word 00 with bit 9 at wire rate still underflows (xf_clr, ~4000 cycles); faster than the wire the ring laps and frames are lost |
+
+## 10. Main-CPU sample streams over DCR_PLAY (product firmware 20261218v35; docs/API.md 22)
+
+The product firmware (main/firmware/rtcore/txa.c) drives DCR_PLAY (SSIF0 transmit, 48 kHz frames of two 32-bit words) ONLY while the
+transmitter is keyed with the transmit sample stream open, and selects the source with `7E 02 mm 00` before the mode words of the key-up
+(and `7E 02 00 00` again after the un-key ramp):
+
+| Stream format | `7E 02` | DCR_PLAY frame | Used by |
+|---|---|---|---|
+| `O705_TXA_FMT_AUDIO` | `7E 02 01 00` | L = audio sample << 16 (int16 full scale = 1.0 = full drive), R = 0 | FreeDV (SSB), CPU-made voice / tones |
+| `O705_TXA_FMT_FMFREQ` | `7E 02 02 00` | L = Q, R = I of z = 0.37733 exp(j phi) (Q31; the FM carrier level of `tx.inc`), phi integrated from the CPU's instantaneous frequency | APRS AFSK 1200, D-PRS GMSK 4800 (DC coupled, exact deviation) |
+
+Needed from a later IF-DSP program for the FreeDV RECEIVER (docs/API.md 22.2, reserved): DCR_PLAY L as speaker playback in receive (an
+extension word: playback on, the demodulated audio muted meanwhile); dsp_rx does not mix DCR_PLAY into the speaker path today.

@@ -1,0 +1,16 @@
+# 20261218 APRS - the stations heard (APRS, D-PRS, D-STAR), newest first: call, D = D-PRS / D-STAR, distance, bearing, age, comment;
+# tap a row = its details (tap again = the list); MSGS = the messages (in / out, ack state). Entry: the MPAD key, MENU > APRS > APRS screen.
+# Keys: BACK, MAP, BCN (a beacon now), QSY (the APRS frequency, FM), MSGS / LIST, CLR (the list emptied), MENU (MENU > APRS: settings).
+# 20261219 (UI consistency, docs/UI_CONSISTENCY.md): header / message line on 8 px margins, the key row y 226..270 (44 px)
+screen APRS
+label  hdr    8   0  464 22 bind=aprs:0 fg=accent font=small
+sep    s1     0   22 480 1
+aprsl  list   0   23 480 182 rows=11 tap=aprs:100
+label  msg    8   206 464 16 bind=msg fg=accent font=small
+key    k1    8   226 61 44 text=BACK tap=back
+key    k2    75  226 61 44 text=MAP tap=aprs:4
+key    k3    142 226 61 44 text=BCN tap=aprs:0 hold=aprs:13
+key    k4    209 226 61 44 text=QSY tap=aprs:1
+key    k5    276 226 61 44 text= bind=aprs:2 tap=aprs:2
+key    k6    343 226 61 44 text=CLR tap=aprs:3 hold=aprs:14
+key    k7    410 226 62 44 text=MENU tap=group.open:15

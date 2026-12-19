@@ -15,6 +15,9 @@ struct api_port api_app = { &api_app_cmd.r, &api_app_ev.r, 0 };
 struct api_port api_aux = { &api_aux_cmd.r, &api_aux_ev.r, 0 };
 volatile uint32_t api_clock_ms;
 void (*api_sample_hook)(void);
+int (*api_file_hook)(const char *path, uint32_t off, void *buf, uint32_t n, uint32_t *size);
+int api_file_read(const char *path, uint32_t off, void *buf, uint32_t n) { return api_file_hook ? api_file_hook(path, off, buf, n, 0) : -1; }
+int api_file_size(const char *path) { uint32_t s = 0; int r = api_file_hook ? api_file_hook(path, 0, 0, 0, &s) : -1; return r < 0 ? r : (int)s; }
 
 void api_rings_init(void)
 {

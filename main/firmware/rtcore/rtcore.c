@@ -177,6 +177,7 @@ static int h_stream_open(struct cmd *c)
     if (s->kind < O705_STREAM_SCOPE || s->kind > O705_STREAM_TX_AUDIO) return O705_EINVAL;
     if (s->kind == O705_STREAM_SCOPE) { int r = tx_rx_busy() ? O705_ESTATE : rx_scope_open(s); tx_rx_note(O705_MSG_STREAM_OPEN, c->p, r); return r; }                     /* M1.5 */
     if (s->kind == O705_STREAM_IQ) return tx_rx_busy() ? O705_ESTATE : iq_open(s);                   /* M3: rtcore/iq.c */
+    if (s->kind == O705_STREAM_TX_AUDIO) { int txa_open(const struct o705_stream_open *o); return txa_open(s); }   /* 20261218 (API 0.9 addition): rtcore/txa.c */
     return rx_running() ? O705_ENOTIMPL : O705_ESTATE;
 }
 static int h_settings_get(struct cmd *c)
@@ -243,6 +244,7 @@ static int h_stream_close(struct cmd *c)
 {
     const struct o705_set_u8 *v = (const void *)c->p;
     if (v->v == O705_RING_IQ) return iq_close();                                                     /* M3 */
+    if (v->v == O705_RING_TXA) { int txa_close(void); return txa_close(); }                           /* 20261218 (API 0.9 addition) */
     if (v->v != O705_RING_SCOPE) return O705_EINVAL;
     tx_rx_note(O705_MSG_STREAM_CLOSE, c->p, O705_OK);
     return tx_rx_busy() ? O705_OK : rx_scope_close();
@@ -415,6 +417,6 @@ void rtcore_poll(void)
     PROF(RT_P_TX, tx_poll());
     PROF(RT_P_CW, cw_poll());
     PROF(RT_P_POWER, power_poll());
-    PROF(RT_P_IQ, iq_poll()); PROF(RT_P_UTC, { utc_poll(); gps_poll(); ntp_poll(); spot_poll(); imgsave_poll(); });   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
+    PROF(RT_P_IQ, iq_poll()); PROF(RT_P_UTC, { utc_poll(); gps_poll(); gps_ev_poll(); ntp_poll(); spot_poll(); imgsave_poll(); });   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
     api_clock_ms = ms_now();
 }
