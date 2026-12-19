@@ -114,3 +114,48 @@ captures a second, before above, after below), `<tag>_<screen>_strip.png` (6 cap
 - **30 frames a second** is already possible (MENU Frame rate 30: the cadence logic handles 1.5 frames a line); the DSP's FFT slices
   and the link have room; the main CPU then draws 30 spectra a second.
 - **Finer levels**: 0.5 dB a unit is enough for the display (60 dB over 120 units, interpolated to 256 colours).
+
+## 6. fw 20261219v11: the 3D surface continuous in depth
+
+Owner on the radio (v50): smoother, but the 3D waterfall still shows "segments" in DEPTH - the history rows read as separate strips;
+he wants density.
+
+Cause: every history row painted its band (from its own top down to the nearer row's top) in ONE colour - its own level - with a
+3/16-white ridge line on top, and the depth shade stepped every ~8 rows (8 shades). In a column that is a staircase of flat colours
+with a bright line per row. The geometry was already right (the band is exactly the projection of the surface patch between the two
+rows, hidden parts clipped at the horizon); the shading was not.
+
+Change (`app/view.c` span3d / scope_3d, `app/menu.c`):
+- **Depth interpolation**: each column keeps the nearer row's top and colour (`ptop`, `pcol`); a history row's band is shaded from
+  its own level at its top to the nearer row's level at the nearer row's top (a per-pixel colour step, 4096/n reciprocal table, no
+  divide). That is exactly what drawing infinitely many interpolated rows between the two would give (both the top and the level
+  run linearly between them), at the cost of one add per pixel; hidden-line correct as before (front to back, per-column horizon).
+- No ridge line on history rows (the live front row keeps it); 16 depth shades (was 8).
+- **Denser history**: `rows3d` choices 32 / 48 / 64 / 96 / **128 / 192** (console `set rows3d` 8..192); the row spacing factor now
+  follows the row count (q^rows = 0.93^64: 64 rows look as before, 128 / 192 are denser at the front instead of piling up at the
+  back). Default stays 64: with the interpolation it already reads as one continuous sheet (see the pictures); 128 / 192 add time
+  detail, not continuity.
+- **Cost bounded by strips**: the SCOPE screen's 3D is drawn in strips too (was one pass); the strip count follows the last surface's
+  cost: up to 30 ms 2 strips (10 surfaces a second), more ~12 ms each, at most 6.
+
+Measured (emulator, live-band rig, 3 s; "depth steps" = share of vertical pixel neighbours inside the panel whose luminance jumps by
+more than 40 - a strip at every row edge shows up here):
+
+| | full surface (emulator) | longest strip / pass | surfaces / s | depth steps | radio estimate (/ 4) |
+|---|---|---|---|---|---|
+| v50, home B, 64 rows | 19.3 ms | 9.6 / 12.3 ms | 9.7 | 0.057 | ~5 ms |
+| v50, SCOPE 3D, 64 rows | 13.7 ms (one pass) | 13.7 / 17.0 ms | 9.7 | - | ~3.5 ms |
+| **v11, home B, 64 rows** | 27.7 ms | 14.4 / 17.5 ms | 9.0..9.3 | **0.0156** | ~7 ms: the fast path, 20 a second in one pass |
+| v11, SCOPE 3D, 64 rows | 22.4 ms (2 strips) | 11.6 / 16.7 ms | 9.3 | - | ~5.6 ms |
+| v11, home B, 96 rows | 35.9 ms (3 strips) | 18.7 / 21.2 ms (measured before the strip rule) | 8.7 | - | ~9 ms |
+| v11, home B, 128 rows | 46.6 ms (4 strips) | 17.1 / 19.5 ms | 4.7 | 0.0147 | ~11.7 ms: 10 a second, 2 strips |
+| v11, home B, 192 rows | 67.9 ms (6 strips) | 16.5 / 18.7 ms | 3.3 | 0.0143 | ~17 ms: 10 a second, 2 strips |
+
+Radio estimate: the emulator runs 8 cycles an instruction (48 MIPS); the decoder rig (fw-digi) models the radio at 2 cycles an
+instruction, so the radio is ~4 x faster - not measured on the radio (console `scope ui` shows the real numbers: "3D surface N us").
+The interpolation costs ~45 % more per surface (the extra per-pixel step and the per-column depth state).
+
+Pictures (out/waterfall/): `zoom_v50_r64_main.png`, `zoom_v50_r64_scope3d.png` (4 x crops of the depth, v50 above, v11 below),
+`compare_v50_r64_main.png`, `compare_v50_r64_scope3d.png` (whole panel), `zoom_r64_r128_main.png` (64 vs 128 rows),
+`v50_v11_main.gif`, `v50_v11_scope3d.gif` (3 s, v50 above, v11 below). `fw-ui wfall_perf` now also asserts the depth continuity
+(< 0.03), the longest pass on home B (< 20 ms) and the 192-row case (>= 2.5 surfaces a second, passes < 30 ms, continuous).

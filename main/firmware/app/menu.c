@@ -405,7 +405,7 @@ static const char *const l_agc[] = { "OFF", "FAST", "MID", "SLOW" }, *const k_ag
 static const char *const l_3d[] = { "2D", "3D" }, *const l_rate[] = { "10 /s", "20 /s", "30 /s" };
 static const char *const l_msel[MT_N] = { "S", "Po", "SWR", "ALC", "COMP", "Id", "Vin", "Vd (PA supply)", "Iin" }, *const l_style[] = { "BAR", "NEEDLE" }, *const k_style[] = { "bar", "needle" };
 static const char *const k_dyn[] = { "fast", "analog", "slow" };
-static const int v_rows3d[4] = { 32, 48, 64, 96 }, v_depth3d[4] = { 50, 60, 70, 80 }, v_amp3d[4] = { 30, 40, 50, 60 };
+static const int v_rows3d[6] = { 32, 48, 64, 96, 128, 192 }, v_depth3d[4] = { 50, 60, 70, 80 }, v_amp3d[4] = { 30, 40, 50, 60 };
 extern int rad_3d_rows, rad_3d_depth, rad_3d_amp;
 static int idx_of(const int *t, int n, int v) { for (int i = 0; i < n; i++) if (t[i] == v) return i; return 0; }
 #define N(a) (int)(sizeof a / sizeof a[0])
@@ -439,7 +439,8 @@ static void enum_info(int id, int *n)
     case I_XPROF: *n = 4; break;
     case I_CWMODE: *n = 4; break;
     case I_TXTMO: *n = N(v_tmo); break;
-    case I_3DROWS: case I_3DDEPTH: case I_3DAMP: *n = 4; break;
+    case I_3DROWS: *n = N(v_rows3d); break;                       /* 20261219v11: up to 192 (owner: density in depth) */
+    case I_3DDEPTH: case I_3DAMP: *n = 4; break;
     case I_DSPIMG: *n = img_n[0]; break;
     case I_WLSEC: *n = 3; break;
     case I_WLON: *n = 3; break;                                     /* v04: off / station / access point */
@@ -544,7 +545,7 @@ static int get(int id)
     case I_TLOG: return touch_log_on;
     case I_CWPRAC: return app_cwset.practice;
     case I_WIDESPAN: return rad_widespan;
-    case I_3DROWS: return idx_of(v_rows3d, 4, rad_3d_rows);
+    case I_3DROWS: return idx_of(v_rows3d, N(v_rows3d), rad_3d_rows);
     case I_3DDEPTH: return idx_of(v_depth3d, 4, rad_3d_depth);
     case I_3DAMP: return idx_of(v_amp3d, 4, rad_3d_amp);
     case I_CWMODE: return app_cwset.mode;
@@ -665,7 +666,7 @@ static void put(int id, int v)
         break; }
     case I_TLOG: touch_log_on = v; break;
     case I_CWPRAC: app_cwset.practice = (uint8_t)v; cw_send(); break;
-    case I_3DROWS: rad_3d_rows = v_rows3d[v & 3]; break;
+    case I_3DROWS: rad_3d_rows = v_rows3d[v >= 0 && v < N(v_rows3d) ? v : 2]; break;
     case I_3DDEPTH: rad_3d_depth = v_depth3d[v & 3]; break;
     case I_3DAMP: rad_3d_amp = v_amp3d[v & 3]; break;
     case I_WIDESPAN: { char kv[O705_SETTING_MAX]; memset(kv, 0, sizeof kv); rad_widespan = v; snprintf_(kv, (int)sizeof kv, "widespan=%d", v); app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0); if (!rad_span_ok(rad_span)) { rad_span = 0; if (rad_scope) mif_scope(rad_scope_rate, rad_span, 1); } } break;
@@ -760,7 +761,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_AFSTART: snprintf_(o, cap, "%d", v); return;
     case I_CWMODE: { static const char *const m[4] = { "straight", "bug", "iambic A", "iambic B" }; snprintf_(o, cap, "%s", m[v & 3]); } return;
     case I_CWWPM: snprintf_(o, cap, "%d wpm", v); return;
-    case I_3DROWS: snprintf_(o, cap, "%d lines", v_rows3d[v & 3]); return;
+    case I_3DROWS: snprintf_(o, cap, "%d lines", v_rows3d[v >= 0 && v < N(v_rows3d) ? v : 2]); return;
     case I_3DDEPTH: case I_3DAMP: snprintf_(o, cap, "%d %%", id == I_3DDEPTH ? v_depth3d[v & 3] : v_amp3d[v & 3]); return;
     case I_CWWT: snprintf_(o, cap, "%d (50 = 1:1)", v); return;
     case I_CWRATIO: snprintf_(o, cap, "1:1:%d.%d", v / 10, v % 10); return;
@@ -1482,7 +1483,7 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     else if (streq(k, "pep") && num(v, 0, 1, &x)) rad_pep = x;
     else if (streq(k, "smeterdbm") && num(v, 0, 1, &x)) rad_dbm = x;
     else if (streq(k, "widespan") && num(v, 0, 1, &x)) rad_widespan = x;
-    else if (streq(k, "rows3d") && num(v, 8, 96, &x)) rad_3d_rows = x;
+    else if (streq(k, "rows3d") && num(v, 8, 192, &x)) rad_3d_rows = x;
     else if (streq(k, "depth3d") && num(v, 20, 90, &x)) rad_3d_depth = x;
     else if (streq(k, "amp3d") && num(v, 20, 90, &x)) rad_3d_amp = x;
     else if (k[0] == 'x' && k[1] == 'v' && k[2] == 't' && k[3] == 'r' && k[4] >= '1' && k[4] <= '4' && !k[5]) set_xvtr_parse(k[4] - '1', v);

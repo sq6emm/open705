@@ -571,19 +571,26 @@ static int waterfall_2d(const struct uiw *w, int floor)          /* the rows pai
     return n;
 }
 /* 3D surface (v09, the owner's reference docs/ui_ref/ref_3d_spectrum_aethersdr.jpg for the style): a DENSE surface of the last
- * rad_3d_rows history lines (32..96, default 64) receding upwards in perspective (row spacing shrinks geometrically towards the back,
+ * rad_3d_rows history lines (32..192, default 64) receding upwards in perspective (row spacing shrinks geometrically towards the back,
  * the amplitude with it), the full width at every depth; each point coloured by its level (the colour map, its floor raised to blue:
  * blue mesh -> cyan -> green -> yellow -> red peaks). Drawn FRONT TO BACK with a per-column horizon: a row only paints what lies above
  * everything nearer (vertical spans from its top down to the horizon), so each pixel of the panel is written once - no painter's
  * overdraw. The panel is the widget's spectrum height (rows / spec=); the 2D waterfall goes on underneath. The front row is the live
  * trace. v04 (owner: real perspective): a vanishing point - each row is centred and narrows linearly with its depth to 50 % of the
- * width at the back (a trapezoid, the bins resampled to it), the row spacing shrinks faster (0.93 a row), older rows dim (to 9/16).
+ * width at the back (a trapezoid, the bins resampled to it), older rows dim (to 9/16).
  * 20261219 (owner: not smooth, blocky): each row's levels are computed once when the line is pushed (h3l; again only when the display
  * range changes), every column interpolates linearly between two bins (no 2 px stair steps at the front), 128 colours (was 64), and
  * the history glides: `ph` (Q12) = how far the frame is between two history lines, every history row drawn that much deeper - the
- * surface moves back continuously instead of jumping a row at a time. */
+ * surface moves back continuously instead of jumping a row at a time.
+ * 20261219v11 (owner on the radio, v50: "segments" in DEPTH - the history rows read as separate strips): the band a history row
+ * paints in a column - from its own top down to the nearer row's top - is the projection of the surface patch BETWEEN the two rows,
+ * and it is now shaded as that patch: the colour runs from this row's level at its top to the nearer row's level at the nearer row's
+ * top (per-column linear interpolation in depth, exactly the limit of drawing infinitely many interpolated rows between them; hidden
+ * parts stay hidden: the run is clipped at the horizon as before). No ridge line on the history rows (it drew every row as a line),
+ * only on the live front row; 16 depth shades (was 8: a 1/16 brightness step every ~8 rows); the row spacing factor follows the row
+ * count (0.93 a row at 64 rows; at 128 / 192 rows the same front-to-back ratio, the rows denser instead of piled up at the back). */
 int rad_3d_cols, rad_3d_hidden;             /* pixels drawn / pixels of farther lines painted over by nearer ones (tests) */
-#define N3D 96
+#define N3D 192
 static uint8_t h3[N3D][MIF_SCOPE_BINS], h3l[N3D][MIF_SCOPE_BINS + 1]; static int16_t h3fl[N3D]; static int h3_n, h3_head, h3_k;   /* h3fl = the floor each row was pushed with; h3l its levels (k = kl12 they were made with) */
 int rad_3d_rows = 64, rad_3d_depth = 70, rad_3d_amp = 50;   /* rows, the back's rise in % of the panel, the front's amplitude in % */
 uint32_t rad_3d_frames, rad_3d_px;
@@ -604,52 +611,86 @@ static void h3_levels(void)                 /* the display range changed: every 
     for (int r = 0; r < N3D; r++) levels(h3l[r], h3[r], h3fl[r], k);
     h3_k = k;
 }
+/* the depth of row k (Q12 sums of q^i): q such that q^rows = 0.93^64 (the v04 look at 64 rows), found once per row count (Q30) */
+static int32_t gk3[N3D + 1]; static int gk3_rows = -1;
+static void depths(int rows)
+{
+    int64_t want = 1 << 30, lo = 1 << 29, hi = 1 << 30, q = 0;
+    if (rows == gk3_rows) return;
+    for (int i = 0; i < 64; i++) want = want * 93 / 100;           /* 0.93^64 */
+    for (int it = 0; it < 30; it++) {                              /* bisection: q^rows against want */
+        int64_t p = 1 << 30; q = (lo + hi) / 2;
+        for (int i = 0; i < rows; i++) p = (p * q) >> 30;
+        if (p < want) lo = q; else hi = q;
+    }
+    {
+        int64_t g = 1 << 30, s = 0;
+        for (int k = 0; k <= rows; k++) { gk3[k] = (int32_t)(s >> 18); s += g; g = (g * q) >> 30; }   /* (Q12) */
+    }
+    gk3_rows = rows;
+}
 #define HOME3D_PARTS 2                      /* home screen B draws its 3D surface in 2 column strips, one a scope frame: no long pass */
 #define HOME3D_MS 100u                      /* 20261219: home screen B: a new surface 10 times a second (was 5: 4 strips, 200 ms); rad_3d_fast: every frame */
-/* [xa, xb) = the columns drawn this call (each column has its own horizon: home screen B draws its 480 x 130 panel in HOME3D_PARTS
- * strips on as many passes, so that no pass holds the main loop long); head / hn = the history as it was when the frame began; live =
- * the live trace's levels (241); ph = the glide (Q12) */
+static int16_t rcp12[LCD_H + 1];           /* 4096 / n */
 /* one row of the surface over n columns (no marker column among them): col = the frame buffer column of the first, hz = its horizon,
- * bpos / bstep = its bin position (Q16) and step; the pixels painted. (Its own function: few live values, the loop in registers) */
-static int __attribute__((optimize("O2"), noinline)) span3d(uint16_t *col, int16_t *hz, int n, const uint8_t *L, uint32_t bpos, uint32_t bstep,
-                                                           int base, int a8, int y0, const uint16_t *rc, const uint16_t *rt)
+ * pt / pc = the nearer row's top and colour (Q8 of the 128-colour index) in each column - read, then replaced by this row's;
+ * bpos / bstep = its bin position (Q16) and step; rt = the ridge colours (the live front row) or 0 (a history row: the band shaded in
+ * depth from this row's colour to the nearer row's); the pixels painted. (Its own function: few live values, the loop in registers) */
+static int __attribute__((optimize("O2"), noinline)) span3d(uint16_t *col, int16_t *hz, int16_t *pt, int16_t *pc, int n, const uint8_t *L,
+                                                           uint32_t bpos, uint32_t bstep, int base, int a8, int y0, const uint16_t *rc, const uint16_t *rt)
 {
     int px = 0;
-    for (int16_t *he = hz + n; hz < he; hz++, col++, bpos += bstep) {
+    for (int16_t *he = hz + n; hz < he; hz++, pt++, pc++, col++, bpos += bstep) {
         int i = (int)(bpos >> 16), l0 = L[i], lq = (l0 << 8) + (L[i + 1] - l0) * (int)((bpos >> 8) & 255);
-        int top = base - ((lq * a8) >> 16), h = *hz;
-        uint16_t c, *q;
+        int top = base - ((lq * a8) >> 16), h = *hz, cq = lq >> 1, t0 = *pt, c0 = *pc;
+        uint16_t *q;
         if (top < y0) top = y0;
+        *pt = (int16_t)top; *pc = (int16_t)cq;
         if (top >= h) continue;                                                           /* hidden behind something nearer */
-        c = rc[lq >> 9];
         q = col + top * LCD_W;
-        *q = rt[lq >> 9];
-        for (int y = top + 1; y < h; y++) { q += LCD_W; *q = c; }
+        if (rt) {                                                                         /* the live row: its ridge, then one colour */
+            uint16_t c = rc[cq >> 8];
+            *q = rt[cq >> 8];
+            for (int y = top + 1; y < h; y++) { q += LCD_W; *q = c; }
+        }
+        else {                                                                            /* the patch to the nearer row, shaded in depth */
+            int dy = t0 - top, st = dy > 0 ? ((c0 - cq) * rcp12[dy < LCD_H ? dy : LCD_H]) >> 12 : 0, a = cq;
+            for (int y = top; y < h; y++, q += LCD_W, a += st) *q = rc[a >> 8];
+        }
         px += h - top;
         *hz = (int16_t)top;
     }
     return px;
 }
+/* [xa, xb) = the columns drawn this call (each column has its own horizon: home screen B draws its 480 x 130 panel in HOME3D_PARTS
+ * strips on as many passes, so that no pass holds the main loop long); head / hn = the history as it was when the frame began; live =
+ * the live trace's levels (241); ph = the glide (Q12) */
 static void __attribute__((optimize("O2"))) scope_3d(const struct uiw *w, const uint8_t *live, int xa, int xb, int head, int hn, int ph)
 {
-    static int16_t horizon[LCD_W];
-    static uint16_t pal3[128], rcd[8][128], rtd[8][128]; static int gen3 = -1;   /* the colours of the 8 depths (dim 16 .. 9): made once a colour map */
-    const uint16_t *rc = rcd[0], *rt = rtd[0];
+    static int16_t horizon[LCD_W], ptop[LCD_W], pcol[LCD_W];
+    static uint16_t pal3[128], rcd[16][128], rt0[128]; static int gen3 = -1;   /* the colours of the 16 depths (100 % .. 9/16): made once a colour map */
+    const uint16_t *rc = rcd[0];
     uint16_t *fb = gfx_fb, bgc;
     int y0 = w->y, ph_ = w->rows < w->h ? w->rows : w->h, ybot = y0 + ph_ - 1, rows = rad_3d_rows < 8 ? 8 : rad_3d_rows > N3D ? N3D : rad_3d_rows;
     int n = hn + 1 > rows ? rows : hn + 1, rise = ph_ * rad_3d_depth / 100, amp = ph_ * rad_3d_amp / 100, px = 0, last_dim = -1;
-    int32_t g = 4096, gsum = 0, gk[N3D + 1];
+    const int32_t *gk = gk3;
     int mk = (w->flags & UIF_3D) != 0, mx = w->w / 2; uint16_t mkd = RGB(0x7A, 0x55, 0x10), acc = ui_pal[K_ACCENT];   /* marker column (home screen B), dark amber below its accent ridge */
-    for (int k = 0; k <= rows; k++) { gk[k] = gsum; gsum += g; g = g * 93 / 100; }      /* depth of row k: sum of 0.93^i (Q12) */
+    depths(rows);
     if (gen3 != wfc_gen) {
         for (int i = 0; i < 128; i++) pal3[i] = wfc[48 + i * 207 / 127];                /* the colour map from its blue part up */
-        for (int dm = 0; dm < 8; dm++)                                                  /* fill, ridge (3/16 white over the fill) */
-            for (int i = 0; i < 128; i++) { uint16_t c = dm ? aa_mix(pal3[i], 0, 16 - dm) : pal3[i]; rcd[dm][i] = c; rtd[dm][i] = aa_mix(0xFFFF, c, 3); }
+        for (int dm = 0; dm < 16; dm++)                                                 /* brightness 256 .. 144 (/ 256) */
+            for (int i = 0; i < 128; i++) {
+                uint16_t c = pal3[i]; int f = 256 - dm * 112 / 15;
+                rcd[dm][i] = (uint16_t)((((c >> 11) * f >> 8) << 11) | ((((c >> 5) & 63) * f >> 8) << 5) | ((c & 31) * f >> 8));
+            }
+        for (int i = 0; i < 128; i++) rt0[i] = aa_mix(0xFFFF, pal3[i], 3);              /* the front ridge: 3/16 white over the fill */
+        for (int d = 1; d <= LCD_H; d++) rcp12[d] = (int16_t)(4096 / d > 32767 ? 32767 : 4096 / d);
+        rcp12[0] = 0;
         gen3 = wfc_gen;
     }
     bgc = aa_mix(pal3[0], 0, 3);                                                        /* the sky: almost black, a hint of the floor's blue (any theme) */
     if (w->flags & UIF_3D) bgc = ui_pal[K_BG];                                           /* (home screen B: the sky = the screen) */
-    for (int x = xa; x < xb; x++) horizon[x] = (int16_t)(ybot + 1);
+    for (int x = xa; x < xb; x++) { horizon[x] = (int16_t)(ybot + 1); ptop[x] = (int16_t)(ybot + 1); pcol[x] = 0; }
     for (int k = 0; k < n; k++) {                                                         /* front (live) to back */
         const uint8_t *L = k ? h3l[(head - (k - 1) + N3D) % N3D] : live;
         int32_t pos = k ? gk[k] + (int32_t)(((int64_t)(gk[k + 1] - gk[k]) * ph) >> 12) : 0;
@@ -657,35 +698,37 @@ static void __attribute__((optimize("O2"))) scope_3d(const struct uiw *w, const 
         int base, a, dim, a8, rw, xo, xs, xe;
         uint32_t bstep, bpos;
         uint16_t *col;
+        const uint16_t *rt = k ? 0 : rt0;
         if (d > 4096) break;                                                              /* (the oldest row glided past the back) */
         base = ybot - (int)(((int64_t)rise * d) >> 12); a = amp - (int)(((int64_t)amp * 2 * d) >> 14);   /* the back: half the amplitude */
-        dim = 16 - (int)((7 * (int64_t)d) >> 12); a8 = (a << 8) / 255;                   /* older rows slightly darker: 16 .. 9 */
+        dim = (int)((15 * (int64_t)d) >> 12); a8 = (a << 8) / 255;                       /* older rows darker: 16 shades, 100 % .. 9/16 */
         rw = w->w - (int)(((int64_t)w->w * 2 * d) >> 14); xo = (w->w - rw) / 2;           /* the row's width 100 % at the front .. 50 % at the back, centred */
         xs = xo > xa ? xo : xa; xe = xo + rw < xb ? xo + rw : xb;
         bstep = rw > 0 ? (uint32_t)(MIF_SCOPE_BINS << 16) / (uint32_t)rw : 0; bpos = (uint32_t)(xs - xo) * bstep;
         col = fb + w->x + xs;
         if (base < y0) break;
-        if (dim != last_dim) { rc = rcd[16 - dim]; rt = rtd[16 - dim]; last_dim = dim; }   /* this depth's colours */
-        if (!mk || mx + 2 <= xs || mx - 1 >= xe) px += span3d(col, horizon + xs, xe - xs, L, bpos, bstep, base, a8, y0, rc, rt);
+        if (dim != last_dim) { rc = rcd[dim > 15 ? 15 : dim]; last_dim = dim; }          /* this depth's colours */
+        if (!mk || mx + 2 <= xs || mx - 1 >= xe) px += span3d(col, horizon + xs, ptop + xs, pcol + xs, xe - xs, L, bpos, bstep, base, a8, y0, rc, rt);
         else {                                                                            /* the tuned frequency, a column of its own in every row */
             int m0 = mx - 1 > xs ? mx - 1 : xs, m1 = mx + 2 < xe ? mx + 2 : xe;
-            px += span3d(col, horizon + xs, m0 - xs, L, bpos, bstep, base, a8, y0, rc, rt);
+            px += span3d(col, horizon + xs, ptop + xs, pcol + xs, m0 - xs, L, bpos, bstep, base, a8, y0, rc, rt);
             for (int x = m0; x < m1; x++) {
                 uint32_t bp = bpos + (uint32_t)(x - xs) * bstep;
                 int i = (int)(bp >> 16), f = (int)(bp >> 8) & 255, lq = (L[i] << 8) + (L[i + 1] - L[i]) * f, ci = lq >> 9;
                 int top = base - ((lq * a8) >> 16), hz = horizon[x];
                 uint16_t c, *q;
                 if (top < y0) top = y0;
+                ptop[x] = (int16_t)top; pcol[x] = (int16_t)(lq >> 1);
                 if (top >= hz) continue;
                 c = rc[ci]; q = col + (x - xs) + top * LCD_W;
                 if (x == mx) { *q = acc; c = mkd; }
-                else { *q = aa_mix(rt[ci], 0, 6); c = aa_mix(c, 0, 6); }                  /* (its edges darkened: visible on any colour of the map) */
+                else { *q = aa_mix(c, 0, 6); c = *q; }                                    /* (its edges darkened: visible on any colour of the map) */
                 q += LCD_W;
                 for (int y = top + 1; y < hz; y++, q += LCD_W) *q = c;
                 px += hz - top;
                 horizon[x] = (int16_t)top;
             }
-            px += span3d(col + (m1 - xs), horizon + m1, xe - m1, L, bpos + (uint32_t)(m1 - xs) * bstep, bstep, base, a8, y0, rc, rt);
+            px += span3d(col + (m1 - xs), horizon + m1, ptop + m1, pcol + m1, xe - m1, L, bpos + (uint32_t)(m1 - xs) * bstep, bstep, base, a8, y0, rc, rt);
         }
         if (k & 1) m_radio_sample();                                  /* (v03: every 2nd row: keyed in 3D the FD 31 keep-alive gap) */
     }
@@ -732,7 +775,7 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
     uint32_t t = ms_now(), c0 = ccnt_read(), c1;
     static int last3d = -1, accn, sm_ok, lacc, f3;
     static uint32_t acc[MIF_SCOPE_BINS], nf_last;
-    static uint8_t accmax[MIF_SCOPE_BINS], live[MIF_SCOPE_BINS], livel[MIF_SCOPE_BINS + 1];
+    static uint8_t accmax[MIF_SCOPE_BINS], live[MIF_SCOPE_BINS];
     static int32_t sm[MIF_SCOPE_BINS];
     int is3d = rad_scope3d || (w && (w->flags & UIF_3D)), push, sp = is3d ? rad_3d_speed : rad_wf_speed, ph, fr10, df;   /* (20261218: style=3d = always 3D) */
     int py = 0, ph_ = w ? w->h : 0;                               /* the rows of the widget to present */
@@ -766,28 +809,28 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
     rad_scope_drawn++; rad_scope_t_draw = t;
     h3_levels();
     if (is3d) {                                                     /* v09: the 3D surface (10 / s; rad_3d_fast: every frame) over the 2D waterfall */
-        if (w->flags & UIF_3D) {                                    /* 20261218 home screen B: the frame in strips on several passes (scope_3d) */
-            static int part, parts = HOME3D_PARTS, head3, n3, ph3; static uint32_t sum; static uint8_t live3[MIF_SCOPE_BINS + 1];
-            if (!part) {
-                if (f3 < (rad_3d_fast ? 1 : fr10 * (int)HOME3D_MS / 10000)) return;
-                f3 = 0; parts = rad_3d_fast ? 1 : HOME3D_PARTS; sum = 0;
-                levels(live3, live, floor, kl12()); head3 = h3_head; n3 = h3_n; ph3 = ph;
-            }
+        /* the surface in HOME3D_PARTS column strips on as many frames (home screen B and, 20261219v11, the SCOPE screen's 3D too: no
+         * pass over ~15 ms in the emulator); the waterfall under it (SCOPE) goes on every frame; the panel is shown when a surface is whole */
+        static int part, parts = HOME3D_PARTS, head3, n3, ph3; static uint32_t sum; static uint8_t live3[MIF_SCOPE_BINS + 1];
+        static const struct uiw *w3;
+        int done = 0, start = 0, rows2;
+        if (w != w3) { w3 = w; part = 0; }
+        if (!part && f3 >= (rad_3d_fast ? 1 : fr10 * (int)HOME3D_MS / 10000)) {     /* a new surface: 10 a second (fast: every frame) */
+            f3 = 0; start = 1;
+            parts = rad_3d_fast ? 1 : rad_3d_us <= 30000u ? HOME3D_PARTS : rad_3d_us > 60000u ? 6 : (int)((rad_3d_us + 11999u) / 12000u);   /* (emulator: 64 rows 2 strips, more rows ~12 ms a strip, at most 6) */
+            sum = 0;
+            levels(live3, live, floor, kl12()); head3 = h3_head; n3 = h3_n; ph3 = ph;
+        }
+        if (part || start) {
             c1 = ccnt_read();
             scope_3d(w, live3, w->w * part / parts, w->w * (part + 1) / parts, head3, n3, ph3);
             rad_prof_us[2] = us_since(c1); sum += rad_prof_us[2];
-            wf_pend = 0;
-            if (++part < parts) { rad_scope_us = us_since(c0); return; }
-            part = 0; fast3(sum);
+            if (++part >= parts) { part = 0; fast3(sum); done = 1; }
         }
-        else {
-            int d3 = f3 >= (rad_3d_fast ? 1 : fr10 / 100);              /* (10 surfaces a second; fast: every frame) */
-            if (d3) f3 = 0;
-            if (!d3 && !push && !wf_pend) return;
-            if (d3) { c1 = ccnt_read(); levels(livel, live, floor, kl12()); scope_3d(w, livel, 0, w->w, h3_head, h3_n, ph); rad_prof_us[2] = us_since(c1); fast3(rad_prof_us[2]); }
-            else py = w->rows;                                      /* (only the waterfall below changes) */
-            c1 = ccnt_read(); if (!waterfall_2d(w, floor)) ph_ = w->rows; rad_prof_us[1] = us_since(c1);
-        }
+        c1 = ccnt_read(); rows2 = waterfall_2d(w, floor); rad_prof_us[1] = us_since(c1);   /* (home screen B: no waterfall, 0) */
+        if (!done) py = w->rows;                                    /* (the surface not whole yet: only the waterfall below) */
+        if (!rows2) ph_ = w->rows;
+        if (!done && !rows2) { rad_scope_us = us_since(c0); return; }
     }
     else {
         c1 = ccnt_read(); spec_2d(w, live, floor); rad_prof_us[0] = us_since(c1);

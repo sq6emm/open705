@@ -83,7 +83,7 @@ def measure(s, secs=3.0, step=0.005):
     names = [n for n in ("rad_hist_lines", "rad_wf_rows", "rad_3d_frames", "rad_scope_drawn", "rad_scope_frames", "scope_records", "rt_passes") if has(s, n)]
     s.m.uc.mem_write(s.syms["app_poll_us_max"], b"\0\0\0\0")
     if has(s, "rad_scope_us_max"): s.m.uc.mem_write(s.syms["rad_scope_us_max"], b"\0\0\0\0")
-    last = {n: s.u32(n) for n in names}; ev = {n: [] for n in names}; t0 = s.m.t(); us = []; prof = []
+    last = {n: s.u32(n) for n in names}; ev = {n: [] for n in names}; t0 = s.m.t(); us = []; prof = []; s3 = []
     while s.m.t() - t0 < secs:
         s.run_for(step)
         t = s.m.t() - t0
@@ -93,8 +93,10 @@ def measure(s, secs=3.0, step=0.005):
         us.append(s.u32("app_poll_us"))
         if has(s, "rad_prof_us"):
             pr = struct.unpack("<4I", s.m.mem(s.syms["rad_prof_us"], 16)); prof.append(pr)
+        if has(s, "rad_3d_us"): s3.append(s.u32("rad_3d_us"))
     out = dict(secs=secs, pass_us_max=s.u32("app_poll_us_max"))
     if prof: out["prof_us_max"] = dict(zip(("spectrum", "waterfall", "3d", "present"), [max(p[i] for p in prof) for i in range(4)]))
+    if s3 and max(s3): out["surface_us_max"] = max(s3)
     if has(s, "rad_scope_us_max"): out["scope_us_max"] = s.u32("rad_scope_us_max")
     for n in names:
         e = ev[n]; d = [round((b - a) * 1000, 1) for a, b in zip(e, e[1:]) if b != a]
@@ -136,3 +138,19 @@ def side(a, b, gap=4):
     return a[0] + gap + b[0], h, rows
 
 
+
+
+def depth_steps(img, box, jump=40):
+    """how often the picture jumps in brightness from one pixel row to the next inside box (the 3D panel): a surface drawn as
+    separate strips has a step at every row's edge, a continuous one changes gradually - the share of vertical neighbour pairs (both
+    not the sky) whose luminance differs by more than `jump` (0..255)"""
+    w, h, rows = img; x0, y0, bw, bh = box
+    lum = lambda p: (p[0] * 3 + p[1] * 6 + p[2]) // 10
+    n = k = 0
+    for y in range(y0, y0 + bh - 1):
+        a, b = rows[y], rows[y + 1]
+        for x in range(x0, x0 + bw):
+            la, lb = lum(a[x]), lum(b[x])
+            if la < 20 and lb < 20: continue
+            n += 1; k += abs(la - lb) > jump
+    return round(k / n, 4) if n else 0.0
