@@ -113,12 +113,12 @@ static int parse_layout(const char *t, struct uiscr *s, char *err, int cap)
         w->fg = K_TEXT; w->bg = UI_NONE; w->bd = UI_NONE; w->font = F_LABEL; w->rows = 5;
         switch (ty) {                                               /* defaults of the types */
         case W_SEP: w->fg = K_LINE; break;
-        case W_KEY: w->font = F_BIG; w->align = 1; w->bg = K_KEY; w->bd = K_KEYB; break;
-        case W_TILE: w->bg = K_KEY; w->bd = K_KEYB; break;
+        case W_KEY: w->font = F_BIG; w->align = 1; w->bg = K_SEL; break;            /* (20261218: every key / tile / list row the chip: sel, no frame) */
+        case W_TILE: w->bg = K_SEL; break;
         case W_FREQ: w->font = F_DIGL; w->align = 2; w->bind = B_FREQ_MAIN; break;
         case W_VFOTAG: w->bind = B_VFO; break;
         case W_METER: case W_NEEDLE: w->tap = A_METER_NEXT; w->hold = A_METER_STYLE; break;
-        case W_LIST: w->font = F_BIG; w->bg = K_KEY; break;
+        case W_LIST: w->font = F_BIG; w->bg = K_SEL; break;
         case W_SCOPE: w->rows = w->h / 3; break;                    /* rows = the spectrum's height (spec=) */
         default: break;
         }

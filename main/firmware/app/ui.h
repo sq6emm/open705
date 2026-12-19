@@ -478,6 +478,9 @@ void rad_mode_set(int mode);                /* radio.c: a MIF_* mode as the MODE
 #define UF_D44 9
 #define UF_H34 10
 #define UF_H28 11
+#define UF_LB  12                           /* 20261218 (UI consistency): label_b, 14 px bold - captions that do not fit the 19 px bold */
+#define F_BOLDL 101                         /* text_in's name for UF_LB (as F_BOLD for UF_BOLD) */
+#define UI_R   6                            /* the corner radius of every touch surface (chip, key, tile, list row, field) */
 extern int64_t rad_disp_off;                /* radio.c: display offset added to the dial (xvtr.c: RF - IF of the active TRV band, else 0) */
 uint64_t rad_disp_hz(void);
 int  rad_freq_groups(uint64_t hz, char *o, int cap);

@@ -3188,3 +3188,15 @@ other agent's; this goes into the next image).
   SET_FREQ block the main loop 303 ms and lose a touch (fw-input keys_touch scope double tap). Firmware unchanged by it.
 - Suites on 20261218v45 (source id 0dfb5116732a): fw-tx 50/50, fw-civ 14/14, fw-bt 22/22, fw-boot 11/11, fw-input 10/10,
   fw-ui 11/11, fw-settings 11/11, fw-ext 8/8, fw-api 8/8, fw-console 5/5, fw-state 6/6, fw-digi 32/32.
+
+## 2026-12-19: fw 20261218v46 - one common UI style merged (docs/UI_CONSISTENCY.md)
+
+- Merge of the UI consistency branch (the home screen as the model: chips everywhere, one state marking, 8 px margins / 6 px gaps,
+  header y 0..22 with a rule, key rows y 226..270 at 44 px, label_b font). Applied to the screens that came after the audit:
+  DGMODE (paged picker, MORE key on the grid, the open MODE key marked), DGIMG (picture view), XVTR (8 rows of 24 px); BAND unchanged.
+- Goldens regenerated on purpose (each looked at): xvtr, xvtr_10g (the XVTR profile screen in the common style), digi_picker (paged
+  picker, header + MODE + MORE keys), digi_picture (picture view); digi from the UI branch. Every other golden of the UI branch as it
+  was there. band unchanged.
+- Suites on 20261218v46 (source id aa68d4290ace): fw-ui 11/11 (menus / digi / digi_x / xvtr_kbd failed only on the 5 goldens above
+  in the first run; re-run after the deliberate update: pass), fw-input 10/10, fw-digi 32/32, fw-tx 50/50, fw-settings 11/11,
+  fw-console 5/5, fw-state 6/6, fw-power 13/13.

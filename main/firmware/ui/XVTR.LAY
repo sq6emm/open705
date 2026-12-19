@@ -1,30 +1,31 @@
 # 05 Transverter profile editor - docs/ui_ref/Xvtr.dc.html halved. Tap a value to edit it on the keyboard.
 # 20261218v30 (owner 2026-12-18): a profile = the radio IF + the transverter RF it stands for (no RF range); LO derived; TX delay 0 / 10..500 ms;
 # the power limit caps TX while the profile is the active band (0 = TX inhibited, the default).
+# 20261219 (UI consistency, docs/UI_CONSISTENCY.md): header + rule, rows of 24 px from y 28 (name dim at x 8, value at x 160 to 472;
+# an editable value is a field: rounded, line ring), the key row y 226..270
 screen XVTR
-label  title  0   0  200 24 text="MENU > XVTR >" fg=accent tap=back
-label  prof   200 0  276 24 bind=xvtr.n align=r
-sep    s1     0   24 480 1
-label  l1     8   30  150 23 text=Name fg=dim
-label  v1     160 30  316 23 bind=xvtr.name bd=line tap=xvtr.edit:0
-label  l2     8   55  150 23 text="Radio IF" fg=dim
-label  v2     160 55  316 23 bind=xvtr.if bd=line tap=xvtr.edit:1
-label  l3     8   80  150 23 text="Transverter RF" fg=dim
-label  v3     160 80  316 23 bind=xvtr.rf bd=line tap=xvtr.edit:2
-label  l4     8   105 150 23 text="LO (derived)" fg=dim
-label  v4     160 105 316 23 bind=xvtr.lo fg=dim
-label  l5     8   130 150 23 text="LO error" fg=dim
-label  v5     160 130 316 23 bind=xvtr.err bd=line tap=xvtr.edit:3
-label  l6     8   155 150 23 text="TX delay" fg=dim
-label  v6     160 155 316 23 bind=xvtr.txd bd=line tap=xvtr.edit:4
-label  l7     8   180 150 23 text=Transmit fg=dim
-label  v7     160 180 316 23 bind=xvtr.tx
-label  l8     8   205 150 23 text="Power limit" fg=dim
-label  v8     160 205 316 23 bind=xvtr.pwr bd=line tap=xvtr.edit:5
-sep    s2     0   234 480 1
-key    k1     4   238 75 32 text=BACK tap=back
-key    k2     83  238 75 32 text="< PROF" tap=xvtr.prev
-key    k3     162 238 75 32 text="PROF >" tap=xvtr.next
-key    k4     241 238 75 32 text=COPY tap=na
-key    k5     320 238 75 32 text="CAL LO" tap=na
-key    k6     399 238 77 32 text=SAVE tap=cfg.save
+label  title  8   0  200 22 text="MENU > XVTR >" fg=accent tap=back
+label  prof   208 0  264 22 bind=xvtr.n fg=dim align=r font=small
+sep    s1     0   22 480 1
+label  l1     8   28  150 22 text=Name fg=dim
+label  v1     160 28  312 22 bind=xvtr.name bd=line tap=xvtr.edit:0
+label  l2     8   52  150 22 text="Radio IF" fg=dim
+label  v2     160 52  312 22 bind=xvtr.if bd=line tap=xvtr.edit:1
+label  l3     8   76  150 22 text="Transverter RF" fg=dim
+label  v3     160 76  312 22 bind=xvtr.rf bd=line tap=xvtr.edit:2
+label  l4     8   100 150 22 text="LO (derived)" fg=dim
+label  v4     160 100 312 22 bind=xvtr.lo fg=dim
+label  l5     8   124 150 22 text="LO error" fg=dim
+label  v5     160 124 312 22 bind=xvtr.err bd=line tap=xvtr.edit:3
+label  l6     8   148 150 22 text="TX delay" fg=dim
+label  v6     160 148 312 22 bind=xvtr.txd bd=line tap=xvtr.edit:4
+label  l7     8   172 150 22 text=Transmit fg=dim
+label  v7     160 172 312 22 bind=xvtr.tx fg=accent
+label  l8     8   196 150 22 text="Power limit" fg=dim
+label  v8     160 196 312 22 bind=xvtr.pwr bd=line tap=xvtr.edit:5
+key    k1     8   226 72 44 text=BACK tap=back
+key    k2     86  226 72 44 text="< PROF" tap=xvtr.prev
+key    k3     164 226 72 44 text="PROF >" tap=xvtr.next
+key    k4     242 226 72 44 text=COPY tap=na
+key    k5     320 226 73 44 text="CAL LO" tap=na
+key    k6     399 226 73 44 text=SAVE tap=cfg.save

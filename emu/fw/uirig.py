@@ -111,16 +111,17 @@ def power_key(s, secs, after=0.5):
 
 # ---------------------------------------------------------------- touch targets (main/firmware/ui/*.LAY: the centre of a widget)
 def centre(x, y, w, h): return x + w // 2, y + h // 2
-KEYS6 = [centre(4, 238, 75, 32), centre(83, 238, 75, 32), centre(162, 238, 75, 32), centre(241, 238, 75, 32), centre(320, 238, 75, 32), centre(399, 238, 77, 32)]
+# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): every key row y 226..270 (44 px), 8 px margins, 6 px gaps; the old centres stay inside
+KEYS6 = [centre(8, 226, 72, 44), centre(86, 226, 72, 44), centre(164, 226, 72, 44), centre(242, 226, 72, 44), centre(320, 226, 73, 44), centre(399, 226, 73, 44)]
 # 20261216v04 (owner: no MENU / SCOPE soft keys on the home screens - the physical MENU and M.SCOPE keys are just below them): the
-# home screens' key rows y 236..271 (36 px), spread over the width with 4 px margins and gaps
-HOME_Y, HOME_H = 236, 36
-def _home_row(ws): return [centre(4 + sum(ws[:i]) + 4 * i, HOME_Y, w, HOME_H) for i, w in enumerate(ws)]
-DUAL4 = _home_row([115, 115, 115, 115])             # DUAL: BAND MODE M<>S XVTR
-ANALOG5 = _home_row([91, 91, 91, 91, 92])           # ANALOG: BAND MODE FILTER XVTR METER
-SCOPE5 = _home_row([91, 91, 91, 91, 92])            # SCOPE: BAND MODE FILTER SPAN MAIN
+# home screens' key rows (20261218: y 226..270, 44 px), spread over the width with 8 px margins and 6 px gaps
+HOME_Y, HOME_H = 226, 44
+def _home_row(ws): return [centre(8 + sum(ws[:i]) + 6 * i, HOME_Y, w, HOME_H) for i, w in enumerate(ws)]
+DUAL4 = _home_row([111, 111, 111, 111])             # DUAL: BAND MODE M<>S XVTR
+ANALOG5 = _home_row([88, 88, 88, 88, 88])           # ANALOG: BAND MODE FILTER XVTR METER
+SCOPE5 = _home_row([88, 88, 88, 88, 88])            # SCOPE: BAND MODE FILTER SPAN MAIN
 def menu_key(s, **kw): key(s, K_MENU, **kw)         # (the MENU soft key is gone from the home screens: the physical key)
-MENU_TILE = [centre(2 + 119 * (g % 4), 30 + 51 * (g // 4), 116, 48) for g in range(15)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13, Spots 14)
+MENU_TILE = [centre(8 + 117 * (g % 4), 28 + 50 * (g // 4), 111, 44) for g in range(15)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13, Spots 14)
 # 20261218 home screen B (main/firmware/ui/MAIN.LAY, BAND.LAY, MODE.LAY, FILTER.LAY): no key row; the amber MHz digits = BAND sheet, two value chips
 MAIN_BANDT = (24, 50)                               # the band target ("7" of 7.074.000: x 8..39, the frequency y 22..73)
 MAIN_MODE, MAIN_FIL = centre(336, 26, 64, 44), centre(404, 26, 64, 44)
@@ -128,19 +129,19 @@ BAND_TILE = [centre(8 + 94 * (b % 5), 84 + 47 * (b // 5), 88, 44) for b in range
 MODE_TILE = [centre(8 + 117 * (m % 4), 84 + 63 * (m // 4), 111, 57) for m in range(11)]   # MODE.LAY (20261218: 4 x 3, tile 10 = USB-D)
 DG_PAGE = 10                                                                              # DGMODE.LAY tiles a page (20261218: paged, MORE key k4)
 DG_TILE = [centre(8 + 94 * (m % 5), 40 + 93 * (m // 5), 88, 87) for m in range(DG_PAGE)]   # DGMODE.LAY (20261218): the 10 tiles of the page shown
-DG_PAGEKEY = centre(320, 238, 156, 32)                                                    # DGMODE.LAY k4: MORE n/2 = the next page
+DG_PAGEKEY = centre(320, 226, 152, 44)                                                    # DGMODE.LAY k4: MORE n/2 = the next page
 DG_N = 19                                                                                 # decoders in the picker: FT8 .. MFSK | DSC POCSAG AX.25 RTTY NAVTEX ACARS PSK SSTV WEFAX
 # DG_IDX: the picker index of a decoder (dg.h DG_* - DG_FT8)
 DG_IDX = dict(FT8=0, FT4=1, WSPR=2, JT4=3, PI4=4, Q65=5, CW=6, OLIVIA=7, CONTESTIA=8, MFSK=9, DSC=10, POCSAG=11, AX25=12,
               RTTY=13, NAVTEX=14, ACARS=15, PSK=16, SSTV=17, WEFAX=18)
 DG_SUB = [centre(8 + 94 * (i if i < 3 else i - 3 if i < 7 else i - 7), 30 + 68 * (0 if i < 3 else 1 if i < 7 else 2), 88, 62) for i in range(12)]   # DGSUB.LAY (v27): 15A-C 30A-D 60A-E
-DG_MODEKEY = centre(83, 238, 75, 32)                                                                   # DIGI.LAY k2: the decoder picker     # LSB USB CW CW-R RTTY / RTTY-R AM FM WFM DV
+DG_MODEKEY = centre(86, 226, 72, 44)                                                                   # DIGI.LAY k2: the decoder picker     # LSB USB CW CW-R RTTY / RTTY-R AM FM WFM DV
 FIL_TILE = [centre(8 + 157 * f, 84, 150, 180) for f in range(3)]                         # FIL1 FIL2 FIL3
-def list_row(k, x=300): return x, 32 + 40 * k + 20              # GROUP / CHOICE: list y 32, 5 rows of 40 px (x: right two thirds = +)
-EDIT_INC, EDIT_DEC, EDIT_OK, EDIT_CANCEL = centre(326, 114, 150, 112), centre(4, 114, 150, 112), centre(244, 238, 232, 32), centre(4, 238, 232, 32)
-CHOICE_OK, CHOICE_CANCEL = centre(326, 238, 150, 32), centre(4, 238, 152, 32)
+def list_row(k, x=300): return x, 28 + 39 * k + 19              # GROUP / CHOICE: list y 28, 5 rows of 39 px (x: right two thirds = +)
+EDIT_INC, EDIT_DEC, EDIT_OK, EDIT_CANCEL = centre(322, 104, 150, 116), centre(8, 104, 150, 116), centre(243, 226, 229, 44), centre(8, 226, 229, 44)
+CHOICE_OK, CHOICE_CANCEL = centre(359, 226, 111, 44), centre(8, 226, 111, 44)
 MAIN_FREQ, MAIN_METER, MAIN_SCOPE = centre(8, 22, 324, 52), centre(8, 80, 120, 48), (0, 128, 480, 130)
-FREQ_PAD = {c: centre(240 + 59 * cx, 28 + 51 * cy, 55, 47) for cy, line in enumerate(("789M", "456K", "123D", ".0CE")) for cx, c in enumerate(line)}
+FREQ_PAD = {c: centre(236 + 60 * cx, 28 + 50 * cy, 54, 44) for cy, line in enumerate(("789M", "456K", "123D", ".0CE")) for cx, c in enumerate(line)}
 
 
 # ---------------------------------------------------------------- pixels: the LCD front buffer, PNG files (stdlib only)
@@ -215,8 +216,8 @@ def diff_picture(want, got, mask=()):
 
 
 # ---------------------------------------------------------------- M4: CHOICE / GROUP keys (the text editor by MULTI: replaced by the keyboard, v04)
-CHOICE_OK = centre(326, 238, 150, 32)                                                                                  # CHOICE.LAY
-GROUP_NEXT = centre(162, 238, 75, 32); GROUP_PREV = centre(83, 238, 75, 32)                                            # GROUP.LAY
+CHOICE_OK = centre(359, 226, 111, 44)                                                                                  # CHOICE.LAY
+GROUP_NEXT = centre(164, 226, 72, 44); GROUP_PREV = centre(86, 226, 72, 44)                                            # GROUP.LAY
 
 
 # ---------------------------------------------------------------- 20261216v04: the on-screen keyboard of the MENU text fields (main/firmware/ui/KBD.LAY)

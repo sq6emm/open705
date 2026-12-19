@@ -514,7 +514,7 @@ def cfg_copy(text, seq=1, flags=1):
     import zlib
     t = text.encode(); h = struct.pack("<4sBBHI", b"O7CF", 1, flags, len(t), seq)
     return h + struct.pack("<I", zlib.crc32(h + t)) + t + b"\xff" * (0x800 - 16 - len(t))
-XROW = {k: U.centre(160, 30 + 25 * i, 316, 23) for i, k in enumerate(("name", "if", "rf", "lo", "err", "txd", "tx", "pwr"))}   # XVTR.LAY value cells
+XROW = {k: U.centre(160, 28 + 24 * i, 312, 22) for i, k in enumerate(("name", "if", "rf", "lo", "err", "txd", "tx", "pwr"))}   # XVTR.LAY value cells
 def kbd_num(s, text):
     """the open numeric keyboard: CLR, then the digits (and '-') typed on the 123 page"""
     U.tap(s, *U.KBD_SHOW); U.kbd_type(s, text)

@@ -2,11 +2,13 @@
 # 10 tiles a page (the decoder in use marked; 20261218: paged, MORE = the next page - 19 decoders on 2 pages: FT8 .. MFSK, then DSC POCSAG AX.25
 # RTTY NAVTEX ACARS PSK SSTV WEFAX). Tap = that decoder and back to DIGI (the new decoder starts there); MODE again, EXIT = closed;
 # MULTI moves, push = take. Q65's tile shows the period / submode in use, RTTY's the profile, NAVTEX's NAVTEX / SITOR-B (changed on the DIGI header label).
+# 20261219 (UI consistency): the DIGI header; the MODE key stays where it is on DIGI, marked as open (shade, accent ring and caption)
+# as the home screen's chip of an open sheet; MORE on the key-row grid (x 320..472)
 screen DGMODE
-label  dgm    4   0  58 22 bind=dg.mode fg=accent font=small
-label  frq    64  0  122 22 bind=dg.freq font=small
-label  inf    186 0  170 22 bind=dg.info fg=dim font=small
-label  utc    356 0  120 22 bind=dg.utc align=r font=small
+label  dgm    8   0  56 22 bind=dg.mode fg=accent font=small
+label  frq    66  0  120 22 bind=dg.freq font=small
+label  inf    188 0  166 22 bind=dg.info fg=dim font=small
+label  utc    356 0  116 22 bind=dg.utc fg=dim align=r font=small
 sep    s1     0   22 480 1
 tile   d0    8   40  88  87 bind=dg.tile:0 bg=sel bd=none style=chip tap=dg.set:0
 tile   d1    102 40  88  87 bind=dg.tile:1 bg=sel bd=none style=chip tap=dg.set:1
@@ -18,5 +20,5 @@ tile   d6    102 133 88  87 bind=dg.tile:6 bg=sel bd=none style=chip tap=dg.set:
 tile   d7    196 133 88  87 bind=dg.tile:7 bg=sel bd=none style=chip tap=dg.set:7
 tile   d8    290 133 88  87 bind=dg.tile:8 bg=sel bd=none style=chip tap=dg.set:8
 tile   d9    384 133 88  87 bind=dg.tile:9 bg=sel bd=none style=chip tap=dg.set:9
-key    k2     83  238 75 32 text= bind=dg.mode tap=sheet:DGMODE
-key    k4     320 238 156 32 text= bind=dg.page tap=dg.page
+key    k2     86  226 72 44 text= bind=dg.mode bg=shade bd=accent fg=accent tap=sheet:DGMODE
+key    k4     320 226 152 44 text= bind=dg.page tap=dg.page

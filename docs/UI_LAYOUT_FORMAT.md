@@ -77,6 +77,18 @@ screen MAIN                                   (optional; the file name decides t
 | `style=ctx` | key: the context key |
 | `style=chip` / `groups` / `stack` / `3d` / `fil` | 20261218, home screen B: `chip` a value chip (key) or sheet tile (tile), radius 6, the selected one accent on shade; `groups` a `freq` at 1 Hz in groups of three, 52 px below 1 GHz / 44 px from 1 GHz, Hz group 34 / 28 px dim, the digits left of the kHz group amber - its `tap=` acts there, the kHz / Hz digits set the step; `stack` a `meter` as its value (S units only) over a 72 px bar; `3d` a `scope` that is always the 3D surface, the tuned frequency a marked column; `fil` a filter tile with its pass band to scale |
 
+**The common style (20261218, docs/UI_CONSISTENCY.md).**
+- Every `key`, `tile` and `list` row is drawn as the home screen's chip: radius 6, `sel` fill (the default `bg=`), no frame unless
+  `bd=` is given. A caption is bold: 19 px, or 14 px bold when it does not fit or `font=label`. The keys of one row share one size.
+- One state mark everywhere:
+  - in use / open / `on=`: `shade` fill, a 2 px accent ring, the caption in the accent;
+  - MULTI selection: a 1 px dim ring;
+  - `style=ctx`: the caption in the accent, no ring.
+- A `label` with `bd=` is a field: rounded, the text inset 6 px.
+- `style=chip` on a key now only means that the chip picks its own caption size (the home screen's value chips). On a tile it means
+  the sheet-tile text layout.
+- The grid: 8 px margins, 6 px gaps; header y 0..22 with a rule at y 22; key rows y 226..270 (44 px).
+
 ### Binds
 
 | bind | shows |

@@ -1,27 +1,29 @@
 # 04 Menu - docs/ui_ref/Menu.dc.html halved: the setting groups as tiles (tap = open; MULTI = select, push = open); M4: 13 groups in a 4 x 4 grid (WLAN, Bluetooth); 20261218: 14 (Time), 15 (Spots)
+# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): the common grid - header y 0..22 (title 14 px accent at x 8, info 11 px dim right
+# to x 472, rule at y 22), content y 28..222 on 8 px margins and 6 px gaps (4 columns x 8 / 125 / 242 / 359, 111 wide), the key row
+# y 226..270 (44 px, as the home screen's chips; 6 columns x 8 / 86 / 164 / 242 / 320 / 399); tiles and keys are chips (shared code)
 screen MENU
-label  title  0   0  140 26 text=MENU fg=accent font=big tap=back
-label  saved  140 0  336 26 bind=saved fg=dim align=r
-sep    s1     0   26 480 1
-tile   g0    2   30  116 48 bind=menu.tile:0 tap=group.open:0
-tile   g1    121 30  116 48 bind=menu.tile:1 tap=group.open:1
-tile   g2    240 30  116 48 bind=menu.tile:2 tap=group.open:2
-tile   g3    359 30  116 48 bind=menu.tile:3 tap=group.open:3
-tile   g4    2   81  116 48 bind=menu.tile:4 tap=group.open:4
-tile   g5    121 81  116 48 bind=menu.tile:5 tap=group.open:5
-tile   g6    240 81  116 48 bind=menu.tile:6 tap=group.open:6
-tile   g7    359 81  116 48 bind=menu.tile:7 tap=group.open:7
-tile   g8    2   132 116 48 bind=menu.tile:8 tap=group.open:8
-tile   g9    121 132 116 48 bind=menu.tile:9 tap=group.open:9
-tile   g10   240 132 116 48 bind=menu.tile:10 tap=group.open:10
-tile   g11   359 132 116 48 bind=menu.tile:11 tap=group.open:11
-tile   g12   2   183 116 48 bind=menu.tile:12 tap=group.open:12
-tile   g13   121 183 116 48 bind=menu.tile:13 tap=group.open:13
-tile   g14   240 183 116 48 bind=menu.tile:14 tap=group.open:14
-sep    s2     0   234 480 1
-key    k1     4   238 75 32 text=BACK tap=back
-key    k2     83  238 75 32 text=SAVE tap=cfg.save
-key    k3     162 238 75 32 text=THEME tap=theme.next
-key    k4     241 238 75 32 text=BAND tap=screen:BAND
-key    k5     320 238 75 32 text=XVTR tap=screen:XVTR
-key    k6     399 238 77 32 text=F-INP tap=freq.entry
+label  title  8   0  200 22 text=MENU fg=accent tap=back
+label  saved  208 0  264 22 bind=saved fg=dim align=r font=small
+sep    s1     0   22 480 1
+tile   g0    8   28  111 44 bind=menu.tile:0 tap=group.open:0
+tile   g1    125 28  111 44 bind=menu.tile:1 tap=group.open:1
+tile   g2    242 28  111 44 bind=menu.tile:2 tap=group.open:2
+tile   g3    359 28  111 44 bind=menu.tile:3 tap=group.open:3
+tile   g4    8   78  111 44 bind=menu.tile:4 tap=group.open:4
+tile   g5    125 78  111 44 bind=menu.tile:5 tap=group.open:5
+tile   g6    242 78  111 44 bind=menu.tile:6 tap=group.open:6
+tile   g7    359 78  111 44 bind=menu.tile:7 tap=group.open:7
+tile   g8    8   128 111 44 bind=menu.tile:8 tap=group.open:8
+tile   g9    125 128 111 44 bind=menu.tile:9 tap=group.open:9
+tile   g10   242 128 111 44 bind=menu.tile:10 tap=group.open:10
+tile   g11   359 128 111 44 bind=menu.tile:11 tap=group.open:11
+tile   g12   8   178 111 44 bind=menu.tile:12 tap=group.open:12
+tile   g13   125 178 111 44 bind=menu.tile:13 tap=group.open:13
+tile   g14   242 178 111 44 bind=menu.tile:14 tap=group.open:14
+key    k1     8   226 72 44 text=BACK tap=back
+key    k2     86  226 72 44 text=SAVE tap=cfg.save
+key    k3     164 226 72 44 text=THEME tap=theme.next
+key    k4     242 226 72 44 text=BAND tap=screen:BAND
+key    k5     320 226 73 44 text=XVTR tap=screen:XVTR
+key    k6     399 226 73 44 text=F-INP tap=freq.entry

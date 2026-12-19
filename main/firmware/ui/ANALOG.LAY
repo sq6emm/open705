@@ -1,33 +1,33 @@
 # L1 Analog - docs/ui_ref/AnalogMain.dc.html halved: the needle meter beside the frequency (tap the meter: the next meter)
+# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): the status row of SCOPE (11 px, x 8..472, rule at y 22), the right column to x 472,
+# the scope strip to y 222, the key row y 226..270 (44 px chips, 5 columns x 8 / 102 / 196 / 290 / 384, 88 wide)
 screen ANALOG
-label  mode   4   0  34 22 bind=mode tap=sheet:MODE font=small
-label  fil    38  0  62 22 bind=filter fg=dim tap=fil.next hold=fil.prev font=small
-label  agc    100 0  44 22 bind=agc fg=dim tap=agc.next hold=agc.off font=small
-label  pamp   144 0  70 22 bind=pamp fg=dim on=pre tap=pre hold=att font=small
-label  flags  214 0  60 22 bind=flags on=mute tap=nb hold=nr font=small
-label  vin    274 0  36 22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
-label  iin    312 0  64 22 bind=iin fg=dim align=r tap=meter.sel:8 font=small
-label  utc    378 0  52 22 bind=utc align=r font=small
+label  mode   8   0  46 22 bind=mode tap=sheet:MODE font=small
+label  fil    56  0  60 22 bind=filter fg=dim tap=fil.next hold=fil.prev font=small
+label  agc    118 0  42 22 bind=agc fg=dim tap=agc.next hold=agc.off font=small
+label  pamp   162 0  62 22 bind=pamp fg=dim on=pre tap=pre hold=att font=small
+label  flags  226 0  52 22 bind=flags on=mute tap=nb hold=nr font=small
+label  vin    280 0  36 22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  iin    318 0  58 22 bind=iin fg=dim align=r tap=meter.sel:8 font=small
+label  utc    378 0  48 22 bind=utc fg=dim align=r font=small
 # v12: the TX key (tap = transmit in the receiver's mode / back to receive, hold = TUNE); red while transmitting
-label  tx     430 0  50 22 bind=tx tap=tx hold=tune font=small
+label  tx     428 0  44 22 bind=tx tap=tx hold=tune font=small
 sep    s1     0   22 480 1
-needle n      4   26 280 128
-vfotag vfo    292 30 48 18 bind=vfo tap=vfo.swap hold=vfo.copy
-label  step   346 31 60 16 bind=step fg=dim tap=step.next hold=step.prev font=small
-label  rit    410 31 66 16 bind=rit fg=dim font=small
-freq   f      288 54 192 40 bind=freq.main font=dig_m align=r hold=freq.entry
-label  info   292 100 184 14 bind=info fg=dim font=small tap=vfo.swap
-sep    s2     0   172 480 1
-label  lo     2   173 90 13 bind=scope.lo fg=dim font=small
-label  hdr    92  173 296 13 bind=scope.hdr fg=dim align=c font=small
-label  hi     388 173 90 13 bind=scope.hi fg=dim align=r font=small
-scope  sc     0   186 480 48 spec=30
-sep    s3     0   234 480 1
-# 20261216v04 (owner): no MENU key (the physical MENU key is just below); five keys over the width, 4 x 91 + 92 px, 4 px margins
-# and gaps, y 236..271
-key    k2     4   236 91 36 text=BAND tap=screen:BAND hold=band.stack
+needle n      8   26 272 128
+vfotag vfo    290 30 48 18 bind=vfo tap=vfo.swap hold=vfo.copy
+label  step   344 31 60 16 bind=step fg=dim tap=step.next hold=step.prev font=small
+label  rit    406 31 66 16 bind=rit fg=dim align=r font=small
+freq   f      286 54 186 40 bind=freq.main font=dig_m align=r hold=freq.entry
+label  info   290 100 182 14 bind=info fg=dim font=small tap=vfo.swap
+sep    s2     0   160 480 1
+label  lo     8   161 90 13 bind=scope.lo fg=dim font=small
+label  hdr    98  161 284 13 bind=scope.hdr fg=dim align=c font=small
+label  hi     382 161 90 13 bind=scope.hi fg=dim align=r font=small
+scope  sc     0   174 480 48 spec=30
+# 20261216v04 (owner): no MENU key (the physical MENU key is just below); five keys over the width
+key    k2     8   226 88 44 text=BAND tap=screen:BAND hold=band.stack
 # (owner 2026-12-18) the MODE key shows the mode in use and opens the MODE sheet (as everywhere)
-key    k3     99  236 91 36 text= bind=mode tap=sheet:MODE
-key    k4     194 236 91 36 text=FILTER tap=fil.next hold=fil.prev
-key    k5     289 236 91 36 text=XVTR tap=screen:XVTR style=ctx
-key    k6     384 236 92 36 text=METER tap=meter.next hold=meter.style
+key    k3     102 226 88 44 text= bind=mode tap=sheet:MODE
+key    k4     196 226 88 44 text=FILTER tap=fil.next hold=fil.prev
+key    k5     290 226 88 44 text=XVTR tap=screen:XVTR style=ctx
+key    k6     384 226 88 44 text=METER tap=meter.next hold=meter.style
