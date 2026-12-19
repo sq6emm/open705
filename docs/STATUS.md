@@ -3292,3 +3292,6 @@ other agent's; this goes into the next image).
   main_999ghz differ in the scrolled noise only (deterministic, same scene) and one history-line interval is 160.3 ms against the
   160 ms limit (9.3 lines/s against 9.7 on main; longest main-loop pass 12.85 against 12.31 ms) - the merged features' extra
   main-loop work in the emulator. Goldens NOT regenerated: left to the waterfall / integration owner.
+- main v51 / v52 (FreeDV + codec2) do NOT fit together with this: merged (f3b76af) the link overflowed the 2 MiB image region by
+  22 816 bytes (the 90 % sizecheck would need ~232 KB less). The merge is reverted (c552f77); v07 = main v50 + the features above.
+  To combine them later "revert the revert" and make room (the DATV H.264 module is 260 KB compressed; the FPGA image 397 KB).
