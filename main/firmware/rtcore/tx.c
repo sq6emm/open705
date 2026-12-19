@@ -294,9 +294,11 @@ static struct {
     uint8_t out, in, d[4], note, sent, pend, pend_kb, pend_rsv, key, grp, x_used, air;   /* (air: txair, the aviation band unlocked) */
     volatile uint8_t in_key;                /* key_up / key_fin run (TRAS may be high with the transmitter still idle: the interrupt's guard keeps out) */
     uint16_t dx, dly;                       /* txdelayx (0 = none); the delay of the last key-up (ms) */
+    uint8_t capx, capblk;                   /* 20261219 txcapx (RAM): the transverter's power cap 1..100 % for EVERY key-up (0 = none); capblk: TX refused (profile limit 0) */
     uint32_t t_pend, pend_dly, t_up, t_drop, keys, cancels, t_edge;
 } S = { .out = 1, .in = 1 };
 static const char *const send_gname[4] = { "HF", "50 MHz", "144 MHz", "430 MHz" };
+static uint8_t cap_pct(unsigned p) { return (uint8_t)(S.capx && S.capx < p ? S.capx : p); }   /* 20261219: min(power, txcapx) */
 static unsigned send_grp(uint32_t hz) { return hz < 45000000u ? 0u : hz < 100000000u ? 1u : hz < 300000000u ? 2u : 3u; }
 static unsigned send_delay(uint32_t hz) { S.grp = (uint8_t)send_grp(hz); S.x_used = S.dx != 0; return S.dx ? S.dx : S.d[S.grp]; }
 static void tras_set(int on)
@@ -860,6 +862,7 @@ static int ready(char *why, int cap)        /* the checks before arming and befo
         else snprintf_(why, cap, "TX blocked: %u Hz is outside the radio's range", f);
         return O705_TXR_BAND;
     }
+    if (S.capblk) { snprintf_(why, cap, "TX blocked: transverter profile power limit 0"); return O705_TXR_BAND; }   /* 20261219: txcapx=block, every source */
     if (!rx_running() || !ifd_alive()) { snprintf_(why, cap, "the receiver is not running"); return O705_TXR_STATE; }
     if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN18T + 25U", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
     if (!hmi_sub_ok || sub_link_dead() || sub_fw_open != 1 || rx_sub_version() < SUB_OPEN_V2) {     /* 20261218v13: cached (rx.c) */ snprintf_(why, cap, "the sub-CPU is not the open firmware 2.00 or later"); return O705_TXR_SUBCPU; }
@@ -878,7 +881,7 @@ static int key_fail(int reason, const char *why)
 }
 static int key_up_a(void);
 static int key_fin_a(void);
-static int key_up(void) { int r; S.in_key = 1; r = key_up_a(); S.in_key = 0; return r; }      /* 20261218v29: (the interrupt's TRAS guard keeps out) */
+static int key_up(void) { int r; X.pct = cap_pct(X.pct); S.in_key = 1; r = key_up_a(); S.in_key = 0; return r; }   /* (20261219: txcapx at every key-up) */      /* 20261218v29: (the interrupt's TRAS guard keeps out) */
 static int key_fin(void) { int r; S.in_key = 1; r = key_fin_a(); S.in_key = 0; return r; }
 static int key_up_a(void)
 {
@@ -1457,9 +1460,9 @@ int tx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
         if (!X.enable) { *detail = O705_TXR_BAN; X.reason = O705_TXR_BAN; X.dirty = 1; return O705_EDENIED; }
         if (a->mode != TXMODE_TUNE && mode_code(a->mode, 0) < 0) { *detail = O705_TXR_STATE; return O705_ERANGE; }    /* v12: TUNE, USB, LSB, CW, CW-R, AM, FM */
         if (X.st == 2) {                                            /* while transmitting: the power (and the break-in delay) only */
-            X.pct = a->power_max_pct; if (a->mode == X.mode) X.bkin_ms = 10u * a->rsv[0]; if (X.hw == HW_KEYED) retune_power(); return O705_OK;   /* (20261218v29: in the TX delay the drive is not set: key_fin takes X.pct) */
+            X.pct = cap_pct(a->power_max_pct); if (a->mode == X.mode) X.bkin_ms = 10u * a->rsv[0]; if (X.hw == HW_KEYED) retune_power(); return O705_OK;   /* (20261218v29: in the TX delay the drive is not set: key_fin takes X.pct) */
         }
-        X.arm_lo = a->band_lo_hz; X.arm_hi = a->band_hi_hz; X.mode = a->mode; X.pct = a->power_max_pct; X.bkin = a->rsv[0];
+        X.arm_lo = a->band_lo_hz; X.arm_hi = a->band_hi_hz; X.mode = a->mode; X.pct = cap_pct(a->power_max_pct); X.bkin = a->rsv[0];
         X.bkin_ms = (a->mode == O705_MODE_CW || a->mode == O705_MODE_CWR) ? 10u * a->rsv[0] : 0u;
         if (a->mode != TXMODE_TUNE && a->mode != X.rx_mode) { *detail = O705_TXR_STATE; X.reason = O705_TXR_STATE; X.dirty = 1; log_printf("tx: ARM refused: mode %u, the receiver is in mode %u", a->mode, X.rx_mode); return O705_EDENIED; }
         if ((r = ready(why, sizeof why))) { *detail = r; X.reason = (uint8_t)r; X.dirty = 1; log_printf("tx: ARM refused: %s", why); return O705_EDENIED; }
@@ -1567,6 +1570,18 @@ int tx_setting(const char *kv, int put_, char *out, int cap)
             if (!n || (x && (x < 10u || x > TXD_X_MAX))) return -O705_ERANGE;
             if (x != S.dx) log_printf("tx: transverter TX delay (txdelayx) %u ms%s", x, x ? "" : " (none: the band's)");
             S.dx = (uint16_t)x;
+            return 1;
+        }
+        if (!strncmp(kv, "txcapx", 6) && (kv[6] == '=' || !kv[6])) {   /* 20261219: the transverter power cap (RAM, the application sets it with the TRV band) */
+            uint32_t x = 0; const char *s = kv + 7; int n = 0;
+            if (!put_) { if (S.capblk) snprintf_(out, cap, "txcapx=block"); else snprintf_(out, cap, "txcapx=%u", S.capx); return 1; }
+            if (!kv[6]) return -O705_ERANGE;
+            if (!strcmp(s, "block")) { if (!S.capblk) log_printf("tx: transverter power cap: TX blocked (profile power limit 0)"); S.capblk = 1; S.capx = 0; return 1; }
+            for (; *s; s++, n++) { if (*s < '0' || *s > '9' || n > 2) return -O705_ERANGE; x = x * 10u + (uint32_t)(*s - '0'); }
+            if (!n || x > 100u) return -O705_ERANGE;
+            if (x != S.capx || S.capblk) log_printf("tx: transverter power cap (txcapx) %u %%%s", x, x ? " for every key-up" : " (none)");
+            S.capx = (uint8_t)x; S.capblk = 0;
+            if (x && X.pct > x) { X.pct = (uint8_t)x; if (X.hw == HW_KEYED) retune_power(); }   /* (keyed: down at once) */
             return 1;
         }
     }

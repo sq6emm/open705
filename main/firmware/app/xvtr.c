@@ -29,6 +29,8 @@
 int xvtr_act = -1, xvtr_txd_sent = -1;
 static struct rad_vfo reg[4];              /* the TRV bands' registers (hz = the IF dial; 0 = never used) */
 static uint32_t txd_seq; static int txd_refused_said;
+int xvtr_cap_sent = -2;                    /* 20261219: the last txcapx sent (-2 never, -1 block, 0 none, 1..100 %) */
+static uint32_t cap_seq; static int cap_refused_said;
 
 int xvtr_ok(int p)
 {
@@ -74,8 +76,24 @@ static void txd_put(int ms)                 /* SETTINGS_PUT txdelayx (the RT-cor
     app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, &txd_seq);
     xvtr_txd_sent = ms;
 }
+static int cap_of(int p)                   /* the profile's power limit as the RT-core's cap: % of 10 W (1 % = 100 mW, rounded down); 0 mW (or < 100 mW) = block */
+{
+    int c = ui_xv[p].pwr_mw / 100;
+    return c < 1 ? -1 : c > 100 ? 100 : c;
+}
+static void cap_put(int v)                 /* SETTINGS_PUT txcapx (the RT-core's, live): every key-up from any source (CI-V / USB / BT too) is capped */
+{
+    char kv[O705_SETTING_MAX];
+    if (v == xvtr_cap_sent) return;
+    memset(kv, 0, sizeof kv);
+    if (v < 0) snprintf_(kv, (int)sizeof kv, "txcapx=block"); else snprintf_(kv, (int)sizeof kv, "txcapx=%d", v);
+    app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, &cap_seq);
+    xvtr_cap_sent = v;
+}
+void xvtr_cap_sync(void) { if (xvtr_act >= 0) cap_put(cap_of(xvtr_act)); }   /* (every key-up of the application: the cap of the profile as it is now) */
 void xvtr_ack(uint32_t seq, int status)
 {
+    if (cap_seq && seq == cap_seq && status != O705_OK && !cap_refused_said) { cap_refused_said = 1; log_printf("xvtr: txcapx refused (status %d): this RT-core has no transverter power cap", status); }
     if (!txd_seq || seq != txd_seq || status == O705_OK) return;
     if (!txd_refused_said) { txd_refused_said = 1; log_printf("xvtr: txdelayx refused (status %d): this RT-core has no transverter TX delay", status); }
 }
@@ -85,7 +103,7 @@ void xvtr_activate(int p)
     if (p < 0) {
         if (xvtr_act < 0) return;
         log_printf("xvtr: TRV %s left", ui_xv[xvtr_act].name);
-        xvtr_act = -1; rad_disp_off = 0; txd_put(0);
+        xvtr_act = -1; rad_disp_off = 0; txd_put(0); cap_put(0);
         rad_tx_power_changed();
         rad_ui_mark();
         return;
@@ -95,7 +113,7 @@ void xvtr_activate(int p)
     r = reg[p];
     if (!r.hz) { r.hz = ui_xv[p].if_khz * 1000u; r.mode = MIF_USB; r.fil = (uint8_t)rad_fil; }   /* (first use: the RF of the profile, USB) */
     rad_goto_vfo(&r);                       /* (its note_band stores into reg[p]: xvtr_act is set) */
-    txd_put(ui_xv[p].txdelay_ms);
+    txd_put(ui_xv[p].txdelay_ms); cap_put(cap_of(p));
     rad_tx_power_changed();
     log_printf("xvtr: TRV %s active: IF %u Hz, offset %d kHz", ui_xv[p].name, rad_hz, (int)(rad_disp_off / 1000));
     rad_say("TRV %s", ui_xv[p].name);
@@ -107,7 +125,7 @@ int xvtr_resume(int p)
     struct rad_vfo cur = { rad_hz, (uint8_t)rad_mode, (uint8_t)rad_fil };
     if (!xvtr_ok(p)) return -1;
     xvtr_act = p; rad_disp_off = xvtr_offset_hz(p); reg[p] = cur;
-    txd_put(ui_xv[p].txdelay_ms);
+    txd_put(ui_xv[p].txdelay_ms); cap_put(cap_of(p));
     rad_tx_power_changed();
     log_printf("xvtr: TRV %s resumed from the stored state: IF %u Hz", ui_xv[p].name, rad_hz);
     rad_ui_mark();
@@ -118,7 +136,7 @@ void xvtr_sync(void)
     if (xvtr_act < 0) return;
     if (!xvtr_ok(xvtr_act)) { xvtr_activate(-1); return; }   /* (the profile is no band any more: the dial stays, shown as it is) */
     rad_disp_off = xvtr_offset_hz(xvtr_act);
-    txd_put(ui_xv[xvtr_act].txdelay_ms);
+    txd_put(ui_xv[xvtr_act].txdelay_ms); cap_put(cap_of(xvtr_act));
     rad_tx_power_changed();
     rad_ui_mark();
 }

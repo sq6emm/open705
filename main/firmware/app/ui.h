@@ -501,6 +501,7 @@ void xvtr_activate(int p);                  /* p >= 0: that TRV band (its own re
 void xvtr_sync(void);                       /* a profile edited: the display offset and txdelayx again (a profile no band any more: left) */
 int  xvtr_txdelay_ms(void);                 /* the active profile's TX delay, ms (0 = none active / off) */
 int64_t xvtr_offset_hz(int p);              /* displayed (RF) = radio dial + this */
+void xvtr_cap_sync(void);                  /* 20261219: txcapx = the active profile's limit now (sent before every key-up of the application) */
 const char *xvtr_tx_refusal(void);          /* 0 = TX allowed; else why not (the active profile's power limit) */
 int  xvtr_tx_pct(int pct);                  /* the RF power % capped by the active profile's power limit */
 int  xvtr_band_cur(void);                   /* the BAND sheet index in use: XVTR_BAND0 + p while active, else rad_band */
