@@ -18,7 +18,6 @@ label  sql    160 78  150 26 bind=fdv:6 on=fdv:6
 label  foff   312 78  160 26 bind=fdv:10 fg=dim
 label  ber    8   108 464 26 bind=fdv:4
 label  txtx   8   138 464 26 bind=fdv:7 fg=dim
-label  cpu    8   168 464 22 bind=fdv:8 fg=dim font=small
 label  msg    8   200 464 16 bind=msg fg=accent font=small
 key    k1     8   226 72 44 text=BACK tap=back
 key    k2     86  226 72 44 text=MODE tap=sheet:MODE
