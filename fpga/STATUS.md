@@ -485,6 +485,39 @@ rbt_ck_dv 13.8 ns), pin check PASS. `sim/test_dvboot.py` 17 / 17, `sim/run_all.s
 OWN20W (wide IQ, 97 % LE) touch the same version word and need a refit with this module; the buffer could shrink to 2 KiB
 (`P_DVB_AW` 11, 2 M9K) if M9K become short - the phase-1 program is 2702 bytes.
 
+## OWN22A / OWN22AT (2026-12-19, VERSION 0x46441708): ONE image - RDS + wide IQ + the DV-DSP boot buffer
+
+The session image of fw 20261219v07 (`docs/RADIO_SESSION_FPGA.md`): OWN20WT (OWN19 RDS in WFM + wide IQ receive / transmit
+samples) merged with OWN21E's `dvboot.v`. Changes besides the merge:
+- **The DV boot buffer's words moved from `AB` / `AC` to `AD` / `AE`** (`P_DVB_OPCODE` / `P_DVB_DATA`): OWN20W and OWN21E had
+  both claimed AB / AC (wide IQ receive / transmit samples there). `rtcore/dvdsp.c`, `rx.c` (allow-list, `rx_fpga_word`),
+  `sim/tb_dvboot.sv`, `emu/fw/test_fw_dvdsp.py` follow. Same format otherwise (`AD 0f 00 00`, `AE 0a aa dd`).
+- **`cic_var.v` (the scope's variable CIC, 5 621 LE / 4 800 registers in the merged fit)**: its two rings (integrators and
+  combs, 2 x 20 x 102 bits) lost their synchronous clear, so Quartus maps them to M9K shift registers (altshift_taps; 50 of 66 M9K in all);
+  the clear is carried by a valid bit per entry (an entry not written since the clear reads 0, as the zeroed register did).
+  Bit-exact (`test_scope_wide.py`, `test_top.py`, `test_chains.py` unchanged and green).
+- Two clk64 critical paths of the 99 % fit cut: `cic_var` output (shift -> round -> clamp) gets one more register (the scope
+  frame comes one clock later; values unchanged); `wfm_rx` RDS mixer: the negation of the Q product moved from the multiply
+  stage into the rounding (`mq = (65536 - ps) >>> 17`, bit for bit the old `(-ps + 65536) >>> 17`).
+- The DV buffer stays 4 KiB (4 M9K): program 1.2 (`O705DV12.BIN`) is 2 874 bytes, more than the 2 KiB once proposed; LE, not
+  M9K, was the limit.
+
+Before these changes the plain merge fitted at **24 476 LE (99.4 %)**, setup slack +0.344 ns with the default seed, but
+seeds 2 / 3 / 4 missed timing (-0.783 / -0.154 / -0.114 ns at cic_var `ts -> i_out` and wfm_rx `rd_lut -> ps`). After:
+
+| Image | Seed | Bytes | CRC-32 | Logic | M9K | clk64 setup / hold slack (slow 100 C) | worst hold (fast -40 C) |
+|---|---|---|---|---|---|---|---|
+| OWN22AT (IC705_TX) | default | 396 896 | 9565d86d | 21 495 LE (87 %) | 50 / 66 | +2.362 / +0.217 ns | +0.184 ns |
+| OWN22AT | 2 | | | 21 508 LE | 50 / 66 | +1.872 / +0.259 ns | +0.217 ns |
+| OWN22AT | 3 | | | 21 514 LE | 50 / 66 | +2.213 / +0.287 ns | +0.235 ns |
+| OWN22AT | 4 | | | 21 525 LE | 50 / 66 | +2.101 / +0.293 ns | +0.239 ns |
+| OWN22A (receive only) | default | 376 140 | 7a5eb902 | 19 363 LE (79 %) | 44 / 66 | +1.882 / +0.295 ns | |
+
+All: 94 / 132 multipliers (TX), adc_dco setup >= +2.13 ns, rbt_ck_dv >= +12.1 ns, dspck >= +28.4 ns, pin check PASS (66 checks
++ self-test 19 / 19). The released file is the default seed (`main/firmware/images/OWN22AT.RBF`, built into fw 20261219v07;
+`OWN22A.RBF` not built in). `sim/run_all.sh`: 14 suites, 361 checks, all PASS (incl. test_wide 41, test_dvboot 18, test_rds 6,
+test_top 46, test_link 57). Never loaded on a radio before the 2026-12-19 session.
+
 ## Modules (`rtl/`)
 
 | File | What |

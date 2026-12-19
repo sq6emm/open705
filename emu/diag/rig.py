@@ -350,7 +350,11 @@ class DMachine(Machine):
                 if self.run(until=lambda: not in_exc(), chunk=1, max_insns=200000) != "until": break
             elif in_span(): self.run(until=lambda: in_exc() or not in_span(), chunk=1, max_seconds=max_seconds)
             else: break
-        regs = [UC_ARM_REG_R0 + i for i in range(13)] + [UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_CPSR]
+        # 20261219v07: the VFP / NEON registers d0-d31 + FPSCR are kept too (as svcemu.Machine.call): the paused code may be in the
+        # middle of float code (softfp: live values in d0-d31, e.g. the DVB-S receiver or the H.264 decoder) and a callee that uses
+        # VFP would clobber them (fw-datv had its own wrapper; it saved them BEFORE the run-out above, i.e. at another point)
+        regs = [UC_ARM_REG_R0 + i for i in range(13)] + [UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_CPSR] + \
+            [UC_ARM_REG_D0 + i for i in range(32)] + [UC_ARM_REG_FPSCR]      # (save[13] = SP, save[15] = CPSR below)
         save = [uc.reg_read(r) for r in regs]; pc = self.pc
         ret = 0x209E0000
         uc.mem_write(ret, struct.pack("<I", 0xEAFFFFFE))          # b .  (ARM: the return address is even)

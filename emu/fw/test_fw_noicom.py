@@ -20,7 +20,7 @@ TESTS = {}
 def test(f): TESTS[f.__name__[2:]] = f; return f
 ok = tb.ok
 ICOM = {0x82EB6EA3: 348812, 0x28D03A6A: 144348}          # ICOM's FPGA bitstream 3.00 / IF-DSP program 3.06 (705E 1.40, IC553)
-OWN = {0xDE6D816B: 391842, 0x1F87ABE6: 129000} if rxrig.TXB else {0x047E888D: 370173, 0xC56BCD3C: 104568}   # M2 TX_BUILD=1: OWN18T + 25S (20261217v09; 25Q 20261217v01..v03; 25O v05..v06; 25M v02..v04; 25K 20261216v01; 25I v06; 25G v04..v05; 25E v03; 25C v02, 25A v23; 23Y v22, 23W v21); else OWN18, 24D
+OWN = {0x9565D86D: 396896, 0xC6861A06: 131424} if rxrig.TXB else {0x047E888D: 370173, 0xC56BCD3C: 104568}   # M2 TX_BUILD=1: OWN18T + 25S (20261217v09; 25Q 20261217v01..v03; 25O v05..v06; 25M v02..v04; 25K 20261216v01; 25I v06; 25G v04..v05; 25E v03; 25C v02, 25A v23; 23Y v22, 23W v21); else OWN18, 24D
 
 
 def ic553_ops(s): return s.board.ic553.cmds + [("gpio", o) for o in getattr(s.board.ic553, "gpio_ops", []) if o != 0]
@@ -58,7 +58,7 @@ def t_lists():
     for crc in ICOM:
         where = [i for i in range(0, len(img) - 3) if img[i:i + 4] == struct.pack("<I", crc) and not lo <= i < hi]
         ok(not where, "ICOM CRC %08x in the image at %s" % (crc, ["%08x" % (0x20100000 + w) for w in where[:4]]), bad)
-    for sym, end, f in (("img_fpga", "img_fpga_end", "OWN19T.RBF" if rxrig.TXB else "OWN18.RBF"), ("img_dsp", "img_dsp_end", "O705RX25U.LDR" if rxrig.TXB else "O705RX24D.LDR")):
+    for sym, end, f in (("img_fpga", "img_fpga_end", "OWN22AT.RBF" if rxrig.TXB else "OWN18.RBF"), ("img_dsp", "img_dsp_end", "O705RX25W.LDR" if rxrig.TXB else "O705RX24D.LDR")):
         a, e = s.syms[sym] - 0x20100000, s.syms[end] - 0x20100000
         data = open(os.path.join(ROOT, "main", "firmware", "images", f), "rb").read()
         ok(img[a:e] == data and zlib.crc32(data) in OWN and OWN[zlib.crc32(data)] == len(data), "%s in the image differs from main/firmware/images" % f, bad)
@@ -78,7 +78,7 @@ def t_icom_refused():
     run", PWRS never rose, the FPGA saw no clock, IC553 nothing"""
     def patch(s):
         a = s.syms["fw_icom"]
-        s.m.uc.mem_write(a, (struct.pack("<II", 0xDE6D816B, 391842) if rxrig.TXB else struct.pack("<II", 0x047E888D, 370173)))
+        s.m.uc.mem_write(a, (struct.pack("<II", 0x9565D86D, 396896) if rxrig.TXB else struct.pack("<II", 0x047E888D, 370173)))
     s = rxrig.session(run=False); bad = []; b = s.board
     patch(s)
     a = rxrig.wait_rx(s)

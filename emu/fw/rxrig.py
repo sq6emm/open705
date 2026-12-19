@@ -18,9 +18,9 @@ import test_fw_boot as tb
 import dsprig
 import test_m_ifdsp as ti
 
-TXB = os.environ.get("FW_TX_BUILD", "1") == "1"             # M2: a TX_BUILD=1 image has the transmit pair OWN19T + 25U (OWN18T until 20261218v31) built in (23S until v19, 23Q until v18)
-OWN18 = open(os.path.join(ROOT, "main", "firmware", "images", "OWN19T.RBF" if TXB else "OWN18.RBF"), "rb").read()
-LDR24B = open(os.path.join(ROOT, "main", "firmware", "images", "O705RX25U.LDR" if TXB else "O705RX24D.LDR"), "rb").read()
+TXB = os.environ.get("FW_TX_BUILD", "1") == "1"             # M2: a TX_BUILD=1 image has the transmit pair OWN22AT + 25W (20261219v07; OWN19T + 25U until 20261218v48, OWN18T until 20261218v31) built in (23S until v19, 23Q until v18)
+OWN18 = open(os.path.join(ROOT, "main", "firmware", "images", "OWN22AT.RBF" if TXB else "OWN18.RBF"), "rb").read()
+LDR24B = open(os.path.join(ROOT, "main", "firmware", "images", "O705RX25W.LDR" if TXB else "O705RX24D.LDR"), "rb").read()
 
 
 def setup_rx(stations=((7075000, -73.0),), sub="open2", after=None):

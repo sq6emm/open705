@@ -14,6 +14,7 @@
 //         -> dcsync.v (modes and dividers). Reset value 0 = all four sync outputs static low
 //   0xAB  (`P_WB_OPCODE) our own word: wide IQ receive, AB mm gg oo (wide_rx.v); reset: off
 //   0xAC  (`P_WT_OPCODE) our own word: wide IQ transmit samples on DFX_TXIF, AC mm gg 00 (duc.v); reset: off
+//   0xAD / 0xAE (`P_DVB_OPCODE / `P_DVB_DATA) our own words: the DV-DSP boot buffer (dvboot.v; AB / AC in OWN21D / OWN21E)
 `include "ic705_params.vh"
 module cmd_snoop (
     input  wire        clk,

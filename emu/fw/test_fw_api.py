@@ -282,12 +282,12 @@ def t_boundary():
     own = set(l.split()[-1] for l in dfn.splitlines() if len(l.split()) == 3)
     syms = sorted(set(l.split()[-1] for l in und.splitlines() if l.strip().startswith("U")) - own)
     allowed = {"api_cmd", "api_event", "api_stream_get", "api_time_ms", "api_sample", "api_lcd_back", "memcpy", "memset", "memmove",
-               "api_utc_get", "api_iq_ring", "api_time_us"} | {x for x in syms if x.startswith("dg_")}     # (M3: main/firmware/dg/dg.h is the decoders' interface of the app)
+               "api_utc_get", "api_iq_ring", "api_time_us"} | {x for x in syms if x.startswith(("dg_", "api_datv_"))}     # (M3: main/firmware/dg/dg.h is the decoders' interface of the app) (20261219: api_datv_* = the DATV screen's direct calls, api/api.h)
     syms_bad = [x for x in syms if x not in allowed and not x.startswith("__aeabi_")]
     res["undefined"] = syms
     ok(syms and not syms_bad, "app objects reference %s" % syms_bad, bad)
     # a planted include must fail the build's own check
-    r = subprocess.run(["sh", "-c", "rm -rf /tmp/fwb && cp -r main/firmware /tmp/fwb && echo '#include \"rt.h\"' >> /tmp/fwb/app/home.c && make -s -C /tmp/fwb boundary"],
+    r = subprocess.run(["sh", "-c", "rm -rf /tmp/fwb && mkdir /tmp/fwb && cp -r main/firmware /tmp/fwb/firmware && cp -r main/h264 /tmp/fwb/h264 && echo '#include \"rt.h\"' >> /tmp/fwb/firmware/app/home.c && make -s -C /tmp/fwb/firmware boundary"],
                        cwd=ROOT, capture_output=True, text=True)
     ok(r.returncode != 0 and "boundary: app/ reaches past main/firmware/api" in r.stdout + r.stderr, "planted include passed `make boundary`: %s" % (r.stdout + r.stderr)[-300:], bad)
     r = subprocess.run(["make", "-s", "-C", "main/firmware", "boundary"], cwd=ROOT, capture_output=True, text=True)

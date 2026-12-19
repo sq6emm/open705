@@ -3,6 +3,21 @@
 Offline only. Nothing has run on a radio. Details: `README.md` (tools, results), `CONTRACT.md`
 (firmware-main against the programs, hardware unknowns).
 
+## 2026-12-19: one program for the session firmware 20261219v07, images 25W / 25X
+
+- 25W (dsp_trxconv, built into fw 20261219v07: 131 424 bytes, crc32 c6861a06) / 25X (dsp_trx: 131 424 bytes, crc32 f2b43d7d) =
+  25U / 25V + `src/wide.inc` (the wide IQ routes 7E 57 / 7E 58, docs/BANDWIDTH.md; the wide branch had built them under the
+  names 25U / 25V) + the receive tone squelch 7E 0B (below; 25Y / 25Z on the PMR446 branch, whose app part is not merged here).
+  One dispatch: `ext_cmd` jumps to `wd_cmd` for every 7E sub-function other than 00 / 04, `wd_cmd` goes on to `tn_cmd` for the rest.
+- `check.sh` cosim txpoll, case span0+stall60 (red on the wide branch "as soon as wide.inc is linked"): the case drew ONE stall
+  sequence and wanted the transmit ring never empty. Measured over 8 stall seeds (new runner option `--stall-seed`): main's 25U
+  reached 0 words left with seed 2, 25W with seeds 0 and 2; all 16 runs had DFX_TXIF word for word and E0000067 bit 31 (SPORT2 A
+  DERR) clear. The boot stream's length (+606 words) moves the frame clock against the fixed stall sequence; nothing of wide.inc
+  runs in the case. The case now runs four seeds and checks what its own comment says it is for ("other SPORTs may underflow;
+  DFX_TXIF must not"): word-for-word output and DERR_A clear; the ring figures are reported. The ring margin stays required in the
+  30 % stall cases and in txw00's slow130 / slow60j (the modelled chip margin). `tools/cosim.py` g_txpoll.
+- `check.sh`: 127 / 127 steps PASS (incl. cosim_txpoll, bt_same, widecheck, tone tsql / dcs / tsqlbudget, rdscheck).
+
 ## 2026-12-18: the receive tone squelch (PMR446, FM repeaters), images 25Y / 25Z
 
 - 25Y (dsp_trxconv, the product image) / 25Z (dsp_trx) = 25U / 25V + extension word `7E 0B hh ll` (CONTRACT.md section 7): in FM the

@@ -444,6 +444,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--aot-gen")) { aot_out = argv[++a]; aot_cover = atof(argv[++a]); prof = true; }
         else if (!strcmp(argv[a], "--kick")) kick = true;
         else if (!strcmp(argv[a], "--slow")) { sr_slow_pct = atol(argv[++a]); if (sr_slow_pct <= 0) { fprintf(stderr, "bad --slow\n"); return 2; } }
+        else if (!strcmp(argv[a], "--stall-seed")) {   /* (25W) another stall sequence: the default one is seed 0 */
+            unsigned long long sd = strtoull(argv[++a], NULL, 0);
+            sr_stall_rng = 0xD1B54A32D192ED03ull ^ (sd * 0x9E3779B97F4A7C15ull);
+            if (!sr_stall_rng) sr_stall_rng = 1;
+        }
         else if (!strcmp(argv[a], "--stall")) { if (sscanf(argv[++a], "%ld:%ld", &sr_stall_p, &sr_stall_max) != 2 || sr_stall_p <= 0 || sr_stall_max <= 0) { fprintf(stderr, "bad --stall\n"); return 2; } }
         else if (!strcmp(argv[a], "--jitter")) { jitter = atol(argv[++a]); jit_rng = 0x9E3779B97F4A7C15ull ^ (uint64_t)jitter; }
         else if (!strcmp(argv[a], "--sprof")) sprof = argv[++a];

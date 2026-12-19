@@ -47,8 +47,8 @@ mode to "SPI master reads a serial flash on SPI_CS0", and those nets end at the 
 **The FPGA answers the boot ROM like a serial flash, from a RAM that the main CPU fills** (`fpga/rtl/dvboot.v`, image
 **OWN21E** = OWN18T + this buffer, TX build; OWN21D in 20261219v02):
 
-- CPU words on RSPI3 (our own opcodes, strict commit like A7 / A8 / AA): `AB 0f 00 00` (f bit 0 = serve, bit 1 = clear the
-  counters), `AC 0a aa dd` (one byte dd at address aaa; ignored while serving). 4 KiB, 4 M9K. OWN21D's `AC d0 d1 d2` at an
+- CPU words on RSPI3 (our own opcodes, strict commit like A7 / A8 / AA; **`AD` / `AE` since OWN22A** (fw 20261219v07: AB / AC are the wide IQ words of OWN20W), AB / AC in OWN21D / OWN21E): `AD 0f 00 00` (f bit 0 = serve, bit 1 = clear the
+  counters), `AE 0a aa dd` (one byte dd at address aaa; ignored while serving). 4 KiB, 4 M9K. OWN21D's `AC d0 d1 d2` at an
   auto-incremented address was not idempotent: `ifd_put` sends a word a second time when HSK0 rises under it (the panorama
   frames run all the time), and one repeated word shifted the rest of the image.
 - C5517 side: READ 03 (+24-bit address), FAST READ 0B, RDSR 05; beyond the buffer reads 00; clocked by RBT_CK_DV itself (no
@@ -60,11 +60,11 @@ mode to "SPI master reads a serial flash on SPI_CS0", and those nets end at the 
   + their sum, 57 serving / last command / bytes sent, 58 last READ address, 59 RBT_CK_DV rising edges; word 14 = MCLK edges.
 
 The firmware (`rtcore/dvdsp.c`, `dvdsp on`): checks that the receiver runs (MCLK and the buffer live in the FPGA) and that the
-running FPGA is this release's (OWN21E), checks the built-in program (CRC-32 / length / 09AA), writes it with `AB 02 0000`
-and one `AC` word per byte, each sent exactly once (`rx_fpga_word` -> `ifd_put_once`, HSK0 flow control, guard `rx_allowed`:
-AB / AC only; our IF-DSP drops both opcodes), **reads the FPGA's count, byte sum and address sum back (A9 read-out,
-`mb_dbg_read`) and releases nothing unless they match the image**, then `AB 01 0000`, releases DRESDD, waits for RDY
-(DSP_DEMP), switches serving off (`AB 00 0000`), sends HELLO.
+running FPGA is this release's (OWN21E), checks the built-in program (CRC-32 / length / 09AA), writes it with `AD 02 0000`
+and one `AE` word per byte, each sent exactly once (`rx_fpga_word` -> `ifd_put_once`, HSK0 flow control, guard `rx_allowed`:
+AD / AE only; our IF-DSP drops both opcodes), **reads the FPGA's count, byte sum and address sum back (A9 read-out,
+`mb_dbg_read`) and releases nothing unless they match the image**, then `AD 01 0000`, releases DRESDD, waits for RDY
+(DSP_DEMP), switches serving off (`AD 00 0000`), sends HELLO.
 
 Start signature of the program (1.2) on DSP_REQ, watched by the firmware from the reset release on (every change with its
 time) and, when RDY does not come within 1.5 s, decoded over 100 ms more:

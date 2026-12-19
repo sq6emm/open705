@@ -70,9 +70,9 @@ def t_start():
     a = rxrig.app_state(s); log = s.ram_log()
     ok(a["rx_status"] == F.OK and a["rx"] == F.RX_RUNNING, "app: %s" % a, bad)
     ok(a["flags"] & 0x10 and not a["flags"] & 0x01 and a["hz"] == 7074000 and a["band"] == 4 and a["filter"] == 2 and a["mode"] == F.MODE["USB"], "state %s" % a, bad)
-    ok(fb.fpga.design == "icom" and fb.fpga.conf_done and fb.fpga.clocks == (391842 if rxrig.TXB else 370173), "FPGA: %s %s %s" % (fb.fpga.design, fb.fpga.conf_done, fb.fpga.clocks), bad)
+    ok(fb.fpga.design == "icom" and fb.fpga.conf_done and fb.fpga.clocks == (396896 if rxrig.TXB else 370173), "FPGA: %s %s %s" % (fb.fpga.design, fb.fpga.conf_done, fb.fpga.clocks), bad)
     ok("boot stream accepted: 104568 bytes" in " ".join(t for k, t in fb.trace if k == "sharc") or b.sharc.n >= 104568, "SHARC: %s" % [t for k, t in fb.trace if k == "sharc"][-3:], bad)
-    ok(("images: open705 FPGA OWN19T 391842 bytes crc32 de6d816b, open705 IF-DSP 25U 129000 bytes crc32 1f87abe6" if rxrig.TXB else "images: open705 FPGA OWN18 370173 bytes crc32 047e888d, open705 IF-DSP 24D 104568 bytes crc32 c56bcd3c") in log, "images line", bad)   # M2: TX_BUILD=1 = the transmit pair
+    ok(("images: open705 FPGA OWN22AT 396896 bytes crc32 9565d86d, open705 IF-DSP 25W 131424 bytes crc32 c6861a06" if rxrig.TXB else "images: open705 FPGA OWN18 370173 bytes crc32 047e888d, open705 IF-DSP 24D 104568 bytes crc32 c56bcd3c") in log, "images line", bad)   # M2: TX_BUILD=1 = the transmit pair
     ok(b.sub.fp_words[-1:] == [7074000] and b.sub.lo[-1:] == [0], "tuning: %s %s" % (b.sub.fp_words, b.sub.lo), bad)
     ok(any(f[1] == "rf" and f[2] == bytes.fromhex("001d4c4832") for f in b.rfbus.frames), "40 m RF frame missing: %s" % [f[2].hex() for f in b.rfbus.frames if f[1] == "rf"][-3:], bad)
     p = b.ifdsp.p

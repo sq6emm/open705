@@ -335,7 +335,7 @@ IF-DSP (`dsp/check.sh`, 122 steps): all pass except **`cosim_txpoll`, case span0
 stall: "ring + buffer empty 1" where 0 is wanted). On main the case passes with 2 words to spare; in this branch it fails
 as soon as `wide.inc` is linked in, even when nothing calls it - a longer boot stream shifts the phase of the injected stalls.
 It is not caused by anything the new code executes, but it is red and the coordinator should know that this case decides on
-program length. The link fuzzer found the first transmit-route key (8 bits) once in a random 7E word; the key is 16 bits now
+program length. (Resolved 2026-12-19, IF-DSP 25W: over 8 stall seeds main's 25U fails the same ring criterion too, every run keeps DFX_TXIF word for word; the case now checks that over four seeds - dsp/STATUS.md.) The link fuzzer found the first transmit-route key (8 bits) once in a random 7E word; the key is 16 bits now
 (fuzz groups rx, trx, trx_overrun, trxconv pass).
 
 FPGA: `fpga/sim/run_all.sh` on the merged sources: every suite passes (test_wide 41, test_rds 6, test_top 46, test_link 57,

@@ -50,8 +50,8 @@ module wfm_rx (
                 fa1 <= fa; lc <= rd_lut[rph]; ls <= rd_lut[rph - 7'd32];
                 rph <= rph + `P_RD_STEP;
             end
-            if (s1) begin pc <= fa1 * lc; ps <= -(fa1 * ls); end
-            if (s2) begin mi <= (pc + 36'sd65536) >>> 17; mq <= (ps + 36'sd65536) >>> 17; end
+            if (s1) begin pc <= fa1 * lc; ps <= fa1 * ls; end          // (OWN22A: the negation moved to the rounding below - LUT -> multiply -> negate was a clk64 critical path)
+            if (s2) begin mi <= (pc + 36'sd65536) >>> 17; mq <= (36'sd65536 - ps) >>> 17; end   // = (-ps_old + 65536) >>> 17, bit for bit
         end
     end
     fir_dec #(.NT(`P_RD_NT), .D(`P_RD_D), .SH(`P_RD_SH), .OW(`P_RD_OW), .COEF_FILE("coef_rd.hex")) u_rd (
