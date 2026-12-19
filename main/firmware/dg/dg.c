@@ -193,6 +193,7 @@ int dg_start(int mode, int sub)
     if (mode == DG_PSK31 && (sub < 0 || sub > 2)) return -1;   /* 0 PSK31, 1 PSK63, 2 PSK125 */
     if (mode == DG_SSTV && (sub & ~DGX_SSTV_LSB)) return -1;
     if (mode == DG_WEFAX && (sub & ~(DGX_WEFAX_LSB | 1))) return -1;   /* 0 IOC 576, 1 IOC 288; | LSB */
+    if (vplay_arena_busy()) { log_printf("digi: %s refused: the DATV picture player has the arena", dg_mode_name(mode)); return -3; }   /* (20261219, rtcore/vplay.c) */
     dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
     if (dg_g.mode != DG_OFF) dg_stop();
     dg_g.mode = (uint8_t)mode; dg_g.sub = (uint8_t)sub;

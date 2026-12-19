@@ -29,7 +29,12 @@
 #include "codec_id.h"
 #include "get_bits.h"
 
+#include "config.h"
+#if OPEN705_ONLY_8BIT
+#define MAX_MBPAIR_SIZE (16*1024)          /* open705: 8-bit 4:2:0 only (PROVENANCE.md 4) */
+#else
 #define MAX_MBPAIR_SIZE (256*1024) // a tighter bound could be calculated if someone cares about a few bytes
+#endif
 
 typedef struct H2645NAL {
     const uint8_t *data;

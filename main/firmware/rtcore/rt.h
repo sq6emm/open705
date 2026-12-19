@@ -193,6 +193,7 @@ int  utc_console(const char *args, char *o, int cap);
 /* mmu.c (WP1): flat map + D-cache, enabled once after confirm() (MMU=0 build: never) */
 void mmu_after_confirm(void);
 int  mmu_on(void);
+void mmu_sync_code(uint32_t a, uint32_t n);  /* 20261219: after writing code to RAM (rtcore/vplay.c) */
 /* plat.c (WP1): free-running microseconds, wraps at 2^32 (digi_set_clock) */
 uint32_t rt_us_now(void);
 /* M3-B (WP2): rx.c <-> iq.c / utc.c */
@@ -214,6 +215,13 @@ void datv_poll(void);                       /* rtcore/datv.c: DVB-S receive on t
 int  datv_open(uint32_t symrate, unsigned rate);   /* rate 0..4 = 1/2 .. 7/8, 5 = search */
 int  datv_close(void);
 int  datv_console(const char *args, char *o, int cap);
+struct o705_datv;
+void datv_status(struct o705_datv *d);       /* 20261219: the receiver part of api_datv_get */
+void vplay_poll(void);                       /* rtcore/vplay.c (docs/DATV_VIDEO.md): the DATV picture player, a coroutine slice per call */
+int  vplay_open(void);
+void vplay_close(void);
+int  vplay_arena_busy(void);                 /* 1 while the player holds the decoder arena (dg_start refuses) */
+int  vplay_console(const char *args, char *o, int cap);
 void iq_rx_stopped(void);                   /* rx.c stop(): the SSIF5 DMA off (rx_restart keeps the stream wanted) */
 void iq_rx_started(void);                   /* rx.c start() done: 7E 01 02 00 again when the stream is open, epoch + 1 */
 int  utc_setting(const char *kv, int put, char *out, int cap);   /* utc_off=<minutes> (RAM): 1 handled, -status refused, 0 not this key */

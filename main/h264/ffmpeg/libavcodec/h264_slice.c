@@ -524,6 +524,7 @@ static int h264_frame_start(H264Context *h)
     pic->f->crop_bottom = h->crop_bottom;
 
     pic->needs_fg =
+        !OPEN705_ONLY_8BIT &&
         h->sei.common.film_grain_characteristics &&
         h->sei.common.film_grain_characteristics->present &&
         !h->avctx->hwaccel &&

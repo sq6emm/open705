@@ -28,6 +28,7 @@ typedef struct {
     uint32_t bytes_in, aus, pics, errors, refused;   /* elementary-stream bytes, access units parsed, pictures out, decode errors, AUs not decoded (bad format / no memory) */
     uint32_t heap_total, heap_used, heap_peak;
     int w, h, profile, level, cabac_seen;            /* the stream as the decoder last saw it (profile_idc: 66 baseline, 77 main, 100 high) */
+    int last_err;                                    /* the last error of avcodec_send_packet (AVERROR) */
     char why[48];                                    /* the last reason a picture was not shown ("" = none) */
 } vd_stats_t;
 
@@ -38,12 +39,29 @@ extern void (*vd_row_hook)(void);      /* after every macroblock row (0 = none) 
  * Returns 0, or -1 when libavcodec could not be opened in it. */
 int  vd_open(void *heap, size_t bytes, vd_pic_cb cb, void *user);
 void vd_close(void);
-/* feed elementary-stream bytes; decodes every access unit completed by them (the picture callback runs from here).
- * discontinuity != 0: bytes were lost before these (TS continuity error): the parser starts again at the next start code */
-void vd_feed(const uint8_t *data, size_t n, int discontinuity);
+/* feed the bytes of the video PES packets (headers removed, any split): VD_FEED_START on the first bytes of a PES packet - the
+ * packet before it is then decoded (the picture callback runs from here); VD_FEED_DISC: bytes were lost before these (TS
+ * continuity error: the decoder conceals the damage) */
+#define VD_FEED_DISC  1
+#define VD_FEED_START 2
+#define VD_MAX_AU     (512u << 10)             /* a longer PES packet is dropped */
+void vd_feed(const uint8_t *data, size_t n, int flags);
 void vd_flush(void);                   /* end of stream: the pictures still held for reordering come out (then vd_open again) */
 /* behind real time: 0 decode everything, 1 skip the non-reference pictures, 2 decode only the intra / IDR pictures */
 void vd_skip(int level);
 void vd_stats(vd_stats_t *s);
 int  vd_is_open(void);
+
+/* the last picture (held until the next one while vd_hold is on, the default) */
+typedef struct {
+    int dw, dh, dx, dy;                  /* the picture's rectangle in the frame buffer (letterboxed, the display aspect kept) */
+    int sw, sh;                          /* the decoded picture */
+    uint32_t n;                          /* its number (vd_pic_t n) */
+} vd_draw_t;
+void vd_hold(int on);                  /* off: no picture kept (saves one picture of the heap); vd_draw then draws nothing */
+/* YUV -> RGB565 (BT.601; full range for JPEG-range streams), scaled (nearest pixel) and letterboxed into the rectangle x, y, w, h
+ * of fb (stride in pixels), the border black. Returns 1 when a picture was drawn, 0 when there is none (fb untouched). */
+int  vd_draw(uint16_t *fb, int stride, int x, int y, int w, int h, vd_draw_t *info);
+int  vd_draw_pic(const vd_pic_t *p, int full_range, uint16_t *fb, int stride, int x, int y, int w, int h, vd_draw_t *info);  /* (vdraw.c) */
+uint32_t vd_pic_hash(void);            /* CRC-32 (zlib) over the cropped Y, U, V planes of the last picture, 0 = none (tests) */
 #endif

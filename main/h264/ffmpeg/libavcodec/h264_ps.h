@@ -133,8 +133,8 @@ typedef struct PPS {
     uint8_t data[4096];
     size_t data_size;
 
-    uint32_t dequant4_buffer[6][QP_MAX_NUM + 1][16];
-    uint32_t dequant8_buffer[6][QP_MAX_NUM + 1][64];
+    uint32_t dequant4_buffer[6][OPEN705_ONLY_8BIT ? 52 : QP_MAX_NUM + 1][16];   /* open705: 8 bit only (PROVENANCE.md 4) */
+    uint32_t dequant8_buffer[6][OPEN705_ONLY_8BIT ? 52 : QP_MAX_NUM + 1][64];
     uint32_t(*dequant4_coeff[6])[16];
     uint32_t(*dequant8_coeff[6])[64];
 

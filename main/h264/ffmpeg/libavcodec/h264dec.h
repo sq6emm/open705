@@ -344,7 +344,9 @@ typedef struct H264Context {
     H264DSPContext h264dsp;
     H264ChromaContext h264chroma;
     H264QpelContext h264qpel;
+#if !OPEN705_ONLY_8BIT
     H274FilmGrainDatabase h274db;
+#endif
 
     H264Picture DPB[H264_MAX_PICTURE_COUNT];
     H264Picture *cur_pic_ptr;

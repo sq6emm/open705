@@ -39,4 +39,11 @@ uint32_t api_time_us(void);                     /* M3: the RT-core's free-runnin
 /* RT-core side: rtcore/utc.c sets the base; api_utc_get() extrapolates it with api_clock_ms (no RT-core call from the app) */
 struct api_utc_base { uint32_t unix_s; uint16_t ms; uint8_t source, quality; uint32_t at_ms; };
 extern volatile struct api_utc_base api_utc_base;
+
+/* 20261219 (docs/DATV_VIDEO.md): DATV receive with pictures - direct calls into rtcore/datv.c + rtcore/vplay.c (main loop only) */
+int  api_datv_start(uint32_t symrate, unsigned rate);   /* rate 0..4 = 1/2..7/8, 5 = search; receiver + video player: an O705_* status */
+void api_datv_stop(void);
+void api_datv_get(struct o705_datv *d);
+/* the last picture into the rectangle x, y, w, h of fb (stride in pixels), letterboxed; 1 = drawn, 0 = no picture (fb untouched) */
+int  api_datv_draw(uint16_t *fb, int stride, int x, int y, int w, int h);
 #endif

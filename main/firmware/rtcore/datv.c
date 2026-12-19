@@ -130,6 +130,18 @@ void datv_poll(void)
 }
 
 static int f10(float v) { return (int)(v * 10.0f + (v < 0 ? -0.5f : 0.5f)); }
+/* 20261219 (api_datv_get, the DATV screen): the receiver's part of struct o705_datv */
+void datv_status(struct o705_datv *d)
+{
+    dvbs_stats_t st;
+    dvbs_rx_stats(&RXD, &st);
+    d->rx_on = D.on; d->rate_cfg = D.rate; d->symrate = D.symrate;
+    d->lock = D.on || D.packets ? (uint8_t)st.lock : 0u; d->rate = (uint8_t)(D.on || D.packets ? st.rate : D.rate);
+    d->mer_db10 = (int16_t)(d->lock ? f10(st.mer_db) : -1);
+    d->carrier_hz10 = (int16_t)(d->lock ? (int)(st.carrier_hz / 10.0f) : 0);
+    d->ber_ppm = d->lock ? (uint32_t)(st.ber_in * 1000000.0f) : 0u;
+    d->packets = D.packets; d->uncorrectable = D.bad; d->relocks = st.relocks;
+}
 static unsigned num(const char **a) { unsigned v = 0; while (**a == ' ') (*a)++; while (**a >= '0' && **a <= '9') v = v * 10u + (unsigned)(*(*a)++ - '0'); return v; }
 int datv_console(const char *args, char *o, int cap)
 {
@@ -144,6 +156,7 @@ int datv_console(const char *args, char *o, int cap)
                          st == O705_EBUSY ? "refused: running already" : "refused: the wide IQ stream did not open (`iqw stat`)");
     }
     if (!strcmp(args, "stop")) { datv_close(); return snprintf_(o, cap, "datv: stopped"); }
+    if (!strncmp(args, "video", 5)) return vplay_console(args + 5, o, cap);       /* 20261219: the picture player (rtcore/vplay.c) */
     /* memory source (tests; later a file): `datv mem <mode 1..3> <symbols/s> <rate>` starts it, `datv feed <hex address> <pairs>`
      * gives the receiver that many I, Q pairs (int8 in mode 3, else int16) from RAM - at most 4096 a call (a main loop step) */
     if (!strncmp(args, "mem", 3)) {
@@ -160,7 +173,7 @@ int datv_console(const char *args, char *o, int cap)
         if (D.mode == 3) (void)datv_feed_s8((const int8_t *)ad, np); else (void)datv_feed_s16((const int16_t *)ad, np);
         return snprintf_(o, cap, "datv: feed: %u pairs, packets %u", np, D.packets);
     }
-    if (*args && strcmp(args, "stat")) return snprintf_(o, cap, "datv: usage: datv [stat] | rx <symbols/s> [12|23|34|56|78] | stop | mem <mode> <symbols/s> [rate] | feed <hex address> <pairs>");
+    if (*args && strcmp(args, "stat")) return snprintf_(o, cap, "datv: usage: datv [stat] | rx <symbols/s> [12|23|34|56|78] | stop | mem <mode> <symbols/s> [rate] | feed <hex address> <pairs> | video [on|off|stat]");
     {
         dvbs_stats_t st; int mer, cf, ppm, ber;
         dvbs_rx_stats(&RXD, &st);

@@ -478,4 +478,26 @@ struct o705_img_save { uint32_t addr; uint16_t w, h; char prefix[8]; } __attribu
 _Static_assert(sizeof(struct o705_img_save) == 16, "o705_img_save");
 _Static_assert(sizeof(struct o705_time) == 8, "o705_time");
 
+/* 20261219 (DATV pictures, docs/DATV_VIDEO.md): the state of the DVB-S receiver, the transport stream and the video player, read
+ * with api_datv_get() (application side, a direct call like api_utc_get; not a ring message). */
+enum { O705_DATV_V_OFF = 0, O705_DATV_V_LOADING, O705_DATV_V_WAIT, O705_DATV_V_PLAY, O705_DATV_V_FAIL };
+struct o705_datv {
+    uint8_t  rx_on, lock, rate, rate_cfg;        /* receiver running; lock flags T 1, C 2, S 4, P 8 (dvbs.h); code rate 0..4 = 1/2..7/8 (5 = searching) */
+    uint32_t symrate;                            /* symbols/s */
+    int16_t  mer_db10;                           /* MER in 0.1 dB (-1 = none) */
+    int16_t  carrier_hz10;                       /* carrier offset in 10 Hz */
+    uint32_t ber_ppm, packets, uncorrectable, relocks, cc_errors;
+    uint16_t vpid, apid;                         /* 0x1FFF = none */
+    uint8_t  vtype, atype, service_type, have_sdt;   /* stream_type of the video / audio (0 none; 0x1B H.264, 0x24 H.265, 0x02 MPEG-2, 0x03 MP2, 0x0F AAC) */
+    char     service[24], provider[24];          /* SDT names ("" = none) */
+    uint8_t  vstate, cabac;                      /* O705_DATV_V_*; CABAC seen */
+    uint16_t w, h;                               /* decoded picture size (0 = none yet) */
+    uint8_t  profile, level;                     /* H.264 profile_idc (66 baseline, 77 main, 100 high), level_idc */
+    uint16_t fps10;                              /* pictures shown per second, last second, x10 */
+    uint32_t pics, dropped, skipped;             /* pictures decoded; elementary-stream bytes dropped (decoder behind); pictures skipped by policy */
+    uint8_t  cpu_pct, backlog_pct, skip_level, rsv;   /* share of the last second spent decoding; elementary-stream backlog; 0 / 1 / 2 (vdec.h vd_skip) */
+    uint32_t heap_peak, heap_total;
+    uint32_t pic_seq;                            /* changes with every new picture */
+    char     why[32];                            /* why there is no picture ("" = none) */
+} __attribute__((packed));
 #endif

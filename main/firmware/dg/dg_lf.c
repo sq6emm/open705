@@ -73,6 +73,7 @@ int dg_lf_start(int kind, float offset_hz)
     if (kind != DG_LF_DCF77 && kind != DG_LF_ECZAS) return -1;
     if (dg_g.mode != DG_OFF) return -2;                         /* the period decoders have the ring and the arena */
     if (a0 + sizeof(struct lf_work) > (uintptr_t)__dg_arena_end) return -3;
+    if (vplay_arena_busy()) return -3;                         /* (20261219: the DATV picture player has the arena, rtcore/vplay.c) */
     dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0;                  /* (the arena is ours now: dg.c re-initialises at its next start) */
     memset(&L, 0, sizeof L);
     L.w = (struct lf_work *)a0; L.kind = (uint8_t)kind; L.offset_hz = offset_hz;
