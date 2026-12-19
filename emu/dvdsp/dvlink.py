@@ -10,8 +10,8 @@ import atexit, os, struct, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
 DVSIM = os.environ.get("DVSIM") or os.path.join(ROOT, "build", "dvdsp", "dvsim")
 DVAPP = os.path.join(ROOT, "build", "dvdsp", "dvapp.bin")
-FWIMG = os.path.join(ROOT, "main", "firmware", "images", "O705DV12.BIN")
-SOF = 0xA5
+FWIMG = os.path.join(ROOT, "main", "firmware", "images", "O705DV13.BIN")
+SOF, SYNC2, SKIP = 0xA5, 0x5A, 6           # replies: (stale bytes) A5 5A type seq len ... (program 1.3)
 HELLO, ECHO, BUSY, TIME, SLEEP, CLOCK, ERR = 1, 2, 3, 4, 5, 6, 0x7F
 MAXPAY = 4096
 
@@ -38,11 +38,13 @@ def frame(ty, seq, payload=b""):
 
 class DvSim:
     """our program on the C55x model; the line protocol of dsp-dv/sim/dvsim.c"""
-    def __init__(self, image):
+    def __init__(self, image, latency=True):
         if isinstance(image, (bytes, bytearray)):
             path = os.path.join(ROOT, "build", "dvdsp", "boot_%d.bin" % os.getpid())
             open(path, "wb").write(bytes(image)); image = path
-        self.p = subprocess.Popen([DVSIM, image], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        env = dict(os.environ)
+        if not latency: env["DVSIM_NOLATENCY"] = "1"
+        self.p = subprocess.Popen([DVSIM, image], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         _procs.append(self.p)
         w = self.p.stdout.readline().split()
         self.booted = bool(w) and w[0] == "boot"
@@ -97,8 +99,15 @@ class Host:
         for b in raw: self._x(b)
     def recv(self, limit=2.0):
         if not self.wait("req", 1, limit): raise LinkError("no reply (REQ stays low)")
-        h = bytes(self._x(0xFF) for _ in range(5))
-        if h[0] != SOF: raise LinkError("reply does not start with A5: %s" % h.hex())
+        # sync A5 5A after at most SKIP stale bytes (the McSPI slave sends each byte one word late: docs/DVDSP.md 4a)
+        prev, seen = None, []
+        while True:
+            b = self._x(0xFF); seen.append(b)
+            if prev == SOF and b == SYNC2: break
+            prev = b
+            if len(seen) > SKIP + 2: raise LinkError("no A5 5A in %s" % bytes(seen).hex())
+        self.skipped = len(seen) - 2
+        h = bytes([SOF]) + bytes(self._x(0xFF) for _ in range(4))
         n = h[3] | h[4] << 8
         if n > MAXPAY: raise LinkError("reply length %d" % n)
         rest = bytes(self._x(0xFF) for _ in range(n + 2))

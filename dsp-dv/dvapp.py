@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.join(HERE, "tools", "c55x"))
 import c55asm
 from c55asm import Asm, ind, k23, port, find_row, boot_image
 
-VERSION = b"open705-dv 1.2 20261219"     # (24 bytes max, NUL padded in HELLO; 1.2: 122.8 MHz (ICOM's PLL values), CLKSTOP cleared, staged start signature, bounded waits)
+VERSION = b"open705-dv 1.3 20261219"     # (24 bytes max, NUL padded in HELLO; 1.3: replies start A5 5A (McSPI slave one-word latency); 1.2: 122.8 MHz, CLKSTOP, start signature)
 MAXPAY = 4096
 
 # ---- registers (FDDD / FSSS numbers) and conditions
@@ -407,8 +407,11 @@ def build(nw=0):
     a.label("s_crc"); a.ld(ind(AR2 - 8, 1), T1); a.call("crc_b"); a.dec(AR4); a.bcc("s_crc", NE0(AR4))
     a.label("sc_crc_d")
     a.vwr(T2, V_CRC)
+    # reply sync A5 5A (1.3): the McSPI slave sends what its shift register took at the END of the previous word, so the first
+    # byte the CPU clocks is stale (radio run 3: "00 a5 81 03 28"); the CPU scans for A5 5A (a stale A5 cannot fake both)
     a.iowk(0x00A5, MS_CH0TX)            # first byte waiting in the transmit register
     a.iowk(REQ_BIT, IOOUT1)             # REQ high: the reply is ready
+    a.movk(0x5A, T0); a.call("putb")
     a.vrd(V_PTYPE, T0); a.call("putb"); a.vrd(V_SEQ, T0); a.call("putb")
     a.vrd(V_PLEN, T0); a.andk(0x00FF, T0, T0); a.call("putb")
     a.vrd(V_PLEN, T0); a.mov(T0, AC0); a.sftl(AC0, -8, AC0); a.andk(0x00FF, AC0, T0); a.call("putb")

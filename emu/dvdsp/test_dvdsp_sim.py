@@ -50,7 +50,7 @@ def t_hello(bad):
     ty, p = h.call(L.HELLO)
     f = L.hello_fields(p)
     ok(ty == 0x81 and len(p) == 40, "HELLO reply %02x len %d" % (ty, len(p)), bad)
-    ok(f["version"] == "open705-dv 1.2 20261219", "version %r" % f["version"], bad)
+    ok(f["version"] == "open705-dv 1.3 20261219", "version %r" % f["version"], bad)
     ok(f["maxpay"] == 4096 and f["clock"] == 2 and f["ticks"] > 0, "fields %s" % f, bad)
     ty, p = h.call(L.HELLO); f2 = L.hello_fields(p)
     ok(f2["frames"] == 2 and f2["ticks"] > f["ticks"], "second HELLO %s" % f2, bad)
@@ -196,6 +196,27 @@ def t_selfcheck(bad):
     gaps = [b - a for a, b in zip(rises, rises[1:])]
     ok(len(rises) >= 5 and min(gaps) > 100 and all(r == 0 for _, r in lv), "damaged code: rises %d, gaps %s (x 10 us), RDY %s: want one pulse per 1.7 ms burst" % (len(rises), gaps[:6], set(r for _, r in lv)), bad)
     RES["selfcheck_blink_period_us"] = gaps[:3]
+    s.close()
+
+
+@test
+def t_latency(bad):
+    """the McSPI slave's one-word MISO latency of the real chip (radio run 3: '00 a5 81 03 28'): with it the reply has one stale
+    byte before A5 5A, without it none; both decode, 4096-byte echoes intact; a reader that takes the first byte as A5 (1.0..1.2)
+    would have failed exactly as on the radio"""
+    for lat, want in ((True, 1), (False, 0)):
+        s = L.DvSim(IMG, latency=lat); h = L.Host(s, 8e6); h.t = s.boot_ms / 1000.0
+        ty, p = h.call(L.HELLO)
+        ok(ty == 0x81 and h.skipped == want, "latency %s: HELLO %02x, %d stale bytes (want %d)" % (lat, ty, h.skipped, want), bad)
+        d = bytes(random.Random(3).randrange(256) for _ in range(4096))
+        ty, p = h.call(L.ECHO, d)
+        ok(p == d and h.skipped == want, "latency %s: echo intact %s, %d stale" % (lat, p == d, h.skipped), bad)
+        s.close()
+    s = L.DvSim(IMG, latency=True); h = L.Host(s, 8e6); h.t = s.boot_ms / 1000.0
+    h.send(L.frame(L.HELLO, 1)); h.wait("req")
+    first = bytes(h._x(0xFF) for _ in range(5))
+    ok(first[0] != L.SOF and first[1:3] == b"\xa5\x5a", "with the latency the first clocked byte is stale: %s" % first.hex(), bad)
+    RES["latency_first_bytes"] = first.hex()
     s.close()
 
 

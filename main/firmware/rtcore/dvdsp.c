@@ -1,6 +1,6 @@
 /* open705 product firmware - the DV-DSP (IC602, TMS320C5517) as a coprocessor, phase 1 (owner 2026-12-19; docs/DVDSP.md).
  *
- * Our own program (dsp-dv/dvapp.py -> main/firmware/images/O705DV12.BIN, built in) is booted through the FPGA's DV boot buffer
+ * Our own program (dsp-dv/dvapp.py -> main/firmware/images/O705DV13.BIN, built in) is booted through the FPGA's DV boot buffer
  * (fpga/rtl/dvboot.v, image OWN21E; OWN21D in 20261219v02): the C5517's boot ROM reads the RBT_*_DV SPI like a serial flash (straps SPI boot, SM p84) and
  * the FPGA answers from a RAM this file fills over RSPI3 (words AD / AE (AB / AC before OWN22A), sent through the receive link's flow control, rx.c
  * rx_fpga_word). IC553 is never connected to the C5517 in OWN21D / OWN21E, so ICOM's DV program (IC553 region 0) cannot run.
@@ -61,6 +61,8 @@ extern const struct img_allow fw_allow_fpga[];  /* images.c: the FPGA of this re
 #define P7_PD       (1u << 14)                  /* DSP_PD = C5517 INT0 + GP16 */
 
 #define SOF 0xA5u
+#define SYNC2 0x5Au                             /* (program 1.3: replies A5 5A ...) */
+#define SYNC_SKIP 6u
 #define DV_MAXPAY 4096u
 enum { T_HELLO = 1, T_ECHO, T_BUSY, T_TIME, T_SLEEP, T_CLOCK, T_ERR = 0x7F };
 enum { DV_OFF, DV_UP, DV_BUSY, DV_SLEEP, DV_FAIL };
@@ -68,7 +70,7 @@ static const char *const st_name[] = { "off (C5517 held in reset)", "up", "busy 
 
 extern const uint8_t img_dvdsp[], img_dvdsp_end[];
 #if TX_BUILD
-#define DV_IMG_CRC 0xDF91B282u                  /* O705DV12.BIN (MANIFEST): CRC-32 / length checked before every load */
+#define DV_IMG_CRC 0xB9F8ED31u                  /* O705DV13.BIN (MANIFEST): CRC-32 / length checked before every load */
 #define DV_IMG_LEN 2874u
 #endif
 
@@ -80,9 +82,12 @@ static struct {
     uint32_t bench_bytes, bench_us, bench_n, bench_bad, ping_us;
     uint32_t busy_t0, busy_ms, busy_cycles, busy_macs, busy_res, busy_done, busy_t_ms;
     uint32_t fpga_words;
+    uint32_t stale;                             /* stale bytes before A5 5A in the last reply (1 = the McSPI latency) */
     int noverify;                               /* `dvdsp on noverify`: release without the FPGA buffer check (diagnosis only) */
 } D = { .rate = 8 };
 static uint8_t buf[DV_MAXPAY + 8], pay[DV_MAXPAY];
+void (*dvdsp_pump)(void);                       /* console.c: serves the USB / WLAN console while `dvdsp on` runs (20261219v08) */
+static char last_on[2048];                      /* the answer of the last `dvdsp on` (`dvdsp last`; each line also in the RAM log) */
 
 /* ------------------------------------------------------------------ pins */
 static void psr(unsigned port, uint32_t mask, uint32_t val) { REG32(GP_PSR(port)) = (mask << 16) | (val & mask); }
@@ -125,7 +130,7 @@ static void link_off(void)
     REG8(STBCR10) |= 0x80u; (void)REG8(STBCR10);
 }
 /* n bytes out, n bytes in (in may be 0: dropped; out 0: FF), one SSL assertion, 8 at a time through the FIFO */
-static int xfer(const uint8_t *out, uint8_t *in, uint32_t n)
+static int xfer_k(const uint8_t *out, uint8_t *in, uint32_t n, int keep)     /* keep: SSL stays asserted (SSLKP) for the next part */
 {
     uint32_t i = 0;
     R0_SPCR = 0x48;
@@ -137,9 +142,10 @@ static int xfer(const uint8_t *out, uint8_t *in, uint32_t n)
         i += k;
         if (!(i & 0x3FFu)) wdt_feed();
     }
-    R0_SPCR = 0x08;
+    if (!keep) R0_SPCR = 0x08;
     return 1;
 }
+static int xfer(const uint8_t *out, uint8_t *in, uint32_t n) { return xfer_k(out, in, n, 0); }
 
 /* ------------------------------------------------------------------ frames */
 static uint16_t crc16(uint16_t c, const uint8_t *p, uint32_t n)
@@ -169,13 +175,29 @@ static int send_req(uint8_t type, const uint8_t *p, uint32_t n)
 /* the reply: REQ high within ms, header, payload, CRC. Returns the payload length, -1 = failure (D.why) */
 static int get_reply(uint8_t *type, uint8_t *p, uint32_t ms)
 {
-    uint8_t h[5], t[2];
-    uint32_t n;
+    uint8_t h[5], t[2], seen[8], b = 0, prev = 0;
+    uint32_t n, k = 0;
     if (!wait_pin(req, 1, ms)) { snprintf_(D.why, sizeof D.why, "no reply within %u ms (DSP_REQ low)", ms); return -1; }
-    if (!xfer(0, h, 5)) { snprintf_(D.why, sizeof D.why, "RSPI0 does not shift"); return -1; }
+    /* program 1.3: the reply starts A5 5A after stale bytes - the C5517's McSPI slave shifts out what its shift register took at
+     * the end of the previous word, so the first byte clocked is old (radio run 3: "00 a5 81 03 28"); at most SYNC_SKIP of them */
+    for (;;) {
+        if (!xfer_k(0, &b, 1, 1)) { snprintf_(D.why, sizeof D.why, "RSPI0 does not shift"); return -1; }   /* (one SSL assertion for the whole reply) */
+        if (k < sizeof seen) seen[k] = b;
+        k++;
+        if (k >= 2 && prev == SOF && b == SYNC2) break;
+        prev = b;
+        if (k >= SYNC_SKIP + 2u) {
+            snprintf_(D.why, sizeof D.why, "no reply sync A5 5A in %02x %02x %02x %02x %02x %02x %02x %02x",
+                      seen[0], seen[1], seen[2], seen[3], seen[4], seen[5], seen[6], seen[7]);
+            R0_SPCR = 0x08; return -1;
+        }
+    }
+    D.stale = k - 2u;
+    h[0] = SOF;
+    if (!xfer_k(0, h + 1, 4, 1)) { R0_SPCR = 0x08; snprintf_(D.why, sizeof D.why, "RSPI0 does not shift"); return -1; }
     n = h[3] | (uint32_t)h[4] << 8;
-    if (h[0] != SOF || n > DV_MAXPAY) { snprintf_(D.why, sizeof D.why, "bad reply header %02x %02x %02x %02x %02x", h[0], h[1], h[2], h[3], h[4]); return -1; }
-    if (!xfer(0, p, n) || !xfer(0, t, 2)) { snprintf_(D.why, sizeof D.why, "RSPI0 does not shift"); return -1; }
+    if (n > DV_MAXPAY) { R0_SPCR = 0x08; snprintf_(D.why, sizeof D.why, "bad reply header %02x %02x %02x %02x", h[1], h[2], h[3], h[4]); return -1; }
+    if (!xfer_k(0, p, n, 1) || !xfer(0, t, 2)) { R0_SPCR = 0x08; snprintf_(D.why, sizeof D.why, "RSPI0 does not shift"); return -1; }
     if (crc16(crc16(0xFFFFu, h + 1, 4), p, n) != (uint16_t)(t[0] | t[1] << 8)) { D.crc_err++; snprintf_(D.why, sizeof D.why, "reply CRC wrong"); return -1; }
     if (h[2] != D.seq) { snprintf_(D.why, sizeof D.why, "reply sequence %u, sent %u", h[2], D.seq); return -1; }
     *type = h[1];
@@ -264,6 +286,7 @@ static int wait_ready(uint32_t ms)              /* 1 = RDY high; the REQ edges s
         }
         if (ms_now() - t0 >= ms) return 0;
         wdt_feed();
+        if (dvdsp_pump && !((ms_now() - t0) & 7u)) dvdsp_pump();     /* (the console keeps its USB / WLAN link served) */
     }
 }
 /* a blink code in the next 100 ms: pulses (high) are as long as the lows between them inside a burst; a low longer than 4 x the
@@ -329,7 +352,7 @@ static int dv_on(char *o, int cap)
     if (img_fpga_crc_seen != fw_allow_fpga[0].crc) return snprintf_(o, cap, "dvdsp: the running FPGA %08x is not OWN22AT", img_fpga_crc_seen);
     c = img_crc(img_dvdsp, n, wdt_feed);
     if (n != DV_IMG_LEN || c != DV_IMG_CRC || img_dvdsp[0] != 0x09u || img_dvdsp[1] != 0xAAu)
-        return snprintf_(o, cap, "dvdsp: built-in DSP image %u bytes crc32 %08x is not O705DV12 (%u, %08x): not loaded", n, c, DV_IMG_LEN, DV_IMG_CRC);
+        return snprintf_(o, cap, "dvdsp: built-in DSP image %u bytes crc32 %08x is not O705DV13 (%u, %08x): not loaded", n, c, DV_IMG_LEN, DV_IMG_CRC);
     hold_reset(); pd(0);
     us_wait(100);
     /* the FPGA buffer: counters cleared, not serving; one AE word per byte (its own address: a repeated word is harmless) */
@@ -340,6 +363,7 @@ static int dv_on(char *o, int cap)
         sum += img_dvdsp[i]; asum += i;
         wdt_feed();
         D.fpga_words++;
+        if (dvdsp_pump && !(i & 63u)) dvdsp_pump();
     }
     /* never release the reset onto a buffer that is not exactly the image: the FPGA's own count and sums */
     if (!D.noverify) {
@@ -424,9 +448,24 @@ int dvdsp_console(const char *a, char *o, int cap)
     if (a[0] == 'o' && a[1] == 'n' && (!a[2] || a[2] == ' ')) {
         if (u32arg(a + 2, &v) && (v == 1 || v == 2 || v == 4 || v == 8 || v == 16)) D.rate = (int)v;
         { const char *q = a + 2; D.noverify = 0; for (; *q; q++) if (q[0] == 'n' && q[1] == 'o' && q[2] == 'v') D.noverify = 1; }
-        return dv_on(o, cap);
+        n = dv_on(o, cap);
+        {   /* kept for `dvdsp last`, and every line into the RAM log (`log`): the answer survives a console that missed it */
+            int i = 0; const char *s = o;
+            for (; o[i] && i < (int)sizeof last_on - 1; i++) last_on[i] = o[i];
+            last_on[i] = 0;
+            for (const char *q = o; ; q++) if (*q == 0 || *q == 0x0A) {
+                char l[200]; int m = (int)(q - s) < (int)sizeof l - 1 ? (int)(q - s) : (int)sizeof l - 1;
+                for (int j = 0; j < m; j++) l[j] = s[j];
+                l[m] = 0;
+                if (m) log_printf("dvdsp on: %s", l);
+                if (!*q) break;
+                s = q + 1;
+            }
+        }
+        return n;
     }
     if (streq(a, "diag")) return dv_diag(o, cap);
+    if (streq(a, "last")) return snprintf_(o, cap, "%s", last_on[0] ? last_on : "dvdsp: no `dvdsp on` since the start");
     if (streq(a, "off")) { if (D.state == DV_OFF) { hold_reset(); return snprintf_(o, cap, "dvdsp: off (C5517 held in reset)"); } stop("console", 0); return snprintf_(o, cap, "dvdsp: off: C5517 held in reset, RSPI0 off, FPGA buffer not serving"); }
     if (a[0] == 'r' && a[1] == 'a' && a[2] == 't' && a[3] == 'e') {
         if (!u32arg(a + 4, &v) || !(v == 1 || v == 2 || v == 4 || v == 8 || v == 16)) return snprintf_(o, cap, "usage: dvdsp rate 1|2|4|8|16 (Mbit/s; McSPI slave limit 22 MHz, sprs727 Table 5-39)");
@@ -504,5 +543,5 @@ int dvdsp_console(const char *a, char *o, int cap)
         D.clock = pay[0];
         return snprintf_(o, cap, "dvdsp: SYSCLK %s MHz", D.clock == 1 ? "98.304" : "122.8");
     }
-    return snprintf_(o, cap, "usage: dvdsp on [Mbit/s] [noverify] | off | diag | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|122 | rate 1|2|4|8|16");
+    return snprintf_(o, cap, "usage: dvdsp on [Mbit/s] [noverify] | last | off | diag | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|122 | rate 1|2|4|8|16");
 }
