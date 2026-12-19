@@ -326,7 +326,7 @@ def t_pmr_keys():
     ok(ready(s), "rad_state_ready never set", bad)
     s.run_for(0.5)
     got = {k: ts.get(s, k) for k in ("txpmr", "txtone", "rxtone")}
-    ok(got == {"txpmr": "txpmr=1", "txtone": "txtone=c1000", "rxtone": "rxtone=c1000"}, "RT-core keys after power-on: %s" % got, bad)
+    ok(got == {"txpmr": "txpmr=1", "txtone": "txtone=c1000", "rxtone": "rxtone=c1000" if rxrig.TONE_DSP else "rxtone=0"}, "RT-core keys after power-on: %s" % got, bad)   # (20261219: 25U has no tone module: the RT-core refuses rxtone - rxrig.TONE_DSP)
     app = (s.u32("pmr_ch"), s.u32("pmr_sql"), s.u32("rad_txpmr"), s.u32("rad_fmt_mode"))
     ok(app == (7, 40, 1, 2), "application: pmr_ch / pmr_sql / txpmr / fmtmode %s (want 7, 40, 1, 2)" % (app,), bad)
     ok(s.m.mem(s.syms["pmr_tone"] + 6, 1)[0] == 1 + 38 + 83 + 82, "channel 7 tone index %d (want DCS 754I)" % s.m.mem(s.syms["pmr_tone"] + 6, 1)[0], bad)
