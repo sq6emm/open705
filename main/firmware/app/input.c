@@ -11,6 +11,7 @@
  * (push: shift <-> width, held: PBT clear); MULTI turns / pushes select and apply in the BAND / MENU lists, elsewhere the MULTI menu
  * is not available yet. v12: transmit only through radio.c rad_tx_* / rad_mic_ptt (the RT-core API). */
 #include "ui.h"
+#include "map.h"                                   /* 20261218: the map (aprsview.c) */
 static int clip_bins(void);
 
 
@@ -241,6 +242,7 @@ static void pkey_act(int bit, int is_long)
     else if (bit == 10 && ui_cur == ui_home) { }                     /* EXIT on the home screen: nothing to leave */
     else if (bit == 4 && is_long) { if (rad_on) rad_set_mute(!rad_muted); rad_say(rad_muted ? "MUTE" : "MUTE off"); rad_ui_mark(); }   /* owner 2026-12-16: AF/RF/SQL held = MUTE on / off */
     else if (bit == 8 && is_long) ui_go(ui_cur == SC_DIGI ? ui_home : SC_DIGI);   /* M3: M.SCOPE held = the DIGI screen (FT8 decoder); again = home */
+    else if (bit == 14) ui_go(is_long ? (ui_cur == SC_MAP ? ui_home : SC_MAP) : (ui_cur == SC_APRS ? ui_home : SC_APRS));   /* 20261218: MPAD = APRS, held = MAP (again = home) */
     else {
         int a = is_long ? k->la : k->a;
         ui_na_text = is_long && k->lna ? k->lna : k->label;
@@ -291,6 +293,7 @@ static uint32_t t_touch;
 void ui_touch_event(const struct o705_touch *e)
 {
     static uint8_t was_down;
+    if (!was_down && aprsv_touch(e)) return;                       /* 20261218: a stroke on the map = pan / pick (aprsview.c) */
     if (e->down) {
         if (was_down) m_radio_move(e->x, e->y);                     /* every sample of a stroke (drag gestures) */
         else { was_down = 1; m_radio_touch(e->x, e->y); }
@@ -341,6 +344,7 @@ void rad_ui_input(uint32_t t)
         else if (ui_cur == SC_DGMODE) rad_sel = (rad_sel + a % 7 + 7) % 7;
         else if (ui_cur == SC_DGSUB) rad_sel = (rad_sel + a % 12 + 12) % 12;   /* v27: the 12 Q65 period / submodes */   /* 20261218: the decoder picker (7 decoders) */
         else if (ui_cur == SC_FUNC) rad_sel = (rad_sel + a % RAD_FN_N + RAD_FN_N) % RAD_FN_N;   /* v24: the FUNCTION tile selection */
+        else if (aprsv_knob(a)) { }                                 /* 20261218: MULTI on the map = zoom */
         else if (ui_cur == ui_home || ui_cur == SC_SCOPE || ui_cur == SC_MAIN || ui_cur == SC_ANALOG || ui_cur == SC_DUAL) { if (rad_mpop) rad_mpop_turn(a); else rad_multi_tune(a); }   /* v02: pop-up open = its value; closed = tune by the MULTI step (a turn never opens it) */
         else rad_say("MULTI: nothing to set on this screen");
         fresh = 1;

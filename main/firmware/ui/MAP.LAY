@@ -1,0 +1,16 @@
+# 20261218 MAP - the offline map (\OPEN705\MAPS\MAP.PAK, tools/maps) with my position (green cross) and the stations heard (red APRS,
+# blue D-PRS / D-STAR, call labels). Drag = pan, tap a marker = its details, MULTI or - / + = zoom, arrows = pan, ME = centre on me.
+# Map data (C) OpenStreetMap contributors (ODbL), shown in the corner. Entry: MPAD held, MENU > APRS > Map, MAP on the APRS screen.
+screen MAP
+map    map    0   0  480 216
+label  hdr    0   216 480 18 bind=aprs:1 fg=dim font=small
+sep    s2     0   234 480 1
+key    k1     2   238 50 32 text=BACK tap=back
+key    k2     55  238 50 32 text=- tap=aprs:7
+key    k3     108 238 50 32 text=+ tap=aprs:6
+key    k4     161 238 50 32 text=ME tap=aprs:8
+key    k5     214 238 50 32 text=< tap=aprs:9
+key    k6     267 238 50 32 text=^ tap=aprs:11
+key    k7     320 238 50 32 text=v tap=aprs:12
+key    k8     373 238 50 32 text=> tap=aprs:10
+key    k9     426 238 52 32 text=LIST tap=aprs:5

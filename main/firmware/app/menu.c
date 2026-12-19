@@ -20,6 +20,7 @@
  * and shows them masked; Status rows = SETTINGS_GET wlanstat / btstat every second while the group is shown. The text editor
  * takes up to 63 characters of the printable ASCII set (the XVTR name keeps its 9-character set without ','). */
 #include "ui.h"
+#include "map.h"                                   /* 20261218: MENU > APRS (aprs.c) */
 
 int *rad_cfg_int(const char *k);            /* m_radio.c: start values without a live variable */
 void m_ui_cmd(char *arg);
@@ -30,9 +31,9 @@ struct xvtr ui_xv[4];
 int ui_xv_cur;
 
 enum { K_ENUM, K_INT, K_BOOL, K_ACT, K_RO, K_STR, K_IMG };
-enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
+enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_APRS, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
 static const char *const grp_name[G_N] = { "Display", "Audio", "Receiver", "Scope", "Meters", "Bands / Stacks", "Transverters", "Calibration",
-                                           "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth", "Time", "Spots" };   /* (20261218: Time, Spots) */
+                                           "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth", "Time", "Spots", "APRS" };   /* (20261218: Time, Spots) */
 enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_AFSTART, I_MUTESTART, I_AFLIMIT, I_USBAF, I_BOOTMUTE,
        I_AGC, I_STEP, I_MSTEP, I_DIAL, I_PRE, I_ATT, I_NB, I_NR, I_VFO, I_VFOCOPY, I_RX, I_TX, I_AUTO, I_RUNALL, I_PRIME, I_RESTART,
@@ -50,7 +51,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
-       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_NITEMS };   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_APRS0, I_APRS_END = I_APRS0 + 32, I_NITEMS };   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT))   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
@@ -144,6 +145,7 @@ static void build(void)
      * WSPRnet over the WLAN station), the status row = SETTINGS_GET spotstat every second while the group is shown */
     add(G_SPOT, K_STR, I_SPCALL, "My call", 0); add(G_SPOT, K_STR, I_SPGRID, "My locator", 0); add(G_SPOT, K_RO, I_SPLOC, "Locator in use", 0);   /* (owner: auto = GPS) */
     add(G_SPOT, K_BOOL, I_SPPSK, "PSKReporter", 0); add(G_SPOT, K_BOOL, I_SPWSPR, "WSPRnet (WSPR)", 0); add(G_SPOT, K_RO, I_SPSTAT, "Status", 0);
+    for (int k = 0; k < aprs_m_n() && k < 32; k++) add(G_APRS, aprs_m_kind(k), I_APRS0 + k, aprs_m_name(k), 0);   /* 20261218: MENU > APRS (aprs.c: keys aprs*, dprs*) */
 }
 /* v24: the QUICK list (the GROUP screen with set_grp = G_QUICK) and the MULTI pop-up's lists: item ids, looked up in it[] */
 static const uint16_t quick_ids[] = { I_TXPWR, I_MICG, I_TXBW, I_MGATE, I_EQTXON, I_EQRXON, I_AGC, I_SPAN, I_REF, I_TXEN, I_SPLIT, I_QSPLIT };   /* (20261218: + SPLIT, Quick split) */
@@ -395,8 +397,10 @@ static int idx_of(const int *t, int n, int v) { for (int i = 0; i < n; i++) if (
 static char img_path[2][10][40]; static int img_n[2] = { 1, 1 };
 static void img_scan(int fpga) { img_n[fpga] = 1; }        /* (M1.5: the images are built in; no file system in main/firmware/app) */
 static int img_cur(int fpga) { uint32_t *c; char *cur = rad_cfg_img(fpga, &c); for (int i = 0; i < img_n[fpga]; i++) if (streq(img_path[fpga][i], cur)) return i; return 0; }
+#define APRS_ID(id) ((id) >= I_APRS0 && (id) < I_APRS_END)
 static void enum_info(int id, int *n)
 {
+    if (APRS_ID(id)) { *n = aprs_m_enum_n(id - I_APRS0); return; }   /* 20261218 */
     switch (id) {
     case I_BL: *n = N(v_bl); break;
     case I_THEME: *n = 4; break;
@@ -470,6 +474,7 @@ static uint32_t utc_now(int *ok) { uint32_t e = 0; *ok = !m_gps_rtc_read(&e); re
 static int get(int id)
 {
     int ok;
+    if (APRS_ID(id)) return aprs_m_get(id - I_APRS0);             /* 20261218 */
     switch (id) {
     case I_BL: return idx_of(v_bl, N(v_bl), rad_bl);
     case I_THEME: return rad_theme;
@@ -586,6 +591,7 @@ static int stored(int id) { for (int i = 0; i < n_it; i++) if (it[i].id == id) r
 static void put(int id, int v)
 {
     int was_night = rad_night;
+    if (APRS_ID(id)) { aprs_m_put(id - I_APRS0, v); return; }     /* 20261218 (stored by aprs.c) */
     switch (id) {
     case I_BL: rad_backlight(v_bl[v]); break;
     case I_THEME: ui_theme_set(v); if (rad_night != was_night) rad_backlight(rad_night ? 10 : 60); break;
@@ -697,6 +703,7 @@ static void put(int id, int v)
 static void label(int id, int v, char *o, int cap)                /* the text of value v */
 {
     char t[24];
+    if (APRS_ID(id)) { aprs_m_label(id - I_APRS0, v, o, cap); return; }   /* 20261218 */
     switch (id) {
     case I_BL: snprintf_(o, cap, "%d %%", v_bl[v % N(v_bl)]); return;
     case I_THEME: snprintf_(o, cap, "%s", l_theme[v & 3]); return;
@@ -765,6 +772,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
 }
 static void ro_text(int id, char *o, int cap)
 {
+    if (APRS_ID(id)) { aprs_m_ro(id - I_APRS0, o, cap); return; }  /* 20261218 */
     if (id >= I_STACK && id < I_STACK + RAD_NBAND) {                /* the band's three stack registers */
         int b = id - I_STACK, n = 0;
         for (int r = 0; r < RAD_NSTACK; r++) {
@@ -839,6 +847,7 @@ _Static_assert(sizeof cs_ascii - 1 == 95, "every printable ASCII character once"
 static void str_info(int id, int *max, const char **cs, int *mask)
 {
     *mask = 0;
+    if (APRS_ID(id)) { aprs_m_str_info(id - I_APRS0, max, cs); return; }   /* 20261218 */
     switch (id) {
     case I_WLSSID: case I_WLAPSSID: *max = 32; *cs = cs_ascii; return;
     case I_WLAPPASS: *max = 63; *cs = cs_ascii; *mask = 1; return;
@@ -853,6 +862,7 @@ static void str_info(int id, int *max, const char **cs, int *mask)
 }
 static void str_shown(int id, char *o, int cap)                     /* the GROUP row: never the password / PIN */
 {
+    if (APRS_ID(id)) { aprs_m_str_get(id - I_APRS0, o, cap, 1); return; }   /* 20261218 */
     switch (id) {
     case I_WLSSID: snprintf_(o, cap, "%s", rad_wl_ssid[0] ? rad_wl_ssid : "(none)"); return;
     case I_WLPASS: snprintf_(o, cap, "%s", rad_wl_haspass ? "***" : "(none)"); return;
@@ -977,7 +987,7 @@ void set_group_text(int g, char *o, int cap)
 {
     static const char *const sum[G_N] = { "theme, light", "AF at start, limit", "AGC, step, dial", "2D/3D, span", "S, Po, style",
                                           "stacks, entry", "4 profiles", "S-meter table", "versions, boot", "practice, speed", "TX / RX, mic gate",
-                                          "network, TCP port", "CI-V link, PIN", "GPS, NTP, DCF77", "PSKRep / WSPRnet" };   /* (<= 18: a tile) */
+                                          "network, TCP port", "CI-V link, PIN", "GPS, NTP, DCF77", "PSKRep / WSPRnet", "D-PRS, beacon, map" };   /* (<= 18: a tile) */
     build();
     if (g == G_QUICK) { snprintf_(o, cap, "QUICK|common settings"); return; }   /* v24 */
     if (g == G_BTHS) { snprintf_(o, cap, "Bluetooth > Headset|HFP / HSP headset"); return; }   /* 20261216v05 */
@@ -1079,8 +1089,7 @@ void rad_menu_do(int i, int dir)
         case I_HSDISC: net_put("bthsdisc", "1"); rad_say("headset: disconnecting"); break;
         case I_TMNTPSYNC: net_put("ntpsync", "1"); rad_say("NTP: request sent (MENU > WLAN must be a joined station)"); break;   /* 20261218 */
         case I_TMDCF: case I_TMECZ: { int kd = id == I_TMDCF ? 1 : 2; if (ts_active() == kd) ts_stop(); else ts_start(kd); } break;
-
-        default: break;
+        default: if (APRS_ID(id)) aprs_m_act(id - I_APRS0); break;   /* 20261218: MENU > APRS actions */
         }
         rad_ui_mark();
         return;
@@ -1090,6 +1099,7 @@ void rad_menu_do(int i, int dir)
     e_k = k; e_cur = 0; g_page = rad_menu_page; g_sel = rad_sel;
     if (it[k].kind == K_STR) {                                      /* (the password / PIN: an empty editor - typed anew) */
         snprintf_(e_str, sizeof e_str, "%s", id == I_WLSSID ? rad_wl_ssid : id == I_WLAPSSID ? (rad_wl_apssid[0] ? rad_wl_apssid : "IC-705") : id == I_BTNAME ? rad_bt_name : id == I_XNAME ? ui_xv[ui_xv_cur].name : id == I_TMNTP ? (rad_tm_ntp[0] ? rad_tm_ntp : "pool.ntp.org") : id == I_SPCALL ? rad_sp_call : id == I_SPGRID ? rad_sp_grid : "");
+        if (APRS_ID(id)) aprs_m_str_get(id - I_APRS0, e_str, sizeof e_str, 0);   /* 20261218 */
         snprintf_(e_old_str, sizeof e_old_str, "%s", e_str);
         kbd_open(id);                                               /* v04: the keyboard (KBD.LAY) */
     }
@@ -1186,7 +1196,8 @@ void set_edit_ok(void)
         if ((id == I_WLSSID || id == I_WLAPSSID) && L < 1) { rad_say("SSID: 1..32 chars, not taken"); return; }   /* refused: the keyboard stays */
         if (id == I_WLAPPASS && L && L < 8) { rad_say("AP password: 8..63 chars, not taken"); return; }
         if (id == I_WLPASS && sec == 2 && (pick_on || L) && L < 8) { rad_say("WLAN password: 8..63 chars (WPA2), not taken"); return; }
-        if (id == I_XNAME) {                                        /* the transverter's name: in RADIO.CFG (set_save) */
+        if (APRS_ID(id)) { if (aprs_m_str_set(id - I_APRS0, e_str)) return; }   /* 20261218: MENU > APRS (refused: the keyboard stays) */
+        else if (id == I_XNAME) {                                   /* the transverter's name: in RADIO.CFG (set_save) */
             if (!streq(e_str, e_old_str)) { snprintf_(ui_xv[ui_xv_cur].name, sizeof ui_xv[0].name, "%s", e_str); set_dirty = 1; }
         } else if (id == I_TMNTP) {                                 /* 20261218: the NTP server (empty = the default pool.ntp.org) */
             if (!streq(e_str, e_old_str)) { snprintf_(rad_tm_ntp, sizeof rad_tm_ntp, "%s", e_str); net_put("ntpsrv", rad_tm_ntp); rad_say("NTP server: %s", e_str[0] ? e_str : "pool.ntp.org"); }
@@ -1364,6 +1375,7 @@ void set_request_all(void)
         snprintf_(s.kv, (int)sizeof s.kv, "%s", net_keys[i]);
         app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0);
     }
+    aprs_request_keys();                                            /* 20261218: MENU > APRS */
     rad_state_request();                                            /* 20261218v25: the operating state last (its step / AF win over the keys above) */
 }
 static int num(const char *s, int lo, int hi, int *v)
@@ -1437,7 +1449,7 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     }
     else if (streq(k, "micgate") && num(v, 0, 1, &x)) rad_tx_gate(x);
     else if (streq(k, "splitofs") && num(v, -9999, 9999, &x)) rad_qsplit_khz = x;   /* 20261218: the quick-split offset, kHz */
-    else if (!dgv_load_key(k, v)) set_loaded--;     /* 20261218: the DIGI screen's stored Q65 choice (dgq65) */
+    else if (!dgv_load_key(k, v) && !aprs_load_key(k, v)) set_loaded--;     /* 20261218: the DIGI screen's stored Q65 choice (dgq65) */
 }
 int set_group_back(void)                    /* 20261216v05: BACK / EXIT on MENU > Bluetooth > Headset = MENU > Bluetooth (its Headset row): 1 = done */
 {

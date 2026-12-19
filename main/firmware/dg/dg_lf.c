@@ -19,6 +19,7 @@
 #include "digi_lftime.h"
 #include "api.h"
 #include "o705api.h"
+#include "aprs.h"
 
 #define UNIX_2000 946684800u
 extern uint8_t __dg_arena_start[], __dg_arena_end[];
@@ -72,6 +73,7 @@ int dg_lf_start(int kind, float offset_hz)
     int rc;
     if (kind != DG_LF_DCF77 && kind != DG_LF_ECZAS) return -1;
     if (dg_g.mode != DG_OFF) return -2;                         /* the period decoders have the ring and the arena */
+    aprs_rx_stop();                                             /* (20261218: the APRS receiver gives them back) */
     if (a0 + sizeof(struct lf_work) > (uintptr_t)__dg_arena_end) return -3;
     dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0;                  /* (the arena is ours now: dg.c re-initialises at its next start) */
     memset(&L, 0, sizeof L);

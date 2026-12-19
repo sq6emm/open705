@@ -18,6 +18,7 @@ tile   g11   359 132 116 48 bind=menu.tile:11 tap=group.open:11
 tile   g12   2   183 116 48 bind=menu.tile:12 tap=group.open:12
 tile   g13   121 183 116 48 bind=menu.tile:13 tap=group.open:13
 tile   g14   240 183 116 48 bind=menu.tile:14 tap=group.open:14
+tile   g15   359 183 116 48 bind=menu.tile:15 tap=group.open:15
 sep    s2     0   234 480 1
 key    k1     4   238 75 32 text=BACK tap=back
 key    k2     83  238 75 32 text=SAVE tap=cfg.save

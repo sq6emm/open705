@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- open705 tools/maps test extract: a hand-made, made-up area (no real OSM data) in the OSM XML format (ordered as osmium wants:
+     nodes, then ways), for the tool's and the firmware's map tests (emu/fw/test_fw_aprs.py). Around 51.102 N 17.038 E, about 4 x 3 km. -->
+<osm version="0.6" generator="open705 test">
+  <node id="1" lat="51.0900" lon="17.0050"/><node id="2" lat="51.0950" lon="17.0250"/><node id="3" lat="51.1000" lon="17.0400"/>
+  <node id="4" lat="51.1080" lon="17.0550"/><node id="5" lat="51.1150" lon="17.0700"/>
+  <node id="10" lat="51.0920" lon="17.0300"/><node id="11" lat="51.1120" lon="17.0310"/><node id="12" lat="51.1200" lon="17.0320"/>
+  <node id="20" lat="51.1040" lon="17.0000"/><node id="21" lat="51.1035" lon="17.0400"/><node id="22" lat="51.1030" lon="17.0800"/>
+  <node id="30" lat="51.0980" lon="17.0350"/><node id="31" lat="51.0985" lon="17.0450"/><node id="32" lat="51.1060" lon="17.0460"/>
+  <node id="40" lat="51.0950" lon="17.0100"/><node id="41" lat="51.1150" lon="17.0600"/>
+  <node id="50" lat="51.1060" lon="17.0330"/><node id="51" lat="51.1060" lon="17.0480"/><node id="52" lat="51.1110" lon="17.0480"/><node id="53" lat="51.1110" lon="17.0330"/>
+  <node id="60" lat="51.0920" lon="17.0450"/><node id="61" lat="51.0920" lon="17.0600"/><node id="62" lat="51.0990" lon="17.0600"/><node id="63" lat="51.0990" lon="17.0450"/>
+  <node id="70" lat="51.1100" lon="17.0100"/><node id="71" lat="51.1100" lon="17.0200"/><node id="72" lat="51.1150" lon="17.0200"/><node id="73" lat="51.1150" lon="17.0100"/>
+  <node id="90" lat="51.1050" lon="17.0400"><tag k="place" v="city"/><tag k="name" v="Wrocław"/></node>
+  <node id="91" lat="51.0960" lon="17.0520"><tag k="place" v="village"/><tag k="name" v="Księże"/></node>
+  <way id="100"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="5"/><tag k="waterway" v="river"/><tag k="name" v="Odra"/></way>
+  <way id="101"><nd ref="10"/><nd ref="11"/><nd ref="12"/><tag k="highway" v="primary"/></way>
+  <way id="102"><nd ref="20"/><nd ref="21"/><nd ref="22"/><tag k="highway" v="motorway"/></way>
+  <way id="103"><nd ref="30"/><nd ref="31"/><nd ref="32"/><tag k="highway" v="residential"/></way>
+  <way id="104"><nd ref="40"/><nd ref="41"/><tag k="railway" v="rail"/></way>
+  <way id="105"><nd ref="50"/><nd ref="51"/><nd ref="52"/><nd ref="53"/><nd ref="50"/><tag k="landuse" v="residential"/></way>
+  <way id="106"><nd ref="60"/><nd ref="61"/><nd ref="62"/><nd ref="63"/><nd ref="60"/><tag k="landuse" v="forest"/></way>
+  <way id="107"><nd ref="70"/><nd ref="71"/><nd ref="72"/><nd ref="73"/><nd ref="70"/><tag k="natural" v="water"/></way>
+</osm>

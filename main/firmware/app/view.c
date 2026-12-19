@@ -4,6 +4,7 @@
  * widget draws every panorama frame: 2D spectrum + waterfall, or the 3D waterfall (own rendering, hidden lines removed).
  * Fonts: the 5x7 glyphs at 6x8 (small), 6x14 (label), 12x16 (big); 7-segment digits 42 / 20 / 14 px high (dig_l / dig_m / dig_s). */
 #include "ui.h"
+#include "map.h"                                   /* 20261218 */
 
 
 
@@ -666,6 +667,7 @@ void ui_draw_widget(const struct uiw *cw, int full)
         if ((full || h != w->sig) && rad_view_can) { w->sig = h; scope_empty(w); gfx_present(w->x, w->y, w->w, w->h); }
         return;
     case W_DECO: case W_WFALL: dgv_widget(w, full); return;           /* M3: the decode list, the decoder waterfall (dgview.c) */
+    case W_APRSL: case W_MAP: aprsv_widget(w, full); return;          /* 20261218: the APRS station list, the map (aprsview.c) */
     case W_LIST: {
         int n = rad_menu_count(), page = rad_menu_page * w->rows;
         h = hashi(hashi(hashi(h, rad_sel), page), rad_theme);

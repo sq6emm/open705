@@ -23,5 +23,31 @@ int sd_mount(void)
     sd_cfg_present = f_stat("/OPEN705/RADIO.CFG", &fi) == FR_OK;
     /* (M4: no WLAN.TXT / BT.TXT any more - owner decision D1: WLAN and Bluetooth are set in the MENU, settings store) */
     log_printf("sd: mounted; \\OPEN705\\RADIO.CFG %s", sd_cfg_present ? "present (optional import, not read in M0)" : "absent");
+    {   extern int (*api_file_hook)(const char *, uint32_t, void *, uint32_t, uint32_t *);
+        int sd_file_read(const char *path, uint32_t off, void *buf, uint32_t n, uint32_t *size);
+        api_file_hook = sd_file_read; }
     return 0;
+}
+
+/* 20261218 (API 0.9 addition, api.h api_file_read / api_file_size): read-only access for the application (the offline maps). One file is kept
+ * open (the map pack is read tile by tile); a different path closes it first. Nothing is ever written. */
+static FIL sd_rf; static char sd_rf_path[64]; static int sd_rf_open;
+uint32_t sd_file_reads, sd_file_bytes;
+int sd_file_read(const char *path, uint32_t off, void *buf, uint32_t n, uint32_t *size)
+{
+    UINT got = 0;
+    int i;
+    if (!sd_mounted) return -1;
+    for (i = 0; path[i] && path[i] == sd_rf_path[i]; i++) { }
+    if (!sd_rf_open || path[i] || sd_rf_path[i]) {
+        if (sd_rf_open) { f_close(&sd_rf); sd_rf_open = 0; }
+        for (i = 0; path[i] && i < (int)sizeof sd_rf_path - 1; i++) sd_rf_path[i] = path[i];
+        sd_rf_path[i] = 0;
+        if (path[i] || f_open(&sd_rf, sd_rf_path, FA_READ) != FR_OK) { sd_rf_path[0] = 0; return -2; }
+        sd_rf_open = 1;
+    }
+    if (size) { *size = (uint32_t)f_size(&sd_rf); return 0; }
+    if (f_lseek(&sd_rf, off) != FR_OK || f_read(&sd_rf, buf, n, &got) != FR_OK) { f_close(&sd_rf); sd_rf_open = 0; sd_rf_path[0] = 0; return -3; }
+    sd_file_reads++; sd_file_bytes += got;
+    return (int)got;
 }

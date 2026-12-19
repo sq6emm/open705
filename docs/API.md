@@ -578,3 +578,49 @@ state". No new message: two application keys of a new class in the settings stor
 | the application | puts a changed key 2 s after the change was first seen (at most every 2 s while tuning: RAM only) and at power-off through the hook. At the first `EV_BOOT` it asks for `rstk0..14` then `rstate` (after the managed keys: its step and AF win over `step` / `af`); the receiver starts once `rstate` is answered (at most 3 s): the RT-core gets VFO A as the dial, VFO B as the unselected VFO, then SELECT B / SPLIT when stored, before RX_START. Every field is checked (range, mode, filter, version, nothing after `fd`); a missing / malformed / other-version `rstate` = today's defaults (7.074 MHz USB FIL2, VFO A, 100 Hz), a malformed `rstk` = that band's built-in registers. Log: `state: restored 14.074000 USB-D FIL1 (VFO A)` or `state: none stored - defaults (...)` / `state: not restored (<field>) - defaults (...)` |
 | console | `state`: the stored `rstate`, the number of `rstk` keys, the last change and whether it is pending (the 10-min commit due in N s), the last commit (age, sequence, result) and the commits of this power-up; `state save`: the application's state now, then a commit at once (counted against the 32 as a normal one) |
 | wear | typical operating hour: at most 6 lazy commits (only while the state changes) + the MENU's own commits + 1 at power-off; a commit writes only the pages that differ (the changed lines move to the end of the text: usually 1-2 payload pages + page 0), and the copies alternate. At 6 commits an hour, 10 hours a day, each copy's pages see ~30 cycles a day: 10⁶ cycles last far beyond the radio's life |
+
+## 22. Product 20261218v35 (API version unchanged 0.9, additions): the transmit sample stream, receive audio (reserved), file read, EV_GPS, APRS keys (main/firmware/rtcore/txa.c, tx.c, sd.c, gps_inc.c; main/firmware/app/aprs.c; docs/APRS.md; tests emu/fw/test_fw_aprs.py)
+
+Generic paths for every signal the main CPU makes or plays: APRS / D-PRS now, FreeDV (Codec2 + OFDM) next.
+
+### 22.1 Transmit: the CPU's samples into the IF-DSP's modulator (`O705_STREAM_TX_AUDIO`)
+
+| Item | Rule |
+|---|---|
+| STREAM_OPEN | `{ kind O705_STREAM_TX_AUDIO, ring_id O705_RING_TXA (3), format, rsv bit 0 = keep, rate }`: rate 8000 / 12000 / 16000 / 24000 / 48000 (EINVAL otherwise), ESTATE while it streams. Resets the ring (head = tail = eos = 0) unless keep = 1 with the same format and rate. From then on EVERY key-up in a voice mode (USB, LSB, AM, FM and the data modes) takes its modulation from the ring instead of the microphone, until STREAM_CLOSE(O705_RING_TXA) (ESTATE while streaming: the stream of a transmission ends with its un-key) |
+| ring | `struct o705_txaring` at `O705_TXA_AREA` 0x20580000 (64-byte header + 65536 int16, uncached): the application writes `data[head % n]` then `head`, sets `eos = 1` after the last sample of a transmission; the RT-core moves `tail` and counts `played`, `underruns`, `sets`, `restarts`; `keyed` = 1 while it streams |
+| `O705_TXA_FMT_AUDIO` (1) | int16 PCM = the audio of the mode's normal modulator: IF-DSP source `7E 02 01 00` (DCR_PLAY L, unity: 32767 = full drive = the microphone path's full scale; the mode's band pass / pre-emphasis / limiter apply). For SSB (FreeDV), AM, FM voice. Level control: the samples' amplitude (the application scales) |
+| `O705_TXA_FMT_FMFREQ` (2) | int16 = the instantaneous frequency in Hz; FM only (a key-up in another mode is refused, STATE): the RT-core integrates it into z = 0.37733 exp(j phi) (the IF-DSP's FM carrier: the TX power setting holds) and sends it as baseband IQ (`7E 02 02 00`: limiter and RF ramp only) - DC coupled, exact deviation: AFSK, GMSK, FSK |
+| rate conversion | linear interpolation to the 48 kS/s DCR_PLAY frames (SSIF0 transmit, DMA channel 4, two 100 ms register sets) |
+| underrun rule | an empty ring while keyed sends silence (AUDIO 0, FMFREQ 0 Hz = the plain carrier) and counts `underruns`; an empty ring with `eos` set UN-KEYS by itself once the last set has gone out (EV_TX_STATE back to ARMED, reason 0): a burst ends without a PTT off |
+| key-up / un-key | the source word before the mode words; the stream starts with the modulation-on word (state 3) and stops first thing in the un-key; the source goes back to `7E 02 00 00` after the RF ramp. The IQ stream's SSIF3 is paused before SSIF0 is reconfigured (iq.c resumes it after the un-key) |
+| gates | every transmit rule applies unchanged: txenable, TX_ARM / PTT / lease heartbeat, the time-out, the interlocks, the band rules |
+| log | `txa: transmit stream open ...`, `txa: streaming to the IF-DSP ...`, `txa: stream stopped: N samples played, N underruns ...`, `tx: the transmit stream ended (eos): un-keyed` |
+
+### 22.2 Receive audio from the CPU to the speaker / phones (`O705_STREAM_RX_AUDIO`) - reserved
+
+`O705_RING_RXA` (4), area `O705_RXA_AREA` 0x205B0000 (64 KiB): STREAM_OPEN kind RX_AUDIO is answered ENOTIMPL in this release. The
+planned contract (for the FreeDV receiver): int16 8 kS/s mono, the same ring discipline as 22.1 (head / tail / eos), the RT-core plays
+it into DCR_PLAY L (the IF-DSP's playback slot, as ICOM's voice memory playback; dsp/CONTRACT.md: the IF-DSP program must add it to
+the speaker path, which dsp_rx does not do yet) and asks the IF-DSP to mute the demodulated audio while the stream is open; an
+underrun plays silence. Needs: an IF-DSP word (playback on / demod mute) and SSIF0 transmit in receive (today only while keyed).
+
+### 22.3 Read-only files for the application (`api_file_read`, `api_file_size`)
+
+`int api_file_read(const char *path, uint32_t off, void *buf, uint32_t n)`: bytes read (0 at the end), -1 no card, -2 no such file,
+-3 read error; `api_file_size(path)`. Synchronous, main loop only (FatFs is not re-entrant), never writes. The RT-core keeps the last
+file open. Used by the map (`/OPEN705/MAPS/MAP.PAK`).
+
+### 22.4 EV_GPS (`O705_EV_GPS` 0x8025, `struct o705_gps`, 24 bytes)
+
+Once a second while the GPS receiver (MENU > Time > GPS receiver) has a position not older than 5 s; one event with `fix` = 0 when it
+is lost: fix, sats, course (deg, 0xFFFF unknown), unix_s (0), lat_e7 / lon_e7, speed (0.1 km/h), altitude (m).
+
+### 22.5 Application memory
+
+`O705_APP_AREA` 0x2064C000 .. 0x206FFFFF (720 KiB, uncached, after the IQ ring): the application's scratch (the map's tile cache).
+
+### 22.6 Settings keys of APRS (stored by the application; docs/APRS.md 2)
+
+`aprs`, `aprstx`, `aprscall`, `aprssym`, `aprscmt`, `aprspath`, `aprsint`, `aprspos`, `aprslat`, `aprslon`, `aprsfreq`, `dprs`,
+`dprsr1`, `dprsr2`.

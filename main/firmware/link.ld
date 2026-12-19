@@ -34,6 +34,7 @@ SECTIONS
   .arena (NOLOAD) : { __arena_bss_start = .; *libdigi.a:*(.bss*) . = ALIGN(8); __arena_bss_end = .; . = ALIGN(4096); __dg_arena_start = .; } > ARENA
   __dg_arena_end = 0x20900000;
   .rings (NOLOAD) : { __rings_start = .; *(.rings*) . = ALIGN(32); __rings_end = .; } > RING      /* main/firmware/api/api.c: set up by api_rings_init() */
+  ASSERT(__rings_end <= 0x20580000, "the rings run into the transmit sample stream (O705_TXA_AREA)")
   __noinit = 0x209E0000;
   __stack_svc = 0x209FB000;
   __stack_sys = 0x209FC000;

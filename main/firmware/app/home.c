@@ -2,6 +2,7 @@
  * front of the command ring, the event dispatcher, and the start of the receiver after confirm() (PRODUCT_FW_PLAN 4.1 steps 7-8).
  * Everything it shows comes from events, everything it changes goes out as a command; the screens are the layout UI (ui.h). */
 #include "ui.h"
+#include "map.h"                                   /* 20261218: APRS (aprs.c) */
 
 struct app_model app_m = { .rx_status = -1 };
 int app_home_shown;
@@ -202,6 +203,9 @@ static void event(const uint8_t *m, int n)
     case O705_EV_CW:
         if (pn >= (int)sizeof(struct o705_cw_ev)) ui_cw_event(p);
         break;
+    case O705_EV_GPS:                                               /* 20261218 (API 0.9 addition): my position (APRS, the map) */
+        if (pn >= (int)sizeof(struct o705_gps)) aprs_gps_event(p);
+        break;
     case O705_EV_STREAM_XRUN:
         break;                                                      /* (the scope draws the newest frame anyway) */
     }
@@ -219,6 +223,7 @@ void app_poll(void)
     if (!rad_state_wait() && rx_want) { rx_want = 0; if (!app_m.rx_seq) start_rx(); }   /* 20261218v25: on the restored state (radio.c) */
     if (!app_home_shown) splash_poll();
     if (app_home_shown) { rad_ui_poll(ms_now()); set_poll(ms_now()); }
+    aprs_poll(ms_now());                                            /* 20261218: APRS / D-PRS (aprs.c) */
     app_cmd_flush();
     gfx_flush();
 }
