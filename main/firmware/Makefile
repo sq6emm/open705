@@ -100,11 +100,13 @@ CFLAGS += -Idg -Ifdv -DMMU_ENABLE=$(MMU)
 DIGIBASE := -mcpu=cortex-a9 -marm -mno-unaligned-access -g -ffreestanding -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections \
           -mfpu=neon-vfpv3 -mfloat-abi=softfp -O2 -fbuiltin -fno-math-errno -ffp-contract=off -std=gnu11 \
           -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Wno-unused-function -Wno-unused-parameter
-DIGIFLAGS := $(DIGIBASE) -isystem ../digi/tools/arm_compat -I../digi/include -I../digi/src/core -I../digi/src/owner -I../digi/src/owner/ft8 -I../digi/src/modes -Dto_upper=digi_ft8_to_upper
+DIGIFLAGS := $(DIGIBASE) -isystem ../digi/tools/arm_compat -I../digi/include -I../digi/src/core -I../digi/src/owner -I../digi/src/owner/ft8 -I../digi/src/modes -Dto_upper=digi_ft8_to_upper -DDIGI_CORE_IN_MODULES
 DIGIOWNW := -Wno-sign-compare -Wno-shadow -Wno-missing-field-initializers -Wno-unused-variable -Wno-unused-but-set-variable -Wno-type-limits -Wno-extra -Wno-misleading-indentation -Wno-parentheses
-DGFLAGS := $(DIGIBASE) -isystem ../digi/tools/arm_compat -Idg -Iapi -I../digi/include -I../modules/include -I../modules/cwnn
+DGFLAGS := $(DIGIBASE) -isystem ../digi/tools/arm_compat -Idg -Iapi -I../digi/include -I../modules/include -I../modules/cwnn -I../modules/js8 -I../modules/jtty -I../digi/src/modes
 DIGI_CORE := $(patsubst ../digi/src/core/%.c,$(B)/digi/core/%.o,$(wildcard ../digi/src/core/*.c))
-DIGI_MODE := $(patsubst ../digi/src/modes/%.c,$(B)/digi/modes/%.o,$(wildcard ../digi/src/modes/*.c))
+# 20261219: the JS8 and JTTY decoder cores are modules (main/modules/js8, jtty; docs/MODULES.md): not in the resident library
+DIGI_INMOD := js8dec.c js8msg.c jttydec.c jttytbcc.c jttymsg.c
+DIGI_MODE := $(patsubst ../digi/src/modes/%.c,$(B)/digi/modes/%.o,$(filter-out $(addprefix ../digi/src/modes/,$(DIGI_INMOD)),$(wildcard ../digi/src/modes/*.c)))
 DIGI_OWN  := $(patsubst ../digi/src/owner/%.c,$(B)/digi/owner/%.o,$(wildcard ../digi/src/owner/*.c))
 DIGI_FT8  := $(patsubst ../digi/src/owner/ft8/ft8/%.c,$(B)/digi/ft8/%.o,$(wildcard ../digi/src/owner/ft8/ft8/*.c)) $(B)/digi/ft8/ft8_port.o
 DIGI_OBJS := $(DIGI_CORE) $(DIGI_MODE) $(DIGI_OWN) $(DIGI_FT8)
@@ -124,7 +126,7 @@ $(DGOBJS): $(B)/dg/%.o: dg/%.c $(wildcard dg/*.h api/*.h ../digi/include/*.h)
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DGFLAGS) -c $< -o $@
 # main/firmware/dg includes only api/ + main/digi/ headers and its own (dg.h, dg_priv.h); app/ may include dg.h (boundary rule above)
 dgboundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|dg_dec\.h|dgx\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h|cwnn[a-z_]*\.h|mod\.h)"|<(stdint|stdarg|stddef|string|arm_neon)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|dg_dec\.h|dgx\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h|cwnn[a-z_]*\.h|mod\.h|js8_mod\.h|jtty_mod\.h)"|<(stdint|stdarg|stddef|string|arm_neon)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' dg/*.c dg/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: main/firmware/dg reaches past api/ + main/digi/:"; echo "$$bad"; exit 1; fi
 boundary: dgboundary

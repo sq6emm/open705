@@ -1,0 +1,192 @@
+{
+ "dec3_js8_fast": {
+  "capture_ms": 10000,
+  "dg_mode": 8,
+  "dg_sub": 1,
+  "frames": [
+   "UBXRtAVfQ6bV",
+   "3Yuh3RuNPSm8",
+   "IrziZsEuu+be"
+  ],
+  "host": [
+   {
+    "dt": -0.3,
+    "freq": 2210.0,
+    "snr": -8.0,
+    "text": "HELLO WORLD THIS IS A"
+   },
+   {
+    "dt": 0.0,
+    "freq": 1000.0,
+    "snr": -10.0,
+    "text": "SQ6EMM: @ALLCALL CQ CQ CQ JO81"
+   },
+   {
+    "dt": 0.4,
+    "freq": 1530.0,
+    "snr": -12.0,
+    "text": "N0CALL SNR -12"
+   }
+  ],
+  "mode": "js8",
+  "period_ms": 10000,
+  "pre_ms": 0,
+  "ref_frames": [
+   "IrziZsEuu+be",
+   "3Yuh3RuNPSm8",
+   "UBXRtAVfQ6bV"
+  ]
+ },
+ "dec3_js8_normal": {
+  "capture_ms": 15000,
+  "dg_mode": 8,
+  "dg_sub": 0,
+  "frames": [
+   "3Yuh3RuNPSm8",
+   "UBXRtAVfQ6bV",
+   "IrziZsEuu+be"
+  ],
+  "host": [
+   {
+    "dt": -0.02,
+    "freq": 1000.0,
+    "snr": -10.0,
+    "text": "SQ6EMM: @ALLCALL CQ CQ CQ JO81"
+   },
+   {
+    "dt": -0.34,
+    "freq": 2209.4,
+    "snr": -9.0,
+    "text": "HELLO WORLD THIS IS A"
+   },
+   {
+    "dt": 0.38,
+    "freq": 1531.2,
+    "snr": -12.0,
+    "text": "N0CALL SNR -12"
+   }
+  ],
+  "mode": "js8",
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "ref_frames": [
+   "IrziZsEuu+be",
+   "3Yuh3RuNPSm8",
+   "UBXRtAVfQ6bV"
+  ]
+ },
+ "dec3_js8_normal_17": {
+  "capture_ms": 15000,
+  "dg_mode": 8,
+  "dg_sub": 0,
+  "frames": [
+   "3Yuh3RuNPSm8",
+   "UBXRtAVfQ6bV",
+   "IrziZsEuu+be"
+  ],
+  "host": [
+   {
+    "dt": -0.02,
+    "freq": 1000.0,
+    "snr": -17.0,
+    "text": "SQ6EMM: @ALLCALL CQ CQ CQ JO81"
+   },
+   {
+    "dt": -0.26,
+    "freq": 2209.4,
+    "snr": -16.0,
+    "text": "HELLO WORLD THIS IS A"
+   },
+   {
+    "dt": 0.38,
+    "freq": 1531.2,
+    "snr": -16.0,
+    "text": "N0CALL SNR -12"
+   }
+  ],
+  "mode": "js8",
+  "period_ms": 15000,
+  "pre_ms": 0,
+  "ref_frames": [
+   "IrziZsEuu+be",
+   "3Yuh3RuNPSm8",
+   "UBXRtAVfQ6bV"
+  ]
+ },
+ "dec3_js8_slow": {
+  "capture_ms": 27000,
+  "dg_mode": 8,
+  "dg_sub": 3,
+  "frames": [
+   "3Yuh3RuNPSm8",
+   "UBXRtAVfQ6bV",
+   "IrziZsEuu+be"
+  ],
+  "host": [
+   {
+    "dt": -0.02,
+    "freq": 1000.0,
+    "snr": -10.0,
+    "text": "SQ6EMM: @ALLCALL CQ CQ CQ JO81"
+   },
+   {
+    "dt": -0.34,
+    "freq": 2209.4,
+    "snr": -8.0,
+    "text": "HELLO WORLD THIS IS A"
+   },
+   {
+    "dt": 0.46,
+    "freq": 1529.7,
+    "snr": -12.0,
+    "text": "N0CALL SNR -12"
+   }
+  ],
+  "mode": "js8",
+  "period_ms": 30000,
+  "pre_ms": 0,
+  "ref_frames": [
+   "IrziZsEuu+be",
+   "3Yuh3RuNPSm8",
+   "UBXRtAVfQ6bV"
+  ]
+ },
+ "dec3_js8_turbo": {
+  "capture_ms": 6000,
+  "dg_mode": 8,
+  "dg_sub": 2,
+  "frames": [
+   "UBXRtAVfQ6bV",
+   "3Yuh3RuNPSm8",
+   "IrziZsEuu+be"
+  ],
+  "host": [
+   {
+    "dt": -0.3,
+    "freq": 2210.0,
+    "snr": -8.0,
+    "text": "HELLO WORLD THIS IS A"
+   },
+   {
+    "dt": 0.0,
+    "freq": 1000.0,
+    "snr": -10.0,
+    "text": "SQ6EMM: @ALLCALL CQ CQ CQ JO81"
+   },
+   {
+    "dt": 0.4,
+    "freq": 1530.0,
+    "snr": -12.0,
+    "text": "N0CALL SNR -12"
+   }
+  ],
+  "mode": "js8",
+  "period_ms": 6000,
+  "pre_ms": 0,
+  "ref_frames": [
+   "IrziZsEuu+be",
+   "3Yuh3RuNPSm8",
+   "UBXRtAVfQ6bV"
+  ]
+ }
+}
