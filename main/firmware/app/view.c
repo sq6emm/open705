@@ -106,16 +106,18 @@ static void draw_freq(const struct uiw *w, const char *f, int held)
 {
     int16_t cx[16], cw[16];
     int n = freq_cells(w, f, cx, cw), total = 0, k = 0, p10 = 0, mark = -1, markw = 0, main = w->bind == B_FREQ_MAIN, fo = ffont(w);
-    int base = w->y + (w->h - uf_cap(fo)) / 2 + uf_cap(fo) - 2, segy = w->y + (w->h - dgof(w)->h - 5) / 2;
+    int base = w->y + (w->h - uf_cap(fo)) / 2 + uf_cap(fo) - 2, segy = w->y + (w->h - dgof(w)->h - 5) / 2, txc = main ? rad_freq_tx_class() : 0;
     for (const char *q = f; *q; q++) if (*q != '.') total++;
     for (int st = rad_step; st > 1; st /= 10) p10++;
     if (main) ui_freq_n = 0;
     for (int i = 0; i < n; i++) {
         int pw10 = total - k;                   /* (v08: the last digit is the 10 Hz digit) */
-        uint16_t c = held ? ui_pal[K_DIM] : !main ? PC(w->fg) : pw10 >= 6 ? ui_pal[K_ACCENT] : pw10 >= 2 ? ui_pal[K_TEXT] : ui_pal[K_HZ];
+        uint16_t c = held ? ui_pal[K_DIM] : !main ? PC(w->fg) : txc == 1 ? ui_pal[K_TXWARN] : txc == 2 ? ui_pal[K_TXOFF] :   /* (20261219: by TX status) */
+                     pw10 >= 6 ? ui_pal[K_ACCENT] : pw10 >= 2 ? ui_pal[K_TEXT] : ui_pal[K_HZ];
         if (f[i] == '.') {
-            if (is_seg(w)) gfx_rect(cx[i] + cw[i] / 2 - 2, segy + dgof(w)->h - 4, dgof(w)->t > 2 ? 4 : 2, dgof(w)->t > 2 ? 4 : 2, ui_pal[K_DIM]);
-            else { char d[2] = "."; uf_text(fo, cx[i], base, ui_pal[K_DIM], UF_BLEND, d); }
+            uint16_t dc = !held && txc ? c : ui_pal[K_DIM];             /* (20261219: the dots too: the whole number) */
+            if (is_seg(w)) gfx_rect(cx[i] + cw[i] / 2 - 2, segy + dgof(w)->h - 4, dgof(w)->t > 2 ? 4 : 2, dgof(w)->t > 2 ? 4 : 2, dc);
+            else { char d[2] = "."; uf_text(fo, cx[i], base, dc, UF_BLEND, d); }
             continue;
         }
         if (main && ui_freq_n < 16) ui_freq_x[ui_freq_n++] = cx[i];
@@ -165,7 +167,7 @@ static int fg_step(const struct uiw *w, int x)          /* the tuning step of th
 }
 static void draw_freq_groups(const struct uiw *w, int held)
 {
-    struct fgc g; int base = w->y + w->h - 8, k = 0, p10 = 0, fb;
+    struct fgc g; int base = w->y + w->h - 8, k = 0, p10 = 0, fb, txc = w->bind == B_FREQ_MAIN ? rad_freq_tx_class() : 0;
     fg_cells(w, &g);
     fb = g.ng > 3 ? UF_D44 : UF_D52;
     for (int st = rad_step; st > 1; st /= 10) p10++;
@@ -176,7 +178,8 @@ static void draw_freq_groups(const struct uiw *w, int held)
     }
     for (int i = 0; i < g.n; i++) {
         int big = g.grp[i] < g.ng - 1 || (g.c[i] == '.' && g.grp[i] == g.ng - 2), f = big ? fb : fb + 2, band = g.grp[i] < g.ng - 2;
-        uint16_t c = held ? ui_pal[K_DIM] : band ? ui_pal[K_ACCENT] : g.c[i] == '.' || g.grp[i] == g.ng - 1 ? ui_pal[K_DIM] : ui_pal[K_TEXT];
+        uint16_t c = held ? ui_pal[K_DIM] : txc == 1 ? ui_pal[K_TXWARN] : txc == 2 ? ui_pal[K_TXOFF] :   /* (20261219: the whole number by TX status) */
+                     band ? ui_pal[K_ACCENT] : g.c[i] == '.' || g.grp[i] == g.ng - 1 ? ui_pal[K_DIM] : ui_pal[K_TEXT];
         char d[2] = { g.c[i], 0 };
         if (g.c[i] == '.' && g.grp[i] == g.ng - 1) f = fb + 2;
         uf_text(f, g.x[i] + (g.w[i] - uf_width(f, d)) / 2, base, c, UF_BLEND, d);
@@ -733,7 +736,7 @@ void ui_draw_widget(const struct uiw *cw, int full)
     }
     h = hash(t, h);
     h = hashi(hashi(hashi(hashi(h, st), on), rad_theme), rad_on);
-    if (w->type == W_FREQ) { uint64_t d = rad_disp_hz(); h = hashi(hashi(hashi(hashi(h, rad_step), mif_held()), (int)(uint32_t)d), (int)(d >> 32)); }
+    if (w->type == W_FREQ) { uint64_t d = rad_disp_hz(); h = hashi(hashi(hashi(hashi(hashi(h, rad_step), mif_held()), (int)(uint32_t)d), (int)(d >> 32)), w->bind == B_FREQ_MAIN ? rad_freq_tx_class() : 0); }
     if (!full && h == w->sig) return;
     w->sig = h;
     if (!rad_view_can) return;

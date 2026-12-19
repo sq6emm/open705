@@ -3200,3 +3200,15 @@ other agent's; this goes into the next image).
 - Suites on 20261218v46 (source id aa68d4290ace): fw-ui 11/11 (menus / digi / digi_x / xvtr_kbd failed only on the 5 goldens above
   in the first run; re-run after the deliberate update: pass), fw-input 10/10, fw-digi 32/32, fw-tx 50/50, fw-settings 11/11,
   fw-console 5/5, fw-state 6/6, fw-power 13/13.
+
+## 2026-12-19: fw 20261218v47 - the main frequency coloured by TX status (owner request)
+
+- app/view.c (both frequency widgets, the home screens' main frequency): rad_freq_tx_class() = rad_tx_class(rad_tx_hz) (split / dTX
+  included), on a TRV band the profile (TX possible = 0, else 2). Class 0 = the colours as before; 1 (outside the amateur bands,
+  TX with a warning) = palette `txwarn` for the whole number; 2 (TX not possible: airband locked, 200-390 MHz, TRV limit 0) = `txoff`.
+  DAY / PHOSPHOR / AMBER: txwarn #FFB000, txoff #808080; NIGHT: #FF0000 normal / #B00000 / #600000 (THEME_*.PAL, named slots).
+- Note: DAY's accent (the MHz digits) is #FFB224, very close to the approved amber - an out-of-band frequency differs in that theme
+  mostly by the kHz / Hz digits turning amber too.
+- fw-ui freq_txcolour (RED first on v46): dominant colour of the main frequency at 14.074 / 26.965 / 118.1 AM / 118.1 txair=1, DAY and
+  NIGHT, TRV limit 0 / 3000 mW. No golden changed.
+- Suites on 20261218v47: fw-ui 12/12, fw-input 10/10, fw-state 6/6, fw-tx 50/50.

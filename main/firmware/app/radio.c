@@ -320,6 +320,11 @@ int rad_tx_en, rad_tx_st, rad_tx_reason, rad_tx_pct = 10, rad_tx_tune, rad_tx_sr
 int rad_tx_flags;                           /* v19: EV_TX_STATE flags (O705_TXF_OUTBAND / O705_TXF_NOLPF): the out-of-band warning, never a block */
 int rad_tx_air;                             /* 20261218v29: txair (menu.c loads / sends it): the aviation band unlocked */
 int rad_tx_class(uint32_t hz) { return o705_tx_freq_class(hz, rad_tx_air); }   /* 20261218v29: 0 amateur band, 1 outside (warning), 2 TX not possible */
+int rad_freq_tx_class(void)                 /* 20261219: the radio's own TX frequency (split / dTX included); a TRV band: its profile's power limit */
+{
+    if (xvtr_act >= 0) return xvtr_tx_refusal() ? O705_TXC_NONE : O705_TXC_HAM;
+    return rad_tx_class(rad_tx_hz);
+}
 const char *rad_tx_warn_text(void)          /* v19: the warning while transmitting outside the standard bands ("" = none) */
 {
     if (rad_tx_st != 2 || !(rad_tx_flags & O705_TXF_OUTBAND)) return "";

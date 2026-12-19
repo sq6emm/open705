@@ -74,7 +74,7 @@ enum { W_BOX, W_SEP, W_LABEL, W_FREQ, W_VFOTAG, W_METER, W_NEEDLE, W_SCOPE, W_KE
 /* fonts: Nunito anti-aliased (tools/fontgen.py: the first seven, same order) + the 7-segment digits of 0.8I as an option */
 enum { F_SMALL, F_LABEL, F_BIG, F_DIGL, F_DIGM, F_DIGS, F_HUGE, F_SEGL, F_SEGM, F_SEGS, F_N };
 /* theme colour slots */
-enum { K_BG, K_TEXT, K_DIM, K_LINE, K_ACCENT, K_CYAN, K_KEY, K_KEYB, K_SCOPE, K_WF, K_HZ, K_BARBG, K_FILL, K_SHADE, K_SEL, K_WFHI, K_KEYON, K_CUR, K_N };   /* (K_CUR, v08: the current value of a choice list) */
+enum { K_BG, K_TEXT, K_DIM, K_LINE, K_ACCENT, K_CYAN, K_KEY, K_KEYB, K_SCOPE, K_WF, K_HZ, K_BARBG, K_FILL, K_SHADE, K_SEL, K_WFHI, K_KEYON, K_CUR, K_TXWARN, K_TXOFF, K_N };   /* (K_CUR, v08: the current value of a choice list; 20261219 K_TXWARN / K_TXOFF: the main frequency outside the amateur bands / where TX is not possible) */
 #define UI_NONE  (-1)                      /* colour: not drawn */
 #define UI_RGB   0x10000                   /* colour: UI_RGB | rgb565 = a literal colour */
 enum { SC_MAIN, SC_SCOPE, SC_ANALOG, SC_DUAL, SC_BAND, SC_MENU, SC_XVTR, SC_FREQ, SC_GROUP, SC_EDIT, SC_CHOICE, SC_POPUP, SC_FUNC, SC_MPOP, SC_DIGI, SC_KBD, SC_MODE, SC_FIL, SC_DGMODE, SC_DGSUB, SC_DGIMG, SC_N };   /* (20261218: SC_DGIMG the picture view of SSTV / WEFAX, dgview.c) */   /* (20261218: SC_MODE / SC_FIL the mode and filter pickers of home screen B) */   /* (M3: SC_DIGI the decoder screen, dgview.c; 20261216v04: SC_KBD the keyboard of the text fields, menu.c) */
@@ -281,6 +281,7 @@ void rad_tx_state_text(char *o, int cap);
 extern int rad_tx_en, rad_tx_st, rad_tx_reason, rad_tx_pct, rad_tx_tune, rad_tx_src, rad_bkin, rad_tx_tmo;   /* (rad_bkin: CW break-in delay x 10 ms, 0 = off) */
 extern int rad_tx_flags;                    /* v19: EV_TX_STATE flags (O705_TXF_*): out-of-band warning */
 extern int rad_tx_air;                      /* 20261218v29: the RT-core's stored txair (MENU > Receiver > Airband TX): 1 = 108..137 MHz transmit unlocked */
+int  rad_freq_tx_class(void);              /* 20261219 (owner): the class the main frequency is coloured by - rad_tx_class(rad_tx_hz); on a TRV band the profile: 0 TX possible, 2 not */
 int  rad_tx_class(uint32_t hz);             /* 20261218v29: O705_TXC_HAM / OUTSIDE / NONE of the radio's TX frequency hz (api/o705api.h o705_tx_freq_class): the frequency's colour */
 const char *rad_tx_warn_text(void);         /* v19: "TX POZA PASMEM[ - brak filtra LPF]" while ON outside the standard bands, else "" */
 int  rad_pbt(int width, int shift);         /* 0 ok: word 20 edges (SSB / AM); -1 not in this mode */

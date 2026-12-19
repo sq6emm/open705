@@ -409,6 +409,59 @@ def t_digi_x():
     return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
 
 
+def dominant(s, box=(8, 22, 324, 52)):
+    """the most frequent colour inside box that is not the screen's background (the panel's pixel at 0, 271): (r, g, b)"""
+    w, h, px = U.grab(s); bg = px[h - 1][0]; n = {}
+    x0, y0, bw, bh = box
+    for y in range(y0, y0 + bh):
+        for x in range(x0, x0 + bw):
+            c = px[y][x]
+            if c != bg: n[c] = n.get(c, 0) + 1
+    return max(n, key=n.get) if n else bg
+
+def near(c, hexrgb, tol=8):
+    v = int(hexrgb.lstrip("#"), 16); want = (v >> 16, (v >> 8) & 255, v & 255)
+    return all(abs(a - b) <= tol for a, b in zip(c, want))
+
+
+@test
+def t_freq_txcolour():
+    """20261219 (owner): the main frequency coloured by TX status (rad_freq_tx_class: rad_tx_class of the radio's own TX frequency;
+    a TRV band: its profile) - 14.074 MHz (amateur band): today's colours (the text / accent, neither amber nor grey); 26.965 MHz
+    (outside: TX with a warning): the whole number amber #FFB000 (palette txwarn); 118.1 MHz AM (the airband, locked): grey #808080
+    (txoff); 118.1 with txair=1: amber. NIGHT: the same three as reds - normal #FF0000, medium #B00000, dim #600000. A TRV band with
+    power limit 0 = grey, limit 3000 mW = normal. The palettes carry the colours by name (THEME_*.PAL txwarn / txoff)"""
+    s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
+    def at(hz, mode=None, air=0):
+        s.m.uc.mem_write(s.syms["rad_tx_air"], struct.pack("<i", air))
+        if mode is not None: s.m.call("rad_mode_set", mode)
+        s.m.call("rad_set_freq", hz); s.run_for(0.8)
+        return dominant(s), U.i32(s, "rad_tx_hz")
+    for theme, normal, warn, off in ((0, ("#E8EEF4", "#FFB224"), "#FFB000", "#808080"), (1, ("#FF0000",), "#B00000", "#600000")):
+        s.m.call("ui_theme_set", theme); s.run_for(0.5)
+        c, tx = at(14074000, 1)
+        ok(any(near(c, n) for n in normal) and not near(c, warn) and not near(c, off), "theme %d 14.074 (tx %d): %s, want one of %s" % (theme, tx, c, normal), bad)
+        c, tx = at(26965000)
+        ok(near(c, warn), "theme %d 26.965 (tx %d): %s, want %s" % (theme, tx, c, warn), bad)
+        c, tx = at(118100000, 6)
+        ok(near(c, off), "theme %d 118.1 AM (tx %d): %s, want %s" % (theme, tx, c, off), bad)
+        c, tx = at(118100000, None, air=1)
+        ok(near(c, warn), "theme %d 118.1 txair=1: %s, want %s" % (theme, c, warn), bad)
+        res[theme] = "ok"
+    s.m.call("ui_theme_set", 0); s.m.uc.mem_write(s.syms["rad_tx_air"], struct.pack("<i", 0))
+    s.m.call("rad_mode_set", 1); s.m.call("rad_set_freq", 14074000); s.run_for(0.5)
+    xv = lambda pwr: s.m.uc.mem_write(s.syms["ui_xv"], struct.pack("<10s2xIIiHH", b"10G", 144000, 10368000, 0, 0, pwr))
+    xv(0); s.m.call("xvtr_activate", 0); s.run_for(0.8)
+    c = dominant(s)
+    ok(U.i32(s, "xvtr_act") == 0 and near(c, "#808080"), "TRV 10G limit 0: act %d %s, want grey" % (U.i32(s, "xvtr_act"), c), bad)
+    xv(3000); s.m.call("rad_ui_mark"); s.run_for(0.8)
+    c = dominant(s)
+    ok(any(near(c, n) for n in ("#E8EEF4", "#FFB224")), "TRV 10G limit 3000 mW: %s, want the normal colours" % (c,), bad)
+    s.m.call("xvtr_activate", -1); s.run_for(0.5)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, res=res, emu_s=round(s.m.t() - t0, 1))
+
+
 @test
 def t_kbd():
     """20261216v04: the on-screen keyboard (KBD.LAY) of every MENU text field, by touch. MENU > WLAN, Mode station:

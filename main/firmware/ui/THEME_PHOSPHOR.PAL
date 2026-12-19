@@ -17,3 +17,6 @@ sel    #0F3A18
 wfhi   #D8FFB0
 keyon  #0C4A1A
 cur    #B6FF5C
+# 20261219 (owner): the main frequency by TX status - txwarn outside the amateur bands (TX with a warning), txoff TX not possible; amber / grey (palette approved 2026-12-19)
+txwarn #FFB000
+txoff  #808080

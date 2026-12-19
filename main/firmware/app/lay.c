@@ -22,7 +22,7 @@ int ui_sheet(int s) { return s == SC_BAND || s == SC_MODE || s == SC_FIL || s ==
 static const char *const type_name[W_NTYPE] = { "box", "sep", "label", "freq", "vfotag", "meter", "needle", "scope", "key", "tile", "list", "bar", "deco", "wfall" };
 static const char *const font_name[F_N] = { "small", "label", "big", "dig_l", "dig_m", "dig_s", "huge", "seg_l", "seg_m", "seg_s" };
 static const char *const slot_name[K_N] = { "bg", "text", "dim", "line", "accent", "cyan", "key", "keyb", "scope", "wf", "hz", "barbg", "fill",
-                                            "shade", "sel", "wfhi", "keyon", "cur" };
+                                            "shade", "sel", "wfhi", "keyon", "cur", "txwarn", "txoff" };
 static const char *const act_name[A_N] = { "none", "menu", "screen", "back", "mode.next", "mode.prev", "fil.next", "fil.prev", "agc.next",
     "agc.off", "pre", "att", "nb", "nr", "mute", "knob.next", "vfo.swap", "vfo.copy", "step.next", "step.prev", "scope", "scope.3d",
     "span.next", "ref.next", "meter.next", "meter.style", "meter.sel", "tx", "radio", "band.stack", "band.go", "band.next", "band.prev",
