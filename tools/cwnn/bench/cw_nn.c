@@ -8,8 +8,11 @@
 #include <time.h>
 #include "cwnn.h"
 #include "cwnn_priv.h"
+#include "dg.h"
 
 static double now_s;
+uint32_t api_time_ms(void) { return (uint32_t)(now_s * 1000.0); }
+void dg_cw_rows_put(const struct dg_line *l, int wpm);
 static void on_res(void *u, const digi_result_t *r)
 {
     char t[64]; size_t i;
@@ -17,6 +20,12 @@ static void on_res(void *u, const digi_result_t *r)
     for (i = 0; r->text[i] && i < sizeof t - 1; i++) t[i] = r->text[i] == ' ' ? '_' : r->text[i];
     t[i] = 0;
     printf("%.2f %.1f %d %s\n", now_s, r->freq_hz, (int)r->aux, t);
+    {   /* the rows and the skimmer spots (dg/cwnn_rows.c, host build), a dial of 7.000 MHz */
+        struct dg_line l; memset(&l, 0, sizeof l);
+        l.audio_hz = (uint16_t)(r->freq_hz + 0.5f); l.rf_hz = 7000000u + l.audio_hz; l.snr = (int16_t)r->snr_db; l.mode = DG_CW;
+        for (i = 0; r->text[i] && i < sizeof l.text - 1; i++) l.text[i] = r->text[i];
+        dg_cw_rows_put(&l, (int)r->aux);
+    }
 }
 
 static int vec(const char *path)
@@ -99,6 +108,10 @@ int main(int argc, char **argv)
         while (cwnn_step(d, 8) == DIGI_BUSY) ;
     }
     cwnn_flush(d);
+    {
+        struct dg_cwspot sp[DG_CWSPOTS]; int k = dg_cw_spots(sp, DG_CWSPOTS, 0);
+        for (i = 0; i < k; i++) printf("#SPOT %u %s %s %u %d %u\n", sp[i].rf_hz, sp[i].call, sp[i].kw, sp[i].hz, sp[i].snr, sp[i].wpm);
+    }
     if (stats) {
         struct cwnn_stat s;
         cwnn_stats(d, &s);

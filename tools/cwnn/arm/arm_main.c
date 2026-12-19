@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "cwnn.h"
+#include "digi_cw.h"
 
 struct job { uint32_t nsamp, max_st, flags, results, stations, net_frames, frames, mem; char text[2048]; };
 volatile struct job icount_job;
@@ -36,6 +37,21 @@ int main(void)
     cwnn_t *d;
     uint32_t i;
     struct cwnn_stat s;
+    if (icount_job.flags & 0x100u) {                  /* the skimmer's cheap channels alone: max_st classic decoders (digi_cw, f_fixed) */
+        static digi_cw_t cw[16];
+        uint32_t k, n = icount_job.max_st > 16u ? 16u : icount_job.max_st;
+        for (k = 0; k < n; k++) {
+            digi_cw_cfg_t cc; memset(&cc, 0, sizeof cc);
+            cc.f_fixed = 500.0f + 150.0f * (float)k; cc.max_signals = 1; cc.flags = DIGI_CW_NO_WIDE; cc.on_result = on_res;
+            if (digi_cw_init(&cw[k], &cc, arena + k * ((DIGI_CW_ARENA_BYTES + 63u) & ~63u), DIGI_CW_ARENA_BYTES)) { icount_job.results = 0xFFFFFFFFu; return 1; }
+        }
+        icount_mark();
+        for (i = 0; i + 400u <= icount_job.nsamp; i += 400u)
+            for (k = 0; k < n; k++) { digi_cw_feed(&cw[k], AUDIO + i, 400u); while (digi_cw_step(&cw[k], 4) == DIGI_BUSY) ; }
+        icount_mark();
+        icount_job.frames = icount_job.nsamp / 160u; icount_job.stations = n;
+        return 0;
+    }
     memset(&c, 0, sizeof c);
     c.max_stations = icount_job.max_st; c.flags = icount_job.flags; c.on_result = on_res;
     icount_job.mem = cwnn_bytes();

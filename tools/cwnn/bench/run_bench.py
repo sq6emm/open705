@@ -34,8 +34,11 @@ def run(binary, extra, u, path, tmp):
     np.clip(np.round(x), -32768, 32767).astype("<i2").tofile(raw)
     out = subprocess.run([binary, raw] + extra, capture_output=True, text=True, timeout=3600).stdout
     os.unlink(raw)
-    words = []
+    words, spots = [], []
     for ln in out.splitlines():
+        if ln.startswith("#SPOT "):
+            spots.append(ln.split()[2])
+            continue
         p = ln.split(" ", 3)
         if len(p) < 4:
             continue
@@ -43,7 +46,7 @@ def run(binary, extra, u, path, tmp):
         if u["set"] == "hf" and abs(f - u["tone"]) > 60:
             continue
         words.append(p[3].replace("_", " "))
-    return u["id"], " ".join("".join(words).split())
+    return u["id"], " ".join("".join(words).split()), spots
 
 
 def main():
@@ -56,11 +59,13 @@ def main():
         p = os.path.join(units, "raw_hf" if u["set"] == "hf" else "raw", u["id"] + ".wav")
         if os.path.exists(p):
             todo.append((u, p))
-    res = {}
+    res, spots = {}, {}
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(jobs) as ex:
-        for k, t in ex.map(lambda a: run(binary, extra, a[0], a[1], tmp), todo):
+        for k, t, sp in ex.map(lambda a: run(binary, extra, a[0], a[1], tmp), todo):
             res[k] = t
+            spots[k] = sp
     json.dump(res, open(os.path.join(cmp_dir, f"res_{name}.json"), "w"), indent=0, ensure_ascii=False)
+    json.dump(spots, open(os.path.join(cmp_dir, f"spots_{name}.json"), "w"), indent=0)   # (not res_*: score.py reads every res_*.json)
     print(name, len(res), "units")
 
 

@@ -24,6 +24,7 @@
 #include "wlan.h"                          /* (M4 WP-C: `wlan status`) */
 #include "rfpath.h"                        /* (20261216v04: `touch` - cal_touch) */
 #include "bt.h"                            /* (M4 BT: `bt status|on|off|discoverable`) */
+#include "rbn.h"                           /* (20261219: `rbn`) */
 
 int  con_init(void);
 void con_poll(void);
@@ -397,6 +398,7 @@ static void run(char *l)
     else if (streq(l, "civ") && streq(a, "on")) { say(usbcon_civ_on() ? "civ: this port is now the CI-V / framed API port (address A4) until DTR drops; a non-protocol byte gives the console back" : "civ: FAILED: no session slot"); }   /* M4 fallback */
     else if (streq(l, "ext")) { char d[1200]; char *s0 = d; ext_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4: `ext status` */
     else if (streq(l, "wlan")) { char d[1200]; char *s0 = d; wlansvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 WP-C: `wlan status` (never a secret) */
+    else if (streq(l, "rbn")) { char d[300]; rbn_console(a, d, sizeof d); say("%s", d); }   /* 20261219: the CW skimmer telnet server (rbn.c) */
     else if (streq(l, "spot")) { char d[1000]; char *s0 = d; extern int spot_console(const char *a, char *o, int cap); spot_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261218: the spot reporter (spot.c) */
     else if (streq(l, "bt")) { char d[1600]; char *s0 = d; btsvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 BT: `bt status|on|off|discoverable` (RAM only, never the PIN) */
     else if (streq(l, "app") && (streq(a, "pause") || streq(a, "run"))) { app_paused = streq(a, "pause"); say("app: %s", app_paused ? "PAUSED (no events taken, nothing drawn)" : "running"); }

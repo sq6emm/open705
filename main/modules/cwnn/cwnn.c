@@ -100,7 +100,7 @@ struct cwnn {
     int16_t  *ring;                            /* CWNN_RING x CWNN_NBIN, log10 power x 1000 */
     /* stations */
     cwnn_st_t st[CWNN_MAXST];
-    uint32_t next_id;
+    uint32_t next_id, rr;                      /* rr: the station the round robin starts with */
     struct { float lo, hi; uint32_t f; } upto[UPTO_N]; uint32_t nupto;
     uint32_t last_scan;
     /* statistics */
@@ -392,6 +392,7 @@ static int scan_slice(cwnn_t *d)
     return 0;
 }
 
+uint32_t cwnn_dbg[CWNN_MAXST][8];           /* (tests, emulator) per station after each scan: centre Hz, width Hz, flags (1 used 2 wide 4 confirmed 8 closing), held words */
 static void scan_apply(cwnn_t *d)
 {
     uint32_t i, now = d->sc_f0 + d->sc_n;
@@ -416,6 +417,12 @@ static void scan_apply(cwnn_t *d)
         cwnn_st_t *s = &d->st[i];
         if (s->used && !s->closing && now - s->last_seen > (s->wide ? LONG_LOST : SCAN_LOST) && now > s->last_seen) s->closing = 1;
     }
+    for (i = 0; i < CWNN_MAXST; i++) {
+        const cwnn_st_t *q = &d->st[i];
+        cwnn_dbg[i][0] = (uint32_t)st_centre(q); cwnn_dbg[i][1] = (uint32_t)(q->hi - q->lo);
+        cwnn_dbg[i][2] = (uint32_t)(q->used | q->wide << 1 | q->confirmed << 2 | q->closing << 3); cwnn_dbg[i][3] = q->nheld; cwnn_dbg[i][4] = d->frames - q->pos; cwnn_dbg[i][5] = q->ns.nout; cwnn_dbg[i][6] = q->ncur; cwnn_dbg[i][7] = d->dropped;
+    }
+    if (d->cfg.on_tones) d->cfg.on_tones(d->cfg.tones_user, d->sc_found, d->sc_snr, d->sc_nf);
     d->sc_state = 0;
 }
 
@@ -596,7 +603,12 @@ static void long_pick(cwnn_t *d)
     for (k = 0; k < d->nlc; k++) {
         uint32_t c = order[k], same = 0;
         float lo = (float)(SCAN_B0 + d->lc_i[c]) * 25.0f, hi = (float)(SCAN_B0 + d->lc_i[c] + d->lc_w[c]) * 25.0f;
-        uint8_t is_same[LONG_NC];
+        uint8_t is_same[LONG_NC], skip = 0;
+        for (i = 0; i < d->nmax; i++) {                      /* (EMM: bands at the ear's stations are theirs; here the narrow ones play the ear) */
+            const cwnn_st_t *q = &d->st[i];
+            if (q->used && !q->wide && !q->closing && q->confirmed && (lo > q->lo - 60.0f ? lo : q->lo - 60.0f) <= (hi < q->hi + 60.0f ? hi : q->hi + 60.0f)) skip = 1;
+        }
+        if (skip) continue;
         for (i = 0; i < ntaken; i++) { is_same[i] = env_dot(d, c, taken[i]) > LONG_SAME; same |= is_same[i]; }
         if (same) {                                          /* a piece of the same station: it widens */
             for (i = 0; i < nm; i++) {
@@ -912,13 +924,18 @@ int cwnn_step(cwnn_t *d, uint32_t budget)
         work++;
         if (work >= budget) break;
     }
-    for (i = 0; i < d->nmax && nw < cap; i++) {
-        cwnn_st_t *s = &d->st[i];
+    for (i = 0; i < d->nmax && nw < cap; i++) {         /* (round robin: one frame per station in turn, no station starves) */
+        cwnn_st_t *s = &d->st[(d->rr + i) % d->nmax];
         if (!s->used) continue;
         if (s->pos < avail(d)) { s->pos = avail(d); cwnn_ns_reset(&d->net, &s->ns); d->dropped++; }   /* (fell behind the ring) */
         if (!st_reads(d, s)) { s->pos = d->frames; if (s->start < d->frames) s->start = d->frames; if (s->closing) st_finish(d, s); continue; }
-        while (s->pos < d->frames && nw < cap) { st_frame(d, s, 0); nw++; }
+        if (s->pos < d->frames && nw < cap) { st_frame(d, s, 0); nw++; }
         if (s->closing && s->pos >= d->frames) st_finish(d, s);
+    }
+    d->rr = (d->rr + 1u) % d->nmax;
+    for (i = 0; i < d->nmax && nw < cap; i++) {         /* (what is left of the cap: the stations still behind) */
+        cwnn_st_t *s = &d->st[(d->rr + i) % d->nmax];
+        while (s->used && !s->closing && st_reads(d, s) && s->pos < d->frames && nw < cap) { st_frame(d, s, 0); nw++; }
     }
     for (i = 0; i < budget && ((d->sc_state && d->sc_state < 3u) || d->lj_state == 1); i++) {   /* (the scans in the spare slices) */
         if (d->sc_state && d->sc_state < 3u) scan_slice(d);
@@ -974,3 +991,15 @@ uint32_t cwnn_debug_strips(cwnn_t *d, float hz, float *out, uint32_t max)
     return n;
 }
 #endif
+
+int cwnn_covers(const cwnn_t *d, float hz)
+{
+    uint32_t i;
+    for (i = 0; i < d->nmax; i++) {
+        const cwnn_st_t *s = &d->st[i];
+        float c = st_centre(s);
+        if (!s->used || s->closing) continue;
+        if ((c - hz < SCAN_SEP && hz - c < SCAN_SEP) || (s->wide && s->lo <= hz && hz <= s->hi)) return 1;
+    }
+    return 0;
+}

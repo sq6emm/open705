@@ -17,6 +17,7 @@
 #include "bt.h"                             /* M4 BT */
 #include "timesrc.h"                        /* 20261218: GPS / NTP / the selector */
 #include "spot.h"                           /* 20261218: the spot reporter (PSKReporter / WSPRnet) */
+#include "rbn.h"                            /* 20261219: the CW skimmer telnet spot server (rbn.c) */
 
 /* ---- state the tests read */
 uint32_t rt_cmds, rt_bad, rt_acks, rt_ev_drops, rt_ring_resets, rt_freq_coalesced;
@@ -217,11 +218,14 @@ static int h_settings_put(struct cmd *c)
     if (tm == 2) return utc_cfg_action(q->kv);
     int sp = net || bt || tm || q->kv[O705_SETTING_MAX - 1] ? 0 : spot_cfg_check(q->kv);     /* 20261218: mycall / mygrid / pskrep / wsprnet (stored) */
     if (sp < 0) return -sp;
+    int rb = net || bt || tm || sp || q->kv[O705_SETTING_MAX - 1] ? 0 : rbn_cfg_check(q->kv);     /* 20261219: rbnfeed / rbnport (stored) */
+    if (rb < 0) return -rb;
     char nk[O705_SETTING_MAX];
     if (sp) { memcpy(nk, q->kv, sizeof nk); spot_cfg_norm(nk); }  /* (stored as used: the call in capitals, the locator AA00aa) */
     int r = eepcfg_put(sp ? nk : q->kv, &c->detail);
     if (tm) utc_cfg_load();
     if (sp) spot_cfg_load();
+    if (rb) rbn_cfg_load();
     if (net) { wlancfg_load(); wlansvc_apply(); }       /* (whatever the commit did - EBUSY / EIO keep it in RAM - what the store holds now is used) */
     if (bt) { btcfg_load(); btsvc_apply(); }
     if (r == O705_OK && q->kv[0] == 'w' && q->kv[1] == 'i' && q->kv[2] == 'd' && q->kv[3] == 'e' && q->kv[4] == 's' && q->kv[5] == 'p' && q->kv[6] == 'a' && q->kv[7] == 'n' && q->kv[8] == '=') { extern int rx_wide_ok; rx_wide_ok = q->kv[9] == '1'; }   /* v08 */
@@ -400,6 +404,7 @@ void rtcore_poll(void)
     PROF(RT_P_INPUT, input_poll(); cw_sample(); tx_cw_pump());             /* v12: CW key words of a keyed CW transmission */
     PROF(RT_P_PORTS, port_poll(&api_app, 8); port_poll(&api_aux, 8));
     PROF(RT_P_CONSOLE, console_poll());
+    { static uint8_t cal_pre; if (!cal_pre && boot_confirmed()) { extern const uint8_t *cal_get(void); cal_pre = 1; (void)cal_get(); } }   /* 20261219: ICOM's calibration block read ONCE right after confirm(), on its own pass - never inside the first settings commit's step (its ~20 ms I2C read made eepcfg_poll take 27 ms when a commit came before the receiver had read it: fw-settings) */
     eepcfg_poll();                                                          /* 20261216v03: settings commit deferred while keyed */
     PROF(RT_P_WLAN, wlansvc_poll());                                       /* M4 WP-C: WLAN station + TCP port (its session is polled by ext_poll) */
     PROF(RT_P_BT, btsvc_poll());                                           /* M4 BT: Bluetooth SPP data link = a CI-V session (polled by ext_poll) */

@@ -680,10 +680,12 @@ def t_wfall_perf():
     surfaces a second, passes under 50 ms; back to 10 a second at the normal threshold"""
     import wfall_rig as W
     s = W.session(settle=8.0); bad = []; res = {}
-    m = W.measure(s, 3.0); res["main"] = m
+    # (20261219, coordinator: the windows are 6 s with at most 2 intervals > 25 % off the mean - the same strictness per second as 1
+    #  in 3 s; a 3 s window flipped with the main loop's phase as the image changed by a few instructions, v53 / v54)
+    m = W.measure(s, 6.0); res["main"] = m
     ok(U.screen(s) == "MAIN", "screen %s" % U.screen(s), bad)
-    ok(m["rad_3d_frames"]["per_s"] >= 9.0 and m["rad_3d_frames"]["off"] <= 1 and m["rad_3d_frames"]["dt_ms_max"] <= 160, "home B: 3D surfaces %r" % m["rad_3d_frames"], bad)
-    ok(9.0 <= m["rad_hist_lines"]["per_s"] <= 11.0 and m["rad_hist_lines"]["off"] <= 1 and m["rad_hist_lines"]["dt_ms_max"] <= 160, "home B: history lines %r" % m["rad_hist_lines"], bad)
+    ok(m["rad_3d_frames"]["per_s"] >= 9.0 and m["rad_3d_frames"]["off"] <= 2 and m["rad_3d_frames"]["dt_ms_max"] <= 160, "home B: 3D surfaces %r" % m["rad_3d_frames"], bad)
+    ok(9.0 <= m["rad_hist_lines"]["per_s"] <= 11.0 and m["rad_hist_lines"]["off"] <= 2 and m["rad_hist_lines"]["dt_ms_max"] <= 160, "home B: history lines %r" % m["rad_hist_lines"], bad)
     ok(m["pass_us_max"] < 40000, "home B: longest pass %d us" % m["pass_us_max"], bad)
     s.m.uc.mem_write(s.syms["rad_3d_fast_us"], struct.pack("<I", 60000)); s.run_for(1.0)
     m = W.measure(s, 2.0); res["main_fast"] = m
@@ -692,12 +694,12 @@ def t_wfall_perf():
     s.m.uc.mem_write(s.syms["rad_3d_fast_us"], struct.pack("<I", 8000)); s.run_for(1.0)
     ok(s.u32("rad_3d_fast") == 0, "fast path not left at the normal threshold (surface %d us)" % s.u32("rad_3d_us"), bad)
     U.key(s, U.K_MSCOPE); s.run_for(10.0)
-    m = W.measure(s, 3.0); res["scope2d"] = m
+    m = W.measure(s, 6.0); res["scope2d"] = m                         # (20261219: 6 s, at most 2 off - as above)
     ok(U.screen(s) == "SCOPE" and s.u32("rad_scope3d") == 0, "SCOPE 2D: %s 3d %d" % (U.screen(s), s.u32("rad_scope3d")), bad)
     ok(m["rad_scope_drawn"]["per_s"] >= 18.0, "SCOPE 2D: frames drawn %r" % m["rad_scope_drawn"], bad)
     # (20261219 integration: rows painted and lines pushed are counted in the same 3 s window - one line pushed just before the window
-    #  and painted inside it counts once more on one side: equal within one count, 1 / 3 s; v52 gave 30 rows / 29 lines)
-    ok(abs(m["rad_wf_rows"]["per_s"] - m["rad_hist_lines"]["per_s"]) <= 0.34 and 9.0 <= m["rad_wf_rows"]["per_s"] <= 11.0 and m["rad_wf_rows"]["off"] <= 1 and m["rad_wf_rows"]["dt_ms_max"] <= 160,
+    #  and painted inside it counts once more on one side: equal within one count of the window, 1 / 6 s = 0.17 /s, + 0.1 /s for measure()'s rounding of per_s to one decimal: <= 0.25; v52 gave 30 rows / 29 lines in 3 s)
+    ok(abs(m["rad_wf_rows"]["per_s"] - m["rad_hist_lines"]["per_s"]) <= 0.25 and 9.0 <= m["rad_wf_rows"]["per_s"] <= 11.0 and m["rad_wf_rows"]["off"] <= 2 and m["rad_wf_rows"]["dt_ms_max"] <= 160,
        "SCOPE 2D: rows %r lines %r" % (m["rad_wf_rows"], m["rad_hist_lines"]), bad)
     ok(m["pass_us_max"] < 40000, "SCOPE 2D: longest pass %d us" % m["pass_us_max"], bad)
     U.key(s, U.K_MSCOPE)
