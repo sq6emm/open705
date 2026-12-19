@@ -85,13 +85,16 @@ static int lib_init(void)
     if ((rc = digi_wf_init(&fx->wf, DG_WF_HOP, -110.0f, wf_row, 0))) return rc;
     arena = digi_mem_acquire(&w->mem, lm, &bytes);
     if (!arena) return DIGI_ERR_ARENA;
-    dg_g.w = w; dg_g.fe = &fx->fe; dg_g.wf = &fx->wf; dg_g.q = &fx->queue; dg_g.pd = 0; dg_g.cw = 0; dg_g.nn = 0;
+    dg_g.w = w; dg_g.fe = &fx->fe; dg_g.wf = &fx->wf; dg_g.q = &fx->queue; dg_g.pd = 0; dg_g.cw = 0; dg_g.nn = 0; dg_skim_off();
     dg_g.arena_bytes = (uint32_t)((uintptr_t)__dg_arena_end - a0);
     if (dg_g.mode == DG_CW && dg_g.sub != 1u) {             /* the neural reader (cwnn.h; sub 1 = the classic decoder below) */
         cwnn_cfg_t nc; memset(&nc, 0, sizeof nc);
-        nc.max_stations = 2; nc.on_result = digi_queue_put; nc.user = &fx->queue;
+        nc.max_stations = dg_cw_nst; nc.on_result = digi_queue_put; nc.user = &fx->queue; nc.on_tones = dg_skim_tones;
         rc = cwnn_init(arena, bytes, &nc);
-        if (!rc) { dg_g.nn = cwnn_of(arena); dg_nn_us = 0; dg_nn_ms0 = api_time_ms(); }
+        if (!rc) {
+            dg_g.nn = cwnn_of(arena); dg_nn_us = 0; dg_nn_ms0 = api_time_ms();
+            dg_skim_init((uint8_t *)arena + cwnn_bytes() + 16u, bytes - cwnn_bytes() - 16u, dg_g.nn, &fx->queue);   /* (the skimmer's cheap channels: the rest of the arena) */
+        }
     } else if (dg_g.mode == DG_CW) {
         digi_cw_cfg_t cc; memset(&cc, 0, sizeof cc);
         cc.on_result = digi_queue_put; cc.user = &fx->queue;
@@ -111,7 +114,7 @@ static int lib_init(void)
         default:      pc.period_s = dg_q65_period(dg_g.sub); rc = digi_q65_init(dg_g.pd, &pc, arena, bytes); break;
         }
     }
-    if (rc) { dg_g.pd = 0; dg_g.cw = 0; dg_g.nn = 0; return rc; }
+    if (rc) { dg_g.pd = 0; dg_g.cw = 0; dg_g.nn = 0; dg_skim_off(); return rc; }
     dg_time_reset();
     dg_g.decoding = 0; dg_g.sv_n = 0; dg_g.sv_hold_until = 0;
     dg_g.inited = 1;
@@ -153,14 +156,14 @@ void dg_stop(void)
         log_printf("digi: %s off: %u periods, %u lines, %u skipped", dg_mode_name(dg_g.mode), s ? s->periods : 0u, dg_g.seq, s ? s->skipped : 0u);
         stream_close();
     }
-    dg_g.mode = DG_OFF; dg_g.state = DG_ST_OFF; dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_g.nn = 0;
+    dg_g.mode = DG_OFF; dg_g.state = DG_ST_OFF; dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_g.nn = 0; dg_skim_off();
 }
 
 void dg_fault(void)                     /* no library call: its state is undefined after a fault */
 {
     dg_g.faults++;
     dg_lf_fault();                                       /* (20261218) */
-    dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_g.nn = 0; dg_in_poll = 0;
+    dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_g.nn = 0; dg_skim_off(); dg_in_poll = 0;
     dg_g.state = dg_g.mode ? DG_ST_FAULT : DG_ST_OFF;
     dg_g.fault_ms = api_time_ms();
 }
@@ -186,6 +189,7 @@ static void put_line(const digi_result_t *r)
     for (i = 0; i < sizeof l->text - 1u && r->text[i]; i++) l->text[i] = r->text[i];
     l->utc_s = known ? dg_utc_day_s(tod) : 0u;
     l->seq = ++dg_g.seq;
+    if (dg_g.mode == DG_CW) dg_cw_rows_put(l, (int)r->aux);    /* (20261219) the row of its signal (cwnn_rows.c) */
     c = l->dt_cs < 0 ? -l->dt_cs : l->dt_cs;
     /* =DIGI <mode> <hhmmss|p<count>> <snr> <dt s> <freq Hz> <quality> <aux> <text>  (INTEGRATION.md 7) */
     if (known)
@@ -237,7 +241,7 @@ void dg_status(struct dg_status *st)
 static void feed_audio(const int16_t *pcm, uint32_t n)
 {
     if (!n) return;
-    if (dg_g.pd) digi_pdec_feed(dg_g.pd, pcm, n); else if (dg_g.nn) cwnn_feed(dg_g.nn, pcm, n); else digi_cw_feed(dg_g.cw, pcm, n);
+    if (dg_g.pd) digi_pdec_feed(dg_g.pd, pcm, n); else if (dg_g.nn) { cwnn_feed(dg_g.nn, pcm, n); dg_skim_feed(pcm, n); } else digi_cw_feed(dg_g.cw, pcm, n);
     if (dg_g.wf_on) digi_wf_feed(dg_g.wf, pcm, n);
 }
 
@@ -316,7 +320,7 @@ static void step(void)
     uint32_t b = dg_g.budget_us, now = api_time_ms();
     if (dg_g.nn) {
         uint32_t t0 = api_time_us();
-        do rc = cwnn_step(dg_g.nn, 4); while (rc == DIGI_BUSY && api_time_us() - t0 < b);
+        do { rc = cwnn_step(dg_g.nn, 4); if (dg_skim_step(2) == DIGI_BUSY) rc = DIGI_BUSY; } while (rc == DIGI_BUSY && api_time_us() - t0 < b);
         dg_nn_us += api_time_us() - t0;
         return;
     }

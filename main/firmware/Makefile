@@ -20,7 +20,7 @@ SVC   := ../bootloader/core/util.c ../bootloader/core/sdhi.c ../bootloader/core/
 PRB   := ../probes/common/lcd.c ../probes/common/rails.c ../probes/panel/touch.c
 # M3 (docs/M3_PLAN.md WP0): IQ stream, UTC, MMU (soft-float rtcore); main/firmware/dg glue + main/digi/ library built softfp + NEON (rules at the end)
 RT    += rtcore/iq.c rtcore/utc.c rtcore/mmu.c
-APP   += app/dgview.c app/timesync.c
+APP   += app/dgview.c app/timesync.c app/cwview.c
 # M4 (docs/M4_PLAN.md, rtcore/ext.h): external API sessions + lease + TX ownership, CI-V engine (the USB composite: usbcon.c / usbcdc.c)
 RT    += rtcore/extport.c rtcore/civ.c rtcore/usbcdc.c
 # API 0.9 (20261218): split, RIT / dTX, XFC - the VFO pair beside the receiver (docs/API.md 19)
@@ -32,8 +32,8 @@ RT    += rtcore/bt_inc.c rtcore/btsvc.c rtcore/btcfg.c
 # 20261218: UTC sources - the GPS receiver (gps_inc.c includes main/diag/m_gps_nmea.c), the NTP client over the WLAN station (ntp.c); rtcore/utc.c is the selector
 RT    += rtcore/gps_inc.c rtcore/ntp.c
 # 20261218: the spot reporter - the radio's own decodes to PSKReporter (UDP) and WSPRnet (HTTP) over the WLAN station
-RT    += rtcore/spot.c
-DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o $(B)/dg/cwnn.o $(B)/dg/cwnn_net.o $(B)/dg/cwnn_w.o
+RT    += rtcore/spot.c rtcore/rbn.c
+DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o $(B)/dg/cwnn.o $(B)/dg/cwnn_net.o $(B)/dg/cwnn_w.o $(B)/dg/cwnn_rows.o $(B)/dg/cwnn_skim.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
 VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel

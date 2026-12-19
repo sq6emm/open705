@@ -65,6 +65,16 @@ struct dg_g {
 };
 extern struct dg_g dg_g;
 extern uint32_t dg_nn_us, dg_nn_ms0;
+extern uint8_t dg_cw_nst;                               /* cwnn_rows.c: the neural reader's stations */
+void dg_cw_rows_put(const struct dg_line *l, int wpm);   /* cwnn_rows.c: a CW line into the row of its signal */
+/* cwnn_skim.c: the skimmer's cheap channels (one classic decoder per tone the neural reader does not read) */
+extern uint8_t dg_cw_skim;
+int  dg_skim_init(void *mem, uint32_t bytes, cwnn_t *nn, digi_queue_t *q);
+void dg_skim_off(void);
+void dg_skim_tones(void *user, const float *hz, const float *snr, uint32_t n);
+void dg_skim_feed(const int16_t *x, uint32_t n);
+int  dg_skim_step(uint32_t budget);
+int  dg_skim_info(uint32_t *open, uint32_t *opened, uint32_t *closed);
 
 #define DG_SG(v) ((v) < 0 ? "-" : "+"), (int)((v) < 0 ? -(v) : (v))    /* "%s%d" with an explicit sign (snprintf_ has no %+d) */
 int  dg_fmt(char *o, int cap, const char *fmt, ...);   /* main/bootloader/core/util.c snprintf_ (the only libc of the image) */

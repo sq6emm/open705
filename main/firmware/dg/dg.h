@@ -52,6 +52,44 @@ uint32_t dg_band_dial(int mode, int band_row);         /* the standard dial of a
  * decoder (digi_cw), 2 = the neural reader. dg_cw_info: one line for the DIGI screen ("neural 2 st 23 WPM 712 Hz +3 dB"). */
 enum { DG_CW_DEFAULT = 0, DG_CW_CLASSIC = 1, DG_CW_NEURAL = 2 };
 int  dg_cw_info(char *o, int cap);
+/* 20261219 (owner: CW Skimmer style): the CW decodes as one row per signal (dg/cwnn_rows.c). Each CW line joins the row of its
+ * audio frequency (within 60 Hz) or opens one (the least recently heard row goes when all are taken); a row keeps the newest
+ * DG_CWTEXT - 1 characters of its station. Rows not heard for dg_cw_drop_ms go (dg_cw_rows); the view dims them after
+ * dg_cw_dim_ms. dg_cw_rows_shift: the dial moved by dhz (the rows' audio offsets follow, their RF stays). dg_cw_stations:
+ * signals the neural reader reads at once (1..4, default 2: CPU, tools/cwnn/README.md); a running CW decoder restarts on it. */
+#define DG_CWROWS  6
+#define DG_CWTEXT  256
+struct dg_cwrow {
+    uint32_t id;                /* +1 per new row, never 0 */
+    uint16_t hz;                /* audio frequency (the latest line) */
+    uint8_t  wpm; int8_t snr;
+    uint32_t rf_hz;             /* dial + hz when the last line came (0 = dial unknown) */
+    uint32_t first_ms, last_ms; /* api_time_ms of the first / the latest line */
+    uint32_t chars;             /* characters received in all */
+    uint16_t len;               /* text[0..len) = the newest characters, NUL terminated */
+    char     text[DG_CWTEXT];
+};
+extern uint32_t dg_cw_dim_ms, dg_cw_drop_ms;            /* 30 s, 120 s */
+int  dg_cw_rows(const struct dg_cwrow **out, int max);  /* the rows heard within dg_cw_drop_ms, by audio frequency: count */
+void dg_cw_rows_clear(void);
+void dg_cw_rows_shift(int32_t dhz);
+void dg_cw_stations(int n);
+int  dg_cw_stations_max(void);
+/* 20261219 (owner: Reverse Beacon Network): skimmer spots from the CW rows (cwnn_rows.c), as CW Skimmer makes them: in a row, a
+ * keyword (CQ TEST FD SS NA UP NCDXF BEACON) and then the same callsign at least twice within the next 8 words ("CQ CQ DE DL1ABC
+ * DL1ABC K"); the call must have a callsign's shape, a digit and 4..10 characters, not our own (dg_cw_mycall). The frequency =
+ * the row's rf_hz (dial + audio offset: the IQ is upper sideband whatever the receiver's CW / CW-R); no spot without a dial.
+ * The same call within 300 Hz is not spotted again for dg_cw_spot_ms (10 min). Ring of DG_CWSPOTS, read by seq (rtcore/rbn.c). */
+#define DG_CWSPOTS 32
+struct dg_cwspot {
+    uint32_t seq;               /* +1 per spot, never 0 */
+    uint32_t rf_hz, utc_s;      /* utc_s 0 = time unknown */
+    uint16_t hz; int8_t snr; uint8_t wpm;
+    char     call[12], kw[8];
+};
+extern uint32_t dg_cw_spot_ms, dg_cw_spots_made, dg_cw_spots_dup;
+extern char dg_cw_mycall[12];
+int  dg_cw_spots(struct dg_cwspot *out, int max, uint32_t since_seq);   /* spots with seq > since_seq, oldest first: count */
 int  dg_q65_ok(int sub);                /* 1 = a Q65 sub (below) the library decodes: 15A..C, 30A..D, 60A..E */
 int  dg_selftest(char *o, int cap);     /* `digi selftest` (dg_selftest.c, M3-LEAD): NEON FFT check + time, one line */
 /* WP3 additions (M3-C) */
