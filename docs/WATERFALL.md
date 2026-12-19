@@ -59,8 +59,8 @@ Why it looked blocky and jerky:
   height, bin 120 = the centre pixel), odd pixels interpolate linearly (Q8). Used by the 2D waterfall, the spectrum trace and every
   3D row (Q16 bin step for the trapezoid rows).
 - **Finer levels and dither**: the level is computed from the interpolated value (Q8 bin units -> 0..255); the colour map is built in
-  8-bit RGB and converted to RGB565 with the four thresholds of a 2 x 2 ordered dither (Bayer); the waterfall picks the table by the
-  pixel's column parity and the row's sequence parity (the pattern travels with the row). ~2 extra bits per channel, no bands.
+  8-bit RGB and converted to RGB565 with four dither thresholds; the waterfall picks the table by the column (order 0 2 1 3 along the
+  row, the same in every row: identical rows stay identical while they scroll - no shimmer). ~2 extra bits per channel, no bands.
 - **3D surface**: each history row's levels are computed once when it is pushed (`h3l`; again only when the display range changes);
   128 colours (was 64); the 8 depth shades are built once per colour map (were rebuilt every row of every strip); the inner loop is
   its own small function (`span3d`, -O2, the marker column handled apart). A full 480 x 130 surface costs ~19 ms in the emulator
@@ -89,7 +89,7 @@ already were the best trade-off once the cadence is steady (20 frames, 10 lines 
 
 | screen | frames drawn / s | history lines / s (interval ms) | 3D surfaces / s (interval ms) | scope draw, longest (ms) | longest app pass (ms) |
 |---|---|---|---|---|---|
-| home B (3D) | 19.0 | 9.3 (95..156, 1 of 28 off: a frame the link lost) | **9.7 (100..155, 1 off)** | 11.0 (a half strip; 3D 9.6) | 12.3 |
+| home B (3D) | 19.0 | 9.3..9.7 (95..159, 1 of 28 off: a frame the link lost) | **9.3..9.7 (100..155, 1 off)** | 11.0 (a half strip; 3D 9.6) | 12.3 |
 | SCOPE 2D | **19.0** | **9.7 (100..112)**, rows painted 9.3..9.7 | - | **11.3** (spectrum 7.5, waterfall 1.3, present 2.0) | 13.2 |
 | SCOPE 3D | 19.3 | 9.7 (96..107) | 9.7 (100..108) | 15.0 (3D 13.7) | 17.0 |
 | DUAL | 19.7 | 10.0 (96..107) | - | 7.0 | 9.2 |

@@ -418,7 +418,7 @@ uint32_t rad_prof_us[4];                    /* 20261219: the last frame's drawin
  *   classic  black -> dark blue -> blue -> cyan -> green -> yellow -> orange -> red -> white (perceptual, strength = colour)
  *   mono     black -> the theme's text colour;  theme  the theme's ground -> cyan -> wfhi (0.8I);  NIGHT theme: black -> red
  * 20261219 (owner: the waterfall looked blocky): the map is kept in 8-bit RGB and converted to the panel's RGB565 four times, with the
- * thresholds of a 2 x 2 ordered dither (Bayer): the waterfall picks the table by the pixel's position, so a gradient has ~4 x the 565
+ * thresholds of an ordered dither: the waterfall picks the table by the pixel's column, so a gradient has ~4 x the 565
  * steps (no visible bands in the dark blues); wfc = the plain (rounded) colours for everything else. */
 int rad_wfmap;                              /* 0 classic, 1 mono, 2 theme */
 int rad_scope_range = 2;                    /* index: 30 / 45 / 60 / 75 dB (the display range above REF) */
@@ -437,7 +437,7 @@ static void ramp(const uint8_t (*st)[3], int n)                    /* n stops ev
         const uint8_t *a = st[seg], *b = st[seg + 1 < n ? seg + 1 : seg];
         int r = a[0] + (b[0] - a[0]) * f / 256, g = a[1] + (b[1] - a[1]) * f / 256, bl = a[2] + (b[2] - a[2]) * f / 256;
         wfc[i] = rgb_q(r, g, bl, 4);
-        for (int t = 0; t < 4; t++) wfd[t][i] = rgb_q(r, g, bl, 2 * t + 1);   /* Bayer thresholds 1/8, 3/8, 5/8, 7/8 */
+        for (int t = 0; t < 4; t++) wfd[t][i] = rgb_q(r, g, bl, 2 * t + 1);   /* dither thresholds 1/8, 3/8, 5/8, 7/8 */
     }
 }
 static void wfc_init(void)
@@ -542,20 +542,20 @@ static void __attribute__((optimize("O2"))) spec_2d(const struct uiw *w, const u
     }
     gfx_rect(w->x + w->w / 2, w->y, 1, h, ui_pal[K_ACCENT]);        /* the receive frequency */
 }
-/* 2D waterfall: 1 px rows; each row the bins interpolated across (xmap), its level in the colour map, dithered (wfd, the 2 x 2
- * pattern: the row's own parity - its sequence number - and the column's, so the pattern moves with the row when it scrolls).
+/* 2D waterfall: 1 px rows; each row the bins interpolated across (xmap), its level in the colour map, dithered (wfd: an ordered
+ * dither along the row, thresholds 0 2 1 3 over 4 columns - the same in every row, so identical rows stay identical while they scroll:
+ * no shimmer, and a steady band is a steady picture).
  * 20261219: n rows at once (the lines pushed while frames were not drawn: no row is lost, the waterfall keeps its time axis); the
  * scroll copies 32 bytes a step (gfx_copy). */
 static uint32_t wf_seq;                     /* history lines pushed (the dither parity of each row) */
 static int wf_pend;                         /* history lines not yet painted into the waterfall */
 static void __attribute__((optimize("O2"))) wf_row(const struct uiw *w, int y, const uint8_t *b, int floor, uint32_t seq)
 {
-    static const uint8_t bay[2][2] = { { 0, 2 }, { 3, 1 } };
+    static const uint8_t ord[4] = { 0, 2, 1, 3 };
     uint16_t *p = gfx_fb + y * LCD_W + w->x;
-    const uint16_t *ta = wfd[bay[seq & 1][0]], *tb = wfd[bay[seq & 1][1]];
     int fl8 = floor << 8, k = kl12(), n = w->w;
-    for (int x = 0; x + 1 < n; x += 2) { p[x] = ta[lev8(bin8(b, x), fl8, k)]; p[x + 1] = tb[lev8(bin8(b, x + 1), fl8, k)]; }
-    if (n & 1) p[n - 1] = ta[lev8(bin8(b, n - 1), fl8, k)];
+    (void)seq;
+    for (int x = 0; x < n; x++) p[x] = wfd[ord[x & 3]][lev8(bin8(b, x), fl8, k)];
     rad_wf_rows++;
 }
 static int waterfall_2d(const struct uiw *w, int floor)          /* the rows painted */
