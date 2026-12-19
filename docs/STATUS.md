@@ -3243,3 +3243,10 @@ other agent's; this goes into the next image).
 - fw-civ ptt_xvtr_cap (RED on v48: keyed at 100 %): 10G 300 mW -> txcapx=3, CI-V RF 100 % keys at 3 %; limit 0 -> block, 1C 00 01
   FA; TRV left -> 0.
 - Suites on 20261218v49 (source id 8f6540d7ca2d): fw-tx 50/50, fw-civ 16/16, fw-input 11/11, fw-state 6/6.
+
+## 2026-12-19: fw 20261218v50 - smoother, finer waterfall and 3D scope merged (docs/WATERFALL.md)
+
+- Merge of the waterfall branch (b796691: interpolated bins, dithered colour map, frame-locked cadence, 3D at 10/s with glide; its
+  11 goldens regenerated there on v48, deliberately). No conflict with v49; no golden of mine changed.
+- Suites on 20261218v50: fw-ui 13/13 (+ wfall_perf), fw-input 11/11, fw-rx 18/18, fw-digi 32/32, fw-state 6/6, fw-boot 11/11,
+  fw-tx 50/50. Image 71 %.
