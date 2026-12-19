@@ -8,8 +8,8 @@ exec docker run --rm --network none --name o705cwnn-armbuild --label owner=claud
 O=out/cwnn/arm
 FL="-mcpu=cortex-a9 -marm -mno-unaligned-access -g -ffreestanding -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections \
  -mfpu=neon-vfpv3 -mfloat-abi=softfp -O2 -fbuiltin -fno-math-errno -ffp-contract=off -std=gnu11 -Wall -Wextra -Wshadow \
- -isystem main/digi/tools/arm_compat -Imain/digi/include -Imain/firmware/dg"
-for f in main/firmware/dg/cwnn.c main/firmware/dg/cwnn_net.c main/firmware/dg/cwnn_w.c tools/cwnn/arm/arm_main.c ; do
+ -isystem main/digi/tools/arm_compat -Imain/digi/include -Imain/modules/cwnn"
+for f in main/modules/cwnn/cwnn.c main/modules/cwnn/cwnn_net.c main/modules/cwnn/cwnn_w.c tools/cwnn/arm/arm_main.c ; do
   arm-none-eabi-gcc $FL -Imain/digi/src/core -c $f -o $O/$(basename $f .c).o
 done
 arm-none-eabi-gcc $FL -nostdlib -Wl,--gc-sections -Wl,-T,main/digi/test/arm/link.ld -Wl,-Map,$O/cwnn_arm.map -o $O/cwnn_arm.elf $O/arm_main.o $O/cwnn.o $O/cwnn_net.o $O/cwnn_w.o -lgcc

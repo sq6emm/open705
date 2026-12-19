@@ -81,7 +81,7 @@ static int stat(char *o, int cap)
     if (dg_g.inited && dg_g.nn) {                    /* (tools/cwnn) the neural CW reader */
         struct cwnn_stat s;
         uint32_t ms = api_time_ms() - dg_nn_ms0;
-        cwnn_stats(dg_g.nn, &s);
+        dg_nnx->stats(dg_g.nn, &s);
         n += dg_fmt(o + n, cap - n, "\ndigi: cw neural frames %u net %u stations %u (now %u) results %u held %u dropped %u; cpu %u us in %u ms = %u.%u %%",
                     s.frames, s.net_frames, s.stations, s.nst, s.results, s.held_words, s.dropped, dg_nn_us, ms,
                     ms ? (uint32_t)((uint64_t)dg_nn_us / 10u / ms) : 0u, ms ? (uint32_t)((uint64_t)dg_nn_us / ms % 10u) : 0u);

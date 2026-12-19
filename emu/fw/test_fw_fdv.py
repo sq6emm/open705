@@ -185,6 +185,16 @@ def env_match(want, got, blk=160):
     return best
 
 
+def engine_open(s, limit=2.0):
+    """20261219 (docs/MODULES.md): codec2 + the engine are the loadable module FDV - fdv_start returns at once and the engine opens
+    when the module is loaded (~0.2 s at 192 MIPS), as the operator sees it on the FDV screen; the signal starts after that"""
+    t_end = s.m.t() + limit
+    while s.m.t() < t_end:
+        if "module FDV loaded" in s.ram_log()[-4000:]: return True
+        s.run_for(0.02)
+    return False
+
+
 def setup(boot_settle=2.5, s=None):
     s = s or tb.session()
     if not s.h: tc.connect(s)                          # (the USB console first: plugged late, the image did not pull D+ up in time)
@@ -220,6 +230,7 @@ def rx_case(mode, testframes=False):
     s = setup(); bad = []; st = Stub(s)
     m = MODES[mode]; meta = META[mode]
     ok(s.m.call("fdv_start", m) == 0, "fdv_start %s" % mode, bad)
+    ok(engine_open(s), "%s: module FDV not loaded" % mode, bad)
     if testframes: fdv(s, "test on")
     sig = load(("tf_" if testframes else "tx_") + mode)
     # 0.1 s of silence before (not more: half a second of digital zeros winds the front end's gain up and the signal's first 8 ms clip -
@@ -281,6 +292,7 @@ def tx_case(mode, enable=True):
     p.call(F.SET_FREQ, F.freq(14236000)); s.run_for(0.3)
     if enable: tt.enable(p); s.run_for(0.3)
     ok(s.m.call("fdv_start", MODES[mode]) == 0, "fdv_start", bad)
+    ok(engine_open(s), "module FDV not loaded", bad)
     tc.connect(s)
     fdv(s, "text cq cq cq hello world")
     s.m.call("ui_go", SC_FDV)                       # the FDV screen: its TX label is SCOPE's (tap = TX, the normal path)
@@ -335,6 +347,7 @@ def t_fault():
     it is opened again 0.5 s later, the radio and the console keep running; the RX path works after it (sync on a signal)"""
     s = setup(); bad = []; st = Stub(s)
     ok(s.m.call("fdv_start", 0) == 0, "fdv_start", bad)
+    ok(engine_open(s), "module FDV not loaded", bad)
     tc.connect(s)
     r = fdv(s, "inject assert")
     s.run_for(1.0)

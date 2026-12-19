@@ -10,7 +10,8 @@
 #include "digi_deframe.h"
 #include "digi_mem.h"
 #include "dgx.h"
-#include "cwnn.h"
+#include "cwnn_mod.h"                       /* 20261219: the neural CW reader is the loadable module CWNN (docs/MODULES.md) */
+#include "mod.h"
 
 #define DG_LINES        64u                 /* line ring (BSS) */
 #define DG_WF_ROWS      4u                  /* waterfall rows waiting for dg_wf_take */
@@ -67,6 +68,8 @@ struct dg_g {
 };
 extern struct dg_g dg_g;
 extern uint32_t dg_nn_us, dg_nn_ms0;
+extern const struct cwnn_exports *dg_nnx;      /* 20261219: module CWNN while the neural CW engine runs (dg.c lib_init), else 0 */
+#define DG_PENDING 1                            /* lib_init: a module the decoder needs is being loaded (dg_poll tries again every pass) */
 
 #define DG_SG(v) ((v) < 0 ? "-" : "+"), (int)((v) < 0 ? -(v) : (v))    /* "%s%d" with an explicit sign (snprintf_ has no %+d) */
 int  dg_fmt(char *o, int cap, const char *fmt, ...);   /* main/bootloader/core/util.c snprintf_ (the only libc of the image) */

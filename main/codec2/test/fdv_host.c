@@ -1,4 +1,4 @@
-/* open705 - host driver of the FreeDV engine (main/firmware/fdv/fdv_eng.c on the port main/codec2): the same command lines and
+/* open705 - host driver of the FreeDV engine (main/modules/fdv/fdv_eng.c on the port main/codec2): the same command lines and
  * the same stderr report as upstream codec2 1.3.0 freedv_tx / freedv_rx, so main/codec2/test/ref_test.sh can compare the two
  * byte for byte (docs/FREEDV.md "Reference comparison"). Built in o705-c2ref:1 (host gcc), never for the target.
  *

@@ -1,12 +1,12 @@
 # tools/cwnn - the neural CW reader of open705
 
 The CW decoder `dg_start(DG_CW, 0)` (the default since 2026-12-18; `digi cw neural`, DIGI screen: hold the
-CW label to toggle, stored as settings key `dgcw`) runs `main/firmware/dg/cwnn*.c`. The classic decoder
+CW label to toggle, stored as settings key `dgcw`) runs `main/modules/cwnn/cwnn*.c`. The classic decoder
 (`main/digi` digi_cw) stays: `dg_start(DG_CW, 1)`, `digi cw classic`, `dgcw=classic`.
 
 What it is: the network path of the owner's EMMdecoder (`/data/claude/EMMdecoder`, emm/nnread.py and
 nn/features.py; his own code) ported to C for one 4 kHz zone at 8 kS/s, with a small student network
-trained on EMMdecoder's own training shards (nn/data*). See the header of `main/firmware/dg/cwnn.c` for the
+trained on EMMdecoder's own training shards (nn/data*). See the header of `main/modules/cwnn/cwnn.c` for the
 pipeline and for what is not ported (EMM's classic ear, fusion, consensus, whitening of wide strips).
 
 ## Files
@@ -15,7 +15,7 @@ pipeline and for what is not ported (EMM's classic ear, fusion, consensus, white
 |---|---|
 | `model.py` | the student: 4 x conv 3x3 (16, 16, 32, 32 channels) + BN + ReLU, frequency pooling, projection, LayerNorm, GRU 2 x 128, CTC over EMM's vocabulary (66 tokens) - 240 k parameters |
 | `train.py` | training (CUDA if there is a GPU, else CPU): EMM's augmentation (strip shift, time stretch) and streaming recipe (chains of chunks, GRU state carried, 15 % reset); optional per-frame distillation from EMM's reader (`--teacher`) |
-| `export.py` | BatchNorm folded, int8 per row -> `main/firmware/dg/cwnn_w.c` (blob "CWN1") + a test vector |
+| `export.py` | BatchNorm folded, int8 per row -> `main/modules/cwnn/cwnn_w.c` (blob "CWN1") + a test vector |
 | `test_features.py` | the firmware front end (8 kS/s) against EMM's nn/features.py (12 kS/s) on a recording |
 | `bench/` | host builds (`build.sh`: out/cwnn/cw_nn, out/cwnn/cw_classic), the benchmark driver (`run_bench.py` -> `res_<name>.json` for EMM's `tools/compare/score.py`), `score_dev.py` (dev split only: tuning), `diff_units.py`, `eval_ckpt.sh` (export + build + vector check + benchmark + score) |
 | `arm/` | instruction counts on the emulated A9 with the firmware's flags (`build.sh`, `icount.py`) |

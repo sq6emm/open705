@@ -380,6 +380,8 @@ static void run(char *l)
         else if (streq(l, "digi")) dg_console(a, d, sizeof d); else if (streq(l, "iq")) iq_console(a, d, sizeof d); else utc_console(a, d, sizeof d);
         for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; }
     }
+    else if (streq(l, "mod")) { static char d[1600]; char *s0 = d; extern int mod_console(const char *a, char *o, int cap); mod_console(a, d, sizeof d);   /* 20261219: loadable modules (rtcore/mod.c) */
+        for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; } }
     else if (streq(l, "fdv")) { static char d[1200]; extern int fdv_console(const char *a, char *o, int cap); fdv_console(a, d, sizeof d); say("%s", d); }   /* 20261218: FreeDV (main/firmware/fdv) */
     else if (streq(l, "time")) {                                  /* 20261218: the UTC sources (rtcore/utc.c) + `time lf dcf77|eczas|stop|status` (app/timesync.c) */
         static char d[2400]; char *s0 = d; int n;

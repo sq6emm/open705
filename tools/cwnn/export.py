@@ -1,10 +1,10 @@
 """Export a trained Student (model.py) for the firmware: BatchNorm folded into the convolutions, int8 weights with one
-float scale per output row, written as the "CWN1" blob that main/firmware/dg/cwnn_net.c parses, as a C file
-(main/firmware/dg/cwnn_w.c), and a test vector: random-but-realistic strips through the float model rebuilt from the
+float scale per output row, written as the "CWN1" blob that main/modules/cwnn/cwnn_net.c parses, as a C file
+(main/modules/cwnn/cwnn_w.c), and a test vector: random-but-realistic strips through the float model rebuilt from the
 SAME int8 weights (so that the C code must match it to float rounding; the int8 loss itself is measured separately
 against the float checkpoint and printed).
 
-    python export.py student.pt ../../main/firmware/dg/cwnn_w.c [testvec.bin] [strips.npz]
+    python export.py student.pt ../../main/modules/cwnn/cwnn_w.c [testvec.bin] [strips.npz]
 
 Blob (little endian): "CWN1", u32 k c1 c2 hidden layers vocab, then per tensor: u32 rows, cols, f32 scale[rows],
 f32 bias[rows], int8 q[rows * cols] (padded to 4 bytes). Order: conv1..4, proj, LayerNorm (cols 0, gamma in the

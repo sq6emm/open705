@@ -90,6 +90,7 @@ void fw_entry(uint32_t r0)
         tx_send_hook();                     /* 20261218v29: a key-up whose TX delay (SEND jack) is over (tx.c) */
         { extern void dg_poll_guarded(void); uint32_t p0 = rt_prof_begin(RT_P_DG); dg_poll_guarded(); rt_prof_end(RT_P_DG, p0); }   /* M3: the decoders (a CPU fault inside them: rtcore/fault.c drops their state only); (main/firmware/dg, softfp + NEON): IQ ring -> digi, step(budget), results */
         { extern void fdv_poll_guarded(void); uint32_t p0 = rt_prof_begin(RT_P_DG); fdv_poll_guarded(); rt_prof_end(RT_P_DG, p0); }   /* 20261218: FreeDV (main/firmware/fdv: IQ ring -> engine -> rtcore/apath.h; its faults drop it only) */
+        { extern void mod_poll(void); mod_poll(); }  /* 20261219: the module manager (rtcore/mod.c): a sliced load, faulted modules dropped (docs/MODULES.md) */
         tx_ka_hook(); tx_send_hook();
     }
 }

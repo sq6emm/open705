@@ -19,6 +19,8 @@
 struct dg_g dg_g;
 volatile uint8_t dg_in_poll;                    /* 1 while dg_poll runs (fault.c: a fault inside the decoders) */
 uint32_t dg_nn_us, dg_nn_ms0;                 /* the neural CW reader: time in cwnn_step since its start (CPU share: console `digi`) */
+const struct cwnn_exports *dg_nnx;             /* 20261219: module CWNN (docs/MODULES.md), held while the neural engine is set up */
+static uint8_t dg_mod_wait;                     /* 20261219: lib_init said DG_PENDING (a module is being loaded)  */
 extern uint8_t __dg_arena_start[], __dg_arena_end[];
 
 static const char *const mode_names[DG_NMODES] = { "off", "ft8", "ft4", "wspr", "jt4", "pi4", "q65", "cw", "olivia", "contestia", "mfsk", "dsc", "pocsag", "ax25",
@@ -134,6 +136,16 @@ static int lib_init(void)
     digi_mode_t lm = lib_mode(dg_g.mode);
 
     dg_g.inited = 0;
+    if (dg_g.mode == DG_CW && dg_g.sub != 1u && !dg_nnx) {  /* 20261219: the neural reader is module CWNN: loaded first (sliced, mod_poll) */
+        int st;
+        dg_nnx = mod_get("CWNN", &st);
+        if (!dg_nnx) {
+            if (st == MOD_PENDING) return DG_PENDING;
+            log_printf("digi: neural CW reader not available: %s", mod_why("CWNN"));
+            return DIGI_ERR_ARG;
+        }
+        if (dg_nnx->ver != CWNN_EXPORTS_VER) { mod_put("CWNN"); dg_nnx = 0; return DIGI_ERR_ARG; }
+    }
     r0 = (a0 + sizeof *w + 63u) & ~(uintptr_t)63u;
     if (r0 >= (uintptr_t)__dg_arena_end) return DIGI_ERR_ARENA;
     memset(w, 0, sizeof *w);
@@ -158,8 +170,8 @@ static int lib_init(void)
     else if (dg_g.mode == DG_CW && dg_g.sub != 1u) {        /* the neural reader (cwnn.h; sub 1 = the classic decoder below) */
         cwnn_cfg_t nc; memset(&nc, 0, sizeof nc);
         nc.max_stations = 2; nc.on_result = digi_queue_put; nc.user = &fx->queue;
-        rc = cwnn_init(arena, bytes, &nc);
-        if (!rc) { dg_g.nn = cwnn_of(arena); dg_nn_us = 0; dg_nn_ms0 = api_time_ms(); }
+        rc = dg_nnx->init(arena, bytes, &nc);
+        if (!rc) { dg_g.nn = dg_nnx->of(arena); dg_nn_us = 0; dg_nn_ms0 = api_time_ms(); }
     } else if (dg_g.mode == DG_CW) {
         digi_cw_cfg_t cc; memset(&cc, 0, sizeof cc);
         cc.on_result = digi_queue_put; cc.user = &fx->queue;
@@ -206,6 +218,7 @@ int dg_start(int mode, int sub)
     if (!dg_g.budget_us) dg_g.budget_us = 5000u;
     dg_g.servo_on = 1; dg_g.wf_on = 1;
     rc = lib_init();
+    if (rc == DG_PENDING) { dg_mod_wait = 1; rc = 0; }   /* 20261219: its module is being loaded: dg_poll finishes the set-up */
     if (rc) {
         log_printf("digi: %s refused: library init %d", dg_mode_name(mode), rc);
         dg_g.mode = DG_OFF; dg_g.state = DG_ST_OFF;
@@ -218,7 +231,7 @@ int dg_start(int mode, int sub)
     dg_g.last_set_ms = api_time_ms();
     stream_open();
     log_printf("digi: %s sub %d on: arena %u K, region %u K, centre 0 Hz (USB dial %s)", dg_mode_name(mode), sub,
-               dg_g.w->mem.arena_bytes / 1024u, dg_g.arena_bytes / 1024u, dg_u64(dg_g.dial_hz, db));
+               dg_mod_wait ? 0u : dg_g.w->mem.arena_bytes / 1024u, dg_g.arena_bytes / 1024u, dg_u64(dg_g.dial_hz, db));
     return 0;
 }
 
@@ -230,6 +243,8 @@ void dg_stop(void)
         stream_close();
     }
     dg_g.mode = DG_OFF; dg_g.state = DG_ST_OFF; dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_g.x = 0; dg_g.nn = 0; dg_dec_stop();
+    if (dg_nnx) { mod_put("CWNN"); dg_nnx = 0; }       /* 20261219: the module goes with the decoder */
+    dg_mod_wait = 0;
 }
 
 void dg_fault(void)                     /* no library call: its state is undefined after a fault */
@@ -237,6 +252,8 @@ void dg_fault(void)                     /* no library call: its state is undefin
     dg_g.faults++;
     dg_lf_fault();                                       /* (20261218) */
     dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_g.x = 0; dg_g.nn = 0; dg_in_poll = 0; dg_dec_stop();
+    dg_mod_wait = 0;
+    if (dg_nnx) { mod_put("CWNN"); dg_nnx = 0; }       /* 20261219: (a fault inside the module itself: the manager drops it, this put is then void) */
     dg_g.state = dg_g.mode ? DG_ST_FAULT : DG_ST_OFF;
     dg_g.fault_ms = api_time_ms();
 }
@@ -314,7 +331,7 @@ static void feed_audio(const int16_t *pcm, uint32_t n)
 {
     if (!n) return;
     if (dg_g.x) x_feed_audio(dg_g.x, dg_g.mode, pcm, n);
-    else if (dg_g.pd) digi_pdec_feed(dg_g.pd, pcm, n); else if (dg_g.nn) cwnn_feed(dg_g.nn, pcm, n); else if (dg_g.cw) digi_cw_feed(dg_g.cw, pcm, n); else dg_dec_audio(pcm, n);
+    else if (dg_g.pd) digi_pdec_feed(dg_g.pd, pcm, n); else if (dg_g.nn) dg_nnx->feed(dg_g.nn, pcm, n); else if (dg_g.cw) digi_cw_feed(dg_g.cw, pcm, n); else dg_dec_audio(pcm, n);
     if (dg_g.wf_on) digi_wf_feed(dg_g.wf, pcm, n);
 }
 
@@ -398,7 +415,7 @@ static void step(void)
     if (!dg_g.pd && !dg_g.cw && !dg_g.nn) return;                   /* (dg_dec.c decoders and the own dgx decoders: the work is done in the feed) */
     if (dg_g.nn) {
         uint32_t t0 = api_time_us();
-        do rc = cwnn_step(dg_g.nn, 4); while (rc == DIGI_BUSY && api_time_us() - t0 < b);
+        do rc = dg_nnx->step(dg_g.nn, 4); while (rc == DIGI_BUSY && api_time_us() - t0 < b);
         dg_nn_us += api_time_us() - t0;
         return;
     }
@@ -428,12 +445,17 @@ void dg_poll(void)
     uint32_t t0;
     if (dg_g.mode == DG_OFF) { dg_in_poll = 1; dg_lf_poll(); dg_in_poll = 0; return; }   /* (20261218: the long-wave sync, when one runs; fault-guarded as the rest) */
     if (dg_g.state == DG_ST_FAULT || !dg_g.inited) {
-        if (api_time_ms() - dg_g.fault_ms < 500u) return;
-        dg_g.reinits++;
-        if (lib_init()) { dg_g.fault_ms = api_time_ms(); dg_g.state = DG_ST_FAULT; return; }
-        log_printf("digi: %s re-initialised after a fault (%u)", dg_mode_name(dg_g.mode), dg_g.faults);
+        int rc;
+        if (!dg_mod_wait && api_time_ms() - dg_g.fault_ms < 500u) return;
+        rc = lib_init();
+        if (rc == DG_PENDING) { dg_mod_wait = 1; return; }  /* (20261219: its module is still loading: next pass) */
+        if (!dg_mod_wait) dg_g.reinits++;
+        if (rc) { dg_mod_wait = 0; dg_g.fault_ms = api_time_ms(); dg_g.state = DG_ST_FAULT; return; }
+        if (dg_mod_wait) log_printf("digi: %s on (its module is loaded)", dg_mode_name(dg_g.mode));
+        else log_printf("digi: %s re-initialised after a fault (%u)", dg_mode_name(dg_g.mode), dg_g.faults);
+        if (!dg_mod_wait) api_iq_ring()->tail_set = api_iq_ring()->head_set;   /* (after a fault: from now; after a module load: the sets since dg_start are kept) */
+        dg_mod_wait = 0;
         dg_g.state = DG_ST_WAIT_IQ; dg_g.last_set_ms = api_time_ms();
-        api_iq_ring()->tail_set = api_iq_ring()->head_set;
         return;
     }
     t0 = api_time_us();
@@ -514,7 +536,7 @@ int dg_cw_info(char *o, int cap)
     int snr;
     if (dg_g.mode != DG_CW) return dg_fmt(o, cap, "-");
     if (!dg_g.nn) return dg_fmt(o, cap, dg_g.sub == DG_CW_CLASSIC ? "classic" : "neural (not running)");
-    cwnn_stats(dg_g.nn, &s);
+    dg_nnx->stats(dg_g.nn, &s);
     if (!s.results) return dg_fmt(o, cap, "neural %u st", s.nst);
     snr = (int)(s.snr_db < 0 ? s.snr_db - 0.5f : s.snr_db + 0.5f);
     return dg_fmt(o, cap, "neural %u st %d WPM %d Hz %s%d dB", s.nst, (int)(s.wpm + 0.5f), (int)(s.hz + 0.5f), DG_SG(snr));

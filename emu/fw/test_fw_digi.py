@@ -592,7 +592,7 @@ def t_q65_store():
 def t_cw():
     """CW (stretch): the library's CW test capture (gen_capture2 cw: 20 wpm at 700 Hz, 30 wpm at 1500 Hz, +3 dB) played for 75 s:
     the words the firmware decodes on each tone cover >= 80 % of the host decoder's words on that tone, both calls are there.
-    The default engine (20261218: the neural reader, main/firmware/dg/cwnn.c; dg_start(DG_CW, 0))"""
+    The default engine (20261218: the neural reader, main/modules/cwnn/cwnn.c; dg_start(DG_CW, 0))"""
     return cw_case(0)
 
 

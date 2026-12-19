@@ -4,7 +4,7 @@ GRU (past only: runs frame by frame on the radio, the state carried) and a CTC o
 
 Differences from the teacher (EMM nn/model.py Reader, 5 M parameters, GRU 3 x 512): channels c1 / c2, ReLU instead
 of GELU (cheaper on the A9 and exact in C), GRU hidden / layers configurable. The C inference
-(main/firmware/dg/cwnn_net.c) runs exactly this graph: the export (export.py) folds BatchNorm into the convolutions.
+(main/modules/cwnn/cwnn_net.c) runs exactly this graph: the export (export.py) folds BatchNorm into the convolutions.
 """
 from __future__ import annotations
 

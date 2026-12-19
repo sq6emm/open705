@@ -23,7 +23,7 @@ if [ ! -x build/c2ref/up/src/freedv_rx ]; then
 fi
 C2=main/codec2
 DEFS="-DFREEDV_MODE_EN_DEFAULT=0 -DFREEDV_MODE_700D_EN=1 -DFREEDV_MODE_700E_EN=1 -DFREEDV_MODE_1600_EN=1 -DCODEC2_MODE_EN_DEFAULT=0 -DCODEC2_MODE_700C_EN=1 -DCODEC2_MODE_1300_EN=1 -DGIT_HASH=\"$V\""
-SRCS="$(cat $C2/SOURCES | sed 's#^#'$C2'/#') main/firmware/fdv/fdv_eng.c $C2/test/fdv_host.c"
+SRCS="$(cat $C2/SOURCES | sed 's#^#'$C2'/#') main/modules/fdv/fdv_eng.c $C2/test/fdv_host.c"
 TLM="$(ls $C2/port/libm/*.c) $C2/port/c2_cplx.c $(for f in s_sinf s_cosf s_sincosf_data e_exp10f e_log10f e_atan2f s_atanf e_acosf; do printf "%s " $C2/port/glibc/$f.c; done)"
 for v in sys tlm; do
     O=build/c2ref/host_$v; mkdir -p $O
@@ -41,8 +41,8 @@ for v in sys tlm; do
             */port/glibc/*) inc="-ffreestanding -isystem $C2/port/include -include $C2/port/glibc/glibc_shim.h -I$C2/port/glibc/inc -I$C2/port/glibc";;
             *) inc="$nb";;
         esac
-        if [ ! -f $o ] || [ $f -nt $o ] || [ -n "$(find $C2/src $C2/gen $C2/port main/firmware/fdv -name "*.h" -newer $o | head -1)" ]; then
-            gcc -O3 -std=gnu11 -fPIC -D_GNU_SOURCE=1 -ffunction-sections -fdata-sections -w $DEFS $e $inc -I$C2/src -I$C2/gen -Imain/firmware/fdv -c $f -o $o
+        if [ ! -f $o ] || [ $f -nt $o ] || [ -n "$(find $C2/src $C2/gen $C2/port main/modules/fdv -name "*.h" -newer $o | head -1)" ]; then
+            gcc -O3 -std=gnu11 -fPIC -D_GNU_SOURCE=1 -ffunction-sections -fdata-sections -w $DEFS $e $inc -I$C2/src -I$C2/gen -Imain/modules/fdv -c $f -o $o
         fi
         objs="$objs $o"
     done

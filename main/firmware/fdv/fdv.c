@@ -9,6 +9,39 @@
 #include "digi.h"
 #include "digi_deframe.h"
 #include "c2_port.h"
+#include "fdv_mod.h"
+#include "mod.h"
+int  log_printf(const char *fmt, ...);                  /* rtcore/log.c */
+
+/* 20261219 (docs/MODULES.md): codec2 + the engine are the loadable module FDV - held from fdv_start to fdv_stop (and dropped by a
+ * fault); every engine / port call goes through its export table */
+static const struct fdv_exports *E;
+static uint8_t fdv_mod_wait;                            /* eng_open said 1: the module is being loaded (fdv_poll tries every pass) */
+#define fdv_eng_open(...)        E->open(__VA_ARGS__)
+#define fdv_eng_close(...)       E->close(__VA_ARGS__)
+#define fdv_eng_set_squelch(...) E->set_squelch(__VA_ARGS__)
+#define fdv_eng_set_text(...)    E->set_text(__VA_ARGS__)
+#define fdv_eng_rx(...)          E->rx(__VA_ARGS__)
+#define fdv_eng_tx(...)          E->tx(__VA_ARGS__)
+#define fdv_eng_tx_reset(...)    E->tx_reset(__VA_ARGS__)
+#define fdv_eng_n_nom_modem(...) E->n_nom_modem(__VA_ARGS__)
+#define c2p_heap_init(...)       E->heap_init(__VA_ARGS__)
+#define c2p_heap_stats(...)      E->heap_stats(__VA_ARGS__)
+#define c2p_set_fail_hook(...)   E->set_fail_hook(__VA_ARGS__)
+#define c2p_assert_fail(...)     E->assert_fail(__VA_ARGS__)
+static const char *const fdv_names[FDV_NMODES] = { "700D", "700E", "1600" };     /* (resident copies of fdv_eng.c's two helpers) */
+const char *fdv_mode_name(int m) { return m >= 0 && m < FDV_NMODES ? fdv_names[m] : "?"; }
+int fdv_mode_parse(const char *s) { for (int m = 0; m < FDV_NMODES; m++) if (s && !strcmp(s, fdv_names[m])) return m; return -1; }
+static void mod_release(void) { if (E) { mod_put("FDV"); E = 0; } fdv_mod_wait = 0; }
+static int mod_take(void)                               /* 0 = the module is there, 1 = loading, < 0 refused */
+{
+    int st;
+    if (E) return 0;
+    E = mod_get("FDV", &st);
+    if (!E) { if (st == MOD_PENDING) return 1; log_printf("fdv: FreeDV not available: %s", mod_why("FDV")); return -2; }
+    if (E->ver != FDV_EXPORTS_VER) { mod_put("FDV"); E = 0; log_printf("fdv: module FDV: wrong exports version"); return -2; }
+    return 0;
+}
 
 int  log_printf(const char *fmt, ...);                  /* rtcore/log.c */
 int  snprintf_(char *b, int cap, const char *fmt, ...); /* main/bootloader/core/util.c (the image's only printf) */
@@ -94,6 +127,7 @@ static int eng_open(void)                               /* the arena -> work blo
     uint32_t hb;
     int rc;
     F.inited = 0;
+    if ((rc = mod_take())) return rc;                   /* (20261219: 1 = the module FDV is being loaded) */
     h0 = (a0 + sizeof *w + 63u) & ~(uintptr_t)63u;
     if (h0 + 512u * 1024u > (uintptr_t)__dg_arena_end) return -2;
     hb = (uint32_t)((uintptr_t)__dg_arena_end - h0); if (hb > HEAP_MAX) hb = HEAP_MAX;
@@ -125,14 +159,14 @@ int fdv_start(int mode)
     snprintf_(F.tx_text_cr, sizeof F.tx_text_cr, "%s\r", F.tx_text);
     F.line[0] = F.cur[0] = 0; F.text_seq = 0; F.speech_lost = F.mic_in = F.modem_out = 0;
     F.rx_us_max = F.rx_us_sum = F.rx_n = F.tx_us_max = F.tx_us_sum = F.tx_n = 0;
-    if (eng_open()) { F.state = FDV_ST_OFF; return -2; }
+    { int rc = eng_open(); if (rc < 0) { F.state = FDV_ST_OFF; mod_release(); return -2; } fdv_mod_wait = rc == 1; }   /* (1: module FDV loading, fdv_poll opens) */
     F.state = FDV_ST_WAIT_IQ; F.tx = 0;
     F.epoch = api_iq_ring()->epoch; F.ring_lost_seen = F.lost0 = api_iq_ring()->lost_sets; F.sets = F.lost_pairs = 0;
     api_iq_ring()->tail_set = api_iq_ring()->head_set;  /* from now on */
     F.last_set_ms = api_time_ms();
     stream_open();
     apath_rx_mute(1);
-    log_printf("fdv: FreeDV %s on: heap %u K, squelch %s %s%d.%d dB, clip %u, text '%s'", fdv_mode_name(mode), fdv_heap_kb(),
+    log_printf("fdv: FreeDV %s on: heap %u K, squelch %s %s%d.%d dB, clip %u, text '%s'", fdv_mode_name(mode), F.inited ? fdv_heap_kb() : 0u,
                F.sql ? "on" : "off", F.sql_db10 < 0 ? "-" : "", (F.sql_db10 < 0 ? -F.sql_db10 : F.sql_db10) / 10, (F.sql_db10 < 0 ? -F.sql_db10 : F.sql_db10) % 10, F.clip, F.tx_text);
     return 0;
 }
@@ -142,6 +176,7 @@ void fdv_stop(void)
     if (F.state == FDV_ST_OFF) return;
     if (F.inited) fdv_eng_close(&F.w->eng);
     F.inited = 0; F.state = FDV_ST_OFF; F.tx = 0;
+    mod_release();                                      /* (20261219: the module goes with the mode) */
     stream_close();
     apath_rx_mute(0);
     log_printf("fdv: FreeDV off");
@@ -152,6 +187,7 @@ int fdv_running(void) { return F.state != FDV_ST_OFF; }
 void fdv_fault(void)                                    /* no library call: its state is undefined after a fault */
 {
     F.faults++; F.inited = 0; fdv_in_poll = 0;
+    mod_release();                                      /* (20261219: a fault inside the module itself: the manager drops it, this put is void) */
     if (F.state != FDV_ST_OFF) F.state = FDV_ST_FAULT;
     F.fault_ms = api_time_ms();
 }
@@ -160,7 +196,7 @@ static void reopen(void)                                /* a setting that only f
 {
     if (F.state == FDV_ST_OFF) return;
     if (F.inited) fdv_eng_close(&F.w->eng);
-    if (eng_open()) { F.state = FDV_ST_FAULT; F.fault_ms = api_time_ms(); }
+    { int rc = eng_open(); if (rc == 1) fdv_mod_wait = 1; else if (rc) { F.state = FDV_ST_FAULT; F.fault_ms = api_time_ms(); } }   /* (1: module FDV still loading: fdv_poll opens it) */
 }
 
 void fdv_tx(int on)
@@ -279,13 +315,18 @@ void fdv_poll(void)
 {
     if (F.state == FDV_ST_OFF) return;
     if (F.state == FDV_ST_FAULT || !F.inited) {
-        if (api_time_ms() - F.fault_ms < 500u) return;
+        int rc;
+        if (!fdv_mod_wait && api_time_ms() - F.fault_ms < 500u) return;
         fdv_in_poll = 1;
-        if (eng_open()) { fdv_in_poll = 0; F.fault_ms = api_time_ms(); F.state = FDV_ST_FAULT; return; }
+        rc = eng_open();
         fdv_in_poll = 0;
-        log_printf("fdv: engine re-opened after a fault (%u)", F.faults);
+        if (rc == 1) return;                            /* (20261219: module FDV still loading) */
+        if (rc) { fdv_mod_wait = 0; F.fault_ms = api_time_ms(); F.state = FDV_ST_FAULT; return; }
+        if (fdv_mod_wait) log_printf("fdv: FreeDV %s on (module FDV loaded): heap %u K", fdv_mode_name(F.mode), fdv_heap_kb());
+        else log_printf("fdv: engine re-opened after a fault (%u)", F.faults);
+        if (!fdv_mod_wait) api_iq_ring()->tail_set = api_iq_ring()->head_set;   /* (after a fault: from now; after the module load: the sets since fdv_start are kept) */
+        fdv_mod_wait = 0;
         F.state = F.tx ? FDV_ST_TX : FDV_ST_WAIT_IQ; F.last_set_ms = api_time_ms();
-        api_iq_ring()->tail_set = api_iq_ring()->head_set;
         return;
     }
     fdv_in_poll = 1;
@@ -318,7 +359,7 @@ void fdv_status(struct fdv_status *st)
     st->iq_sets = F.sets; st->iq_lost = (api_iq_ring()->lost_sets - F.lost0) + F.lost_pairs / 600u;
     st->rx_us_max = F.rx_us_max; st->rx_us_avg = F.rx_n ? F.rx_us_sum / F.rx_n : 0u; F.rx_us_max = 0;
     st->tx_us_max = F.tx_us_max; st->tx_us_avg = F.tx_n ? F.tx_us_sum / F.tx_n : 0u; F.tx_us_max = 0;
-    if (F.w) { c2p_heap_stats(&hs); st->heap_peak = hs.peak; st->heap_arena = hs.arena; }
+    if (F.w && E && F.inited) { c2p_heap_stats(&hs); st->heap_peak = hs.peak; st->heap_arena = hs.arena; }
     st->faults = F.faults; st->opens = F.opens; st->text_seq = F.text_seq;
     if (F.cur[0] && F.line[0]) snprintf_(st->text, sizeof st->text, "%s %s", F.line, F.cur);
     else snprintf_(st->text, sizeof st->text, "%s", F.cur[0] ? F.cur : F.line);

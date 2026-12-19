@@ -15,7 +15,7 @@ set -e
 cd "$(dirname "$0")/.."
 VER="${FW_VERSION:-20261217v01}"
 case "$VER" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]v[0-9][0-9]) ;; *) echo "FW_VERSION must be YYYYMMDDvNN, got '$VER'"; exit 2 ;; esac
-ID=$(cat $(find main/firmware main/drivers main/digi/include main/digi/src main/codec2/src main/codec2/gen main/codec2/port main/codec2/codec2.mk main/codec2/SOURCES main/diag/m_wlan.c main/diag/m_wlan.h main/diag/lib/usb0.c main/diag/m_bt.c main/diag/m_bt.h main/diag/m_gps_nmea.c main/diag/m_gps.h main/bootloader/core/util.c main/bootloader/core/sdhi.c main/bootloader/core/diskio.c main/bootloader/core/fatfs main/bootloader/core/svc.h main/bootloader/core/hw.h main/bootloader/core/include main/probes/common/lcd.c main/probes/common/lcd.h \
+ID=$(cat $(find main/firmware main/modules main/installer/inflate.c main/bootloader/core/sha256.c tools/mkmod.py main/drivers main/digi/include main/digi/src main/codec2/src main/codec2/gen main/codec2/port main/codec2/codec2.mk main/codec2/SOURCES main/diag/m_wlan.c main/diag/m_wlan.h main/diag/lib/usb0.c main/diag/m_bt.c main/diag/m_bt.h main/diag/m_gps_nmea.c main/diag/m_gps.h main/bootloader/core/util.c main/bootloader/core/sdhi.c main/bootloader/core/diskio.c main/bootloader/core/fatfs main/bootloader/core/svc.h main/bootloader/core/hw.h main/bootloader/core/include main/probes/common/lcd.c main/probes/common/lcd.h \
         main/probes/common/lcd_seq.h main/probes/common/probe.h main/probes/common/subcpu.h main/probes/common/rails.c main/probes/common/rails.h \
         main/probes/dsp_common main/probes/audio_common main/probes/dsp_boot main/probes/panel tools/fwmpack.py tools/lay2c.py tools/fontgen.py tools/fonttool fonts -type f ! -path '*/__pycache__/*' | LC_ALL=C sort) \
      | sha256sum | cut -c1-12)
@@ -28,8 +28,8 @@ mkdir -p "$B" "$BE" out/fw build/fonts_fw
 docker image inspect o705-fonttool:1 >/dev/null 2>&1 || docker build -q -t o705-fonttool:1 --label owner=claude tools/fonttool >/dev/null
 docker run --rm --name "${DK_PREFIX:-o705-fw}-fonts-$$" --label owner=claude --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work o705-fonttool:1 \
   python3 main/firmware/ui/fontgen_fw.py main/fonts/nunito/Nunito-wght.ttf build/fonts_fw/ui_fonts.h
-DK_PREFIX="${DK_PREFIX:-o705-fw}" scripts/dk.sh fw-build sh -c "make -s -C main/firmware clean B=../../$B && make -s -C main/firmware -j8 B=../../$B BUILD_ID=$ID FW_VERSION=$VER EEP_WRITE_ENABLE=1 && python3 tools/fwmpack.py $B/fw.bin $OUT --version 'fw $VER $ID' && \
-  make -s -C main/firmware clean B=../../$BE && make -s -C main/firmware -j8 B=../../$BE BUILD_ID=$ID FW_VERSION=$VER EEP_WRITE_ENABLE=1 && python3 tools/fwmpack.py $BE/fw.bin $OUTE --version 'fwEEPW $VER $ID'"
+DK_PREFIX="${DK_PREFIX:-o705-fw}" scripts/dk.sh fw-build sh -c "make -s -C main/firmware clean B=../../$B && make -s -C main/firmware -j8 B=../../$B BUILD_ID=$ID FW_VERSION=$VER EEP_WRITE_ENABLE=1 && python3 tools/fwmpack.py $B/fw_full.bin $OUT --version 'fw $VER $ID' && \
+  make -s -C main/firmware clean B=../../$BE && make -s -C main/firmware -j8 B=../../$BE BUILD_ID=$ID FW_VERSION=$VER EEP_WRITE_ENABLE=1 && python3 tools/fwmpack.py $BE/fw_full.bin $OUTE --version 'fwEEPW $VER $ID'"
 cp "$OUT" out/open705_fw.fwm
 cp "$OUTE" out/open705_fw_eepw.fwm
 echo "source id $ID (radio image: $OUT, EEP_WRITE_ENABLE=1 (owner 2026-12-16: settings block S written); emulator-only: $OUTE)"

@@ -1,4 +1,4 @@
-/* open705 tools/cwnn/bench: the neural CW reader (main/firmware/dg/cwnn*.c, the firmware's code as is) on a raw s16
+/* open705 tools/cwnn/bench: the neural CW reader (main/modules/cwnn/cwnn*.c, the firmware's code as is) on a raw s16
  * 8 kS/s file; one line per result: "t_s freq_hz wpm text" (spaces as '_').
  *   cw_nn file.s16 [st=N] [hold=0] [long=0] [stats=1]
  *   cw_nn --vec testvec.bin          the network alone against PyTorch (tools/cwnn/export.py): max |logit diff| */

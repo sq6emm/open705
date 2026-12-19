@@ -1,4 +1,4 @@
-/* open705 tools/cwnn/arm: instruction-count image of the neural CW reader (main/firmware/dg/cwnn*.c, built with the
+/* open705 tools/cwnn/arm: instruction-count image of the neural CW reader (main/modules/cwnn/cwnn*.c, built with the
  * firmware's dg flags: softfp + NEON, -O2). The harness (icount.py) writes the audio (8 kS/s s16) and its length into RAM,
  * _start runs main, which feeds it as the firmware does (50 ms sets, cwnn_step(4) until idle) and parks at done().
  * icount_mark() brackets the measured part. Layout: test/arm/link.ld of main/digi (image 0x20100000, arena 0x20500000). */
