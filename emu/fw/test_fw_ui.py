@@ -428,8 +428,9 @@ def near(c, hexrgb, tol=8):
 def t_freq_txcolour():
     """20261219 (owner): the main frequency coloured by TX status (rad_freq_tx_class: rad_tx_class of the radio's own TX frequency;
     a TRV band: its profile) - 14.074 MHz (amateur band): today's colours (the text / accent, neither amber nor grey); 26.965 MHz
-    (outside: TX with a warning): the whole number amber #FFB000 (palette txwarn); 118.1 MHz AM (the airband, locked): grey #808080
-    (txoff); 118.1 with txair=1: amber. NIGHT: the same three as reds - normal #FF0000, medium #B00000, dim #600000. A TRV band with
+    (outside: TX with a warning): the whole number orange #FF7A00 in DAY and AMBER (owner 2026-12-19: amber was too close to DAY's
+    accent; PHOSPHOR keeps #FFB000) (palette txwarn); 118.1 MHz AM (the airband, locked): grey #808080
+    (txoff); 118.1 with txair=1: orange. NIGHT: the same three as reds - normal #FF0000, medium #B00000, dim #600000. A TRV band with
     power limit 0 = grey, limit 3000 mW = normal. The palettes carry the colours by name (THEME_*.PAL txwarn / txoff)"""
     s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
     def at(hz, mode=None, air=0):
@@ -437,7 +438,7 @@ def t_freq_txcolour():
         if mode is not None: s.m.call("rad_mode_set", mode)
         s.m.call("rad_set_freq", hz); s.run_for(0.8)
         return dominant(s), U.i32(s, "rad_tx_hz")
-    for theme, normal, warn, off in ((0, ("#E8EEF4", "#FFB224"), "#FFB000", "#808080"), (1, ("#FF0000",), "#B00000", "#600000")):
+    for theme, normal, warn, off in ((0, ("#E8EEF4", "#FFB224"), "#FF7A00", "#808080"), (1, ("#FF0000",), "#B00000", "#600000"), (3, ("#FFC060", "#FFD27A"), "#FF7A00", "#808080")):
         s.m.call("ui_theme_set", theme); s.run_for(0.5)
         c, tx = at(14074000, 1)
         ok(any(near(c, n) for n in normal) and not near(c, warn) and not near(c, off), "theme %d 14.074 (tx %d): %s, want one of %s" % (theme, tx, c, normal), bad)

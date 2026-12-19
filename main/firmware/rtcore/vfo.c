@@ -26,7 +26,7 @@ static struct {
     uint32_t ops, refused, retunes;
 } V = { .umode = O705_MODE_USB, .ufil = 2, .uhz = 7074000u, .dirty = 1 };
 
-static uint32_t clamp_hz(int64_t v) { return v < RX_HZ_MIN ? RX_HZ_MIN : v > RX_HZ_MAX ? RX_HZ_MAX : (uint32_t)v; }
+static uint32_t clamp_hz(int64_t v) { return o705_rx_clamp(v); }   /* (20261219: the receivable ranges, o705api.h) */
 static void changed(int data) { if (data) V.gen++; V.dirty = 1; rx_state_mark(); tx_vfo_note(); }
 
 uint32_t vfo_tx_hz(void)
@@ -82,7 +82,7 @@ int vfo_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
     (void)n; (void)detail;
     if (type == O705_MSG_SET_FREQ) {
         const struct o705_set_freq *f = (const void *)p;
-        if (f->hz < RX_HZ_MIN || f->hz > RX_HZ_MAX) return O705_ERANGE;
+        if (!o705_rx_ok(f->hz)) return O705_ERANGE;
         if (f->hz != V.uhz) { V.uhz = f->hz; changed(1); }
         return O705_OK;
     }

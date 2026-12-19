@@ -22,5 +22,6 @@ int  o705_ring_put(struct o705_ring *r, const void *msg, uint32_t len);
  * O705_RING_BAD = the ring header itself is damaged (magic / counts): nothing taken */
 int  o705_ring_get(struct o705_ring *r, void *buf, uint32_t cap);
 uint32_t o705_ring_used(const struct o705_ring *r);       /* messages waiting */
+const void *o705_ring_peek(struct o705_ring *r);          /* 20261219: the next message in place (not taken), 0 = none / damaged */
 int  o705_ring_ok(const struct o705_ring *r);             /* 1 = magic, slot size and the head / tail distance are sane */
 #endif

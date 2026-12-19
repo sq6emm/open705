@@ -361,16 +361,29 @@ def t_ptt_air():
 
 
 @test
+def t_rx_gap():
+    """20261219 (owner bug): 05 / 25 00 with a frequency the radio does not receive (300 MHz, 200-400 MHz gap) -> FA, the radio stays
+    where it was; 05 with 199.9 MHz and 400 MHz -> FB"""
+    s, p, a1 = session(); bad = []
+    ok(q(s, a1, civ(0x05, *bcd5(300000000))) == FA, "05 300 MHz: FA", bad)
+    ok(q(s, a1, civ(0x25, 0x00, *bcd5(343800000))) == FA, "25 00 343.8 MHz: FA", bad)
+    s.run_for(0.3); ok(rxrig.app_state(s)["hz"] == 7074000, "still 7.074 MHz: %s" % rxrig.app_state(s), bad)
+    ok(q(s, a1, civ(0x05, *bcd5(199900000))) == FB, "05 199.9 MHz: FB", bad)
+    ok(q(s, a1, civ(0x05, *bcd5(400000000))) == FB, "05 400 MHz: FB", bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+@test
 def t_ptt_nofilter():
     """20261219 (owner: "the filter cuts it"): no transmit filter path 200..390 MHz (SM p.91, api/o705api.h o705_notxf_of) = blocked for
-    every source: 300.000 MHz FM, TX enabled, 1C 00 01 -> FA, nothing transmitted, reason "no TX filter for 300.000 MHz" in the log;
-    26.965 MHz USB (outside the amateur bands, with a filter path: class 1) -> FB, keyed, the warning logged; 1C 00 00 -> off"""
+    every source. 20261218v48: the radio does not even RECEIVE 200-400 MHz any more (docs/API.md 25), so 300 MHz cannot be tuned:
+    SET_FREQ 300 MHz -> ERANGE, then 1C 00 01 -> keyed on the frequency the radio stayed on is not this test's point; the gate's class 2
+    for 200-390 MHz stays (fw-tx airband: `tx class 300000000` = 2). 26.965 MHz USB (outside the amateur bands, with a filter path: class 1) -> FB, keyed, the warning logged; 1C 00 00 -> off"""
     import test_fw_tx as T
     s, p, a1 = session(tx=True); bad = []
-    p.call(F.SET_FREQ, F.freq(300000000)); p.call(F.SET_MODE, F.mode(T.API_MODE["FM"], 2)); T.enable(p); s.run_for(0.5)
-    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0); s.run_for(0.3)
-    ok(r == FA and not T.sctxs(s) and not T.bus_ev(s, 0, "SCTXS"), "300 MHz FM: 1C 00 01 %s, SCTXS %s" % (r.hex(), T.bus_ev(s, 0, "SCTXS")), bad)
-    ok("no TX filter for 300.000 MHz" in s.ram_log(), "no 'no TX filter' reason in the log: %s" % T.tx_lines(s)[-3:], bad)
+    st, d, _ = p.call(F.SET_FREQ, F.freq(300000000)); T.enable(p); s.run_for(0.5)
+    ok(st == F.ERANGE, "SET_FREQ 300 MHz: %s (want ERANGE: no receive 200-400 MHz)" % st, bad)
     p.call(F.SET_FREQ, F.freq(26965000)); p.call(F.SET_MODE, F.mode(T.API_MODE["USB"], 2)); s.run_for(0.5)
     r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0)
     t0 = s.m.t(); s.m.run(until=lambda: T.sctxs(s) or s.m.t() - t0 > 1.0, chunk=20000, max_seconds=600)

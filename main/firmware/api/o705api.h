@@ -492,6 +492,25 @@ static inline int o705_ham_of(uint32_t hz)  /* index in o705_hamb, -1 = outside 
 { for (unsigned i = 0; i < sizeof o705_hamb / sizeof o705_hamb[0]; i++) if (hz >= o705_hamb[i].lo && hz <= o705_hamb[i].hi) return (int)i; return -1; }
 static inline int o705_air_of(uint32_t hz) { return hz >= O705_AIR_LO_HZ && hz <= O705_AIR_HI_HZ; }
 static inline int o705_notxf_of(uint32_t hz) { return hz > O705_NOTXF_LO_HZ && hz < O705_NOTXF_HI_HZ; }   /* 20261219: no transmit filter path */
+/* 20261219 (owner bug: tuned into 200-400 MHz on the radio, the PLL never locked, every 100 kHz step stalled the UI): the frequencies the
+ * radio RECEIVES, as stock (0.030-199.999 MHz and 400-470 MHz) - ONE table for the RT-core (SET_FREQ / CI-V refuse the rest with ERANGE /
+ * FA, the RIT / dTX / split clamps) and the application (the dial / MULTI jump the gap, a typed frequency in it is refused). Verified in
+ * the service manual (IC-705_SM.pdf, PDF pages): block diagram p.76 - the receive paths "0~25MHz", "25~75MHz", "RX:75~225MHz" and
+ * "RX:400~470MHz" behind the RF switch IC361; PA-A UNIT (2/3) p.93 - the V/UHF receive band-pass filters "74.8~108MHz", "108~200MHz"
+ * (D1111..D1116) and "400~470MHz" (D1151..D1156). Between 200 and 400 MHz there is no receive filter and the LMX2571 first LO does not
+ * lock (radio 2026-12-19: "rx: HELD (PLL not locked), 343800000 Hz FM"). */
+#define O705_RX_LO_HZ     30000u
+#define O705_RX_GAP_LO_HZ 199999999u        /* the last receivable Hz below the gap */
+#define O705_RX_GAP_HI_HZ 400000000u        /* the first receivable Hz above it */
+#define O705_RX_HI_HZ     470000000u
+static inline int o705_rx_ok(uint32_t hz) { return hz >= O705_RX_LO_HZ && hz <= O705_RX_HI_HZ && (hz <= O705_RX_GAP_LO_HZ || hz >= O705_RX_GAP_HI_HZ); }
+static inline uint32_t o705_rx_clamp(int64_t v)   /* the nearest receivable frequency (the gap: its nearer edge) */
+{
+    if (v < (int64_t)O705_RX_LO_HZ) return O705_RX_LO_HZ;
+    if (v > (int64_t)O705_RX_HI_HZ) return O705_RX_HI_HZ;
+    if (v > (int64_t)O705_RX_GAP_LO_HZ && v < (int64_t)O705_RX_GAP_HI_HZ) return v < 300000000 ? O705_RX_GAP_LO_HZ : O705_RX_GAP_HI_HZ;
+    return (uint32_t)v;
+}
 static inline int o705_tx_freq_class(uint32_t hz, int air_unlocked)   /* O705_TXC_*; air_unlocked = the key txair */
 {
     if (hz < 30000u || hz > 470000000u || o705_notxf_of(hz) || (!air_unlocked && o705_air_of(hz))) return O705_TXC_NONE;

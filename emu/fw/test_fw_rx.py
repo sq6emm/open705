@@ -289,6 +289,41 @@ def t_bands():
 
 
 @test
+def t_retune_burst():
+    """20261219 (owner bug: fast 100 kHz tuning stalled the UI, the PLL could not lock): the PLL lock wait does not block the main loop.
+    430.05 MHz, then UNLK held low (the LMX2571 never locks) and a burst of 30 steps of 100 kHz (one every 20 ms, three of them across a
+    MHz = full retunes with a lock wait): the RT-core's part of every main-loop pass (rtcore_poll entry -> app_poll entry: the commands,
+    the tuning, the lock handling) stays under 20 ms - it was 300 ms a lock wait, 2.5 s for the burst on v47; the whole pass (with the
+    application's redraw of the new frequency, ~22 ms in the emulator) under 60 ms; the receiver ends on 433.05 MHz HELD (not locked within 300 ms); the PLL locks -> RUNNING, hold bit clear"""
+    from unicorn import UC_HOOK_CODE
+    s = rxrig.session(stations=((430551000, -97.0),)); bad = []; p = Port(s); b = s.board
+    st, d, ans = p.call(F.SET_FREQ, F.freq(430050000), t=0.5); s.run_for(0.5)
+    ok(st == F.OK and rxrig.app_state(s)["rx"] == F.RX_RUNNING, "430.05 MHz: %s %s" % (st, rxrig.app_state(s)), bad)
+    b.ext[(0, 4)] = lambda: 0                                           # the LMX2571 does not lock any more
+    ts = []; ta = []; a = s.syms["rtcore_poll"] & ~1; a2 = s.syms["app_poll"] & ~1
+    h = s.m.uc.hook_add(UC_HOOK_CODE, lambda uc, addr, size, ud: ts.append(s.m.t()), begin=a, end=a)
+    h2 = s.m.uc.hook_add(UC_HOOK_CODE, lambda uc, addr, size, ud: ta.append(s.m.t()), begin=a2, end=a2)
+    for i in range(30):
+        p.send(F.SET_FREQ, F.freq(430050000 + 100000 * (i + 1))); s.run_for(0.02)
+    s.run_for(0.6)
+    s.m.uc.hook_del(h); s.m.uc.hook_del(h2)
+    gap = max(y - x for x, y in zip(ts, ts[1:])) if len(ts) > 1 else 9.9
+    import bisect
+    rt = max((ta[bisect.bisect_left(ta, x)] - x for x in ts[:-1] if bisect.bisect_left(ta, x) < len(ta)), default=9.9)
+    print("retune_burst: RT-core part <= %.1f ms;" % (rt * 1000), end=" ")
+    print("retune_burst: %d passes, longest gap %.1f ms, lock waits %d, timeouts %d, coalesced %d" % (len(ts), gap * 1000, *[s.u32(n) if n in s.syms else -1 for n in ("rx_lock_waits", "rx_lock_timeouts", "rt_freq_coalesced")]), flush=True)
+    ok(rt < 0.020, "the RT-core's longest part of a pass in the burst %.1f ms (want < 20 ms)" % (rt * 1000), bad)
+    ok(gap < 0.060, "the longest main-loop pass in the burst %.1f ms (want < 60 ms)" % (gap * 1000), bad)
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 433050000 and a["rx"] == F.RX_HELD and b.ifdsp.p.get(0x01, 0) & 1, "after the burst: %s word 01 %08x (want 433.05 MHz HELD)" % (a, b.ifdsp.p.get(0x01, 0)), bad)
+    b.ext[(0, 4)] = lambda: 1 if b.sub.locked else 0                    # locks now
+    s.run_for(0.5); a = rxrig.app_state(s)
+    ok(a["rx"] == F.RX_RUNNING and not b.ifdsp.p.get(0x01, 0) & 1, "lock back: %s word 01 %08x" % (a, b.ifdsp.p.get(0x01, 0)), bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, gap_ms=round(gap * 1000, 1), rt_ms=round(rt * 1000, 1))
+
+
+@test
 def t_hold():
     """from 25 MHz up the hold (word 01 bit 0) stays while UNLK shows no lock: EV_STATE HELD, S-meter 0; the lock watch takes it
     back when the PLL locks; below 25 MHz UNLK is not looked at"""
