@@ -20,7 +20,7 @@ uint16_t keyword;
 uint8_t boot_flags, iwdg_on;
 
 __attribute__((section(".fwver"), used)) const char fw_version_zero[9] = "0.00-000";     /* *(0x0800FFF4): the boot block's downgrade check */
-__attribute__((section(".fwver"), used)) const char fw_version_text[9] = "D2.11-O7";     /* *(0x0800FFF8) */
+__attribute__((section(".fwver"), used)) const char fw_version_text[9] = "D2.12-O7";     /* *(0x0800FFF8) */
 
 /* report ranges and the request bits that ask for them (stock table 0x080034FC) */
 static const struct { uint8_t lo, hi; } range[10] = {

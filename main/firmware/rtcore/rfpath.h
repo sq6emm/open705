@@ -4,6 +4,7 @@
 #define RFPATH_H
 #include <stdint.h>
 enum { RFP_T_FAIL = -1, RFP_T_SAME = 0, RFP_T_ROW = 1, RFP_T_LENT = 2 };
+int  rfp_dac_refresh(void);              /* 20261219v13: the tuned-filter D/A words again (TRAPV after the IF plan became known); RFP_T_* */
 int  rfp_tune(uint32_t hz);             /* the band row of hz (frames + relays) only on a row change, else the tuned-filter D/A words; RFP_T_* */
 int  rfp_band(int row);                 /* the stock receive frames of band-table row 0..28; 0 ok */
 int  rfp_off(void);                     /* idle: chains zero, RESL low, selects released, PWRS reference given back; 1 = was on */

@@ -341,11 +341,11 @@ unsigned diag_exec(const uint8_t *in, unsigned n, uint8_t *out)
         uint8_t fl = 0;
         unsigned nw;
         if (!run) { out[0] = ST_MODE; break; }
-        if (na != 4) { out[0] = ST_ARG; break; }
+        if ((na != 4 && na != 5) || (na == 5 && a[4] > 1)) { out[0] = ST_ARG; break; }   /* 2.12: [plan] 0 ICOM's, 1 centred IF */
         hz = get32(a);
         if (hz < 30000u || hz > 470000000u) { out[0] = ST_ARG; break; }
         if (gate_busy()) { out[0] = ST_REFUSED; break; }
-        nw = op_tune(hz, &fl);
+        nw = op_tune(hz, na == 5 ? a[4] : 0u, &fl);
         put32(o, op_word()); put32(o + 4, op_lo()); o[8] = fl; o[9] = (uint8_t)nw; len = 10;
         con_printf("tune %u Hz: lo %u word %u, %u pll words\n", hz, op_lo(), op_word(), nw);
         break;

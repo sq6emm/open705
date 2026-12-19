@@ -19,6 +19,7 @@ enum { SD_IDENT = 0x01, SD_SELFTEST = 0x02, SD_GPIO = 0x03, SD_LED = 0x04, SD_AD
        /* open sub firmware 2.00 and later (subfw/PROTOCOL.md) */
        SD_TUNE = 0x15, SD_TX_HOLD = 0x30, SD_TX_ALIVE = 0x31, SD_TX_STATUS = 0x33, SD_OP_STATUS = 0x34, SD_AUTO_REPORT = 0x35 };
 #define SUB_OPEN_V2 0x0200              /* first version with TUNE, the continuous transmit gate (TX_HOLD / TX_ALIVE), the status commands */
+#define SUB_OPEN_V212 0x0212           /* FD 15 TUNE with a fifth byte: the IF plan (0 ICOM's, 1 centred IF; sub/subfw/ifplan.h) */
 int sub_open_version(uint32_t ms);      /* FD 01 of the open firmware: version (0x0200 = 2.00), or -1 (not the open firmware / no answer) */
 
 /* subflash.c */

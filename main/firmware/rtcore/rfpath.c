@@ -14,6 +14,7 @@
 #include "rf_bus.h"
 #include "drvenv/diag.h"
 #include "rfpath.h"
+#include "../../../sub/subfw/ifplan.h"      /* 20261219v13: TRAPV (the IF notch Q371, SM p.76) over the IF of the plan */
 
 #define B_RX   0xE000u                  /* P3_13 RXS, P3_14 VRXS, P3_15 URXS */
 #define B_DPSTB 0x0040u                 /* P6_6: select of IC131 (PA unit BH2226: FIDV DIDV VUT1V VUT2V TRAPV), low = selected */
@@ -144,7 +145,7 @@ static unsigned rx_itp(unsigned x, const uint16_t *xs, const uint8_t *c, int fir
 }
 /* the receive values of FUN_200d3c7c from the stock default calibration block: VUT1V / VUT2V on the V/UHF rows (+0x17A.. five
  * VHF points, VUT2V parked at 255 below 108 MHz; +0x184.. three UHF points), 255 / 255 elsewhere; TRAPV on rows 17-18 and
- * 23-24 (+0x18A..0x18C over the position inside the MHz), else 255 */
+ * 23-24 (+0x18A..0x18C over the position of the IF in its window: stock 1 MHz - f mod 1 MHz = IF - 38.35 MHz), else 255 */
 static void rx_dac_vals(uint32_t hz, uint8_t v[3])
 {
     static const uint16_t ax_v[5] = { 1147, 1376, 1651, 2230, 3048 }, ax_u[3] = { 6106, 6637, 7168 }, ax_t[3] = { 0, 31250, 62500 };   /* Hz >> 16 */
@@ -157,7 +158,7 @@ static void rx_dac_vals(uint32_t hz, uint8_t v[3])
         if (hz >= 0x066FF300u) v[1] = (uint8_t)rx_itp(f16, ax_v + 2, c, 0x17F, 2, 3);
     }
     if ((hz >= rows[17].lo && hz < rows[19].lo) || (hz >= rows[23].lo && hz < rows[25].lo))
-        v[2] = (uint8_t)rx_itp(((1000000u - hz % 1000000u) & 0xFFFFFu) >> 4, ax_t, c, 0x18C, -1, 3);
+        v[2] = (uint8_t)rx_itp(((ifp_if(hz, rx_if_plan()) - IFP_IF_LOW) & 0xFFFFFu) >> 4, ax_t, c, 0x18C, -1, 3);   /* IF - 38.35 MHz (stock: 1 MHz - f mod 1 MHz) */
 }
 static int rx_dac(int force)            /* the values of the selection; a word only when the value changes (force: all three, after a loan) */
 {
@@ -404,6 +405,25 @@ int rfp_tune(uint32_t hz)
     if (hz == st.hz) return RFP_T_SAME;
     if (up()) return RFP_T_FAIL;
     st.hz = hz;
+    r = rx_dac(0);
+    if (r != RFB_OK) {
+        fail("tuned-filter D/A");
+        drop(); st.on = 0; rails_put();
+        log_printf("rf path: FAILED (%s) - RESL low, selects released, PWRS reference given back", perr);
+        return RFP_T_FAIL;
+    }
+    rfb_close();
+    return RFP_T_SAME;
+}
+
+/* 20261219v13: the tuned-filter D/A words again for the frequency of the selection (TRAPV follows the IF of the sub-CPU's LO plan,
+ * known only after the first tune); only changed values are written. RFP_T_SAME, RFP_T_LENT, RFP_T_FAIL */
+int rfp_dac_refresh(void)
+{
+    int r;
+    if (st.lent) return RFP_T_LENT;
+    if (!st.on || !st.hz) return RFP_T_SAME;
+    if (up()) return RFP_T_FAIL;
     r = rx_dac(0);
     if (r != RFB_OK) {
         fail("tuned-filter D/A");

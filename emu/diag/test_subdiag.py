@@ -23,7 +23,7 @@ WORD = "REPLACE-SUB-FIRMWARE"
 ARM = "tx-arm I-AM-ON-A-DUMMY-LOAD-OR-EMULATOR"
 SUBT = ("subid", "subbl", "subana", "subspk")
 SDT = ("sdident", "sdself", "sdgpio", "sdled", "sdadc", "sdee", "sdinputs", "sdpll", "sdfpga")
-ID_ICOM, ID_OPEN = "120E00101E00", "O705D1211D01"
+ID_ICOM, ID_OPEN = "120E00101E00", "O705D1212D01"
 TESTS = {}
 def test(f): TESTS[f.__name__[2:]] = f; return f
 def ok(cond, what, bad):
@@ -169,7 +169,7 @@ def t_cycle():
     png(s, "subflash_installed.png")
     t = cmd(s, "subflash check", key="subflash check (open firmware)")
     ok("identity '%s' = open705 sub-CPU diagnostic firmware" % ID_OPEN in t and "flash CRC ok, same as the embedded image" in t
-       and "'O705D1' version 2.11" in t, "check: %s" % t[-400:], bad)
+       and "'O705D1' version 2.12" in t, "check: %s" % t[-400:], bad)
     res["sub"] = run_group(s, "sub", SUBT, "PASS", bad)
     ok(ID_OPEN in res["sub"].get("subid", ("", ""))[1], "subid: %s" % (res["sub"].get("subid"),), bad)
     res["subdiag"] = run_group(s, "subdiag", SDT, "PASS", bad, key="run subdiag (open firmware)")

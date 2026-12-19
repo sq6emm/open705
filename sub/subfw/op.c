@@ -2,17 +2,19 @@
  * for an operating frequency, as ICOM's application does them (subfw/PROTOCOL.md section 4).
  *
  * Below 25 MHz the receiver samples directly: the PLL is powered down and the tuning word is the
- * frequency. From 25 MHz up the LO is  floor(f / 1 MHz) x 1 MHz + 39.35 MHz  and the tuning word is
- * f mod 1 MHz + 25.162 MHz. The serial words are the ones ICOM's application sends for the same
- * frequency (emu/test_operate.py runs both and compares).
+ * frequency. From 25 MHz up the LO follows one of two plans (ifplan.h), the tuning word is f + 64.512 MHz - LO:
+ *  - ICOM's (IFP_STOCK): LO = floor(f / 1 MHz) x 1 MHz + 39.35 MHz, tuning word f mod 1 MHz + 25.162 MHz. The serial
+ *    words are the ones ICOM's application sends for the same frequency (emu/test_operate.py runs both and compares);
+ *  - centred (IFP_CENTRED, 2.12): the IF at 38.85 MHz +- 100 kHz, the middle of the 1 MHz IF window.
+ * The plan is the one of the last FD 15 (fifth byte; four bytes = ICOM's) and stays for the stock frames; after a reset
+ * it is ICOM's, so ICOM's main CPU (which never sends FD 15) gets ICOM's behaviour.
  *
  * Two ways in: the stock frames in mode 0 (`FC 0D` bit 0 = start the PLL, `FC 06` = frequency, `FC 0B`
  * bit 0 = TX bit) through op_poll(), and the command FD 15 through op_tune(). */
 #include "fw.h"
+#include "ifplan.h"
 
-#define F_DIRECT   25000000u            /* below: no LO */
-#define F_IF_LO    39350000u
-#define F_IF_WORD  25162000u
+#define F_DIRECT   IFP_F_DIRECT         /* below: no LO */
 #define PLL_FPD    129024000u           /* stock constant 0x07B0C000 */
 
 /* LO ranges (stock table 0x080029F8): upper limit, output divider = d1 x d2 with its register codes,
@@ -35,7 +37,7 @@ static struct {
     uint16_t sh[6];                     /* R22 R21 R20 R19 R18 R17 as last written */
     uint16_t off;                       /* offset of command bytes 04..05 (BCD, Hz) */
     uint16_t r0;                        /* R0 as last written by the tuning (bit 4 rewrite ends with it) */
-    uint8_t started, on, tx, sh_valid, pending, want_tx, bit2, offm;
+    uint8_t started, on, tx, sh_valid, pending, want_tx, bit2, offm, plan;
     uint8_t seen[10];                   /* command bytes 06..0A, 0B bits 0..1, 03, 04, 05, 0D bit 2 as last looked at */
 } op;
 
@@ -115,9 +117,15 @@ static uint32_t with_offset(uint32_t w)
 static void lo_registers(uint32_t lo, uint16_t r[6])            /* stock 0x080028D8 */
 {
     const struct lo_range *e = lo_tab;
+    struct lo_range c;
     uint32_t fpd, num;
     uint64_t x, n;
-    while (lo >= e->lim) e++;
+    if (op.plan == IFP_CENTRED) {                               /* ifplan.h: ICOM's default set, the plan's divider */
+        const struct ifp_div *d = ifp_divider(lo);
+        c = lo_tab[0];
+        c.d2 = d->d2; c.c2 = d->c2; c.d1 = d->d1; c.c1 = d->c1;
+        e = &c;
+    } else while (lo >= e->lim) e++;
     fpd = e->r * PLL_FPD / ((uint32_t)e->a * e->b);
     x = (uint64_t)lo * e->d1 * e->d2;
     n = x / fpd;
@@ -133,7 +141,11 @@ static void lo_registers(uint32_t lo, uint16_t r[6])            /* stock 0x08002
 /* PLL and tuning word for hz. flags: bit 0 PLL on afterwards, bit 1 PLL started here, bit 2 PLL power
  * state or registers changed here. -> number of PLL words written */
 static unsigned tune(uint32_t hz, uint8_t *flags, int offset);
-unsigned op_tune(uint32_t hz, uint8_t *flags) { return tune(hz, flags, 0); }
+unsigned op_tune(uint32_t hz, unsigned plan, uint8_t *flags)
+{
+    if (plan != op.plan) { op.plan = (uint8_t)plan; op.lo = 0; }   /* another register set for the same LO value: written again */
+    return tune(hz, flags, 0);
+}
 static unsigned tune(uint32_t hz, uint8_t *flags, int offset)
 {
     unsigned n0 = pll_words, f = 0;
@@ -153,7 +165,7 @@ static unsigned tune(uint32_t hz, uint8_t *flags, int offset)
         op.lo = 0;
         op.word = hz;
     } else {
-        uint32_t lo = hz - hz % 1000000u + F_IF_LO;
+        uint32_t lo = ifp_lo(hz, op.plan);
         if (!op.on) { pll_power(1); f |= 4; }
         if (lo != op.lo || !op.sh_valid) {
             uint16_t r[6];
@@ -166,7 +178,7 @@ static unsigned tune(uint32_t hz, uint8_t *flags, int offset)
             op.lo = lo;
             f |= 4;
         }
-        op.word = hz % 1000000u + F_IF_WORD;
+        op.word = hz + IFP_FS - lo;                             /* = FS - IF (stock plan: f mod 1 MHz + 25.162 MHz) */
     }
     if (op.on) f |= 1;
     op.hz = hz;
@@ -259,19 +271,19 @@ static unsigned op_flags(void)
 static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
 static void put32(uint8_t *p, uint32_t v) { put16(p, v >> 16); put16(p + 2, v & 0xFFFF); }
 
-/* FD 34: mode, flags, band, frequency, LO, tuning word, R22, R20, R18, PLL words since reset */
+/* FD 34: mode, flags, band, frequency, LO, tuning word, R22, R20, R18, PLL words since reset, IF plan (2.12) */
 unsigned op_status(uint8_t *o)
 {
     o[0] = mode; o[1] = (uint8_t)op_flags(); o[2] = (uint8_t)op_band(op.hz);
     put32(o + 3, op.hz); put32(o + 7, op.lo); put32(o + 11, op.word);
-    put16(o + 15, op.sh[0]); put16(o + 17, op.sh[2]); put16(o + 19, op.sh[4]); put16(o + 21, pll_words);
-    return 23;
+    put16(o + 15, op.sh[0]); put16(o + 17, op.sh[2]); put16(o + 19, op.sh[4]); put16(o + 21, pll_words); o[23] = op.plan;
+    return 24;
 }
 
 void op_console(void)
 {
-    con_printf("op %u Hz tx %u band %u lo %u word %u pll %s%s\n", op.hz, op.tx, op_band(op.hz), op.lo, op.word,
-               op.on ? "on" : "off", op.started ? "" : " (not started)");
+    con_printf("op %u Hz tx %u band %u lo %u word %u pll %s%s plan %s\n", op.hz, op.tx, op_band(op.hz), op.lo, op.word,
+               op.on ? "on" : "off", op.started ? "" : " (not started)", op.plan ? "centred" : "stock");
 }
 
 uint32_t op_lo(void) { return op.lo; }

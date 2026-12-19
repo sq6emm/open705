@@ -4,8 +4,8 @@
 #include "hw.h"
 
 #define FW_IDENT   "O705D1"     /* report bytes 3..8  (stock: "120E00") */
-#define FW_IDENT2  "211D01"     /* report bytes 9..14 (stock: "101E00"); anything but "000000" */
-#define FW_VERSION 0x0211       /* 1.00: diagnostic commands + 1 s test gate; 2.00: operate functions; 2.10: IWDG, link watchdog; 2.11: FD 15 PLL restart (PROTOCOL.md) */
+#define FW_IDENT2  "212D01"     /* report bytes 9..14 (stock: "101E00"); anything but "000000" */
+#define FW_VERSION 0x0212       /* 1.00: diagnostic commands + 1 s test gate; 2.00: operate functions; 2.10: IWDG, link watchdog; 2.11: FD 15 PLL restart; 2.12: centred IF plan (PROTOCOL.md) */
 
 enum { MODE_OPERATE = 0, MODE_STANDBY = 1, MODE_PANEL = 2 };
 #define CMD_SIZE 22
@@ -67,7 +67,7 @@ void fpga_word(uint32_t w);
 /* op.c */
 void op_reset(void);
 void op_poll(void);
-unsigned op_tune(uint32_t hz, uint8_t *flags);
+unsigned op_tune(uint32_t hz, unsigned plan, uint8_t *flags);
 int  op_ready(uint8_t *band);
 unsigned op_band(uint32_t hz);
 unsigned op_status(uint8_t *o);

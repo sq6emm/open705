@@ -1,4 +1,4 @@
-# open705 sub firmware - link protocol, version 2.10
+# open705 sub firmware - link protocol, version 2.12
 
 Firmware for the IC-705 sub-CPU IC901 (STM32L051R8), application region 0x08002000..0x0800FFFF, started by
 ICOM's boot block (which stays). Sources `subfw/*.c`, tests `emu/test_diagfw.py` (protocol of 1.00),
@@ -21,6 +21,15 @@ Marks: **[stock]** = the frame and its effect are those of ICOM's application 1.
 
 2.10: IWDG + link watchdog (section 10); command bytes 03..05 and 0D bits 0, 2, 4, 5 as ICOM's application
 (section 4); FP_STB 40 us (ICOM ~30 us; 2.00: 2 us); report slots 0x1F..0x32 = `07 7F` at each run-mode entry.
+
+2.12 (identity `212D01`, FD 01 `02 12`, `D2.12-O7`): **centred IF plan.** FD 15 takes an optional fifth byte, the first-LO plan:
+`00` (or four bytes) = ICOM's (LO = floor(f / 1 MHz) x 1 MHz + 39.35 MHz), `01` = centred (LO = round(f / 100 kHz) x 100 kHz +
+38.85 MHz, +- 50 kHz away from LMX2571 integer-boundary / fractional spurs; `subfw/ifplan.h`, reference `emu/ifplan.py`): the IF of
+the tuned frequency lies at 38.85 MHz +- 100 kHz, the middle of the 38.35..39.35 MHz IF window (SM p.76), instead of anywhere in
+it (on its edge for a whole MHz). Tuning word = f + 64.512 MHz - LO in both plans (exact: the centred LO is a multiple of
+50 kHz, the VCO step 2 kHz). The plan of the last FD 15 stays for the stock frames (the transmitter's key-up) until the next
+FD 15 or a reset; after a reset it is ICOM's, so ICOM's main CPU firmware (no FD 15) and older open main firmware (four bytes)
+see 2.11's behaviour. FD 34 answers 24 bytes (byte 23 = the plan); the console `o` line says the plan.
 
 2.11 (identity `211D01`, FD 01 `02 11`, `D2.11-O7`): FD 15 TUNE from 25 MHz up with the PLL powered down or never started
 RESTARTS it (RESET, start-up set left powered up, LO registers, `R0 = 0043`) - the word sequence ICOM's application
@@ -90,7 +99,7 @@ Tuning in mode 0 (same serial words as ICOM's application for the same frames, `
   more are ignored):
   - below 25 MHz: PLL powered down if it was on; tuning word = frequency;
   - from 25 MHz: PLL powered up if it was down (`R23 = 0344`, `R0 = 0042`); LO = floor(f / 1 MHz) x 1 MHz +
-    39.35 MHz; of R22, R21, R20, R19, R18, R17 the ones that changed; `R0 = 0043` (VCO calibration) when the
+    39.35 MHz (ICOM's plan; after an FD 15 with plan byte 1 the centred plan of section 1, 2.12); of R22, R21, R20, R19, R18, R17 the ones that changed; `R0 = 0043` (VCO calibration) when the
     LO changed; tuning word = f mod 1 MHz + 25 162 000;
   - the tuning word goes to the FPGA on PA8 (clock) / PA9 (data), 4 bytes, most significant first, top two
     bits 0, then a pulse on PA10.
@@ -142,14 +151,14 @@ within 10 ms (self-test: up to 0.5 s).
 | 12 | PLL_OFF | - (chip enable and serial lines low) | all | 1.00 |
 | 13 | FPGA_WORD b3 b2 b1 b0 | the word sent (30 bits) | 0, 2 | 1.00 |
 | 14 | FPGA_FREQ f3 f2 f1 f0 (Hz) | the word sent (f, or f mod 1 MHz + 25 162 000 from 25 MHz). No PLL | 0, 2 | 1.00 |
-| 15 | TUNE f3 f2 f1 f0 (Hz, 30 000..470 000 000) | tuning word (4), LO in Hz (4, 0 = PLL down), flags (bit 0 PLL on, bit 1 PLL started by this command, bit 2 PLL power state or registers changed), PLL words written | 0, 2 | 2.00 |
+| 15 | TUNE f3 f2 f1 f0 (Hz, 30 000..470 000 000) [plan: 0 ICOM's, 1 centred IF (2.12)] | tuning word (4), LO in Hz (4, 0 = PLL down), flags (bit 0 PLL on, bit 1 PLL started by this command, bit 2 PLL power state or registers changed), PLL words written | 0, 2 | 2.00 |
 | 20 | TX_ARM `54 58 4F 4E` | - (arms one TX_KEY within 5 s) | all | 1.00 |
 | 21 | TX_KEY band (0..2) duration (1..100, x 10 ms) | `00`; refused: 1 not armed, 2 SCTXS low, 3 a gate is in use | 0 | 1.00 |
 | 22 | TX_OFF | gate bits before, ms left (2) | all | 1.00 |
 | 30 | TX_HOLD `54 58 48 44` [limit in s, 2 bytes, 1..660] | band (0 up to 74.8 MHz, 1 up to 400 MHz, 2 above), gate bits it will raise; refused: cause (section 7) | 0 | 2.00 |
 | 31 | TX_ALIVE | gate bits, `00`, ALC VDL THML BTSENC VIN TEMP (6 x 2 bytes, 10 bit), seconds since TX_HOLD (2). Refused (no hold): gate bits, reason of the last drop | all | 2.00 |
 | 33 | TX_STATUS | gate bits, kind (0 none, 1 test gate, 2 hold), reason of the last drop, ms left (2), seconds (2), SCTXS level, number of drops | all | 2.00 |
-| 34 | OP_STATUS | mode, flags (bit 0 PLL started, 1 PLL on, 2 TX bit, 3 FPGA link up), band, frequency (4), LO (4), tuning word (4), R22, R20, R18 (2 each), PLL words since reset (2) | all | 2.00 |
+| 34 | OP_STATUS | mode, flags (bit 0 PLL started, 1 PLL on, 2 TX bit, 3 FPGA link up), band, frequency (4), LO (4), tuning word (4), R22, R20, R18 (2 each), PLL words since reset (2), IF plan (2.12) | all | 2.00 |
 | 35 | AUTO_REPORT period mask | period, mask (the analog values of the mask bits, as request byte 0C, are sent unasked every period x 10 ms; period 0 = off, 1 is refused; off after `FB A3`) | 0, 2 | 2.00 |
 
 Commands 10..15 are refused (`E3`) while a gate is open or the hold is enabled. Gate bits: bit 0 TXS (PC6),

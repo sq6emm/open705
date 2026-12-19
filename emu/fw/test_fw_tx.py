@@ -81,6 +81,12 @@ class OpenSubTx(tt.TxSub):
             self.tx_eval(); return r
         return tt.TxSub.handle(self, f)
 
+    def lo_word(self):
+        """20261219v13: the first LO and the FPGA tuning word the sub firmware sets for the stock frames' frequency: the plan of the
+        last FD 15 stays for them (sub/subfw/op.c, sub/emu/test_operate.IfPlan)"""
+        hz = self.hz()
+        return hz, ti.ifplan.lo(hz, self.plan), ti.ifplan.word(hz, self.plan)
+
     def tx_eval(self):
         if self.hold and self.mode != 0: self.drop(R_MODE)
         if self.hold and (not self.cmd[0x0B] & 1 or bytes(self.cmd[6:0x0B]) != self.hold_bcd): self.drop(R_REQ)
@@ -126,7 +132,7 @@ class ModPaFw(tt.Pa):
 def setup_tx(s):
     b = s.board
     tt.setup(s)
-    b.sub.__class__ = OpenSubTx; b.sub.ident = b"O705D1211D01"; b.sub.thml = 400
+    b.sub.__class__ = OpenSubTx; b.sub.ident = b"O705D1212D01"; b.sub.thml = 400; b.sub.ver = getattr(s, "sub_ver", 0x0212); b.sub.plan = 0
     b.pins[(0, 4)] = 1
     b.pin_hooks.append(lambda: b.sub.tx_eval())
     if "handle" in b.sub.__dict__: del b.sub.handle
@@ -2096,6 +2102,44 @@ def t_send_menu():
     ptt(p, 0); s.run_for(1.0)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     return bad
+
+
+@test
+def t_if_plan_tx():
+    """20261219v13: the transmitter with the centred IF plan (sub firmware 2.12). The receiver's FD 15 carries plan byte 1; the
+    sub-CPU keeps the plan for the key-up's stock frames, so the transmit LO / tuning word are the plan's: the transmitted
+    frequency LO - (64.512 MHz - word) is exactly the TX frequency (TUNE on 50.1, 145.0 and 437.0 MHz; split 145.0 -> 145.6),
+    the IF 38.85 MHz +- 100 kHz; TRAPV (IC131 DA5 on DPSTB, the IF notch Q371, SM p.76) follows the IF: on 50.1 MHz the window's middle =
+    the stock value at 28.5 MHz (163, test_m_tx.STOCK_TRACE: IF 38.85 MHz there too) instead of 189; after the un-key the
+    receiver's FD 15 again with the plan byte"""
+    s, p = session(); bad = []; b = s.board
+    ok(b.sub.plan == 1 and fd15_args(b)[4:] == b"\x01", "receiver: plan %s FD 15 %s" % (b.sub.plan, fd15_args(b).hex()), bad)
+    res = {}
+    for hz, lo, hi, trap in ((50100000, 50000000, 52000000, 163), (145000000, 144000000, 146000000, 255), (437000000, 430000000, 440000000, 255)):
+        p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.3)
+        keyed(s, p, bad, hz=hz, lo=lo, hi=hi)
+        f, l, w = b.sub.lo_word(); res[hz] = dict(lo=l, word=w, if_hz=l - f)
+        ok(f == hz and hold_hz(s) == hz and l - (ti.ifplan.FS - w) == hz and abs(l - f - ti.ifplan.IF_CENTRE) <= 100000 and l == ti.ifplan.lo(hz, 1),
+           "%d: TX frequency %s hold %s LO %d word %d" % (hz, f, hold_hz(s), l, w), bad)
+        ok(b.rfbus.dac["DPSTB"].get(5) == trap, "%d: TRAPV %s (want %d)" % (hz, b.rfbus.dac["DPSTB"].get(5), trap), bad)
+        ptt(p, 0); p.call(F.TX_ABORT); s.run_for(0.6)
+        ok(fd15_args(b) == struct.pack(">IB", hz, 1) and b.sub.plan == 1, "%d: un-key FD 15 %s" % (hz, fd15_args(b).hex()), bad)
+    p.call(F.SET_FREQ, F.freq(145000000)); s.run_for(0.3)
+    ok(vop(p, "SPLIT", 1)[0] == F.OK and p.call(F.SET_FREQ, F.freq(145600000, vfo=1))[0] == F.OK, "split on, VFO B 145.6", bad)
+    s.run_for(0.3); enable(p)
+    st, d, _ = arm(p, 144000000, 146000000); ptt(p, 1)
+    f, l, w = b.sub.lo_word()
+    ok(f == 145600000 and l - (ti.ifplan.FS - w) == 145600000 and l == ti.ifplan.lo(145600000, 1), "split TX: %s LO %d word %d" % (f, l, w), bad)
+    ptt(p, 0); p.call(F.TX_ABORT); s.run_for(0.6)
+    ok(fd15_args(b) == struct.pack(">IB", 145000000, 1), "split un-key: FD 15 %s" % fd15_args(b).hex(), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    print("t_if_plan_tx: %s" % res)
+    return bad
+
+
+def fd15_args(b):
+    f = [x for x in b.sub.fd_frames if x[1] == 0x15][-1]
+    return bytes(unesc(f[2:-1]))
 
 
 if __name__ == "__main__":

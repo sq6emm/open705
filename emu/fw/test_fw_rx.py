@@ -53,7 +53,7 @@ def sane(s, bad, rx_on=True):
         ok(not s.board.pwrs_on, "PWRS left on", bad)
         bad += [x for x in dsprig.idle_problems(s) if not ("IF-DSP word errors" in x and all("(7e000000)" in e or "(7e09" in e or "(7e03" in e or "opcode 6c " in e for e in s.board.ifdsp.errors))]
 
-def tuning_word(hz): return hz if hz < 25000000 else hz % 1000000 + 25162000
+def tuning_word(hz, plan=1): return ti.ifplan.word(hz, plan)      # 20261219v13: sub 2.12 = the centred IF plan (sub/emu/ifplan.py)
 def png(s, name):
     os.makedirs(OUT, exist_ok=True)
     if s.board.framebuffer: rxrig.tb.rig.ub.write_png(os.path.join(OUT, name), *s.board.framebuffer(s.m.mem))
@@ -262,7 +262,7 @@ def gain27(hz, pre=0):
 @test
 def t_bands():
     """every band of the list (630 m .. 70 cm) by SET_FREQ: ACK OK, EV_STATE band row, word 13 = Hz / 100, word 27 of the band,
-    the FPGA tuning word through FD 15 (from 25 MHz: f mod 1 MHz + 25.162 MHz, the first LO programmed, the PLL locks: no hold),
+    the FPGA tuning word through FD 15 (from 25 MHz: f + 64.512 MHz - LO of the centred IF plan, the first LO programmed, the PLL locks: no hold),
     the receive path's row: the low-pass relay of the row set (rfrig), HF_VU on the right side; the station on each band is
     heard (S-meter raw up)"""
     st_ = [(hz + 1000, -73.0) for n, hz in BANDS]
@@ -450,7 +450,7 @@ def t_qemu_board():
     inner = D.make_setup(qemu=True)
     def setup(s):
         inner(s); b = s.board
-        b.sub.__class__ = ti.OpenSub2; b.sub.ident = b"O705D1211D01"; b.sub.fd_frames = []; b.sub.fp_words = []; b.sub.lo = []; b.sub.locked = 0
+        b.sub.__class__ = ti.OpenSub2; b.sub.ident = b"O705D1212D01"; b.sub.ver = 0x0212; b.sub.plan = 0; b.sub.fd_frames = []; b.sub.fp_words = []; b.sub.lo = []; b.sub.locked = 0
         b.sub.frames_all = []
     setup.__module__ = "dsprig"
     s = tb.session(extra=setup); bad = []; b = s.board
@@ -506,11 +506,54 @@ def t_dial_nco():
     m = mark(s); p.call(F.SET_FREQ, F.freq(50999000), limit=10); s.run_for(0.3)
     got = [w for w in wire(s, m) if w >> 24 != 0x6C]
     ok(got and all(w >> 24 == 0x13 for w in got), "50.990 -> 50.999 (same LO step): %s" % hx(got[:6]), bad)
-    m = mark(s); p.call(F.SET_FREQ, F.freq(51001000), limit=10); s.run_for(0.5)
+    ok(ti.ifplan.lo(51001000, 1) == ti.ifplan.lo(50999000, 1) != ti.ifplan.lo(51051000, 1), "(the plan's LO steps moved)", bad)
+    m = mark(s); p.call(F.SET_FREQ, F.freq(51001000), limit=10); s.run_for(0.3)     # 20261219v13: a whole MHz is no LO step in the centred plan
     got = [w for w in wire(s, m) if w >> 24 != 0x6C]
-    ok(any(w >> 24 == 0x01 and w & 1 for w in got) and rxrig.app_state(s)["rx"] == F.RX_RUNNING, "50.999 -> 51.001 (LO step): hold expected: %s" % hx(got[:8]), bad)
+    ok(got and all(w >> 24 == 0x13 for w in got), "50.999 -> 51.001 (same LO of the centred plan): %s" % hx(got[:6]), bad)
+    m = mark(s); p.call(F.SET_FREQ, F.freq(51051000), limit=10); s.run_for(0.5)
+    got = [w for w in wire(s, m) if w >> 24 != 0x6C]
+    ok(any(w >> 24 == 0x01 and w & 1 for w in got) and rxrig.app_state(s)["rx"] == F.RX_RUNNING, "51.001 -> 51.051 (LO step of the centred plan): hold expected: %s" % hx(got[:8]), bad)
+    ok(b.sub.lo[-1] == ti.ifplan.lo(51051000, 1) and b.sub.fp_words[-1] == ti.ifplan.word(51051000, 1), "51.051: LO %s word %s" % (b.sub.lo[-1:], b.sub.fp_words[-1:]), bad)
     sane(s, bad)
     return dict(passed=not bad, bad=bad, nco=s.u32("rx_tune_nco"), full=s.u32("rx_tune_full"))
+
+
+IF_CENTRE_HZ = (90000000, 96000000, 97700000, 89800000, 145500000, 437000000, 28074000, 50313000, 144174000, 432174000)
+def fd15_args(b):
+    f = [x for x in b.sub.fd_frames if x[1] == 0x15][-1]
+    raw, a, i = f[2:-1], bytearray(), 0
+    while i < len(raw):
+        if raw[i] == 0xFF and i + 1 < len(raw): a.append(0xF0 | raw[i + 1] & 0x0F); i += 2
+        else: a.append(raw[i]); i += 1
+    return bytes(a)
+
+
+@test
+def t_if_centre():
+    """20261219v13 (radio: RDS fails on 89.8 / 90.0 / 96.0 MHz, decodes on 95.8 / 97.7; a whole MHz sits on the edge of the
+    38.35..39.35 MHz IF window, SM p.76): with the open sub firmware 2.12 the receiver tunes with FD 15 + plan byte 1 (centred IF,
+    sub/subfw/ifplan.h) - the LO and the FPGA tuning word the sub-CPU reports are the plan's, the IF of the tuned frequency is
+    38.85 MHz +- 100 kHz (before: 38.35..39.35), f = LO - (64.512 MHz - word) exactly, no LO / plan mismatch logged, the station is
+    heard. With sub firmware 2.11 (no plan byte): four bytes, ICOM's plan, the stock words as before"""
+    stations = [(hz + 1000, -73.0) for hz in IF_CENTRE_HZ]
+    res = {}; bad = []
+    for sub, plan in (("open2", 1), ("open211", 0)):
+        s = rxrig.session(stations=stations, sub=sub); p = Port(s); b = s.board
+        step(s, p, F.SET_MUTE, F.u8(0), None, bad, "unmute")
+        for hz in IF_CENTRE_HZ:
+            st, d, ans = p.call(F.SET_FREQ, F.freq(hz), t=0.1); s.run_for(0.4)
+            a = rxrig.app_state(s); lo, w = b.sub.lo[-1], b.sub.fp_words[-1]; ifh = lo - hz
+            args = fd15_args(b)
+            res["%s %d" % (sub, hz)] = dict(lo=lo, word=w, if_hz=ifh, stock_if=ti.ifplan.if_hz(hz, 0))
+            ok(st == F.OK and a["rx"] == F.RX_RUNNING and a["flags"] & 0x10, "%s %d: ACK %s state %s" % (sub, hz, st, a), bad)
+            ok(args == struct.pack(">I", hz) + (b"\x01" if plan else b""), "%s %d: FD 15 arguments %s" % (sub, hz, args.hex()), bad)
+            ok((lo, w) == (ti.ifplan.lo(hz, plan), ti.ifplan.word(hz, plan)) and lo - (ti.ifplan.FS - w) == hz, "%s %d: LO %d word %d" % (sub, hz, lo, w), bad)
+            if plan: ok(abs(ifh - ti.ifplan.IF_CENTRE) <= 100000, "%s %d: IF %d not centred" % (sub, hz, ifh), bad)
+            else: ok(w == hz % 1000000 + 25162000, "%s %d: stock word %d" % (sub, hz, w), bad)
+            ok(a["raw"] > 150, "%s %d: station not heard (raw %d)" % (sub, hz, a["raw"]), bad)
+        ok(s.u32("rx_lo_mismatch") == 0, "%s: LO mismatches %d" % (sub, s.u32("rx_lo_mismatch")), bad)
+        sane(s, bad)
+    return dict(passed=not bad, bad=bad, tunes=res)
 # ---------------------------------------------------------------- v13: the S-meter below the raw floor from PAVG (debug word E0000010)
 import math
 import test_m_radio as tr

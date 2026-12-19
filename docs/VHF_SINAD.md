@@ -63,6 +63,7 @@ at 64.512 − IF = 25.16..26.16 MHz) → our DDC (NCO = 25.162 MHz + f mod 1 MHz
 2. **IF centring** (sub-CPU, not FPGA): LO in 0.5 MHz steps, so the IF always sits in
    38.6..39.1 MHz, away from the 38.35 / 39.35 MHz filter edges. The FPGA only follows the FP word
    (NCO = 64.512 − IF), so no FPGA change is needed. Worth it only if M2 shows the edge dip.
+   **Done 20261219v13 (sub-CPU 2.12):** LO in 100 kHz steps, IF 38.85 MHz +- 100 kHz (`sub/subfw/ifplan.h`, docs/STATUS.md).
 3. **Birdie avoidance** (sub-CPU table): for the known comb frequencies, pick the other LO step.
    That helps only against IF-chain spurs (docs/BIRDIES.md 3).
 4. Nothing in the NCO / DDC is near the measured limits; no change proposed there.

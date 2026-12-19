@@ -52,13 +52,13 @@ enum {
     PKG_BOOTLOADER = 1,    /* bootloader region image, trailing FF trimmed; arg0 = full region length (0x100000) */
     PKG_FWMAIN     = 2,     /* firmware-main package (.fwm, O705FWM1 header + payload) */
     PKG_SUBAPP     = 3,     /* sub-CPU application; arg0 = sub flash offset (0x2000), arg1 = CRC word the image carries
-                             * at its end (what FD 02 of the open sub firmware reports); ver = 0x0211 for 2.11 */
+                             * at its end (what FD 02 of the open sub firmware reports); ver = 0x0212 for 2.12 */
     PKG_NOTICE     = 4,     /* text: GPL-3 notice, versions, source pointer */
 };
 
 struct pkg_part {          /* 64 bytes */
     char     name[8];       /* "BOOTLDR", "FWMAIN", "SUBAPP", "NOTICE" (NUL padded) */
-    uint16_t type, ver;     /* PKG_* (| PKG_T_LZSS or PKG_T_DEFL when compressed), version of the part as 0xXXYY (bootloader 0x0200, sub-CPU 0x0211; 0 = see its own header) */
+    uint16_t type, ver;     /* PKG_* (| PKG_T_LZSS or PKG_T_DEFL when compressed), version of the part as 0xXXYY (bootloader 0x0200, sub-CPU 0x0212; 0 = see its own header) */
     uint32_t off, len, crc;
     uint8_t  sha[32];       /* SHA-256 of the part bytes */
     uint32_t arg0, arg1;

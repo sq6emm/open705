@@ -35,3 +35,28 @@ extrapolate. raw 0 = below floor.
 Notes: 18/24.9 MHz not measured (use the neighbouring rows; verify later). 70 kHz and 70 MHz are 8-10 dB less
 sensitive (front-end roll-off / 4 m path); PRE hurts at 70 kHz. Raw slope is the same on every band (5.15-5.19/dB).
 Accuracy limit: Siglent level accuracy (~0.5 dB) + fit error.
+
+## IF centring (20261219v13, sub-CPU firmware 2.12): what it does to these rows
+
+From 25 MHz up the rows above were measured with ICOM's first-LO plan (LO in 1 MHz steps), i.e. with the IF of the
+measurement frequency off the middle of the 38.35..39.35 MHz IF window (SM p.76: HPF fc 38.35, BPF 38.85, LPF fc 39.35 MHz).
+With the centred plan (`sub/subfw/ifplan.h`) the same frequencies sit near the middle:
+
+| row (measured at) | IF then (ICOM plan) | IF now (centred plan) | moved |
+|---|---|---|---|
+| 28.074 MHz | 39.276 MHz (74 kHz from the LPF edge) | 38.926 MHz | -350 kHz |
+| 50.313 MHz | 39.037 MHz | 38.837 MHz | -200 kHz |
+| 70.154 MHz | 39.196 MHz | 38.896 MHz | -300 kHz |
+| 144.174 MHz | 39.176 MHz | 38.876 MHz | -300 kHz |
+| 432.174 MHz | 39.176 MHz | 38.876 MHz | -300 kHz |
+
+**Measured difference: none yet.** The filter shape inside the window is not in the service manual and has not been
+measured; docs/VHF_SINAD.md estimates up to 3 dB loss AT the edges and less inside. All five rows were taken 74..313 kHz
+inside the upper edge, so the reading at these frequencies can only rise (expected 0..1 dB; at 28.074 MHz, the one closest
+to the edge, perhaps more). Before, a station on a whole MHz (IF on the edge) read up to ~3 dB low with the SAME row; now
+every frequency reads at the middle-of-window gain, so the per-band rows apply more uniformly than before.
+
+The OFF values are left unchanged until the radio run (radio test plan, docs/STATUS.md 20261219v13): HP 8642B at the five
+row frequencies and on the whole MHz next to them (144.000, 432.000 ...), -73 / -93 dBm, `radio status` raw with the
+centred plan vs the v07 readings (ICOM plan); at x.500 MHz both plans put the IF at 38.85 MHz, so there the two must agree. A difference above 0.5 dB goes into the row's OFF.
+The emulator's receiver model (emu/diag/test_m_ifdsp.RxModel) has a flat IF: it shows no difference by construction.
