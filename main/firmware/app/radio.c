@@ -129,6 +129,7 @@ int rad_set_freq(uint32_t hz)
     if (rad_tx_st == 2) return -1;                                  /* v12: no retune while transmitting (the RT-core refuses it too) */
     if (hz < MIF_F_MIN) hz = MIF_F_MIN;
     if (hz > MIF_F_MAX) hz = MIF_F_MAX;
+    if (!o705_rx_ok(hz)) { rad_say("%u.%03u MHz: no receive 200-400 MHz", hz / 1000000u, hz / 1000u % 1000u); return -1; }   /* 20261219: the gap (o705api.h o705_rx_ok) */
     freq_cmd(hz);
     rad_hz = hz; note_band(); rad_msg[0] = 0;
     span_check();
@@ -162,6 +163,8 @@ static void tune_by_st(int steps, uint32_t st)
     else nf = (int64_t)(f % st ? base : f) + (int64_t)(steps + (f % st ? 1 : 0)) * st;
     if (nf < (int64_t)MIF_F_MIN) nf = MIF_F_MIN;
     if (nf > (int64_t)MIF_F_MAX) nf = MIF_F_MAX;
+    if (!o705_rx_ok((uint32_t)nf))                                  /* 20261219: across the 200-400 MHz gap to the other side, on the step's grid */
+        nf = steps > 0 ? ((int64_t)O705_RX_GAP_HI_HZ + st - 1) / st * st : (int64_t)O705_RX_GAP_LO_HZ / st * st;
     if (other) { if ((uint32_t)nf != f) other_freq((uint32_t)nf); return; }
     if ((uint32_t)nf != rad_hz) rad_set_freq((uint32_t)nf);
 }
@@ -206,7 +209,7 @@ int rad_console_freq(const char *arg, char *o, int cap)
         }
         if (md == MIF_NMODES) return snprintf_(o, cap, "freq: unknown mode '%s' (lsb usb cw cw-r rtty rtty-r am fm wfm dv usb-d)", arg);
     }
-    if (hz < MIF_F_MIN || hz > MIF_F_MAX) return snprintf_(o, cap, "freq: %u Hz refused: the receiver covers %u..%u Hz", hz, MIF_F_MIN, MIF_F_MAX);
+    if (!o705_rx_ok(hz)) return snprintf_(o, cap, "freq: %u Hz refused: the receiver covers %u..%u and %u..%u Hz", hz, MIF_F_MIN, O705_RX_GAP_LO_HZ, O705_RX_GAP_HI_HZ, MIF_F_MAX);
     if (!rad_on) return snprintf_(o, cap, "freq: refused: the radio is off (touch a key to start it)");
     if (rad_tx_st == 2) return snprintf_(o, cap, "freq: refused: transmitting");
     if (md >= 0 && set_mode(md, 0)) return snprintf_(o, cap, "freq: mode not set");
@@ -628,7 +631,7 @@ void rad_quick_split(void)                  /* the unselected VFO = the selected
     int32_t ofs = (int32_t)rad_qsplit_khz * 1000;
     if (vfo_busy()) return;
     vfo_op(O705_VOP_QSPLIT, 0, ofs);
-    { int64_t h = (int64_t)rad_hz + ofs; rad_other.hz = h < MIF_F_MIN ? MIF_F_MIN : h > MIF_F_MAX ? MIF_F_MAX : (uint32_t)h; }
+    rad_other.hz = o705_rx_clamp((int64_t)rad_hz + ofs);            /* (20261219: never into the gap, as the RT-core's vfo.c) */
     rad_other.mode = (uint8_t)rad_mode; rad_other.fil = (uint8_t)rad_fil; rad_split = 1;
     tx_hz_guess(); say_split(); rad_ui_mark();
 }
@@ -926,7 +929,7 @@ static int rs_lit(const char **p, const char *w) { while (*w) if (*(*p)++ != *w+
 static int rs_vfo_parse(const char **p, struct rad_vfo *v)
 {
     uint32_t hz, f; int m;
-    if (!rs_num(p, MIF_F_MIN, MIF_F_MAX, &hz) || !rs_lit(p, ",")) return 0;
+    if (!rs_num(p, MIF_F_MIN, MIF_F_MAX, &hz) || !o705_rx_ok(hz) || !rs_lit(p, ",")) return 0;   /* (20261219: not a stored 200-400 MHz) */
     for (m = MIF_NMODES - 1; m >= 0; m--) { const char *q = *p; if (rs_lit(&q, rs_mode[m]) && *q == ',') { *p = q; break; } }
     if (m < 0 || m == MIF_DV || !rs_lit(p, ",") || !rs_num(p, 1, 3, &f)) return 0;     /* (DV: the receiver has no DV-DSP) */
     v->hz = hz; v->mode = (uint8_t)m; v->fil = (uint8_t)f;

@@ -839,7 +839,7 @@ static void give_back(int fast)
         for (int k = 0; k < IFD_NWORDS; k++) if (k != 1 && ifd.w[k] != X.saved[k]) (void)put(X.saved[k]);
         (void)sub_diag(SD_TUNE, a, 4, d, sizeof d, &st, 100);   /* v25: 300 -> 100 ms (its answer is not used; in the emulator it never came
                                                     * and the TX key showed "off" 0.5 s after the touch; replies are matched by command, a late one is skipped) */
-        ifd_lock_reset(); (void)ifd_lock_wait(rh);
+        ifd_lock_reset(); (void)ifd_lock_wait(rh);   /* (20261219: the transmitter's lock waits - here and at key-up - stay blocking: only around a transmission, never per tune; no RF before lock) */
         (void)put(X.saved[1]);
         if (X.have_scope) { struct o705_stream_open o = { O705_STREAM_SCOPE, O705_RING_SCOPE, O705_SCOPE_FMT_240, 0, X.scope_rate }; rx_scope_open(&o); }
     }

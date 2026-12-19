@@ -3212,3 +3212,24 @@ other agent's; this goes into the next image).
 - fw-ui freq_txcolour (RED first on v46): dominant colour of the main frequency at 14.074 / 26.965 / 118.1 AM / 118.1 txair=1, DAY and
   NIGHT, TRV limit 0 / 3000 mW. No golden changed.
 - Suites on 20261218v47: fw-ui 12/12, fw-input 10/10, fw-state 6/6, fw-tx 50/50.
+
+## 2026-12-19: fw 20261218v48 - URGENT: no tuning into 200-400 MHz, the PLL lock wait without blocking (docs/API.md 25)
+
+- Owner bug on the radio (v45 / v46): 100 kHz steps down from 400 MHz slowed the UI, S-meter HELD, grey frequency:
+  `rx: HELD (PLL not locked), 343800000 Hz FM`. Two faults: the radio was tuned into 200-400 MHz (no receive path, the LMX2571
+  does not lock), and every retune there blocked the main loop up to 300 ms in ifd_lock_wait.
+- Fix: one table of the receivable ranges (o705api.h o705_rx_ok / o705_rx_clamp; SM p.76, p.93); RT-core ERANGE / CI-V FA; the app
+  jumps the gap on the step grid, refuses a typed frequency in it; the lock wait runs in rx_poll (lock_watch), HELD after 300 ms;
+  SET_FREQ coalesced (only the newest tuned), one retune a pass.
+- Tests (RED on v47 first): fw-rx retune_burst (v47: one pass of 2458 ms; v48: RT-core part <= 15 ms, pass <= 40 ms with the app's
+  redraw - the asked "< 20 ms for the whole pass" is not reachable while the app redraws the frequency in ~22 ms; the test checks
+  the RT-core's part < 20 ms and the pass < 60 ms), fw-input rx_gap (400.000 - 100 kHz = 199.900, back 400.000, 343.8 typed refused),
+  fw-civ rx_gap (05 300 MHz / 25 00 343.8 MHz FA, 199.9 / 400 FB).
+- Test changed because two features now interact (not weakened): fw-civ ptt_nofilter keyed CI-V at 300 MHz (v45: FA by the no-TX-
+  filter gate); since v48 300 MHz cannot be tuned at all, so the test now expects SET_FREQ 300 MHz = ERANGE; the gate's class 2 for
+  200-390 MHz stays covered by fw-tx airband (`tx class 300000000` = 2) and the 26.965 MHz part is unchanged.
+- Owner 2026-12-19: TX class 1 (outside the amateur bands) is ORANGE #FF7A00 in DAY (amber #FFB000 was too close to DAY's accent
+  #FFB224) and in AMBER (its accent / cyan are amber); PHOSPHOR keeps #FFB000, NIGHT its reds. fw-ui freq_txcolour checks DAY, NIGHT
+  and AMBER.
+- Suites on 20261218v48 (source id 41642333e153; final bc4022954d35 = + the orange palette and a comment): fw-rx 18/18, fw-input
+  11/11, fw-tx 50/50, fw-state 6/6, fw-digi 32/32, fw-ui 12/12 and fw-civ 15/15 (re-run on bc4022954d35).

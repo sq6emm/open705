@@ -689,7 +689,7 @@ int ui_action(int a, int arg, int is_long)
             uint64_t rf = ent_hz64(a == A_ENTRY_UNIT && arg > 0 ? (uint64_t)arg : 1000000u);
             if (!rf || xvtr_rf_to_if(rf, &f)) { rad_say("%s: IF outside the radio (TRV %s)", ent[0] ? ent : "nothing typed", ui_xv[xvtr_act].name); break; }
         } else f = ent_hz(a == A_ENTRY_UNIT && arg > 0 ? (uint32_t)arg : 1000000u);
-        if (!f || rad_set_freq(f)) { rad_say("%s: not a frequency of this receiver", ent[0] ? ent : "nothing typed"); break; }
+        if (!f || rad_set_freq(f)) { if (!f || o705_rx_ok(f) || f > MIF_F_MAX) rad_say("%s: not a frequency of this receiver", ent[0] ? ent : "nothing typed"); break; }   /* (the gap: rad_set_freq said why) */
         ent_n = 0; ent[0] = 0; ui_go(ui_home);
         break; }
     default: return 0;

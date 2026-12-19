@@ -593,6 +593,28 @@ def disp(s): return hz(s) + i64(s, "rad_disp_off")
 def i64(s, name): return struct.unpack("<q", s.m.mem(s.syms[name], 8))[0]
 
 @test
+def t_rx_gap():
+    """20261219 (owner bug): the radio receives 0.03-199.999 MHz and 400-470 MHz only. The dial at 400.000.000 with a 100 kHz step, one
+    step down -> 199.900.000 (never 399.9); one step up again -> 400.000.000; typed 343.8 MHz refused with "no receive 200-400 MHz"
+    (the frequency kept)"""
+    s = U.session(settle=6.0); bad = []; b = s.board
+    s.m.call("rad_set_freq", 400000000); s.run_for(0.8)
+    s.m.uc.mem_write(s.syms["rad_step"], struct.pack("<i", 100000)); s.run_for(0.2)
+    ok(hz(s) == 400000000, "start 400 MHz: %d" % hz(s), bad)
+    U.dial(s, -1, after=0.8)
+    ok(hz(s) == 199900000 and rxrig.app_state(s)["hz"] == 199900000, "100 kHz down from 400 MHz: %d (RT-core %d), want 199900000" % (hz(s), rxrig.app_state(s)["hz"]), bad)
+    U.dial(s, 1, after=0.8)
+    ok(hz(s) == 400000000 and rxrig.app_state(s)["hz"] == 400000000, "100 kHz up from 199.9 MHz: %d, want 400000000" % hz(s), bad)
+    U.long_tap(s, *U.MAIN_FREQ)
+    for c in "343.8": U.tap(s, *U.FREQ_PAD[c], hold=0.12, after=0.25)
+    U.tap(s, *U.FREQ_PAD["M"])
+    ok(hz(s) == 400000000 and "no receive 200-400 MHz" in U.msg(s), "typed 343.8 MHz: %d msg %r" % (hz(s), U.msg(s)), bad)
+    U.tap(s, *U.KEYS6[0])
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
 def t_xvtr_band():
     """20261218v30 (owner: transverters are extra BANDS): profile 1 = 10G (IF 144000 kHz, RF 10368000 kHz, TX delay 300 ms), profiles
     2..4 unused. BAND sheet: the 10G tile (16th) = the TRV band: the radio on the IF 144.000 MHz USB, the home screen shows the RF

@@ -19,7 +19,7 @@
 #include "spot.h"                           /* 20261218: the spot reporter (PSKReporter / WSPRnet) */
 
 /* ---- state the tests read */
-uint32_t rt_cmds, rt_bad, rt_acks, rt_ev_drops, rt_ring_resets;
+uint32_t rt_cmds, rt_bad, rt_acks, rt_ev_drops, rt_ring_resets, rt_freq_coalesced;
 int rt_peer_major[3] = { O705API_VERSION_MAJOR, O705API_VERSION_MAJOR, O705API_VERSION_MAJOR };     /* major of each port's last HELLO
                                                                                 * (M4: [2] = the external session being served, extport.c sets it) */
 uint16_t rt_last_ack_status, rt_last_ack_detail;                                /* M4: the last ACK put (extport.c / civ.c) */
@@ -345,8 +345,18 @@ static void port_poll(struct api_port *p, int max)
     }
     while (max-- > 0 && O705_EV_SLOTS - o705_ring_used(p->ev) >= 2 && (n = o705_ring_get(p->cmd, m, sizeof m)) != 0) {   /* room for an ACK + an answer */
         if (n == O705_RING_BAD) break;
+        {   /* 20261219: tune requests coalesced - a SET_FREQ (VFO A, a receivable frequency) followed by another one is answered OK and
+             * not applied: only the newest is tuned (a fast dial never queues retunes behind one another) */
+            const struct o705_hdr *h = (const void *)m, *nx;
+            const struct o705_set_freq *f = (const void *)(m + sizeof *h);
+            if (n == (int)(sizeof *h + sizeof *f) && h->type == O705_MSG_SET_FREQ && f->vfo == 0 && o705_rx_ok(f->hz) && rt_peer_major[port_no(p)] == O705API_VERSION_MAJOR
+                && (nx = o705_ring_peek(p->cmd)) != 0 && nx->type == O705_MSG_SET_FREQ && nx->len == h->len && ((const uint8_t *)(nx + 1))[0] == 0) {
+                rt_cmds++; rt_freq_coalesced++; ack(p, h->seq, O705_OK, 0); continue;
+            }
+        }
         one(p, m, n);
         wdt_feed();
+        if (n >= (int)sizeof(struct o705_hdr) && ((const struct o705_hdr *)m)->type == O705_MSG_SET_FREQ) break;   /* (20261219: one retune a pass - the rest of the ring next pass) */
     }
 }
 

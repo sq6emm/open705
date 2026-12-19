@@ -35,7 +35,7 @@ int xvtr_ok(int p)
     const struct xvtr *x;
     if (p < 0 || p > 3) return 0;
     x = &ui_xv[p];
-    return x->if_khz && x->rf_khz && x->if_khz != x->rf_khz && x->if_khz <= MIF_F_MAX / 1000u && x->if_khz * 1000u >= MIF_F_MIN;
+    return x->if_khz && x->rf_khz && x->if_khz != x->rf_khz && x->if_khz <= MIF_F_MAX / 1000u && x->if_khz * 1000u >= MIF_F_MIN && o705_rx_ok(x->if_khz * 1000u);   /* (20261219: an IF the radio receives) */
 }
 int xvtr_active(void) { return xvtr_act; }
 int64_t xvtr_offset_hz(int p)
@@ -62,7 +62,7 @@ int xvtr_rf_to_if(uint64_t rf, uint32_t *if_hz)
     int64_t v;
     if (xvtr_act < 0) return -1;
     v = (int64_t)rf - xvtr_offset_hz(xvtr_act);
-    if (v < (int64_t)MIF_F_MIN || v > (int64_t)MIF_F_MAX) return -1;
+    if (v < (int64_t)MIF_F_MIN || v > (int64_t)MIF_F_MAX || !o705_rx_ok((uint32_t)v)) return -1;
     *if_hz = (uint32_t)v;
     return 0;
 }

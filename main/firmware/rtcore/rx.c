@@ -101,6 +101,7 @@ static int band_of(uint32_t hz) { for (int i = 0; i < NBAND; i++) if (hz >= band
 static struct rxset S;
 static struct {
     int on, sq_open, held, muted, tune_ok, caps, state_dirty;
+    int lock_pend; uint32_t lock_t0;        /* 20261219: a lock wait in progress (rx_poll's lock_watch finishes it), its start */
     uint8_t rx, why, usb_af, sql, att;      /* rx: enum o705_rx */
     uint32_t tune_word, ident[6], boot_bytes, t_meter, starts;
     char err[96], tune_why[72];
@@ -277,16 +278,35 @@ static int gate(uint32_t w)
     return ifd_word01(w);
 }
 static uint32_t gate_word(void) { return G_BASE | ((R.sq_open && !R.muted) ? G_OPEN : 0) | (R.held ? 1u : 0); }
+/* 20261219 (owner bug: a 100 kHz step into a frequency the PLL cannot lock on stalled the main loop 300 ms each): the lock wait no
+ * longer blocks. Below IFD_F_LOCK, or locked at once: released now. Otherwise the hold stays (word 01 bit 0, as before) and lock_watch()
+ * releases it in a later pass when UNLK reads locked - or reports HELD after RX_LOCK_MS (the old wait's 300 ms, ifdsp.c LOCK_MS). The
+ * state shown in the wait stays RUNNING: the same as the old wait that ended locked a few ms later. */
+#define RX_LOCK_MS 300u
+uint32_t rx_lock_waits, rx_lock_timeouts;  /* (tests) */
+static void lock_begin(uint32_t hz)
+{
+    ifd_lock_reset();
+    R.lock_pend = 0;
+    if (hz < IFD_F_LOCK || ifd_pll_locked()) { R.held = 0; return; }
+    R.held = 1; R.lock_pend = 1; R.lock_t0 = ms_now(); rx_lock_waits++;
+}
 static int release(void)
 {
     int r;
-    ifd_lock_reset();
-    R.held = !ifd_lock_wait(S.hz);
+    lock_begin(S.hz);
     if (!R.held && (r = gate(G_BASE)) != IFD_OK) return r;
     return gate(gate_word());
 }
 static void lock_watch(void)
 {
+    if (R.lock_pend) {                                                  /* 20261219: the lock wait of the last tune */
+        if (ifd_pll_locked()) { R.lock_pend = 0; R.held = 0; if (gate(G_BASE) == IFD_OK) (void)gate(gate_word()); set_rx(O705_RX_RUNNING); return; }
+        if (ms_now() - R.lock_t0 < RX_LOCK_MS) return;
+        R.lock_pend = 0; rx_lock_timeouts++; set_rx(O705_RX_HELD);
+        log_printf("rx: HELD: PLL not locked within %u ms at %u Hz", RX_LOCK_MS, S.hz);
+        return;
+    }
     switch (ifd_lock_watch(S.hz, 0, R.held)) {
     case IFD_LOCK_BACK: R.held = 0; set_rx(O705_RX_RUNNING); if (gate(gate_word()) == IFD_OK) log_printf("rx: PLL locked at %u Hz: hold taken back", S.hz); break;
     case IFD_LOCK_LOST: R.held = 1; set_rx(O705_RX_HELD); if (gate(gate_word()) == IFD_OK) log_printf("rx: HELD: PLL unlocked at %u Hz", S.hz); break;
@@ -451,7 +471,7 @@ static int s_scale(uint32_t hz, int dbm10)                /* 0..255: S0 .. S9 = 
 
 /* 20261218 (split / RIT / XFC, rtcore/vfo.c): the receiver tunes at dial + vfo_rx_offset(dial); W.hz and EV_STATE.hz stay the dial */
 static uint32_t s_dial;                     /* the dial S.hz was tuned for */
-static uint32_t tuned(uint32_t dial) { int64_t v = (int64_t)dial + vfo_rx_offset(dial); return v < RX_HZ_MIN ? RX_HZ_MIN : v > RX_HZ_MAX ? RX_HZ_MAX : (uint32_t)v; }
+static uint32_t tuned(uint32_t dial) { return o705_rx_clamp((int64_t)dial + vfo_rx_offset(dial)); }   /* (20261219: never into the gap) */
 /* ------------------------------------------------------------------ state event */
 static void state_send(void)
 {
@@ -524,7 +544,7 @@ static int start(void)
     SC.on = 0;
     S.preamp = rfp_preamp() != 0;
     ifd_open(rx_allowed, refused_say);
-    R.held = 0; R.caps = -1; R.sq_open = 1; R.muted = W.muted; R.sql = W.sql;
+    R.held = 0; R.lock_pend = 0; R.caps = -1; R.sq_open = 1; R.muted = W.muted; R.sql = W.sql;
     R.on = 1;
     for (i = 0; i < NWORDS && r == IFD_OK; i++) { r = put(DEFAULTS[i]); ifd.w[i] = DEFAULTS[i]; }
     if (r != IFD_OK) { snprintf_(why, sizeof why, "IF-DSP started, but default word %d of %d was not taken", i, NWORDS); goto bad; }
@@ -561,7 +581,7 @@ static int start(void)
     if ((W.width || W.shift) && pbt(W.width, W.shift) != O705_OK) log_printf("rx: PBT %d / %d not applied", W.width, W.shift);
     if (W.sql) R.sq_open = 1;
     R.t_meter = 0;
-    set_rx(R.held ? O705_RX_HELD : O705_RX_RUNNING);
+    set_rx(R.held && !R.lock_pend ? O705_RX_HELD : O705_RX_RUNNING);   /* (20261219: a lock wait in progress = RUNNING until it ends) */
     {
         char v[3][5]; ver3(v[0], R.ident[0]); ver3(v[1], R.ident[2]); ver3(v[2], R.ident[4]);
         log_printf("rx: on %u Hz %s FIL%u, AF %u%s; IF-DSP program %s FPGA %s data %s (0x%x boot bytes, caps %x); receive only", S.hz, MD[S.mode].name, S.fil,
@@ -644,9 +664,8 @@ static int set_freq(uint32_t dial)
     }
     tune(hz);
     if (!R.tune_ok) tune_say();
-    ifd_lock_reset();
-    R.held = !ifd_lock_wait(hz);
-    set_rx(R.held ? O705_RX_HELD : O705_RX_RUNNING);
+    lock_begin(hz);                                                     /* (20261219: no wait here - lock_watch finishes it) */
+    set_rx(O705_RX_RUNNING);
     return gate(gate_word()) == IFD_OK ? O705_OK : O705_EIO;
 }
 static int api_mode_to(int m)                                           /* enum o705_mode -> stock mode index, -1 = not here */
@@ -721,7 +740,7 @@ int rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
     case O705_MSG_SET_FREQ: {
         const struct o705_set_freq *f = (const void *)p;
         if (f->vfo > 1) return O705_EINVAL;
-        if (f->hz < RX_HZ_MIN || f->hz > RX_HZ_MAX) return O705_ERANGE;
+        if (!o705_rx_ok(f->hz)) return O705_ERANGE;                     /* (20261219: not into 200-400 MHz either, o705api.h) */
         if (f->vfo == 1) return O705_ENOTIMPL;                          /* (VFO B: the application's own in M1) */
         W.hz = f->hz; R.state_dirty = 1;
         if (!R.on) return O705_OK;                                      /* stored: used by RX_START */

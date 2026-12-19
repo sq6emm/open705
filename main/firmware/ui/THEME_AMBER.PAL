@@ -17,6 +17,6 @@ sel    #3A2808
 wfhi   #FFF0C0
 keyon  #4A3008
 cur    #FFD27A
-# 20261219 (owner): the main frequency by TX status - txwarn outside the amateur bands (TX with a warning), txoff TX not possible; amber / grey (palette approved 2026-12-19)
-txwarn #FFB000
+# 20261219 (owner): the main frequency by TX status - txwarn outside the amateur bands (TX with a warning), txoff TX not possible; orange / grey (owner 2026-12-19: orange, not amber - this theme's accent is amber-like)
+txwarn #FF7A00
 txoff  #808080

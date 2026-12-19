@@ -218,6 +218,7 @@ int ifd_lock_wait(uint32_t hz)
     return pll_locked();
 }
 void ifd_lock_reset(void) { ifd.unlk_low = 0; }
+int ifd_pll_locked(void) { return pll_locked(); }   /* 20261219: one look at UNLK (the receiver's lock wait runs in its poll, rtcore/rx.c) */
 /* Lock supervision while receiving at IFD_F_LOCK and above, as stock: UNLK low for UNLK_MS -> LOST (the owner sends word 01
  * with bit 0, once); locked again while held -> BACK (the gate word without it, once). */
 int ifd_lock_watch(uint32_t hz, int muted, int held)

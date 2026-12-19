@@ -37,6 +37,14 @@ int o705_ring_put(struct o705_ring *r, const void *msg, uint32_t len)
     return O705_RING_OK;
 }
 
+const void *o705_ring_peek(struct o705_ring *r)
+{
+    const uint8_t *s; uint32_t len;
+    if (!o705_ring_ok(r) || r->head == r->tail) return 0;
+    dmb();
+    s = slot(r, r->tail); len = (uint32_t)s[0] | (uint32_t)s[1] << 8;
+    return len < sizeof(struct o705_hdr) || len > r->slot_size ? 0 : s;
+}
 int o705_ring_get(struct o705_ring *r, void *buf, uint32_t cap)
 {
     uint32_t t, len;

@@ -58,6 +58,7 @@ const char *ifd_dbg_name(unsigned k);
 int  ifd_poll_raw(uint32_t *v);             /* one poll 80000000, first word raw (not handled) */
 void ifd_report(void (*pf)(const char *, ...));     /* 3 raw polls + the 12 debug words + the frame counter again */
 /* PLL lock (UNLK) at IFD_F_LOCK and above, as stock */
+int  ifd_pll_locked(void);                  /* 20261219: UNLK now (1 = locked), no wait */
 int  ifd_lock_wait(uint32_t hz);            /* 1 = locked within 300 ms (or below IFD_F_LOCK), 0 = not: the hold stays */
 void ifd_lock_reset(void);                  /* the UNLK-low timer restarts (after a tune / release) */
 enum { IFD_LOCK_SAME = 0, IFD_LOCK_BACK = 1, IFD_LOCK_LOST = 2 };
