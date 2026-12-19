@@ -23,6 +23,7 @@
 #define LCD_W ((int)O705_LCD_W)
 #define LCD_H ((int)O705_LCD_H)
 #define RGB(r, g, b) RGB565(r, g, b)
+#define FASTBSS __attribute__((section(".fastbss")))   /* 20261219v14: a zeroed buffer in the CACHED image range (link.ld .fastbss): the UI's pixel work */
 #define LCD_COLS 40
 uint32_t ms_now(void);                      /* the RT-core's millisecond clock (api_time_ms) */
 int  snprintf_(char *b, int cap, const char *fmt, ...);
@@ -129,6 +130,7 @@ enum { B_NONE, B_TEXT, B_MODE, B_MODE_SUB, B_FILTER, B_FIL_SUB, B_AGC, B_PAMP, B
 void ui_draw_widget(const struct uiw *w, int full);  /* full: whatever it showed before */
 void ui_view_meter(int full);               /* the meter widgets of the screen (30 / s) */
 void ui_view_scope_frame(const uint8_t *bins, int floor, int draw);
+void ui_view_scope_idle(void);              /* 20261219v14: a main-loop pass without a frame: the next strip of a 3D surface begun */
 int  ui_freq_digit_step(const struct uiw *w, int x);
 void ui_scope_rect(int *x, int *y, int *w, int *h, int *spec);     /* the current screen's scope widget (w 0 = none) */
 

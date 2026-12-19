@@ -29,6 +29,11 @@ SECTIONS
   } > IMG
   .ARM.exidx : { *(.ARM.exidx*) *(.ARM.extab*) } > IMG
   .data : { *(.data*) . = ALIGN(4); __image_end = .; } > IMG
+  /* 20261219v14: the UI's hot pixel buffers (the gfx canvas, the scope / 3D tables) in IMG, which is CACHED (write-back) once the MMU
+   * is on (rtcore/mmu.c) - in .bss (strongly ordered) every pixel store waited for the bus: the 3D surface took 59 ms on the radio.
+   * Not in the payload (NOLOAD, after __image_end), zeroed by start.S; nothing DMAs to or from it. */
+  .fastbss (NOLOAD) : { . = ALIGN(32); __fastbss_start = .; *(.fastbss*) . = ALIGN(4); __fastbss_end = .; } > IMG
+  ASSERT(__fastbss_end <= 0x20300000, "IMG full: code + data + .fastbss (the UI buffers) run above 0x20300000")
   .bss (NOLOAD) : { __bss_start = .; *(EXCLUDE_FILE(*libdigi.a:*) .bss*) *(COMMON) . = ALIGN(4); __bss_end = .; } > BSS
   /* M3: the digi library's .bss (zeroed by start.S) and then the decoder arena (main/firmware/dg: __dg_arena_start .. __dg_arena_end), cached */
   .arena (NOLOAD) : { __arena_bss_start = .; *libdigi.a:*(.bss*) . = ALIGN(8); __arena_bss_end = .; . = ALIGN(4096); __dg_arena_start = .; } > ARENA

@@ -49,9 +49,21 @@ static void dcache_invalidate_all(void)
     DSB();
 }
 
+/* 20261219v14: the MiB 0x209 in 4 KiB pages (a coarse table): the application's LCD BACK buffer (O705_LCD_BACK 0x20940000-0x2097FFFF)
+ * normal write-back - only the CPU touches it (the app's gfx_present writes it, rtcore.c h_lcd_flip copies it to the front buffer); the
+ * rest of the MiB strongly ordered as before (the FRONT buffer 0x20900000, which the VDC5 scans; the no-init crumbs; the stacks).
+ * Radio v57: every present wrote 130 rows to strongly ordered RAM and h_lcd_flip read them back from it (5.9 ms a 3D panel). */
+#define PG_SO 0x00000032u                   /* small page, AP = 11, TEX 000 C 0 B 0 = strongly ordered */
+#define PG_WB 0x00000176u                   /* small page, AP = 11, TEX 101 C 0 B 1 = normal WB-WA (as SEC_WB) */
+static uint32_t mmu_l2_209[256] __attribute__((aligned(1024)));      /* (in .bss: strongly ordered, non-cacheable walks as mmu_tt) */
 static void table_fill(void)
 {
     for (uint32_t i = 0; i < 4096u; i++) mmu_tt[i] = (i << 20) | SEC_SO;
+    for (uint32_t p = 0; p < 256u; p++) {
+        uint32_t a = 0x20900000u + (p << 12);
+        mmu_l2_209[p] = a | (a >= O705_LCD_BACK && a < O705_LCD_BACK + 0x40000u ? PG_WB : PG_SO);
+    }
+    mmu_tt[0x209u] = (uint32_t)mmu_l2_209 | 0x1u;                  /* coarse page table, domain 0 */
     mmu_tt[0x200u] = (0x200u << 20) | SEC_WB;                     /* 20261219: the module arena 0x20010000-0x200FFFFF (rtcore/mod.c; the bootloader page below it is not used after confirm) */
     for (uint32_t i = 0x201u; i <= 0x202u; i++) mmu_tt[i] = (i << 20) | SEC_WB;
     for (uint32_t i = 0x207u; i <= 0x208u; i++) mmu_tt[i] = (i << 20) | SEC_WB;
@@ -82,7 +94,7 @@ void mmu_after_confirm(void)
     MRC(0, c1, c0, 0, mmu_sctlr);
     __asm__ volatile("msr cpsr_c, %0" :: "r"(cpsr) : "memory");
     mmu_enable_us = (ccnt_read() - c0) / (CPU_HZ / 1000000u);
-    log_printf("mmu: flat map on, D-cache on (IMAGE 0x201-0x202 + arena 0x207-0x208 write-back, the rest strongly ordered), SCTLR %08x, %u us",
+    log_printf("mmu: flat map on, D-cache on (IMAGE 0x201-0x202 + arena 0x207-0x208 + LCD back buffer write-back, the rest strongly ordered), SCTLR %08x, %u us",
                mmu_sctlr, mmu_enable_us);
 }
 int mmu_on(void) { return mmu_enabled; }

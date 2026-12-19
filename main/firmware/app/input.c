@@ -654,6 +654,7 @@ void rad_ui_draw(uint32_t t)
             if (draw) t_sdraw = t;
             ui_view_scope_frame(bins, floor, draw);
         }
+        else ui_view_scope_idle();                                  /* 20261219v14: the next strip of a 3D surface between frames (view.c) */
     }
     if (rad_on && t - t_mdraw >= 33u) { t_mdraw = t; ui_view_meter(0); }   /* the needle / bar: 30 times a second */
     popup_draw(t);                                                  /* the knob popup: live while the knob turns */
