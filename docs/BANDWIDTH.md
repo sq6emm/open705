@@ -172,17 +172,17 @@ the 48 kS/s path again (the interpolator is cleared at every switch).
 
 ### 5.2 IF-DSP: `dsp/src/wide.inc`
 
-The SHARC does not process the wide samples. Its DAI routes the pins: `AB` mm != 0: DCX_LAN repeats
-DFR_SCIF; mm >= 2: DCX_FMT repeats DFR_WFM; `AC 01`: DFX_TXIF repeats DCR_PLAY (SRU group D sources
+The SHARC does not process the wide samples. Its DAI routes the pins, on its own extension words (the CPU sends them beside the FPGA's): `7E 57 0m oo`, m != 0: DCX_LAN repeats
+DFR_SCIF; m >= 2: DCX_FMT repeats DFR_WFM; `7E 58 A5 3C`: DFX_TXIF repeats DCR_PLAY (SRU group D sources
 DAI_PB07_O / PB06_O / PB09_O [D HWR table A-79]). No core time (nothing runs per frame), no
-word can slip, and the same word switches FPGA and DSP together. The transmit route exists only in the transmit programs (TX_ENABLE) and needs the key 3C. With oo bit 6 (AC: always) the DSP acknowledges
+word can slip. The words are sub-functions of 7E, so no other command word passes an extra test (the first version tested the opcodes AB / AC for every word). The transmit route exists only in the transmit programs (TX_ENABLE) and needs the key A5 3C (16 bits: the link fuzzer sends 7E words with random arguments). With oo bit 6 (AC: always) the DSP acknowledges
 (`FE 57 tr 01`). In modes 2 / 3 SPORT4 B is fed zero words (its SRU input tied LOW), so the samples on DFR_WFM are never
 read as ICOM's overload side channel or as WFM audio.
 
 - [sim] `dsp/tools/widecheck.py` (check.sh step 17, 16 checks): 67 312 / 38 412 consecutive pattern words
-  bit-identical on DCX_LAN / DCX_FMT, back to the SPORTs after `AB 00` (the 12 kS/s stream then runs on
+  bit-identical on DCX_LAN / DCX_FMT, back to the SPORTs after `7E 57 00` (the 12 kS/s stream then runs on
   DCX_FMT again), speaker audio and status replies bit-identical with and without the stream, DFX_TXIF =
-  DCR_PLAY between `AC 01 .. 3C` and the next AC word, nothing without the key, nothing in the receive-only program. The runner (`sharc_iop.c`) learned pin-to-pin routes for this.
+  DCR_PLAY between `7E 58 A5 3C` and the next 7E 58 word, nothing without the key, nothing in the receive-only program. The runner (`sharc_iop.c`) learned pin-to-pin routes for this.
 - Image names: `dsp/build.sh` still calls its radio images 25U / 25V; built from this branch they are **not**
   the released 25U (they contain `wide.inc`). The coordinator names the merged build.
 
@@ -206,11 +206,11 @@ read as ICOM's overload side channel or as WFM audio.
 | Test | Result |
 |---|---|
 | FPGA RTL words -> DSP route model -> SSIF / DMA models -> firmware -> `iqw_read`, 384 kS/s | the samples read are the FPGA's, in order; 8 tones -165..+170 kHz within **0.02 dB**, level -24.68 dBFS as in the RTL run; alias tone **73 dB** down |
-| the same at 192 kS/s, 16 bit | section 9 |
-| counter pattern, mode 3, consumer every 250 ms | section 9 (every sample in order, 0 lost, 0 resyncs, 0 overruns, 96 000 words/s a line, one AB word) |
+| the same at 192 kS/s, 16 bit | within 0.17 dB to +-85 kHz, alias 97.6 dB down |
+| counter pattern, mode 3, 120 s, consumer in the main loop | 46 080 000 samples in order, 0 lost, 0 resyncs, 0 overruns (section 9) |
 | forced overrun (DMA re-arm dropped for 0.3 s) | re-synchronises itself, pattern in order again |
 | images without the wide mode | closes within 0.5 s, sends `AB 00`, the 12 kS/s stream opens afterwards |
-| CPU cost | section 9 |
+| CPU cost | stream service under 1 %, `iqw_read` 0.8 % at 384 kS/s (192 MIPS assumed; section 9) |
 
 ## 6. The wide modes, one by one
 
@@ -295,7 +295,7 @@ is in the middle; 437.000 MHz is on the edge.
 
 - **Unchanged:** the 12 kS/s ring (`O705_RING_IQ`, mode 2 groups, +-4.5 kHz), the scope, the receiver.
   `rtcore/iq.c` got two lines (`iq_is_open()`, the refusal while the wide stream is open), `rx.c` the word
-  `AB` in `rx_allowed`, `rx_wide_word()` and the span clamp `rx_wide_iq`.
+  `AB` in `rx_allowed`, `rx_wide_word()` (it sends the DSP route word `7E 57 0m 00` and the FPGA word `AB mm gg oo`) and the span clamp `rx_wide_iq`.
 - **New rates** (only with OWN20W + `wide.inc` loaded; else `iqw open` ends with "no marker"): 96 kS/s
   int16 (+-42.5 kHz), 192 kS/s int16 (+-85 kHz), 384 kS/s int8 (+-170 kHz), centred on the dial (+ word 12,
   which the firmware sends as 0). `iqw_read()` gives interleaved I, Q in memory order; a consumer must come
@@ -306,14 +306,37 @@ is in the middle; 437.000 MHz is on the edge.
 - **RDS** (the WFM / RDS branch, merged into the FPGA sources here): its baseband travels on DFR_RXIF and the 12 kS/s
   stream; the wide stream never touches DFR_RXIF, but since the CPU side is exclusive there is no RDS while the wide stream
   is open.
-- **DSP:** `src/wide.inc` uses 0xB77F0..0xB77FF and one `CALL wd_cmd` in `app_cmd`; nothing runs per frame (for modes 2 / 3
-  it ties SPORT4 B's data input LOW through SRU_DAT1 and restores it at `AB 00` / `AB 01`).
-  Opcodes AB / AC are taken; reply class `FE 57`.
-- **FPGA:** command words AB / AC, debug word 44, VERSION 46441308. A decoder that wants 25 kHz channels
+- **DSP:** `src/wide.inc` uses 0xB77F0..0xB77FF and one compare at the end of `app_cmd` (opcodes above AA jump to `wd_cmd`); nothing runs per frame (for modes 2 / 3
+  it ties SPORT4 B's data input LOW through SRU_DAT1 and restores it at `7E 57 00` / `7E 57 01`).
+  Sub-functions 7E 57 / 7E 58 are taken; reply class `FE 57`. One known red check: section 9.
+- **FPGA:** command words AB / AC (strict, like A7), debug word 44, VERSION 46441308. A decoder that wants 25 kHz channels
   without new images can ask for the DSP's `7E 01 01` stream (48 kS/s raw) - not exposed by `iq.c`.
 
 ## 9. Measured numbers of the emulator runs
 
-(filled in from `emu/fw/test_fw_iqw.py`, see the commit message of the same change for the run)
+`emu/fw/test_fw_iqw.py` (suite fw-iqw, 12 / 12), firmware 20261218v41, 2026-12-19. The emulator's CPU clock is 8 cycles an
+instruction (48 M instructions a virtual second); percentages at 192 MIPS are the project's assumption for the real CPU.
 
-MEASURED_BLOCK
+| What | Result |
+|---|---|
+| Mode 3 (384 kS/s), counter pattern, 120 s, the firmware's own consumer in the main loop | **46 080 000 samples in order, 0 pattern errors, 0 lost, 0 resyncs, 0 DMA overruns**; 95 904..96 000 words/s on each line |
+| Mode 2 (192 kS/s) / mode 1 (96 kS/s), 20 s each | 3 840 000 / 1 920 512 samples, 0 errors, 0 lost |
+| 384 kS/s: RTL frame words through routes, SSIF, DMA, `iqw_read` | samples identical to the FPGA's; 8 tones to +-170 kHz within 0.024 dB (-24.68 dBFS); alias tone 73.1 dB down |
+| 192 kS/s, 16 bit, the same | 8 tones to +-85 kHz within 0.17 dB; alias tone 97.6 dB down |
+| DMA re-arm dropped for 0.3 s | 5 overruns, 5 automatic resyncs, 12 201 frames counted lost, pattern in order again afterwards |
+| Images without the wide mode (FPGA or DSP) | closed after 0.4 s with the reason; the 12 kS/s stream opens afterwards |
+| `iqw_poll` while the stream runs | about 2 500 instructions a main loop pass more (1.5 M a second at the emulator's 614 passes/s: under 1 % at 192 MIPS) |
+| `iqw_read` | 3.9 instructions per sample: 1.5 M a second at 384 kS/s (0.8 %) |
+| pattern consumer (`iqw_read` + a test of every sample) | 34.8 instructions per sample: 13.3 M a second at 384 kS/s (7 %) |
+| DVB-S receiver in the firmware image, capture 250 kS/s rate 1/2 at 384 kS/s int8 (Es/N0 8 dB, +5 % carrier, +20 ppm), fed from memory | 44 packets, 0 uncorrectable, FNV-1a c0b8fb2b = the host build; **272 instructions per sample = 104.6 M a second (54 % at 192 MIPS)** |
+| `datv rx 250000` with silence | stream RUN, AGC steps the FPGA gain; the emulator's 48 MIPS cannot run the receiver in real time at this rate (samples dropped, no DMA overrun). `datv rx 62500` (mode 1): 2 s, 0 lost |
+
+IF-DSP (`dsp/check.sh`, 122 steps): all pass except **`cosim_txpoll`, case span0+stall60** (the transmit ring under a 60 % core
+stall: "ring + buffer empty 1" where 0 is wanted). On main the case passes with 2 words to spare; in this branch it fails
+as soon as `wide.inc` is linked in, even when nothing calls it - a longer boot stream shifts the phase of the injected stalls.
+It is not caused by anything the new code executes, but it is red and the coordinator should know that this case decides on
+program length. The link fuzzer found the first transmit-route key (8 bits) once in a random 7E word; the key is 16 bits now
+(fuzz groups rx, trx, trx_overrun, trxconv pass).
+
+FPGA: `fpga/sim/run_all.sh` on the merged sources: every suite passes (test_wide 41, test_rds 6, test_top 46, test_link 57,
+test_duc 7, ...).

@@ -255,6 +255,7 @@ int rx_allowed(uint32_t w)
                                              * (the transmit data source) or any other 7E word from the receive side */
         uint32_t sub = (w >> 16) & 0xFFu, mm = (w >> 8) & 0xFFu;
         if (sub == 0x01u) return (mm <= 3u || mm == 0xFFu) && (w & 0xFFu) <= 2u;
+        if (sub == 0x57u) return mm <= 3u && !(w & 0xFFu);          /* wide IQ: the IF-DSP route word 7E 57 0m 00 (never 7E 58 = the transmit route) */
         if (sub == 0x0Au) return mm == 0u && (w & 0xFFu) <= 30u;      /* 20261216v07: 7E 0A 00 gg, the BT MOD (headset mic) gain 0..30 dB (25Q) */
         return sub == 0x00u || sub == 0x03u || sub == 0x09u;
     }
@@ -1006,7 +1007,7 @@ int rx_iq_word(uint32_t w)
     if ((r = chk()) != O705_OK) return r;
     return put(w) == IFD_OK ? O705_OK : O705_EIO;
 }
-/* wide IQ (rtcore/iqw.c, docs/BANDWIDTH.md): the word AB mm gg oo that the FPGA OWN20W and the IF-DSP (src/wide.inc) take - receive only
+/* wide IQ (rtcore/iqw.c, docs/BANDWIDTH.md): the word AB mm gg oo of the FPGA OWN20W (with the IF-DSP's route word, below) - receive only
  * (AC, the transmit sample word, is never sent from here). While mm != 0 the FPGA's scope links carry samples: the panorama stays on
  * the narrow spans (rx_scope_cfg / rx_scope_open refuse or clamp 4..8). */
 int rx_wide_iq;
@@ -1020,7 +1021,13 @@ int rx_wide_word(uint32_t w)
         if (SC.span > 3) { SC.span = 3; if (SC.on) (void)scope_word(); R.state_dirty = 1; }
         rx_wide_iq = 1;
     } else rx_wide_iq = 0;
-    return put(w) == IFD_OK ? O705_OK : O705_EIO;
+    {   /* two words: the IF-DSP's route 7E 57 0m 00 (dsp/src/wide.inc: an extension sub-function, so no other word pays for its test)
+         * and the FPGA's AB word. Route first when the stream starts (the marker must pass), last when it ends */
+        uint32_t m = (w >> 16) & 3u, d = 0x7E570000u | m << 8;
+        if (m) return put(d) == IFD_OK && put(w) == IFD_OK ? O705_OK : O705_EIO;
+        r = put(w) == IFD_OK;
+        return put(d) == IFD_OK && r ? O705_OK : O705_EIO;
+    }
 }
 int rx_cw_tone(int on, unsigned pitch_hz)   /* 0 = sent */
 {

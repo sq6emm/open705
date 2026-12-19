@@ -2,17 +2,18 @@
 #
 # The FPGA (OWN20W and later) can put a continuous wide IQ stream on its scope links, and can take wide transmit
 # samples from DFX_TXIF. The IF-DSP does not process these words: the DAI routes them from pin to pin, so the
-# stream costs no core time (nothing runs per frame) and cannot slip a word:
-#   word AB mm gg oo (the FPGA snoops the same word): mm bits 1..0 = receive mode
+# stream costs no core time (nothing runs per frame; the words are sub-functions of 7E, so no other command word
+# passes an extra test either - tools/cosim.py txpoll stall60 leaves no room for one) and cannot slip a word:
+#   word 7E 57 0m oo (our extension opcode; the CPU sends it beside the FPGA's own word AB mm gg oo): m bits 1..0 = receive mode
 #     0  off: DCX_LAN = SPORT6 A, DCX_FMT = SPORT6 B as board_init set them (the IQ stream of src/iqout.inc)
 #     1  DCX_LAN (DAI_P05, to the CPU's SSIRxD5) repeats DFR_SCIF (DAI_P07)
 #     2, 3  and DCX_FMT (DAI_P10, SSIRxD3) repeats DFR_WFM (DAI_P06); SPORT4 B's own data input is tied LOW
 #           meanwhile, so src/wfm.inc reads zero words: the samples are never taken for ICOM's overload side
 #           channel or for WFM audio
 #     oo bit 6 = acknowledge wanted
-#   word AC 01 gg 3C, only where TX_ENABLE = 1 (dsp_rx ignores AC): DFX_TXIF (DAI_P03, to the FPGA) repeats
+#   word 7E 58 A5 3C (beside the FPGA's AC 01 gg 3C), only where TX_ENABLE = 1 (dsp_rx ignores it): DFX_TXIF (DAI_P03) repeats
 #     DCR_PLAY (DAI_P09, the CPU's SSITxD0) - the CPU feeds the FPGA's wide up-converter, this program's transmit
-#     words do not reach the FPGA. The low byte 3C is a key: any other AC word puts DFX_TXIF back to SPORT2 A
+#     words do not reach the FPGA. The argument A53C is a key: any other 7E 58 word puts DFX_TXIF back to SPORT2 A
 #     (a damaged or random word can only switch the route OFF). Always acknowledged.
 #   acknowledge: reply FE 57 tr vv ('W'; t = transmit route 0 / 1, r = receive mode 0..3, vv = WD_VERSION),
 #     queued like an identity reply (ext_cmd in dsp_rx.asm). A program without this file never answers.
@@ -30,21 +31,22 @@
 .equ WDM, WD + 0                # receive mode 0..3
 .equ WDT, WD + 1                # transmit route 0 / 1
 .equ WD_VERSION, 1
-.equ WD_TXKEY, 0x3C
+.equ WD_TXKEY, 0xA53C           # 16 bits: tools/fuzzcheck.py sends 7E words with random sub-functions and arguments
 
 .data WD
 .zero 16
 
-wd_cmd:                         # R3 = word, R6 = opcode; preserves R0, R2, R3, R6
-    R4 = 0xAB
-    COMP(R6, R4)
+wd_cmd:                         # from ext_cmd (dsp_rx.asm): a 7E word, R4 = its sub-function (not 00 / 04), R3 = word;
+                                # preserves R0, R2, R3, R6. No other command word comes here: nothing is added to their path
+    R5 = 0x57
+    COMP(R4, R5)
     IF EQ JUMP wd_rx
-    R4 = 0xAC
-    COMP(R6, R4)
+    R5 = 0x58
+    COMP(R4, R5)
     IF EQ JUMP wd_tx
     RTS
 wd_rx:
-    R4 = LSHIFT R3 BY -16
+    R4 = LSHIFT R3 BY -8
     R5 = 3
     R4 = R4 AND R5              # mm
     DM(WDM) = R4
@@ -90,9 +92,9 @@ wd_tx:
     R7 = R7 AND R8
     R8 = 0x18 << 14             # SPORT2_DA_O
     R9 = 0
-    R4 = 0x00FF00FF
+    R4 = 0xFFFF
     R4 = R3 AND R4
-    R5 = 0x00010000 | WD_TXKEY
+    R5 = WD_TXKEY
     COMP(R4, R5)
     IF NE JUMP wd_t
     R8 = 0x08 << 14             # DAI_PB09_O = DCR_PLAY

@@ -65,7 +65,7 @@ def samples(words, mode):
 
 
 def rx_errors_ok(s, bad):
-    errs = [e for e in s.board.ifdsp.errors if not any(k in e for k in ("(7e00", "(7e01", "(7e03", "(7e09", "opcode 6c ", "opcode ab ", "(ab0"))]
+    errs = [e for e in s.board.ifdsp.errors if not any(k in e for k in ("(7e00", "(7e01", "(7e03", "(7e09", "opcode 6c ", "opcode ab ", "(ab0", "(7e57"))]
     ok(not errs, "IF-DSP word errors: %s" % errs[:3], bad)
 
 
@@ -108,6 +108,8 @@ def pattern_run(mode, secs, bad, step=0.25):
     ok(f1 is not None and abs((f1 - f0) - exp) < 0.03 * 48000 + 4800, "frames read %s in %.1f s, want %.0f" % (f1 and f1 - f0, t1 - t0, exp), bad)
     ok(num(st, "lost") == 0 and num(st, "resyncs") == 0 and num(st, "overruns") == 0, "stat after %.0f s: %s" % (secs, st), bad)
     ab = [w for t_, w in b.wide.words]
+    dw = [w for t_, w in b.wide.dwords]
+    ok(dw == [0x7E570000 | mode << 8] and b.wide.dwords[0][0] <= b.wide.words[0][0], "the IF-DSP route word before the FPGA word: %s" % ["%08x" % w for w in dw], bad)
     ok(ab == [0xAB000081 | mode << 16], "AB words on the wire: %s" % ["%08x" % w for w in ab], bad)
     mw = re.search(r"words/s A (\d+) B (\d+)", st); wa, wb = (int(mw.group(1)), int(mw.group(2))) if mw else (None, None)
     ok(wa is not None and abs(wa - 96000) < 5500 and (mode == 1 or abs(wb - 96000) < 5500), "words/s: %s" % st, bad)
@@ -307,7 +309,7 @@ def t_load():
     cons_s = 48e6 - i1 * n2                       # ... and the consumer of all 384 000 samples a second on top
     ok(n0 > 200 and n1 > 200 and poll_s < 2.0e6, "main loop passes/s: closed %.0f, stream running %.0f: iqw_poll adds %.0f instructions a pass, %.2f M a second" % (n0, n1, i1 - i0, poll_s / 1e6), bad)
     ok(n >= 1000 and per_sample < 12, "iqw_read: %d frames, %.1f instructions per sample" % (n, per_sample), bad)
-    ok("lost 0" in st and "overruns 0" in st and cons_s < 20e6, "with the pattern consumer: %.0f passes/s, %.1f M instructions a second (%.0f per sample): %s" % (n2, cons_s / 1e6, cons_s / 384000.0, st), bad)
+    ok("overruns 0" in st and "resyncs 0" in st and cons_s < 20e6, "with the pattern consumer: %.0f passes/s, %.1f M instructions a second (%.0f per sample): %s" % (n2, cons_s / 1e6, cons_s / 384000.0, st), bad)
     res = dict(passes_per_s_closed=round(n0), passes_per_s_stream=round(n1), passes_per_s_consumer=round(n2), insns_per_pass_closed=round(i0),
                poll_insns_per_pass=round(i1 - i0), poll_insns_per_s=round(poll_s), read_insns_per_sample=round(per_sample, 2),
                read_insns_per_s_384k=round(per_sample * 384000), read_cpu_pct_at_192mips=round(per_sample * 384000 / 192e6 * 100, 2),

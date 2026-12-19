@@ -3,7 +3,7 @@
  * What it is: FPGA OWN20W turns its scope down-converter into a continuous IQ stream when it snoops the word `AB mm gg oo`
  * (fpga/rtl/wide_rx.v): mm = 1: 96 kS/s 16 + 16 bit, 2 samples per 48 kHz frame on DFR_SCIF; 2: 192 kS/s 16 + 16 bit, 4 samples on
  * DFR_SCIF + DFR_WFM; 3: 384 kS/s 8 + 8 bit, 8 samples on both; gg = gain 2^g; oo bit 0 = counter test pattern, bit 7 = restart.
- * The IF-DSP (dsp/src/wide.inc) reacts to the same word by routing the two FPGA lines pin to pin to the CPU: DFR_SCIF -> DCX_LAN
+ * The IF-DSP (dsp/src/wide.inc) routes the two FPGA lines pin to pin to the CPU on its own word 7E 57 0m 00, sent with it: DFR_SCIF -> DCX_LAN
  * (DAI_P07 -> DAI_P05 -> P2_6 = SSIRxD5: line A) and DFR_WFM -> DCX_FMT (DAI_P06 -> DAI_P10 -> P7_10 = SSIRxD3: line B) [SM p.81,
  * p.85]. Centre = the dial (FP link) + the scope offset word 12, as the scope's. The receiver (DFR_RXIF), its audio and the
  * narrow panorama go on; the FPGA's wide spans (6C codes 4..8) and, on two lines, the WFM audio and the 12 kS/s stream of

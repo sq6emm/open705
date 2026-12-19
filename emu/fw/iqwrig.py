@@ -8,7 +8,7 @@ bit), the routes in dsp/tools/widecheck.py; this model is their word interface, 
         fpga   the FPGA image knows the word (OWN20W): from the next 48 kHz frame PRE = 32 zero frames, one marker frame
                (L = 705AA500 | mode << 4 | line, R = ~L), then data frames; a word with the same mode and bit 7 clear changes
                only gain / pattern (no restart). fpga=False: OWN18 - the lines keep the scope filler 80000080 / 80000000
-        dsp    the program routes DFR_SCIF -> DCX_LAN (SSIF5) for mm != 0 and DFR_WFM -> DCX_FMT (SSIF3) for mm >= 2.
+        dsp    the program routes on ITS word 7E 57 0m 00 (.dwords): DFR_SCIF -> DCX_LAN (SSIF5) for m != 0, DFR_WFM -> DCX_FMT (SSIF3) for m >= 2.
                dsp=False: a program without src/wide.inc - both CPU lines stay silent (zero words)
       .words = [(t, word)] every AB word, .starts = restarts
     - data frames: oo bit 0 (test pattern): sample n has I = n, Q = ~n (16 bit in modes 1 / 2, 8 bit in mode 3), n counted
@@ -39,12 +39,13 @@ class WideRig:
     def __init__(self, s, fpga=True, dsp=True, frames=None):
         self.s, self.b = s, s.board
         self.fpga, self.dsp, self.frames = fpga, dsp, frames or []
-        self.mode = 0; self.gain = 0; self.pat = 0; self.f0 = 0; self.starts = 0; self.words = []
+        self.mode = 0; self.gain = 0; self.pat = 0; self.f0 = 0; self.starts = 0; self.words = []; self.route = 0; self.dwords = []
         b = self.b; d = b.ifdsp
         fe0 = d.frame_end
         def frame_end(mosi, miso):
             fe0(mosi, miso)
             if d.booted and mosi >> 24 == 0xAB: self.word(mosi)
+            if d.booted and mosi >> 16 == 0x7E57: self.route = (mosi >> 8) & 3; self.dwords.append((self.s.m.t(), mosi))
         d.frame_end = frame_end
         self._hooked = None
         self.prev = {}
@@ -64,7 +65,7 @@ class WideRig:
         if sh is not self._hooked:
             r0 = sh.reset
             def reset(r0=r0):
-                self.mode = 0                                # (a reloaded FPGA / a restarted program: wide off)
+                self.mode = 0; self.route = 0                # (a reloaded FPGA / a restarted program: wide off)
                 return r0()
             sh.reset = reset; self._hooked = sh
         return sh
@@ -103,11 +104,11 @@ class WideRig:
 
     def rx_take(self, line, n):
         ss = self.b.ssif[LINE_SSIF[line]]
-        on = self.mode and (line == 0 or self.mode >= 2)
+        on = self.dsp and self.route >= (1 if line == 0 else 2)       # the IF-DSP routes this line (7E 57 0m 00)
         if not on and self.prev[line] is not None and line == 1: return self.prev[line](n)     # SSIF3: the 12 kS/s stream's model
         out = []
         while n > 0:
-            if not self.dsp or not on: w = 0                 # the pins belong to SPORT6 (off): silence
+            if not on: w = 0                                 # the pin belongs to SPORT6 (off): silence
             else: w = self.frame(ss.rx_frame)[2 * line + ss.rx_phase]
             out.append(w & 0xFFFFFFFF)
             if ss.rx_phase: ss.rx_phase = 0; ss.rx_frame += 1
