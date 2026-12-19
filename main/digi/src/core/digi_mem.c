@@ -22,15 +22,17 @@ uint32_t digi_mem_need(digi_mode_t mode, int rec)
     case DIGI_ECZAS: return DIGI_ECZAS_BYTES;
     case DIGI_JS8:   return rec ? DIGI_JS8_ARENA_REC : DIGI_JS8_ARENA_MIN;
     case DIGI_X:     return DIGI_X_ARENA_BYTES;                                /* group-3 stream decoders (digi_x.h): the large slot */
+    case DIGI_JTTY:  return DIGI_JTTY_ARENA_MIN;                               /* (20261219) */
     default:         return 0;
     }
 }
 _Static_assert(DIGI_JS8_ARENA_REC <= DIGI_ARENA_MAX_BYTES, "JS8 arena above the largest period arena");
+_Static_assert(DIGI_JTTY_ARENA_REC <= DIGI_ARENA_MAX_BYTES, "JTTY arena above the largest period arena");
 
 int digi_mem_is_period(digi_mode_t mode)
 {
     return mode == DIGI_FT8 || mode == DIGI_FT4 || mode == DIGI_WSPR || mode == DIGI_JT4 || mode == DIGI_PI4 || mode == DIGI_Q65 ||
-           mode == DIGI_JS8 || mode == DIGI_X;
+           mode == DIGI_JS8 || mode == DIGI_X || mode == DIGI_JTTY;
 }
 
 int digi_mem_init(digi_mem_t *m, void *region, uint32_t bytes, uint32_t stream_bytes)

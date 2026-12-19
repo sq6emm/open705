@@ -32,7 +32,7 @@ extern "C" {
 #define DIGI_ERR_CORRUPT   (-5)     /* period decoder: an arena guard word was overwritten (work area / mode state overrun); as above */
 
 typedef enum {
-    DIGI_FT8 = 0, DIGI_FT4, DIGI_WSPR, DIGI_JT4, DIGI_PI4, DIGI_CW, DIGI_DCF77, DIGI_ECZAS, DIGI_Q65, DIGI_JS8, DIGI_X, DIGI_NMODES
+    DIGI_FT8 = 0, DIGI_FT4, DIGI_WSPR, DIGI_JT4, DIGI_PI4, DIGI_CW, DIGI_DCF77, DIGI_ECZAS, DIGI_Q65, DIGI_JS8, DIGI_X, DIGI_JTTY, DIGI_NMODES
 } digi_mode_t;
 
 /* ---------------------------------------------------------------------------------------------- results */
@@ -343,6 +343,15 @@ int digi_q65_init(digi_pdec_t *d, const digi_pcfg_t *cfg, void *arena, uint32_t 
 #define DIGI_JS8_ARENA_MIN    (912u * 1024u)    /* Slow: stack 32 K + results 4.8 K + state 5 K + work 432 K + slot 27 s 422 K */
 #define DIGI_JS8_ARENA_REC    DIGI_JS8_ARENA_MIN  /* (Normal, two slots: 741 K) */
 int digi_js8_init(digi_pdec_t *d, const digi_pcfg_t *cfg, void *arena, uint32_t arena_bytes);
+/* JTTY (WSJT-X 3.2 keyboard mode; src/modes/digi_jtty.c, jttydec.c, jttytbcc.c, jttymsg.c; receive only): no T/R period - the
+ * engine's "period" is one search step of 472 ms (a quarter frame); every step searches the last 1.25 frames as WSJT-X does.
+ * cfg.f_lo / f_hi: channel 0 = the operator's RX window for tone 0 (0 / 0 = 1500 +- 20 Hz, the WSJT-X defaults); channels 1 / 2
+ * (1200 .. 1800 Hz) are always searched.  Results: one per message (several when longer than a line), see digi_jtty.c. */
+#define DIGI_JTTY_ARENA_MIN   (472u * 1024u)    /* stack 32 K + results 4.8 K + receiver 431 K (sync surface 148 K, TBCC workspace 90 K, history 64 K) */
+#define DIGI_JTTY_ARENA_REC   DIGI_JTTY_ARENA_MIN
+int digi_jtty_init(digi_pdec_t *d, const digi_pcfg_t *cfg, void *arena, uint32_t arena_bytes);
+uint32_t digi_jtty_priv_bytes(void);
+uint32_t digi_jtty_lost(const digi_pdec_t *d);   /* search steps given up (their chunk had left the history before a decode ran) */
 
 /* -------------------------------------------------------------------------------- encoders / modulators */
 #define DIGI_TX_MAXSYM 208u         /* JT4: 206 */

@@ -36,7 +36,7 @@ uint32_t dgv_lines_taken, dgv_wf_taken;     /* (tests) */
 int dgv_js8;                                /* JS8 dg_start sub (20261218 group 3): 0 Normal, 1 Fast, 2 Turbo, 3 Slow; the header label tapped = next */
 static const char *const js8_sub[4] = { "Normal", "Fast", "Turbo", "Slow" };
 static const char *const mname[DG_NMODES] = { "OFF", "FT8", "FT4", "WSPR", "JT4", "PI4", "Q65", "CW", "OLIVIA", "CONTESTIA", "MFSK", "DSC", "POCSAG", "AX.25",
-                                              "RTTY", "NAVTEX", "ACARS", "PSK31", "SSTV", "WEFAX", "JS8" };
+                                              "RTTY", "NAVTEX", "ACARS", "PSK31", "SSTV", "WEFAX", "JS8", "JTTY" };
 /* 20261218 (decoders agent 2): the continuous decoders' submodes (dg.h): the header label tapped = the next one, held = the previous */
 static uint8_t dgv_sub[DG_NMODES];
 static const char *const oli_sub[5] = { "8/250", "16/500", "32/1000", "8/500", "16/1000" }, *const mfsk_sub[2] = { "16", "32" };
@@ -307,6 +307,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
         else if (m == DG_SSTV) snprintf_(o, cap, "SSTV|picture");
         else if (m == DG_WEFAX) snprintf_(o, cap, "WEFAX|weather fax");
         else if (m == DG_JS8) snprintf_(o, cap, "JS8|%s", js8_sub[dgv_js8 & 3]);
+        else if (m == DG_JTTY) snprintf_(o, cap, "JTTY|keyboard");
         else snprintf_(o, cap, "%s", mname[m]);
         return m == dg_mode_cur ? 1 : i == rad_sel ? 2 : 0; }
     case B_DGSUB: {                         /* v27: DGSUB tile arg: "Q65|30D"; state 1 in use, 2 selected; a choice the library refuses: "-" */

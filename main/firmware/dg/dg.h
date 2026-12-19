@@ -16,6 +16,7 @@
 enum dg_mode { DG_OFF = 0, DG_FT8, DG_FT4, DG_WSPR, DG_JT4, DG_PI4, DG_Q65, DG_CW, DG_OLIVIA, DG_CONTESTIA, DG_MFSK, DG_DSC, DG_POCSAG, DG_AX25,
                DG_RTTY, DG_NAVTEX, DG_ACARS, DG_PSK31, DG_SSTV, DG_WEFAX,   /* 20261218: the own stream decoders (dgx.h) */
                DG_JS8,      /* 20261218 group 3: JS8 (period decoder), sub = submode 0 Normal 1 Fast 2 Turbo 3 Slow */
+               DG_JTTY,     /* 20261219: JTTY (WSJT-X 3.2 keyboard mode, a 472 ms search-step period decoder), sub 0 */
                DG_NMODES };
 #define DG_IS_X(m) ((m) >= DG_RTTY && (m) <= DG_WEFAX)          /* an own stream decoder (dgx*.c): no period, no time servo, never spotted */
 enum dg_state { DG_ST_OFF = 0, DG_ST_WAIT_IQ, DG_ST_WAIT_TIME, DG_ST_RUN, DG_ST_FAULT };

@@ -116,6 +116,22 @@ js8call/js8call commit a7ff1be0b389d287fdc56e2ea0d06962aa68127d. Reference check
 `tools/ref/js8ref/` builds JS8Call's own encoder / decoder / Varicode in a container; `tools/js8_vectors.sh` writes
 `test/js8_vectors.inc` (frames, tones, texts), `tools/js8_xcheck.sh` decodes the same captures with both decoders.
 
+JTTY (2026-12-19): `src/modes/jttydec.[ch]`, `jttytbcc.c`, `jttymsg.c`, `digi_jtty.c` are a C port of the JTTY receiver of WSJT-X
+v3.2.0-rc1 (GPL-3.0-or-later; github.com/WSJTX/wsjtx tag `v3.2.0-rc1` = commit 567ad29ce6abf3d4a44f181cdbc7ceba0d73e5f4):
+`lib/jtty/jtty_mdecode.f90` (the multi-signal search, sticky-sync retry, subtraction, retro sweeps, message assembly),
+`jtty_peakup.f90`, `subtract_jtty.f90`, `gen_jttywave.f90`, `gen_syncwave.f90`, `jtty_payload_correlators.f90`,
+`jtty_tbcc_decoder.f90` + `jtty_tbcc_list_decoder.f90` (the list-WAVA decoder: survivor keys, tie-breaks, pruning, candidate order
+as upstream), `tbcc.f90` (encoder, CRC-12), `jtty_source_codec.f90` / `jtty_mod.f90` (unpack and render; the alphabet), and from
+`lib/77bit/packjt77.f90` / `packjt77_grammar.f90` unpack28 for standard calls, callok, the ARRL / RAC section table, plus
+`lib/chkcall.f90` and `lib/gfsk_pulse.f90`. Changes: 8 kS/s input mixed down and decimated to 1 kS/s complex (WSJT-X: a 6 kS/s
+analytic chunk), a 1024-point sync FFT (0.977 Hz bins) on a 4 ms time grid (WSJT-X 2 ms), the sync surface stored as 16 bits (the top of the float
+pattern), the TBCC survivor lists merged instead of insertion-sorted (the same lists) and the best four words kept instead of a
+sorted pool (the same order), the subtraction low pass as a direct convolution, no TBCC run for a candidate inside the span of a
+frame already decoded on the same frequency; the dials are the JTTY entries of WSJT-X v3.2.0-rc1 `models/FrequencyList.cpp`. Reference checks (not part of
+the library or any image): `tools/ref/jttyref/` builds WSJT-X's own `sjtty` (encoder + channel) and `rjtty` (decoder) from the
+unchanged sources in a container; `tools/jtty_xcheck.sh` decodes the same sjtty captures with both (`test_jtty ref`); the emulator
+fixtures `emu/fw/fixtures/dec3_jtty_ref.s16.gz` are three of those captures (resampled to 8 kS/s).
+
 ## Licence
 
 **Owner decision 2026-12-08: GPL-3.0-or-later is accepted for WSPR, JT4, PI4 and Q65; the library and every firmware
@@ -145,3 +161,21 @@ BP / OSD / CRC / hash table adapted from the owner's MIT `ft8dec.c`), `test/simd
 (generated: `test_core simd-print`), `test/cap_dec.c`, `test/same_pm.c`, `tools/perf_*.sh`, `tools/perf_hist.py`.
 The changes to the owner's GPL decoders are listed in the table at the top. Pre-change copies of the files this
 stage rewrote or patched: `out/digi/{ft4dec.c,ft4dec.h,wsprdec.c,jt4dec.c,pi4dec.c}.stage1`.
+
+## HFDL (2026-12-19, staged: `src/xstage/hf/dec_hfdl.c`, not in any build yet)
+
+Own code (GPL-3.0-or-later), written against dumphfdl (Tomasz Lemiech, szpajder/dumphfdl, GPL-3.0-or-later; `spdu.c`
+GPL-2.0-or-later) commit `bb7234bdf12ff1ca5f1dc99a5710555f968c4e6e`, fetched from github.com in a container with the owner's
+approval of 2026-12-19. Taken from it (facts of the air interface and of its PDU formats, re-expressed): the frame layout
+(prekey 448, A 127 x 2, M1 127, M2 15, 9 T, 72 / 168 segments of 30 + 15), the A, M1 and T sequences and the eight M1 shifts,
+the 1440 Hz carrier offset, the rate table (arity, code rate, interleaver column shift 17 / 23), the deinterleaver walk
+(40 rows, pop rows by 9), the K = 7 polynomials (its bundled libfec viterbi27, Phil Karn, LGPL: 0x6d / 0x4f) and the bit order
+(octets LSB first), the FCS (CRC-16/X-25 as its `crc16_ccitt(.., 0xFFFF) ^ 0xFFFF`), the MPDU / SPDU / LPDU / HFNPDU field
+positions (`mpdu.c`, `spdu.c`, `lpdu.c`, `hfnpdu.c`, `util.c` parse_icao_hex / parse_coordinate), and the ground-station table
+`etc/systable.conf` version 52 (names, frequencies). Values that depend on liquid-dsp (the 120-symbol descrambler sequence,
+the PSK4 / PSK8 Gray maps) were dumped by `tools/ref/hfdl/hfdlref --probe` (dumphfdl's `hfdl.c` with Debian's liquid-dsp
+1.7.0) and are tables in `dec_hfdl.c`. No dumphfdl code is compiled into open705's decoder: the demodulator (matched
+filter, search, channel / frequency estimation from A and T, LLRs, closed-form deinterleaver, Viterbi, line formatting) is
+own work. `tools/ref/hfdl/` builds dumphfdl's physical layer unchanged in a container for the cross-check (`xcheck.sh`);
+libacars (dumphfdl's PDU / ACARS layer) is not packaged in Debian / Ubuntu and was not fetched, so ACARS text is parsed by
+our own code after ARINC 618 (mode, registration, label, block id, message number, flight id) without the BCS check.
