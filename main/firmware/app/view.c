@@ -814,8 +814,10 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
         static int part, parts = HOME3D_PARTS, head3, n3, ph3; static uint32_t sum; static uint8_t live3[MIF_SCOPE_BINS + 1];
         static const struct uiw *w3;
         int done = 0, start = 0, rows2;
+        int need3 = rad_3d_fast ? 1 : fr10 * (int)HOME3D_MS / 10000, lpf = fr10 % speed_t10[sp] ? 0 : fr10 / speed_t10[sp];   /* (frames a surface, frames a line) */
         if (w != w3) { w3 = w; part = 0; }
-        if (!part && f3 >= (rad_3d_fast ? 1 : fr10 * (int)HOME3D_MS / 10000)) {     /* a new surface: 10 a second (fast: every frame) */
+        if (!part && f3 >= need3 && (push || lpf != need3 || f3 >= 2 * need3)) {     /* a new surface: 10 a second (fast: every frame); when a line comes every
+                                                                       * surface, the surface starts with the line (the same glide phase every time) */
             f3 = 0; start = 1;
             parts = rad_3d_fast ? 1 : rad_3d_us <= 30000u ? HOME3D_PARTS : rad_3d_us > 60000u ? 6 : (int)((rad_3d_us + 11999u) / 12000u);   /* (emulator: 64 rows 2 strips, more rows ~12 ms a strip, at most 6) */
             sum = 0;

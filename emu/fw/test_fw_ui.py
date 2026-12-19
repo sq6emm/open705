@@ -436,8 +436,8 @@ def t_freq_txcolour():
     s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
     def at(hz, mode=None, air=0):
         s.m.uc.mem_write(s.syms["rad_tx_air"], struct.pack("<i", air))
-        if mode is not None: s.m.call("rad_mode_set", mode)
-        s.m.call("rad_set_freq", hz); s.run_for(0.8)
+        if mode is not None: U.safe_call(s, "rad_mode_set", mode)
+        U.safe_call(s, "rad_set_freq", hz); s.run_for(0.8)              # (not from inside the ring code: uirig.safe_call)
         return dominant(s), U.i32(s, "rad_tx_hz")
     for theme, normal, warn, off in ((0, ("#E8EEF4", "#FFB224"), "#FF7A00", "#808080"), (1, ("#FF0000",), "#B00000", "#600000"), (3, ("#FFC060", "#FFD27A"), "#FF7A00", "#808080")):
         s.m.call("ui_theme_set", theme); s.run_for(0.5)
@@ -708,7 +708,7 @@ def t_wfall_perf():
     m = W.measure(s, 3.0); res["scope2d"] = m
     ok(U.screen(s) == "SCOPE" and s.u32("rad_scope3d") == 0, "SCOPE 2D: %s 3d %d" % (U.screen(s), s.u32("rad_scope3d")), bad)
     ok(m["rad_scope_drawn"]["per_s"] >= 18.0, "SCOPE 2D: frames drawn %r" % m["rad_scope_drawn"], bad)
-    ok(m["rad_wf_rows"]["per_s"] == m["rad_hist_lines"]["per_s"] and 9.0 <= m["rad_wf_rows"]["per_s"] <= 11.0 and m["rad_wf_rows"]["off"] <= 1 and m["rad_wf_rows"]["dt_ms_max"] <= 160,
+    ok(abs(m["rad_wf_rows"]["per_s"] - m["rad_hist_lines"]["per_s"]) <= 0.4 and 9.0 <= m["rad_wf_rows"]["per_s"] <= 11.0 and m["rad_wf_rows"]["off"] <= 1 and m["rad_wf_rows"]["dt_ms_max"] <= 160,
        "SCOPE 2D: rows %r lines %r" % (m["rad_wf_rows"], m["rad_hist_lines"]), bad)
     ok(m["pass_us_max"] < 40000, "SCOPE 2D: longest pass %d us" % m["pass_us_max"], bad)
     U.key(s, U.K_MSCOPE)

@@ -64,6 +64,23 @@ def i32(s, name, off=0): return struct.unpack("<i", s.m.mem(s.syms[name] + off, 
 def cstr(s, name, n=41): return s.m.mem(s.syms[name], n).split(b"\0")[0].decode(errors="replace")
 def msg(s): return cstr(s, "rad_msg")
 def screen(s): return SC_NAME.get(s.u32("ui_cur"), s.u32("ui_cur"))
+NOT_REENTRANT = ("o705_ring_put", "o705_ring_get", "app_cmd", "api_cmd", "api_stream_get")
+def safe_call(s, name, *args):
+    """s.m.call(name, ...) at a point where the image is not inside the command / stream ring code: a host call made while the
+    stopped CPU is in the middle of o705_ring_put (the application's own command) runs a second ring_put inside the first one and
+    the command is lost or refused (seen 20261219: fw-ui freq_txcolour, `command seq N refused: EINVAL` - a timing accident of where
+    the emulator's run stopped, not a firmware fault: on the radio nothing calls into the application from outside)"""
+    import bisect
+    from unicorn.arm_const import UC_ARM_REG_PC
+    rng = sorted((s.syms[n], n) for n in NOT_REENTRANT if n in s.syms)
+    allsyms = getattr(s, "_sym_sorted", None)
+    if allsyms is None: allsyms = s._sym_sorted = sorted(v for v in s.syms.values() if isinstance(v, int))
+    starts = {a for a, _ in rng}
+    for _ in range(200):
+        pc = s.m.uc.reg_read(UC_ARM_REG_PC); i = bisect.bisect_right(allsyms, pc) - 1
+        if i < 0 or allsyms[i] not in starts: break
+        s.run_for(0.0005)
+    return s.m.call(name, *args)
 def app_log(s):
     n = s.u32("app_log_n")
     return [s.m.mem(s.syms["app_log"] + 96 * (i % 16), 96).split(b"\0")[0].decode(errors="replace") for i in range(max(0, n - 16), n)]
