@@ -3328,3 +3328,19 @@ other agent's; this goes into the next image).
   the waterfall agent makes the 3D cadence deterministic.
 - Suites on 20261218v54: fw-digi 35/35, fw-ui 13/13, fw-input 11/11, fw-settings 11/11, fw-boot 11/11 (final build); fw-mod 9/9, fw-state
   6/6, fw-wlan 22/22, fw-console 5/5, fw-api 8/8 (the build before the DIGI header line).
+
+## 2026-12-19: fw 20261218v55 - decoders group 3: JS8, JTTY (modules), SELCAL, ALE 2G
+
+- Merge of a786af09 (JS8 Normal / Fast / Turbo / Slow, JTTY; the ALE Gray-code fix; HFDL staged, not built) with the JS8 and JTTY
+  decoder cores as modules JS8 / JTTY (main/modules/js8, jtty: js8dec / js8msg / jtty* + digi_math / digi_fft compiled in); the
+  library's period glue stays resident and calls them through digi_js8_core() / digi_jtty_core() (-DDIGI_CORE_IN_MODULES in the
+  firmware; host builds use the linked core: the host tests unchanged). docs/MODULES.md 7.
+- SELCAL and ALE (digi_x.h; dec_selcal.c / dec_ale.c moved from xstage/hf to src/modes, registered in dec_x.c) run through dg_dec.c:
+  DG_SELCAL 22 / DG_ALE 23, picker tiles (3 pages), BAND steps through the NAT SELCAL / amateur ALE channel lists. New fw-dec tests
+  hf_iface, selcal, ale_call, ale_amd on fixtures from the host generators (test_hf selcal_files / ale_files). NOTICE: "ALE preamble
+  values / second-half inversion as gr-ale (GPL-3)".
+- fw-mod: list expects JS8 / JTTY; clients: JS8 loads (83 ms), JTTY (33 ms), a switch puts the other one.
+- Goldens regenerated on purpose: digi_picker ("MORE 1/3"), main_10ghz, main_999ghz, main_night, scope_3d (3D frame phase).
+- Resident 76 % (1 597 960 B); .fwm 2 112 633 B.
+- Suites on 20261218v55: fw-dec3 6/6, fw-jtty 3/3, fw-dec 13/13, fw-digi 35/35, fw-ui 13/13 (after the goldens), fw-input 11/11,
+  fw-boot 11/11, fw-mod 9/9 (after list / clients), fw-settings 11/11.

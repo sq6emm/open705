@@ -35,8 +35,10 @@ uint32_t dgv_q65_puts;                      /* (tests) SETTINGS_PUT dgq65 sent *
 int dgv_running;                            /* (tests) */
 uint32_t dgv_lines_taken, dgv_wf_taken;     /* (tests) */
 
+int dgv_js8;                                /* JS8 dg_start sub (20261218 group 3): 0 Normal, 1 Fast, 2 Turbo, 3 Slow; the header label tapped = next */
+static const char *const js8_sub[4] = { "Normal", "Fast", "Turbo", "Slow" };
 static const char *const mname[DG_NMODES] = { "OFF", "FT8", "FT4", "WSPR", "JT4", "PI4", "Q65", "CW", "OLIVIA", "CONTESTIA", "MFSK", "DSC", "POCSAG", "AX.25",
-                                              "RTTY", "NAVTEX", "ACARS", "PSK31", "SSTV", "WEFAX" };
+                                              "RTTY", "NAVTEX", "ACARS", "PSK31", "SSTV", "WEFAX", "JS8", "JTTY", "SELCAL", "ALE" };
 /* 20261218 (decoders agent 2): the continuous decoders' submodes (dg.h): the header label tapped = the next one, held = the previous */
 static uint8_t dgv_sub[DG_NMODES];
 static const char *const oli_sub[5] = { "8/250", "16/500", "32/1000", "8/500", "16/1000" }, *const mfsk_sub[2] = { "16", "32" };
@@ -50,7 +52,7 @@ int dgv_psk = 0;                                  /* PSK sub: 0 PSK31, 1 PSK63, 
 static const char *const psk_rate[3] = { "31", "63", "125" };
 static int dg_chan;                               /* NAVTEX / ACARS / WEFAX: the channel in use (dg_chan_dial) */
 static int is_chan(int m) { return m == DG_NAVTEX || m == DG_ACARS || m == DG_WEFAX; }
-static int sub_of(int m) { return m == DG_Q65 ? dgv_q65 : m == DG_RTTY ? dgv_rtty : m == DG_NAVTEX ? dgv_navtex : m == DG_PSK31 ? dgv_psk : m == DG_CW ? (dgv_cweng ? DG_CW_CLASSIC : DG_CW_NEURAL) :
+static int sub_of(int m) { return m == DG_Q65 ? dgv_q65 : m == DG_RTTY ? dgv_rtty : m == DG_NAVTEX ? dgv_navtex : m == DG_PSK31 ? dgv_psk : m == DG_JS8 ? dgv_js8 : m == DG_CW ? (dgv_cweng ? DG_CW_CLASSIC : DG_CW_NEURAL) :
                                   m == DG_SSTV ? (rad_mode == MIF_LSB ? DG_SSTV_LSB : 0) : DG_IS_X(m) ? 0 : dgv_sub[m]; }   /* (SSTV below 10 MHz: LSB; Olivia etc.: dgv_sub) */
 static uint32_t chan_hz(int m, int i) { uint32_t c = dg_chan_dial(m, i); return !c ? 0 : m == DG_NAVTEX ? dg_navtex_dial(c) : m == DG_WEFAX ? dg_wefax_dial(c) : c; }
 static void sub_text(char *o, int cap, int m)     /* the header label of a decoder with its choice */
@@ -62,6 +64,7 @@ static void sub_text(char *o, int cap, int m)     /* the header label of a decod
     else if (m == DG_RTTY) snprintf_(o, cap, "RTTY-%s%s", rp[dgv_rtty & 3], dgv_rtty & 8 ? "R" : "");
     else if (m == DG_NAVTEX) snprintf_(o, cap, "%s", dgv_navtex ? "SITOR-B" : "NAVTEX");
     else if (m == DG_PSK31) snprintf_(o, cap, "PSK%s", psk_rate[dgv_psk % 3]);
+    else if (m == DG_JS8) snprintf_(o, cap, "JS8-%s", js8_sub[dgv_js8 & 3]);
     else snprintf_(o, cap, "%s", mname[m]);
 }
 int dgv_ntiles(void) { return DG_NMODES - DG_FT8; }
@@ -206,9 +209,16 @@ static void restart(void) { if (dgv_running) dg_stop(); dgv_running = 0; run(); 
 int dgv_action(int a, int arg)
 {
     switch (a) {
-    case A_DG_MODE:                         /* arg 0: MODE key; 1 / 2: the header label tapped / held (Q65: submode / period) */
+    case A_DG_MODE:                         /* arg 0: MODE key; 1 / 2: the header label tapped / held (Q65: submode / period; JS8: next submode) */
         if (dg_mode_cur == DG_Q65 && (arg == 1 || arg == 2)) { q65_set(arg == 1 ? q65_next_sub(dgv_q65) : q65_next_per(dgv_q65), 1); return 1; }
         if (dg_mode_cur == DG_CW && arg == 2) { cw_set(!dgv_cweng, 1); return 1; }    /* (tools/cwnn) the label held: neural <-> classic (tapped: the picker) */
+        if (dg_mode_cur == DG_JS8 && (arg == 1 || arg == 2)) {          /* (20261218 group 3) Normal -> Fast -> Turbo -> Slow, the dial kept */
+            dgv_js8 = (dgv_js8 + 1) & 3;
+            if (dgv_running) { dg_stop(); dgv_running = 0; run(); }
+            rad_say("JS8 %s (tap: the next submode)", js8_sub[dgv_js8]);
+            rad_ui_mark();
+            return 1;
+        }
         if (arg == 3 && dg_mode_cur == DG_Q65) { ui_action(A_SHEET, SC_DGSUB, 0); return 1; }   /* v27: the key held in Q65 = the submode picker */
         if (nsubs(dg_mode_cur) && (arg == 1 || arg == 2)) {        /* 20261218: Olivia / Contestia / MFSK: tap = the next submode, hold = the previous */
             int n = nsubs(dg_mode_cur); char t[24];
@@ -318,6 +328,10 @@ int dgv_bind(int b, int arg, char *o, int cap)
         else if (m == DG_PSK31) snprintf_(o, cap, "PSK|%s", psk_rate[dgv_psk % 3]);
         else if (m == DG_SSTV) snprintf_(o, cap, "SSTV|picture");
         else if (m == DG_WEFAX) snprintf_(o, cap, "WEFAX|weather fax");
+        else if (m == DG_JS8) snprintf_(o, cap, "JS8|%s", js8_sub[dgv_js8 & 3]);
+        else if (m == DG_JTTY) snprintf_(o, cap, "JTTY|keyboard");
+        else if (m == DG_SELCAL) snprintf_(o, cap, "SELCAL|aviation");
+        else if (m == DG_ALE) snprintf_(o, cap, "ALE|2G");
         else snprintf_(o, cap, "%s", mname[m]);
         return m == dg_mode_cur ? 1 : i == rad_sel ? 2 : 0; }
     case B_DGSUB: {                         /* v27: DGSUB tile arg: "Q65|30D"; state 1 in use, 2 selected; a choice the library refuses: "-" */
@@ -344,7 +358,7 @@ int dgv_bind(int b, int arg, char *o, int cap)
         if (!dgv_running) return 0;
         if (st.state == DG_ST_FAULT) snprintf_(o, cap, "decoder fault");
         else if (st.state == DG_ST_WAIT_IQ && api_time_ms() - dgv_t_start > 3000u) snprintf_(o, cap, "no signal path (IQ)");
-        else if (st.state == DG_ST_WAIT_TIME && dg_mode_cur >= DG_FT8 && dg_mode_cur <= DG_Q65 && api_time_ms() - dgv_t_start > 3000u) snprintf_(o, cap, "no time sync");   /* (only the period decoders need UTC: CW and the stream decoders run without it) */
+        else if (st.state == DG_ST_WAIT_TIME && ((dg_mode_cur >= DG_FT8 && dg_mode_cur <= DG_Q65) || dg_mode_cur == DG_JS8) && api_time_ms() - dgv_t_start > 3000u) snprintf_(o, cap, "no time sync");   /* (only the period decoders need UTC: CW and the stream decoders run without it) */
         return o[0] != 0; }
     case B_DG_UTC: {
         static const char *const sc[5] = { "--", "RTC", "MAN", "DEC", "GPS" };

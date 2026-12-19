@@ -3,6 +3,7 @@
  *   digi [stat]                 state, mode, UTC source, stream, decoder statistics, CPU
  *   digi <mode> [sub]           ft8 [profile 0..3] | ft4 | wspr | jt4 [A..G] | pi4 | q65 [15|30|60][A..E] | cw [neural|classic]
  *                               | rtty [0..3 +8] | navtex [0|1] | acars | psk31 [0..2] | sstv [16 = LSB] | wefax [0|1 = IOC 288] (20261218, dgx.h)
+ *                               | js8 [0..3] | jtty | selcal | ale (20261219: group 3; JS8 / JTTY cores are modules)
  *   digi off                    decoder off, IQ stream closed
  *   digi lines [n]              the newest n (default 10) decoded lines
  *   digi msgs                   (20261218) the NAVTEX message list (id, subject, characters, errors, times seen, age)
@@ -170,6 +171,6 @@ int dg_console(const char *args, char *o, int cap)
         dg_g.inject = eq(w2, "guard") ? 2u : 1u;
         return dg_fmt(o, cap, "digi: inject %s at the next pass", dg_g.inject == 2u ? "guard" : "fault");
     }
-    return dg_fmt(o, cap, "usage: digi [stat] | ft8 [0..3] | ft4 | wspr | jt4 [a..g] | pi4 | q65 [15|30|60][a..e] | cw | rtty [0..3 +8] | navtex [0|1] | acars | psk31 [0..2] | sstv [16] | wefax [0|1] | off | lines [n] | msgs |\n"
+    return dg_fmt(o, cap, "usage: digi [stat] | ft8 [0..3] | ft4 | wspr | jt4 [a..g] | pi4 | q65 [15|30|60][a..e] | cw | rtty [0..3 +8] | navtex [0|1] | acars | psk31 [0..2] | sstv [16] | wefax [0|1] | js8 [0..3] | jtty | selcal | ale | off | lines [n] | msgs |\n"
                           "usage: digi dial <hz> | budget <us> | servo on|off | wf on|off | inject fault|guard");
 }

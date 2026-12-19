@@ -22,6 +22,7 @@ TESTS = {}
 def test(f): TESTS[f.__name__[2:]] = f; return f
 ok = tb.ok
 DG_OLIVIA, DG_CONTESTIA, DG_MFSK, DG_DSC, DG_POCSAG, DG_AX25 = 8, 9, 10, 11, 12, 13
+DG_SELCAL, DG_ALE = 22, 23          # (20261219: the digi_x.h HF decoders through dg_dec.c, after JS8 20 / JTTY 21)
 
 
 def fixtures():
@@ -133,6 +134,30 @@ def t_dsc_vhf(): """DSC VHF ch 70 (the FM channel's IQ, 1200 Bd AFSK, CNR 14 dB,
 def t_pocsag(): """POCSAG 1200 Bd from the FM channel's IQ (CNR 14 dB, -150 Hz): a numeric and an alphanumeric page"""; return run_fixture("pocsag1200")
 @test
 def t_ax25(): """AX.25 1200 AFSK from the FM channel's IQ (CNR 15 dB, +1200 Hz Doppler: the line shows df+1.. Hz)"""; return run_fixture("ax25")
+
+
+@test
+def t_hf_iface():
+    """20261219 (decoders group 3, SELCAL / ALE wired): dg_start SELCAL / ALE sub 0 taken, sub 1 refused; their channel lists
+    (dg_dec_dial: SELCAL NAT 2899 .. 13306 kHz, ALE 3596 .. 28146 kHz, BAND steps through them); `digi selcal` / `digi ale` start"""
+    s = tb.session(); bad = []; c = s.m.call
+    def st(m, sub): r = c("dg_start", m, sub); return r - (1 << 32) if r >> 31 else r
+    ok(st(DG_SELCAL, 0) == 0 and st(DG_SELCAL, 1) != 0, "selcal subs", bad)
+    ok(st(DG_ALE, 0) == 0 and st(DG_ALE, 1) != 0, "ale subs", bad)
+    ok(c("dg_dec_dial", DG_SELCAL, 0, 1) == 5598000 and c("dg_dec_dial", DG_SELCAL, 0, 6) == 0, "selcal dials", bad)
+    ok(c("dg_dec_dial", DG_ALE, 0, 3) == 14109000 and c("dg_dec_dial", DG_ALE, 0, 8) == 0, "ale dials", bad)
+    res = D.console(s, "digi selcal", "digi ale", "digi off")
+    ok("digi: start selcal sub 0: 0" in res["digi selcal"] and "digi: start ale sub 0: 0" in res["digi ale"], "console %s" % res, bad)
+    tb.common(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_selcal(): """SELCAL (host generator test_hf selcal_files): the call AB-CD at 0 dB per tone in 2500 Hz"""; return run_fixture("selcal")
+@test
+def t_ale_call(): """ALE 2G (host generator test_hf ale_files, the gr-ale-checked encoder): an individual call, +20 dB"""; return run_fixture("ale_call")
+@test
+def t_ale_amd(): """ALE 2G: a call with an AMD text message, +20 dB"""; return run_fixture("ale_amd")
 
 
 @test

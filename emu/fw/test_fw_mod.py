@@ -121,7 +121,7 @@ def t_list():
     s = session(); bad = []
     d, hd, out = mlist(s)
     ok(hd and hd[1] == "1" and hd[2] == "0" and hd[3] == "20010000" and hd[4] == "20100000" and hd[6] == "ok", "header %r" % out[:300], bad)
-    ok(set(d) == {"MODTEST", "MODDEP", "CWNN", "FDV"}, "modules %s" % list(d), bad)
+    ok(set(d) == {"MODTEST", "MODDEP", "CWNN", "FDV", "JS8", "JTTY"}, "modules %s" % list(d), bad)   # (20261219 v55: + JS8, JTTY, decoders group 3)
     ok(all(v["state"] == "idle" and v["users"] == 0 and v["stored"] > 0 for v in d.values()), "states %s" % d, bad)
     alive(s, bad); tc.clean(s, bad); tb.common(s, bad)
     return dict(passed=not bad, bad=bad, free_k=int(hd[5]) if hd else None)
@@ -301,7 +301,8 @@ def t_deps():
 @test
 def t_clients():
     """the migrated features: dg_start(CW, neural) -> CWNN loaded and used (1 user), dg_stop -> unloaded; the classic CW engine does
-    not load it; fdv_start(700D) -> FDV loaded (1 user), the engine open, fdv_stop -> unloaded"""
+    not load it; fdv_start(700D) -> FDV loaded (1 user), the engine open, fdv_stop -> unloaded; 20261219 (v55): dg_start(JS8) -> JS8
+    loaded (1 user), switching to JTTY -> JS8 put, JTTY loaded, dg_stop -> both idle"""
     s = session(); bad = []; res = {}
     ok(s.m.call("dg_start", 7, 0) == 0, "dg_start CW", bad)
     d, hd = wait_state(s, "CWNN", ("ready", "refused"), 5.0)
@@ -327,6 +328,19 @@ def t_clients():
     s.m.call("fdv_stop")
     d, hd = wait_state(s, "FDV", ("idle",), 1.0)
     ok(d.get("FDV", {}).get("state") == "idle", "FDV after fdv_stop %s" % d.get("FDV"), bad)
+    ok(s.m.call("dg_start", 20, 0) == 0, "dg_start JS8", bad)
+    d, hd = wait_state(s, "JS8", ("ready", "refused"), 5.0)
+    s.run_for(0.2); d, hd, _ = mlist(s)
+    ok(d.get("JS8", {}).get("state") == "ready" and d["JS8"]["users"] == 1, "JS8 with JS8 on %s" % d.get("JS8"), bad)
+    res["js8_load_ms"] = d.get("JS8", {}).get("load_ms")
+    ok(s.m.call("dg_start", 21, 0) == 0, "dg_start JTTY", bad)
+    d, hd = wait_state(s, "JTTY", ("ready", "refused"), 5.0)
+    s.run_for(0.2); d, hd, _ = mlist(s)
+    ok(d.get("JTTY", {}).get("state") == "ready" and d["JTTY"]["users"] == 1 and d.get("JS8", {}).get("users") == 0, "JTTY on, JS8 put: %s %s" % (d.get("JTTY"), d.get("JS8")), bad)
+    res["jtty_load_ms"] = d.get("JTTY", {}).get("load_ms")
+    s.m.call("dg_stop")
+    d, hd = wait_state(s, "JTTY", ("idle",), 1.0)
+    ok(d.get("JTTY", {}).get("state") == "idle", "JTTY after dg_stop %s" % d.get("JTTY"), bad)
     log = s.ram_log()
     ok("digi: cw on (its module is loaded)" in log and "module FDV loaded" in log, "log %s" % log[-900:], bad)
     alive(s, bad); tc.clean(s, bad); tb.common(s, bad)
