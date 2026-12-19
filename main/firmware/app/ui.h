@@ -123,7 +123,7 @@ enum { B_NONE, B_TEXT, B_MODE, B_MODE_SUB, B_FILTER, B_FIL_SUB, B_AGC, B_PAMP, B
        B_HOME, B_MSG, B_SMETER, B_MUTE, B_NB, B_NR, B_PRE, B_ATT, B_SCOPE_ON, B_3D, B_NIGHT, B_ON, B_SELBAND,
        B_MENU_TILE, B_MENU_PATH, B_EDIT_NAME, B_EDIT_VALUE, B_EDIT_HELP, B_SAVED, B_DSP_OWN, B_VDPA, B_IIN, B_KNOB, B_POP_NAME, B_POP_VALUE, B_POP_LEVEL, B_TX,
        B_FN_TILE, B_MPOP_TITLE, B_MPOP_NAME, B_MPOP_VALUE, B_DG_MODE, B_DG_FREQ, B_DG_INFO, B_DG_UTC,
-       B_KBD_KEY, B_KBD_TEXT, B_KBD_COUNT, B_KBD_SHIFT, B_KBD_PAGE, B_KBD_SHOW, B_FILW, B_BATT, B_TXPWR, B_SCOPE_TICK, B_MODETILE, B_FILTILE, B_BANDSHEET, B_VFOIND, B_DGTILE, B_DGSUB, B_XVTR_TXD, B_DGPAGE, B_DATV_FREQ, B_DATV_SVC, B_DATV_LOCK, B_DATV_SR, B_DATV_FEC, B_DATV_INFO, B_DATV_STAT, B_N };   /* (20261219: B_DATV_* the DATV screen) */   /* (B_VD = "vin": the DC jack; B_VDPA = "vd": the PA supply; v04: B_KBD_* the keyboard, menu.c) */
+       B_KBD_KEY, B_KBD_TEXT, B_KBD_COUNT, B_KBD_SHIFT, B_KBD_PAGE, B_KBD_SHOW, B_FILW, B_BATT, B_TXPWR, B_SCOPE_TICK, B_MODETILE, B_FILTILE, B_BANDSHEET, B_VFOIND, B_DGTILE, B_DGSUB, B_XVTR_TXD, B_DGPAGE, B_DATV_FREQ, B_DATV_SVC, B_DATV_LOCK, B_DATV_SR, B_DATV_FEC, B_DATV_INFO, B_DATV_STAT, B_RDS, B_N };   /* (20261219: B_DATV_* the DATV screen) */   /* (B_VD = "vin": the DC jack; B_VDPA = "vd": the PA supply; v04: B_KBD_* the keyboard, menu.c) */
 
 /* the renderer (m_radio_view.c) */
 void ui_draw_widget(const struct uiw *w, int full);  /* full: whatever it showed before */

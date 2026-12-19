@@ -79,6 +79,7 @@ fw-ext|scripts/dk.sh t-fw-ext python3 -u emu/fw/test_fw_ext.py
 fw-wlan|scripts/dk.sh t-fw-wlan python3 -u emu/fw/test_fw_wlan.py
 fw-bt|scripts/dk.sh t-fw-bt python3 -u emu/fw/test_fw_bt.py
 fw-datv|main/datv/video_tools/streams.sh && scripts/dk.sh t-fw-datv python3 -u emu/fw/test_fw_datv.py
+fw-rds|scripts/dk.sh t-fw-rds python3 -u emu/fw/test_fw_rds.py
 fw-platform|scripts/dk.sh t-fw-platform python3 -u emu/fw/test_fw_platform.py
 fw-time|scripts/dk.sh t-fw-time python3 -u emu/fw/test_fw_time.py
 fw-iq|scripts/dk.sh t-fw-iq python3 -u emu/fw/test_fw_iq.py

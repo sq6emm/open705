@@ -94,6 +94,11 @@ for g in audio ovf smeter robust budget; do
     $PY "$HERE/tools/wfmcheck.py" --group $g --run "$OUT/sharc_run_iq" --image "$RX/dsp_rx_ic553.bin"; step wfm_$g $?
 done
 
+echo "== 8d RDS in WFM (FPGA OWN19: the RDS baseband on DFR_RXIF): own RDS encoder -> DFR_RXIF -> WFM + IQ stream mode 2 -> main/digi RDS decoder; budget (tools/rdscheck.py)"
+for g in decode budget; do
+    $PY "$HERE/tools/rdscheck.py" --group $g --run "$OUT/sharc_run_iq" --image "$RX/dsp_rx_ic553.bin"; step rds_$g $?
+done
+
 echo "== 9 dsp_rx pin state after init, as the runner sees it (tools/pincheck.py; SCHEMATIC_AUDIT.md items 1-4); dsp_trx / dsp_conv / dsp_trxconv where it applies; group conv = the converter routine waveform"
 VAR="--variant dsp_trx=$RX/dsp_trx_ic553.bin --variant dsp_conv=$RX/dsp_conv_ic553.bin --variant dsp_trxconv=$RX/dsp_trxconv_ic553.bin"
 for g in kernel static flags handover audio audio18 conv; do

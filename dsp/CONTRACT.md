@@ -510,6 +510,8 @@ section 9 holds.
 - Receiver on = word 00 bit 22; hold zeroes the input and the AGC state, release 10 ms silence + 10 ms fade-in;
   a change of filter class starts the filters from rest; the low 8 bits of the FPGA's words are masked (side
   channels); WFM (mode 0F) takes its audio from DFR_WFM (SPORT4 B) and its meter from the FPGA's level number.
+  20261218 (FPGA OWN19T): in WFM the FPGA puts the RDS subcarrier at baseband on DFR_RXIF instead of the receiver IQ; the program
+  is unchanged, its IQ stream (mode 2) carries it to the CPU's RDS decoder (`tools/rdscheck.py`, `docs/WFM_RDS.md`).
 
 ### 9.3 Transmit (dsp_trx, SIMULATION ONLY)
 

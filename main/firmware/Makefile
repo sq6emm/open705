@@ -47,6 +47,7 @@ DATV_OBJS := $(B)/datv/dvbs_rx.o $(B)/datv/dvbs_fec.o $(B)/datv/ts.o     # main/
 .DEFAULT_GOAL := all
 H264_DIR := ../h264
 include ../h264/h264.mk
+DGOBJS += $(B)/dg/dg_rds.o     # 20261218v33: the RDS decoder (WFM)
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
 VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel
@@ -78,7 +79,7 @@ clean:
 # the built-in images (main/firmware/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
 imgcheck:
 	@python3 images/imgcheck.py
-$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN18T.RBF images/O705RX25S.LDR
+$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN19T.RBF images/O705RX25U.LDR
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
 .PHONY: imgcheck

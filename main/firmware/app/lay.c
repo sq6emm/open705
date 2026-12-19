@@ -6,6 +6,7 @@
  * the physical keys use the same actions with fixed bindings (m_radio_ui.c). RECEIVE ONLY: action tx only says "TX disabled". */
 #include "ui.h"
 #include "ui_builtin.h"
+#include "dg.h"                                    /* (20261218v33: B_RDS, dg_rds_line) */
 
 struct uiscr ui_scr[SC_N];
 const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "DATV" };
@@ -37,7 +38,7 @@ static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", 
     "menu.tile", "menu.path", "edit.name", "edit.value", "edit.help", "saved", "dsp.own", "vd", "iin", "knob", "pop.name", "pop.value", "pop.level", "tx",
     "fn.tile", "mpop.title", "mpop.name", "mpop.value", "dg.mode", "dg.freq", "dg.info", "dg.utc",
     "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show",
-    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "datv.freq", "datv.svc", "datv.lock", "datv.sr", "datv.fec", "datv.info", "datv.stat" };
+    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "datv.freq", "datv.svc", "datv.lock", "datv.sr", "datv.fec", "datv.info", "datv.stat", "rds" };
 const char *ui_action_name(int a) { return a >= 0 && a < A_N ? act_name[a] : "?"; }
 
 uint16_t ui_col(int32_t c) { return c & UI_RGB ? (uint16_t)c : c >= 0 && c < K_N ? ui_pal[c] : ui_pal[K_BG]; }
@@ -525,6 +526,12 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         if (rad_xfc) n += snprintf_(o + n, cap - n, "%sXFC", n ? "  " : "");
         if (xvtr_act >= 0) n += snprintf_(o + n, cap - n, "%sTRV %s", n ? "  " : "", ui_xv[xvtr_act].name);   /* 20261218v30: the TRV band in use */
         return 0;
+    }
+    case B_RDS: {   /* 20261218v33 (home screen B): RDS in WFM on the rows of vfo.ind (rds:0) and msg (rds:1); their own text comes first */
+        int st = ui_bind_text(arg ? B_MSG : B_VFOIND, 0, o, cap);
+        if (o[0] || rad_mode != MIF_WFM || !rad_on) return st;
+        dg_rds_line(arg, o, cap);
+        return st;
     }
     case B_BANDSHEET:                                                                         /* "40m|7.074 USB"; state 1 in use, 2 selected */
         if (arg >= 0 && arg < RAD_NBAND) {

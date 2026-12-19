@@ -1095,17 +1095,17 @@ int mb_adcreplay_send(unsigned k, int test)
 /* a7553815: DCCLK1 = 64.512 MHz / 56 = 1.152 MHz, DCCLK2 / 21 = 3.072 MHz - OWN18 / OWN18T's reset default (fpga/DATASHEET_CHECK.md
  * items 9..10: TPS62110 0.8 .. 1.4 MHz, ADP2370 0.8 .. 1.6 MHz, TPS62300 2.65 .. 3.35 MHz) */
 int mb_dcdc_ok(uint32_t w) { return w == 0xA7000000u || w == 0xA7AA0000u || w == 0xA7553615u || w == 0xA7553815u; }
-/* FPGA OWN17 / OWN17T / OWN18 / OWN18T set the ADC up themselves (no ICOM priming) */
+/* FPGA OWN17 / OWN17T / OWN18 / OWN18T / OWN19T (20261218v33) set the ADC up themselves (no ICOM priming) */
 int mb_fpga_sets_adc(void)
 {
     uint32_t c = mb_fpga_crc();
-    return mb_fpga_src() && (c == 0x694B048Fu || c == 0xB8AD1A72u || c == 0x047E888Du || c == 0x1B367EA5u);
+    return mb_fpga_src() && (c == 0x694B048Fu || c == 0xB8AD1A72u || c == 0x047E888Du || c == 0x1B367EA5u || c == 0xDE6D816Bu);
 }
-/* the A7 word the running own image starts with: OWN18 / OWN18T a7553815 (clocks from reset), older own images a7553615 */
+/* the A7 word the running own image starts with: OWN18 / OWN18T / OWN19T a7553815 (clocks from reset), older own images a7553615 */
 uint32_t mb_dcdc_default(void)
 {
     uint32_t c = mb_fpga_crc();
-    return c == 0x047E888Du || c == 0x1B367EA5u ? 0xA7553815u : 0xA7553615u;
+    return c == 0x047E888Du || c == 0x1B367EA5u || c == 0xDE6D816Bu ? 0xA7553815u : 0xA7553615u;
 }
 int mb_dcdc_send(uint32_t w)
 {

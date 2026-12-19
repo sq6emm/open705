@@ -20,6 +20,7 @@
  *     p:PERIOD_MS:DB[:WIDTH]    impulses of amplitude DB on I, every PERIOD_MS, WIDTH samples wide (default 1)
  *     l:HZ:DB   r:HZ:DB         real tone on the L slot only / the R slot only (HZ 0 = DC)
  *     ln:DB     rn:DB           real white Gaussian noise (rms DB) on the L / R slot only
+ *     file:PATH               (26R) float32 LE pairs (I, Q) per 48 kHz frame from a file (I on the R slot, Q on L), 0 after its end
  *     e:DB:TAU_MS               (23Y) a decaying step on the R slot: DB x exp(-(t - T0) / TAU) from T0 of its @T0[:T1] window on
  *                               (a mic-bias / supply step through a coupling capacitor; the word clips at full scale as the ADC)
  * Low byte of the words (the FPGA's side channels; the sample bits above are masked to 24 bit as before):
@@ -49,6 +50,8 @@
 #define STIM_NETS 16
 struct iq_comp { int net; char kind; double a, f1, f2, off, t0, t1; uint64_t rng; };
 static struct iq_comp iq_c[IQ_MAX];
+static float *stim_file[IQ_MAX];            /* (26R) file: components, (I, Q) float pairs per frame */
+static uint64_t stim_file_n[IQ_MAX];
 static int iq_n;
 static uint64_t stim_k[STIM_NETS];          /* words handed out per net */
 static uint64_t stim_first[STIM_NETS];      /* core cycle of the first word + 1 */
@@ -88,6 +91,14 @@ static void stim_parse(int net, const char *spec)
         else if (!strncmp(p, "sc:", 3)) c->kind = 'Z';     /* (22) sc:HZ:DB:FS  OWN15 wide-scope link on nets 6 (SP3A) and 9 (SP4B R) */
         else if (!strncmp(p, "lv:", 3)) c->kind = 'V';
         else if (!strncmp(p, "lw:", 3)) c->kind = 'W';
+        else if (!strncmp(p, "file:", 5)) {      /* (26R) file:PATH  float32 LE (I, Q) per 48 kHz frame, added (I on R, Q on L); 0 after its end */
+            FILE *fp = fopen(p + 5, "rb"); long nb;
+            if (!fp) { perror(p + 5); exit(2); }
+            fseek(fp, 0, SEEK_END); nb = ftell(fp); fseek(fp, 0, SEEK_SET);
+            stim_file[iq_n] = malloc((size_t)nb + 8); stim_file_n[iq_n] = (uint64_t)nb / 8u;
+            if (fread(stim_file[iq_n], 1, (size_t)nb, fp) != (size_t)nb) { perror(p + 5); exit(2); }
+            fclose(fp); c->kind = 'F'; iq_n++; continue;
+        }
         else if (!strncmp(p, "t:", 2) || !strncmp(p, "n:", 2) || !strncmp(p, "p:", 2) ||
                  !strncmp(p, "l:", 2) || !strncmp(p, "r:", 2) || !strncmp(p, "y:", 2) || !strncmp(p, "e:", 2)) c->kind = p[0];
         else { fprintf(stderr, "bad stimulus kind %s\n", p); exit(2); }
@@ -182,6 +193,7 @@ static int stim_rx(int net, uint32_t *w)
                 if (c->kind == 'V') stim_lb[net] = b; else stim_rb[net] = b;
                 continue;
             }
+            if (c->kind == 'F') { if (k < stim_file_n[i]) { r += stim_file[i][2 * k]; l += stim_file[i][2 * k + 1]; } continue; }
             if (c->kind == 'y') {               /* y:HZ  low byte 0xFF of both words while cos(2 pi HZ t) > 0, else 0 (ICOM's FPGA side channel) */
                 if (t >= c->t0 && t < c->t1 && cos(2 * M_PI * c->f1 * t) > 0) stim_lb[net] = stim_rb[net] = 0xFF;
                 continue;
