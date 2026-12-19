@@ -44,7 +44,7 @@ wd_cmd:                         # from ext_cmd (dsp_rx.asm): a 7E word, R4 = its
     R5 = 0x58
     COMP(R4, R5)
     IF EQ JUMP wd_tx
-    RTS
+    JUMP tn_cmd                 # (25W) any other sub-function: the receive tone squelch 7E 0B (src/tone.inc; it returns for the rest)
 wd_rx:
     R4 = LSHIFT R3 BY -8
     R5 = 3

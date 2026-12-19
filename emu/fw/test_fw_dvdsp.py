@@ -103,7 +103,7 @@ def dbg_word(b, a):
     """OWN21E's debug block (dbg_port.v) as far as dvdsp.c reads it: ID, VERSION, route, MCLK, the DV boot words 50..59"""
     fb, buf, sp = b.dspfpga, b.dvbuf, b.dvdsp.spi
     if a == 0: return 0x705DF0D1
-    if a == 1: return 0x46441608
+    if a == 1: return 0x46441708                     # OWN22A (OWN21E 46441608)
     if a == 4: return fb.mux & 3
     if a == 14: return int(fb.now() * 12288000) & 0xFFFFFFFF
     if a == 50: return sp["fetched"] & 0xFFFFFFFF

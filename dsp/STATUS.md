@@ -3,6 +3,20 @@
 Offline only. Nothing has run on a radio. Details: `README.md` (tools, results), `CONTRACT.md`
 (firmware-main against the programs, hardware unknowns).
 
+## 2026-12-18: the receive tone squelch (PMR446, FM repeaters), images 25Y / 25Z
+
+- 25Y (dsp_trxconv, the product image) / 25Z (dsp_trx) = 25U / 25V + extension word `7E 0B hh ll` (CONTRACT.md section 7): in FM the
+  speaker and headset receive gates open only on the selected CTCSS tone (ICOM's tone index 0..50) or DCS code (normal / inverted);
+  class-A bits 8 / 9 = active / matched. `src/tone.inc` (tn_cmd, the detector in tone_rx, tn_gate / tn_btg); two call sites in
+  dsp_rx.asm, one in board.inc bt_out. Kind 0 = 25U's audio bit for bit (tonecheck tsql).
+- Model only (`tools/tonecheck.py` tsql / dcs / tsqlbudget, new runner stimuli `f2:` and `dcs:` in src/iq_hook.h): CTCSS open 170..335 ms,
+  close 340..525 ms; DCS open ~435 ms, close ~450 ms; adjacent EIA tones, the other DCS polarity / code, voice, noise stay closed;
+  +20 instructions a frame. Not verified on a radio; the DCS receive polarity follows our encoder's sign (tx_dtcs), not checked
+  against another make's radio.
+- 7E 0B is decoded inside ext_cmd's own sub-function branch (no extra instruction for any other command word): a CALL for every
+  word moved when words took effect in dsp_trxconv and broke btcheck same (25M vs the sources, net 2, 1-LSB USB AF). 25Y 130928 bytes
+  crc32 13d561be, 25Z 130928 bytes crc32 2c67f8fe.
+
 ## 2026-12-18: the 0x18 codec board variant, images 25U / 25V
 
 - A friend's IC-705 on release v0.3 (IF-DSP 25S) had no sound at all from the speaker; everything else worked. ICOM's program

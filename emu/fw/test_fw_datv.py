@@ -28,24 +28,9 @@ BUF = 0x206F1000                                  # TS packets: 0x206F1000..0x20
 STREAMS = {"a": (320, 240, 15), "b": (352, 288, 25), "c": (320, 240, 15), "d": (320, 240, 15), "e": (352, 288, 25)}
 
 
-def vcall(s, fn, *args):
-    """s.m.call with the VFP / NEON registers and FPSCR kept. The rig's call (emu/svcemu.py) saves only the core registers: the main
-    loop is stopped at any instruction, possibly inside the DVB-S receiver's float code (softfp: values live in d0-d31), and a
-    called function that uses VFP (the receiver's stats, the video module) would clobber them - the receiver then runs on NaNs and
-    never locks again (seen 2026-12-19: lock lost for good at 1.4 / 1.6 / 2.6 s depending on the code layout). The firmware never
-    calls those functions from inside another one, so this is a property of the test rig only."""
-    from unicorn.arm_const import UC_ARM_REG_D0, UC_ARM_REG_FPSCR
-    uc = s.m.uc
-    saved = [uc.reg_read(UC_ARM_REG_D0 + i) for i in range(32)]; fpscr = uc.reg_read(UC_ARM_REG_FPSCR)
-    try: return s.m.call(fn, *args)
-    finally:
-        for i in range(32): uc.reg_write(UC_ARM_REG_D0 + i, saved[i])
-        uc.reg_write(UC_ARM_REG_FPSCR, fpscr)
-
-
 def dcon(s, args=""):
     s.m.uc.mem_write(SCR, args.encode() + b"\0")
-    vcall(s, "datv_console", SCR, SCR + 0x100, 3000)
+    s.m.call("datv_console", SCR, SCR + 0x100, 3000)
     return s.m.mem(SCR + 0x100, 3000).split(b"\0")[0].decode(errors="replace")
 
 
@@ -59,7 +44,7 @@ def num(txt, key):
 
 def icon(s, args="stat"):
     s.m.uc.mem_write(SCR, args.encode() + b"\0")
-    vcall(s, "iqw_console", SCR, SCR + 0x100, 3000)
+    s.m.call("iqw_console", SCR, SCR + 0x100, 3000)
     return s.m.mem(SCR + 0x100, 3000).split(b"\0")[0].decode(errors="replace")
 
 
@@ -283,7 +268,7 @@ def t_screen():
     s = chain_session(); bad = []; m = s.m
     s.run_for(4.0)                                                       # (the application past its splash, the home screen drawn)
     tb.png(s, "datv_before.png")
-    vcall(s, "ui_go", U.SC["DATV"]); t0 = m.t()
+    s.m.call("ui_go", U.SC["DATV"]); t0 = m.t()
     s.run_for(0.3)
     ok(s.u32("datv_running") == 1 and s.u32("ui_cur") == U.SC["DATV"], "DATV screen entered, running %d" % s.u32("datv_running"), bad)
     pics = 0
@@ -317,7 +302,7 @@ def t_screen():
     ok("code rate 3/4" in st34 and "lock TCSP" in st34 and p1 > p0, "FEC 3/4: lock again, pictures %d -> %d: %s" % (p0, p1, st34.splitlines()[:2]), bad)
     tb.png(s, "datv_screen_34.png")
     U.tap(s, *U.centre(4, 238, 75, 32), after=0.5)                       # BACK
-    vcall(s, "ui_go", U.SC["MAIN"]); s.run_for(0.3)
+    s.m.call("ui_go", U.SC["MAIN"]); s.run_for(0.3)
     ok(s.u32("datv_running") == 0 and "off" in dcon(s), "left to the home screen: stopped (%s)" % dcon(s).splitlines()[0], bad)
     tb.common(s, bad)
     applog = tb.app_log(s)

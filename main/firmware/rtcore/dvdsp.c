@@ -220,13 +220,13 @@ static int hello(void)
 /* ------------------------------------------------------------------ FPGA boot-buffer read-out (OWN21E debug words 50..59, dbg_port.v)
  * through main/drivers/dspfpga.c mb_dbg_read (the A9 frames of `fpga dbg`: DSPCK / DSPCS / DSPR bit-banged, FRM borrowed for
  * the frame - the frame clocks stand still for it, about a millisecond). 1 = read, 0 = not possible (why in D.why). */
-#define OWN21E_VERSION 0x46441608u
+#define DVB_VERSION 0x46441708u                 /* OWN22A (OWN21E 46441608 until 20261219v04) */
 static uint32_t dbgw[MB_DBG_W];
 static int fpga_read(void)
 {
     char why[120];
     if (!mb_dbg_read(dbgw, 0, why, sizeof why)) { snprintf_(D.why, sizeof D.why, "FPGA read-out: %s", why); return 0; }
-    if (dbgw[1] != OWN21E_VERSION) { snprintf_(D.why, sizeof D.why, "FPGA read-out: VERSION %08x, not OWN21E (%08x)", dbgw[1], OWN21E_VERSION); return 0; }
+    if (dbgw[1] != DVB_VERSION) { snprintf_(D.why, sizeof D.why, "FPGA read-out: VERSION %08x, not OWN22A (%08x)", dbgw[1], DVB_VERSION); return 0; }
     return 1;
 }
 static int fpga_show(char *o, int cap)          /* the DV boot words, decoded; dbgw[] read before */
@@ -266,7 +266,7 @@ static int dv_on(char *o, int cap)
 #else
     if (!rx_running()) return snprintf_(o, cap, "dvdsp: the receiver is not running (the DSP's clock MCLK and its boot buffer are in the FPGA)");
     if (tx_rx_busy()) return snprintf_(o, cap, "dvdsp: the transmitter holds the IF-DSP link");
-    if (img_fpga_crc_seen != fw_allow_fpga[0].crc) return snprintf_(o, cap, "dvdsp: the running FPGA %08x is not OWN21E", img_fpga_crc_seen);
+    if (img_fpga_crc_seen != fw_allow_fpga[0].crc) return snprintf_(o, cap, "dvdsp: the running FPGA %08x is not OWN22AT", img_fpga_crc_seen);
     c = img_crc(img_dvdsp, n, wdt_feed);
     if (n != DV_IMG_LEN || c != DV_IMG_CRC || img_dvdsp[0] != 0x09u || img_dvdsp[1] != 0xAAu)
         return snprintf_(o, cap, "dvdsp: built-in DSP image %u bytes crc32 %08x is not O705DV11 (%u, %08x): not loaded", n, c, DV_IMG_LEN, DV_IMG_CRC);

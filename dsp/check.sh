@@ -135,7 +135,7 @@ for g in boot probe8 probe9 probe10 probe14 scope txscope txclean txpoll txw00 t
     $PY "$HERE/tools/cosim.py" --group $g --run "$OUT/sharc_run_iq" --rx "$RX/dsp_rx_ic553.bin" --variant dsp_trx="$RX/dsp_trx_ic553.bin" \
         --variant dsp_probe="$RX/dsp_probe_ic553.bin" --variant dsp_probe8="$RX/dsp_probe8_ic553.bin" --variant dsp_probe9="$RX/dsp_probe9_ic553.bin" --variant dsp_probe10="$RX/dsp_probe10_ic553.bin" --variant dsp_probe14="$RX/dsp_probe14_ic553.bin" \
         --variant dsp_conv="$RX/dsp_conv_ic553.bin" --variant dsp_trxconv="$RX/dsp_trxconv_ic553.bin" --ldrdir "$RX" \
-        --radio "$OUT/radio/O705RX25V.LDR" --radiob "$OUT/radio/O705RX25U.LDR" --radio-var dsp_trx --radiob-var dsp_trxconv; step cosim_$g $?
+        --radio "$OUT/radio/O705RX25X.LDR" --radiob "$OUT/radio/O705RX25W.LDR" --radio-var dsp_trx --radiob-var dsp_trxconv; step cosim_$g $?
 done
 
 echo "== 14 command-link fuzz (tools/fuzzcheck.py, src/fz_hook.h): random and malformed words / lengths over the CPU link, simulated minutes per variant"
@@ -147,8 +147,8 @@ for g in rx trx trx_overrun conv trxconv neg; do
     $PY "$HERE/tools/fuzzcheck.py" --group $g --run "$OUT/sharc_run_iq"; step fuzz_$g $?
 done
 
-echo "== 15 tone module (src/tone.inc): FM class-A word (ICOM 12b76f..12b79d), capability bit 5 of the 7E 00 reply (tools/tonecheck.py)"
-for g in classa cap; do
+echo "== 15 tone module (src/tone.inc): FM class-A word (ICOM 12b76f..12b79d), capability bit 5 of the 7E 00 reply; (25Y / 25Z) the receive tone squelch 7E 0B: CTCSS, DCS, budget (tools/tonecheck.py)"
+for g in classa cap tsql dcs tsqlbudget; do
     $PY "$HERE/tools/tonecheck.py" --group $g --run "$OUT/sharc_run_iq" --image "$RX/dsp_rx_ic553.bin" --trximage "$RX/dsp_trx_ic553.bin"; step tone_$g $?
 done
 
