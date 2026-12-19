@@ -7,7 +7,7 @@
     .global img_fpga, img_fpga_end, img_dsp, img_dsp_end
 img_fpga:
 #if TX_BUILD
-    .incbin "images/OWN21D.RBF"                 /* 20261219v02: OWN21D = OWN18T + the DV-DSP boot buffer (fpga/rtl/dvboot.v) */
+    .incbin "images/OWN21E.RBF"                 /* 20261219v04: OWN21E = OWN18T + the DV-DSP boot buffer (fpga/rtl/dvboot.v; OWN21D in 20261219v02) */
 #else
     .incbin "images/OWN18.RBF"
 #endif
@@ -21,10 +21,10 @@ img_dsp:
 #endif
 img_dsp_end:
     .balign 4
-    .global img_dvdsp, img_dvdsp_end      /* 20261219v02: the DV-DSP program (rtcore/dvdsp.c), TX_BUILD=1 only (its FPGA OWN21D has the boot buffer) */
+    .global img_dvdsp, img_dvdsp_end      /* 20261219v02: the DV-DSP program (rtcore/dvdsp.c), TX_BUILD=1 only (its FPGA OWN21E has the boot buffer) */
 img_dvdsp:
 #if TX_BUILD
-    .incbin "images/O705DV10.BIN"
+    .incbin "images/O705DV11.BIN"
 #endif
 img_dvdsp_end:
     .balign 4

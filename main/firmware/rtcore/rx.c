@@ -251,7 +251,8 @@ int rx_allowed(uint32_t w)
     if (op == 0x40 && w != 0x4007BDEFu) return 0;
     if ((op == 0x58 || op == 0x59) && (w & 0x00FFFFFFu)) return 0;      /* TX audio level / monitor */
     if (op == 0xE0 && (w & 0x00FFFFF8u)) return 0;
-    if (op == 0xAB && (w & 0x00FCF000u)) return 0;                     /* AB 0f aa aa: f bits 0 serve, 1 clear; address < 4096 */
+    if (op == 0xAB && (w & 0x00FCFFFFu)) return 0;                     /* AB 0f 00 00: f bits 0 serve, 1 clear (OWN21E) */
+    if (op == 0xAC && (w & 0x00F00000u)) return 0;                     /* AC 0a aa dd: address < 4096 (OWN21E) */
     if (op == 0x7E) {                       /* our extension words (dsp/CONTRACT.md 7): v21 7E 09 (the receive equalizer); M3: 7E 00 query,
                                              * 7E 01 mm xx (IQ stream: mm 0..3 or FF = query, xx stream 0..2), 7E 03 receive options. NEVER 7E 02
                                              * (the transmit data source) or any other 7E word from the receive side */
@@ -267,7 +268,7 @@ int rx_allowed(uint32_t w)
 int rx_fpga_word(uint32_t w)
 {
     if (!R.on || ((w >> 24) != 0xABu && (w >> 24) != 0xACu)) return -1;
-    return ifd_put(w) == IFD_OK ? 0 : -1;
+    return ifd_put_once(w) == IFD_OK ? 0 : -1;  /* (20261219v04: never twice - ifd_put resends when HSK0 rises under a word) */
 }
 uint32_t rx_refused_n;
 static void refused_say(uint32_t w) { rx_refused_n++; log_printf("rx: word %08x refused by the receive guard: not sent", w); }

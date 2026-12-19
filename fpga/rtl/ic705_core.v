@@ -358,10 +358,10 @@ module ic705_core #(
         .dbg_cmd(b_cmd), .dbg_w0(b_w0), .dbg_tag(b_tag), .dbg_cnt(b_cnt));
 
     // ---------------- DV-DSP boot buffer (OWN21D, dvboot.v): the C5517 boots from here, never from IC553
-    wire [31:0] dvb_d0, dvb_d1, dvb_d2;
+    wire [32*10-1:0] dvb_dbg;
     dvboot u_dvb (.clk(clk), .rst(rst), .word_v(cw_v), .word(cw), .route3(rt_mode == 2'd3),
         .cs_n(rbt_cs_dv), .sck(rbt_ck_dv), .mosi(rbt_do_dv), .miso(rbt_di_dv), .miso_oe(rbt_di_dv_oe),
-        .dbg0(dvb_d0), .dbg1(dvb_d1), .dbg2(dvb_d2));
+        .dbg(dvb_dbg));
 
     // ---------------- ADC control observation (2026-12-09): does the IF-DSP try to write the AD9266?
     // ICOM's program sends its ADC list with SCS_ADC (FLAG7, to C14 only) low and the data on its SPI
@@ -398,9 +398,8 @@ module ic705_core #(
         .regs({ {2*32{1'b0}},                                   // 63..62 read 0
                 {tx_on, tx, tx_tout, dac_rev_w, (TX_EN != 0), 3'd0, tx_touts, 16'd0}, // 61 TX: [31] on, [30] key bit, [29] timed out, [28] DAC order reversed, [27] TX image, [23:16] timeouts
                 {12'd0, spi_busy, spi_k, spi_runs, 8'd0},       // 60 ADC SPI: [19] busy, [18:16] last k, [15:8] sequences sent
-                {1*32{1'b0}},                                   // 59 reads 0
-                dvb_d2, dvb_d1, dvb_d0,                         // 58 DV boot: last READ address; 57 [31] serving [30] route 3 [29] AB bit 0, [23:16] last command, [15:0] bytes sent; 56 CPU bytes written, their 16-bit sum
-                {12*32{1'b0}},                                  // 55..44 read 0
+                dvb_dbg,                                        // 59..50 DV boot buffer (dvboot.v): 59 RBT_CK_DV rises, 58 last READ address, 57 serving / last command / fetched, 56 written + sum, 55 CS falls / frames, 54..52 first / second / last frame header, 51 address sum, 50 bytes fetched
+                {6*32{1'b0}},                                   // 49..44 read 0
                 {8'd0, adc_spi_w},                              // 43 last 24 bits on RBT_DO_IF while SCS_ADC was low (the DSP's AD9266 word)
                 {b2_lvl, 3'd0, scs_n[7:0], adc_spi_n[15:0]}, // 42 [31:27] J2 J1 N1 P2 P1 live, [23:16] SCS_ADC falls, [15:0] bits clocked with SCS_ADC low
                 {slip0, slip2},                                 // 41 DFR_RXIF frames with no new sample / with >= 2 (samples lost)

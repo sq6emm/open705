@@ -33,9 +33,10 @@ def main(sim='verilator'):
     for m in re.finditer(r'^read (\w+) (\d+):((?: [0-9a-fx]{2})*)$', log, re.M):
         reads[m.group(1)] = bytes(int(x, 16) if x != 'xx' else 0xEE for x in m.group(3).split())
     n = len(img)
-    padded = img + bytes((-n) % 3)
+    padded = img                                         # (OWN21E: one byte per AC word, no padding)
+    nw, sw = n + 1, (sum(img) + img[5]) & 0xFFFF            # byte 5 was sent twice
     S.check('oe low after reset', 'oe after reset 0' in log)
-    S.check('image written (%s, %d bytes)' % (src, n), re.search(r'dbg0 %04x%04x oe 0' % (len(padded), sum(padded) & 0xFFFF), log) is not None,
+    S.check('image written (%s, %d bytes)' % (src, n), re.search(r'dbg0 %04x%04x oe 0' % (nw, sw), log) is not None,
             re.search(r'dbg0 \w+ oe \d', log).group(0) if re.search(r'dbg0 \w+ oe \d', log) else 'no dbg0')
     S.check('serve drives RBT_DI_DV', 'serve oe 1' in log)
     for tag, what in (('m0', 'mode 0'), ('m3', 'mode 3')):
@@ -53,10 +54,19 @@ def main(sim='verilator'):
     if m:
         d0, d1, d2 = (int(x, 16) for x in m.groups())
         sent = 2 * (n + 8) + 16 + 4 + 4 + 4
-        S.check('debug words (written, fetched: sent + at most one ahead per read, last address)', d0 >> 16 == len(padded) and (d1 >> 31) == 1 and sent <= (d1 & 0xFFFF) <= sent + 6
+        S.check('debug words (written, fetched: sent + at most one ahead per read, last address)', d0 >> 16 == nw and (d1 >> 31) == 1 and sent <= (d1 & 0xFFFF) <= sent + 6
                 and ((d1 >> 16) & 0xFF) == 0x03 and d2 == 0, 'd0 %08x d1 %08x (sent %d, want %d) d2 %08x' % (d0, d1, d1 & 0xFFFF, sent, d2))
     else:
         S.check('debug words', False, 'no dbg line')
+    m = re.search(r'diag fetched (\w+) asum (\w+) first (\w+) second (\w+) last (\w+) cs (\w+) sck (\w+)', log)
+    if m:
+        f, asum, first, second, last, cs, sck = (int(x, 16) for x in m.groups())
+        S.check('SPI diagnostics (fetched, address sum, frame headers, CS falls / frames, SCK edges)',
+                f == (d1 & 0xFFFF) and asum == (sum(range(n)) + 5) & 0xFFFF and first == 0x03000000 and second == 0x03000000
+                and last == 0x03000000 and cs >> 16 == 8 and cs & 0xFFFF == 8 and sck > 8 * 32,
+                'fetched %d asum %04x first %08x second %08x last %08x cs %08x sck %d' % (f, asum, first, second, last, cs, sck))
+    else:
+        S.check('SPI diagnostics', False, 'no diag line')
     S.check('serving off releases RBT_DI_DV', 'off oe 0' in log)
     S.check('boot select 3 (02000030) serves', 'route 3 oe 1' in log and reads.get('route3') == padded[:8], reads.get('route3', b'').hex())
     S.check('boot select 2 after it: released', 'route 2 oe 0' in log)

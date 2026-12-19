@@ -32,6 +32,7 @@ def up(bitrate=8e6):
 @test
 def t_boot(bad):
     s, h = up()
+    ok(IMG[:2] == b"\x09\xaa" and IMG[6:8] != b"\0\0", "boot table: register-configuration count 0 (SPRABP1A: 1 .. 65535)", bad)
     ok(s.booted, "no boot", bad)
     t0 = h.t
     ok(h.wait("rdy", 1, 0.05), "RDY not high within 50 ms of the boot", bad)
@@ -49,7 +50,7 @@ def t_hello(bad):
     ty, p = h.call(L.HELLO)
     f = L.hello_fields(p)
     ok(ty == 0x81 and len(p) == 40, "HELLO reply %02x len %d" % (ty, len(p)), bad)
-    ok(f["version"] == "open705-dv 1.0 20261219", "version %r" % f["version"], bad)
+    ok(f["version"] == "open705-dv 1.1 20261219", "version %r" % f["version"], bad)
     ok(f["maxpay"] == 4096 and f["clock"] == 2 and f["ticks"] > 0, "fields %s" % f, bad)
     ty, p = h.call(L.HELLO); f2 = L.hello_fields(p)
     ok(f2["frames"] == 2 and f2["ticks"] > f["ticks"], "second HELLO %s" % f2, bad)
@@ -175,11 +176,18 @@ def t_clock(bad):
 
 @test
 def t_selfcheck(bad):
-    img = bytearray(IMG); img[14 + 0x700] ^= 0x10          # one bit of the code (header 8 + section header 6 bytes before it)
-    s = L.DvSim(bytes(img))
+    """start signature: REQ high during the set-up, then RDY; a damaged code word: REQ toggles (~6 kHz), RDY stays low"""
+    s = L.DvSim(IMG); t0 = s.boot_ms / 1000.0
+    req, rdy = s.query(t0 + 0.002)
+    ok(req == 1 and rdy == 0, "during the set-up: REQ %d RDY %d, want 1 / 0" % (req, rdy), bad)
+    s.close()
+    img = bytearray(IMG); img[18 + 0x700] ^= 0x10          # one bit of the code (header 8 + one register pair 4 + section header 6)
+    s = L.DvSim(bytes(img)); t0 = s.boot_ms / 1000.0
     ok(s.booted, "the ROM did not load the damaged image (its 09AA table is intact)", bad)
-    req, rdy = s.query(s.boot_ms / 1000.0 + 0.02)
-    ok(req == 1 and rdy == 0, "damaged code: REQ %d RDY %d, want 1 / 0 (self-check)" % (req, rdy), bad)
+    lv = [s.query(t0 + 0.005 + 20e-6 * i) for i in range(1000)]
+    edges = sum(1 for a, b in zip(lv, lv[1:]) if a[0] != b[0])
+    ok(edges > 100 and all(r == 0 for _, r in lv), "damaged code: %d REQ edges in 20 ms, RDY %s (want toggling, RDY 0)" % (edges, set(r for _, r in lv)), bad)
+    RES["selfcheck_req_edges_20ms"] = edges
     s.close()
 
 

@@ -1,17 +1,18 @@
-// DV-DSP boot buffer (2026-12-19, image OWN21D; docs/DVDSP.md section 3): the FPGA answers the C5517's boot-ROM SPI
-// reads on RBT_*_DV like a 24-bit serial flash, from a RAM the main CPU fills over RSPI3. IC553 is NEVER connected to
+// DV-DSP boot buffer (2026-12-19, images OWN21D / OWN21E; docs/DVDSP.md section 3): the FPGA answers the C5517's boot-ROM
+// SPI reads on RBT_*_DV like a 24-bit serial flash, from a RAM the main CPU fills over RSPI3. IC553 is NEVER connected to
 // the C5517 in this design (boot_ctrl.v route 3 no longer routes the flash): ICOM's DV program (IC553 region 0) cannot
 // reach the DSP, whatever word the CPU sends.
 //
 // Straps of IC602 (SM p84): BootMode[3:0] = EM_A18..15 = 0110 = "SPI 16/24-bit address boot, SPI_CLK < 10 MHz" on
 // SPI_CS0; the C5517 is the SPI master on RBT_CS_DV (CS0) / RBT_CK_DV (SPI_CLK) / RBT_DO_DV (SPI_TX), it reads
-// RBT_DI_DV (SPI_RX, ball P6, R622 10R). The ROM reads the 09AA table (SPRABP1A Table 3) with READ 03 + address.
+// RBT_DI_DV (SPI_RX, ball P6, R622 10R). The ROM reads the 09AA table (SPRABP1A Table 3) with READ 03 + address, mode 0
+// (SPRABL7D Figure 1: SCK idles low, data on the falling edge after the 32nd clock).
 //
 // CPU side, our own RSPI3 words (strict commit in cmd_snoop.v: exactly 32 bits between two idle gaps):
-//   AB 0f aa aa   f bit 0 = serve (drive RBT_DI_DV and answer reads), bit 1 = clear the write counters;
-//                 aaaa = write address (low P_DVB_AW bits). Every AB sets the address.
-//   AC d0 d1 d2   three bytes into the buffer at the write address, address + 3. Ignored while serving: the
-//                 buffer cannot change under a boot.
+//   AB 0f xx xx   f bit 0 = serve (drive RBT_DI_DV and answer reads), bit 1 = clear the counters (written, CS falls).
+//   AC 0a aa dd   (OWN21E) one byte dd at address aaa (12 bits). Each word carries its address, so a word sent twice
+//                 (drivers/ifdsp.c ifd_put sends a word again when HSK0 rose under it) does no harm - in OWN21D (AC d0 d1
+//                 d2 at an auto-incremented address) a repeated word shifted the rest of the image. Ignored while serving.
 // The stock boot-select word 02 00 00 30 (route 3) serves as well (stock-compatible sequence), never the flash.
 //
 // DSP side: a flash model clocked by RBT_CK_DV itself (as dbg_port.v), no clk_sys synchroniser in the path (the ROM's SPI
@@ -21,8 +22,9 @@
 // changes only after falling edges and is stable for half a period before the master samples (SPI mode 0 and mode 3).
 // Commands: 03 READ, 0B FAST READ (8 dummy clocks), 05 RDSR (00 = ready), anything else reads FF. Addresses beyond the
 // buffer read 00 (a zero word ends the 09AA section list).
-// Debug words (dbg_port.v 56..58): CPU bytes written + their 16-bit sum, serving state / last command / bytes fetched,
-// last READ address.
+// Debug words (dbg_port.v): 50 bytes fetched (32 bit), 51 sum of the written addresses, 52 / 53 / 54 command + address of the
+// last / second / first SPI frame with >= 32 clocks, 55 RBT_CS_DV falls / frames with >= 8 clocks, 56 bytes written + their
+// sum, 57 serving state / last command / bytes fetched (16 bit), 58 last READ address, 59 RBT_CK_DV rising edges (32 bit).
 `include "ic705_params.vh"
 module dvboot (
     input  wire        clk,
@@ -35,33 +37,29 @@ module dvboot (
     input  wire        mosi,             // RBT_DO_DV
     output wire        miso,             // RBT_DI_DV
     output wire        miso_oe,
-    output wire [31:0] dbg0, output wire [31:0] dbg1, output wire [31:0] dbg2
+    output wire [32*10-1:0] dbg          // words 50..59, word 50 at [31:0]
 );
     localparam AW = `P_DVB_AW;
 
-    // ---------------- CPU side (clk_sys): the write port
-    reg          serve = 1'b0;
-    reg [AW-1:0] waddr = 0;
-    reg [15:0]   wcount = 16'd0, wsum = 16'd0;
-    reg [23:0]   pend = 24'd0;           // bytes of an AC word still to be written, d0 first
-    reg [1:0]    npend = 2'd0;
-    wire         serve_eff = serve | route3;
-    wire         we = (npend != 2'd0);
+    // ---------------- CPU side (clk_sys): the write port, one byte per AC word at its own address
+    reg           serve = 1'b0;
+    reg  [15:0]   wcount = 16'd0, wsum = 16'd0, wasum = 16'd0;
+    wire          serve_eff = serve | route3;
+    wire          we = word_v && (word[31:24] == `P_DVB_DATA) && !serve_eff;
+    wire [AW-1:0] waddr = word[AW+7:8];
+    wire [7:0]    wdata = word[7:0];
+    reg  [2:0]    csy = 3'b111;
+    reg  [15:0]   cs_falls = 16'd0;      // RBT_CS_DV falling edges (3-stage synchroniser: the ROM's SPI is < 10 MHz)
     always @(posedge clk) begin
+        csy <= {csy[1:0], cs_n};
         if (rst) begin
-            serve <= 1'b0; waddr <= 0; wcount <= 16'd0; wsum <= 16'd0; npend <= 2'd0;
+            serve <= 1'b0; wcount <= 16'd0; wsum <= 16'd0; wasum <= 16'd0; cs_falls <= 16'd0;
         end else begin
-            if (we) begin
-                wcount <= wcount + 1'b1; wsum <= wsum + {8'd0, pend[23:16]};
-                waddr <= waddr + 1'b1; pend <= {pend[15:0], 8'd0}; npend <= npend - 1'b1;
-            end
+            if (csy[2] && !csy[1]) cs_falls <= cs_falls + 1'b1;
+            if (we) begin wcount <= wcount + 1'b1; wsum <= wsum + {8'd0, wdata}; wasum <= wasum + {{(16-AW){1'b0}}, waddr}; end
             if (word_v && word[31:24] == `P_DVB_OPCODE) begin
                 serve <= word[16];
-                waddr <= word[AW-1:0];
-                npend <= 2'd0;
-                if (word[17]) begin wcount <= 16'd0; wsum <= 16'd0; end
-            end else if (word_v && word[31:24] == `P_DVB_DATA && !serve_eff && npend == 2'd0) begin
-                pend <= word[23:0]; npend <= 2'd3;
+                if (word[17]) begin wcount <= 16'd0; wsum <= 16'd0; wasum <= 16'd0; cs_falls <= 16'd0; end
             end
         end
     end
@@ -94,24 +92,34 @@ module dvboot (
         .clock_enable_input_b("BYPASS"), .clock_enable_output_b("BYPASS"), .power_up_uninitialized("FALSE"),
         .read_during_write_mode_mixed_ports("DONT_CARE"), .width_byteena_a(1)
     ) u_ram (
-        .clock0(clk), .wren_a(we), .address_a(waddr), .data_a(pend[23:16]),
+        .clock0(clk), .wren_a(we), .address_a(waddr), .data_a(wdata),
         .clock1(sck), .address_b(fa[AW-1:0]), .q_b(q)
     );
 `else
     reg [7:0] mem [0:(1 << AW) - 1];
     reg [7:0] q_r = 8'hFF;
-    always @(posedge clk) if (we) mem[waddr] <= pend[23:16];
+    always @(posedge clk) if (we) mem[waddr] <= wdata;
     always @(posedge sck) q_r <= mem[fa[AW-1:0]];
     assign q = q_r;
 `endif
+    // diagnostics in the SPI clock domain (no reset: they count since configuration; read twice, a value may tear)
+    reg  [31:0] sck_rises = 32'd0;
+    reg  [15:0] frames = 16'd0;
+    reg  [31:0] hdr_first = 32'd0, hdr_second = 32'd0, hdr_last = 32'd0;
+    always @(posedge sck) sck_rises <= sck_rises + 1'b1;
     always @(posedge sck or posedge cs_n) begin
         if (cs_n) begin
             r <= 20'd0; sr <= 8'd0;
         end else begin
             sr <= din;
             if (r != 20'hFFFFF) r <= rn;
-            if (rn == 20'd8) cmd <= din;
+            if (rn == 20'd8) begin cmd <= din; frames <= frames + 1'b1; end
             if (rn == 20'd16 || rn == 20'd24 || rn == 20'd32) addr <= {addr[15:0], din};
+            if (rn == 20'd32) begin
+                hdr_last <= {cmd, addr[15:0], din};
+                if (frames == 16'd1) hdr_first <= {cmd, addr[15:0], din};
+                if (frames == 16'd2) hdr_second <= {cmd, addr[15:0], din};
+            end
             if (fetch) q_oor <= (fa[23:AW] != 0);
         end
     end
@@ -119,7 +127,7 @@ module dvboot (
     // ---------------- DSP side, falling edges: MISO shift register (loaded half a period after the fetch)
     reg  [7:0]  sh = 8'hFF;
     reg         in_data = 1'b0, rdsr = 1'b0;
-    reg  [15:0] served = 16'd0;
+    reg  [31:0] served = 32'd0;
     reg  [23:0] last_addr = 24'd0;
     wire [19:0] k = r - dstart;          // at a falling edge, r rising edges have been seen
     wire        dphase = rd_cmd && (r >= dstart);
@@ -139,7 +147,12 @@ module dvboot (
     assign miso    = in_data ? sh[7] : rdsr ? 1'b0 : 1'b1;
     assign miso_oe = serve_eff;
 
-    assign dbg0 = {wcount, wsum};
-    assign dbg1 = {serve_eff, route3, serve, 5'd0, cmd, served};
-    assign dbg2 = {8'd0, last_addr};
+    assign dbg = { sck_rises,                                       // 59
+                   {8'd0, last_addr},                               // 58
+                   {serve_eff, route3, serve, 5'd0, cmd, served[15:0]},  // 57
+                   {wcount, wsum},                                  // 56
+                   {cs_falls, frames},                              // 55
+                   hdr_first, hdr_second, hdr_last,                 // 54, 53, 52
+                   {16'd0, wasum},                                  // 51
+                   served };                                        // 50
 endmodule

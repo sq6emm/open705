@@ -14,9 +14,12 @@ module tb_dvboot;
         .word_v(cw_v), .word(cw), .tx(), .scope_off(), .scope_off_v(), .dial_100hz(), .demod(), .rt_mode(rt_mode),
         .rt_flag(rt_flag), .sc_span(), .sc_hidden(), .sc_restart(), .sc_d(), .dc_cfg(), .r1_opt(), .adc_opt(),
         .gain_opt(), .spi_cmd(), .spi_go(), .tx_key(), .dac_rev(), .words(), .dropped(), .cs_falls(), .ck_rises());
-    wire miso, miso_oe; wire [31:0] d0, d1, d2;
+    wire miso, miso_oe; wire [32*10-1:0] dbgw;
+    wire [31:0] d0 = dbgw[6*32 +: 32], d1 = dbgw[7*32 +: 32], d2 = dbgw[8*32 +: 32];   // words 56, 57, 58
+    wire [31:0] d_fetched = dbgw[0 +: 32], d_asum = dbgw[32 +: 32], d_last = dbgw[2*32 +: 32], d_second = dbgw[3*32 +: 32],
+                d_first = dbgw[4*32 +: 32], d_cs = dbgw[5*32 +: 32], d_sck = dbgw[9*32 +: 32];
     dvboot u_dvb (.clk(clk), .rst(rst), .word_v(cw_v), .word(cw), .route3(rt_mode == 2'd3),
-        .cs_n(cs_dv), .sck(ck_dv), .mosi(do_dv), .miso(miso), .miso_oe(miso_oe), .dbg0(d0), .dbg1(d1), .dbg2(d2));
+        .cs_n(cs_dv), .sck(ck_dv), .mosi(do_dv), .miso(miso), .miso_oe(miso_oe), .dbg(dbgw));
     wire rbt_oe, rbt_dv_oe_old, rbt_di_dv_old, rbt_cs_o, rbt_ck_o, rbt_do_o;
     boot_ctrl u_boot (.clk(clk), .rst(rst), .mode(rt_mode),
         .rbt_cs_o(rbt_cs_o), .rbt_ck_o(rbt_ck_o), .rbt_do_o(rbt_do_o), .rbt_oe(rbt_oe),
@@ -91,8 +94,10 @@ module tb_dvboot;
         $display("oe after reset %0d", miso_oe);
         // CPU: address 0, clear counters, serving off; the image in AC words (zero padded to whole words)
         rz_word(32'hAB020000);
-        for (i = 0; i < n_img; i = i + 3)
-            rz_word({8'hAC, img[i], (i + 1 < n_img) ? img[i + 1] : 8'h00, (i + 2 < n_img) ? img[i + 2] : 8'h00});
+        for (i = 0; i < n_img; i = i + 1) begin
+            rz_word({8'hAC, 4'h0, i[11:0], img[i]});
+            if (i == 5) rz_word({8'hAC, 4'h0, i[11:0], img[i]});          // a word sent twice (ifd_put resend): harmless
+        end
         repeat (10) @(posedge clk);
         $display("dbg0 %08x oe %0d", d0, miso_oe);
         // serve, then the ROM's read of the whole image (+ 8 bytes past it) in mode 0
@@ -106,9 +111,10 @@ module tb_dvboot;
         flash_read(8'h05, 24'h0, 2); dump("rdsr", 2);
         flash_read(8'h9F, 24'h0, 2); dump("other", 2);
         // a write while serving is ignored
-        rz_word(32'hAC5A5A5A);
+        rz_word(32'hAC00005A);
         flash_read(8'h03, 24'h000000, 4); dump("locked", 4);
         $display("dbg %08x %08x %08x", d0, d1, d2);
+        $display("diag fetched %08x asum %08x first %08x second %08x last %08x cs %08x sck %08x", d_fetched, d_asum, d_first, d_second, d_last, d_cs, d_sck);
         // serving off: RBT_DI_DV released
         rz_word(32'hAB000000);
         repeat (5) @(posedge clk); oe_idle = miso_oe;

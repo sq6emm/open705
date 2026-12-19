@@ -10,7 +10,7 @@ import atexit, os, struct, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
 DVSIM = os.environ.get("DVSIM") or os.path.join(ROOT, "build", "dvdsp", "dvsim")
 DVAPP = os.path.join(ROOT, "build", "dvdsp", "dvapp.bin")
-FWIMG = os.path.join(ROOT, "main", "firmware", "images", "O705DV10.BIN")
+FWIMG = os.path.join(ROOT, "main", "firmware", "images", "O705DV11.BIN")
 SOF = 0xA5
 HELLO, ECHO, BUSY, TIME, SLEEP, CLOCK, ERR = 1, 2, 3, 4, 5, 6, 0x7F
 MAXPAY = 4096
@@ -47,6 +47,7 @@ class DvSim:
         w = self.p.stdout.readline().split()
         self.booted = bool(w) and w[0] == "boot"
         self.boot_ms = float(w[2]) if self.booted else None
+        self.boot_bytes = int(w[3]) if self.booted and len(w) > 3 else 0
         self.t = 0.0; self.req = 0; self.rdy = 0
     def _io(self, line):
         self.p.stdin.write(line + "\n"); self.p.stdin.flush()

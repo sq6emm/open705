@@ -1,9 +1,9 @@
 /* open705 product firmware - the DV-DSP (IC602, TMS320C5517) as a coprocessor, phase 1 (owner 2026-12-19; docs/DVDSP.md).
  *
- * Our own program (dsp-dv/dvapp.py -> main/firmware/images/O705DV10.BIN, built in) is booted through the FPGA's DV boot buffer
- * (fpga/rtl/dvboot.v, image OWN21D): the C5517's boot ROM reads the RBT_*_DV SPI like a serial flash (straps SPI boot, SM p84) and
+ * Our own program (dsp-dv/dvapp.py -> main/firmware/images/O705DV11.BIN, built in) is booted through the FPGA's DV boot buffer
+ * (fpga/rtl/dvboot.v, image OWN21E; OWN21D in 20261219v02): the C5517's boot ROM reads the RBT_*_DV SPI like a serial flash (straps SPI boot, SM p84) and
  * the FPGA answers from a RAM this file fills over RSPI3 (words AB / AC, sent through the receive link's flow control, rx.c
- * rx_fpga_word). IC553 is never connected to the C5517 in OWN21D, so ICOM's DV program (IC553 region 0) cannot run.
+ * rx_fpga_word). IC553 is never connected to the C5517 in OWN21D / OWN21E, so ICOM's DV program (IC553 region 0) cannot run.
  *
  * Default (power-on, every receiver start, `dvdsp off`, any failure): DRESDD (P4_8) driven LOW = C5517 in reset, DSP_PD (P7_14)
  * low, RSPI0 off, the FPGA buffer not serving. Nothing here starts the DSP by itself.
@@ -14,13 +14,14 @@
  *   REQ = DSP_REQ (P3_8): the reply is ready -> 5 header bytes, then len + 2 more, FF clocked out.
  *   DSP_PD high for 20 us: abort (the DSP drops a half frame) / wake-up from SLEEP (INT0 on the falling edge).
  *
- * Console (`dvdsp ...`, console.c): on [Mbit/s] | off | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake |
+ * Console (`dvdsp ...`, console.c): on [Mbit/s] [noverify] | off | diag | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake |
  *   clock 98|196 | rate 1|2|4|8|16. */
 #include "rt.h"
 #include "tx.h"
 #include "images.h"
 #include "bootimg.h"                        /* img_crc, struct img_allow */
-extern const struct img_allow fw_allow_fpga[];  /* images.c: the FPGA of this release (TX_BUILD: OWN21D, with the DV boot buffer) */
+#include "dspfpga.h"                        /* mb_dbg_read: the FPGA debug words (20261219v04) */
+extern const struct img_allow fw_allow_fpga[];  /* images.c: the FPGA of this release (TX_BUILD: OWN21E, with the DV boot buffer) */
 
 #ifndef REG8
 #define REG8(a)  (*(volatile uint8_t  *)(a))
@@ -67,8 +68,8 @@ static const char *const st_name[] = { "off (C5517 held in reset)", "up", "busy 
 
 extern const uint8_t img_dvdsp[], img_dvdsp_end[];
 #if TX_BUILD
-#define DV_IMG_CRC 0xCE916A97u                  /* O705DV10.BIN (MANIFEST): CRC-32 / length checked before every load */
-#define DV_IMG_LEN 2702u
+#define DV_IMG_CRC 0x69F11D93u                  /* O705DV11.BIN (MANIFEST): CRC-32 / length checked before every load */
+#define DV_IMG_LEN 2714u
 #endif
 
 static struct {
@@ -79,6 +80,7 @@ static struct {
     uint32_t bench_bytes, bench_us, bench_n, bench_bad, ping_us;
     uint32_t busy_t0, busy_ms, busy_cycles, busy_macs, busy_res, busy_done, busy_t_ms;
     uint32_t fpga_words;
+    int noverify;                               /* `dvdsp on noverify`: release without the FPGA buffer check (diagnosis only) */
 } D = { .rate = 8 };
 static uint8_t buf[DV_MAXPAY + 8], pay[DV_MAXPAY];
 
@@ -214,29 +216,80 @@ static int hello(void)
     D.clock = pay[26] | (uint32_t)pay[27] << 8;
     return 1;
 }
+
+/* ------------------------------------------------------------------ FPGA boot-buffer read-out (OWN21E debug words 50..59, dbg_port.v)
+ * through main/drivers/dspfpga.c mb_dbg_read (the A9 frames of `fpga dbg`: DSPCK / DSPCS / DSPR bit-banged, FRM borrowed for
+ * the frame - the frame clocks stand still for it, about a millisecond). 1 = read, 0 = not possible (why in D.why). */
+#define OWN21E_VERSION 0x46441608u
+static uint32_t dbgw[MB_DBG_W];
+static int fpga_read(void)
+{
+    char why[120];
+    if (!mb_dbg_read(dbgw, 0, why, sizeof why)) { snprintf_(D.why, sizeof D.why, "FPGA read-out: %s", why); return 0; }
+    if (dbgw[1] != OWN21E_VERSION) { snprintf_(D.why, sizeof D.why, "FPGA read-out: VERSION %08x, not OWN21E (%08x)", dbgw[1], OWN21E_VERSION); return 0; }
+    return 1;
+}
+static int fpga_show(char *o, int cap)          /* the DV boot words, decoded; dbgw[] read before */
+{
+    const uint32_t *w = dbgw;
+    int n = 0;
+    n += snprintf_(o + n, cap - n, "dvdsp fpga: VERSION %08x, route %u, MCLK rises %u (word 14), RSPI3 words committed %u\n", w[1], w[4] & 3u, w[14], w[4] >> 16);
+    n += snprintf_(o + n, cap - n, "dvdsp fpga: buffer: %u bytes written, byte sum %04x, address sum %04x; serving %u (AB bit %u, route 3 %u)\n",
+                   w[56] >> 16, w[56] & 0xFFFFu, w[51] & 0xFFFFu, w[57] >> 31, w[57] >> 29 & 1u, w[57] >> 30 & 1u);
+    n += snprintf_(o + n, cap - n, "dvdsp fpga: C5517 boot SPI: RBT_CK_DV rises %u, RBT_CS_DV falls %u, frames >= 8 clocks %u, last command %02x\n",
+                   w[59], w[55] >> 16, w[55] & 0xFFFFu, w[57] >> 16 & 0xFFu);
+    n += snprintf_(o + n, cap - n, "dvdsp fpga: frame headers (command + 24-bit address): first %08x second %08x last %08x; bytes sent %u, last READ address %06x\n",
+                   w[54], w[53], w[52], w[50], w[58] & 0xFFFFFFu);
+    return n;
+}
+/* what the C5517 shows on DSP_REQ / DSP_DEMP (dsp-dv/dvapp.py 1.1): REQ steady high = our program started, still in its set-up;
+ * REQ toggling = its code self-check failed; both low = it did not start (GP15 has its internal pull-down and R675 100k) */
+static const char *signature(uint32_t *edges, int *lvl)
+{
+    uint32_t t0 = ms_now(), e = 0;
+    int last = req(), r1 = 0;
+    while (ms_now() - t0 < 20u) { int v = req(); if (v != last) { e++; last = v; } if (rdy()) r1 = 1; wdt_feed(); }
+    *edges = e; *lvl = last;
+    if (r1) return "RDY came high late";
+    if (e >= 4) return "REQ toggles: our program runs but its code self-check FAILED (the image in the C5517 is damaged)";
+    if (last) return "REQ steady high: our program started but did not finish its set-up (PLL / McSPI)";
+    return "REQ and RDY low: our program never started (no boot: see the FPGA words - did the C5517 read the buffer?)";
+}
 static int dv_on(char *o, int cap)
 {
-    uint32_t n = (uint32_t)(img_dvdsp_end - img_dvdsp), t0, c;
+    uint32_t n = (uint32_t)(img_dvdsp_end - img_dvdsp), t0, c, sum = 0, asum = 0;
+    int k = 0;
     if (D.state == DV_UP || D.state == DV_BUSY || D.state == DV_SLEEP) return snprintf_(o, cap, "dvdsp: already %s", st_name[D.state]);
 #if !TX_BUILD
-    (void)n; (void)t0; (void)c;
+    (void)n; (void)t0; (void)c; (void)sum; (void)asum; (void)k;
     return snprintf_(o, cap, "dvdsp: not in this build (TX_BUILD=0: FPGA OWN18 has no DV boot buffer)");
 #else
     if (!rx_running()) return snprintf_(o, cap, "dvdsp: the receiver is not running (the DSP's clock MCLK and its boot buffer are in the FPGA)");
     if (tx_rx_busy()) return snprintf_(o, cap, "dvdsp: the transmitter holds the IF-DSP link");
-    if (img_fpga_crc_seen != fw_allow_fpga[0].crc) return snprintf_(o, cap, "dvdsp: the running FPGA %08x is not OWN21D", img_fpga_crc_seen);
+    if (img_fpga_crc_seen != fw_allow_fpga[0].crc) return snprintf_(o, cap, "dvdsp: the running FPGA %08x is not OWN21E", img_fpga_crc_seen);
     c = img_crc(img_dvdsp, n, wdt_feed);
     if (n != DV_IMG_LEN || c != DV_IMG_CRC || img_dvdsp[0] != 0x09u || img_dvdsp[1] != 0xAAu)
-        return snprintf_(o, cap, "dvdsp: built-in DSP image %u bytes crc32 %08x is not O705DV10 (%u, %08x): not loaded", n, c, DV_IMG_LEN, DV_IMG_CRC);
+        return snprintf_(o, cap, "dvdsp: built-in DSP image %u bytes crc32 %08x is not O705DV11 (%u, %08x): not loaded", n, c, DV_IMG_LEN, DV_IMG_CRC);
     hold_reset(); pd(0);
     us_wait(100);
-    /* the FPGA buffer: address 0, counters cleared, not serving; the image in AC words (zero padded); then serving */
+    /* the FPGA buffer: counters cleared, not serving; one AC word per byte (its own address: a repeated word is harmless) */
     D.fpga_words = 0;
     if (rx_fpga_word(0xAB020000u) != 0) { stop("FPGA word AB not sent", 1); return snprintf_(o, cap, "dvdsp: %s", D.why); }
-    for (uint32_t i = 0; i < n; i += 3) {
-        uint32_t w = 0xAC000000u | (uint32_t)img_dvdsp[i] << 16 | (i + 1 < n ? (uint32_t)img_dvdsp[i + 1] << 8 : 0u) | (i + 2 < n ? img_dvdsp[i + 2] : 0u);
-        if (rx_fpga_word(w) != 0) { stop("FPGA word AC not sent", 1); return snprintf_(o, cap, "dvdsp: %s", D.why); }
+    for (uint32_t i = 0; i < n; i++) {
+        if (rx_fpga_word(0xAC000000u | i << 8 | img_dvdsp[i]) != 0) { stop("FPGA word AC not sent", 1); return snprintf_(o, cap, "dvdsp: %s", D.why); }
+        sum += img_dvdsp[i]; asum += i;
+        wdt_feed();
         D.fpga_words++;
+    }
+    /* never release the reset onto a buffer that is not exactly the image: the FPGA's own count and sums */
+    if (!D.noverify) {
+        if (!fpga_read()) { char w[96]; snprintf_(w, sizeof w, "%s", D.why); stop(w, 1); return snprintf_(o, cap, "dvdsp: FAILED (nothing released): %s", D.why); }
+        if (dbgw[56] >> 16 != n || (dbgw[56] & 0xFFFFu) != (sum & 0xFFFFu) || (dbgw[51] & 0xFFFFu) != (asum & 0xFFFFu)) {
+            snprintf_(D.why, sizeof D.why, "FPGA buffer check: %u bytes / sum %04x / address sum %04x, want %u / %04x / %04x",
+                      dbgw[56] >> 16, dbgw[56] & 0xFFFFu, dbgw[51] & 0xFFFFu, n, sum & 0xFFFFu, asum & 0xFFFFu);
+            { char w[96]; snprintf_(w, sizeof w, "%s", D.why); stop(w, 1); }
+            return snprintf_(o, cap, "dvdsp: FAILED (C5517 kept in reset): %s", D.why);
+        }
     }
     if (rx_fpga_word(0xAB010000u) != 0) { stop("FPGA serve word not sent", 1); return snprintf_(o, cap, "dvdsp: %s", D.why); }
     D.loads++;
@@ -245,9 +298,13 @@ static int dv_on(char *o, int cap)
     t0 = ms_now();
     D.state = DV_FAIL;                          /* until the HELLO answer */
     if (!wait_pin(rdy, 1, 1500)) {
-        snprintf_(D.why, sizeof D.why, "no RDY within 1.5 s of the reset release (DSP_REQ %d%s)", req(), req() ? ": the program's self-check failed" : "");
-        { char w[96]; snprintf_(w, sizeof w, "%s", D.why); stop(w, 1); }
-        return snprintf_(o, cap, "dvdsp: FAILED: %s", D.why);
+        uint32_t e; int lv;
+        const char *s = signature(&e, &lv);
+        snprintf_(D.why, sizeof D.why, "no RDY within 1.5 s: %u REQ edges in 20 ms, REQ %d", e, lv);
+        k = snprintf_(o, cap, "dvdsp: FAILED: %s\ndvdsp: %s\n", D.why, s);
+        if (fpga_read()) k += fpga_show(o + k, cap - k); else k += snprintf_(o + k, cap - k, "dvdsp: %s\n", D.why);
+        { char w[96]; snprintf_(w, sizeof w, "no RDY (%u REQ edges, REQ %d)", e, lv); stop(w, 1); }
+        return k;
     }
     D.boot_ms = ms_now() - t0;
     if (rx_fpga_word(0xAB000000u) != 0) log_printf("dvdsp: serve-off word not sent");       /* RBT_DI_DV released again */
@@ -255,9 +312,24 @@ static int dv_on(char *o, int cap)
     D.boots++;
     D.state = DV_UP;
     log_printf("dvdsp: up: '%s' after %u ms, link %d Mbit/s, %u FPGA words", D.version, D.boot_ms, D.rate, D.fpga_words);
-    return snprintf_(o, cap, "dvdsp: up: '%s', boot %u ms (reset release -> RDY), image %u bytes crc32 %08x in %u FPGA words, link %d Mbit/s",
-                     D.version, D.boot_ms, n, c, D.fpga_words, D.rate);
+    return snprintf_(o, cap, "dvdsp: up: '%s', boot %u ms (reset release -> RDY), image %u bytes crc32 %08x in %u FPGA words%s, link %d Mbit/s",
+                     D.version, D.boot_ms, n, c, D.fpga_words, D.noverify ? " (NOT verified)" : " (verified in the FPGA)", D.rate);
 #endif
+}
+/* `dvdsp diag`: the pins, the FPGA words twice (100 ms apart: MCLK and RBT_CK_DV counting?) */
+static int dv_diag(char *o, int cap)
+{
+    int n = 0;
+    uint32_t m0, s0;
+    n += snprintf_(o + n, cap - n, "dvdsp diag: state %s; DRESDD %s, DSP_PD %d, RDY(DEMP) %d, REQ %d; FPGA image crc32 %08x\n", st_name[D.state],
+                   reset_held() ? "driven low" : "released", pin(7, P7_PD), rdy(), req(), img_fpga_crc_seen);
+    if (!rx_running()) return n + snprintf_(o + n, cap - n, "dvdsp diag: the receiver is not running: no FPGA read-out\n");
+    if (!fpga_read()) return n + snprintf_(o + n, cap - n, "dvdsp diag: %s\n", D.why);
+    m0 = dbgw[14]; s0 = dbgw[59];
+    n += fpga_show(o + n, cap - n);
+    { uint32_t t0 = ms_now(); while (ms_now() - t0 < 100u) wdt_feed(); }
+    if (fpga_read()) n += snprintf_(o + n, cap - n, "dvdsp diag: in 100 ms: MCLK +%u (12.288 MHz = +1228800), RBT_CK_DV +%u\n", dbgw[14] - m0, dbgw[59] - s0);
+    return n;
 }
 
 /* ------------------------------------------------------------------ main-loop poll: a BUSY reply, a receiver restart */
@@ -290,8 +362,10 @@ int dvdsp_console(const char *a, char *o, int cap)
     uint32_t v = 0;
     if (a[0] == 'o' && a[1] == 'n' && (!a[2] || a[2] == ' ')) {
         if (u32arg(a + 2, &v) && (v == 1 || v == 2 || v == 4 || v == 8 || v == 16)) D.rate = (int)v;
+        { const char *q = a + 2; D.noverify = 0; for (; *q; q++) if (q[0] == 'n' && q[1] == 'o' && q[2] == 'v') D.noverify = 1; }
         return dv_on(o, cap);
     }
+    if (streq(a, "diag")) return dv_diag(o, cap);
     if (streq(a, "off")) { if (D.state == DV_OFF) { hold_reset(); return snprintf_(o, cap, "dvdsp: off (C5517 held in reset)"); } stop("console", 0); return snprintf_(o, cap, "dvdsp: off: C5517 held in reset, RSPI0 off, FPGA buffer not serving"); }
     if (a[0] == 'r' && a[1] == 'a' && a[2] == 't' && a[3] == 'e') {
         if (!u32arg(a + 4, &v) || !(v == 1 || v == 2 || v == 4 || v == 8 || v == 16)) return snprintf_(o, cap, "usage: dvdsp rate 1|2|4|8|16 (Mbit/s; McSPI slave limit 22 MHz, sprs727 Table 5-39)");
@@ -369,5 +443,5 @@ int dvdsp_console(const char *a, char *o, int cap)
         D.clock = pay[0];
         return snprintf_(o, cap, "dvdsp: SYSCLK %s MHz", D.clock == 1 ? "98.304" : "196.608");
     }
-    return snprintf_(o, cap, "usage: dvdsp on [Mbit/s] | off | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|196 | rate 1|2|4|8|16");
+    return snprintf_(o, cap, "usage: dvdsp on [Mbit/s] [noverify] | off | diag | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|196 | rate 1|2|4|8|16");
 }

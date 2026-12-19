@@ -18,7 +18,7 @@ extern const uint8_t img_fpga[], img_fpga_end[], img_dsp[], img_dsp_end[];
 
 /* the only images this firmware loads */
 #if TX_BUILD                                 /* M2: the transmit pair (receives as OWN18 + 24D) */
-const struct img_allow fw_allow_fpga[] = { { 0x74D1E4CAu, 390193u, "open705 FPGA OWN21D" } };   /* 20261219v02: OWN21D = OWN18T (1b367ea5, 385753) + the DV-DSP boot buffer */
+const struct img_allow fw_allow_fpga[] = { { 0x743E58E1u, 390107u, "open705 FPGA OWN21E" } };   /* 20261219v04: OWN21E = OWN18T (1b367ea5, 385753) + the DV-DSP boot buffer (OWN21D 74d1e4ca in v02) */
 const struct img_allow fw_allow_dsp[]  = { { 0x1F87ABE6u, 129000u, "open705 IF-DSP 25U" } };   /*  20261218v17: 25U = 25S + the 0x18 codec board variant (straps FLAG11 / FLAG12); 20261218v13: 25S + FM atan2 discriminator, 300 Hz audio high-pass, the noise detector on the old value; 20261217v09: 25S = 25Q + the speaker queue flushed at the start of every frame (the CW side tone rasped: SPORT2 B ran empty ~110 times a second) + FM / DV Bessel channel filters (FM rasped); 25Q (e6370b05) 20261216v07..20261217v03: 25Q = 25O + the BT MOD gain 7E 0A (dsp/CONTRACT.md 7.1); 25O (efa5ecde) 20261216v05..v06 = 25M + the Bluetooth headset audio; 25M until 20261216v04 */
 #else
 const struct img_allow fw_allow_fpga[] = { { 0x047E888Du, 370173u, "open705 FPGA OWN18" } };

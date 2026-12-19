@@ -45,21 +45,44 @@ Constraint: ICOM's DV program sits in IC553 region 0 and must never run; IC553 m
 mode to "SPI master reads a serial flash on SPI_CS0", and those nets end at the FPGA, which is our own design. So:
 
 **The FPGA answers the boot ROM like a serial flash, from a RAM that the main CPU fills** (`fpga/rtl/dvboot.v`, image
-**OWN21D** = OWN18T + this buffer, TX build):
+**OWN21E** = OWN18T + this buffer, TX build; OWN21D in 20261219v02):
 
-- CPU words on RSPI3 (our own opcodes, strict commit like A7 / A8 / AA): `AB 0f aa aa` (f bit 0 = serve, bit 1 = clear the
-  counters, aaaa = write address), `AC d0 d1 d2` (three bytes, address + 3; ignored while serving). 4 KiB, 4 M9K.
+- CPU words on RSPI3 (our own opcodes, strict commit like A7 / A8 / AA): `AB 0f 00 00` (f bit 0 = serve, bit 1 = clear the
+  counters), `AC 0a aa dd` (one byte dd at address aaa; ignored while serving). 4 KiB, 4 M9K. OWN21D's `AC d0 d1 d2` at an
+  auto-incremented address was not idempotent: `ifd_put` sends a word a second time when HSK0 rises under it (the panorama
+  frames run all the time), and one repeated word shifted the rest of the image.
 - C5517 side: READ 03 (+24-bit address), FAST READ 0B, RDSR 05; beyond the buffer reads 00; clocked by RBT_CK_DV itself (no
   synchroniser in a ~54 ns half period), MISO changes only after falling edges; SPI mode 0 and 3.
-- **Route 3 (stock boot select `02 00 00 30`) no longer connects IC553 to the C5517** (boot_ctrl.v): in OWN21D the C5517
-  can only ever see the FPGA's buffer. Route 3 also serves the buffer (stock-compatible), the firmware does not use it.
-- Debug words 56..58 of the A9 read-out: bytes written + 16-bit sum, serving / last command / bytes fetched, last READ address.
+- **Route 3 (stock boot select `02 00 00 30`) no longer connects IC553 to the C5517** (boot_ctrl.v): the C5517 can only ever
+  see the FPGA's buffer. Route 3 also serves the buffer (stock-compatible), the firmware does not use it.
+- Debug words of the A9 read-out (OWN21E): 50 bytes sent to the C5517, 51 sum of the written addresses, 52 / 53 / 54 command +
+  address of the last / second / first SPI frame with >= 32 clocks, 55 RBT_CS_DV falls / frames >= 8 clocks, 56 bytes written
+  + their sum, 57 serving / last command / bytes sent, 58 last READ address, 59 RBT_CK_DV rising edges; word 14 = MCLK edges.
 
 The firmware (`rtcore/dvdsp.c`, `dvdsp on`): checks that the receiver runs (MCLK and the buffer live in the FPGA) and that the
-running FPGA is this release's (OWN21D), checks the built-in program (CRC-32 / length / 09AA), writes it with `AB 02 0000`, 901
-`AC` words and `AB 01 0000` through the receive link's HSK0 flow control (`rx_fpga_word`, guard `rx_allowed`: AB / AC only;
-our IF-DSP drops both opcodes), releases DRESDD, waits for RDY (DSP_DEMP), switches serving off (`AB 00 0000`), sends HELLO.
-The program checks its own code (16-bit word sum = 0) before it raises RDY; a damaged image gives REQ high + RDY low.
+running FPGA is this release's (OWN21E), checks the built-in program (CRC-32 / length / 09AA), writes it with `AB 02 0000`
+and one `AC` word per byte, each sent exactly once (`rx_fpga_word` -> `ifd_put_once`, HSK0 flow control, guard `rx_allowed`:
+AB / AC only; our IF-DSP drops both opcodes), **reads the FPGA's count, byte sum and address sum back (A9 read-out,
+`mb_dbg_read`) and releases nothing unless they match the image**, then `AB 01 0000`, releases DRESDD, waits for RDY
+(DSP_DEMP), switches serving off (`AB 00 0000`), sends HELLO.
+
+Start signature of the program (1.1) on DSP_REQ, read by the firmware for 20 ms when RDY does not come: REQ steady high = our
+program started and is still in its set-up; REQ toggling (~6 kHz) = its code self-check failed (the code in the C5517 is not
+the image); REQ and RDY low = it never started (GP15 has its internal pull-down at reset and R675 100k to GND, SM p84, so a
+high REQ is always driven by the C5517). On a failure the console prints the FPGA words as well; `dvdsp diag` prints them on
+demand, twice 100 ms apart (MCLK and RBT_CK_DV counting?).
+
+### 3.1 Boot ROM facts, re-checked 2026-12-19 after the first radio run
+
+| Fact | Source | Our image / FPGA |
+|---|---|---|
+| Boot mode 0110: SPI 16- or 24-bit address boot on SPI_CS0, SPI_CLK < 10 MHz; the ROM tries 16-bit EEPROM addressing, then 24-bit flash | [D] sprs727 Table 6-33, sprabp1 2.2.3 / 2.2.4, sprabl7 2.2 (order 16-bit, then 24-bit) | dvboot answers like a 24-bit flash, as IC553 does for ICOM's boot: the 16-bit attempt reads FF + data from a shifted address and fails, then 24-bit |
+| Waveform: opcode 03, 3 address bytes, data from the falling edge after clock 31, MSB first, SCK idles low (mode 0), no extra clocks | [D] sprabl7 Figure 1 | as modelled (tb_dvboot: mode 0 and 3) |
+| Image: 09AA, 32-bit entry (byte address), register-configuration count, (address, value) pairs (FFFF = delay), sections (count, 32-bit word address, data padded to a multiple of 4 words incl. count + address), 0 | [D] sprabp1 Table 3 | as built |
+| **Register-configuration count: valid 1 .. 65535** | [D] sprabp1 Table 3 | **1.0 had 0** - if the ROM loops do-while it takes 65536 pairs, i.e. our code bytes as I/O register writes (GPIO / EBSR / PLL) and then finds no sections: no program, random pin states (REQ high is possible). ICOM's IC553 table has 9 entries (EBSR, CCR2, PCR, PMR, PICR, PODCR, delay C000, CCR2) [RE: its first 48 bytes]. **1.1 has one entry: delay 0x0010** |
+| Clock: CLK_SEL = 1, CLKIN 12.288 MHz; the ROM runs the PLL x 3 while it tries SPI; > 200 ms from reset to the program | [D] sprabp1 2.1, Figure 1 | MCLK = FPGA PLL output, runs whenever the FPGA is configured (the receiver works = MCLK runs); `dvdsp diag` shows its edges per 100 ms |
+| Reset: RESETN low >= a few CLKIN cycles; MCLK present before the release | [D] sprs727 5.7.3, sprabp1 Figure 1 | DRESDD is low from the FPGA configuration on (idle set), MCLK runs from the configuration: seconds before the release |
+| GP pins: the ROM needs none in SPI mode; GP15 / GP17 have internal pull-downs at reset | [D] sprs727 4.x pin table | - |
 
 Rejected: (a) writing IC553 (forbidden in this phase, and region 0 is ICOM's); (b) the CPU's RSPI4 as an SPI slave on the RBT
 wires with IC553 put into deep power-down - the flash shares those wires, a flash that did not sleep would drive SO against
@@ -78,8 +101,8 @@ counted twice: `SFTL ACx, #SHIFTW, ACy`) is worked around in `dvapp.py` and caug
 
 Sources copied from the emulator repository (705-qemu `qemu-machine/src/c55x_*`, `tools/c55x/c55asm.py`,
 `c55x_opcodes.txt`), unmodified, hashes in `dsp-dv/PROVENANCE.sha256`. Build (Docker, gcc:13): `dsp-dv/build.sh` ->
-`build/dvdsp/dvapp.bin` (2702 bytes, CRC-32 ce916a97), `dvsim` (runner), listing; `--install` copies the image to
-`main/firmware/images/O705DV10.BIN`; the build then checks that copy is byte-identical (reproducible).
+`build/dvdsp/dvapp.bin` (1.1: 2714 bytes, CRC-32 69f11d93; 1.0 was 2702 / ce916a97), `dvsim` (runner), listing; `--install` copies the image to
+`main/firmware/images/O705DV11.BIN`; the build then checks that copy is byte-identical (reproducible).
 
 ## 4a. Program and link protocol
 
@@ -116,41 +139,52 @@ C55x model alone (`emu/dvdsp/test_dvdsp_sim.py`, 11 cases PASS): boot through th
 10.5 ms at 8 Mbit/s (389 kB/s each way), 5.9 ms at 16 Mbit/s (693 kB/s each way), 7.2 ms at 98 MHz core / 16 Mbit/s; BUSY
 300 000 MACs in 302 736 cycles, result exact; sleep 99.8 % idle cycles; error frames, abort, self-check, empty buffer = no boot.
 
-Firmware in the emulator (`emu/fw/test_fw_dvdsp.py`, suite `fw-dvdsp`, 11 cases PASS): `dvdsp on` 0.50 s (901 RSPI3
+Firmware in the emulator (`emu/fw/test_fw_dvdsp.py`, suite `fw-dvdsp`, 14 cases PASS; 20261219v02 figures, v04: `dvdsp on` 1.10 s with 2714 single-byte words + the FPGA check): `dvdsp on` 0.50 s (901 RSPI3
 words + boot), reset release -> RDY 205 ms, HELLO round trip 287 us; echo throughput with the firmware's polled 8-byte
 RSPI0 FIFO: 122 / 161 / 193 kB/s each way at 4 / 8 / 16 Mbit/s (4096-byte echo 25 ms at 8 Mbit/s; 1000 x 1000-byte echoes
 without one bad byte); `busy 40` = 7 920 000 MACs in 7 921 224 DSP cycles, collected by the main loop; asleep 99.95 % idle
 cycles; a flipped bit is caught by the CRC, the abort pulse recovers the link; a receiver restart and `off` return the C5517
 to reset. Firmware CPU overhead per byte, not the DSP, limits the rate (phase 2: DMA on both sides).
 
-FPGA budget (Quartus 25.1 Lite, TX image): OWN21D 23 027 LE (94 %), 36 / 66 M9K, against the HEAD baseline rebuilt
-bit-identical to OWN18T: 22 602 LE (92 %), 32 M9K -> **+425 LE, +4 M9K**; timing met (clk64 setup slack 1.52 ns, rbt_ck_dv
+FPGA budget (Quartus 25.1 Lite, TX image): OWN21E 23 209 LE (94 %), 36 / 66 M9K (OWN21D 23 027), against the HEAD baseline rebuilt
+bit-identical to OWN18T: 22 602 LE (92 %), 32 M9K -> **+607 LE, +4 M9K** (OWN21D: +425); timing met (OWN21E clk64 setup slack 1.92 ns, hold 0.23 ns; rbt_ck_dv
 13.8 ns at 20 MHz).
 
 FPGA (`fpga/sim/test_dvboot.py`, 17 checks PASS; the whole `sim/run_all.sh` PASS incl. test_link with the new version word):
 the real image read back byte for byte in SPI mode 0 and 3 at 9.2 MHz, FAST READ at 20 MHz, writes locked while serving,
 split words rejected, IC553 nets never driven in route 3.
 
-## 7. Radio test plan (for the coordinator, with the owner present; NOT executed)
+## 7. Radio test plan (for the coordinator, with the owner present; NOT executed by this work)
 
-Needs: firmware 20261219v02 (TX build, embeds OWN21D + O705DV10) installed; a bench supply with mA resolution on the DC input
-(the radio's own readings are too coarse: `charger` iin_ma has a 50 mA step, Id is the PA drain current).
+### 7.0 Radio run 1 (2026-12-19, fw 20261219v02, OWN21D) and what changed for 20261219v04 (OWN21E)
 
-1. Start the radio, receiver running. `ver`, `dvdsp status` -> "off (C5517 held in reset)", "DRESDD driven low".
-   Optional with the diag image: `fpga dbg` words 1 = 46441508 (OWN21D), 56..58 = 0.
-2. Read the supply current, receiver idle, speaker muted: **I_reset** (average 10 s).
-3. `dvdsp on` -> "up: 'open705-dv 1.0 20261219', boot ~205 ms ... 901 FPGA words, link 8 Mbit/s". If "no RDY": with
-   DSP_REQ 1 = self-check failed (buffer content wrong: compare FPGA debug word 56 = 0a8f1f63 = 2703 bytes written, sum 1f63);
-   DSP_REQ 0 = no boot (MCLK? the ROM's SPI mode / timing against dvboot.v): stop, report.
-4. `dvdsp ping` (expect < 1 ms), `dvdsp bench 4096 20` -> 0 bad. Then `dvdsp rate 16`, `dvdsp bench 4096 20`; if bad
-   echoes appear, `dvdsp rate 4` / `rate 1` (stock rate) to find the limit. Note the kB/s.
-5. **I_idle**: current with the program in its command loop (196.608 MHz polling), 10 s.
-6. `dvdsp sleep` -> **I_sleep**, 10 s; `dvdsp wake` -> "awake"; `dvdsp ping`.
-7. `dvdsp busy 15000` -> during the 15 s **I_busy**; then `dvdsp status`: "busy 1 done: ~2.95e9 cycles ... ~15000 ms" (the
-   cycle count is the DSP's timer 1, the ms the CPU's clock: their ratio checks the PLL = 196.6 MHz).
-8. `dvdsp clock 98`, repeat 5 and 7 (I_idle98, I_busy98), `dvdsp clock 196`.
-9. `dvdsp off` -> current back to I_reset. Receiver audio / S-meter unaffected throughout (listen, `status`).
-10. `rx restart` with the DSP up -> `dvdsp status` = off. Power cycle -> off.
+Result: OWN21D loaded, receiver normal; `dvdsp on` -> "no RDY within 1.5 s ... (DSP_REQ 1)", afterwards REQ 0 with the reset held.
+REQ 1 cannot come from the pull-downs (GP15 internal pull-down + R675): the C5517 drove GP15. Two defects found in the image /
+the load path that each explain it, both fixed in 20261219v04: (1) the boot table's register-configuration count was 0
+(valid range 1 .. 65535: section 3.1); (2) OWN21D's auto-incrementing AC word was not idempotent and `ifd_put` resends a word
+when HSK0 rises under it (panorama frames), shifting the image. v04 verifies the buffer in the FPGA before it releases the
+reset, prints the C5517's start signature and the FPGA's SPI words on every failure, and has `dvdsp diag`.
+
+### 7.1 Steps for 20261219v04 (OWN21E + O705DV11)
+
+1. Install `OPEN705_20261219v04.FWM`; receiver running. `ver`; `dvdsp status` -> "off (C5517 held in reset)".
+   The RX start log line must read "open705 FPGA OWN21E 390107 bytes crc32 743e58e1".
+2. `dvdsp diag` -> VERSION 46441608, "in 100 ms: MCLK +1228800" (+-1 %), RBT_CK_DV rises 0 (nothing booted yet).
+3. `dvdsp on`. Expected: "up: 'open705-dv 1.1 20261219', boot ~205 ms ... 2714 FPGA words (verified in the FPGA), link 8 Mbit/s".
+   Otherwise send the whole output; it says which case it is:
+   - "FAILED (C5517 kept in reset): FPGA buffer check ..." -> the RSPI3 words did not arrive as sent (nothing was run);
+   - "REQ and RDY low: never started" + FPGA words: RBT_CK_DV rises 0 = the C5517 never clocked its SPI (no boot ROM run:
+     clock / reset / straps); rises > 0 with frame headers = it read: compare first / second / last header (expect
+     03000000 for the 24-bit read; a 16-bit probe shows 03 0000 xx) and "bytes sent" (expect >= 2714 + the probe);
+   - "REQ toggles: self-check FAILED" = it read and ran our program, but the code in RAM differs (boot table parsing);
+   - "REQ steady high" = our program started and hangs in its set-up (PLL / McSPI).
+   Then `dvdsp diag` once more and send it.
+4. If up: `dvdsp ping`, `dvdsp bench 4096 20`, `dvdsp rate 16`, `dvdsp bench 4096 20`, `dvdsp rate 8`.
+5. Power (bench supply with mA resolution): I_reset (before step 3 or after `dvdsp off`), I_idle (up), `dvdsp sleep` -> I_sleep,
+   `dvdsp wake`, `dvdsp busy 15000` -> I_busy during the 15 s, then `dvdsp status` ("busy 1 done: ~2.95e9 cycles ... ~15000
+   ms": timer 1 against the CPU clock checks the PLL at 196.6 MHz). Optionally `dvdsp clock 98` and again idle / busy.
+6. `dvdsp off` -> current back to I_reset; receiver audio / S-meter unaffected throughout. `rx restart` with the DSP up ->
+   `dvdsp status` = off.
 Expected order: I_reset < I_sleep < I_idle < I_busy; differences of a few to some tens of mA at 1.8 V, i.e. small at 13.8 V
 (LDO from 1R8V, 1R8V from a switcher): measure each state twice, alternating, to beat drift.
 

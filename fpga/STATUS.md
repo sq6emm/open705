@@ -437,6 +437,14 @@ DC-DC default `A7 55 38 15` (DCCLK1 = clk / 56: no harmonic in 160..12 m or CB, 
 docs/BIRDIES.md 4). OWN18 047e888d (370 173 B), OWN18T 618af177 (386 152 B); timing met, pin check
 PASS, suite green. VHF SINAD analysis and measurement plan: docs/VHF_SINAD.md.
 
+## OWN21E (2026-12-19, VERSION 0x46441608): DV-DSP boot buffer, addressed words, SPI diagnostics
+
+After radio run 1 (docs/DVDSP.md 7.0): `AC 0a aa dd` = one byte at its own address (a word repeated by the receive link's
+resend insurance is harmless; OWN21D's auto-incrementing `AC d0 d1 d2` was not); debug words 50..59 (bytes sent, address sum,
+first / second / last SPI frame header, RBT_CS_DV falls / frames, written count + sum, state, last address, RBT_CK_DV edges).
+OWN21E 743e58e1 (390 107 B): 23 209 LE (94 %, +607 against OWN18T), 36 / 66 M9K, timing met (clk64 setup 1.92 ns, hold
+0.23 ns), pin check PASS; `sim/test_dvboot.py` 18 / 18.
+
 ## OWN21D (2026-12-19, VERSION 0x46441508): DV-DSP boot buffer (TX image)
 
 `rtl/dvboot.v` (docs/DVDSP.md 3): the C5517 boots from a 4 KiB buffer the CPU fills with our words `AB 0f aa aa` /

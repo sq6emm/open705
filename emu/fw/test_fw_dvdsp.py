@@ -10,7 +10,7 @@ The product firmware on the receiver rig (rxrig: our FPGA + IF-DSP + open sub-CP
          release); McSPI = RSPI0 byte for byte at the firmware's own bit rate and times, GP15 = DSP_REQ, GP17 = DSP_DEMP, DSP_PD = GP16 +
          INT0. A process that is not started (no release, buffer not serving) answers nothing: FF, REQ / DEMP low (pull-downs).
 Cases: default power-on = C5517 held in reset, no buffer word, no boot (through RX start and the console); `dvdsp on` loads the
-program (the buffer content = O705DV10.BIN byte for byte), boots it, HELLO; ping; bench (echo integrity, throughput at 8 and 16
+program (the buffer content = O705DV11.BIN byte for byte), boots it, HELLO; ping; bench (echo integrity, throughput at 8 and 16
 Mbit/s); busy (collected by the main loop, cycle count); sleep / wake (the core idles); clock 98; a corrupted byte on the wire (CRC
 error, abort, next request fine); off; a receiver restart puts it back in reset; `on` refused without the receiver; the USB console
 command; every case: no violation of the board policy, no EEPROM write, no transmit."""
@@ -29,26 +29,38 @@ RES = {}
 DVIMG = open(L.FWIMG, "rb").read()
 
 
+
 class DvBuf:
-    """the FPGA's DV boot buffer (dvboot.v): 4 KiB, words AB / AC"""
-    def __init__(self, fb): self.fb = fb; self.buf = bytearray(4096); self.serve = False; self.addr = 0; self.wcount = 0; self.words = []; self.ignored = 0
+    """the FPGA's DV boot buffer (dvboot.v, OWN21E): 4 KiB, words AB 0f 0000 (serve / clear) and AC 0a aa dd (one byte at its address);
+    the counters of debug words 51 / 55 / 56. Test knobs: drop = index of an AC word the FPGA misses (a lost word), flip = buffer
+    address whose byte is changed after the check (a damaged boot read)."""
+    def __init__(self, fb):
+        self.fb = fb; self.buf = bytearray(4096); self.serve = False; self.words = []; self.ignored = 0
+        self.wcount = self.wsum = self.wasum = 0; self.n_ac = 0; self.drop = None; self.flip = None
     def serving(self): return self.serve or self.fb.mux == 3
     def word(self, w):
         op = w >> 24
         if op == 0xAB:
-            self.words.append(w); self.serve = bool(w & 0x10000); self.addr = w & 0xFFF
-            if w & 0x20000: self.wcount = 0
+            self.words.append(w); self.serve = bool(w & 0x10000)
+            if w & 0x20000: self.wcount = self.wsum = self.wasum = 0
         elif op == 0xAC:
-            self.words.append(w)
+            self.words.append(w); self.n_ac += 1
+            if self.drop is not None and self.n_ac == self.drop: return
             if self.serving(): self.ignored += 1; return
-            for k in (16, 8, 0):
-                self.buf[self.addr & 0xFFF] = (w >> k) & 0xFF; self.addr += 1; self.wcount += 1
+            a = (w >> 8) & 0xFFF
+            self.buf[a] = w & 0xFF
+            self.wcount += 1; self.wsum = (self.wsum + (w & 0xFF)) & 0xFFFF; self.wasum = (self.wasum + a) & 0xFFFF
+    def image(self):
+        b = bytearray(self.buf)
+        if self.flip is not None: b[self.flip] ^= 0x10
+        return bytes(b)
 
 
 class OwnDv(dspfpga.Dv):
-    """our program on the C55x model, booted from the buffer at each reset release"""
+    """our program on the C55x model, booted from the buffer at each reset release; no_clock = the C5517 never runs (no MCLK)"""
     def __init__(self, board, buf):
         self.buf = buf; self.sim = None; self.starts = []; self.corrupt_at = None; self.xfers = 0; self.q_t = -1.0; self.q_v = (0, 0)
+        self.no_clock = False; self.spi = dict(sck=0, frames=0, cs=0, first=0, last=0, fetched=0)
         dspfpga.Dv.__init__(self, board)
     def reset(self):
         dspfpga.Dv.reset(self)
@@ -57,9 +69,12 @@ class OwnDv(dspfpga.Dv):
     def release(self):
         self.state = "rom"; self.b.ev("dv", "reset released: boot ROM (SPI boot from the FPGA buffer)")
     def _tick(self):
-        if self.state != "rom" or not (self.b.rails and self.b.fpga.user and self.buf.serving()): return
-        img = bytes(self.buf.buf)
+        if self.state != "rom" or self.no_clock or not (self.b.rails and self.b.fpga.user and self.buf.serving()): return
+        img = self.buf.image()
         self.sim = L.DvSim(img); self.t0 = self.b.now(); self.last = 0.0
+        sp = self.spi; nb = self.sim.boot_bytes
+        sp["frames"] += 1; sp["cs"] += 1; sp["sck"] += 8 * (4 + nb); sp["fetched"] += nb; sp["last"] = 0x03000000
+        if sp["frames"] == 1: sp["first"] = 0x03000000
         self.starts.append(dict(t=self.t0, image=img, booted=self.sim.booted))
         self.state = "run" if self.sim.booted else "dead"
         self.b.ev("dv", "C55x model started from the buffer: %s" % ("boots" if self.sim.booted else "no 09AA, the ROM keeps trying"))
@@ -84,11 +99,34 @@ class OwnDv(dspfpga.Dv):
         if self.state == "run": self.sim.pd(self._t(), level); self.q_t = -1.0
 
 
+def dbg_word(b, a):
+    """OWN21E's debug block (dbg_port.v) as far as dvdsp.c reads it: ID, VERSION, route, MCLK, the DV boot words 50..59"""
+    fb, buf, sp = b.dspfpga, b.dvbuf, b.dvdsp.spi
+    if a == 0: return 0x705DF0D1
+    if a == 1: return 0x46441608
+    if a == 4: return fb.mux & 3
+    if a == 14: return int(fb.now() * 12288000) & 0xFFFFFFFF
+    if a == 50: return sp["fetched"] & 0xFFFFFFFF
+    if a == 51: return buf.wasum
+    if a in (52, 53, 54): return sp["last"] if a == 52 else 0 if a == 53 else sp["first"]
+    if a == 55: return ((sp["cs"] & 0xFFFF) << 16) | (sp["frames"] & 0xFFFF)
+    if a == 56: return ((buf.wcount & 0xFFFF) << 16) | buf.wsum
+    if a == 57: return (buf.serving() << 31) | ((fb.mux == 3) << 30) | (buf.serve << 29) | (0x03 << 16 if sp["frames"] else 0) | (sp["fetched"] & 0xFFFF)
+    if a == 59: return sp["sck"] & 0xFFFFFFFF
+    return 0
+
+
 def setup_dv(s):
     b = s.board; fb = b.dspfpga
     buf = DvBuf(fb)
     dv = OwnDv(fb, buf)
     fb.dv = dv; fb.rspi0.dev = dv; b.dvdsp = dv; b.dvbuf = buf
+    # the A9 read-out of our design (emu/diag/bootrig.py Disc in "own" mode, with this design's words)
+    d = fb.disc
+    d.own = lambda: True
+    d.active = lambda: fb.rails and fb.fpga.conf_done
+    d.ext = lambda: True
+    d.rd = lambda a: dbg_word(b, a)
     app0 = fb.other_words.append
     def append(w):
         if w >> 24 in (0xAB, 0xAC): buf.word(w)
@@ -127,7 +165,7 @@ def clean(s, bad):
 
 def up(s, bad, rate=None):
     t = con(s, "on" + (" %d" % rate if rate else ""))
-    ok(t.startswith("dvdsp: up: 'open705-dv 1.0 20261219'"), "dvdsp on: %r" % t, bad)
+    ok(t.startswith("dvdsp: up: 'open705-dv 1.1 20261219'"), "dvdsp on: %r" % t, bad)
     return t
 
 
@@ -149,7 +187,7 @@ def t_default(bad):
 
 @test
 def t_on(bad):
-    """on: the buffer gets O705DV10.BIN byte for byte (AB 02 0000, AC x 901, AB 01 0000), the reset is released, the program boots from
+    """on: the buffer gets O705DV11.BIN byte for byte (AB 02 0000, one AC word per byte at its address, the FPGA count / sums checked, AB 01 0000), the reset is released, the program boots from
     the buffer, RDY, serving off again, HELLO; then ping"""
     s = session(); b = s.board
     t0 = s.m.t()
@@ -158,9 +196,9 @@ def t_on(bad):
     st = b.dvdsp.starts
     ok(len(st) == 1 and st[0]["booted"], "starts %s" % [(x["t"], x["booted"]) for x in st], bad)
     ok(st and st[0]["image"][:len(DVIMG)] == DVIMG and st[0]["image"][len(DVIMG):] == bytes(4096 - len(DVIMG)) or
-       (st and st[0]["image"][:len(DVIMG)] == DVIMG), "buffer differs from O705DV10.BIN", bad)
+       (st and st[0]["image"][:len(DVIMG)] == DVIMG), "buffer differs from O705DV11.BIN", bad)
     w = b.dvbuf.words
-    ok(w and w[0] == 0xAB020000 and w[-1] == 0xAB000000 and 0xAB010000 in w and sum(1 for x in w if x >> 24 == 0xAC) == (len(DVIMG) + 2) // 3,
+    ok(w and w[0] == 0xAB020000 and w[-1] == 0xAB000000 and 0xAB010000 in w and sum(1 for x in w if x >> 24 == 0xAC) == len(DVIMG) and "(verified in the FPGA)" in RES.get("on", ""),
        "buffer words: first %s last %s, %d AC" % (hex(w[0]) if w else None, hex(w[-1]) if w else None, sum(1 for x in w if x >> 24 == 0xAC)), bad)
     ok(not b.dvbuf.serve, "the buffer still serves after the boot", bad)
     ok(not dresdd_driven_low(s), "DRESDD still low after on", bad)
@@ -301,6 +339,42 @@ def t_norx(bad):
     s.run_for(0.3)
     t = con(s, "on")
     ok("receiver is not running" in t and not s.board.dvbuf.words and not s.board.dvdsp.starts, "on without RX: %r" % t, bad)
+    clean(s, bad)
+
+
+@test
+def t_lostword(bad):
+    """the FPGA misses one AC word: the count / sum check fails, the reset is NOT released, nothing boots"""
+    s = session(); b = s.board
+    b.dvbuf.drop = 100
+    t = con(s, "on")
+    ok("FAILED (C5517 kept in reset): FPGA buffer check" in t and not b.dvdsp.starts and dresdd_driven_low(s), "lost word: %r" % t, bad)
+    RES["lostword"] = t
+    clean(s, bad)
+
+
+@test
+def t_noboot(bad):
+    """the C5517 never runs (no clock): no RDY, signature 'never started', the FPGA words show RBT_CK_DV rises 0"""
+    s = session(); b = s.board
+    b.dvdsp.no_clock = True
+    t = con(s, "on")
+    ok("never started" in t and "RBT_CK_DV rises 0" in t and dresdd_driven_low(s), "no boot: %r" % t, bad)
+    RES["noboot"] = t
+    t = con(s, "diag")
+    ok("buffer: 2714 bytes written" in t and re.search(r"MCLK \+12[0-9]{5} ", t), "diag: %r" % t, bad)
+    RES["diag_noboot"] = t
+    clean(s, bad)
+
+
+@test
+def t_badread(bad):
+    """the C5517 reads a damaged byte (after the check): our program's self-check -> REQ toggles, the console says so"""
+    s = session(); b = s.board
+    b.dvbuf.flip = 18 + 0x700
+    t = con(s, "on")
+    ok("self-check FAILED" in t and "RBT_CK_DV rises" in t and dresdd_driven_low(s), "bad read: %r" % t, bad)
+    RES["badread"] = t
     clean(s, bad)
 
 

@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.join(HERE, "tools", "c55x"))
 import c55asm
 from c55asm import Asm, ind, k23, port, find_row, boot_image
 
-VERSION = b"open705-dv 1.0 20261219"     # (24 bytes max, NUL padded in HELLO)
+VERSION = b"open705-dv 1.1 20261219"     # (24 bytes max, NUL padded in HELLO; 1.1: start signature on DSP_REQ, boot table with a register entry)
 MAXPAY = 4096
 
 # ---- registers (FDDD / FSSS numbers) and conditions
@@ -133,14 +133,16 @@ def build(nw=0):
     a.vwk(0x0000, IER0); a.vwk(0xFFFF, IFR0)
     for x in range(8): a.amar(0, 8 + x)   # XAR0..7 = 0 (all data in page 0)
     # pins: outputs low first, then the directions; EBSR while the peripherals are still gated (as the ROM left them)
-    a.iowk(0x0000, IOOUT1); a.iowk(0x0000, IOOUT2)
+    # start signature for the CPU (docs/DVDSP.md 4a): REQ high from the first instructions until the command loop is reached
+    # (REQ steady high + RDY low = started, stuck in its set-up); REQ toggling = the code self-check failed; nothing = not started
+    a.iowk(REQ_BIT, IOOUT1); a.iowk(0x0000, IOOUT2)
     a.iowk(REQ_BIT, IODIR1); a.iowk(RDY_BIT, IODIR2)
     # self-check: the 16-bit sum of every code word (vectors .. correction word) is 0; else REQ high + RDY low for ever
     a.movk(CODE >> 1, AR2); a.movk(nw, AR4); a.movk(0, T0)
     a.label("ck_loop"); a.ld(ind(AR2 - 8, 1), T1); a.add(T1, T0); a.dec(AR4); a.bcc("ck_loop", NE0(AR4))
     a.bcc("ck_ok", EQ0(T0))
-    a.iowk(REQ_BIT, IOOUT1)
-    a.label("ck_bad"); a.b("ck_bad")
+    a.label("ck_bad")                   # REQ toggles: ~6 kHz in bypass (12.288 MHz), for ever
+    a.iowk(0x0000, IOOUT1); a.rpt(999); a.nop(); a.iowk(REQ_BIT, IOOUT1); a.rpt(999); a.nop(); a.b("ck_bad")
     a.label("ck_ok")
     a.iowk(EBSR_VAL, EBSR)
     a.iowk(PCG1_RUN, PCGCR1); a.iowk(PCG2_RUN, PCGCR2)
@@ -416,7 +418,9 @@ def build(nw=0):
         for _ in range(8): c = ((c << 1) ^ 0x1021) & 0xFFFF if c & 0x8000 else (c << 1) & 0xFFFF
         tab.append(c)
     d = Asm(org=CRCTAB * 2); d.raw(struct.pack(">256H", *tab))
-    img = boot_image([a, d], entry=a.labels["start"])
+    # register-configuration count 1 (one delay entry): SPRABP1A Table 3 gives 1 .. 65535 as the valid range and ICOM's IC553
+    # table has 9 entries; a count of 0 (our 1.0 image) may be read as 65536 by the ROM (radio 2026-12-19: no boot)
+    img = boot_image([a, d], entry=a.labels["start"], regs=[(0xFFFF, 0x0010)])
     return img, a, d
 
 
