@@ -615,6 +615,9 @@ def t_rx_gap():
 # ---------------------------------------------------------------- 20261218: the PMR446 screen (app/pmr.c, ui/PMR.LAY, docs/PMR.md)
 def pmr_hz(ch): return 446006250 + (ch - 1) * 12500
 def w7e0b(s): return [x for x in s.board.dspfpga.words if x >> 16 == 0x7E0B]
+def tone_sent(s, want):                     # (20261219: with 25U, no tone module, nothing may be sent at all - rxrig.TONE_DSP)
+    import rxrig
+    return bool(w7e0b(s)) and w7e0b(s)[-1] == want if rxrig.TONE_DSP else not w7e0b(s)
 def setting_of(s, p, key):
     p.events.clear(); p.call(F.SETTINGS_GET, F.setting(key)); p.drain()
     e = [x[2].split(b"\0")[0].decode() for x in p.events if x[0] == 0x8027]
@@ -645,13 +648,13 @@ def t_pmr_screen():
     U.dial(s, -1, after=0.5)
     ok(hz(s) == pmr_hz(2), "dial -1: %d (want CH 2)" % hz(s), bad)
     U.tap(s, *U.PMR_KEY[4], after=0.6)
-    ok(U.row(s, 1) == "CTCSS 1 (67.0 Hz)" and w7e0b(s) and w7e0b(s)[-1] == 0x7E0B1000, "TONE+: %r 7E 0B %s" % (U.row(s, 1), ["%08x" % x for x in w7e0b(s)[-2:]]), bad)
+    ok(U.row(s, 1) == "CTCSS 1 (67.0 Hz)" and tone_sent(s, 0x7E0B1000), "TONE+: %r 7E 0B %s" % (U.row(s, 1), ["%08x" % x for x in w7e0b(s)[-2:]]), bad)
     U.long_tap(s, *U.PMR_KEY[4], after=0.6)
-    ok(U.row(s, 1) == "DCS 023N" and w7e0b(s) and w7e0b(s)[-1] == 0x7E0B2013, "TONE+ held: %r 7E 0B %s" % (U.row(s, 1), ["%08x" % x for x in w7e0b(s)[-2:]]), bad)
+    ok(U.row(s, 1) == "DCS 023N" and tone_sent(s, 0x7E0B2013), "TONE+ held: %r 7E 0B %s" % (U.row(s, 1), ["%08x" % x for x in w7e0b(s)[-2:]]), bad)
     v = setting_of(s, p, "pmrtones")
     ok(v and v.startswith("pmrtones=0,d023n,0,"), "pmrtones stored: %r" % v, bad)
     U.tap(s, *U.PMR_KEY[3], after=0.4); U.long_tap(s, *U.PMR_KEY[3], after=0.6)    # TONE- = CTCSS 1, held = OFF
-    ok(U.row(s, 1) == "no tone" and w7e0b(s)[-1] == 0x7E0B0000, "TONE- / held: %r %08x" % (U.row(s, 1), w7e0b(s)[-1]), bad)
+    ok(U.row(s, 1) == "no tone" and tone_sent(s, 0x7E0B0000), "TONE- / held: %r %s" % (U.row(s, 1), ["%08x" % x for x in w7e0b(s)[-2:]]), bad)
     U.tap(s, *U.PMR_KEY[6], after=0.4)
     ok(s.u32("pmr_sql") == 40 and s.u32("rad_sql") == 40, "SQL: preset %d sql %d (want 40)" % (s.u32("pmr_sql"), s.u32("rad_sql")), bad)
     U.tap(s, *U.PMR_KEY[6], after=0.4); U.tap(s, *U.PMR_KEY[6], after=0.4); U.tap(s, *U.PMR_KEY[6], after=0.4); U.tap(s, *U.PMR_KEY[6], after=0.4)   # 60 90 0 10
@@ -665,7 +668,7 @@ def t_pmr_screen():
     ok(s.u32("pmr_scan") == 0 and hz(s) == pmr_hz(5) and U.msg(s) == "SCAN stopped: CH 5 busy", "SCAN: scanning %d %d Hz msg %r after %.1f s" % (s.u32("pmr_scan"), hz(s), U.msg(s), s.m.t() - t0), bad)
     U.key(s, U.K_EXIT, after=0.8)
     ok(U.screen(s) == "MAIN" and hz(s) == hz0 and s.u32("rad_mode") == mode0 and s.u32("rad_fil") == fil0, "EXIT: %s %d Hz mode %d FIL%d (want MAIN %d %d %d)" % (U.screen(s), hz(s), s.u32("rad_mode"), s.u32("rad_fil"), hz0, mode0, fil0), bad)
-    ok(w7e0b(s) and w7e0b(s)[-1] == 0x7E0B0000, "EXIT: rxtone off", bad)
+    ok(tone_sent(s, 0x7E0B0000), "EXIT: rxtone off", bad)
     v = setting_of(s, p, "pmrch")
     ok(v == "pmrch=5", "pmrch stored: %r" % v, bad)
     U.sane(s, bad)

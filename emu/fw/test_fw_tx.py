@@ -2232,6 +2232,19 @@ def t_pmr_rxtone():
     sh.poll = poll
     def w7e0b(): return [w for w in b.dspfpga.words if w >> 16 == 0x7E0B]
     def flags(): return rxrig.app_state(s)["flags"]          # (EV_STATE goes to the application: its model of the state)
+    if not rxrig.TONE_DSP:                                  # (20261219: 25U, no tone module - every tone refused, nothing sent, plain squelch)
+        for tone in ("c885", "d023n", "d754i", "c2503"):
+            r = p.call(F.SETTINGS_PUT, F.setting("rxtone=" + tone))[0]
+            ok(r == F.ENOTIMPL, "rxtone=%s on 25U: %s (want ENOTIMPL)" % (tone, r), bad)
+        ok(p.call(F.SETTINGS_PUT, F.setting("rxtone=0"))[0] == F.OK, "rxtone=0", bad)
+        s.run_for(0.6); p.drain()
+        ok(not w7e0b(), "7E 0B sent on 25U: %s" % hx(w7e0b()[-3:]), bad)
+        f = flags(); ok(f is not None and not f & 0x1800, "no tone: flags %s" % (hex(f) if f is not None else f), bad)
+        for bad_tone in ("c886", "d9", "dabcn"):
+            ok(p.call(F.SETTINGS_PUT, F.setting("rxtone=" + bad_tone))[0] != F.OK, "rxtone=%s taken" % bad_tone, bad)
+        ok("receive tone squelch (CTCSS / DCS) not available" in s.ram_log(), "the refusal not logged", bad)
+        ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+        return bad
     for tone, want in (("c885", 0x7E0B1008), ("d023n", 0x7E0B2013), ("d754i", 0x7E0B31EC), ("0", 0x7E0B0000), ("c2503", 0x7E0B1031)):
         ok(p.call(F.SETTINGS_PUT, F.setting("rxtone=" + tone))[0] == F.OK, "rxtone=%s" % tone, bad)
         s.run_for(0.3)

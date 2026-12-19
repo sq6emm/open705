@@ -18,6 +18,9 @@ import test_fw_boot as tb
 import dsprig
 import test_m_ifdsp as ti
 
+TONE_DSP = False                                            # 20261219: the IF-DSP of the TX pair has the receive tone module (7E 0B)? 25U: no
+                                                            # (25Y held back for the unified image): rx.c RX_TONE_DSP 0 - the tone tests then
+                                                            # check the refusal (ENOTIMPL, nothing sent). True again with the unified image.
 TXB = os.environ.get("FW_TX_BUILD", "1") == "1"             # M2: a TX_BUILD=1 image has the transmit pair OWN18T + 23U built in (23S until v19, 23Q until v18)
 OWN18 = open(os.path.join(ROOT, "main", "firmware", "images", "OWN18T.RBF" if TXB else "OWN18.RBF"), "rb").read()
 LDR24B = open(os.path.join(ROOT, "main", "firmware", "images", "O705RX25U.LDR" if TXB else "O705RX24D.LDR"), "rb").read()
