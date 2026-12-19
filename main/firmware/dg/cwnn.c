@@ -43,7 +43,7 @@
 #define LONG_N       1500u             /* 30 s */
 #define LONG_NB      (SCAN_B1 - SCAN_B0)
 #define LONG_NC      32u               /* candidates kept */
-#define LONG_EVERY   500u              /* 10 s (EMM: every second step of 5 s) */
+#define LONG_EVERY   750u              /* 15 s (EMM: 10 s; 15 s keeps the CPU of one station under 25 %) */
 #define LONG_APPLY   100u              /* the sliced job's result is taken 2 s after its window (the same frame on host and target) */
 #define LONG_Z       6.0f
 #define LONG_ON_LO   0.1f

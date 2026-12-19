@@ -5,11 +5,13 @@
  * with a small student network distilled for the A9 (tools/cwnn/model.py, weights cwnn_w.c from tools/cwnn/export.py).
  *
  *   8 kS/s s16 -> spectrum (40 ms Hann window, 25 Hz bins, a frame every 20 ms) -> ring of log10 power rows
- *     -> every 2.5 s: scan of the last 8 s for narrow keyed tones (EMM _scan), every 5 s: the last 30 s for wide keyed
+ *     -> every 2.5 s: scan of the last 8 s for narrow keyed tones 100-3500 Hz (EMM _scan; from 4 s on), every 15 s (5 s in the
+ *        first 30 s): the last 30 s for wide keyed
  *        bands (EMM _long: rain scatter, aurora) -> stations (at most CWNN_MAXST)
  *     -> per station: 32-bin strip around its centre -> Norm (EMM nn/features.py) -> network frame by frame (state kept)
- *        -> greedy CTC -> words -> held until the station is confirmed (a call or locator twice, or call + report /
- *        locator + DE / UR in 30 s; EMM _emit), then results (digi_result_t, mode DIGI_CW: text = one word + ' ',
+ *        -> greedy CTC -> words (short words of E T I A N M dropped) -> held until the station is confirmed (EMM _emit: a
+ *        call or locator twice, or call + report / locator + DE / UR in 30 s; or found by 2 scans / 1 long scan and its held
+ *        text plausible: 6 characters, a call, a locator or a QSO word - cwnn_cfg_t), then results (digi_result_t, mode DIGI_CW: text = one word + ' ',
  *        freq_hz = station centre, snr_db in 2500 Hz, aux = WPM).
  *
  * Plain C, no allocation, deterministic; built softfp + NEON in the firmware and as is on the host (tools/cwnn/bench). */

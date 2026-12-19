@@ -37,3 +37,40 @@ for validation (`recipe.json` in the run directory lists every file).
     tools/cwnn/bench/eval_ckpt.sh /data/claude/open705-cwnn/runs/<run>/student.pt <name>
 
 The GPU run (RTX 5070 Ti, memory capped at half) takes 0.12 s a step (0.25 with the teacher); CPU only it works, much slower.
+
+The shipped weights (`cwnn_w.c`): run s128, the best streaming validation CER (23.4 %, step 28000). The distilled
+fine-tune s128kd (22.3 %) scored 36 % against 33 % on the dev readings but invented text on 6 of 32 dev fragments
+without CW against 2: s128 kept (chosen on dev only).
+
+## Benchmark (2026-12-19)
+
+EMMdecoder's comparison set (tools/compare/units.py + units_hf.py, scored by its tools/compare/score.py); ours at
+8 kS/s through the firmware's code on the host (`bench/run_bench.py`); fldigi, DeepCW and EMM rows are EMMdecoder's
+own result files (13 X 2026; DeepCW is AGPL: a reference only, nothing of it is in open705). Release rules tuned
+on the dev split only.
+
+| decoder | rain dev / test | invents | HF letters | rain: calls (files) | aurora: calls (files) | HF: calls (files) |
+|---|---|---|---|---|---|---|
+| open705 classic (digi_cw) | 23 / 31 % | 3/66 | 63 % | 4 (2/21) | 55 (29/62) | 213 (34/40) |
+| open705 neural (this) | 34 / 36 % | 10/66 | 83 % | 8 (4/21) | 60 (24/62) | 287 (38/40) |
+| EMM network (reference, PC) | 46 / 57 % | 5/66 | 71 % | 20 (10/21) | 107 (40/62) | 306 (38/40) |
+| EMM choice (reference, PC) | 46 / 57 % | 5/66 | 69 % | 20 (9/21) | 103 (37/62) | 312 (38/40) |
+| DeepCW (reference) | 12 / 15 % | 11/66 | 59 % | 1 (1/21) | 2 (2/62) | 165 (31/40) |
+| fldigi | 27 / 34 % | 59/66 | 51 % | 4 (2/21) | 29 (17/62) | 117 (25/40) |
+
+CER against SNR (HF units, MorseFun's measured SNR of the scored station; `bench/cer_snr.py`):
+
+| CER | < 0 dB (10) | 0..5 (17) | 5..10 (3) | 10..15 (4) | > 15 (6) |
+|---|---|---|---|---|---|
+| open705 classic | 54 % | 42 % | 14 % | 21 % | 15 % |
+| open705 neural | 23 % | 19 % | 9 % | 12 % | 10 % |
+| DeepCW | 51 % | 39 % | 35 % | 38 % | 36 % |
+| fldigi | 61 % | 56 % | 26 % | 39 % | 28 % |
+
+CPU (`arm/icount.py`: instructions on the emulated A9 with the firmware's flags, at the project's convention of
+2 cycles an instruction at 384 MHz - an estimate, not a measurement on the radio): one station 28.6 M instructions
+a second without the long scan (14.9 %), 47.4 M/s with it (24.7 %, 126 s HF recording, the first 30 s of faster
+long scans included); two stations 69.6 M/s (36 %). The longest cwnn_step call: 1.4 M instructions (7 ms).
+Memory: 240 k int8 weights = 253 KB in the image; 1.25 MB of the decoder arena (ring of 33 s of spectra 535 KB,
+long-scan band powers 390 KB + envelopes 96 KB, convolution weights in float 68 KB).
+The emulator's own clock (`digi` console: "cpu ... %") is not a CPU measure: virtual time there advances per timer read.
