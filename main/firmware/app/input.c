@@ -129,7 +129,7 @@ static int hit(int x, int y)                /* the topmost widget of the screen 
     struct uiscr *s = &ui_scr[ui_cur];
     for (int i = s->n - 1; i >= 0; i--) {
         struct uiw *w = &s->w[i];
-        int act = w->tap || w->hold || w->type == W_FREQ || w->type == W_LIST || w->type == W_SCOPE || w->type == W_METER || w->type == W_NEEDLE;
+        int act = w->tap || w->hold || w->type == W_FREQ || w->type == W_LIST || w->type == W_SCOPE || w->type == W_METER || w->type == W_NEEDLE || w->type == W_DECO;
         if (act && x >= w->x && x < w->x + w->w && y >= w->y && y < w->y + w->h) return i;
     }
     return -1;
@@ -168,6 +168,8 @@ static void widget_act(int i, int x, int y, int is_long)
         if (is_long || k >= w->rows || it >= rad_menu_count()) return;
         rad_sel = it;
         rad_menu_do(it, x < w->x + w->w / 3 ? -1 : 1);
+    } else if (w->type == W_DECO) {                                 /* 20261219: the decode list (CW: a row = that station, cwview.c) */
+        dgv_deco_tap(w, x, y, is_long);
     } else if (w->type == W_FREQ && (w->flags & UIF_GROUPS) && !(is_long && w->hold)) {   /* 20261218: the band target = tap=, the kHz / Hz digits = the step */
         int st;
         if (!rad_on) { rad_ui_start(); return; }

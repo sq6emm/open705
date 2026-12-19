@@ -459,6 +459,10 @@ void cw_send(void);
 extern int cw_key_down, cw_tone_kind; extern char cw_text[24];
 /* ==== M3: the decoder screen SC_DIGI (dgview.c, main/firmware/dg/dg.h behind it) ==== */
 void dgv_widget(struct uiw *w, int full);  /* W_DECO / W_WFALL */
+void dgv_deco_tap(struct uiw *w, int x, int y, int is_long);   /* a tap on W_DECO (CW: a row, cwview.c) */
+void cwv_draw(struct uiw *w, int full);    /* (cwview.c) the CW rows, one per signal */
+void cwv_tap(struct uiw *w, int x, int y);
+void cwv_clear(void);
 int  dgv_sub_index(void);                   /* dgview.c (20261218v27): the Q65 period / submode in use as a DGSUB tile 0..11 */
 int  dgv_mode_index(void);                  /* dgview.c (20261218): the decoder in use as a DGMODE index 0..dgv_ntiles() - 1 (page = index / DGV_PAGE) */
 #define DGV_PAGE 10                         /* DGMODE tiles a page (20261218: the picker is paged, key dg.page) */

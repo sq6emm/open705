@@ -215,6 +215,7 @@ static uint32_t us_to_ms(uint32_t us)
 }
 void delay_us(uint32_t us);                        /* plat.c */
 volatile uint32_t iq_test_jitter_us;                /* test hook (fw-digi jitter variant): iq_poll waits 2 .. this many us a pass */
+volatile uint32_t iq_test_external;                 /* test hook (fw-digi cw_rows): 1 = the ring is fed by the test (receiver rig), iq_poll leaves it alone */
 static void publish_at(uint32_t set, uint32_t t_end_us)
 {
     struct o705_iqring *r = ring();
@@ -325,7 +326,7 @@ void iq_poll(void)
     if (tx_rx_busy()) { if (Q.run) { hw_stop(); Q.paused = 1; Q.pauses++; } return; }
     if (Q.paused) { Q.paused = 0; Q.g = ring()->head_set; hw_start(); ring()->epoch++; return; }   /* (the DSP's stream ran on: no word) */
     if (Q.resend) { Q.resend = 0; if (stream_start("re-sent after the receiver start") != O705_OK) Q.want = 0; return; }
-    if (!Q.run) return;
+    if (!Q.run || iq_test_external) return;
     dma_poll(now);
     if (now - Q.t_snap >= 1000u) {
         uint32_t w = ring()->words_total;

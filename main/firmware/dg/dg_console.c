@@ -85,6 +85,7 @@ static int stat(char *o, int cap)
         n += dg_fmt(o + n, cap - n, "\ndigi: cw neural frames %u net %u stations %u (now %u) results %u held %u dropped %u; cpu %u us in %u ms = %u.%u %%",
                     s.frames, s.net_frames, s.stations, s.nst, s.results, s.held_words, s.dropped, dg_nn_us, ms,
                     ms ? (uint32_t)((uint64_t)dg_nn_us / 10u / ms) : 0u, ms ? (uint32_t)((uint64_t)dg_nn_us / ms % 10u) : 0u);
+        { uint32_t so, sop, scl; int sm = dg_skim_info(&so, &sop, &scl); n += dg_fmt(o + n, cap - n, "\ndigi: cw skim channels %u of %d (opened %u closed %u)", so, sm, sop, scl); }
     } else if (dg_g.inited && dg_g.cw) n += dg_fmt(o + n, cap - n, "\ndigi: cw classic");
     return n;
 }
@@ -110,6 +111,30 @@ int dg_console(const char *args, char *o, int cap)
         else if (w2[0]) { v = num(w2, &ok); if (!ok) return dg_fmt(o, cap, "refused: sub '%s'", w2); sub = (int)v; }
         int rc = dg_start(m, sub);
         return dg_fmt(o, cap, rc ? "refused: digi %s sub %d: %d" : "digi: start %s sub %d: %d", dg_mode_name(m), sub, rc);
+    }
+    if (eq(w, "rows")) {                            /* (20261219) the CW rows, one per signal: digi rows [chars shown, default 60] */
+        const struct dg_cwrow *r[DG_CWROWS];
+        uint32_t now = api_time_ms();
+        int k = dg_cw_rows(r, DG_CWROWS), sh;
+        word(rest, w2, sizeof w2);
+        v = w2[0] ? num(w2, &ok) : 60u;
+        if (!k) return dg_fmt(o, cap, "digi: no cw rows");
+        for (int i = 0; i < k; i++) {
+            sh = r[i]->len > v ? (int)(r[i]->len - v) : 0;
+            n += dg_fmt(o + n, cap - n, "%sdigi: cw row %u %u Hz rf %u %u wpm %s%d dB age %u ms chars %u: %s", i ? "\n" : "", r[i]->id, r[i]->hz,
+                        r[i]->rf_hz, r[i]->wpm, DG_SG(r[i]->snr), now - r[i]->last_ms, r[i]->chars, r[i]->text + sh);
+        }
+        return n;
+    }
+    if (eq(w, "cwskim")) {                          /* (20261219) the skimmer's cheap channels 0..16 (at the next start) */
+        word(rest, w2, sizeof w2); v = num(w2, &ok);
+        if (!ok || v > 16u) return dg_fmt(o, cap, "usage: digi cwskim <0..16> (now %u)", dg_cw_skim);
+        dg_cw_skim = (uint8_t)v; if (dg_g.mode == DG_CW && dg_g.nn) dg_start(DG_CW, dg_g.sub); return dg_fmt(o, cap, "digi: cw skim channels %u", v);
+    }
+    if (eq(w, "cwst")) {                            /* (20261219) the neural reader's stations 1..4 */
+        word(rest, w2, sizeof w2); v = num(w2, &ok);
+        if (!ok || v < 1u || v > CWNN_MAXST) return dg_fmt(o, cap, "usage: digi cwst <1..%u> (now %d)", CWNN_MAXST, dg_cw_stations_max());
+        dg_cw_stations((int)v); return dg_fmt(o, cap, "digi: cw stations %u", v);
     }
     if (eq(w, "lines")) {
         struct dg_line l[16];

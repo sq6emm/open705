@@ -168,7 +168,7 @@ static void cw_set(int e, int store)
         if (app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0) == 0) dgv_cw_puts++;
     }
     if (dg_mode_cur == DG_CW && dgv_running) { dg_stop(); dgv_running = 0; run(); }
-    if (store) rad_say("CW decoder: %s (hold the label: neural / classic)", dgv_cweng ? "classic" : "neural");
+    if (store) rad_say("CW decoder: %s", dgv_cweng ? "classic" : "neural");
     rad_ui_mark();
 }
 int dgv_load_key(const char *k, const char *v)
@@ -280,7 +280,7 @@ int dgv_action(int a, int arg)
         }
         rad_ui_mark();
         return 1; }
-    case A_DG_CLR: nl = 0; clears++; if (ui_cur == SC_DGIMG) dg_image_clear(); rad_ui_mark(); return 1;
+    case A_DG_CLR: nl = 0; clears++; if (ui_cur == SC_DGIMG) dg_image_clear(); if (dg_mode_cur == DG_CW) cwv_clear(); rad_ui_mark(); return 1;
     case A_DG_TIME: {
         struct o705_utc u; static const char *const src[8] = { "none", "RTC", "manual", "decodes", "GPS", "NTP", "DCF77", "e-CzasPL" };   /* (20261218: + NTP, DCF77, e-CzasPL) */
         struct dg_status st;
@@ -360,6 +360,7 @@ static void row_text(const struct dg_line *l, char *o, int cap)
 }
 static void deco(struct uiw *w, int full)
 {
+    if (dg_mode_cur == DG_CW) { cwv_draw(w, full); return; }   /* (20261219) CW: one row per signal (cwview.c) */
     int rows = w->rows > 0 ? w->rows : 1, rh = w->h / rows, first = nl > rows ? nl - rows : 0;
     uint32_t h = h32(h32(h32(2166136261u, last_seq), clears), (uint32_t)rad_theme);
     char t[80];
@@ -445,3 +446,6 @@ void dgv_widget(struct uiw *w, int full)
     if (w->type == W_DECO && w->rows == 300) picture(w, full);     /* (20261218: a deco with rows=300 = the SSTV / WEFAX picture, DGIMG.LAY) */
     else if (w->type == W_DECO) deco(w, full); else wfall(w, full);
 }
+
+/* 20261219: a tap on the decode list (input.c): in CW a row = listen to that station (cwview.c); otherwise nothing */
+void dgv_deco_tap(struct uiw *w, int x, int y, int is_long) { if (dg_mode_cur == DG_CW && !is_long) cwv_tap(w, x, y); }

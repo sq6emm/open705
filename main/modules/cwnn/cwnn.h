@@ -42,6 +42,8 @@ typedef struct {
     uint32_t min_chars;
     uint32_t long_decim;               /* long scan: frames per row, 1 or 2 (0 = the default) */
     uint32_t long_wmask;               /* long scan: band widths used, bit i = 3 5 8 12 16 bins (0 = the default) */
+    void   (*on_tones)(void *user, const float *hz, const float *snr, uint32_t n);   /* every narrow tone a scan found (the skimmer channels, dg/cwnn_skim.c) */
+    void    *tones_user;
 } cwnn_cfg_t;
 #define CWNN_F_NO_LONG   1u            /* no wide-band (rain / aurora) scan */
 #define CWNN_F_NO_HOLD   2u            /* every word out at once (no confirmation gate; tests) */
@@ -65,6 +67,7 @@ struct cwnn_stat {
     float    wpm, snr_db, hz;          /* of the last result */
 };
 void cwnn_stats(const cwnn_t *d, struct cwnn_stat *s);
+int  cwnn_covers(const cwnn_t *d, float hz);                     /* 1 = a station the reader reads is at hz (75 Hz, or inside a wide one) */
 
 /* the network alone (tests: tools/cwnn/test_net.py compares it with PyTorch) */
 int  cwnn_net_check(void);             /* 0 = the built-in weights parse */
