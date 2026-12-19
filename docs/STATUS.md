@@ -14,6 +14,27 @@
   verified by the firmware. Open: `busy` / `clock 98` checks and the supply-current figures (with the owner); the `dvdsp on`
   answer still misses the console capture directly (`dvdsp last` / `log` work). Phase 2 (Viterbi / RS offload) waits for
   the owner.
+# FreeDV digital voice: 700D, 700E, 1600 (2026-12-18, fw 20261218v36)
+
+- **New:** FreeDV on the main CPU (`docs/FREEDV.md`). codec2 1.3.0 ported (`main/codec2/`, LGPL-2.1, provenance in
+  `main/codec2/PROVENANCE.md`): the FreeDV API, the OFDM and FDMDV modems, LDPC, Codec 2 700C / 1300, with a freestanding heap and
+  maths (glibc 2.36 / musl 1.2.5 parts). One change to upstream: a NEON version of the OFDM dot product (same arithmetic; the 700D
+  acquisition 108 -> 21 ms a frame).
+- **Reference comparison** (`main/codec2/tools/ref.sh`): upstream freedv_tx / freedv_rx / ch against our port on the host and on the
+  emulated Cortex-A9, 29 cases (TX speech / test frames / clipper; RX clean, hard SNR, +20 Hz, noise only): **all bit-identical**,
+  the target included (modem samples, speech, every frame's sync / SNR / errors, BER, text).
+- **CPU** (192 MIPS convention): 700D RX 9.3 % clean, 15.8 % at -0.9 dB SNR, 13.3 % with no signal; TX 27 %. 700E RX 10.6 / 28.3 %,
+  TX 27 %. 1600 RX 20 %, TX 23 %. Longest single call 50 ms (700D LDPC on a failing frame). Heap 254 KB at most, stack 21 KB.
+  2020 not possible (LPCNet ~3 GFLOPS against the A9's 1.5 GFLOPS peak).
+- **Firmware:** `main/firmware/fdv/` (glue: IQ ring -> the DIGI front end -> the engine -> the PCM paths), `app/fdview.c` + `ui/FDV.LAY`
+  (the FDV screen: submode, sync, SNR, BER / frames, text, squelch, TEST), the MODE sheet's 12th tile "FreeDV", the `fdv` console;
+  FreeDV and the DIGI decoders exclusive (one IQ ring, one arena); faults inside FreeDV drop it only.
+- **Phase 2 interface:** `rtcore/apath.h` (`apath_rx_play`, `apath_rx_mute`, `apath_tx_write`, `apath_tx_space`, `apath_mic_read`)
+  with a stub (`rtcore/apath_stub.c`) until the CPU PCM paths are merged.
+- **Tests:** new suite fw-fdv (13 cases): test frames 0 bit errors in all modes through the IQ ring and the front end; 700D / 700E
+  speech handed to the PCM path = upstream's decode sample for sample; TX by the application's TX key through the RT-core's gates:
+  the modem samples = upstream freedv_tx's bit for bit; TX not enabled = nothing; fault recovery; the UI path.
+- **Not done:** no sound and no transmission until the PCM paths exist; not tried on the radio.
 
 # Own FPGA design: why `run ifdsp` failed, fixed (2026-12-08)
 
@@ -3292,3 +3313,25 @@ other agent's; this goes into the next image).
   main_999ghz differ in the scrolled noise only (deterministic, same scene) and one history-line interval is 160.3 ms against the
   160 ms limit (9.3 lines/s against 9.7 on main; longest main-loop pass 12.85 against 12.31 ms) - the merged features' extra
   main-loop work in the emulator. Goldens NOT regenerated: left to the waterfall / integration owner.
+## 2026-12-19: fw 20261218v51 - FreeDV digital voice merged (700D / 700E / 1600, codec2 1.3.0 port; docs/FREEDV.md)
+
+- Merge of the FreeDV branch (5aa9414): main/codec2, main/firmware/fdv, app/fdview.c, FDV.LAY, rtcore/apath.h + apath_stub.c (kept:
+  the real PCM paths come with the APRS work), MODE tile 12, suite fw-fdv. Conflicts: the screen / action / bind enums (SC_FDV = 21
+  after DGIMG, A_FDV, B_FDV appended), Makefile (both object sets), main.c (fdv poll + the SEND hook), test_all.sh, README.
+  FDV.LAY restyled to the common UI style; fw-fdv's SC_FDV and uirig's SC table follow the new screen number.
+- Image 1771576 bytes = 84.5 % (v50: 71 %). The next queued merges (decoders-3, APRS, PMR, CW neural) do not fit under the 90 %
+  sizecheck: they wait for the module system (coordinator 2026-12-19).
+- Suites on 20261218v51: fw-fdv 13/13, fw-ui 13/13, fw-input 11/11, fw-digi 32/32, fw-tx 50/50, fw-boot 11/11.
+
+## 2026-12-19: fw 20261218v52 - decoder headers without status noise (owner)
+
+- DIGI / DGMODE / DGSUB / DGIMG headers: the "wait IQ / wait time / decoding, N lines, skip N" field is gone; it shows only what is
+  wrong, in the accent: "decoder fault", "no signal path (IQ)" (no IQ 3 s after the start), "no time sync" (a period decoder
+  without UTC 3 s after the start). FDV: the CPU line removed. The counters stay in the console (`digi stat`, `fdv`).
+- Goldens regenerated on purpose (looked at): digi, digi_picker, digi_picture (the emulator's DIGI test has no IQ stream, so the
+  header now says "no signal path (IQ)"); main_10ghz, main_999ghz (the 3D surface of the new waterfall is captured at another
+  frame: the image's timing moved - only the scope area differs).
+- Test timing fixes (not weaker checks): fw-fdv rx_case lets the firmware process the IQ sets already received before the status
+  (1600: 130 / 133 sync frames between builds by the main loop's phase); fw-ui wfall_perf compares rows painted and lines pushed
+  within one count of the 3 s window (30 / 29 on v52).
+- Suites on 20261218v52: fw-ui 13/13 (after the golden update), fw-digi 32/32, fw-input 11/11, fw-fdv 13/13.
