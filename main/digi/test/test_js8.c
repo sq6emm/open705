@@ -232,7 +232,7 @@ static void t_captures_dec(void)                            /* our decoder over 
         snprintf(p, sizeof p, "/o/js8/%s.s16", nm);
         if (!(f = fopen(p, "rb"))) continue;
         n = (uint32_t)fread(x, 2, sizeof x / 2, f); fclose(f);
-        if (sub == JS8_SLOW && n > 28u * 8000u) n = 28u * 8000u;
+        if (sub == JS8_SLOW && n > 27u * 8000u) n = 27u * 8000u;
         printf("CAP %s\n", nm);
         int r = js8_decode(sub, x, n, 200.0f, 3000.0f, out, 16, work, sizeof work, 0);
         for (int i = 0; i < r; i++) printf("DEC %s %.0f %.2f %.1f |%s|\n", out[i].frame, out[i].snr_db, out[i].dt_s, out[i].freq_hz, out[i].text);

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * digi_js8.c - JS8 (JS8Call) period decoder: glue between the engine (digi_pdec.c) and js8dec.c.  cfg.submode 0 Normal (15 s),
  * 1 Fast (10 s), 2 Turbo (6 s), 3 Slow (30 s); receive only.  Normal / Fast / Turbo capture the whole period into two slots
- * (a decode may take a period); Slow has one slot of 28 s (the signal ends at 25.8 s + dt), a decode is stopped 0.3 s before
+ * (a decode may take a period); Slow has one slot of 27 s (the signal ends at 25.8 s + dt: dt up to +1.2 s), a decode is stopped 0.3 s before
  * the next capture.  Results: text = the frame as JS8Call shows it (trailing blanks removed), quality = sync score (0.5 dB),
  * aux = the frame-type bits (1 first, 2 last, 4 data), flags = the submode. */
 #include "digi_priv.h"
@@ -36,7 +36,7 @@ static int js8_run(digi_pdec_t *d)
     .f_lo = 200.0f, .f_hi = 3000.0f, .run = js8_run, .owner = &js8_owner, .abort_lead_ms = (lead_ms) }
 static const struct digi_pmode js8_modes[JS8_NSUB] = {
     JS8_MODE(15000u, 15000u, 2, DIGI_JS8_WORK_NORMAL, 0u), JS8_MODE(10000u, 10000u, 2, DIGI_JS8_WORK_FAST, 0u),
-    JS8_MODE(6000u, 6000u, 2, DIGI_JS8_WORK_TURBO, 0u), JS8_MODE(30000u, 28000u, 1, DIGI_JS8_WORK_SLOW, 300u) };
+    JS8_MODE(6000u, 6000u, 2, DIGI_JS8_WORK_TURBO, 0u), JS8_MODE(30000u, 27000u, 1, DIGI_JS8_WORK_SLOW, 300u) };
 
 int digi_js8_init(digi_pdec_t *d, const digi_pcfg_t *cfg, void *arena, uint32_t arena_bytes)
 {

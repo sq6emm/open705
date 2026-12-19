@@ -11,7 +11,7 @@ import gzip, json, os, re
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 SRC = os.path.join(ROOT, "out", "digi", "js8"); FIX = os.path.join(HERE, "fixtures")
 DG_JS8 = 8
-SUB = {"Normal": (0, 15000, 15000), "Fast": (1, 10000, 10000), "Turbo": (2, 6000, 6000), "Slow": (3, 30000, 28000)}
+SUB = {"Normal": (0, 15000, 15000), "Fast": (1, 10000, 10000), "Turbo": (2, 6000, 6000), "Slow": (3, 30000, 27000)}
 PICK = ["js8_Normal", "js8_Fast", "js8_Turbo", "js8_Slow", "js8_Normal_17"]
 
 def decodes(path, tag, key):

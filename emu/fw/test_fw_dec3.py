@@ -9,7 +9,8 @@ the `=DIGI` log lines).  Fixtures emu/fw/fixtures/dec3*.{s16.gz,json} (emu/fw/de
 decoder found in it (main/digi/tools/js8_xcheck.sh) - the firmware must decode exactly those, SNR within 1 dB, dt 0.15 s, 2 Hz.
 Cases: js8_iface (dg_start JS8 submodes 0..3 taken, 4 refused, the JS8 dials, the console `digi js8 2`), js8_normal (2 periods),
 js8_hard (Normal, frames at -17 / -16 / -15 dB), js8_fast (3 periods), js8_turbo (4 periods), js8_slow (1 period); every case:
-nothing skipped / faulted, the longest main-loop pass, and the spot reporter ignores the JS8 lines (mode_name() has no JS8)."""
+nothing skipped / faulted, the longest main-loop pass under 80 ms.  (The spot reporter ignores JS8 lines by construction:
+rtcore/spot.c mode_name() has no JS8.)"""
 import json, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -45,12 +46,12 @@ def t_js8_iface():
     return dict(passed=not bad, bad=bad)
 
 
-def js8(name, sub, periods):
+def js8(name, sub, periods, aborted_ok=0):
     s, st, bad, L, wall = D.run_periods((name,), DG_JS8, sub, periods, servo=False)
     res = D.check_periods(s, st, L, (name,), bad, ddt=0.15)
     ok(res, "no period checked", bad)
     d = D.stats(s)
-    ok(d.get("skipped") == 0 and d.get("faults") == 0 and d.get("aborted", 0) == 0, "stats %s" % d, bad)
+    ok(d.get("skipped") == 0 and d.get("faults") == 0 and d.get("aborted", 0) <= aborted_ok, "stats %s" % d, bad)
     ok(all(x["mode"] == "js8" for x in L.seen), "modes %s" % set(x["mode"] for x in L.seen), bad)
     ok(d.get("pass_max_us", 0) < 80000, "main-loop pass %s us (watchdog late tick 80 ms)" % d.get("pass_max_us"), bad)
     D.tb.common(s, bad)
@@ -65,7 +66,10 @@ def t_js8_fast(): """JS8 Fast: 3 periods"""; return js8("dec3_js8_fast", 1, 3)
 @test
 def t_js8_turbo(): """JS8 Turbo: 4 periods"""; return js8("dec3_js8_turbo", 2, 4)
 @test
-def t_js8_slow(): """JS8 Slow: 1 period"""; return js8("dec3_js8_slow", 3, 1)
+def t_js8_slow():
+    """JS8 Slow: 1 period.  The decode runs in the 3 s between the 27 s capture and the next period; the engine stops it 0.3 s
+    before (aborted 1 allowed): every frame must be decoded by then (the noise candidates after them may be cut)."""
+    return js8("dec3_js8_slow", 3, 1, aborted_ok=1)
 
 
 if __name__ == "__main__":
