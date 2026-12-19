@@ -13,6 +13,9 @@ Offline only. Nothing has run on a radio. Details: `README.md` (tools, results),
   close 340..525 ms; DCS open ~435 ms, close ~450 ms; adjacent EIA tones, the other DCS polarity / code, voice, noise stay closed;
   +20 instructions a frame. Not verified on a radio; the DCS receive polarity follows our encoder's sign (tx_dtcs), not checked
   against another make's radio.
+- 7E 0B is decoded inside ext_cmd's own sub-function branch (no extra instruction for any other command word): a CALL for every
+  word moved when words took effect in dsp_trxconv and broke btcheck same (25M vs the sources, net 2, 1-LSB USB AF). 25Y 130928 bytes
+  crc32 13d561be, 25Z 130928 bytes crc32 2c67f8fe.
 
 ## 2026-12-18: the 0x18 codec board variant, images 25U / 25V
 
