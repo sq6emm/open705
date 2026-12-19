@@ -38,6 +38,8 @@ typedef struct {
     float    wide_z;
     uint32_t narrow_ok;
     uint32_t min_chars;
+    uint32_t long_decim;               /* long scan: frames per row, 1 or 2 (0 = the default) */
+    uint32_t long_wmask;               /* long scan: band widths used, bit i = 3 5 8 12 16 bins (0 = the default) */
 } cwnn_cfg_t;
 #define CWNN_F_NO_LONG   1u            /* no wide-band (rain / aurora) scan */
 #define CWNN_F_NO_HOLD   2u            /* every word out at once (no confirmation gate; tests) */

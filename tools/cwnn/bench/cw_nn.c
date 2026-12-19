@@ -85,6 +85,8 @@ int main(int argc, char **argv)
         if (!strncmp(argv[i], "wz=", 3)) c.wide_z = (float)atof(argv[i] + 3);
         if (!strncmp(argv[i], "mc=", 3)) c.min_chars = (uint32_t)atoi(argv[i] + 3);
         if (!strncmp(argv[i], "no=", 3)) c.narrow_ok = (uint32_t)atoi(argv[i] + 3);
+        if (!strncmp(argv[i], "ld=", 3)) c.long_decim = (uint32_t)atoi(argv[i] + 3);
+        if (!strncmp(argv[i], "lw=", 3)) c.long_wmask = (uint32_t)strtoul(argv[i] + 3, 0, 0);
         if (!strcmp(argv[i], "long=0")) c.flags |= CWNN_F_NO_LONG;
         if (!strcmp(argv[i], "stats=1")) stats = 1;
     }

@@ -55,6 +55,8 @@
 #define LONG_BACK    750u              /* 15 s */
 #define LONG_SAME    0.3f
 static const uint8_t long_w[5] = { 3, 5, 8, 12, 16 };
+#define LONG_DECIM   1u                /* frames averaged per long-scan row (cfg long_decim) */
+#define LONG_WMASK   0x1Fu             /* the widths used (cfg long_wmask: bit i = long_w[i]) */
 
 /* (the firmware has no str* functions: small local ones) */
 static uint32_t s_len(const char *s) { uint32_t n = 0; while (s[n]) n++; return n; }
@@ -108,10 +110,11 @@ struct cwnn {
     float    logits[CWNN_MAXV];
     float    col[SCAN_N], col2[SCAN_N];        /* scan work */
     float    strip[CWNN_K];
+    float    p10_hi[1024], p10_lo[64];       /* p10i: 10^(((k << 6) - 32768) / 1000), 10^(j / 1000) */
     /* the long scan (EMM _long_py / _long_pick), sliced: started every LONG_EVERY frames, applied LONG_APPLY frames later */
     int16_t  *le;                              /* LONG_N x LONG_NB band powers of one width (log10 x 1000) */
     int16_t  *lenv;                            /* LONG_NC x LONG_N standardised envelopes of the candidates (x 1000) */
-    uint32_t lj_state, lj_f0, lj_w, lj_stage, lj_k, last_long, lj_T;
+    uint32_t lj_state, lj_f0, lj_w, lj_stage, lj_k, last_long, lj_T, lj_D, lj_n, lj_wmask;
     float    lj_rowmed[LONG_N], lj_x[LONG_N], lj_y[LONG_N];
     float    lj_floor[LONG_NB], lj_c[LONG_NB], lj_frac[LONG_NB];
     uint8_t  lj_inside[LONG_NB];
@@ -180,6 +183,8 @@ int cwnn_init(void *mem, uint32_t bytes, const cwnn_cfg_t *cfg)
     for (i = 0; i < CWNN_WIN; i++) d->win[i] = 0.5f - 0.5f * d->col2[i];
     rot_table(-2.0 * 3.14159265358979323846 / 320.0, 320, d->tw_c, d->tw_s);
     rot_table(-2.0 * 3.14159265358979323846 / 64.0, 32, d->f64_c, d->f64_s);
+    for (i = 0; i < 1024u; i++) d->p10_hi[i] = cwnn_expf((float)((int32_t)(i << 6) - 32768) * 0.001f * 2.302585093f);
+    for (i = 0; i < 64u; i++) d->p10_lo[i] = cwnn_expf((float)i * 0.001f * 2.302585093f);
     d->next_id = 1;
     return 0;
 }
@@ -242,6 +247,13 @@ static void make_frame(cwnn_t *d)
 }
 
 static inline float spec_at(const cwnn_t *d, uint32_t f, uint32_t b) { return (float)d->ring[(f % CWNN_RING) * CWNN_NBIN + b] * 0.001f; }
+static inline int32_t spec_raw(const cwnn_t *d, uint32_t f, uint32_t b) { return d->ring[(f % CWNN_RING) * CWNN_NBIN + b]; }
+/* 10^(v / 1000) of a log value in the ring's units by two tables (cwnn_init): the scans' linear powers, a few instructions */
+static inline float p10i(const cwnn_t *d, int32_t v)
+{
+    uint32_t u = (uint32_t)(v < -32768 ? 0 : v > 32767 ? 65535 : v + 32768);
+    return d->p10_hi[u >> 6] * d->p10_lo[u & 63u];
+}
 static inline uint32_t avail(const cwnn_t *d) { return d->frames > CWNN_RING ? d->frames - CWNN_RING : 0u; }
 
 /* ---- percentiles (numpy "linear"): by selection (the long scan section) */
@@ -256,8 +268,7 @@ static float contrast(cwnn_t *d, uint32_t f0, uint32_t b)   /* EMM _contrast ove
     uint32_t t, non = 0, noff = 0, n = d->sc_n - 2u;
     float lo, hi, son = 0.0f, soff = 0.0f;
     for (t = 0; t < n; t++) {
-        float a = spec_at(d, f0 + t, b), c = spec_at(d, f0 + t + 2u, b);
-        d->col[t] = flog10(0.5f * (p10(a) + p10(c)) + 1e-30f);
+        d->col[t] = flog10(0.5f * (p10i(d, spec_raw(d, f0 + t, b)) + p10i(d, spec_raw(d, f0 + t + 2u, b))) + 1e-30f);
     }
     hist_pct(d->col, n, 30.0f, 90.0f, &lo, &hi);
     for (t = 0; t < n; t++) {
@@ -489,20 +500,24 @@ static int long_slice(cwnn_t *d)
     switch (d->lj_stage) {
     case 0: {                                                /* a frame: band powers of width w, the frame's median */
         double cs = 0.0, c[LONG_NB + 1u];
-        uint32_t f = d->lj_f0 + d->lj_k;
+        uint32_t f = d->lj_f0 + d->lj_k * d->lj_D, q;
         c[0] = 0.0;
-        for (i = 0; i < LONG_NB; i++) { cs += (double)p10(spec_at(d, f, SCAN_B0 + i)); c[i + 1u] = cs; }
+        for (i = 0; i < LONG_NB; i++) {                      /* (lj_D frames averaged: the long scan at 20 or 40 ms) */
+            float p = 0.0f;
+            for (q = 0; q < d->lj_D; q++) p += p10i(d, spec_raw(d, f + q, SCAN_B0 + i));
+            cs += (double)p; c[i + 1u] = cs;
+        }
         for (i = 0; i < nbw; i++) {
             float e = flog10((float)(c[i + w] - c[i]) + 1e-30f) * 1000.0f;
             LE(d->lj_k, i) = (int16_t)(e >= 0.0f ? e + 0.5f : e - 0.5f);
             d->lj_y[i] = (float)LE(d->lj_k, i) * 0.001f;
         }
         d->lj_rowmed[d->lj_k] = pct_sel(d->lj_y, nbw, 50.0f);
-        if (++d->lj_k == d->lj_T) { d->lj_stage = 1; d->lj_k = 0; }
+        if (++d->lj_k == d->lj_n) { d->lj_stage = 1; d->lj_k = 0; }
         return 0; }
     case 1:                                                  /* a band: its floor (median over time, before the row median goes) */
-        for (t = 0; t < d->lj_T; t++) d->lj_x[t] = (float)LE(t, d->lj_k) * 0.001f;
-        { float dm; hist_pct(d->lj_x, d->lj_T, 50.0f, 50.0f, &d->lj_floor[d->lj_k], &dm); }
+        for (t = 0; t < d->lj_n; t++) d->lj_x[t] = (float)LE(t, d->lj_k) * 0.001f;
+        { float dm; hist_pct(d->lj_x, d->lj_n, 50.0f, 50.0f, &d->lj_floor[d->lj_k], &dm); }
         if (++d->lj_k == nbw) {
             float mf;
             for (i = 0; i < nbw; i++) d->lj_y[i] = d->lj_floor[i];
@@ -512,10 +527,10 @@ static int long_slice(cwnn_t *d)
         }
         return 0;
     case 2: {                                                /* a band: "keyed vs quiet" contrast (mask from t-2, t-1, t+1, t+2) */
-        uint32_t n = d->lj_T - 4u, n1 = 0, n0 = 0;
+        uint32_t n = d->lj_n - 4u, n1 = 0, n0 = 0;
         float lo, hi, s1 = 0.0f, s0 = 0.0f;
         i = d->lj_k;
-        for (t = 0; t < d->lj_T; t++) d->lj_x[t] = p10((float)LE(t, i) * 0.001f - d->lj_rowmed[t]);
+        for (t = 0; t < d->lj_n; t++) d->lj_x[t] = p10i(d, (int32_t)LE(t, i) - (int32_t)(d->lj_rowmed[t] * 1000.0f + (d->lj_rowmed[t] >= 0.0f ? 0.5f : -0.5f)));
         for (t = 0; t < n; t++) d->lj_y[t] = flog10(0.25f * (d->lj_x[t] + d->lj_x[t + 1u] + d->lj_x[t + 3u] + d->lj_x[t + 4u]) + 1e-30f);
         for (t = 0; t < n; t++) d->lj_x[t] = d->lj_y[t];
         hist_pct(d->lj_x, n, 30.0f, 90.0f, &lo, &hi);
@@ -541,15 +556,16 @@ static int long_slice(cwnn_t *d)
             int16_t *env;
             if (z < LONG_Z || d->lj_frac[i] < LONG_ON_LO || d->lj_frac[i] > LONG_ON_HI) continue;
             env = d->lenv + d->nlc * LONG_N;
-            for (t = 0; t < d->lj_T; t++) { d->lj_x[t] = (float)LE(t, i) * 0.001f - d->lj_rowmed[t]; m += d->lj_x[t]; }
-            m /= (float)d->lj_T;
-            for (t = 0; t < d->lj_T; t++) { float q = d->lj_x[t] - m; v += q * q; }
-            sd = __builtin_sqrtf(v / (float)d->lj_T) + 1e-12f;
-            for (t = 0; t < d->lj_T; t++) { float q = (d->lj_x[t] - m) / sd * 1000.0f; env[t] = (int16_t)(q > 32767.0f ? 32767 : q < -32767.0f ? -32767 : (int)q); }
+            for (t = 0; t < d->lj_n; t++) { d->lj_x[t] = (float)LE(t, i) * 0.001f - d->lj_rowmed[t]; m += d->lj_x[t]; }
+            m /= (float)d->lj_n;
+            for (t = 0; t < d->lj_n; t++) { float q = d->lj_x[t] - m; v += q * q; }
+            sd = __builtin_sqrtf(v / (float)d->lj_n) + 1e-12f;
+            for (t = 0; t < d->lj_n; t++) { float q = (d->lj_x[t] - m) / sd * 1000.0f; env[t] = (int16_t)(q > 32767.0f ? 32767 : q < -32767.0f ? -32767 : (int)q); }
             d->lc_z[d->nlc] = z; d->lc_w[d->nlc] = (uint8_t)w; d->lc_i[d->nlc] = (uint8_t)i; d->nlc++;
         }
         d->lj_stage = 0; d->lj_k = 0;
-        return ++d->lj_w == sizeof long_w;
+        while (++d->lj_w < sizeof long_w && !(d->lj_wmask & (1u << d->lj_w))) ;
+        return d->lj_w >= sizeof long_w;
     } }
 }
 
@@ -557,15 +573,18 @@ static void long_start(cwnn_t *d)             /* the window: the last 30 s (less
 {
     d->lj_T = d->frames < LONG_N ? d->frames : LONG_N;
     if (d->lj_T > d->frames - avail(d)) d->lj_T = d->frames - avail(d);
-    d->last_long = d->frames; d->lj_f0 = d->frames - d->lj_T; d->lj_state = 1; d->lj_w = d->lj_stage = d->lj_k = 0; d->nlc = 0;
+    d->lj_D = d->cfg.long_decim ? d->cfg.long_decim : LONG_DECIM; d->lj_n = d->lj_T / d->lj_D;
+    d->lj_wmask = d->cfg.long_wmask ? d->cfg.long_wmask : LONG_WMASK;
+    d->last_long = d->frames; d->lj_f0 = d->frames - d->lj_T; d->lj_state = 1; d->lj_stage = d->lj_k = 0; d->nlc = 0;
+    for (d->lj_w = 0; d->lj_w < sizeof long_w && !(d->lj_wmask & (1u << d->lj_w)); d->lj_w++) ;
 }
 
 static float env_dot(const cwnn_t *d, uint32_t a, uint32_t b)
 {
     const int16_t *x = d->lenv + a * LONG_N, *y = d->lenv + b * LONG_N;
     int64_t s = 0; uint32_t t;
-    for (t = 0; t < d->lj_T; t++) s += (int32_t)x[t] * y[t];
-    return (float)s * 1e-6f / (float)d->lj_T;
+    for (t = 0; t < d->lj_n; t++) s += (int32_t)x[t] * y[t];
+    return (float)s * 1e-6f / (float)d->lj_n;
 }
 
 static void long_pick(cwnn_t *d)
