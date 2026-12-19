@@ -21,6 +21,16 @@ Third-party code in this repository, under its own licence:
                                  wspr*, jt4*, jt72msg, fano232, msg77, ft8enc, q65enc, digi_util: derived from WSJT-X
                                  (the WSJT-X authors) - GPL-3.0-or-later (SPDX headers in the files;
                                  provenance: main/digi/PROVENANCE.md).
+- main/digi/src/modes/js8*.{c,h}, digi_js8.c
+                                 JS8 decoder: own code; the air interface, the (174,87) LDPC tables, the frame unpacking
+                                 (port of varicode.cpp / decodedtext.cpp / jsc.cpp) and the first 8192 JSC dictionary words
+                                 (js8_tab.h) from JS8Call (Jordan Sherer KN4CRD, Allan Bazinet W6BAZ; WSJT-X heritage),
+                                 github.com/js8call/js8call commit a7ff1be0 - GPL-3.0-or-later.
+- main/digi/src/modes/jtty*.{c,h}, digi_jtty.c
+                                 JTTY receiver: C port of the WSJT-X v3.2.0-rc1 JTTY decoder (lib/jtty, lib/77bit; Joe Taylor
+                                 K1JT and the WSJT-X development group), github.com/WSJTX/wsjtx tag v3.2.0-rc1, commit
+                                 567ad29ce6abf3d4a44f181cdbc7ceba0d73e5f4 - GPL-3.0-or-later.
+- tools/ref/jttyref/             builds WSJT-X v3.2.0-rc1's sjtty / rjtty (GPL-3) in a container for the tests only.
 - main/digi/src/modes/digi_lft_ecz_*
                                  from eCzasPL-TimeReceiver225kHz - MIT, Copyright (c) 2024 e-CzasPL.
 - main/firmware/dg/dec_olivia.c, dec_mfsk.c (and their generators in main/firmware/dg/test/gen.c)
@@ -48,5 +58,14 @@ Third-party code in this repository, under its own licence:
                                  Nunito, Copyright 2014 The Nunito Project Authors - SIL Open Font License 1.1
                                  (main/fonts/nunito/OFL.txt). Rasterized glyphs of it are in the product firmware
                                  and in the bootloader (main/bootloader/core/bl_fonts.h, since bootloader 0.5).
+- main/digi/src/xstage/hf/dec_hfdl.c (staged), tools/ref/hfdl/
+                                 HFDL receiver: own code after dumphfdl (Tomasz Lemiech, GPL-3.0-or-later; szpajder/dumphfdl
+                                 bb7234bd): frame / sequence / rate / interleaver / PDU-format facts and its system table
+                                 (etc/systable.conf v52); libfec viterbi27 polynomials (Phil Karn, LGPL). tools/ref/hfdl
+                                 builds dumphfdl's physical layer in a container for tests only: not part of any image.
+- main/digi/src/modes/dec_ale.c  ALE 2G decoder: own code; ALE preamble values / second-half inversion as gr-ale (GPL-3)
+                                 (gat3way/gr-ale e1dfcd92, Milen Rangelov; after LinuxALE).
+- tools/ref/ale/                 builds gr-ale (gat3way/gr-ale e1dfcd92, Milen Rangelov; after LinuxALE, GPL-3.0-or-later)
+                                 decode_ff_impl.cc unchanged in a container for the ALE 2G cross-check only: not part of any image.
 
 Vendor datasheets and the IC-705 service manual are not included (docs/DATASHEETS.md).

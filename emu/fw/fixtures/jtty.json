@@ -1,0 +1,84 @@
+{
+ "dec3_jtty_own": {
+  "capture_ms": 16000,
+  "dg_mode": 21,
+  "dg_sub": 0,
+  "host": [
+   {
+    "complete": 1,
+    "frames": 2,
+    "freq": 1500.1,
+    "snr": -8.2,
+    "t": 0.799,
+    "text": "CQ K1ABC CQ 599 123"
+   },
+   {
+    "complete": 1,
+    "frames": 1,
+    "freq": 1700.2,
+    "snr": -14.5,
+    "t": 6.1,
+    "text": "1D EMA"
+   },
+   {
+    "complete": 1,
+    "frames": 3,
+    "freq": 1299.8,
+    "snr": -10.2,
+    "t": 5.0,
+    "text": "HELLOHELLOHELLO"
+   },
+   {
+    "complete": 1,
+    "frames": 1,
+    "freq": 1499.0,
+    "snr": -5.9,
+    "t": 11.0,
+    "text": "FN42"
+   }
+  ],
+  "mode": "jtty",
+  "period_ms": 16000,
+  "pre_ms": 0,
+  "ref": []
+ },
+ "dec3_jtty_ref": {
+  "capture_ms": 14016,
+  "dg_mode": 21,
+  "dg_sub": 0,
+  "host": [
+   {
+    "complete": 1,
+    "frames": 2,
+    "freq": 1499.0,
+    "snr": -12.9,
+    "t": 0.299,
+    "text": "WB9XYZ 599 123"
+   },
+   {
+    "complete": 1,
+    "frames": 1,
+    "freq": 1349.6,
+    "snr": -13.6,
+    "t": 6.164,
+    "text": "JA6DEF"
+   },
+   {
+    "complete": 1,
+    "frames": 1,
+    "freq": 1501.0,
+    "snr": -14.2,
+    "t": 10.242,
+    "text": "CQ KA1ABC CQ"
+   }
+  ],
+  "mode": "jtty",
+  "period_ms": 14016,
+  "pre_ms": 0,
+  "ref": [
+   "WB9XYZ 599 123",
+   "JA6DEF",
+   "CQ KA1ABC CQ"
+  ]
+ }
+}

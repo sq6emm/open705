@@ -177,6 +177,14 @@ time (e.g. `cwnn_cfg_t.on_result = digi_queue_put`), never symbols.
   `fdv_stop` / `fdv_fault` put it. The codec2 assertion hook stays resident (`on_fail` traps; the trap's lr is in the module,
   so the module is dropped and reloaded fresh - fw-fdv fault). fw-fdv waits for "module FDV loaded" before it plays a
   signal (as the operator sees the FDV screen get ready).
+- **JS8 / JTTY** (decoders group 3, merged from worktree-agent-a786af09c90ffee1b, 20261219): the decoder cores
+  (main/digi/src/modes/js8dec.c + js8msg.c + js8_tab.h; jttydec.c + jttytbcc.c + jttymsg.c; each with digi_math.c and digi_fft.c
+  of the library compiled in) are modules "JS8" / "JTTY" (main/modules/js8, jtty); the files stay in main/digi so the host tests
+  build unchanged. The library's period glue (digi_js8.c, digi_jtty.c) stays resident and calls the core through
+  `digi_js8_core()` / `digi_jtty_core()` (struct js8_core / jtty_core); built with `-DDIGI_CORE_IN_MODULES` (the firmware) it has no
+  core until dg.c sets it, host builds use the linked core. Client dg.c `lib_init`: `mod_get("JS8" / "JTTY")` (pending as
+  CWNN), the core set, `pmx_put()` on stop / fault. SELCAL and ALE (digi_x.h, src/modes/dec_selcal.c / dec_ale.c, small) are
+  resident, run through dg_dec.c.
 
 ## 8 Migration guide (APRS, PMR, decoders, JTTY, JS8, H.264 ...)
 

@@ -9,6 +9,32 @@
 #include "dg_dec.h"
 #include "api.h"
 
+/* 20261219: the digi_x.h stream decoders (SELCAL, ALE) on the same feed: the instance behind a small header with its mode */
+#include "digi_x.h"
+struct xwrap { const digi_xmode_t *xm; uint32_t rsv; uint64_t st[]; };
+static digi_queue_t *cur_q;
+static uint32_t x_bytes(const char *name, int sub) { const digi_xmode_t *m = digi_x_find(name); return m && sub >= 0 && sub < m->nsub ? (uint32_t)sizeof(struct xwrap) + m->state_bytes : 0u; }
+static void x_line(void *user, const digi_result_t *r);
+static int x_init(const char *name, void *mem, uint32_t bytes, int sub)
+{
+    struct xwrap *w = mem; digi_x_cfg_t c;
+    memset(&c, 0, sizeof c);
+    w->xm = digi_x_find(name);
+    if (!w->xm || bytes < sizeof *w + w->xm->state_bytes) return -1;
+    c.on_result = x_line; c.sub = sub; c.iq_rate = 12000u;
+    return w->xm->init(w->st, &c);
+}
+static void x_audio(void *st, const int16_t *x, uint32_t n)
+{
+    struct xwrap *w = st;
+    if (w->xm->feed_audio) w->xm->feed_audio(w->st, x, n);
+    while (w->xm->step(w->st, 4000u) == DIGI_BUSY) { }           /* (as the other continuous decoders: the work is done in the feed) */
+}
+static uint32_t selcal_bytes(int sub) { return x_bytes("selcal", sub); }
+static int selcal_init(void *mem, uint32_t bytes, int sub, const struct dec_io *io) { (void)io; return x_init("selcal", mem, bytes, sub); }
+static uint32_t ale_bytes(int sub) { return x_bytes("ale", sub); }
+static int ale_init(void *mem, uint32_t bytes, int sub, const struct dec_io *io) { (void)io; return x_init("ale", mem, bytes, sub); }
+
 struct dec_desc {
     uint8_t mode;
     uint32_t (*bytes)(int sub);
@@ -23,10 +49,11 @@ static const struct dec_desc DECS[] = {
     { DG_DSC,       dsc_bytes,    dsc_init,    dsc_audio, dsc_iq },
     { DG_POCSAG,    pocsag_bytes, pocsag_init, pocsag_audio, pocsag_iq },
     { DG_AX25,      ax25_bytes,   ax25_init,   ax25_audio, ax25_iq },
+    { DG_SELCAL,    selcal_bytes, selcal_init, x_audio, 0 },     /* (20261219: digi_x.h) */
+    { DG_ALE,       ale_bytes,    ale_init,    x_audio, 0 },
 };
 static const struct dec_desc *cur;
 static void *cur_st;
-static digi_queue_t *cur_q;
 uint32_t dg_dec_us, dg_dec_samples, dg_dec_lines, dg_dec_call_us_max;
 
 static const struct dec_desc *find(int mode)
@@ -51,6 +78,15 @@ static void emit(void *user, const char *text, float freq, float snr, int qualit
     r.mode = 0xFF; r.quality = (int16_t)quality; r.aux = aux; r.snr_db = snr; r.freq_hz = freq;
     for (unsigned i = 0; i < sizeof r.text - 1u && text[i]; i++) r.text[i] = text[i];
     if (cur_q) digi_queue_put(cur_q, &r);
+    dg_dec_lines++;
+}
+
+static void x_line(void *user, const digi_result_t *r)            /* a digi_x line into the queue, as emit() */
+{
+    digi_result_t c = *r;
+    (void)user;
+    c.mode = 0xFF;
+    if (cur_q) digi_queue_put(cur_q, &c);
     dg_dec_lines++;
 }
 
@@ -108,6 +144,14 @@ uint32_t dg_dec_dial(int mode, int sub, int k)
     if (mode == DG_AX25) {                                   /* APRS IARU region 1 144.800, the ISS / satellite APRS 145.825 MHz */
         static const uint32_t d[2] = { 144800000u, 145825000u };
         return k >= 0 && k < 2 ? d[k] : 0u;
+    }
+    if (mode == DG_SELCAL) {                                 /* 20261219: North Atlantic HF (NAT families, USB, the channel = the dial) */
+        static const uint32_t d[6] = { 2899000u, 5598000u, 8879000u, 8891000u, 11279000u, 13306000u };
+        return k >= 0 && k < 6 ? d[k] : 0u;
+    }
+    if (mode == DG_ALE) {                                    /* 20261219: the amateur ALE channels (HFLink, USB): 80 m .. 10 m */
+        static const uint32_t d[8] = { 3596000u, 7102000u, 10145000u, 14109000u, 18106000u, 21096000u, 24926000u, 28146000u };
+        return k >= 0 && k < 8 ? d[k] : 0u;
     }
     return 0;
 }
