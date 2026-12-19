@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""Emulation tests of the FreeDV digital-voice mode of the product firmware (main/firmware/fdv/, app/fdview.c, rtcore/apath_stub.c;
+docs/FREEDV.md): group `fw`, suite `fw-fdv`.
+
+    scripts/dk.sh test python3 emu/fw/test_fw_fdv.py [test ...]          (FW_FWM / FW_BUILD: another image)
+
+Fixtures emu/fw/fixtures/fdv/ (emu/fw/fdvgen.sh, made with UPSTREAM codec2 1.3.0 freedv_tx / freedv_rx): the modem signal of each mode
+(tx_<mode>, the speech of codec2's hts1a.raw, upstream's text "cq cq cq hello world"), upstream's decode of it (rx_<mode>), test
+frames (tf_<mode>), the speech (speech.s16.gz).
+RX: the rig plays the IF-DSP's side of the IQ stream itself, as fw-digi does (digigen.iq12: the 8 kS/s modem audio as 12 kS/s IQ
+above the dial = USB, stream mode-2 words set by set, one 50 ms set per 50 ms of virtual time, straight into the IQ ring); the
+firmware's FreeDV glue takes the ring -> deframer -> the DIGI front end -> the engine -> speech into the PCM-path stub
+(apath_stub.rx ring, drained by the rig). TX: the operator keys the transmitter through the normal gates (the application's TX key,
+txenable, TX_ARM / PTT of the RT-core); the rig feeds the speech into the stub's microphone ring; the stub's TX ring = the modem
+samples handed to apath_tx_write.
+The image runs at CYC_PER_INSN = 2 (192 MIPS, the radio's CPU): the glue's own microsecond figures are the CPU per frame on the target.
+Cases: interface (fdv_start / stop, refusals, the console, the DIGI decoders and FreeDV exclusive), rx_700d / rx_700e / rx_1600
+(sync, the received text, the speech handed to the stub against upstream's decode of the same signal: the same speech, aligned,
+exact samples counted; the receiver's own audio muted), ber_700d / ber_700e / ber_1600 (test frames: 0 bit errors), tx_700d /
+tx_700e / tx_1600 (PTT by the application's TX key: the modem samples handed to apath_tx_write == upstream's freedv_tx output
+bit for bit; un-keyed = no more samples), tx_gate (TX not enabled: the key refused, no modem sample), fault (a codec2 assertion
+inside the engine: dropped, re-opened, the radio keeps running), ui (the MODE sheet's FreeDV tile -> the FDV screen, USB, the
+submode label, back home = FreeDV off)."""
+import gzip, json, os, re, struct, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
+sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "tools"))
+import test_fw_boot as tb
+import test_fw_console as tc
+import fwrig as F
+import digigen as G
+import rig
+
+rig.CYC_PER_INSN = int(os.environ.get("FDV_CYC_PER_INSN", "2"))
+TESTS = {}
+def test(f): TESTS[f.__name__[2:]] = f; return f
+ok = tb.ok
+FIX = os.path.join(HERE, "fixtures", "fdv")
+META = json.load(open(os.path.join(FIX, "fdv.json")))
+MODES = {"700D": 0, "700E": 1, "1600": 2}
+SC_FDV = 21                                        # main/firmware/app/ui.h: the screen after DGIMG (20261219 merge: DGSUB 19, DGIMG 20, FDV 21)
+IQ = 0x20600000
+CHUNK = 200000
+RING = 8192                                        # rtcore/apath.h APATH_STUB_RING
+HDR = 19 * 4                                       # struct apath_stub: 19 words, then tx[], rx[], mic[]
+A_TXH, A_TXT, A_TXD, A_RXH, A_RXT, A_RXD, A_MICH, A_MICT = 4, 8, 12, 16, 20, 24, 28, 32
+A_MUTE, A_TXCALLS = 48, 56
+
+
+def load(name):
+    raw = gzip.open(os.path.join(FIX, name + ".s16.gz")).read()
+    return list(struct.unpack("<%dh" % (len(raw) // 2), raw))
+
+
+def run_until_t(s, t_end):
+    m = s.m
+    if m.t() >= t_end: return
+    m.run(until=lambda: m.t() >= t_end or s.wdt_reset_at is not None, chunk=CHUNK, max_seconds=100000)
+
+
+def u32(s, a): return struct.unpack("<I", s.m.mem(a, 4))[0]
+def w32(s, a, v): s.m.uc.mem_write(a, struct.pack("<I", v & 0xFFFFFFFF))
+def scr(s):                                        # the screen's name (ui_scr_name[ui_cur])
+    p = u32(s, s.syms["ui_scr_name"] + 4 * s.u32("ui_cur"))
+    return s.m.mem(p, 12).split(b"\0")[0].decode()
+
+
+class Stub:
+    """the PCM-path stub (rtcore/apath_stub.c) seen from the rig: drain the TX / RX capture rings, fill the microphone ring"""
+    def __init__(self, s):
+        self.s, self.a = s, s.syms["apath_stub"]; self.tx, self.rx = [], []
+    def _drain(self, h, t, off):
+        s, a = self.s, self.a
+        head, tail = u32(s, a + h), u32(s, a + t)
+        n = (head - tail) & 0xFFFFFFFF
+        out = []
+        while n:
+            i = tail % RING; k = min(n, RING - i)
+            out += struct.unpack("<%dh" % k, s.m.mem(a + HDR + off + 2 * i, 2 * k))
+            tail = (tail + k) & 0xFFFFFFFF; n -= k
+        w32(s, a + t, tail)
+        return out
+    def poll(self):
+        self.tx += self._drain(A_TXH, A_TXT, 0); self.rx += self._drain(A_RXH, A_RXT, 2 * RING)
+    def mic_room(self): return RING - ((u32(self.s, self.a + A_MICH) - u32(self.s, self.a + A_MICT)) & 0xFFFFFFFF)
+    def mic_put(self, pcm):
+        s, a = self.s, self.a
+        h = u32(s, a + A_MICH)
+        for k in range(0, len(pcm), 256):
+            blk = pcm[k:k + 256]; i = h % RING
+            if i + len(blk) > RING: blk = blk[:RING - i]
+            s.m.uc.mem_write(a + HDR + 4 * RING + 2 * i, struct.pack("<%dh" % len(blk), *blk))
+            h = (h + len(blk)) & 0xFFFFFFFF
+            if len(blk) < len(pcm[k:k + 256]):
+                rest = pcm[k + len(blk):k + 256]
+                s.m.uc.mem_write(a + HDR + 4 * RING, struct.pack("<%dh" % len(rest), *rest)); h = (h + len(rest)) & 0xFFFFFFFF
+        w32(s, a + A_MICH, h)
+    def u(self, off): return u32(self.s, self.a + off)
+
+
+class IqPlayer:
+    """the IF-DSP + SSIF5 DMA side of the IQ stream (as test_fw_digi.Stream): 8 kS/s audio -> 12 kS/s IQ (USB, above the dial) ->
+    mode-2 words, one 4800-word set per 50 ms of virtual time into the ring at O705_IQ_AREA"""
+    def __init__(self, s, audio):
+        self.s = s
+        self.pairs = G.iq12(audio)
+        self.n = 0; self.seq = 0
+        self.head = u32(s, IQ + 16)
+        self.t0 = s.m.t(); self.cal_t = s.m.t(); self.cal_ms = s.m.call("ms_now")
+    def done(self): return self.n * 600 >= len(self.pairs)
+    def push(self):
+        m = self.s.m; uc = m.uc
+        k = self.n * 600
+        p = self.pairs[k:k + 600]
+        p = p + [(0, 0)] * (600 - len(p))
+        w, self.seq = G.words(p, self.seq)
+        h = self.head
+        uc.mem_write(IQ + 128 + (h % 16) * 19200, w)
+        clk = int(self.cal_ms + (self.t0 + (self.n + 1) * 0.05 - self.cal_t) * 1000.0) & 0xFFFFFFFF
+        uc.mem_write(IQ + 64 + (h % 16) * 4, struct.pack("<I", clk))
+        self.head = h + 1
+        tail = u32(self.s, IQ + 20)
+        if h + 1 - tail > 16:
+            w32(self.s, IQ + 20, h + 1 - 16); w32(self.s, IQ + 24, u32(self.s, IQ + 24) + 1)
+        w32(self.s, IQ + 16, self.head)
+        w32(self.s, IQ + 32, u32(self.s, IQ + 32) + 4800)
+        self.n += 1
+    def run(self, seconds, every=None):
+        t_end = self.s.m.t() + seconds
+        while True:
+            t_next = self.t0 + (self.n + 1) * 0.05
+            if t_next > t_end: run_until_t(self.s, t_end); return
+            run_until_t(self.s, t_next)
+            if self.s.wdt_reset_at is not None: return
+            self.push()
+            if every: every()
+
+
+def fdv(s, line=""):
+    if not s.h: tc.connect(s)
+    return tc.cmd(s, ("fdv " + line).strip())
+
+
+def status(s):
+    r = fdv(s, "status")
+    d = {"raw": r[-1200:]}
+    for k, rx in (("sync", r"sync (\d+)"), ("frames", r"frames (\d+) \(sync (\d+), bad (\d+)\)"), ("ber", r"ber (\d+) ppm \((\d+)/(\d+)\)"),
+                  ("speech", r"speech (\d+) \(lost (\d+)\)"), ("tx", r"tx frames (\d+), modem (\d+), mic (\d+)"),
+                  ("rxus", r"rx us max (\d+) avg (\d+)"), ("txus", r"tx us max (\d+) avg (\d+)"), ("heap", r"heap (\d+) of (\d+)"),
+                  ("faults", r"faults (\d+)"), ("text", r"text '([^']*)'"), ("state", r"fdv: \S+ ([a-zA-Z ]+?),")):
+        g = re.search(rx, r)
+        if g: d[k] = g.groups() if len(g.groups()) > 1 else g[1]
+    return d
+
+
+def align(want, got, win=400):
+    """the offset of `want` (upstream's speech) in `got` (the stub's): an exact window from want's synced middle found in got; then
+    (offset, samples compared, samples equal) over the overlap from that window on"""
+    nz = [i for i in range(len(want)) if want[i]]
+    if not nz: return None
+    for start in range(len(want) // 2, nz[0], -win):
+        key = struct.pack("<%dh" % win, *want[start:start + win])
+        pos = struct.pack("<%dh" % len(got), *got).find(key)
+        if pos >= 0 and pos % 2 == 0:
+            off = pos // 2 - start
+            lo = max(nz[0], -off, 0); hi = min(len(want), len(got) - off)
+            eq = sum(1 for i in range(lo, hi) if want[i] == got[i + off])
+            return off, hi - lo, eq
+    return None
+
+
+def env_match(want, got, blk=160):
+    """the 20 ms energy envelopes of two speech signals: (lag in blocks, correlation coefficient) at the best lag. 1600's decoder runs
+    on every unsquelched frame (upstream's file run: from sample 0, squelch off; the firmware: after 0.1 s of silence, squelch on), so
+    its phase memory differs and the samples are not the same; the speech is (the envelope, frame by frame)"""
+    def env(x): return [sum(v * v for v in x[i:i + blk]) ** 0.5 for i in range(0, len(x) - blk, blk)]
+    a, b = env(want), env(got)
+    best = (0, -1.0)
+    for lag in range(-len(a) // 2, len(b) - len(a) // 2):
+        pairs = [(a[i], b[i + lag]) for i in range(len(a)) if 0 <= i + lag < len(b)]
+        if len(pairs) < len(a) // 2: continue
+        n = len(pairs); ma = sum(p[0] for p in pairs) / n; mb = sum(p[1] for p in pairs) / n
+        sab = sum((p[0] - ma) * (p[1] - mb) for p in pairs); saa = sum((p[0] - ma) ** 2 for p in pairs); sbb = sum((p[1] - mb) ** 2 for p in pairs)
+        r = sab / (saa * sbb) ** 0.5 if saa and sbb else 0.0
+        if r > best[1]: best = (lag, r)
+    return best
+
+
+def setup(boot_settle=2.5, s=None):
+    s = s or tb.session()
+    if not s.h: tc.connect(s)                          # (the USB console first: plugged late, the image did not pull D+ up in time)
+    run_until_t(s, s.m.t() + boot_settle)            # confirm(), MMU on
+    return s
+
+
+@test
+def t_interface():
+    """fdv.h: fdv_start refuses a bad mode (-1), starts 700D (state waiting for IQ, the receiver's audio muted at the stub); the `fdv`
+    console (status, sql, text, test, off) ends with =DONE; FreeDV and the DIGI decoders exclusive (fdv_start stops dg, dg_start stops
+    FreeDV: one IQ ring consumer, one arena); fdv_stop un-mutes"""
+    s = setup(); bad = []; c = s.m.call; st = Stub(s)
+    ok(st.u(0) == 0x48544150, "apath_stub magic %08x" % st.u(0), bad)
+    ok(c("fdv_start", 7) != 0 and c("fdv_start", 0xFFFFFFFF) != 0, "fdv_start bad mode", bad)
+    ok(c("fdv_start", 0) == 0 and c("fdv_running") == 1 and st.u(A_MUTE) == 1, "fdv_start 700D: running %d mute %d" % (c("fdv_running"), st.u(A_MUTE)), bad)
+    tc.connect(s)
+    res = {k: fdv(s, k) for k in ("status", "sql -3.5", "sql off", "text SQ6EMM open705", "test on", "test off")}
+    ok("fdv: 700D" in res["status"] and "=DONE" in res["status"], "status %r" % res["status"][-300:], bad)
+    ok("squelch on -3.5 dB" in res["sql -3.5"] and "squelch off" in res["sql off"] and "TX text 'SQ6EMM open705'" in res["text SQ6EMM open705"], "console %s" % res, bad)
+    ok("test frames on" in res["test on"] and "test frames off" in res["test off"], "test %s" % res, bad)
+    ok(c("dg_start", 1, 0) == 0 and c("fdv_running") == 0, "dg_start did not stop FreeDV: running %d" % c("fdv_running"), bad)
+    ok(c("fdv_start", 1) == 0 and c("fdv_running") == 1, "fdv_start 700E after DIGI", bad)
+    d = tc.cmd(s, "digi stat")
+    ok("mode off" in d or "state off" in d or "off" in d.split("\n")[0], "digi still running beside FreeDV: %r" % d[-200:], bad)
+    c("fdv_stop")
+    ok(c("fdv_running") == 0 and st.u(A_MUTE) == 0, "fdv_stop: running %d mute %d" % (c("fdv_running"), st.u(A_MUTE)), bad)
+    tc.clean(s, bad); tb.common(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+def rx_case(mode, testframes=False):
+    s = setup(); bad = []; st = Stub(s)
+    m = MODES[mode]; meta = META[mode]
+    ok(s.m.call("fdv_start", m) == 0, "fdv_start %s" % mode, bad)
+    if testframes: fdv(s, "test on")
+    sig = load(("tf_" if testframes else "tx_") + mode)
+    # 0.1 s of silence before (not more: half a second of digital zeros winds the front end's gain up and the signal's first 8 ms clip -
+    # bit errors in the first synced frame; a receiver always has noise), after: nothing for the BER (frames after the signal count
+    # errors while the demodulator still holds sync), 0.5 s for the speech (the decoder's last frames)
+    audio = [0] * 800 + sig + ([] if testframes else [0] * 4000)
+    p = IqPlayer(s, audio)
+    w0 = time.time()
+    p.run(len(audio) / 8000.0 + (0.0 if testframes else 0.3), every=st.poll)
+    st.poll()
+    d = status(s)
+    out = dict(mode=mode, wall_s=round(time.time() - w0, 1), status=d.get("raw", "")[-700:], rx_us=d.get("rxus"), heap=d.get("heap"))
+    fr = d.get("frames", ("0", "0", "0"))
+    ok(int(fr[1]) >= meta["sync_frames"] - 3, "%s: sync frames %s (upstream %d of %d): %s" % (mode, fr, meta["sync_frames"], meta["frames"], d.get("raw", "")[-500:]), bad)
+    ok(st.u(A_MUTE) == 1, "receiver audio not muted", bad)
+    if testframes:
+        b = d.get("ber", ("1", "0", "0"))
+        ok(int(b[1]) == 0 and int(b[2]) >= 1000, "%s test frames: errors %s of %s bits (upstream: %s)" % (mode, b[1], b[2], meta["ber"]), bad)
+        out["ber"] = b
+    else:
+        want = load("rx_" + mode)
+        lag, r = env_match(want, st.rx)
+        out["speech"] = dict(samples=len(st.rx), envelope_lag=lag, envelope_r=round(r, 4))
+        ok(r >= 0.95, "%s speech: the 20 ms energy envelope of what apath_rx_play got against upstream's decode: r %.3f (lag %d)" % (mode, r, lag), bad)
+        al = align(want, st.rx)
+        if al: out["speech"].update(offset=al[0], compared=al[1], equal=al[2])
+        if mode != "1600":                           # OFDM: the decoder starts on the first synced frame as upstream's -> the same samples
+            ok(al is not None and al[1] >= len(want) // 2 and al[2] >= al[1] * 0.98, "%s speech: exact samples %s (offset, compared, equal)" % (mode, al), bad)
+        ok("cq cq" in d.get("text", ""), "%s text %r (upstream %r)" % (mode, d.get("text"), meta["text"]), bad)
+        out["text"] = d.get("text")
+    tc.clean(s, bad); tb.common(s, bad)
+    out.update(passed=not bad, bad=bad)
+    return out
+
+
+@test
+def t_rx_700d(): return rx_case("700D")
+@test
+def t_rx_700e(): return rx_case("700E")
+@test
+def t_rx_1600(): return rx_case("1600")
+@test
+def t_ber_700d(): return rx_case("700D", True)
+@test
+def t_ber_700e(): return rx_case("700E", True)
+@test
+def t_ber_1600(): return rx_case("1600", True)
+
+
+def tx_session():
+    import test_fw_tx as tt
+    s, p = tt.session(); return s, p, tt
+
+
+def tx_case(mode, enable=True):
+    """the FDV screen, the TX key (PTT through the application and the RT-core's gates), the speech in the microphone ring"""
+    s, p, tt = tx_session(); bad = []; st = Stub(s)
+    import uirig as U
+    p.call(F.SET_FREQ, F.freq(14236000)); s.run_for(0.3)
+    if enable: tt.enable(p); s.run_for(0.3)
+    ok(s.m.call("fdv_start", MODES[mode]) == 0, "fdv_start", bad)
+    tc.connect(s)
+    fdv(s, "text cq cq cq hello world")
+    s.m.call("ui_go", SC_FDV)                       # the FDV screen: its TX label is SCOPE's (tap = TX, the normal path)
+    s.run_for(0.3)
+    ok(scr(s) == "FDV", "screen %s" % scr(s), bad)
+    U.tap(s, 454, 11, after=0.2)
+    t0 = s.m.t()
+    s.m.run(until=lambda: (tt.sctxs(s) and tt.i32(s, "rad_tx_st") == 2) or s.m.t() - t0 > 4.0, chunk=20000, max_seconds=600)
+    if enable: s.run_for(0.2)                          # (the application tells the glue at its next pass: fdv_tx(1) drops older microphone samples)
+    sp = load("speech")
+    k = 0
+    if enable:
+        ok(tt.sctxs(s) and tt.i32(s, "rad_tx_st") == 2, "TX key: not keyed (msg %r)" % U.msg(s), bad)
+        t_end = s.m.t() + len(sp) / 8000.0 + 1.0
+        while s.m.t() < t_end:
+            room = st.mic_room()
+            if room > 512 and k < len(sp): n = min(room - 256, len(sp) - k, 2048); st.mic_put(sp[k:k + n]); k += n
+            s.run_for(0.05); st.poll()
+        U.tap(s, 454, 11, after=0.5); st.poll()
+        n_after = len(st.tx); s.run_for(0.5); st.poll()
+        ok(not tt.sctxs(s), "still keyed after the second tap", bad)
+        ok(len(st.tx) == n_after, "modem samples after un-keying: %d" % (len(st.tx) - n_after), bad)
+        want = load("tx_" + mode)
+        got = st.tx[:len(want)]
+        diff = sum(1 for a, b in zip(want, got) if a != b)
+        ok(len(got) == len(want) and diff == 0, "%s: %d modem samples handed to apath_tx_write, %d of upstream's %d, %d differ" % (mode, len(st.tx), len(got), len(want), diff), bad)
+        d = status(s)
+        out = dict(mode=mode, modem=len(st.tx), want=len(want), differ=diff, tx_us=d.get("txus"), tx=d.get("tx"))
+    else:
+        s.run_for(1.0); st.poll()
+        ok(not tt.sctxs(s) and U.msg(s).startswith("TX disabled"), "TX key without txenable: keyed %s msg %r" % (tt.sctxs(s), U.msg(s)), bad)
+        st.mic_put(sp[:4000]); s.run_for(1.0); st.poll()
+        ok(len(st.tx) == 0 and st.u(A_TXCALLS) == 0, "modem samples without TX: %d (calls %d)" % (len(st.tx), st.u(A_TXCALLS)), bad)
+        out = dict(mode=mode, modem=len(st.tx), msg=U.msg(s))
+    out.update(passed=not bad, bad=bad)
+    return out
+
+
+@test
+def t_tx_700d(): return tx_case("700D")
+@test
+def t_tx_700e(): return tx_case("700E")
+@test
+def t_tx_1600(): return tx_case("1600")
+@test
+def t_tx_gate(): return tx_case("700D", enable=False)
+
+
+@test
+def t_fault():
+    """a failed codec2 assertion inside the engine (`fdv inject assert`): the CPU fault path drops the engine only (logged, counted),
+    it is opened again 0.5 s later, the radio and the console keep running; the RX path works after it (sync on a signal)"""
+    s = setup(); bad = []; st = Stub(s)
+    ok(s.m.call("fdv_start", 0) == 0, "fdv_start", bad)
+    tc.connect(s)
+    r = fdv(s, "inject assert")
+    s.run_for(1.0)
+    log = s.ram_log()
+    ok("codec2 assertion 'inject'" in log and "re-opened after a fault" in log, "log %s" % log[-600:], bad)
+    d = status(s)
+    ok(d.get("faults") == "1", "faults %s (%s)" % (d.get("faults"), d.get("raw", "")[-300:]), bad)
+    p = IqPlayer(s, [0] * 2000 + load("tx_700D"))
+    p.run(3.5, every=st.poll)
+    d = status(s)
+    ok(int(d.get("frames", ("0", "0", "0"))[1]) >= 10, "no sync after the fault: %s" % d.get("raw", "")[-400:], bad)
+    tc.clean(s, bad); tb.common(s, bad)
+    return dict(passed=not bad, bad=bad, status=d.get("raw", "")[-300:])
+
+
+@test
+def t_ui():
+    """the MODE sheet's 12th tile "FreeDV" -> the FDV screen: FreeDV 700D running, the receiver in USB, the header label "700D";
+    tapping the label = the next submode (700E, the engine re-opened), the squelch key toggles the squelch; BACK -> home = FreeDV off"""
+    import uirig as U
+    s = U.session(settle=3.0); bad = []
+    U.tap(s, *U.MAIN_MODE)
+    ok(scr(s) == "MODE", "mode chip: %s" % scr(s), bad)
+    U.tap(s, *U.centre(359, 210, 111, 57), after=0.8)
+    ok(scr(s) == "FDV" and s.m.call("fdv_running") == 1 and s.u32("rad_mode") == 1, "FreeDV tile: screen %s running %d mode %d" % (scr(s), s.m.call("fdv_running"), s.u32("rad_mode")), bad)
+    r0 = U.rows(s)
+    ok(any("700D" in x for x in r0), "rows %r" % r0, bad)
+    U.tap(s, 46, 11, after=0.8)                      # the header label: the next submode
+    ok(any("700E" in x for x in U.rows(s)), "submode tap: rows %r" % U.rows(s), bad)
+    U.tap(s, *U.KEYS6[3], after=0.5)                 # SQL: toggled off
+    tc.connect(s)
+    ok("squelch off" in fdv(s, "status"), "SQL key: %s" % fdv(s, "status")[-300:], bad)
+    U.tap(s, *U.KEYS6[0], after=0.8)                 # BACK
+    ok(scr(s) in ("MAIN", "ANALOG", "DUAL") and s.m.call("fdv_running") == 0, "BACK: screen %s running %d" % (scr(s), s.m.call("fdv_running")), bad)
+    return dict(passed=not bad, bad=bad, rows=r0)
+
+
+def main():
+    names = sys.argv[1:] or list(TESTS)
+    res = {}; failed = 0
+    for n in names:
+        t0 = time.time()
+        try: r = TESTS[n]()
+        except Exception as e:
+            import traceback; traceback.print_exc(); r = dict(passed=False, bad=["exception %r" % e])
+        r["secs"] = round(time.time() - t0, 1)
+        res[n] = r
+        print("%s %s %s" % ("PASS" if r["passed"] else "FAIL", n, json.dumps({k: v for k, v in r.items() if k != "passed"})[:1500]), flush=True)
+        failed += not r["passed"]
+    print("TOTAL %d/%d passed" % (len(names) - failed, len(names)))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

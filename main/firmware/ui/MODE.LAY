@@ -1,5 +1,6 @@
-# Mode picker of home screen B (docs/ui_proposal/png/sheet_mode.png): opened by a tap on the mode chip. The header stays live; 11 tiles
+# Mode picker of home screen B (docs/ui_proposal/png/sheet_mode.png): opened by a tap on the mode chip. The header stays live; 12 tiles
 # in a 4 x 3 grid, tile index = the application's mode (20261218: 10 = USB-D, the data mode; was 10 tiles 5 x 2) (the mode in use marked). Tap = that mode and back home; the chip again, EXIT = closed; MULTI moves, push = take.
+# (20261218: tile 11 = FreeDV, the digital-voice mode on USB: tap = the FDV screen, app/fdview.c; MULTI does not reach it)
 screen MODE
 label  utc    4   0   90  22 bind=utc fg=dim font=small
 label  vin    250 0   70  22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
@@ -20,3 +21,4 @@ tile   m7   359  147  111 57 bind=mode.tile:7 bg=sel bd=none style=chip tap=mode
 tile   m8   8    210  111 57 bind=mode.tile:8 bg=sel bd=none style=chip tap=mode.set:8
 tile   m9   125  210  111 57 bind=mode.tile:9 bg=sel bd=none style=chip tap=mode.set:9
 tile   m10  242  210  111 57 bind=mode.tile:10 bg=sel bd=none style=chip tap=mode.set:10
+tile   m11  359  210  111 57 bind=fdv:9 bg=sel bd=none style=chip tap=fdv:0
