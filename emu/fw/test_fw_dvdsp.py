@@ -10,7 +10,7 @@ The product firmware on the receiver rig (rxrig: our FPGA + IF-DSP + open sub-CP
          release); McSPI = RSPI0 byte for byte at the firmware's own bit rate and times, GP15 = DSP_REQ, GP17 = DSP_DEMP, DSP_PD = GP16 +
          INT0. A process that is not started (no release, buffer not serving) answers nothing: FF, REQ / DEMP low (pull-downs).
 Cases: default power-on = C5517 held in reset, no buffer word, no boot (through RX start and the console); `dvdsp on` loads the
-program (the buffer content = O705DV13.BIN byte for byte), boots it, HELLO; ping; bench (echo integrity, throughput at 8 and 16
+program (the buffer content = O705DV13.BIN byte for byte), boots it, HELLO; ping; bench (echo integrity, throughput at 8 and 10
 Mbit/s); busy (collected by the main loop, cycle count); sleep / wake (the core idles); clock 98; a corrupted byte on the wire (CRC
 error, abort, next request fine); off; a receiver restart puts it back in reset; `on` refused without the receiver; the USB console
 command; every case: no violation of the board policy, no EEPROM write, no transmit."""
@@ -215,10 +215,10 @@ def t_on(bad):
 
 @test
 def t_bench(bad):
-    """bench: 4 x 4096-byte echoes at 8 Mbit/s and at 16 Mbit/s, 3 x 1000 at 4 Mbit/s: no bad echo; throughput"""
+    """bench: 4 x 4096-byte echoes at 8 Mbit/s and at 10 (10.67) Mbit/s, 3 x 1000 at 4 Mbit/s: no bad echo; throughput"""
     s = session()
     up(s, bad)
-    for rate, n, cnt in ((8, 4096, 4), (16, 4096, 4), (4, 1000, 3)):
+    for rate, n, cnt in ((8, 4096, 4), (10, 4096, 4), (4, 1000, 3)):
         t = con(s, "rate %d" % rate)
         t = con(s, "bench %d %d" % (n, cnt))
         m = re.search(r"(\d+) bad, (\d+) us, (\d+) kB/s each way", t)
@@ -272,14 +272,14 @@ def t_sleep(bad):
 
 @test
 def t_clock(bad):
-    """clock 98 -> the model's SYSCLK 98.304 MHz, bench at 16 Mbit/s still clean; clock 122 back"""
+    """clock 98 -> the model's SYSCLK 98.304 MHz, bench at 10 Mbit/s still clean; clock 122 back"""
     s = session(); dv = s.board.dvdsp
     up(s, bad)
     t = con(s, "clock 98")
     ok("98.304" in t and abs(dv.sim.stats()["sysclk"] - 98304000) < 1, "clock 98: %r" % t, bad)
-    con(s, "rate 16")
+    con(s, "rate 10")
     t = con(s, "bench 4096 2")
-    ok(" 0 bad" in t, "bench at 98 MHz / 16 Mbit/s: %r" % t, bad)
+    ok(" 0 bad" in t, "bench at 98 MHz / 10 Mbit/s: %r" % t, bad)
     t = con(s, "clock 122")
     ok("122.8" in t, "clock 122: %r" % t, bad)
     clean(s, bad)
@@ -287,16 +287,17 @@ def t_clock(bad):
 
 @test
 def t_corrupt(bad):
-    """one bit flipped on DSP_SI in a reply: the firmware's CRC check fails, it pulses DSP_PD (abort), the next request is clean"""
+    """one bit flipped on DSP_SI in a reply: the firmware's CRC check fails, it pulses DSP_PD (abort) and repeats the request (radio
+    run 4: CRC errors at 16 Mbit/s), so the ping still answers; the counters show it"""
     s = session(); dv = s.board.dvdsp
     up(s, bad)
     dv.corrupt_at = dv.xfers + 7 + 5 + 10         # inside the payload of the next HELLO reply
     t = con(s, "ping")
-    ok("FAILED" in t and "CRC" in t, "corrupted reply accepted: %r" % t, bad)
+    ok("answered" in t, "ping with one damaged reply (retry): %r" % t, bad)
     t = con(s, "ping")
     ok("answered" in t, "ping after the abort: %r" % t, bad)
     t = con(s, "status")
-    ok("CRC errors 1" in t and "aborts 1" in t, "counters: %r" % t, bad)
+    ok("CRC errors 1" in t and "aborts 1" in t and "retries 1" in t, "counters: %r" % t, bad)
     clean(s, bad)
 
 

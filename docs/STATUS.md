@@ -1,5 +1,20 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# DV-DSP (IC602) as a coprocessor, phase 1: our own program runs on the radio (2026-12-19)
+
+- **Radio run 4 (fw 20261219v08, FPGA OWN21E, program 1.3): SUCCESS.** `dvdsp on`: image 2874 bytes verified in the FPGA,
+  boot 212 ms, start signature H@206 L@207 H@211 ms; ping 140 us; echo benches 64 / 256 / 1024 / 4096 bytes without one bad
+  byte: 8 Mbit/s 168..191 kB/s each way (384 kB/s on the wire both ways), 4 Mbit/s 113..128, 1 Mbit/s 38..43 kB/s.
+  16 Mbit/s gave CRC errors: fw 20261219v10 caps the link at 8 (10.67 Mbit/s as a bounded test option), and a damaged reply or request is
+  retried (up to 2 times) after the abort pulse.
+- The way there (docs/DVDSP.md 7): run 1 no boot (boot table register count 0; a non-idempotent buffer word repeated by
+  `ifd_put`), run 2 hang in the set-up (196.6 MHz on a 1.3 V core rated 175 MHz; now ICOM's own 122.8 MHz PLL values),
+  run 3 replies one byte late (the McSPI slave's one-word latency; replies now start `A5 5A`, dvsim models it).
+- ICOM code never runs: OWN21E never routes IC553 to the C5517; the C5517 boots only from the FPGA buffer, filled and
+  verified by the firmware. Open: `busy` / `clock 98` checks and the supply-current figures (with the owner); the `dvdsp on`
+  answer still misses the console capture directly (`dvdsp last` / `log` work). Phase 2 (Viterbi / RS offload) waits for
+  the owner.
+
 # Own FPGA design: why `run ifdsp` failed, fixed (2026-12-08)
 
 - **2026-12-08**: the full design's `run ifdsp` FAIL ("HSK0 stays high") was our command snooper: the CPU's RSPI3
