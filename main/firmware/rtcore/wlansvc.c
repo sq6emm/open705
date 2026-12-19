@@ -33,6 +33,7 @@
 #include "rt.h"
 #include "ext.h"
 #include "wlan.h"
+#include "rbn.h"                            /* 20261219: the CW skimmer's telnet spot server (rbn.c), served beside the console */
 
 #define JOIN_DHCP_MS   20000u
 #define AP_UP_MS        5000u
@@ -173,6 +174,7 @@ static void wcon_reset(const char *why, int close_it)   /* the client and the li
     wcon_end(why, close_it);
     if (C.lsd >= 0 && close_it) wli_close(C.lsd);
     C.lsd = -1;
+    rbn_reset(why, close_it);                   /* (20261219: the skimmer port goes with it) */
 }
 static void wcon_send(void)
 {
@@ -456,6 +458,7 @@ static void step(void)
     case S_UP:
         up_poll();
         if (W.st == S_UP) wcon_poll();         /* (20261218: the service console on tcp 50706) */
+        if (W.st == S_UP) rbn_poll();          /* (20261219: the CW skimmer telnet port, rbnfeed=1) */
         return;
     case S_LOST:
         return;

@@ -3311,3 +3311,20 @@ other agent's; this goes into the next image).
 - Golden regenerated on purpose: scope_3d (the 3D surface captured at another frame; only the scope area).
 - Suites on 20261218v53: fw-mod 9/9, fw-fdv 13/13, fw-digi 33/33, fw-api 8/8, fw-console 5/5, fw-boot 11/11, fw-ui 13/13 (after
   scope_3d), fw-input 11/11, fw-tx 50/50, fw-state 6/6.
+
+## 2026-12-19: fw 20261218v54 - the CW skimmer (rows per signal, cheap channels, spots, RBN telnet) on the module system
+
+- Merge of the CW branch's skimmer (1d1e632) onto v53: the neural reader's new code goes into module CWNN (exports v2: + covers,
+  used by the resident skimmer channels); dg/cwnn_rows.c, dg/cwnn_skim.c, app/cwview.c and rtcore/rbn.c (the RBN telnet port,
+  docs/RBN.md) stay resident. fw-digi cw_rows: its diagnostic read of cwnn_dbg is optional (the variable is in the module now);
+  its golden mask follows DIGI.LAY's common style; golden digi_cw_rows made on this build (looked at).
+- Fix (real regression found on the combined decoders-3 + APRS + PMR build: fw-settings eepcfg_poll 27 ms, limit 15 ms): the first
+  settings commit could start before anything had read ICOM's calibration block, so c_begin's cal_get() did the ~20 ms I2C read
+  inside a commit step. Now rtcore_poll reads it once right after confirm(), on its own pass, before eepcfg_poll can commit.
+- DIGI header: "no time sync" only for the period decoders (FT8 .. Q65); CW and the stream decoders run without UTC.
+- fw-ui wfall_perf (coordinator decision): 6 s windows, at most 2 intervals > 25 % off the mean (the same strictness per second as
+  1 in 3 s; the 3 s window flipped with the main loop's phase); rows painted vs lines pushed within one count of the window
+  (+ the per-second rounding). The 3D goldens main_10ghz, main_999ghz, main_night regenerated (3D frame phase, scope area only);
+  the waterfall agent makes the 3D cadence deterministic.
+- Suites on 20261218v54: fw-digi 35/35, fw-ui 13/13, fw-input 11/11, fw-settings 11/11, fw-boot 11/11 (final build); fw-mod 9/9, fw-state
+  6/6, fw-wlan 22/22, fw-console 5/5, fw-api 8/8 (the build before the DIGI header line).

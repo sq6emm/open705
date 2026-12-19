@@ -684,6 +684,7 @@ def t_wfall_perf():
     passes under 30 ms, continuous too"""
     import wfall_rig as W
     s = W.session(settle=8.0); bad = []; res = {}
+    # (the 6 s / 2-off windows of v54 were a stopgap: the cadence is now checked in DSP frames, which does not move with the code layout)
     m = W.measure(s, 3.0); res["main"] = m
     ok(U.screen(s) == "MAIN", "screen %s" % U.screen(s), bad)
     def steady(x, slack):                                           # (the cadence counted in DSP frames: 2 frames a line / a surface at 20 frames
