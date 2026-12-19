@@ -36,6 +36,7 @@
 #   src/rxfeat.inc   receive features: rxf_init, rxf_cmd, rxf_pre, rxf_agc, rxf_fm, rxf_af, rxf_noise
 #   src/tx.inc       transmit path:    tx_init, tx_cmd, tx_sample
 #   src/iqout.inc    IQ to the CPU:    iq_init, iq_cmd, iq_tap
+#   src/wide.inc     wide IQ:          wd_cmd (7E 57 / 7E 58: DAI pin-to-pin routes; nothing per frame); memory 0xB77F0..0xB77FF
 #   src/conv.inc     converters:       conv_init, conv_cmd, conv_tick
 #   src/wfm.inc      DFR_WFM (SPORT4 B): wfm_init, wfm_cmd, wfm_rxb, wfm_frame (side channels, ADC overload, WFM audio),
 #                    wfm_ovf (replaces rxf_ovf: ICOM's overload rule), wfm_field (WFM S-meter); memory 0xB7800..0xB7BFF
@@ -1058,7 +1059,7 @@ ext_cmd:                        # our extension word 7E 00 .. ..: version / capa
     COMP(R4, R5)
     IF EQ JUMP ext_st
     COMP(R4, R13)
-    IF NE RTS
+    IF NE JUMP wd_cmd           # sub-functions 57 / 58: the wide IQ routes (src/wide.inc), R4 = the sub-function; others: nothing
     R4 = 0xFE4F0000 | (EXT_VERSION << 8) | 1 | (TX_ENABLE << 1) | (IQ_CAP << 2) | (CONV_ENABLE << 3) | ((C_RECALC & 1) << 4) | 0x20 | ((1 - CONV_ENABLE) << 6) | 0x80 | (TX_ENABLE << 15)
     DM(LK_IDWORD) = R4          # answered like an identity reply: ready at the third frame, HSK0 high
     R4 = 3
@@ -1529,6 +1530,7 @@ rc_st:
 .include "rxfeat.inc"
 .include "tx.inc"
 .include "iqout.inc"
+.include "wide.inc"
 .include "conv.inc"
 .include "wfm.inc"
 .include "tone.inc"

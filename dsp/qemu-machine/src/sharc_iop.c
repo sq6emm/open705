@@ -338,6 +338,18 @@ SH_FAST static void sport_route(SharcIop *s)
 {
     s->route_dirty = false;
     dai_route(s);
+    /* open705 (wide IQ, docs/BANDWIDTH.md): a DAI pin whose source is another pin (group D codes 0x00..0x13 = DAI_PB01_O..PB20_O
+     * [D HWR table A-79]) and whose buffer is enabled repeats that pin: the words of the input net appear on the output net.
+     * The word is copied when a SPORT receiver fetches the input net's slot (sp_rx_slot); a net that no enabled receiver
+     * fetches is moved by sport_frame, two slots per frame. */
+    memset(s->pin_thru, 0, sizeof s->pin_thru);
+    for (int p = 1; p <= 20; p++) {
+        int c = dai_pin_src(s, p);
+        if (c < 0x14 && dai_pin_driven(s, p) && dai_net[p] >= 0 && dai_net_out[p]) {
+            int q = c + 1;
+            if (dai_net[q] >= 0 && !dai_net_out[q] && !dai_pin_driven(s, q)) s->pin_thru[dai_net[q]] |= (uint16_t)(1u << dai_net[p]);
+        }
+    }
     for (int sp = 0; sp < 8; sp++) {
         for (int ch = 0; ch < 2; ch++) {
             SharcSpRoute *r = &s->sproute[sp][ch];
@@ -668,6 +680,8 @@ SH_FAST static uint32_t sp_rx_slot(SharcIop *s, int sp, int ch)
             q->rd = (q->rd + 1) % SHARC_SPQ;
             q->n--;
         }
+        for (unsigned m = s->pin_thru[net], o = 0; m && s->host.sport_tx; m >>= 1, o++)     /* open705: pin-to-pin routes of this net */
+            if (m & 1) s->host.sport_tx(s->host.opaque, (int)(o >> 1), (int)(o & 1), w);
         return w;
     }
     case 3:
@@ -830,6 +844,23 @@ SH_FAST static void sport_frame(SharcIop *s)
     if (s->route_dirty) sport_route(s);
     for (int sp = 0; sp < 8; sp++) {
         if (s->sp_clk[sp] == 0 && !(s->sp_noclk >> sp & 1)) sport_frame_one(s, sp);
+    }
+    /* open705: pin-to-pin routes of nets that no enabled receiver fetches (sp_rx_slot does the others): two slots per frame */
+    for (int net = 0; net < 16; net++) {
+        if (!s->pin_thru[net] || !s->host.sport_rx || !s->host.sport_tx) continue;
+        bool taken = false;
+        for (int sp = 0; sp < 8 && !taken; sp++) {
+            uint32_t ctl = sport_ctl(s, sp);
+            if (s->sp_clk[sp] != 0 || (s->sp_noclk >> sp & 1) || (ctl & SPC_SPTRAN)) continue;
+            for (int ch = 0; ch < 2; ch++)
+                if (sp_enabled(s, sp, ch, ctl) && s->sproute[sp][ch].rx_kind == 2 && s->sproute[sp][ch].rx_net == net) taken = true;
+        }
+        for (int slot = 0; slot < 2 && !taken; slot++) {
+            uint32_t w = 0;
+            s->host.sport_rx(s->host.opaque, net >> 1, net & 1, &w);
+            for (unsigned m = s->pin_thru[net], o = 0; m; m >>= 1, o++)
+                if (m & 1) s->host.sport_tx(s->host.opaque, (int)(o >> 1), (int)(o & 1), w);
+        }
     }
     if (s->dai_frm_mask) dai_edges(s, s->dai_frm_mask);
 }

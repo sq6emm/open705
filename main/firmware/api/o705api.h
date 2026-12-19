@@ -437,6 +437,25 @@ struct o705_iqring {
 _Static_assert(sizeof(struct o705_iqring) == 128, "o705_iqring");
 #define O705_IQ_DATA(r, set) ((const uint32_t *)((const uint8_t *)(r) + sizeof(struct o705_iqring)) + ((set) % O705_IQ_SETS) * O705_IQ_SET_WORDS)
 #define O705_IQ_AREA_BYTES  (sizeof(struct o705_iqring) + O705_IQ_SETS * O705_IQ_SET_WORDS * 4u)
+/* ---- wide IQ (docs/BANDWIDTH.md; rtcore/iqw.c): the FPGA OWN19 stream of 96 / 192 / 384 kS/s ------------------------------------ */
+/* A fixed area behind the IQ ring: struct o705_iqwring, then line A's 16 sets of 4800 words (DCX_LAN, SSIF5), then line B's (DCX_FMT,
+ * SSIF3), exactly as the DMA delivered them. Applications do not read the area themselves (the two lines start at different words):
+ * iqw_open(mode, gain, pattern) / iqw_read(dst, max_frames) / iqw_gain / iqw_close (rtcore/rt.h), main loop context only.
+ * iqw_read copies whole 48 kHz frames, oldest first: 2 words a frame in mode 1 (2 samples of int16 I, int16 Q), 4 words in mode 2
+ * (4 samples of int16 I, Q) and in mode 3 (8 samples of int8 I, int8 Q); the little-endian memory image is I, Q, I, Q, ...
+ * The header mirrors the state (read only). Exclusive with the 12 kS/s stream (O705_RING_IQ) for now. */
+#define O705_IQW_AREA       0x2064C000u
+#define O705_IQW_MAGIC      0x57514F37u     /* "7OQW" */
+#define O705_IQW_SET_WORDS  4800u           /* one DMA set of a line = 50 ms */
+#define O705_IQW_SETS       16u
+struct o705_iqwring {
+    uint32_t magic, set_words, n_sets;
+    volatile uint32_t mode, rate, bits, lines, gain, state, epoch, frames, lost;    /* state: 0 closed, 1 synchronising, 2 running, 3 paused */
+    uint32_t rsv[20];
+    /* uint32_t line_a[n_sets][set_words], line_b[n_sets][set_words] follow */
+};
+_Static_assert(sizeof(struct o705_iqwring) == 128, "o705_iqwring");
+_Static_assert(O705_IQW_AREA >= O705_IQ_AREA + O705_IQ_AREA_BYTES && O705_IQW_AREA + 128u + 2u * O705_IQW_SETS * O705_IQW_SET_WORDS * 4u <= 0x20700000u, "wide IQ rings inside the rings region");
 /* UTC (api_utc_get, TIME_SET): source of the time; quality = 0 unknown .. 100 (RTC 1 s resolution = 10, decodes servo = its
  * confidence, GPS = 100). TIME_SET.source: O705_UTC_MANUAL or O705_UTC_DECODES (the decode-dt servo); others EINVAL.
  * 0.9: NTP (the RT-core's client over the WLAN station), DCF77 / ECZAS (the application's long-wave decoders, main/firmware/dg/dg_lf.c,

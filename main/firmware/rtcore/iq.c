@@ -285,12 +285,14 @@ int iq_open(const struct o705_stream_open *o)
     if (!rx_running()) return O705_ESTATE;
     if (!iq_cap_flags()) return O705_ENOTIMPL;
     if (Q.want) return O705_OK;                                             /* (open already) */
+    if (iqw_is_open()) return O705_ESTATE;                                  /* the wide IQ stream (rtcore/iqw.c) has the SSIF clock set-up (and SSIF3 on two lines) */
     if (tx_rx_busy()) return O705_ESTATE;
     ring()->tail_set = ring()->head_set;                                    /* a fresh open: nothing old to read */
     if ((r = stream_start("opened")) != O705_OK) return r;
     Q.want = 1; Q.paused = 0; Q.off_pending = 0; Q.opens++;
     return O705_OK;
 }
+int iq_is_open(void) { return Q.want; }
 int iq_close(void)
 {
     if (!Q.want) return O705_OK;

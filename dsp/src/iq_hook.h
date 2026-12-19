@@ -84,6 +84,7 @@ static void stim_parse(int net, const char *spec)
         else if (!strncmp(p, "ln:", 3)) c->kind = 'L';
         else if (!strncmp(p, "rn:", 3)) c->kind = 'R';
         else if (!strncmp(p, "sb:", 3)) c->kind = 'S';
+        else if (!strncmp(p, "c:", 2)) c->kind = 'c';        /* c:SEED  raw 32-bit pattern words (wide IQ pass-through check): word k = (k + SEED) x 2654435761 */
         else if (!strncmp(p, "sc:", 3)) c->kind = 'Z';     /* (22) sc:HZ:DB:FS  OWN15 wide-scope link on nets 6 (SP3A) and 9 (SP4B R) */
         else if (!strncmp(p, "lv:", 3)) c->kind = 'V';
         else if (!strncmp(p, "lw:", 3)) c->kind = 'W';
@@ -99,7 +100,7 @@ static void stim_parse(int net, const char *spec)
         case 'Z': c->f1 = v[0]; c->a = pow(10, v[1] / 20); c->f2 = v[2] > 0 ? v[2] : 3072000; break;           /* side-channel low byte, see the head: no signal, only the low 8 bits */
         case 'n': case 'L': case 'R': c->a = pow(10, v[0] / 20); break;
         case 'p': c->f1 = v[0]; c->a = pow(10, v[1] / 20); c->f2 = v[2] > 0 ? v[2] : 1; break;
-        case 'S': c->a = v[0]; break;
+        case 'S': case 'c': c->a = v[0]; break;
         case 'V': case 'W': c->a = v[0]; c->f1 = v[1]; break;
         }
         iq_n++;
@@ -132,6 +133,8 @@ static int stim_rx(int net, uint32_t *w)
 {
     if (net < 0 || net >= STIM_NETS || !stim_used[net]) return 0;
     if (!stim_first[net] && stim_cycles) stim_first[net] = *stim_cycles + 1;
+    for (int i = 0; i < iq_n; i++)              /* c:SEED  raw pattern: every word of the net, all 32 bits */
+        if (iq_c[i].net == net && iq_c[i].kind == 'c') { *w = (uint32_t)((stim_k[net]++ + (uint64_t)iq_c[i].a) * 2654435761u); return 1; }
     for (int i = 0; i < iq_n; i++) {            /* (22) OWN15 scope link: bursts of 2048 complex samples (x = Q, y = I, 24 bit),
                                                    then a trigger pair, filler to the end of the 1600-frame period; two samples a
                                                    frame packed as model/ic705model.py sc_pack: SP3A L, SP3A R, SP4B R */

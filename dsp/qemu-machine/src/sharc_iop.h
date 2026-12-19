@@ -201,6 +201,8 @@ struct SharcIop {
     SharcSpBuf spb[8][2];
     SharcSpRoute sproute[8][2];
     bool route_dirty;
+    uint16_t pin_thru[16];      /* open705 (wide IQ): per receive net, the transmit nets whose DAI pin is routed straight
+                                 * from this net's pin (SRU group D code DAI_PBxx_O, pin buffer enabled) */
     uint8_t sp_clk[8];          /* 0 = board BCLK/FRM (the FPGA's 48 kHz frame), 1 = own period,
                                  * 2 = no frame clock */
     uint64_t sp_period[8];      /* frame period in core cycles (sp_clk 1) */
