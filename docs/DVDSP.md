@@ -23,7 +23,7 @@ firmware) and in the FPGA simulator. ICOM's DV program (IC553 region 0) is never
 | Link to the main CPU | McSPI slave on serial port 1 (EBSR SP1MODE 01): McSPI_CS0 (L14) = DSP_STB, McSPI_CLK (M13) = DSP_CK, McSPI_SIMO (M14) = DSP_SO, McSPI_SOMI (M12) = DSP_SI (R628 22R array). CPU side RSPI0, P2_12..15 alternative 2 | SM p84, p85 |
 | Handshake lines | GP15 (P9) -> R621 22R -> DSP_REQ -> P3_8; GP17 (P10) -> R620 -> DSP_DEMP -> P3_7; 100k pull-downs at the CPU side | SM p84, p85 |
 | Link rate | McSPI slave: 22 MHz max at CVDD 1.3 V (14 MHz at 1.05 V) [D sprs727 Table 5-39]. RSPI0 bit rate = 64 MHz / (2 (SPBR + 1) 2^BRDV): ICOM's set-up (SPBR 3, SPCMD0 0xE78C, BRDV 3) is **1 Mbit/s**; ours 8 Mbit/s by default, 16 Mbit/s allowed (SPBR 1) | [D], [RE] FUN_20200368 |
-| CPU speed | 75..200 MHz; we run 196.608 MHz = 12.288 MHz / 2 x 64 / 2 (PICR RD 1, PMR 3F00, VCO 393.2 MHz inside 125..625 MHz) or 98.304 MHz | [D] sprs727 p1, spruh16 1.4.4 |
+| CPU speed | **175 MHz max at CVDD 1.3 V** (200 MHz needs 1.4 V); DV1R3V is 1.3 V. We run ICOM's own setting since 1.2: 122.8 MHz = 12.288 / 3 x 59.96 / 2 (PICR 2, PMR 3AF6, VCO 245.6 MHz in 125..625, PLLIN 4.096 MHz in 1.7..6.79) [RE + D]; option 98.304 MHz (PMR 2F00). 1.0 / 1.1 ran 196.608 MHz: out of spec (radio run 2 hung) | [D] sprs727 1 / 5.2, spruh16 1.4.4 |
 | SHARC link | I2S0 (serial port 0): MMC0_D0 / I2S0_DX = DDR_DVO, MMC0_D1 / I2S0_RX = DDX_DVI (to / from the IF-DSP), MMC0_CLK = BCLK, MMC0_CMD = FRM from the FPGA. Phase 1 leaves serial port 0 as GPIO inputs (EBSR SP0MODE 10): nothing driven | SM p84, p81 |
 | Not connected | USB, I2S2 / UART (test pads CP601..CP606 only), EMIF | SM p84 |
 
@@ -32,7 +32,7 @@ firmware) and in the FPGA simulator. ICOM's DV program (IC553 region 0) is never
 | State | How | Expected current (CVDD from DV1R3V; [G], no TI figure in sprs727 5.3.1: it points to SPRABV3, not available) |
 |---|---|---|
 | held in reset | default: DRESDD driven low (power-on, every receiver start, `dvdsp off`) | core leakage + the PLL bypassed at 12.288 MHz: a few mA |
-| idle (command loop) | `dvdsp on`: the program polls the link at 196.608 MHz | the CPU runs flat out: tens of mA at 1.3 V |
+| idle (command loop) | `dvdsp on`: the program polls the link at 122.8 MHz | the CPU runs flat out: tens of mA at 1.3 V |
 | asleep | `dvdsp sleep`: IDLE with CPU / DPORT / XPORT / IPORT / MPORT / HWA idle, every peripheral clock gated, until INT0 | below "idle"; the PLL keeps running (wake-up without the 4 ms lock time) |
 | busy | `dvdsp busy <ms>`: single-cycle MAC loop (RPT) | above "idle" (MAC unit active) |
 
@@ -66,11 +66,17 @@ AB / AC only; our IF-DSP drops both opcodes), **reads the FPGA's count, byte sum
 `mb_dbg_read`) and releases nothing unless they match the image**, then `AB 01 0000`, releases DRESDD, waits for RDY
 (DSP_DEMP), switches serving off (`AB 00 0000`), sends HELLO.
 
-Start signature of the program (1.1) on DSP_REQ, read by the firmware for 20 ms when RDY does not come: REQ steady high = our
-program started and is still in its set-up; REQ toggling (~6 kHz) = its code self-check failed (the code in the C5517 is not
-the image); REQ and RDY low = it never started (GP15 has its internal pull-down at reset and R675 100k to GND, SM p84, so a
-high REQ is always driven by the C5517). On a failure the console prints the FPGA words as well; `dvdsp diag` prints them on
-demand, twice 100 ms apart (MCLK and RBT_CK_DV counting?).
+Start signature of the program (1.2) on DSP_REQ, watched by the firmware from the reset release on (every change with its
+time) and, when RDY does not come within 1.5 s, decoded over 100 ms more:
+- HIGH right after entry (first instructions) - LOW during the 4 ms PLL lock wait (bypass, 12.288 MHz) - HIGH again right after
+  the switch to the PLL, held ~1 ms - LOW with RDY high in the command loop. On success the console prints the changes
+  (e.g. `H@201ms L@202ms H@206ms`).
+- Stuck: never high = never started; high, never low = stuck before the lock wait; high then low for good = died at the switch to
+  the PLL; high, low, high for good = alive at the PLL clock, stuck after it (timer / McSPI).
+- Blink codes (N pulses of 1000 cycles, a gap of 20 000 cycles, for ever, RDY low): 1 code self-check failed, 2 the peripheral
+  reset PRCR did not end (20 000 polls), 3 the McSPI soft reset did not end (20 000 polls of SYSSTATUS.RESETDONE).
+GP15 has its internal pull-down at reset and R675 100k to GND (SM p84): a high REQ is always driven by the C5517. On a failure
+the console prints the FPGA words as well; `dvdsp diag` prints them on demand, twice 100 ms apart (MCLK, RBT_CK_DV counting?).
 
 ### 3.1 Boot ROM facts, re-checked 2026-12-19 after the first radio run
 
@@ -101,8 +107,8 @@ counted twice: `SFTL ACx, #SHIFTW, ACy`) is worked around in `dvapp.py` and caug
 
 Sources copied from the emulator repository (705-qemu `qemu-machine/src/c55x_*`, `tools/c55x/c55asm.py`,
 `c55x_opcodes.txt`), unmodified, hashes in `dsp-dv/PROVENANCE.sha256`. Build (Docker, gcc:13): `dsp-dv/build.sh` ->
-`build/dvdsp/dvapp.bin` (1.1: 2714 bytes, CRC-32 69f11d93; 1.0 was 2702 / ce916a97), `dvsim` (runner), listing; `--install` copies the image to
-`main/firmware/images/O705DV11.BIN`; the build then checks that copy is byte-identical (reproducible).
+`build/dvdsp/dvapp.bin` (1.2: 2874 bytes, CRC-32 df91b282; 1.1 2714 / 69f11d93, 1.0 2702 / ce916a97), `dvsim` (runner), listing; `--install` copies the image to
+`main/firmware/images/O705DV12.BIN`; the build then checks that copy is byte-identical (reproducible).
 
 ## 4a. Program and link protocol
 
@@ -116,19 +122,19 @@ payload <= 4096. The reply has the request's seq and type | 80.
 | 03 BUSY | n u16, k u16 | 83: timer before / after (u32, SYSCLK / 2 ticks), MAC result u32 (n x RPT k: MAC) |
 | 04 TIME | - | 84: timer u32, clock mode u16 |
 | 05 SLEEP | - | 85, then IDLE until INT0 |
-| 06 CLOCK | mode u16 (1 = 98.304, 2 = 196.608 MHz) | 86: mode |
+| 06 CLOCK | mode u16 (1 = 98.304, 2 = 122.8 MHz) | 86: mode |
 | - | bad CRC / length / type / mode | 7F: code (1 CRC, 2 length, 3 type, 4 mode), type, lenlo, lenhi |
 
 Handshake: RDY (GP17 on DSP_DEMP) high = the DSP waits in its command loop: the CPU clocks the whole request in one SSL
 assertion. REQ (GP15 on DSP_REQ) high = the reply waits: the CPU clocks 5 header bytes, then len + 2 (FF out). The DSP feeds
-the McSPI transmit register byte by byte (polling, ~0.15 us per byte at 196 MHz against 0.5 us per byte at 16 Mbit/s).
+the McSPI transmit register byte by byte (polling, ~0.15 us per byte at 122.8 MHz against 0.5 us per byte at 16 Mbit/s).
 DSP_PD high (20 us) = abort: the DSP drops a half frame and returns to the command loop; the same pulse wakes it from SLEEP.
 McSPI set-up = ICOM's [RE]: slave, CH0CONF U 01 / L 03C3 (8-bit words, POL = PHA = 1, CS active low, receive line 0, no
 transmit on line 0); RSPI0 = stock SPCMD0 with BRDV 0 (mode 0 master into a mode 3 slave, as stock).
 
 ## 5. Main-CPU side (`main/firmware/rtcore/dvdsp.c`)
 
-Console `dvdsp on [Mbit/s] | off | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|196 | rate N`.
+Console `dvdsp on [Mbit/s] | off | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|122 | rate N`.
 `busy` returns at once; `dvdsp_poll()` in the main loop collects the reply. `dvdsp_poll()` also notices a receiver restart
 (the idle set drives DRESDD low): state back to off. TX_BUILD=0 images (FPGA OWN18) refuse `dvdsp on`.
 
@@ -187,6 +193,35 @@ reset, prints the C5517's start signature and the FPGA's SPI words on every fail
    `dvdsp status` = off.
 Expected order: I_reset < I_sleep < I_idle < I_busy; differences of a few to some tens of mA at 1.8 V, i.e. small at 13.8 V
 (LDO from 1R8V, 1R8V from a switcher): measure each state twice, alternating, to beat drift.
+
+### 7.2 Radio run 2 (fw 20261219v04, OWN21E, program 1.1) and what changed for 20261219v06 (program 1.2)
+
+Result: buffer verified (2714 bytes, sums right); the C5517's boot ROM read the WHOLE table: 349 CS falls, 345 frames, 3060
+bytes sent, first and second header `03000000`, last `03000a98` = the closing zero word at 2712 of the 2714-byte image (the ROM
+reads in short READ frames, ~9 bytes each, 24-bit addresses from the start - no 16-bit probe frame was seen). Then REQ high,
+steady, no RDY. Reading: the ROM found 09AA, parsed to the end and jumped; program 1.1 drives REQ high as its first I/O write
+and only toggles it on a self-check failure, and GP15 is a GPIO input with its pull-down after reset - so it is our program,
+past its self-check, stuck somewhere in its set-up (1.1 kept REQ high through all of it). Candidates, all addressed in 1.2:
+- **the clock: 1.1 switched to 196.608 MHz; a 1.3 V core is specified for 175 MHz** (sprs727 1 / 5.2; 200 MHz needs CVDD 1.4 V)
+  - and the measured MCLK +1.3 % made it 199 MHz. 1.2 uses ICOM's own, silicon-proven values (PICR 2, PMR 3AF6: 122.8 MHz,
+  VCO 245.6 MHz) in ICOM's order (PLLBYP cleared, PLLRST alone, PMR / PICR / PODCR, PCR 0, ~50 000 cycles, SYSCLKSEL) [RE];
+- a clock-stop request left by the ROM (it idles every peripheral before the jump): the McSPI soft reset would never end. 1.2
+  clears CLKSTOP1 / CLKSTOP2 after PCGCR1 / PCGCR2, as ICOM's program does [RE 017f11..017f21];
+- unbounded waits (PRCR, McSPI RESETDONE): now bounded, with blink codes 2 / 3.
+The C5517 tolerates the +1.3 % on CLKIN (122.8 -> 124.4 MHz, VCO 248.8 MHz: in range); the ROM only times its 200 ms with it.
+
+### 7.3 Steps for 20261219v06 (OWN21E unchanged + O705DV12)
+
+1. Install `OPEN705_20261219v06.FWM`, receiver running; `dvdsp status` -> off; `dvdsp diag` -> VERSION 46441608, RBT_CK_DV
+   rises 0 (or the count of run 2 after a warm restart - the FPGA keeps counting until it is reconfigured).
+2. `dvdsp on`. Expected: "up: 'open705-dv 1.2 20261219' ... (verified in the FPGA)" and a line "REQ start signature:
+   H@~200ms L@+1ms H@+4ms" (entered, lock wait, alive at 122.8 MHz). Otherwise the answer names the stage:
+   "never started" / "stuck before the PLL lock wait" / "died at the switch to the PLL" / "alive at the PLL clock, stuck after
+   it" / "blink code N" - send the whole output and a `dvdsp diag`.
+3. If up: `dvdsp ping`, `dvdsp bench 4096 20`, `dvdsp rate 16`, `dvdsp bench 4096 20`, `dvdsp rate 8`.
+4. `dvdsp busy 15000` -> `dvdsp status`: about 1.84e9 cycles in about 15000 ms (= 122.8 MHz; the DSP's timer 1 against the
+   CPU clock); `dvdsp clock 98`, `dvdsp ping`, `dvdsp clock 122`.
+5. Power as in 7.1 step 5 (I_reset, I_idle, I_sleep, I_busy), then `dvdsp off`, `rx restart` with the DSP up -> off.
 
 ## 8. Phase 2+ (plan)
 

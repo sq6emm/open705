@@ -24,7 +24,7 @@ img_dsp_end:
     .global img_dvdsp, img_dvdsp_end      /* 20261219v02: the DV-DSP program (rtcore/dvdsp.c), TX_BUILD=1 only (its FPGA OWN21E has the boot buffer) */
 img_dvdsp:
 #if TX_BUILD
-    .incbin "images/O705DV11.BIN"
+    .incbin "images/O705DV12.BIN"
 #endif
 img_dvdsp_end:
     .balign 4

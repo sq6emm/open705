@@ -79,7 +79,7 @@ clean:
 # the built-in images (main/firmware/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
 imgcheck:
 	@python3 images/imgcheck.py
-$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN19T.RBF images/O705RX25U.LDR images/O705DV11.BIN
+$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN19T.RBF images/O705RX25U.LDR images/O705DV12.BIN
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
 .PHONY: imgcheck

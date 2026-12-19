@@ -9,7 +9,7 @@ fails on any other row. The disassembly of the result by the model's own decoder
 
 What the program does (protocol: docs/DVDSP.md section 4):
   - start: stack, status bits, pin mux (EBSR), clocks (McSPI + timer 1 on), GPIO (GP15 = DSP_REQ, GP17 = RDY
-    on the DSP_DEMP net, both low), PLL 12.288 MHz x 16 = 196.608 MHz, timer 1 free running at SYSCLK / 2,
+    on the DSP_DEMP net, both low), PLL 12.288 MHz / 3 x 59.96 / 2 = 122.8 MHz (ICOM's values), timer 1 free running at SYSCLK / 2,
     McSPI slave channel 0 exactly as ICOM's program sets it up (8-bit words, mode 3, CS active low), RDY high
   - command loop: frames A5 type seq lenlo lenhi payload crclo crchi (CRC-16/CCITT-FALSE over type..payload):
       01 HELLO  -> 81: version text, max payload, clock mode, timer, counters
@@ -17,7 +17,7 @@ What the program does (protocol: docs/DVDSP.md section 4):
       03 BUSY   -> 83: n x (RPT k: MAC) then the timer ticks before / after and the MAC result
       04 TIME   -> 84: timer 1 ticks (SYSCLK / 2) and the clock mode
       05 SLEEP  -> 85, then IDLE (CPU + ports idle, peripheral clocks gated) until INT0 (DSP_PD falling edge)
-      06 CLOCK  -> 86: PLL to 98.304 (1) or 196.608 MHz (2)
+      06 CLOCK  -> 86: PLL to 98.304 (1) or 122.8 MHz (2)
       7F error  <- a frame with a bad CRC / length / unknown type
   - DSP_PD high while waiting for a byte = link abort: RDY low until DSP_PD is low again, the frame is dropped.
 
@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.join(HERE, "tools", "c55x"))
 import c55asm
 from c55asm import Asm, ind, k23, port, find_row, boot_image
 
-VERSION = b"open705-dv 1.1 20261219"     # (24 bytes max, NUL padded in HELLO; 1.1: start signature on DSP_REQ, boot table with a register entry)
+VERSION = b"open705-dv 1.2 20261219"     # (24 bytes max, NUL padded in HELLO; 1.2: 122.8 MHz (ICOM's PLL values), CLKSTOP cleared, staged start signature, bounded waits)
 MAXPAY = 4096
 
 # ---- registers (FDDD / FSSS numbers) and conditions
@@ -44,7 +44,7 @@ TC1, NTC1 = 0x64, 0x74
 CODE = 0x10000                          # vectors (IVPD = 0x100), then the program
 V = 0x0100                              # variables
 (V_TYPE, V_SEQ, V_LEN, V_CRC, V_OKL, V_OKH, V_ECRC, V_EOTH, V_CLK, V_PTYPE, V_PLEN, V_PSRC, V_T0L, V_T0H,
- V_T1L, V_T1H, V_LENL, V_LENH, V_RCRC, V_R0, V_R1) = range(V, V + 21)
+ V_T1L, V_T1H, V_LENL, V_LENH, V_RCRC, V_R0, V_R1, V_BOOT) = range(V, V + 22)
 CRCTAB = 0x0200                         # 256 words
 RXBUF = 0x1000                          # MAXPAY words, one byte per word
 TXBUF = 0x2400                          # reply payloads built here (HELLO, BUSY, ...)
@@ -54,6 +54,7 @@ SP_TOP, SSP_TOP = 0x7C00, 0x7E00
 EBSR, PCGCR1, PCGCR2, PSRCR, PRCR = 0x1C00, 0x1C02, 0x1C03, 0x1C04, 0x1C05
 IODIR1, IODIR2, IOIN1, IOIN2, IOOUT1, IOOUT2 = 0x1C06, 0x1C07, 0x1C08, 0x1C09, 0x1C0A, 0x1C0B
 CCR2, PMR, PICR, PCR, PODCR = 0x1C1F, 0x1C20, 0x1C21, 0x1C22, 0x1C23
+CLKSTOP1, CLKSTOP2 = 0x1C3A, 0x1C3B
 ICR = 0x0001
 T1CR, T1PRD1, T1PRD2, T1CNT1, T1CNT2, T1INSR = 0x1850, 0x1852, 0x1853, 0x1854, 0x1855, 0x1856
 MS_SYSCONFIG, MS_SYSSTATUS, MS_IRQSTATUSL, MS_IRQSTATUSU, MS_IRQENL, MS_IRQENU, MS_WAKEUP, MS_MODULCTRL = \
@@ -67,7 +68,7 @@ EBSR_VAL = 0x163F       # PPMODE 1 (SPI on the RBT_*_DV balls, GP12..17), SP1MOD
 PCG1_RUN = 0x7FFF & ~((1 << 9) | (1 << 12))     # McSPI (9) and timer 1 (12) clocked, everything else gated
 PCG2_RUN = 0x00FF & ~(1 << 7)                   # McSPI bridge clock (PCGCR2 bit 7)
 REQ_BIT, RDY_BIT, PD_BIT = 0x8000, 0x0002, 0x0001   # GP15 in IOOUT1; GP17 in IOOUT2; GP16 in IOIN2
-CLK_MODES = {1: (0x0003, 0x3F00, 98304000), 2: (0x0001, 0x3F00, 196608000)}   # (PICR RD, PMR) -> SYSCLK
+CLK_MODES = {1: (0x0002, 0x2F00, 98304000), 2: (0x0002, 0x3AF6, 122800000)}   # (PICR, PMR) -> SYSCLK; 2 = ICOM's values [RE]
 
 ROWS_USED = set()
 
@@ -133,30 +134,45 @@ def build(nw=0):
     a.vwk(0x0000, IER0); a.vwk(0xFFFF, IFR0)
     for x in range(8): a.amar(0, 8 + x)   # XAR0..7 = 0 (all data in page 0)
     # pins: outputs low first, then the directions; EBSR while the peripherals are still gated (as the ROM left them)
-    # start signature for the CPU (docs/DVDSP.md 4a): REQ high from the first instructions until the command loop is reached
-    # (REQ steady high + RDY low = started, stuck in its set-up); REQ toggling = the code self-check failed; nothing = not started
+    # start signature on DSP_REQ for the CPU (docs/DVDSP.md 4a, 1.2): HIGH from the first instructions (entered); LOW during the
+    # 4 ms PLL lock wait; HIGH again right after the switch to the PLL (alive at the new clock); LOW + RDY high in the command
+    # loop. Every bounded wait that runs out ends in a blink code (N pulses, a gap, for ever): 1 code self-check failed,
+    # 2 peripheral reset (PRCR) did not end, 3 McSPI soft reset did not end (SYSSTATUS.RESETDONE).
     a.iowk(REQ_BIT, IOOUT1); a.iowk(0x0000, IOOUT2)
     a.iowk(REQ_BIT, IODIR1); a.iowk(RDY_BIT, IODIR2)
-    # self-check: the 16-bit sum of every code word (vectors .. correction word) is 0; else REQ high + RDY low for ever
+    # self-check: the 16-bit sum of every code word (vectors .. correction word) is 0; else blink code 1
     a.movk(CODE >> 1, AR2); a.movk(nw, AR4); a.movk(0, T0)
     a.label("ck_loop"); a.ld(ind(AR2 - 8, 1), T1); a.add(T1, T0); a.dec(AR4); a.bcc("ck_loop", NE0(AR4))
     a.bcc("ck_ok", EQ0(T0))
-    a.label("ck_bad")                   # REQ toggles: ~6 kHz in bypass (12.288 MHz), for ever
-    a.iowk(0x0000, IOOUT1); a.rpt(999); a.nop(); a.iowk(REQ_BIT, IOOUT1); a.rpt(999); a.nop(); a.b("ck_bad")
+    a.movk(1, T0); a.b("blink")
     a.label("ck_ok")
     a.iowk(EBSR_VAL, EBSR)
+    # clocks on as ICOM's program does it [RE 017f11..017f21]: PCGCR1, PCGCR2, then CLKSTOP1 / CLKSTOP2 = 0 (no clock-stop
+    # request left over from the boot ROM, which idles every peripheral before it jumps here; a pending McSPI stop request
+    # would keep its soft reset from ending)
     a.iowk(PCG1_RUN, PCGCR1); a.iowk(PCG2_RUN, PCGCR2)
+    a.iowk(0x0000, CLKSTOP1); a.iowk(0x0000, CLKSTOP2)
     a.iowk(0x0020, PSRCR); a.iowk(0x0020, PRCR)          # PG3 reset (McSPI) after the pin-mux change ([TRM] 1.7.3.1)
-    a.label("w_prcr"); a.iord(PRCR, T0); a.andk(0x0020, T0, T0); a.bcc("w_prcr", NE0(T0))
+    a.movk(20000, AR5)
+    a.label("w_prcr"); a.iord(PRCR, T0); a.andk(0x0020, T0, T0); a.bcc("prcr_ok", EQ0(T0))
+    a.dec(AR5); a.bcc("w_prcr", NE0(AR5)); a.movk(2, T0); a.b("blink")
+    a.label("prcr_ok")
     # zero the variables
     a.movk(V, AR2); a.movk(0, T0); a.movk(31, T1)
     a.label("z_var"); a.st(T0, ind(AR2 - 8, 1)); a.dec(T1); a.bcc("z_var", NE0(T1))
+    a.vwk(1, V_BOOT)
     a.movk(2, T0); a.call("set_clock")
+    a.vwk(0, V_BOOT)
+    a.movk(2, AR4)                      # REQ stays high ~1 ms at the PLL clock (2 x 60000 cycles): visible to the CPU
+    a.label("alive_w"); a.rpt(59998); a.nop(); a.dec(AR4); a.bcc("alive_w", NE0(AR4))
     a.call("timer_start")
     # McSPI slave, channel 0 (values of ICOM's own init, RE data): soft reset, wake-up enable, slave, CONF U 01 / L 03C3
     # (DPE0 = 1: no transmit on line 0; IS = 0: receive on line 0; WL 8 bits; EPOL; POL = PHA = 1), no interrupts
     a.iowk(0x0017, MS_SYSCONFIG)
-    a.label("w_msrst"); a.iord(MS_SYSSTATUS, T0); a.andk(1, T0, T0); a.bcc("w_msrst", EQ0(T0))
+    a.movk(20000, AR5)
+    a.label("w_msrst"); a.iord(MS_SYSSTATUS, T0); a.andk(1, T0, T0); a.bcc("msrst_ok", NE0(T0))
+    a.dec(AR5); a.bcc("w_msrst", NE0(AR5)); a.movk(3, T0); a.b("blink")
+    a.label("msrst_ok")
     a.iowk(0x0001, MS_WAKEUP); a.iowk(0x0004, MS_MODULCTRL)
     a.iowk(0x0001, MS_CH0CONFU); a.iowk(0x03C3, MS_CH0CONFL)
     a.iowk(0x777F, MS_IRQSTATUSL); a.iowk(0x0002, MS_IRQSTATUSU)
@@ -342,24 +358,43 @@ def build(nw=0):
     a.iowk(0xFFFF, T1PRD1); a.iowk(0xFFFF, T1PRD2)
     a.iowk(0x8003, T1CR)
     a.ret()
-    # set_clock: T0 = mode (1 = 98.304 MHz, 2 = 196.608 MHz) from CLKIN 12.288 MHz ([TRM] 1.4.3.2.7):
-    # bypass, PLL reset, RD / M / OD, release, 4 ms in bypass (lock time), PLL mode
+    # set_clock: T0 = mode (1 = 98.304 MHz, 2 = 122.8 MHz = ICOM's own setting) from CLKIN 12.288 MHz, in ICOM's order
+    # [RE 0183e8..01843a, values PICR 2 / PMR 3AF6 at 0x1ff2c]: bypass (CCR2 0), 4 cycles, PLLBYP cleared, PLLRST alone
+    # (PCR 4000, powered), PMR, PICR, PODCR 0, PCR 0, ~50 000 cycles in bypass (4 ms lock time, [TRM] 1.4.3.2.5), PLL mode.
+    # 1.0 / 1.1 ran 196.608 MHz: above the 175 MHz limit of a 1.3 V core (sprs727 5.2: 175 MHz at 1.3 V, 200 MHz needs 1.4 V; DV1R3V = 1.3 V) - radio run 2 hung
+    # in the set-up. Both modes now keep the VCO in 125..625 MHz with PLLIN 4.096 MHz (1.7..6.79 MHz).
     a.label("set_clock")
     a.vwr(T0, V_CLK)
     a.iowk(0x0000, CCR2)
     a.nop(); a.nop(); a.nop(); a.nop()
-    a.iowk(0xC000, PCR)                 # PLLBYP, PLLRST, powered
+    a.iord(PCR, T1); a.andk(0x7FFF, T1, T1); a.iowr(T1, PCR)
+    a.iowk(0x4000, PCR)                 # PLLRST, powered, not bypassed
     a.addk(-1, T0, T1); a.bcc("sc_m2", NE0(T1))
-    a.iowk(CLK_MODES[1][0], PICR); a.b("sc_m")
+    a.iowk(CLK_MODES[1][1], PMR); a.b("sc_m")
     a.label("sc_m2")
-    a.iowk(CLK_MODES[2][0], PICR)
+    a.iowk(CLK_MODES[2][1], PMR)
     a.label("sc_m")
-    a.iowk(0x3F00, PMR); a.iowk(0x0000, PODCR)              # VCO = CLKIN / (RD + 1) x 64; OD 1, OD2 2
+    a.iowk(CLK_MODES[2][0], PICR); a.iowk(0x0000, PODCR)    # RD /3: PLLIN 4.096 MHz; OD 1, OD2 /2
     a.iowk(0x0000, PCR)
-    a.movk(25, AR4)                     # 25 x 2000 cycles = 50000 cycles = 4.07 ms at 12.288 MHz
+    a.vrd(V_BOOT, T1); a.bcc("sc_nm1", EQ0(T1)); a.iowk(0x0000, IOOUT1)     # (start-up: REQ low during the lock wait)
+    a.label("sc_nm1")
+    a.movk(25, AR4)                     # 25 x 2000 cycles = 50000 cycles = 4.07 ms at 12.288 MHz (bypass)
     a.label("sc_wait"); a.rpt(1998); a.nop(); a.dec(AR4); a.bcc("sc_wait", NE0(AR4))
     a.iowk(0x0001, CCR2)
+    a.vrd(V_BOOT, T1); a.bcc("sc_nm2", EQ0(T1)); a.iowk(REQ_BIT, IOOUT1)    # (start-up: REQ high = alive at the PLL clock)
+    a.label("sc_nm2")
     a.ret()
+    # blink: T0 = code N (never returns): N pulses on REQ (1000 cycles high, 1000 low), then 20000 cycles low, for ever;
+    # RDY low. 12.288 MHz: 163 us pulse period, 1.7 ms gap; at the PLL clock 10x faster - the CPU decodes by the gaps.
+    a.label("blink")
+    a.iowk(0x0000, IOOUT2); a.mov(T0, AR6)
+    a.label("bl_burst"); a.mov(AR6, AR7)
+    a.label("bl_pulse")
+    a.iowk(REQ_BIT, IOOUT1); a.rpt(998); a.nop(); a.iowk(0x0000, IOOUT1); a.rpt(998); a.nop()
+    a.dec(AR7); a.bcc("bl_pulse", NE0(AR7))
+    a.movk(10, AR7)
+    a.label("bl_gap"); a.rpt(1998); a.nop(); a.dec(AR7); a.bcc("bl_gap", NE0(AR7))
+    a.b("bl_burst")
     # send: frame A5, V_PTYPE, V_SEQ, len (V_PLEN), payload from V_PSRC, CRC. Preloads A5, raises REQ, feeds each
     # byte when the transmit register is empty; received bytes are read and dropped; REQ low after the last byte left
     a.label("send")

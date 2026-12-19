@@ -10,7 +10,7 @@ The product firmware on the receiver rig (rxrig: our FPGA + IF-DSP + open sub-CP
          release); McSPI = RSPI0 byte for byte at the firmware's own bit rate and times, GP15 = DSP_REQ, GP17 = DSP_DEMP, DSP_PD = GP16 +
          INT0. A process that is not started (no release, buffer not serving) answers nothing: FF, REQ / DEMP low (pull-downs).
 Cases: default power-on = C5517 held in reset, no buffer word, no boot (through RX start and the console); `dvdsp on` loads the
-program (the buffer content = O705DV11.BIN byte for byte), boots it, HELLO; ping; bench (echo integrity, throughput at 8 and 16
+program (the buffer content = O705DV12.BIN byte for byte), boots it, HELLO; ping; bench (echo integrity, throughput at 8 and 16
 Mbit/s); busy (collected by the main loop, cycle count); sleep / wake (the core idles); clock 98; a corrupted byte on the wire (CRC
 error, abort, next request fine); off; a receiver restart puts it back in reset; `on` refused without the receiver; the USB console
 command; every case: no violation of the board policy, no EEPROM write, no transmit."""
@@ -165,7 +165,7 @@ def clean(s, bad):
 
 def up(s, bad, rate=None):
     t = con(s, "on" + (" %d" % rate if rate else ""))
-    ok(t.startswith("dvdsp: up: 'open705-dv 1.1 20261219'"), "dvdsp on: %r" % t, bad)
+    ok(t.startswith("dvdsp: up: 'open705-dv 1.2 20261219'"), "dvdsp on: %r" % t, bad)
     return t
 
 
@@ -187,19 +187,20 @@ def t_default(bad):
 
 @test
 def t_on(bad):
-    """on: the buffer gets O705DV11.BIN byte for byte (AD 02 0000, one AE word per byte at its address, the FPGA count / sums checked, AD 01 0000), the reset is released, the program boots from
+    """on: the buffer gets O705DV12.BIN byte for byte (AD 02 0000, one AE word per byte at its address, the FPGA count / sums checked, AD 01 0000), the reset is released, the program boots from
     the buffer, RDY, serving off again, HELLO; then ping"""
     s = session(); b = s.board
     t0 = s.m.t()
     t = up(s, bad)
     RES["on"] = t; RES["on_s"] = round(s.m.t() - t0, 3)
+    ok(re.search(r"REQ start signature: H@\d+ms L@\d+ms H@\d+ms", t) is not None, "start signature in the answer: %r" % t[-160:], bad)
     st = b.dvdsp.starts
     ok(len(st) == 1 and st[0]["booted"], "starts %s" % [(x["t"], x["booted"]) for x in st], bad)
     ok(st and st[0]["image"][:len(DVIMG)] == DVIMG and st[0]["image"][len(DVIMG):] == bytes(4096 - len(DVIMG)) or
-       (st and st[0]["image"][:len(DVIMG)] == DVIMG), "buffer differs from O705DV11.BIN", bad)
+       (st and st[0]["image"][:len(DVIMG)] == DVIMG), "buffer differs from O705DV12.BIN", bad)
     w = b.dvbuf.words
     ok(w and w[0] == 0xAD020000 and w[-1] == 0xAD000000 and 0xAD010000 in w and sum(1 for x in w if x >> 24 == 0xAE) == len(DVIMG) and "(verified in the FPGA)" in RES.get("on", ""),
-       "buffer words: first %s last %s, %d AC" % (hex(w[0]) if w else None, hex(w[-1]) if w else None, sum(1 for x in w if x >> 24 == 0xAE)), bad)
+       "buffer words: first %s last %s, %d AE" % (hex(w[0]) if w else None, hex(w[-1]) if w else None, sum(1 for x in w if x >> 24 == 0xAE)), bad)
     ok(not b.dvbuf.serve, "the buffer still serves after the boot", bad)
     ok(not dresdd_driven_low(s), "DRESDD still low after on", bad)
     t = con(s, "ping")
@@ -271,7 +272,7 @@ def t_sleep(bad):
 
 @test
 def t_clock(bad):
-    """clock 98 -> the model's SYSCLK 98.304 MHz, bench at 16 Mbit/s still clean; clock 196 back"""
+    """clock 98 -> the model's SYSCLK 98.304 MHz, bench at 16 Mbit/s still clean; clock 122 back"""
     s = session(); dv = s.board.dvdsp
     up(s, bad)
     t = con(s, "clock 98")
@@ -279,8 +280,8 @@ def t_clock(bad):
     con(s, "rate 16")
     t = con(s, "bench 4096 2")
     ok(" 0 bad" in t, "bench at 98 MHz / 16 Mbit/s: %r" % t, bad)
-    t = con(s, "clock 196")
-    ok("196.608" in t, "clock 196: %r" % t, bad)
+    t = con(s, "clock 122")
+    ok("122.8" in t, "clock 122: %r" % t, bad)
     clean(s, bad)
 
 
@@ -362,7 +363,7 @@ def t_noboot(bad):
     ok("never started" in t and "RBT_CK_DV rises 0" in t and dresdd_driven_low(s), "no boot: %r" % t, bad)
     RES["noboot"] = t
     t = con(s, "diag")
-    ok("buffer: 2714 bytes written" in t and re.search(r"MCLK \+12[0-9]{5} ", t), "diag: %r" % t, bad)
+    ok("buffer: 2874 bytes written" in t and re.search(r"MCLK \+12[0-9]{5} ", t), "diag: %r" % t, bad)
     RES["diag_noboot"] = t
     clean(s, bad)
 

@@ -1,6 +1,6 @@
 /* open705 product firmware - the DV-DSP (IC602, TMS320C5517) as a coprocessor, phase 1 (owner 2026-12-19; docs/DVDSP.md).
  *
- * Our own program (dsp-dv/dvapp.py -> main/firmware/images/O705DV11.BIN, built in) is booted through the FPGA's DV boot buffer
+ * Our own program (dsp-dv/dvapp.py -> main/firmware/images/O705DV12.BIN, built in) is booted through the FPGA's DV boot buffer
  * (fpga/rtl/dvboot.v, image OWN21E; OWN21D in 20261219v02): the C5517's boot ROM reads the RBT_*_DV SPI like a serial flash (straps SPI boot, SM p84) and
  * the FPGA answers from a RAM this file fills over RSPI3 (words AD / AE (AB / AC before OWN22A), sent through the receive link's flow control, rx.c
  * rx_fpga_word). IC553 is never connected to the C5517 in OWN21D / OWN21E, so ICOM's DV program (IC553 region 0) cannot run.
@@ -15,7 +15,7 @@
  *   DSP_PD high for 20 us: abort (the DSP drops a half frame) / wake-up from SLEEP (INT0 on the falling edge).
  *
  * Console (`dvdsp ...`, console.c): on [Mbit/s] [noverify] | off | diag | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake |
- *   clock 98|196 | rate 1|2|4|8|16. */
+ *   clock 98|122 | rate 1|2|4|8|16. */
 #include "rt.h"
 #include "tx.h"
 #include "images.h"
@@ -68,8 +68,8 @@ static const char *const st_name[] = { "off (C5517 held in reset)", "up", "busy 
 
 extern const uint8_t img_dvdsp[], img_dvdsp_end[];
 #if TX_BUILD
-#define DV_IMG_CRC 0x69F11D93u                  /* O705DV11.BIN (MANIFEST): CRC-32 / length checked before every load */
-#define DV_IMG_LEN 2714u
+#define DV_IMG_CRC 0xDF91B282u                  /* O705DV12.BIN (MANIFEST): CRC-32 / length checked before every load */
+#define DV_IMG_LEN 2874u
 #endif
 
 static struct {
@@ -242,18 +242,78 @@ static int fpga_show(char *o, int cap)          /* the DV boot words, decoded; d
                    w[54], w[53], w[52], w[50], w[58] & 0xFFFFFFu);
     return n;
 }
-/* what the C5517 shows on DSP_REQ / DSP_DEMP (dsp-dv/dvapp.py 1.1): REQ steady high = our program started, still in its set-up;
- * REQ toggling = its code self-check failed; both low = it did not start (GP15 has its internal pull-down and R675 100k) */
-static const char *signature(uint32_t *edges, int *lvl)
+/* the start signature of our program on DSP_REQ (dsp-dv/dvapp.py 1.2), watched from the reset release on: HIGH = entered, LOW =
+ * PLL lock wait, HIGH = alive at the PLL clock, then LOW + RDY = command loop; a bounded wait that runs out blinks a code (N pulses
+ * and a gap, for ever): 1 code self-check, 2 PRCR reset, 3 McSPI reset. GP15 has its internal pull-down at reset and R675 100k to
+ * GND (SM p84): REQ high is always driven by the C5517. */
+#define SIG_N 12
+static struct { uint32_t n, t_ms[SIG_N]; uint8_t lv[SIG_N]; int ever_high, last; } SG;
+static int wait_ready(uint32_t ms)              /* 1 = RDY high; the REQ edges seen until then are in SG */
 {
-    uint32_t t0 = ms_now(), e = 0;
-    int last = req(), r1 = 0;
-    while (ms_now() - t0 < 20u) { int v = req(); if (v != last) { e++; last = v; } if (rdy()) r1 = 1; wdt_feed(); }
-    *edges = e; *lvl = last;
-    if (r1) return "RDY came high late";
-    if (e >= 4) return "REQ toggles: our program runs but its code self-check FAILED (the image in the C5517 is damaged)";
-    if (last) return "REQ steady high: our program started but did not finish its set-up (PLL / McSPI)";
-    return "REQ and RDY low: our program never started (no boot: see the FPGA words - did the C5517 read the buffer?)";
+    uint32_t t0 = ms_now();
+    memset(&SG, 0, sizeof SG);
+    SG.last = req();
+    if (SG.last) { SG.ever_high = 1; SG.t_ms[0] = 0; SG.lv[0] = 1; SG.n = 1; }
+    for (;;) {
+        int v = req();
+        if (rdy()) return 1;
+        if (v != SG.last) {
+            SG.last = v; if (v) SG.ever_high = 1;
+            if (SG.n < SIG_N) { SG.t_ms[SG.n] = ms_now() - t0; SG.lv[SG.n] = (uint8_t)v; }
+            SG.n++;
+        }
+        if (ms_now() - t0 >= ms) return 0;
+        wdt_feed();
+    }
+}
+/* a blink code in the next 100 ms: pulses (high) are as long as the lows between them inside a burst; a low longer than 4 x the
+ * shortest pulse ends a burst. Returns the pulses of the first complete burst; 0 = no pulses, -1 = toggling without such gaps */
+static int blink_code(uint32_t *edges)
+{
+    static uint32_t te[800];                       /* edge times; te[0] is a rising edge */
+    uint32_t t0 = rt_us_now(), n = 0, nr = 0, hmin = 0xFFFFFFFFu;
+    int last = req();
+    while (rt_us_now() - t0 < 100000u) {
+        int v = req();
+        if (v != last) {
+            last = v;
+            if (v) nr++;
+            if ((n || v) && n < 800u) te[n++] = rt_us_now();
+        }
+        if (!(n & 15u)) wdt_feed();
+    }
+    *edges = nr;
+    if (nr < 2) return 0;
+    for (uint32_t i = 0; i + 1 < n; i += 2) if (te[i + 1] - te[i] < hmin) hmin = te[i + 1] - te[i];   /* high widths */
+    {
+        int have = 0, cnt = 0;
+        for (uint32_t i = 0; i + 2 < n; i += 2) {   /* pulse i: high te[i]..te[i+1], then low te[i+1]..te[i+2] */
+            cnt++;
+            if (te[i + 2] - te[i + 1] > 4u * hmin + 2u) {
+                if (have) return cnt;
+                have = 1; cnt = 0;
+            }
+        }
+    }
+    return -1;
+}
+static int sig_text(char *o, int cap)
+{
+    uint32_t e; int code = blink_code(&e), n = 0;
+    static const char *const what[4] = { "", "code self-check FAILED (the code in the C5517 is not the image)",
+        "the peripheral reset (PRCR PG3) did not end", "the McSPI soft reset did not end (SYSSTATUS.RESETDONE; clocks / CLKSTOP)" };
+    n += snprintf_(o + n, cap - n, "dvdsp: REQ after the reset release:");
+    if (!SG.n) n += snprintf_(o + n, cap - n, " never high");
+    for (uint32_t i = 0; i < SG.n && i < SIG_N; i++) n += snprintf_(o + n, cap - n, " %s@%ums", SG.lv[i] ? "H" : "L", SG.t_ms[i]);
+    if (SG.n > SIG_N) n += snprintf_(o + n, cap - n, " ... (%u changes)", SG.n);
+    n += snprintf_(o + n, cap - n, "; now %d, %u rising edges in 100 ms\n", req(), e);
+    if (code > 0 && code <= 3) return n + snprintf_(o + n, cap - n, "dvdsp: blink code %d: %s\n", code, what[code]);
+    if (code != 0) return n + snprintf_(o + n, cap - n, "dvdsp: REQ toggles without the code gaps (code %d)\n", code);
+    if (!SG.ever_high) return n + snprintf_(o + n, cap - n, "dvdsp: our program never started (REQ never high): see the FPGA words - did the C5517 read the buffer?\n");
+    if (SG.n == 1 && req()) return n + snprintf_(o + n, cap - n, "dvdsp: entered, stuck before the PLL lock wait (pin / clock set-up)\n");
+    if (SG.n == 2 && !req()) return n + snprintf_(o + n, cap - n, "dvdsp: entered, REQ low since the PLL lock wait: died at the switch to the PLL (CCR2 SYSCLKSEL)\n");
+    if (SG.n >= 3 && req()) return n + snprintf_(o + n, cap - n, "dvdsp: alive at the PLL clock, stuck after it (timer 1 / McSPI set-up)\n");
+    return n + snprintf_(o + n, cap - n, "dvdsp: pattern not one of the program's stages\n");
 }
 static int dv_on(char *o, int cap)
 {
@@ -269,7 +329,7 @@ static int dv_on(char *o, int cap)
     if (img_fpga_crc_seen != fw_allow_fpga[0].crc) return snprintf_(o, cap, "dvdsp: the running FPGA %08x is not OWN22AT", img_fpga_crc_seen);
     c = img_crc(img_dvdsp, n, wdt_feed);
     if (n != DV_IMG_LEN || c != DV_IMG_CRC || img_dvdsp[0] != 0x09u || img_dvdsp[1] != 0xAAu)
-        return snprintf_(o, cap, "dvdsp: built-in DSP image %u bytes crc32 %08x is not O705DV11 (%u, %08x): not loaded", n, c, DV_IMG_LEN, DV_IMG_CRC);
+        return snprintf_(o, cap, "dvdsp: built-in DSP image %u bytes crc32 %08x is not O705DV12 (%u, %08x): not loaded", n, c, DV_IMG_LEN, DV_IMG_CRC);
     hold_reset(); pd(0);
     us_wait(100);
     /* the FPGA buffer: counters cleared, not serving; one AE word per byte (its own address: a repeated word is harmless) */
@@ -297,13 +357,12 @@ static int dv_on(char *o, int cap)
     release_reset();
     t0 = ms_now();
     D.state = DV_FAIL;                          /* until the HELLO answer */
-    if (!wait_pin(rdy, 1, 1500)) {
-        uint32_t e; int lv;
-        const char *s = signature(&e, &lv);
-        snprintf_(D.why, sizeof D.why, "no RDY within 1.5 s: %u REQ edges in 20 ms, REQ %d", e, lv);
-        k = snprintf_(o, cap, "dvdsp: FAILED: %s\ndvdsp: %s\n", D.why, s);
+    if (!wait_ready(1500)) {
+        snprintf_(D.why, sizeof D.why, "no RDY within 1.5 s of the reset release (%u REQ changes)", SG.n);
+        k = snprintf_(o, cap, "dvdsp: FAILED: %s\n", D.why);
+        k += sig_text(o + k, cap - k);
         if (fpga_read()) k += fpga_show(o + k, cap - k); else k += snprintf_(o + k, cap - k, "dvdsp: %s\n", D.why);
-        { char w[96]; snprintf_(w, sizeof w, "no RDY (%u REQ edges, REQ %d)", e, lv); stop(w, 1); }
+        { char w[96]; snprintf_(w, sizeof w, "no RDY (%u REQ changes, REQ %d)", SG.n, SG.last); stop(w, 1); }
         return k;
     }
     D.boot_ms = ms_now() - t0;
@@ -312,8 +371,10 @@ static int dv_on(char *o, int cap)
     D.boots++;
     D.state = DV_UP;
     log_printf("dvdsp: up: '%s' after %u ms, link %d Mbit/s, %u FPGA words", D.version, D.boot_ms, D.rate, D.fpga_words);
-    return snprintf_(o, cap, "dvdsp: up: '%s', boot %u ms (reset release -> RDY), image %u bytes crc32 %08x in %u FPGA words%s, link %d Mbit/s",
-                     D.version, D.boot_ms, n, c, D.fpga_words, D.noverify ? " (NOT verified)" : " (verified in the FPGA)", D.rate);
+    k = snprintf_(o, cap, "dvdsp: up: '%s', boot %u ms (reset release -> RDY), image %u bytes crc32 %08x in %u FPGA words%s, link %d Mbit/s\ndvdsp: REQ start signature:",
+                  D.version, D.boot_ms, n, c, D.fpga_words, D.noverify ? " (NOT verified)" : " (verified in the FPGA)", D.rate);
+    for (uint32_t i = 0; i < SG.n && i < SIG_N; i++) k += snprintf_(o + k, cap - k, " %s@%ums", SG.lv[i] ? "H" : "L", SG.t_ms[i]);
+    return k + snprintf_(o + k, cap - k, " (expect H, L 4 ms later, H, then RDY)");
 #endif
 }
 /* `dvdsp diag`: the pins, the FPGA words twice (100 ms apart: MCLK and RBT_CK_DV counting?) */
@@ -377,7 +438,7 @@ int dvdsp_console(const char *a, char *o, int cap)
         n += snprintf_(o + n, cap - n, "dvdsp: %s; DRESDD %s, DSP_PD %d, RDY(DEMP) %d, REQ %d; link %d Mbit/s\n", st_name[D.state],
                        reset_held() ? "driven low" : "released", pin(7, P7_PD), rdy(), req(), D.rate);
         n += snprintf_(o + n, cap - n, "dvdsp: program '%s', clock mode %u (%s MHz); loads %u, boots %u (last %u ms), frames %u, CRC errors %u, link errors %u, aborts %u\n",
-                       D.version[0] ? D.version : "-", D.clock, D.clock == 1 ? "98.304" : D.clock == 2 ? "196.608" : "?", D.loads, D.boots, D.boot_ms,
+                       D.version[0] ? D.version : "-", D.clock, D.clock == 1 ? "98.304" : D.clock == 2 ? "122.8" : "?", D.loads, D.boots, D.boot_ms,
                        D.frames, D.crc_err, D.link_err, D.aborts);
         n += snprintf_(o + n, cap - n, "dvdsp: ping %u us; bench %u x %u bytes in %u us (%u bad), %u kB/s each way; busy %u done: %u cycles, %u MACs, %u ms, result %08x\n",
                        D.ping_us, D.bench_n, D.bench_bytes, D.bench_us, D.bench_bad, D.bench_us ? (uint32_t)((uint64_t)D.bench_n * D.bench_bytes * 1000u / D.bench_us) : 0u,
@@ -422,13 +483,13 @@ int dvdsp_console(const char *a, char *o, int cap)
         uint32_t ms, cyc, k = 60000u, nn;
         uint8_t p[4];
         if (!u32arg(a + 4, &ms) || !ms || ms > 20000u) return snprintf_(o, cap, "usage: dvdsp busy <ms 1..20000> (MAC loop; the reply is collected by the main loop: dvdsp status)");
-        cyc = ms * (D.clock == 1 ? 98304u : 196608u);
+        cyc = ms * (D.clock == 1 ? 98304u : 122800u);
         nn = (cyc + k - 1u) / k; if (nn > 65535u) nn = 65535u;
         if (cyc < k) { k = cyc; nn = 1; }
         p[0] = (uint8_t)nn; p[1] = (uint8_t)(nn >> 8); p[2] = (uint8_t)k; p[3] = (uint8_t)(k >> 8);
         if (!send_req(T_BUSY, p, 4)) { D.link_err++; abort_link(); return snprintf_(o, cap, "dvdsp: busy FAILED: %s", D.why); }
         D.busy_macs = nn * k; D.busy_t0 = ms_now(); D.busy_ms = ms; D.state = DV_BUSY;
-        return snprintf_(o, cap, "dvdsp: BUSY started: %u x %u MACs (~%u ms at %s MHz); dvdsp status for the result", nn, k, ms, D.clock == 1 ? "98.304" : "196.608");
+        return snprintf_(o, cap, "dvdsp: BUSY started: %u x %u MACs (~%u ms at %s MHz); dvdsp status for the result", nn, k, ms, D.clock == 1 ? "98.304" : "122.8");
     }
     if (streq(a, "sleep")) {
         if (call(T_SLEEP, 0, 0, pay, 50) < 0) return snprintf_(o, cap, "dvdsp: sleep FAILED: %s", D.why);
@@ -437,11 +498,11 @@ int dvdsp_console(const char *a, char *o, int cap)
     }
     if (a[0] == 'c' && a[1] == 'l' && a[2] == 'o' && a[3] == 'c' && a[4] == 'k') {
         uint8_t p[2];
-        if (!u32arg(a + 5, &v) || (v != 98 && v != 196)) return snprintf_(o, cap, "usage: dvdsp clock 98|196 (MHz: PLL 12.288 MHz x 8 / x 16)");
+        if (!u32arg(a + 5, &v) || (v != 98 && v != 122)) return snprintf_(o, cap, "usage: dvdsp clock 98|122 (MHz: PLL 12.288 MHz / 3 x 48 / 2, or ICOM's 122.8 MHz)");
         p[0] = v == 98 ? 1 : 2; p[1] = 0;
         if (call(T_CLOCK, p, 2, pay, 50) < 2) return snprintf_(o, cap, "dvdsp: clock FAILED: %s", D.why);
         D.clock = pay[0];
-        return snprintf_(o, cap, "dvdsp: SYSCLK %s MHz", D.clock == 1 ? "98.304" : "196.608");
+        return snprintf_(o, cap, "dvdsp: SYSCLK %s MHz", D.clock == 1 ? "98.304" : "122.8");
     }
-    return snprintf_(o, cap, "usage: dvdsp on [Mbit/s] [noverify] | off | diag | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|196 | rate 1|2|4|8|16");
+    return snprintf_(o, cap, "usage: dvdsp on [Mbit/s] [noverify] | off | diag | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|122 | rate 1|2|4|8|16");
 }
