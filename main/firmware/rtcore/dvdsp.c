@@ -15,7 +15,7 @@
  *   DSP_PD high for 20 us: abort (the DSP drops a half frame) / wake-up from SLEEP (INT0 on the falling edge).
  *
  * Console (`dvdsp ...`, console.c): on [Mbit/s] [noverify] | off | diag | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake |
- *   clock 98|122 | rate 1|2|4|8|16. */
+ *   clock 98|122 | rate 1|2|4|8|10 (8 = the default and the proven maximum; 10 = 10.67 Mbit/s, a bounded test only). */
 #include "rt.h"
 #include "tx.h"
 #include "images.h"
@@ -82,6 +82,7 @@ static struct {
     uint32_t bench_bytes, bench_us, bench_n, bench_bad, ping_us;
     uint32_t busy_t0, busy_ms, busy_cycles, busy_macs, busy_res, busy_done, busy_t_ms;
     uint32_t fpga_words;
+    uint32_t retries;                           /* requests repeated after a link / CRC error (radio run 4) */
     uint32_t stale;                             /* stale bytes before A5 5A in the last reply (1 = the McSPI latency) */
     int noverify;                               /* `dvdsp on noverify`: release without the FPGA buffer check (diagnosis only) */
 } D = { .rate = 8 };
@@ -110,7 +111,8 @@ static void us_wait(uint32_t us) { uint32_t t0 = rt_us_now(); while (rt_us_now()
 static void link_setup(void)
 {
     /* bit rate = P1 64 MHz / (2 (SPBR + 1) 2^BRDV): 16 / 8 / 4 / 2 Mbit/s with BRDV 0, 1 Mbit/s = stock (SPBR 3, BRDV 3) */
-    uint8_t spbr = D.rate >= 16 ? 1 : D.rate >= 8 ? 3 : D.rate >= 4 ? 7 : D.rate >= 2 ? 15 : 3;
+    /* radio run 4: 8 Mbit/s clean, 16 Mbit/s gave CRC errors; 10 = SPBR 2 = 10.67 Mbit/s is the only step between them (test only) */
+    uint8_t spbr = D.rate >= 10 ? 2 : D.rate >= 8 ? 3 : D.rate >= 4 ? 7 : D.rate >= 2 ? 15 : 3;
     uint16_t brdv = D.rate >= 2 ? 0 : 3;
     rmw(GP_PBDC(2), P2_LINK, 0); rmw(GP_PFC(2), 0, P2_LINK); rmw(GP_PFCE(2), P2_LINK, 0); rmw(GP_PFCAE(2), P2_LINK, 0);
     rmw(GP_PIPC(2), 0, P2_LINK); rmw(GP_PMC(2), 0, P2_LINK);
@@ -205,7 +207,7 @@ static int get_reply(uint8_t *type, uint8_t *p, uint32_t ms)
     return (int)n;
 }
 /* one request + its reply of type | 80; on a link failure: abort pulse (the DSP drops a half frame) */
-static int call(uint8_t type, const uint8_t *p, uint32_t n, uint8_t *r, uint32_t ms)
+static int call1(uint8_t type, const uint8_t *p, uint32_t n, uint8_t *r, uint32_t ms)
 {
     uint8_t rt;
     int k;
@@ -215,6 +217,18 @@ static int call(uint8_t type, const uint8_t *p, uint32_t n, uint8_t *r, uint32_t
         else snprintf_(D.why, sizeof D.why, "reply type %02x to request %02x", rt, type);
         D.link_err++;
         return -1;
+    }
+    return k;
+}
+/* radio run 4: a damaged byte on the wire (CRC in either direction) costs one retry, not the operation; only requests that may be
+ * repeated (not SLEEP: the DSP may already sleep) - up to 2 more times, after the abort pulse that resynchronises the DSP */
+static int call(uint8_t type, const uint8_t *p, uint32_t n, uint8_t *r, uint32_t ms)
+{
+    int k = call1(type, p, n, r, ms);
+    for (int i = 0; i < 2 && k < 0 && type != T_SLEEP; i++) {
+        if (!strncmp(D.why, "DSP error ", 10) && r[0] != 1) break;     /* DSP error code 1 = bad request CRC: retry; length / type errors: no */
+        D.retries++;
+        k = call1(type, p, n, r, ms);
     }
     return k;
 }
@@ -446,7 +460,7 @@ int dvdsp_console(const char *a, char *o, int cap)
     int n = 0;
     uint32_t v = 0;
     if (a[0] == 'o' && a[1] == 'n' && (!a[2] || a[2] == ' ')) {
-        if (u32arg(a + 2, &v) && (v == 1 || v == 2 || v == 4 || v == 8 || v == 16)) D.rate = (int)v;
+        if (u32arg(a + 2, &v) && (v == 1 || v == 2 || v == 4 || v == 8 || v == 10)) D.rate = (int)v;
         { const char *q = a + 2; D.noverify = 0; for (; *q; q++) if (q[0] == 'n' && q[1] == 'o' && q[2] == 'v') D.noverify = 1; }
         n = dv_on(o, cap);
         {   /* kept for `dvdsp last`, and every line into the RAM log (`log`): the answer survives a console that missed it */
@@ -468,7 +482,7 @@ int dvdsp_console(const char *a, char *o, int cap)
     if (streq(a, "last")) return snprintf_(o, cap, "%s", last_on[0] ? last_on : "dvdsp: no `dvdsp on` since the start");
     if (streq(a, "off")) { if (D.state == DV_OFF) { hold_reset(); return snprintf_(o, cap, "dvdsp: off (C5517 held in reset)"); } stop("console", 0); return snprintf_(o, cap, "dvdsp: off: C5517 held in reset, RSPI0 off, FPGA buffer not serving"); }
     if (a[0] == 'r' && a[1] == 'a' && a[2] == 't' && a[3] == 'e') {
-        if (!u32arg(a + 4, &v) || !(v == 1 || v == 2 || v == 4 || v == 8 || v == 16)) return snprintf_(o, cap, "usage: dvdsp rate 1|2|4|8|16 (Mbit/s; McSPI slave limit 22 MHz, sprs727 Table 5-39)");
+        if (!u32arg(a + 4, &v) || !(v == 1 || v == 2 || v == 4 || v == 8 || v == 10)) return snprintf_(o, cap, "usage: dvdsp rate 1|2|4|8|10 (Mbit/s; 8 = proven on the radio, 10 = 10.67 test only; 16 gave CRC errors in radio run 4)");
         D.rate = (int)v;
         if (D.state == DV_UP) link_setup();
         return snprintf_(o, cap, "dvdsp: link %d Mbit/s", D.rate);
@@ -476,9 +490,9 @@ int dvdsp_console(const char *a, char *o, int cap)
     if (!a[0] || streq(a, "status")) {
         n += snprintf_(o + n, cap - n, "dvdsp: %s; DRESDD %s, DSP_PD %d, RDY(DEMP) %d, REQ %d; link %d Mbit/s\n", st_name[D.state],
                        reset_held() ? "driven low" : "released", pin(7, P7_PD), rdy(), req(), D.rate);
-        n += snprintf_(o + n, cap - n, "dvdsp: program '%s', clock mode %u (%s MHz); loads %u, boots %u (last %u ms), frames %u, CRC errors %u, link errors %u, aborts %u\n",
+        n += snprintf_(o + n, cap - n, "dvdsp: program '%s', clock mode %u (%s MHz); loads %u, boots %u (last %u ms), frames %u, CRC errors %u, link errors %u, aborts %u, retries %u, stale bytes in the last reply %u\n",
                        D.version[0] ? D.version : "-", D.clock, D.clock == 1 ? "98.304" : D.clock == 2 ? "122.8" : "?", D.loads, D.boots, D.boot_ms,
-                       D.frames, D.crc_err, D.link_err, D.aborts);
+                       D.frames, D.crc_err, D.link_err, D.aborts, D.retries, D.stale);
         n += snprintf_(o + n, cap - n, "dvdsp: ping %u us; bench %u x %u bytes in %u us (%u bad), %u kB/s each way; busy %u done: %u cycles, %u MACs, %u ms, result %08x\n",
                        D.ping_us, D.bench_n, D.bench_bytes, D.bench_us, D.bench_bad, D.bench_us ? (uint32_t)((uint64_t)D.bench_n * D.bench_bytes * 1000u / D.bench_us) : 0u,
                        D.busy_done, D.busy_cycles, D.busy_macs, D.busy_t_ms, D.busy_res);
@@ -543,5 +557,5 @@ int dvdsp_console(const char *a, char *o, int cap)
         D.clock = pay[0];
         return snprintf_(o, cap, "dvdsp: SYSCLK %s MHz", D.clock == 1 ? "98.304" : "122.8");
     }
-    return snprintf_(o, cap, "usage: dvdsp on [Mbit/s] [noverify] | last | off | diag | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|122 | rate 1|2|4|8|16");
+    return snprintf_(o, cap, "usage: dvdsp on [Mbit/s] [noverify] | last | off | diag | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|122 | rate 1|2|4|8|10");
 }

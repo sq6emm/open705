@@ -22,7 +22,7 @@ firmware) and in the FPGA simulator. ICOM's DV program (IC553 region 0) is never
 | Boot SPI | the C5517 is the SPI **master** on SPI_CLK (N3) = RBT_CK_DV, SPI_CS0 (P4) = RBT_CS_DV, SPI_TX (N6) = RBT_DO_DV, SPI_RX (P6) = RBT_DI_DV (R622..R627 10R); these nets go to the FPGA only (balls B12 / A12 / B13 / A13). IC553 is reachable only through the FPGA | SM p84, p83, fpga/SPEC.md 1 |
 | Link to the main CPU | McSPI slave on serial port 1 (EBSR SP1MODE 01): McSPI_CS0 (L14) = DSP_STB, McSPI_CLK (M13) = DSP_CK, McSPI_SIMO (M14) = DSP_SO, McSPI_SOMI (M12) = DSP_SI (R628 22R array). CPU side RSPI0, P2_12..15 alternative 2 | SM p84, p85 |
 | Handshake lines | GP15 (P9) -> R621 22R -> DSP_REQ -> P3_8; GP17 (P10) -> R620 -> DSP_DEMP -> P3_7; 100k pull-downs at the CPU side | SM p84, p85 |
-| Link rate | McSPI slave: 22 MHz max at CVDD 1.3 V (14 MHz at 1.05 V) [D sprs727 Table 5-39]. RSPI0 bit rate = 64 MHz / (2 (SPBR + 1) 2^BRDV): ICOM's set-up (SPBR 3, SPCMD0 0xE78C, BRDV 3) is **1 Mbit/s**; ours 8 Mbit/s by default, 16 Mbit/s allowed (SPBR 1) | [D], [RE] FUN_20200368 |
+| Link rate | McSPI slave: 22 MHz max at CVDD 1.3 V (14 MHz at 1.05 V) [D sprs727 Table 5-39]. RSPI0 bit rate = 64 MHz / (2 (SPBR + 1) 2^BRDV): ICOM's set-up (SPBR 3, SPCMD0 0xE78C, BRDV 3) is **1 Mbit/s**; ours 8 Mbit/s (SPBR 3, BRDV 0) = the default and the maximum: radio run 4 clean at 1 / 4 / 8, CRC errors at 16 (SPBR 1); 10.67 (SPBR 2) is selectable as a bounded test | [D], [RE] FUN_20200368 |
 | CPU speed | **175 MHz max at CVDD 1.3 V** (200 MHz needs 1.4 V); DV1R3V is 1.3 V. We run ICOM's own setting since 1.2: 122.8 MHz = 12.288 / 3 x 59.96 / 2 (PICR 2, PMR 3AF6, VCO 245.6 MHz in 125..625, PLLIN 4.096 MHz in 1.7..6.79) [RE + D]; option 98.304 MHz (PMR 2F00). 1.0 / 1.1 ran 196.608 MHz: out of spec (radio run 2 hung) | [D] sprs727 1 / 5.2, spruh16 1.4.4 |
 | SHARC link | I2S0 (serial port 0): MMC0_D0 / I2S0_DX = DDR_DVO, MMC0_D1 / I2S0_RX = DDX_DVI (to / from the IF-DSP), MMC0_CLK = BCLK, MMC0_CMD = FRM from the FPGA. Phase 1 leaves serial port 0 as GPIO inputs (EBSR SP0MODE 10): nothing driven | SM p84, p81 |
 | Not connected | USB, I2S2 / UART (test pads CP601..CP606 only), EMIF | SM p84 |
@@ -247,6 +247,22 @@ log (`log`), and `dvdsp last` prints the last answer again.
    `dvdsp clock 122`.
 5. Power: I_reset (before `on` / after `off`), I_idle (up), `dvdsp sleep` -> I_sleep, `dvdsp wake`, I_busy during `dvdsp busy 15000`.
 6. `dvdsp off`; `dvdsp on` again, then `rx restart` -> `dvdsp status` = off.
+
+### 7.6 Radio run 4 (fw 20261219v08, OWN21E, program 1.3): success, and the follow-up
+
+- `dvdsp last`: "up 'open705-dv 1.3 20261219', boot 212 ms, image 2874 bytes crc32 b9f8ed31 verified in the FPGA", REQ start
+  signature H@206ms L@207ms H@211ms (entered, 4 ms lock wait, alive at 122.8 MHz).
+- `dvdsp ping` 140 us (emulator: 287 us at the old clock).
+- `dvdsp bench`, 0 bad at 64 / 256 / 1024 / 4096 bytes: 8 Mbit/s 168..191 kB/s each way (384 kB/s on the wire both ways),
+  4 Mbit/s 113..128 kB/s, 1 Mbit/s 38..43 kB/s - close to the emulator's 161 kB/s at 8 Mbit/s (the CPU's polled FIFO limits).
+- The first series (4096 x 20 at 8, then `rate 16` + bench) gave 18 CRC errors / 20 link errors, most likely all at 16 Mbit/s.
+  Consequence (fw 20261219v10): 8 Mbit/s is the maximum; `rate 16` is gone, `rate 10` (SPBR 2 = 10.67 Mbit/s, the only step
+  between 8 and 16) exists for a bounded test (`dvdsp rate 10`, `dvdsp bench 4096 50`, read the CRC / retry counters in
+  `dvdsp status`). A reply or request damaged on the wire is now retried up to 2 times after the abort pulse (not SLEEP);
+  `dvdsp status` shows retries and the stale bytes before the last reply's sync (1 expected).
+- The `dvdsp on` answer still did not reach the capture directly; `dvdsp last` and `log` carry it.
+- Not yet done (with the owner): `dvdsp busy 15000` / `clock 98` checks and the supply currents I_reset / I_idle / I_sleep /
+  I_busy (7.1 step 5). Phase 1 is otherwise complete; phase 2 (section 8) waits for the owner's decision.
 
 ## 8. Phase 2+ (plan)
 
