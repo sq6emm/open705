@@ -38,7 +38,7 @@ def t_boot(bad):
     ok(h.wait("rdy", 1, 0.05), "RDY not high within 50 ms of the boot", bad)
     RES["boot_ms"] = s.boot_ms; RES["rdy_after_boot_ms"] = round((h.t - t0) * 1e3, 3)
     st = s.stats()
-    ok(abs(st["sysclk"] - 196608000) < 1, "SYSCLK %s, want 196.608 MHz" % st["sysclk"], bad)
+    ok(abs(st["sysclk"] - 122800000) < 1, "SYSCLK %s, want 122.8 MHz" % st["sysclk"], bad)
     ok(st["halted"] == 0 and st["err"] == "-", "core halted: %s" % st, bad)
     ok(h.t - t0 >= 0.004, "RDY before the 4 ms PLL lock wait", bad)
     s.close()
@@ -50,7 +50,7 @@ def t_hello(bad):
     ty, p = h.call(L.HELLO)
     f = L.hello_fields(p)
     ok(ty == 0x81 and len(p) == 40, "HELLO reply %02x len %d" % (ty, len(p)), bad)
-    ok(f["version"] == "open705-dv 1.1 20261219", "version %r" % f["version"], bad)
+    ok(f["version"] == "open705-dv 1.2 20261219", "version %r" % f["version"], bad)
     ok(f["maxpay"] == 4096 and f["clock"] == 2 and f["ticks"] > 0, "fields %s" % f, bad)
     ty, p = h.call(L.HELLO); f2 = L.hello_fields(p)
     ok(f2["frames"] == 2 and f2["ticks"] > f["ticks"], "second HELLO %s" % f2, bad)
@@ -121,7 +121,7 @@ def t_busy(bad):
     cyc = (t1 - t0) * 2
     ok(ty == 0x83 and res == want, "BUSY result %08x, want %08x" % (res, want), bad)
     ok(n * k <= cyc <= n * k * 1.05 + 2000, "BUSY %d cycles for %d MACs" % (cyc, n * k), bad)
-    RES["busy_cycles"] = cyc; RES["busy_macs"] = n * k; RES["busy_ms"] = round(cyc / 196.608e3, 3)
+    RES["busy_cycles"] = cyc; RES["busy_macs"] = n * k; RES["busy_ms"] = round(cyc / 122.8e3, 3)
     s.close()
 
 
@@ -131,7 +131,7 @@ def t_time(bad):
     ty, p = h.call(L.TIME); a, clk = struct.unpack("<IH", p); ta = h.t
     h.t += 0.010
     ty, p = h.call(L.TIME); b, _ = struct.unpack("<IH", p); tb = h.t
-    dt = (b - a) * 2 / 196.608e6
+    dt = (b - a) * 2 / 122.8e6
     ok(clk == 2 and abs(dt - (tb - ta)) < 0.0005, "timer %.6f s against %.6f s" % (dt, tb - ta), bad)
     s.close()
 
@@ -147,8 +147,8 @@ def t_sleep(bad):
     st = s.stats()
     idle = st["idle_cycles"] - i0
     ok(rdy == 0 and st["idle"] == 1, "not asleep: rdy %d idle %s" % (rdy, st["idle"]), bad)
-    ok(idle > 0.9 * 0.050 * 196.608e6, "idle cycles %d in 50 ms" % idle, bad)
-    RES["sleep_idle_fraction"] = round(idle / (0.050 * 196.608e6), 3)
+    ok(idle > 0.9 * 0.050 * 122.8e6, "idle cycles %d in 50 ms" % idle, bad)
+    RES["sleep_idle_fraction"] = round(idle / (0.050 * 122.8e6), 3)
     h.abort()
     ok(h.wait("rdy", 1, 0.01), "no wake-up on the DSP_PD pulse", bad)
     ty, p = h.call(L.ECHO, b"awake")
@@ -170,24 +170,32 @@ def t_clock(bad):
     ty, p = h.call(L.CLOCK, struct.pack("<H", 7))
     ok(ty == L.ERR and p[0] == 4, "CLOCK 7 accepted: %02x %s" % (ty, p.hex()), bad)
     ty, p = h.call(L.CLOCK, struct.pack("<H", 2))
-    ok(abs(s.stats()["sysclk"] - 196608000) < 1, "back to 196.608 MHz", bad)
+    ok(abs(s.stats()["sysclk"] - 122800000) < 1, "back to 122.8 MHz", bad)
     s.close()
 
 
 @test
 def t_selfcheck(bad):
-    """start signature: REQ high during the set-up, then RDY; a damaged code word: REQ toggles (~6 kHz), RDY stays low"""
+    """start signature (1.2): REQ high (entered), low during the 4 ms PLL lock wait, high (alive at the PLL clock), then low + RDY;
+    a damaged code word: blink code 1 (one pulse, a long gap), RDY stays low"""
     s = L.DvSim(IMG); t0 = s.boot_ms / 1000.0
-    req, rdy = s.query(t0 + 0.002)
-    ok(req == 1 and rdy == 0, "during the set-up: REQ %d RDY %d, want 1 / 0" % (req, rdy), bad)
+    tl = []; prev = None
+    for i in range(500):
+        r, y = s.query(t0 + 20e-6 * i)
+        if (r, y) != prev: tl.append((round(20e-3 * i, 2), r, y)); prev = (r, y)
+    pat = [(r, y) for _, r, y in tl]
+    while pat and pat[0] == (0, 0): pat.pop(0)          # (before the first instruction)
+    ok(pat[:4] == [(1, 0), (0, 0), (1, 0), (0, 1)], "start timeline (ms, REQ, RDY) %s, want H, L, H, RDY" % tl, bad)
+    RES["start_timeline_ms"] = tl
     s.close()
     img = bytearray(IMG); img[18 + 0x700] ^= 0x10          # one bit of the code (header 8 + one register pair 4 + section header 6)
     s = L.DvSim(bytes(img)); t0 = s.boot_ms / 1000.0
     ok(s.booted, "the ROM did not load the damaged image (its 09AA table is intact)", bad)
-    lv = [s.query(t0 + 0.005 + 20e-6 * i) for i in range(1000)]
-    edges = sum(1 for a, b in zip(lv, lv[1:]) if a[0] != b[0])
-    ok(edges > 100 and all(r == 0 for _, r in lv), "damaged code: %d REQ edges in 20 ms, RDY %s (want toggling, RDY 0)" % (edges, set(r for _, r in lv)), bad)
-    RES["selfcheck_req_edges_20ms"] = edges
+    lv = [s.query(t0 + 0.005 + 10e-6 * i) for i in range(2000)]
+    rises = [i for i in range(1, len(lv)) if lv[i][0] and not lv[i - 1][0]]
+    gaps = [b - a for a, b in zip(rises, rises[1:])]
+    ok(len(rises) >= 5 and min(gaps) > 100 and all(r == 0 for _, r in lv), "damaged code: rises %d, gaps %s (x 10 us), RDY %s: want one pulse per 1.7 ms burst" % (len(rises), gaps[:6], set(r for _, r in lv)), bad)
+    RES["selfcheck_blink_period_us"] = gaps[:3]
     s.close()
 
 

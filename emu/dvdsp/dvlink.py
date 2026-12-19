@@ -10,7 +10,7 @@ import atexit, os, struct, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
 DVSIM = os.environ.get("DVSIM") or os.path.join(ROOT, "build", "dvdsp", "dvsim")
 DVAPP = os.path.join(ROOT, "build", "dvdsp", "dvapp.bin")
-FWIMG = os.path.join(ROOT, "main", "firmware", "images", "O705DV11.BIN")
+FWIMG = os.path.join(ROOT, "main", "firmware", "images", "O705DV12.BIN")
 SOF = 0xA5
 HELLO, ECHO, BUSY, TIME, SLEEP, CLOCK, ERR = 1, 2, 3, 4, 5, 6, 0x7F
 MAXPAY = 4096
