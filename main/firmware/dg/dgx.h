@@ -1,10 +1,11 @@
-/* open705 product firmware - the own stream decoders of the DIGI screen (20261218: RTTY, NAVTEX, ACARS, PSK31, SSTV). GPL-3.0-or-later.
+/* open705 product firmware - the own stream decoders of the DIGI screen (20261218: RTTY, NAVTEX, ACARS, PSK31 / 63 / 125, SSTV, WEFAX). GPL-3.0-or-later.
  *
  * Own implementations (no code taken from elsewhere) after the published standards: ITA2 / ITU-T S.1 (RTTY), ARINC 618 (ACARS
  * air-ground character protocol), the PSK31 varicode of G3PLX. They are pure C on floats (no
  * api.h, no library state): dg.c owns the instance in the decoder arena, feeds them from dg_poll and puts their results into the
  * library's result queue (digi_queue_put), so the lines take the same way as every other decoder's (dg_lines, `=DIGI`).
- * Inputs: RTTY and PSK31 take the 8 kS/s audio of the front end (digi_fe_run32: USB, 0 .. 4 kHz above the dial); ACARS (AM) takes the 12 kS/s complex IQ pairs of the IF-DSP's stream mode 2 directly (int32 I, Q; 0 Hz = the dial = the carrier;
+ * Inputs: RTTY, NAVTEX and PSK take the 8 kS/s audio of the front end (digi_fe_run32: USB, 0 .. 4 kHz above the dial); ACARS (AM),
+ * SSTV and WEFAX (FM tones) take the 12 kS/s complex IQ pairs of the IF-DSP's stream mode 2 directly (int32 I, Q; 0 Hz = the dial;
  * +-4.5 kHz flat, -3 dB at 5.6 kHz: dsp/CONTRACT.md 6.3.2).
  * Every decoder does all its work in its feed function, sample by sample (a few hundred cycles a sample at most): the time a
  * dg_poll pass spends here is proportional to the IQ it pumps (at most DG_SETS_PASS sets = 200 ms of signal a pass). */

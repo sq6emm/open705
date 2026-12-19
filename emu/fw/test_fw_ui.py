@@ -392,6 +392,9 @@ def t_digi_x():
        "SSTV tile: %d Hz mode %d running %d screen %d" % (a["hz"], a["mode"], s.u32("dgv_running"), s.u32("ui_cur")), bad)
     s.run_for(MSG_GONE)
     golden(s, "digi_picture", bad, res, mask=((356, 0, 124, 22),))
+    U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)                          # BAND: 20 m 14.230, USB-D (SSTV above 10 MHz)
+    a = rxrig.app_state(s)
+    ok(a["hz"] == 14230000 and a["mode"] == 11 and s.u32("dgv_running") == 1, "SSTV BAND: %d Hz mode %d running %d" % (a["hz"], a["mode"], s.u32("dgv_running")), bad)
     U.tap(s, *U.centre(4, 0, 58, 22), after=0.8)
     ok(s.u32("ui_cur") == U.SC["DIGI"] and s.u32("dgv_running") == 1, "SSTV label: the list (screen %d)" % s.u32("ui_cur"), bad)
     # WEFAX (tile 12): DWD 3855 kHz -> the USB-D dial 3853.1; BAND = 7880 -> 7878.1

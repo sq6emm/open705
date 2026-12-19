@@ -10,7 +10,10 @@
  * period's highest); the choice is stored (settings key dgq65 = "60A", asked for at the first DIGI entry) and the decoder restarts
  * on it. In the other modes the label is the MODE key (tapped or held = the next mode).
  * CLR = the list emptied, TIME = the time and its source on the message line. Leaving to a home screen or SCOPE stops the decoder;
- * the overlays (MENU, BAND, ...) keep it running. Nothing here touches the RT-core except through radio.c / the API. */
+ * the overlays (MENU, BAND, ...) keep it running. Nothing here touches the RT-core except through radio.c / the API.
+ * 20261218: + RTTY, NAVTEX, ACARS, PSK, SSTV, WEFAX (dg/dgx.h, docs/API.md 22): 13 picker tiles; RTTY / NAVTEX / PSK choices on the header
+ * label; NAVTEX / ACARS / WEFAX step through their channel lists with BAND; SSTV / WEFAX show their picture on DGIMG.LAY (the label
+ * switches between it and the line list). */
 #include "app.h"
 #include "ui.h"
 #include "dg.h"
@@ -219,6 +222,10 @@ int dgv_action(int a, int arg)
         for (int k = 0; k < RAD_NBAND; k++) {
             r = r < 0 ? (dir > 0 ? 0 : RAD_NBAND - 1) : (r + dir + RAD_NBAND) % RAD_NBAND;
             if (dg_band_dial(dg_mode_cur, r)) { tune_dial(dg_mode_cur, r); break; }
+        }
+        if (dg_mode_cur == DG_SSTV && (rad_mode == MIF_LSB) != dg_sstv_lsb(rad_hz)) {   /* (20261218) SSTV: LSB below 10 MHz, USB-D above */
+            rad_mode_set(dg_sstv_lsb(rad_hz) ? MIF_LSB : MIF_USBD);
+            if (dgv_running) restart();                                   /* (the decoder's sideband follows) */
         }
         rad_ui_mark();
         return 1; }

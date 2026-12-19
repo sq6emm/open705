@@ -3080,3 +3080,31 @@ other agent's; this goes into the next image).
   chosen. fw-input keys_touch (RED before: FM FIL1 after USB FIL1).
 - Suites on the merged build: fw-state, fw-settings, fw-input, fw-ui, fw-boot, fw-rx, fw-civ (11/11), fw-digi, fw-wlan, fw-power,
   fw-console, fw-api, fw-tx 43/43, fw-time. Emulator :8099 and the owner's radio on fw 20261218v31 1cff8c4dc884.
+
+## 2026-12-18 night: fw 20261218v32 (worktree branch) - more decoders on the DIGI screen: RTTY, NAVTEX, ACARS, PSK, SSTV, WEFAX
+
+- Owner: "more built-in decoders: RTTY, SSTV, ACARS and other useful ones". Own code, GPL-3, `main/firmware/dg/dgx*.c` (nothing
+  ported; standards only). Design and the reusable patterns (continuous decoder, picture view): main/digi/INTEGRATION.md 7a;
+  interface: docs/API.md 22. APRS went to another agent (scope change); no APRS code here.
+- RTTY (45.45 / 50 / 75 Bd, 170 / 850 Hz, reverse): shared FSK receiver (dgx_fsk.c: spectrum search + AFC, matched
+  correlators, linear ATC). Host: the same copy as minimodem at -4 / -6 dB (2500 Hz). fw-digi rtty (+10 dB exact), rtty_weak (-6 dB,
+  characters 86 %), rtty_850.
+- NAVTEX / SITOR-B (518 / 490 / 4209.5 kHz): CCIR 476, FEC by time diversity, bit clock DPLL, alignment / inversion / DX-RX parity
+  found by itself; ZCZC / NNNN, the subjects, the message list (`digi msgs`), repeats of a good copy not shown. fw-digi navtex (+10 dB
+  exact, the repeat suppressed), navtex_weak (-3 dB exact).
+- ACARS (131.725 MHz AM + channel list): AM envelope from the IQ, one-bit differential MSK detection, SYN search on every sample
+  phase and both tone mappings, parity + BCS (one parity error corrected). Host: all 7 blocks of acarsdec's own test recording
+  (real signals). fw-digi acars (+20 dB, 3 blocks exact), acars_weak (+11 dB). ~3 dB behind a coherent detector (acarsdec).
+- PSK31 / 63 / 125: strongest signal (spectral centroid), early-late timing, AFC, quality squelch, varicode checked against the
+  published table. fw-digi psk31 (+10 dB exact), psk31_weak (-9 dB, 93 %), psk63_125 (exact).
+- SSTV (Martin M1 / M2, Scottie S1 / S2 / DX, Robot 36 / 72, PD90 / 120 / 180; LSB below 10 MHz) and WEFAX (120 LPM, IOC 576 / 288,
+  APT start / stop, phasing): FM tone demodulator on the IQ, sync-tracked timing (no slant at +-80 ppm). One picture in the arena,
+  the new view ui/DGIMG.LAY, saved by the RT-core as `\OPEN705\IMG\SSTV0001.BMP` / `WEFAX0001.BMP` (new in-chip message
+  O705_MSG_IMG_SAVE, rtcore/imgsave.c, 4 rows a pass). fw-digi sstv_m1 (+15 dB, error 16 / 15 / 17 of 255, BMP checked on the
+  emulated card), sstv_r36 (+12 dB), wefax (+15 dB, error 13). Host: M2, S1, S2, R72, PD120 decoded as well.
+- DIGI: picker of 13 tiles (goldens digi_picker, digi_picture); RTTY / NAVTEX / PSK choices on the header label; channel modes
+  (NAVTEX, ACARS, WEFAX) step with BAND. No new decoder line ever goes to PSKReporter (spot.c mode filter).
+- CPU (emulator, 192 MIPS): longest dg_poll pass 6.3 .. 9.4 ms with any of them (FT8 6.3, CW 7.4); imgsave_poll <= 7.9 ms.
+- Not verified on the radio: the IQ centre in AM / FM / LSB (assumed = the dial), real off-air signals (all tests are generated
+  signals, ACARS also a real recording on the host). Open: QPSK31, picking a PSK / RTTY signal on the waterfall, SSTV without a VIS,
+  WEFAX 60 / 90 LPM.

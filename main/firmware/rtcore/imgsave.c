@@ -48,8 +48,9 @@ static void fail(const char *what, int fr)
 
 void imgsave_poll(void)
 {
-    uint32_t t0 = rt_us_now(), stride = ((uint32_t)S.w * 3u + 3u) & ~3u;
-    if (!S.st) return;
+    uint32_t t0, stride;
+    if (!S.st) return;                              /* (idle: nothing, not even the clock) */
+    t0 = rt_us_now(); stride = ((uint32_t)S.w * 3u + 3u) & ~3u;
     if (S.st == 1) {                                /* one name a pass: the first free number */
         FILINFO fi;
         snprintf_(S.path, sizeof S.path, "/OPEN705/IMG/%s%04u.BMP", S.prefix, S.num);
