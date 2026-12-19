@@ -37,9 +37,9 @@ struct xvtr ui_xv[4];
 int ui_xv_cur;
 
 enum { K_ENUM, K_INT, K_BOOL, K_ACT, K_RO, K_STR, K_IMG, K_NUM };   /* (20261218v30: K_NUM = a number typed on the keyboard, int_info's range) */
-enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_APRS, G_FMT, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
+enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_APRS, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
 static const char *const grp_name[G_N] = { "Display", "Audio", "Receiver", "Scope", "Meters", "Bands / Stacks", "Transverters", "Calibration",
-                                           "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth", "Time", "Spots", "APRS", "FM tones" };   /* (20261219 merge: + FM tones, pmr.c)   /* (20261218: Time, Spots) */
+                                           "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth", "Time", "Spots", "APRS" };   /* (20261218: Time, Spots) */
 enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_AFSTART, I_MUTESTART, I_AFLIMIT, I_USBAF, I_BOOTMUTE,
        I_AGC, I_STEP, I_MSTEP, I_DIAL, I_PRE, I_ATT, I_NB, I_NR, I_VFO, I_VFOCOPY, I_RX, I_TX, I_AUTO, I_RUNALL, I_PRIME, I_RESTART,
@@ -83,12 +83,12 @@ static void build(void)
     add(G_RX, K_BOOL, I_SPLIT, "SPLIT", 0); add(G_RX, K_ACT, I_QSPLIT, "Quick split", 0); add(G_RX, K_INT, I_SPLITOFS, "SPLIT offset", "splitofs");   /* 20261218 */
     add(G_RX, K_BOOL, I_RIT, "RIT", 0); add(G_RX, K_BOOL, I_DTX, "dTX", 0); add(G_RX, K_INT, I_RITHZ, "RIT / dTX shift", 0);
     add(G_RX, K_BOOL, I_TXEN, "TX enable", 0);                     /* v12: the RT-core's txenable - RAM only, off at every power-on */
-    add(G_RX, K_BOOL, I_TXPMR, "PMR446 TX", "pmrtx");             /* 20261218: the RT-core's txpmr (RAM) - stored here; off = PMR446 blocked (docs/PMR.md) */
-    add(G_FMT, K_ENUM, I_FMTM, "Tone mode", "fmtmode"); add(G_FMT, K_ENUM, I_FMTONE, "Tone", "fmtone");   /* 20261218: FM TONE / TSQL / DTCS (pmr.c) */
-    add(G_FMT, K_ENUM, I_FMDCS, "DTCS code", "fmdcs"); add(G_FMT, K_ENUM, I_FMDCSP, "DTCS polarity", "fmdcsp");
+    add(G_RX, K_ENUM, I_FMTM, "FM tone mode", "fmtmode"); add(G_RX, K_ENUM, I_FMTONE, "FM tone", "fmtone");   /* 20261218: FM TONE / TSQL / DTCS (pmr.c); 20261219 (coordinator): in Receiver, no 17th MENU group */
+    add(G_RX, K_ENUM, I_FMDCS, "DTCS code", "fmdcs"); add(G_RX, K_ENUM, I_FMDCSP, "DTCS polarity", "fmdcsp");             /* 20261218: the RT-core's txpmr (RAM) - stored here; off = PMR446 blocked (docs/PMR.md) */
     add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, "Mic gain", "micgain"); add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */
     add(G_RX, K_ENUM, I_TXTMO, "TX time-out", 0);
     add(G_RX, K_BOOL, I_TXAIR, "Airband TX", 0);                  /* 20261218v29 (owner): the RT-core's stored txair - 108..137 MHz transmit unlocked (default locked) */
+    add(G_RX, K_BOOL, I_TXPMR, "PMR446 TX", "pmrtx");             /* 20261218: the RT-core's txpmr (RAM) - stored here; off = PMR446 blocked (docs/PMR.md); 20261219: next to the airband gate */
     add(G_RX, K_BOOL, I_SENDOUT, "SEND output", 0); add(G_RX, K_BOOL, I_SENDIN, "SEND input", 0);   /* 20261218v29: the [ALC/SEND] jack (the RT-core's sendout / sendin) */
     add(G_RX, K_ENUM, I_TXDHF, "TX delay HF", 0); add(G_RX, K_ENUM, I_TXD50, "TX delay 50 MHz", 0);    /* 20261218v29: txdelayhf .. txdelay430 (stock TX DELAY) */
     add(G_RX, K_ENUM, I_TXD144, "TX delay 144 MHz", 0); add(G_RX, K_ENUM, I_TXD430, "TX delay 430 MHz", 0);
@@ -1050,7 +1050,7 @@ void set_group_text(int g, char *o, int cap)
 {
     static const char *const sum[G_N] = { "theme, light", "AF at start, limit", "AGC, step, dial", "2D/3D, span", "S, Po, style",
                                           "stacks, entry", "4 profiles", "S-meter table", "versions, boot", "practice, speed", "TX / RX, mic gate",
-                                          "network, TCP port", "CI-V link, PIN", "GPS, NTP, DCF77", "PSKRep / WSPRnet", "D-PRS, beacon, map", "TONE, TSQL, DTCS" };   /* (<= 18: a tile) */
+                                          "network, TCP port", "CI-V link, PIN", "GPS, NTP, DCF77", "PSKRep / WSPRnet", "D-PRS, beacon, map" };   /* (<= 18: a tile) */
     build();
     if (g == G_QUICK) { snprintf_(o, cap, "QUICK|common settings"); return; }   /* v24 */
     if (g == G_BTHS) { snprintf_(o, cap, "Bluetooth > Headset|HFP / HSP headset"); return; }   /* 20261216v05 */

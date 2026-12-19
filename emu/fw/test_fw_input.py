@@ -335,9 +335,9 @@ def t_v24_keys():
     U.tap(s, *FN_TILE[3]); U.tap(s, *FN_TILE[2])                    # (both off again)
     U.key(s, U.K_FUNCTION)
     ok(U.screen(s) == "MAIN", "FUNCTION again: %s" % U.screen(s), bad)
-    # QUICK (set_grp G_QUICK = G_N: 17 since the 20261219 merge - the 16th group MENU > APRS, the 17th MENU > FM tones; 15 with MENU > Spots)
+    # QUICK (set_grp G_QUICK = G_N: 16 since 20261219 - the 16th group MENU > APRS; PMR / FM tones went into existing groups, no 17th; 15 with MENU > Spots)
     U.key(s, U.K_QUICK)
-    ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 17 and U.row(s, 0).startswith("MENU > QUICK (1/3)") and U.row(s, 1).startswith("RF power"),
+    ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 16 and U.row(s, 0).startswith("MENU > QUICK (1/3)") and U.row(s, 1).startswith("RF power"),
        "QUICK: %s grp %d rows %r %r" % (U.screen(s), s.u32("set_grp"), U.row(s, 0), U.row(s, 1)), bad)
     res["quick_rows"] = U.rows(s)[:6]
     U.key(s, U.K_QUICK)

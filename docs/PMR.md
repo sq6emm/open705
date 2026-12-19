@@ -28,7 +28,7 @@ sheet was chosen over the BAND sheet for two reasons:
 - the BAND sheet's 15 tiles are all amateur bands, with no free place.
 
 **Exit:** EXIT / BACK returns to the screen the sheet was opened from. The frequency, mode, filter and squelch of before come
-back, and the FM tones of MENU > FM tones apply again. Going to MENU and back keeps the PMR screen as it was.
+back, and the FM tones of MENU > Receiver (FM tone rows) apply again. Going to MENU and back keeps the PMR screen as it was.
 
 | What | How |
 |---|---|
@@ -64,7 +64,7 @@ make "the radio comes back in PMR mode after power-off" work, add a field `pmr=<
 
 `pmrch` can then stay as the remembered channel.
 
-## FM tones of the normal screens (MENU > FM tones)
+## FM tones of the normal screens (MENU > Receiver (FM tone rows))
 
 The stock TONE / TSQL / DTCS of FM, for amateur repeaters:
 

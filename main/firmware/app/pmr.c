@@ -1,4 +1,4 @@
-/* open705 product firmware - the PMR screen (20261218, docs/PMR.md) and the FM tones of the normal screens (MENU > FM tones).
+/* open705 product firmware - the PMR screen (20261218, docs/PMR.md) and the FM tones of the normal screens (MENU > Receiver (FM tone rows)).
  *
  * PMR446: 16 channels, 446.00625 + (n - 1) x 12.5 kHz (446.00625 .. 446.19375 MHz), FM narrow (FIL2, FM-N deviation). Entered from the
  * MODE sheet's "PMR" tile (MODE.LAY tile 11, action pmr); EXIT = the screen before (the sheet's own screen: home / SCOPE / ANALOG /
@@ -13,7 +13,7 @@
  * Stored (application keys): pmrch (the channel; a LAZY key of the store, rtcore/eepcfg.c: no commit per dial step), pmrtones (16
  * tokens "0" / "c974" / "d023n" / "d023i"), pmrsql. The operating state rstate (radio.c) is the frequency of before, not PMR's.
  *
- * FM tones (MENU > FM tones; stock's TONE / TSQL / DTCS of FM): mode OFF / TONE (encode only) / TSQL (encode + decode) / DTCS (both),
+ * FM tones (MENU > Receiver (FM tone rows); stock's TONE / TSQL / DTCS of FM): mode OFF / TONE (encode only) / TSQL (encode + decode) / DTCS (both),
  * the tone (ICOM's 50 CTCSS tones), the DTCS code (the 104 codes) and polarity. Sent as txtone / rxtone whenever the PMR screen is not
  * shown (the RT-core / IF-DSP use them in FM only). */
 #include "ui.h"
@@ -45,7 +45,7 @@ _Static_assert(N(pmr_ct) == 38 && N(pmr_dcs) == 83 && N(icom_ct) == 50 && N(icom
 int pmr_ch = 1, pmr_sql = 20, pmr_scan, pmr_on;       /* (tests) the channel, the squelch preset, scanning, the screen shown */
 uint8_t pmr_tone[PMR_NCH];                  /* per channel: the tone list index (0 off) */
 uint32_t pmr_puts, pmr_scan_stops;          /* (tests) SETTINGS_PUT of pmr keys; scans stopped on a busy channel */
-int rad_fmt_mode, rad_fmt_ct = 8, rad_fmt_dcs, rad_fmt_inv;   /* MENU > FM tones: 0 OFF 1 TONE 2 TSQL 3 DTCS; ICOM tone index (88.5 Hz); DTCS index; polarity */
+int rad_fmt_mode, rad_fmt_ct = 8, rad_fmt_dcs, rad_fmt_inv;   /* MENU > Receiver (FM tone rows): 0 OFF 1 TONE 2 TSQL 3 DTCS; ICOM tone index (88.5 Hz); DTCS index; polarity */
 static struct { uint32_t hz; int mode, fil, sql, ok; } before;
 static uint32_t t_ch, m_ch;                 /* the last channel change (the scan's dwell), rad_meter_n then */
 static char sent_tx[8], sent_rx[8];
@@ -102,7 +102,7 @@ static void tones_send(const char *tx, const char *rx)  /* txtone / rxtone, each
         if (!streq(rx, "0")) rad_say("Tone squelch not available yet (needs the new IF-DSP): carrier squelch");   /* 20261219: the RT-core refuses rxtone (rx.c RX_TONE_DSP 0) */
     }
 }
-void rad_fmt_apply(void)                    /* MENU > FM tones -> txtone / rxtone (not while the PMR screen is shown) */
+void rad_fmt_apply(void)                    /* MENU > Receiver (FM tone rows) -> txtone / rxtone (not while the PMR screen is shown) */
 {
     char t[8];
     if (pmr_on) return;
@@ -111,7 +111,7 @@ void rad_fmt_apply(void)                    /* MENU > FM tones -> txtone / rxton
     tones_send(rad_fmt_mode ? t : "0", rad_fmt_mode >= 2 ? t : "0");
 }
 int rad_fmt_n(int what) { return what == 0 ? 4 : what == 1 ? 50 : what == 2 ? 104 : 2; }
-void rad_fmt_label(int what, int v, char *o, int cap)  /* MENU > FM tones value texts */
+void rad_fmt_label(int what, int v, char *o, int cap)  /* MENU > Receiver (FM tone rows) value texts */
 {
     static const char *const m[4] = { "OFF", "TONE (encode)", "TSQL (encode + decode)", "DTCS" };
     if (what == 0) snprintf_(o, cap, "%s", m[v & 3]);
