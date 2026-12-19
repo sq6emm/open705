@@ -177,6 +177,7 @@ static int h_stream_open(struct cmd *c)
     if (s->kind < O705_STREAM_SCOPE || s->kind > O705_STREAM_TX_AUDIO) return O705_EINVAL;
     if (s->kind == O705_STREAM_SCOPE) { int r = tx_rx_busy() ? O705_ESTATE : rx_scope_open(s); tx_rx_note(O705_MSG_STREAM_OPEN, c->p, r); return r; }                     /* M1.5 */
     if (s->kind == O705_STREAM_IQ) return tx_rx_busy() ? O705_ESTATE : iq_open(s);                   /* M3: rtcore/iq.c */
+    if (s->kind == O705_STREAM_TX_AUDIO) { int txa_open(const struct o705_stream_open *o); return txa_open(s); }   /* 20261218 (API 0.9 addition): rtcore/txa.c */
     return rx_running() ? O705_ENOTIMPL : O705_ESTATE;
 }
 static int h_settings_get(struct cmd *c)
@@ -243,6 +244,7 @@ static int h_stream_close(struct cmd *c)
 {
     const struct o705_set_u8 *v = (const void *)c->p;
     if (v->v == O705_RING_IQ) return iq_close();                                                     /* M3 */
+    if (v->v == O705_RING_TXA) { int txa_close(void); return txa_close(); }                           /* 20261218 (API 0.9 addition) */
     if (v->v != O705_RING_SCOPE) return O705_EINVAL;
     tx_rx_note(O705_MSG_STREAM_CLOSE, c->p, O705_OK);
     return tx_rx_busy() ? O705_OK : rx_scope_close();
@@ -340,15 +342,16 @@ void rt_dispatch(struct api_port *p, const uint8_t *m, int n) { one(p, m, n); } 
 static void port_poll(struct api_port *p, int max)
 {
     uint8_t m[O705_MSG_MAX];
-    int n;
+    int n, tuned = 0;
     if (!o705_ring_ok(p->cmd) || !o705_ring_ok(p->ev)) {           /* a damaged ring header (never by our own code): set up again */
         rt_ring_resets++;
         log_printf("api: %s ring header damaged: set up again (commands in it are lost)", p == &api_aux ? "aux" : "app");
         o705_ring_init(p->cmd, O705_CMD_SLOTS, O705_MSG_MAX); o705_ring_init(p->ev, O705_EV_SLOTS, O705_MSG_MAX);
         return;
     }
-    while (max-- > 0 && O705_EV_SLOTS - o705_ring_used(p->ev) >= 2 && (n = o705_ring_get(p->cmd, m, sizeof m)) != 0) {   /* room for an ACK + an answer */
-        if (n == O705_RING_BAD) break;
+    while (max-- > 0 && O705_EV_SLOTS - o705_ring_used(p->ev) >= 2) {   /* room for an ACK + an answer */
+        if (tuned) { const struct o705_hdr *nx = o705_ring_peek(p->cmd); if (nx && nx->type == O705_MSG_SET_FREQ) break; }   /* (one retune a pass: the next one next pass) */
+        if ((n = o705_ring_get(p->cmd, m, sizeof m)) == 0 || n == O705_RING_BAD) break;
         {   /* 20261219: tune requests coalesced - a SET_FREQ (VFO A, a receivable frequency) followed by another one is answered OK and
              * not applied: only the newest is tuned (a fast dial never queues retunes behind one another) */
             const struct o705_hdr *h = (const void *)m, *nx;
@@ -360,7 +363,9 @@ static void port_poll(struct api_port *p, int max)
         }
         one(p, m, n);
         wdt_feed();
-        if (n >= (int)sizeof(struct o705_hdr) && ((const struct o705_hdr *)m)->type == O705_MSG_SET_FREQ) break;   /* (20261219: one retune a pass - the rest of the ring next pass) */
+        if (n >= (int)sizeof(struct o705_hdr) && ((const struct o705_hdr *)m)->type == O705_MSG_SET_FREQ) tuned = 1;   /* 20261219 (v48): one retune a pass. v56: the
+                * commands after it that are not retunes (the MODE of a SET_FREQ + SET_MODE pair: time lf, DIGI, memories) still go in this pass -
+                * else the pass's EV_STATE showed the new frequency with the OLD mode and the app took the old mode back (fw-time lf_session) */
     }
 }
 
@@ -416,6 +421,6 @@ void rtcore_poll(void)
     PROF(RT_P_TX, tx_poll());
     PROF(RT_P_CW, cw_poll());
     PROF(RT_P_POWER, power_poll());
-    PROF(RT_P_IQ, iq_poll()); PROF(RT_P_UTC, { utc_poll(); gps_poll(); ntp_poll(); spot_poll(); imgsave_poll(); });   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
+    PROF(RT_P_IQ, iq_poll()); PROF(RT_P_UTC, { utc_poll(); gps_poll(); gps_ev_poll(); ntp_poll(); spot_poll(); imgsave_poll(); });   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
     api_clock_ms = ms_now();
 }

@@ -21,7 +21,7 @@ import test_m_ifdsp as ti
 import test_m_radio as tr
 
 # screens (main/firmware/app/ui.h enum order)
-SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17, DGMODE=18, DGSUB=19, DGIMG=20, FDV=21)   # (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
+SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17, DGMODE=18, DGSUB=19, DGIMG=20, FDV=21, APRS=22, MAP=23)   # (20261219: + APRS, MAP) (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
 SC_NAME = {v: k for k, v in SC.items()}
 K_PBT, K_MULTI, K_RIT, K_MENU, K_AFPUSH, K_CALL, K_VOX, K_FUNCTION, K_MSCOPE, K_QUICK, K_EXIT, K_SPEECH, K_AUTOTUNE, K_SCAN, K_MPAD, K_XFC = range(16)
 STATIONS = ((7075000, -73.0), (7080000, -60.0))
@@ -121,7 +121,7 @@ DUAL4 = _home_row([111, 111, 111, 111])             # DUAL: BAND MODE M<>S XVTR
 ANALOG5 = _home_row([88, 88, 88, 88, 88])           # ANALOG: BAND MODE FILTER XVTR METER
 SCOPE5 = _home_row([88, 88, 88, 88, 88])            # SCOPE: BAND MODE FILTER SPAN MAIN
 def menu_key(s, **kw): key(s, K_MENU, **kw)         # (the MENU soft key is gone from the home screens: the physical key)
-MENU_TILE = [centre(8 + 117 * (g % 4), 28 + 50 * (g // 4), 111, 44) for g in range(15)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13, Spots 14)
+MENU_TILE = [centre(8 + 117 * (g % 4), 28 + 50 * (g // 4), 111, 44) for g in range(16)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13, Spots 14, APRS 15)
 # 20261218 home screen B (main/firmware/ui/MAIN.LAY, BAND.LAY, MODE.LAY, FILTER.LAY): no key row; the amber MHz digits = BAND sheet, two value chips
 MAIN_BANDT = (24, 50)                               # the band target ("7" of 7.074.000: x 8..39, the frequency y 22..73)
 MAIN_MODE, MAIN_FIL = centre(336, 26, 64, 44), centre(404, 26, 64, 44)

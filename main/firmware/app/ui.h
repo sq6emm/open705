@@ -70,14 +70,14 @@ const char *app_dsp_name(void);             /* "24B" (built in) */
 #define M_UI_H
 #include <stdint.h>
 
-enum { W_BOX, W_SEP, W_LABEL, W_FREQ, W_VFOTAG, W_METER, W_NEEDLE, W_SCOPE, W_KEY, W_TILE, W_LIST, W_BAR, W_DECO, W_WFALL, W_NTYPE };   /* (M3: W_DECO the decode list, W_WFALL the decoder waterfall strip, dgview.c) */
+enum { W_BOX, W_SEP, W_LABEL, W_FREQ, W_VFOTAG, W_METER, W_NEEDLE, W_SCOPE, W_KEY, W_TILE, W_LIST, W_BAR, W_DECO, W_WFALL, W_APRSL, W_MAP, W_NTYPE };   /* (20261218: W_APRSL the APRS station list, W_MAP the map: aprsview.c) */   /* (M3: W_DECO the decode list, W_WFALL the decoder waterfall strip, dgview.c) */
 /* fonts: Nunito anti-aliased (tools/fontgen.py: the first seven, same order) + the 7-segment digits of 0.8I as an option */
 enum { F_SMALL, F_LABEL, F_BIG, F_DIGL, F_DIGM, F_DIGS, F_HUGE, F_SEGL, F_SEGM, F_SEGS, F_N };
 /* theme colour slots */
 enum { K_BG, K_TEXT, K_DIM, K_LINE, K_ACCENT, K_CYAN, K_KEY, K_KEYB, K_SCOPE, K_WF, K_HZ, K_BARBG, K_FILL, K_SHADE, K_SEL, K_WFHI, K_KEYON, K_CUR, K_TXWARN, K_TXOFF, K_N };   /* (K_CUR, v08: the current value of a choice list; 20261219 K_TXWARN / K_TXOFF: the main frequency outside the amateur bands / where TX is not possible) */
 #define UI_NONE  (-1)                      /* colour: not drawn */
 #define UI_RGB   0x10000                   /* colour: UI_RGB | rgb565 = a literal colour */
-enum { SC_MAIN, SC_SCOPE, SC_ANALOG, SC_DUAL, SC_BAND, SC_MENU, SC_XVTR, SC_FREQ, SC_GROUP, SC_EDIT, SC_CHOICE, SC_POPUP, SC_FUNC, SC_MPOP, SC_DIGI, SC_KBD, SC_MODE, SC_FIL, SC_DGMODE, SC_DGSUB, SC_DGIMG, SC_FDV, SC_N };   /* (20261218: SC_FDV the FreeDV screen, fdview.c) */   /* (20261218: SC_DGIMG the picture view of SSTV / WEFAX, dgview.c) */   /* (20261218: SC_MODE / SC_FIL the mode and filter pickers of home screen B) */   /* (M3: SC_DIGI the decoder screen, dgview.c; 20261216v04: SC_KBD the keyboard of the text fields, menu.c) */
+enum { SC_MAIN, SC_SCOPE, SC_ANALOG, SC_DUAL, SC_BAND, SC_MENU, SC_XVTR, SC_FREQ, SC_GROUP, SC_EDIT, SC_CHOICE, SC_POPUP, SC_FUNC, SC_MPOP, SC_DIGI, SC_KBD, SC_MODE, SC_FIL, SC_DGMODE, SC_DGSUB, SC_DGIMG, SC_FDV, SC_APRS, SC_MAP, SC_N };   /* (20261219 merge: SC_APRS / SC_MAP the APRS screens, aprsview.c) */   /* (20261218: SC_FDV the FreeDV screen, fdview.c) */   /* (20261218: SC_DGIMG the picture view of SSTV / WEFAX, dgview.c) */   /* (20261218: SC_MODE / SC_FIL the mode and filter pickers of home screen B) */   /* (M3: SC_DIGI the decoder screen, dgview.c; 20261216v04: SC_KBD the keyboard of the text fields, menu.c) */
 /* (SC_POPUP is not a screen: the knob popup's layout, drawn over the screen shown; v24: SC_FUNC = the FUNCTION key's tiles, SC_MPOP =
  * the MULTI pop-up - not a screen either: drawn over the screen shown like the knob popup) */
 #define UI_MAXW 56                          /* widgets a screen */
@@ -115,7 +115,7 @@ enum { A_NONE, A_MENU, A_SCREEN, A_BACK, A_MODE_NEXT, A_MODE_PREV, A_FIL_NEXT, A
        A_ENTRY_DEL, A_ENTRY_CLR, A_ENTRY_UNIT, A_ENTRY_ENTER, A_MENU_PREV, A_MENU_NEXT, A_XVTR_PREV, A_XVTR_NEXT, A_THEME_NEXT,
        A_HOME_NEXT, A_NA, A_FREQ_ENTRY, A_GROUP_OPEN, A_EDIT_DEC, A_EDIT_INC, A_EDIT_OK, A_EDIT_CANCEL, A_EDIT_LEFT, A_EDIT_RIGHT,
        A_CFG_SAVE, A_XVTR_EDIT, A_SCOPE_SPEED, A_TUNE, A_FUNC, A_QUICK, A_FN_GO, A_MPOP, A_DG_MODE, A_DG_BAND, A_DG_CLR, A_DG_TIME,
-       A_KBD_KEY, A_KBD_SHIFT, A_KBD_DEL, A_KBD_PAGE, A_KBD_SPACE, A_KBD_SHOW, A_SHEET, A_MODE_SET, A_FIL_SET, A_DG_SET, A_DG_SUB, A_DG_PAGE, A_FDV, A_N };   /* (A_TUNE v12: the carrier key; v24: FUNCTION / QUICK / MULTI; v04: A_KBD_* the keyboard, menu.c) */
+       A_KBD_KEY, A_KBD_SHIFT, A_KBD_DEL, A_KBD_PAGE, A_KBD_SPACE, A_KBD_SHOW, A_SHEET, A_MODE_SET, A_FIL_SET, A_DG_SET, A_DG_SUB, A_DG_PAGE, A_FDV, A_APRS, A_N };   /* (A_TUNE v12: the carrier key; v24: FUNCTION / QUICK / MULTI; v04: A_KBD_* the keyboard, menu.c) */
 /* binds */
 enum { B_NONE, B_TEXT, B_MODE, B_MODE_SUB, B_FILTER, B_FIL_SUB, B_AGC, B_PAMP, B_FLAGS, B_VD, B_UTC, B_RX, B_VFO, B_VFO_SUB, B_STEP, B_RIT,
        B_BAND, B_INFO, B_METER_VALUE, B_METER_NAME, B_FREQ_MAIN, B_FREQ_SUB, B_SCOPE_LO, B_SCOPE_HDR, B_SCOPE_HI, B_PAGE, B_ENTRY,
@@ -123,7 +123,7 @@ enum { B_NONE, B_TEXT, B_MODE, B_MODE_SUB, B_FILTER, B_FIL_SUB, B_AGC, B_PAMP, B
        B_HOME, B_MSG, B_SMETER, B_MUTE, B_NB, B_NR, B_PRE, B_ATT, B_SCOPE_ON, B_3D, B_NIGHT, B_ON, B_SELBAND,
        B_MENU_TILE, B_MENU_PATH, B_EDIT_NAME, B_EDIT_VALUE, B_EDIT_HELP, B_SAVED, B_DSP_OWN, B_VDPA, B_IIN, B_KNOB, B_POP_NAME, B_POP_VALUE, B_POP_LEVEL, B_TX,
        B_FN_TILE, B_MPOP_TITLE, B_MPOP_NAME, B_MPOP_VALUE, B_DG_MODE, B_DG_FREQ, B_DG_INFO, B_DG_UTC,
-       B_KBD_KEY, B_KBD_TEXT, B_KBD_COUNT, B_KBD_SHIFT, B_KBD_PAGE, B_KBD_SHOW, B_FILW, B_BATT, B_TXPWR, B_SCOPE_TICK, B_MODETILE, B_FILTILE, B_BANDSHEET, B_VFOIND, B_DGTILE, B_DGSUB, B_XVTR_TXD, B_DGPAGE, B_FDV, B_N };   /* (B_VD = "vin": the DC jack; B_VDPA = "vd": the PA supply; v04: B_KBD_* the keyboard, menu.c) */
+       B_KBD_KEY, B_KBD_TEXT, B_KBD_COUNT, B_KBD_SHIFT, B_KBD_PAGE, B_KBD_SHOW, B_FILW, B_BATT, B_TXPWR, B_SCOPE_TICK, B_MODETILE, B_FILTILE, B_BANDSHEET, B_VFOIND, B_DGTILE, B_DGSUB, B_XVTR_TXD, B_DGPAGE, B_FDV, B_APRS, B_N };   /* (B_VD = "vin": the DC jack; B_VDPA = "vd": the PA supply; v04: B_KBD_* the keyboard, menu.c) */
 
 /* the renderer (m_radio_view.c) */
 void ui_draw_widget(const struct uiw *w, int full);  /* full: whatever it showed before */

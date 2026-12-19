@@ -338,7 +338,7 @@ enum o705_charge { O705_CHG_OFF = 0, O705_CHG_IDLE, O705_CHG_WAIT, O705_CHG_PRE,
 #define O705_PWH_SENSE  0x0040u     /* BTVIN and BTSENC disagree */
 #define O705_PWH_CHIP   0x0080u     /* charger does not answer / wrong id / fault */
 #define O705_PWH_CHGOK  0x0100u     /* CHG_OK low although a source is there */
-struct o705_gps        { uint8_t fix; uint8_t sats; uint16_t rsv; uint32_t unix_s; int32_t lat_e7, lon_e7; } __attribute__((packed));
+struct o705_gps        { uint8_t fix; uint8_t sats; uint16_t course_deg; uint32_t unix_s; int32_t lat_e7, lon_e7; uint16_t speed_kmh10; int16_t alt_m; } __attribute__((packed));   /* 20261218: EV_GPS once a second while the receiver has a position (fix 0 = lost); course 0xFFFF = unknown */
 struct o705_boot       { int16_t confirm_result; uint8_t settings_src; uint8_t sd; uint32_t bl_version; uint32_t start_ms; char bl_text[32]; } __attribute__((packed));
 
 _Static_assert(sizeof(struct o705_hdr) == 8, "o705_hdr");
@@ -516,5 +516,43 @@ static inline int o705_tx_freq_class(uint32_t hz, int air_unlocked)   /* O705_TX
     if (hz < 30000u || hz > 470000000u || o705_notxf_of(hz) || (!air_unlocked && o705_air_of(hz))) return O705_TXC_NONE;
     return o705_ham_of(hz) >= 0 ? O705_TXC_HAM : O705_TXC_OUTSIDE;
 }
+/* ---- 20261218 (API 0.9 addition: APRS / D-PRS; generic for FreeDV and any CPU-made transmit signal): the TRANSMIT SAMPLE STREAM (docs/API.md 22).
+ * STREAM_OPEN { kind O705_STREAM_TX_AUDIO, ring_id O705_RING_TXA, format O705_TXA_FMT_*, rate 8000 | 12000 | 16000 | 24000 | 48000 }
+ * (EINVAL otherwise; ESTATE while keyed): the ring at O705_TXA_AREA is reset (head = tail = eos = 0) and, until STREAM_CLOSE(O705_RING_TXA),
+ * EVERY key-up in a voice mode (USB / LSB / AM / FM and the data modes) takes its modulation from this ring instead of the microphone:
+ *   O705_TXA_FMT_AUDIO   int16 PCM = the AUDIO of the mode's normal modulator (IF-DSP 7E 02 01 00: DCR_PLAY L, unity: 32767 = full
+ *                        drive = the microphone path's full scale; SSB / AM / FM filters, pre-emphasis and limits of the mode apply)
+ *   O705_TXA_FMT_FMFREQ  int16 = the instantaneous FREQUENCY in Hz (FM only, else the key-up is refused EDENIED / STATE): the RT-core
+ *                        integrates it into the FM baseband z = 0.37733 exp(j phi) (the IF-DSP's own FM carrier level, so the RF power is the
+ *                        TX power setting) sent as IQ (7E 02 02 00: limiter and RF ramp only) - DC coupled, exact deviation: AFSK, GMSK, FSK.
+ * Producer = the application (writes data[head % n], then head; eos = 1 after the last sample of a transmission), consumer = the RT-core
+ * (tail, played, underruns). Rates below 48 kS/s are interpolated linearly. Underrun rule: an empty ring while keyed sends silence
+ * (AUDIO 0, FMFREQ 0 Hz = the plain carrier) and counts underruns; an empty ring with eos set UN-KEYS (EV_TX_STATE back to ARMED,
+ * reason 0): a burst (a packet) ends by itself. Every transmit gate applies unchanged (txenable, the inhibits, time-out, lease, ...).
+ * The ring keeps its content across STREAM_OPEN only if the format and rate are the same and keep=1 (o705_stream_open.rsv bit 0). */
+#define O705_RING_TXA       3u
+#define O705_TXA_AREA       0x20580000u
+#define O705_TXA_MAGIC      0x41545837u     /* "7XTA" */
+#define O705_TXA_FMT_AUDIO  1u
+#define O705_TXA_FMT_FMFREQ 2u
+#define O705_TXA_SAMPLES    65536u          /* int16 slots (1.37 s at 48 kS/s, 8.2 s at 8 kS/s) */
+struct o705_txaring {
+    uint32_t magic, fmt, rate, n;
+    volatile uint32_t head, eos;            /* application */
+    volatile uint32_t tail, played, underruns, keyed, sets, restarts;   /* RT-core: keyed = 1 while it streams to the IF-DSP */
+    uint32_t rsv[4];
+    /* int16_t data[n] follows */
+};
+_Static_assert(sizeof(struct o705_txaring) == 64, "o705_txaring");
+#define O705_TXA_DATA(r) ((int16_t *)((uint8_t *)(r) + sizeof(struct o705_txaring)))
+/* RECEIVE audio from the CPU to the speaker / phones (FreeDV RX, a decoded-voice player): STREAM_OPEN kind O705_STREAM_RX_AUDIO,
+ * ring_id O705_RING_RXA - RESERVED, answered ENOTIMPL in this release (docs/API.md 22.3 has the planned contract: int16 8 kS/s
+ * into DCR_PLAY L (the IF-DSP's playback slot), the demodulated audio muted while it plays) */
+#define O705_RING_RXA       4u
+#define O705_RXA_AREA       0x205B0000u     /* (reserved: 64 KiB; after the TXA ring, which ends at 0x205A0040) */
+/* application scratch (20261218): uncached RAM nobody else uses - the application's big buffers (the map tile cache, app/map.c) */
+#define O705_APP_AREA       0x2064C000u
+#define O705_APP_AREA_BYTES 0x000B4000u     /* up to 0x20700000 (the decoder arena) */
+_Static_assert(O705_APP_AREA >= O705_IQ_AREA + O705_IQ_AREA_BYTES, "the application scratch after the IQ ring");
 
 #endif

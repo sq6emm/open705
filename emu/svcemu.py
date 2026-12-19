@@ -653,6 +653,32 @@ class Machine:
         if hasattr(gic, "injected"): gic.injected += 1
         self.pc = LOAD + 0x18
 
+    # -------- Thumb IT blocks across a chunk boundary (20261219)
+    # Unicorn can stop a count-limited chunk INSIDE an IT block, but its CPSR read does not carry the IT state: emu_start then
+    # resumes the rest of the block unconditionally (seen: libgcc __aeabi_dmul's ittte ne, resumed after its 2nd instruction,
+    # took the denormal path for two normal operands and looped forever: fw-time dcf77 watchdog resets at random times). The state
+    # is recomputed from the code (the IT instruction behind the PC) and written back with the CPSR, which Unicorn honours, so the
+    # next chunk, an IRQ entry (SPSR) and its return all see it, as on the real core.
+    def _it_fix(self):
+        uc = self.uc
+        cpsr = uc.reg_read(UC_ARM_REG_CPSR)
+        if not cpsr & 0x20 or cpsr & 0x0600FC00: return
+        pc = self.pc & ~1
+        try: back = self.mem(pc - 18, 18)
+        except Exception: return
+        hw = lambda a: back[a - (pc - 18)] | back[a - (pc - 18) + 1] << 8
+        for p in range(pc - 2, pc - 19, -2):
+            h = hw(p)
+            if (h & 0xFF00) != 0xBF00 or not h & 0xF: continue
+            it = h & 0xFF; n = 4 - ((h & 0xF) & -(h & 0xF)).bit_length() + 1      # block length: 4 - trailing zeros of the mask
+            a, k = p + 2, 0
+            while a < pc and k < n:
+                a += 4 if (hw(a) >> 11) in (0x1D, 0x1E, 0x1F) else 2; k += 1
+            if a != pc or k >= n or k == 0: continue
+            for _ in range(k): it = 0 if (it & 7) == 0 else (it & 0xE0) | ((it << 1) & 0x1F)
+            if it: uc.reg_write(UC_ARM_REG_CPSR, cpsr | (it & 3) << 25 | (it >> 2) << 10)
+            return
+
     # -------- run
     def run(self, until=None, max_seconds=600, max_insns=None, chunk=400000):
         import time
@@ -672,6 +698,7 @@ class Machine:
                     self.violation("UcError %s" % e); return "error"
             done += chunk
             self.pc = uc.reg_read(UC_ARM_REG_PC)
+            self._it_fix()
             if self.xip_sticky and self._evict_due: self._evict_now()
             if self.pending_exc is not None: self._inject()
             if self.reset_event: return "reset:" + self.reset_event

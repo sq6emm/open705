@@ -32,6 +32,7 @@ void gps_poll(void);                        /* main loop: power on / off as utc_
 int  gps_stat(char *o, int cap);            /* one short line: off / starting / searching, n sats / fix 3D, n sats */
 int  gps_describe(char *o, int cap);        /* console lines */
 int  gps_fix_locator(char loc[7]);          /* 20261218: 1 = a valid fix, loc = its 6-character locator AA00aa (spot.c, mygrid=auto) */
+void gps_ev_poll(void);                     /* 20261218 (API 0.9 addition): EV_GPS once a second (APRS) */
 extern uint32_t gps_lat_ms;                /* receiver delay from the UTC second to the first byte of its sentence burst (0: not measured) */
 
 /* ---- ntp.c: SNTP client over the WLAN station */

@@ -3344,3 +3344,49 @@ other agent's; this goes into the next image).
 - Resident 76 % (1 597 960 B); .fwm 2 112 633 B.
 - Suites on 20261218v55: fw-dec3 6/6, fw-jtty 3/3, fw-dec 13/13, fw-digi 35/35, fw-ui 13/13 (after the goldens), fw-input 11/11,
   fw-boot 11/11, fw-mod 9/9 (after list / clients), fw-settings 11/11.
+## 2026-12-18: fw 20261218v35 - APRS + D-PRS receive / transmit, offline OpenStreetMap maps (docs/APRS.md)
+
+- APRS receive: the IQ stream (12 kS/s, the whole FM channel) -> FM discriminator + Bell 202 AFSK demodulator + HDLC + AX.25 on the
+  CPU (main/firmware/dg/aprs_*.c); parser for positions (uncompressed / compressed / Mic-E / with time), objects, items, status,
+  messages / acks, weather, NMEA; station list with distance / bearing (fixed position or EV_GPS), messages to my call stored and acked.
+- APRS transmit (off by default; MENU > APRS > Transmit + TX enable): beacons (BCN, every N min, smart beaconing), messages with 3
+  tries until the ack, acks. NEW generic transmit path: the RT-core's transmit sample stream (rtcore/txa.c, docs/API.md 22): the CPU's
+  samples over DCR_PLAY into the IF-DSP (`7E 02 01 00` audio / `7E 02 02 00` FM baseband IQ), un-key at the end of the samples; every
+  TX gate unchanged. Ready for FreeDV (audio format for SSB); the receive-audio stream is reserved (API 22.2, needs an IF-DSP word).
+- D-PRS: D-STAR GMSK modem + header FEC + slow data on the CPU (dg/dstar.c), receive into the same list, D-PRS beacon transmit
+  (GMSK through the same stream). No voice. Not yet checked against an ICOM radio in DV.
+- Maps: tools/maps/mkmap.sh (one command, Docker: osmium + a pure-Python renderer) makes \OPEN705\MAPS\MAP.PAK from a Geofabrik
+  extract; the MAP screen (MPAD held): tiles from the card, markers, drag / zoom / arrows / ME, tap = details; works without a pack.
+- New suites: fw-aprs (emulator: RX of 8 packet types + noise, TX on the DCR_PLAY wire decoded = the expected frame, loopback,
+  message ack, TX gates, D-PRS RX / TX loopback, map goldens, screens, the map tool), fw-aprs-host (host modem / parser / D-STAR),
+  fw-aprs-ref (multimon-ng decodes the firmware's AFSK, also as captured from the emulated wire).
+- Not on the radio yet (TX ban tonight): the first real APRS beacon (into the Siglent / a dummy load first) and an off-air RX check
+  on 144.800.
+- Found, not fixed (not APRS code): fw-time/dcf77 hangs the main loop at 106.9 s with this build (watchdog reset; base e5ca00d
+  passes, and so do builds with a few bytes more or less code): the stack is dg_poll -> dg_lf_poll -> digi_dcf77_step (make_fix:
+  `(int64_t)(c + 0.5)` in softfp = the soft-float libgcc __fixdfdi / __fixunsdfdi) -> __aeabi_dmul spinning in its denormal
+  normalisation loop (Thumb `it eq` loop). Timing / layout dependent; on the radio it would be a watchdog reset during a DCF77 sync.
+  Suggested: do the conversion without libgcc (int64 from two float halves) or build digi_dcf77.c with the double conversion in VFP.
+- FreeDV PCM paths (rtcore/apath.h of the FreeDV branch) implemented on the transmit stream: TX audio (+6 dB, joins a running voice
+  transmission, closes at the un-key; fw-aprs/apath_tx); microphone to the CPU and CPU audio to the speaker need IF-DSP words that
+  25U does not have (docs/API.md 22.7: proposed 7E 0B / 7E 0C).
+
+## 2026-12-19: fw 20261218v56 - APRS / D-PRS / map merged; an emulator IT-block fix; FREQ + MODE in one RT-core pass
+
+- Merge of acfca99 via int-aprs: APRS 1200 (RX / TX path via txa.c / apath.c, resident), D-PRS, the offline map (MAP.PAK), screens
+  SC_APRS 22 / SC_MAP 23 (after SC_FDV), the MENU group APRS. APRS stays resident: ~54 KB code (aprs, aprs_db / dg / modem / parse,
+  dstar, map, aprsview) = 2.6 % of the image, and its beacon / digipeater / message state runs in the background while any screen is
+  shown - a module would have to stay loaded all the time APRS is on. (Its picture parts, map.o + aprsview.o ~10 KB, are a later
+  candidate.) fw-aprs: the screen checks by name (uirig SC + APRS, MAP) instead of the branch's numbers; goldens aprs_list,
+  aprs_details, aprs_msgs, aprs_map, aprs_map_nopack, menu (APRS group) regenerated on purpose (the common key-row style, looked at).
+- Emulator fix (emu/svcemu.py _it_fix): Unicorn can stop a chunk INSIDE a Thumb IT block, but its CPSR read lacks the IT state, so
+  the rest of the block ran unconditionally. Seen in libgcc __aeabi_dmul (ittte ne) called by the DCF77 decoder: the denormal path for
+  two normal operands, an endless loop, watchdog reset at random times (fw-time dcf77 failed on v53 and v55, passed on v54). The IT
+  state is recomputed from the code and written back with the CPSR (Unicorn honours it). Not a firmware bug.
+- Fix (regression from v48, found by bisection): RT-core port_poll ended its pass after every SET_FREQ, so a SET_FREQ + SET_MODE pair
+  (time lf, ...) got an EV_STATE in between with the new frequency and the OLD mode, and the app took the old mode back ("tuned away":
+  fw-time lf_session). Now still one retune a pass, but the other commands after it go in the same pass.
+- Resident 77 % (1 611 756 B); .fwm 2 124 921 B.
+- Suites on 20261218v56: fw-aprs 10/10, fw-aprs-host, fw-digi 35/35, fw-ui 13/13 (scope_3d_multi regenerated: 3D phase), fw-input
+  11/11, fw-settings 11/11, fw-boot 11/11, fw-api 8/8, fw-tx 50/50, fw-fdv 13/13, fw-time 10/10, fw-state 6/6, fw-mod 9/9, fw-rx
+  18/18, fw-civ 16/16, rel-policy (inst-policy 533 checks).

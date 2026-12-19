@@ -37,13 +37,17 @@ RT    += rtcore/spot.c rtcore/rbn.c          # (20261219: rbn.c the RBN telnet p
 RT    += rtcore/imgsave.c
 # 20261219: the module manager (docs/MODULES.md): loadable modules from the module directory in the flash (main/modules)
 RT    += rtcore/mod.c
-# 20261218: FreeDV (docs/FREEDV.md): the PCM-path interface rtcore/apath.h (its stub until the real paths are merged), the screen app/fdview.c,
-# the glue main/firmware/fdv (softfp + NEON, rules at the end) and the codec2 port main/codec2 (libcodec2.a, main/codec2/codec2.mk)
-RT    += rtcore/apath_stub.c
+# 20261218 (API 0.9 + 20261218): the transmit sample stream (CPU samples -> DCR_PLAY -> the IF-DSP's modulator: APRS, D-PRS, FreeDV) and
+# rtcore/apath.c, the PCM paths of rtcore/apath.h (20261219 merge: the real TX path replaces FreeDV's apath_stub.c; RX play / mute still no-ops)
+RT    += rtcore/txa.c rtcore/apath.c
+# 20261218: FreeDV (docs/FREEDV.md): the screen app/fdview.c, the glue main/firmware/fdv; the engine + codec2 are module FDV
 APP   += app/fdview.c
+# 20261218: APRS / D-PRS / the offline maps (app/aprs*.c, app/map.c; dg/aprs*.c, dg/dstar.c)
+APP   += app/aprs.c app/aprsview.c app/map.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
 # 20261219: the CW skimmer's resident glue (rows, the cheap classic channels); the neural reader itself is module CWNN
 DGOBJS += $(B)/dg/cwnn_rows.o $(B)/dg/cwnn_skim.o
+DGOBJS += $(B)/dg/aprs_modem.o $(B)/dg/aprs_parse.o $(B)/dg/aprs_db.o $(B)/dg/aprs_dg.o $(B)/dg/dstar.o   # (20261218: APRS / D-PRS)
 # 20261218: the continuous text / data decoders (dg/dg_dec.c + dg/dec_*.c; host tests dg/test/run.sh)
 DGOBJS += $(B)/dg/dg_dec.o $(B)/dg/dg_dec_util.o $(patsubst dg/%.c,$(B)/dg/%.o,$(wildcard dg/dec_*.c))
 # 20261218: the own stream decoders of the DIGI screen (dg/dgx.h: RTTY, NAVTEX, ACARS, PSK31, SSTV)
@@ -59,7 +63,7 @@ CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -f
 all: boundary imgcheck $(B)/fw.bin $(B)/fw_full.bin vfpcheck sizecheck
 # static layer check (PRODUCT_FW_PLAN 2.4): app/ includes only api/ headers and its own, and uses no register macros
 boundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' app/*.c app/*.h | grep -vE '"(app\.h|ui\.h|api\.h|o705api\.h|ui_fonts\.h|ui_builtin\.h|dg\.h|fdv\.h)"|<std(int|arg)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' app/*.c app/*.h | grep -vE '"(app\.h|ui\.h|api\.h|o705api\.h|ui_fonts\.h|ui_builtin\.h|dg\.h|fdv\.h|aprs\.h|dstar\.h|map\.h)"|<std(int|arg)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' app/*.c app/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: app/ reaches past main/firmware/api:"; echo "$$bad"; exit 1; fi
 $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h)
@@ -126,7 +130,7 @@ $(DGOBJS): $(B)/dg/%.o: dg/%.c $(wildcard dg/*.h api/*.h ../digi/include/*.h)
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DGFLAGS) -c $< -o $@
 # main/firmware/dg includes only api/ + main/digi/ headers and its own (dg.h, dg_priv.h); app/ may include dg.h (boundary rule above)
 dgboundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|dg_dec\.h|dgx\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h|cwnn[a-z_]*\.h|mod\.h|js8_mod\.h|jtty_mod\.h)"|<(stdint|stdarg|stddef|string|arm_neon)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' dg/*.c dg/*.h | grep -vE '"(dg\.h|dg_priv\.h|dg_dec\.h|dgx\.h|api\.h|o705api\.h|ring\.h|digi[a-z0-9_]*\.h|cwnn[a-z_]*\.h|mod\.h|js8_mod\.h|jtty_mod\.h|aprs\.h|dstar\.h)"|<(stdint|stdarg|stddef|string|arm_neon)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' dg/*.c dg/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: main/firmware/dg reaches past api/ + main/digi/:"; echo "$$bad"; exit 1; fi
 boundary: dgboundary

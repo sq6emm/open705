@@ -21,6 +21,7 @@ tile   g11   359 128 111 44 bind=menu.tile:11 tap=group.open:11
 tile   g12   8   178 111 44 bind=menu.tile:12 tap=group.open:12
 tile   g13   125 178 111 44 bind=menu.tile:13 tap=group.open:13
 tile   g14   242 178 111 44 bind=menu.tile:14 tap=group.open:14
+tile   g15   359 178 111 44 bind=menu.tile:15 tap=group.open:15
 key    k1     8   226 72 44 text=BACK tap=back
 key    k2     86  226 72 44 text=SAVE tap=cfg.save
 key    k3     164 226 72 44 text=THEME tap=theme.next

@@ -30,6 +30,9 @@ It also has digital-mode decoders on board, a touch UI, WLAN, USB and Bluetooth.
   for the CPU audio paths ([`docs/FREEDV.md`](docs/FREEDV.md)).
 - **Spot reporting** over WLAN: decodes to PSKReporter, WSPR decodes to WSPRnet (MENU > Spots; call entered by hand,
   locator from GPS or entered by hand; off by default).
+- **APRS and D-PRS:** receive and transmit (AFSK 1200 / D-STAR GMSK slow data, no D-STAR voice): station list with distance and
+  bearing, messages with acks, beacons (manual, timed, smart beaconing), and an offline map from OpenStreetMap data on the SD card
+  (MPAD key; maps made with tools/maps/mkmap.sh; docs/APRS.md). Transmit off by default.
 - **Clock:** UTC from GPS, NTP over WLAN, or the DCF77 and e-CzasPL time signals (MENU > Time).
 - **Display:** a minimal home screen. It shows the frequency up to 999 GHz above a colour 3D waterfall. The mode and
   filter chips show the current values, and tapping a chip opens its menu. The S-meter reads in S units.
