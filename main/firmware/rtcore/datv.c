@@ -102,6 +102,7 @@ static void level(const uint32_t *w, unsigned nwords)       /* mean |I| of a chu
     if (D.mode == 3) { const int8_t *b = (const int8_t *)w; for (unsigned i = 0; i < nwords * 4u; i += 16) { int v = b[i]; D.lvl_sum += (uint32_t)(v < 0 ? -v : v); D.lvl_n++; } }
     else { const int16_t *b = (const int16_t *)w; for (unsigned i = 0; i < nwords * 2u; i += 16) { int v = b[i]; D.lvl_sum += (uint32_t)(v < 0 ? -v : v); D.lvl_n++; } }
 }
+static uint8_t datv_agc_off;                  /* `datv agc off`: the FPGA gain stays where it is */
 static void agc(uint32_t now)
 {
     uint32_t target = D.mode == 3 ? 20u : 5000u, m;
@@ -126,7 +127,7 @@ void datv_poll(void)
         level(buf, n * wpf);
         now = ms_now();
     } while (now - t0 < DATV_SLICE_MS);
-    agc(ms_now());
+    if (!datv_agc_off) agc(ms_now());
 }
 
 static int f10(float v) { return (int)(v * 10.0f + (v < 0 ? -0.5f : 0.5f)); }
@@ -157,6 +158,7 @@ int datv_console(const char *args, char *o, int cap)
     }
     if (!strcmp(args, "stop")) { datv_close(); return snprintf_(o, cap, "datv: stopped"); }
     if (!strncmp(args, "video", 5)) return vplay_console(args + 5, o, cap);       /* 20261219: the picture player (rtcore/vplay.c) */
+    if (!strcmp(args, "agc off") || !strcmp(args, "agc on")) { datv_agc_off = args[5] == 'f'; return snprintf_(o, cap, "datv: AGC %s (FPGA gain %u)", datv_agc_off ? "off" : "on", D.gain); }
     /* memory source (tests; later a file): `datv mem <mode 1..3> <symbols/s> <rate>` starts it, `datv feed <hex address> <pairs>`
      * gives the receiver that many I, Q pairs (int8 in mode 3, else int16) from RAM - at most 4096 a call (a main loop step) */
     if (!strncmp(args, "mem", 3)) {

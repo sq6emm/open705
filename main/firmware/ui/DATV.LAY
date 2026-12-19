@@ -1,0 +1,21 @@
+# (20261219) DATV receive with pictures (app/datvview.c, docs/DATV_VIDEO.md): the header (DATV, the dial, the service name + provider from
+# the SDT, the lock), the picture (a deco widget with rows=301 = the decoded H.264 picture, letterboxed, the aspect kept; the reason
+# when there is none), the status line (symbol rate, code rate, MER, input BER, packets, the video format, pictures/s, the decoder's
+# CPU share) and the keys. Entering starts the DVB-S receiver (wide IQ stream) + the picture player, leaving stops both.
+# SR = the next symbol rate (33 / 66 / 125 / 250 kS/s; held = the previous), FEC = the next code rate (auto, 1/2 .. 7/8; held =
+# the previous): the receiver restarts on it. FREQ = the frequency entry (the receiver follows the dial).
+screen DATV
+label  hdr    4   0  58 22 text=DATV fg=accent tap=back font=small
+label  frq    64  0  122 22 bind=datv.freq tap=freq.entry font=small
+label  svc    186 0  200 22 bind=datv.svc fg=dim font=small
+label  lck    386 0  90 22 bind=datv.lock align=r font=small
+sep    s1     0   22 480 1
+deco   pic    0   23 480 199 rows=301
+label  st     0   222 480 15 bind=datv.stat fg=accent font=small
+sep    s3     0   237 480 1
+key    k1     4   238 75 32 text=BACK tap=back
+key    k2     83  238 75 32 text= bind=datv.sr tap=datv.sr hold=datv.sr:-1
+key    k3     162 238 75 32 text= bind=datv.fec tap=datv.fec hold=datv.fec:-1
+key    k4     241 238 75 32 text=FREQ tap=freq.entry
+key    k5     320 238 75 32 text= bind=datv.info tap=datv.info
+key    k6     399 238 77 32 text=MENU tap=menu

@@ -277,7 +277,7 @@ is in the middle; 437.000 MHz is on the edge.
 | Transmit 250..500 kS/s | needs the symbol shaper in the FPGA (section 4b item 4) |
 | Linearity for QPSK with roll-off 0.35 (not constant envelope, 3..5 dB peak to average [E]) | IMD3 -29 dBc measured on HF means shoulders of about -25..-30 dBc [E]; decodable, neighbours see it. The analog ALC holds the peaks at the set point (release of seconds), so average power is PEP minus the peak-to-average ratio: about 3..5 W from 10 W PEP [E]. Not measured on 2 m / 70 cm, never tried with a continuous wide signal: first tests at the lowest power into the Siglent, watching THML |
 | Where the modem runs | main CPU (built). The FPGA has no room in the standard image (97 %). The SHARC uses about a quarter of its frame time for the receiver but does not see the wide samples in its core (they pass its pins) |
-| Video on the 480x272 screen | not built, not benchmarked. H.264 at about QVGA / CIF, 10..25 fps is plausible at 30..70 % of the CPU [E, scaled from one report, `docs/DATV_FEASIBILITY.md` 4.4]: only together with 125 kS/s or less. H.265 (what most stations send): no. The useful first step is the transport stream sent on to a phone / PC player (UDP over the WLAN, 0.1..0.5 Mbit/s) |
+| Video on the 480x272 screen | **built (20261219, docs/DATV_VIDEO.md)**: H.264 (libavcodec, all profiles, 8 bit) on the DATV screen; 320x240 15 fps = 16 % of the CPU, 352x288 25 fps = 33 % [sim]; supported with 125 kS/s. H.265 / MPEG-2: not decoded; no audio |
 | QO-100 | only as the 70 cm / 2 m IF of a transverter: the same answers as above for the IF signal |
 
 ### 7.3 What is missing for DATV on the air

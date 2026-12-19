@@ -8,7 +8,7 @@
 #include "ui_builtin.h"
 
 struct uiscr ui_scr[SC_N];
-const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG" };
+const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "DATV" };
 int ui_cur = SC_MAIN, ui_home = SC_MAIN, rad_theme, rad_uiset = 1;
 uint16_t ui_pal[K_N];
 char ui_err[160];
@@ -29,7 +29,7 @@ static const char *const act_name[A_N] = { "none", "menu", "screen", "back", "mo
     "entry.digit", "entry.dot", "entry.del", "entry.clr", "entry.unit", "entry.enter", "menu.prev", "menu.next", "xvtr.prev", "xvtr.next",
     "theme.next", "home.next", "na", "freq.entry", "group.open", "edit.dec", "edit.inc", "edit.ok", "edit.cancel", "edit.left", "edit.right",
     "cfg.save", "xvtr.edit", "scope.speed", "tune", "function", "quick", "fn.go", "multi", "dg.mode", "dg.band", "dg.clr", "dg.time",
-    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set", "dg.sub", "dg.page" };
+    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set", "dg.sub", "dg.page", "datv.sr", "datv.fec", "datv.info" };
 static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", "filter", "filter.sub", "agc", "pamp", "flags", "vin", "utc",
     "rx", "vfo", "vfo.sub", "step", "rit", "band", "info", "meter.value", "meter.name", "freq.main", "freq.sub", "scope.lo", "scope.hdr",
     "scope.hi", "page", "entry", "entry.tune", "xvtr.name", "xvtr.rf", "xvtr.if", "xvtr.lo", "xvtr.err", "xvtr.tx", "xvtr.pwr", "xvtr.n",
@@ -37,7 +37,7 @@ static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", 
     "menu.tile", "menu.path", "edit.name", "edit.value", "edit.help", "saved", "dsp.own", "vd", "iin", "knob", "pop.name", "pop.value", "pop.level", "tx",
     "fn.tile", "mpop.title", "mpop.name", "mpop.value", "dg.mode", "dg.freq", "dg.info", "dg.utc",
     "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show",
-    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page" };
+    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "datv.freq", "datv.svc", "datv.lock", "datv.sr", "datv.fec", "datv.info", "datv.stat" };
 const char *ui_action_name(int a) { return a >= 0 && a < A_N ? act_name[a] : "?"; }
 
 uint16_t ui_col(int32_t c) { return c & UI_RGB ? (uint16_t)c : c >= 0 && c < K_N ? ui_pal[c] : ui_pal[K_BG]; }
@@ -155,7 +155,7 @@ static int parse_layout(const char *t, struct uiscr *s, char *err, int cap)
                 if ((x = find((const char *const[]){ "l", "c", "r" }, 3, val)) < 0) { snprintf_(err, cap, "line %d: align l|c|r", no); return -1; }
                 w->align = (uint8_t)x;
             } else if (streq(tok[k], "rows") || streq(tok[k], "spec")) {
-                if (num(val, &x) || x < 1 || x > 300) { snprintf_(err, cap, "line %d: bad %s", no, tok[k]); return -1; }
+                if (num(val, &x) || x < 1 || x > 301) { snprintf_(err, cap, "line %d: bad %s", no, tok[k]); return -1; }   /* (deco rows=300: the SSTV / WEFAX picture; 20261219 rows=301: the DATV picture) */
                 w->rows = (int16_t)x;
             } else if (streq(tok[k], "style")) {
                 if (streq(val, "ctx")) w->flags |= UIF_CTX; else if (streq(val, "chip")) w->flags |= UIF_CHIP; else if (streq(val, "groups")) w->flags |= UIF_GROUPS;
@@ -270,6 +270,7 @@ void ui_go(int s)
         }
     }
     if (from_dg != s) dgv_screen(from_dg, s);                       /* M3: the decoder starts / stops with the DIGI screen (dgview.c) */
+    if (from_dg != s) datv_screen(from_dg, s);                      /* 20261219: the DATV receiver starts / stops with its screen (datvview.c) */
     rad_view = s == SC_SCOPE;
     rad_overlay = s == SC_BAND ? 1 : s == SC_MENU ? 2 : s == SC_FREQ ? 3 : s == SC_XVTR ? 4 : s == SC_GROUP ? 5 : s == SC_EDIT ? 6 : s == SC_CHOICE ? 7 : s == SC_FUNC ? 8 : s == SC_KBD ? 9 : s == SC_MODE ? 10 : s == SC_FIL ? 11 : s == SC_DGMODE || s == SC_DGSUB ? 12 : 0;   /* (v24: FUNCTION 8: the dial does not tune there; v04: the keyboard 9) */
     if (s == SC_FUNC) rad_sel = 0;
@@ -488,6 +489,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
     case B_SAVED: snprintf_(o, cap, "%s", set_dirty ? "changed - SAVE or leave the menu" : "saved"); return set_dirty;
     case B_HOME: snprintf_(o, cap, "%s", ui_scr_name[ui_home]); return 0;
     case B_DG_MODE: case B_DG_FREQ: case B_DG_INFO: case B_DG_UTC: case B_DGTILE: case B_DGSUB: case B_DGPAGE: return dgv_bind(b, arg, o, cap);  /* M3 (dgview.c) */
+    case B_DATV_FREQ: case B_DATV_SVC: case B_DATV_LOCK: case B_DATV_SR: case B_DATV_FEC: case B_DATV_INFO: case B_DATV_STAT: return datv_bind(b, arg, o, cap);   /* 20261219 (datvview.c) */
     case B_KBD_KEY: case B_KBD_TEXT: case B_KBD_COUNT: case B_KBD_SHIFT: case B_KBD_PAGE: case B_KBD_SHOW: return kbd_bind(b, arg, o, cap);   /* v04 (menu.c) */
     case B_FILW: width_text(rad_fil_hz(), o, cap); return 0;                   /* 20261218: the filter chip "2.4k" (always, as the mode chip) */                      /* 20261218: the filter chip "2.4k" */
     case B_TXPWR: snprintf_(o, cap, "RF %d%%", rad_tx_pct); return 0;                       /* the RF power setting (MENU > RF power, %) */
@@ -621,6 +623,7 @@ int ui_action(int a, int arg, int is_long)
     case A_MPOP: rad_mpop_push(); return 1;                         /* v24: the MULTI push */
     case A_FN_GO: rad_fn_go(arg); return 1;                         /* v24: a FUNCTION tile */
     case A_DG_MODE: case A_DG_BAND: case A_DG_CLR: case A_DG_TIME: case A_DG_SET: case A_DG_SUB: case A_DG_PAGE: return dgv_action(a, arg);     /* M3: the DIGI screen (dgview.c) */
+    case A_DATV_SR: case A_DATV_FEC: case A_DATV_INFO: return datv_action(a, arg);    /* 20261219: the DATV screen (datvview.c) */
     case A_KBD_KEY: case A_KBD_SHIFT: case A_KBD_DEL: case A_KBD_PAGE: case A_KBD_SPACE: case A_KBD_SHOW: return kbd_action(a, arg);   /* v04 (menu.c) */
     case A_EDIT_DEC: set_edit_step(-1); rad_ui_mark(); return 1;
     case A_EDIT_INC: set_edit_step(1); rad_ui_mark(); return 1;

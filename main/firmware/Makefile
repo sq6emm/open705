@@ -22,7 +22,7 @@ PRB   := ../probes/common/lcd.c ../probes/common/rails.c ../probes/panel/touch.c
 RT    += rtcore/iq.c rtcore/iqw.c rtcore/datv.c rtcore/utc.c rtcore/mmu.c
 # 20261219 (docs/DATV_VIDEO.md): the DATV picture player + the deflate decoder of the video module (main/h264/h264.mk: the module, the coroutine)
 RT    += rtcore/vplay.c rtcore/inflate.c
-APP   += app/dgview.c app/timesync.c app/xvtr.c
+APP   += app/dgview.c app/timesync.c app/xvtr.c app/datvview.c
 # M4 (docs/M4_PLAN.md, rtcore/ext.h): external API sessions + lease + TX ownership, CI-V engine (the USB composite: usbcon.c / usbcdc.c)
 RT    += rtcore/extport.c rtcore/civ.c rtcore/usbcdc.c
 # API 0.9 (20261218): split, RIT / dTX, XFC - the VFO pair beside the receiver (docs/API.md 19)

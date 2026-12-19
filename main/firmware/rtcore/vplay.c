@@ -190,7 +190,7 @@ void vplay_get(struct o705_datv *d)
     d->fps10 = (uint16_t)P.fps10; d->pics = P.pics; d->dropped = P.dropped; d->skipped = P.skipped_drop;
     d->cpu_pct = (uint8_t)P.cpu_pct; d->backlog_pct = (uint8_t)((P.rh - P.rt) * 100u / VPLAY_RING); d->skip_level = P.skip;
     d->heap_peak = s.heap_peak; d->heap_total = s.heap_total; d->pic_seq = P.pic_seq;
-    memcpy(d->why, P.why, sizeof d->why);
+    memcpy(d->why, P.why[0] ? P.why : s.why, sizeof d->why); d->why[sizeof d->why - 1] = 0;   /* (the player's reason, else the decoder's: "out of memory", "not 8-bit 4:2:0") */
 }
 int vplay_draw(uint16_t *fb, int stride, int x, int y, int w, int h)
 {
@@ -214,6 +214,17 @@ int vplay_console(const char *a, char *o, int cap)
         if (!P.on || ad < 0x20000000u || ad + np * 188u > 0x20A00000u) return snprintf_(o, cap, "datv video: ts: refused (player off, or not RAM)");
         for (uint32_t i = 0; i < np; i++) ts_push(&TS, (const uint8_t *)ad + i * 188u);
         return snprintf_(o, cap, "datv video: ts: %u packets, backlog %u bytes", np, P.rh - P.rt);
+    }
+    if (!strncmp(a, "draw ", 5)) {                  /* (tests) `datv video draw <hex address> <w> <h>`: the last picture letterboxed into w x h pixels there */
+        const char *q = a + 5; uint32_t ad = 0, w = 0, h = 0;
+        while (*q == ' ') q++;
+        for (;; q++) { unsigned c = (unsigned char)*q, v = c >= '0' && c <= '9' ? c - '0' : (c | 32u) >= 'a' && (c | 32u) <= 'f' ? (c | 32u) - 'a' + 10u : 16u; if (v > 15u) break; ad = ad << 4 | v; }
+        while (*q == ' ') q++;
+        while (*q >= '0' && *q <= '9') w = w * 10u + (uint32_t)(*q++ - '0');
+        while (*q == ' ') q++;
+        while (*q >= '0' && *q <= '9') h = h * 10u + (uint32_t)(*q++ - '0');
+        if (ad < 0x20000000u || !w || !h || w > 1024u || ad + w * h * 2u > 0x20A00000u) return snprintf_(o, cap, "datv video: draw: refused");
+        return snprintf_(o, cap, "datv video: draw: %s", vplay_draw((uint16_t *)ad, (int)w, 0, 0, (int)w, (int)h) ? "drawn" : "no picture");
     }
     if (!strcmp(a, "flush")) {                      /* (tests) end of a recorded stream: the pictures held for reordering come out */
         if (P.api && P.state >= O705_DATV_V_WAIT && !P.busy) P.api->flush();

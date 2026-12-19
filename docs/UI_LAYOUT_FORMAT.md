@@ -73,7 +73,7 @@ screen MAIN                                   (optional; the file name decides t
 | `font=` | 0.8K, Nunito anti-aliased (below): `small` 11 px, `label` 14 px, `big` 19 px, `huge` 34 px, `dig_l` / `dig_m` / `dig_s` frequency digits 62 / 30 / 20 px (aliases `digits_xl` / `digits_m` / `digits_s`); `seg_l` / `seg_m` / `seg_s` = the 7-segment digits of 0.8I (optional) |
 | `fg=`, `bg=`, `bd=` | a theme colour name, `#RRGGBB`, or `none` |
 | `align=` | `l`, `c`, `r` |
-| `rows=` | list: rows; `spec=` scope: spectrum height |
+| `rows=` | list: rows (1..301; a `deco` with rows=300 is the SSTV / WEFAX picture, rows=301 the DATV picture, 20261219); `spec=` scope: spectrum height |
 | `style=ctx` | key: the context key |
 | `style=chip` / `groups` / `stack` / `3d` / `fil` | 20261218, home screen B: `chip` a value chip (key) or sheet tile (tile), radius 6, the selected one accent on shade; `groups` a `freq` at 1 Hz in groups of three, 52 px below 1 GHz / 44 px from 1 GHz, Hz group 34 / 28 px dim, the digits left of the kHz group amber - its `tap=` acts there, the kHz / Hz digits set the step; `stack` a `meter` as its value (S units only) over a 72 px bar; `3d` a `scope` that is always the 3D surface, the tuned frequency a marked column; `fil` a filter tile with its pass band to scale |
 

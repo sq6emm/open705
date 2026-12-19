@@ -1,9 +1,9 @@
 /* vdec.h - H.264 video decoding for open705 DATV: a thin layer over the trimmed libavcodec of main/h264/ffmpeg (FFmpeg 7.1.3,
- * the H.264 decoder and parser only; main/h264/PROVENANCE.md). GPL-3.0-or-later.
+ * the H.264 decoder only; main/h264/PROVENANCE.md). GPL-3.0-or-later.
  *
- * Feed it the bytes of the video elementary stream (Annex B, as the PES packets of a transport stream carry it, any split): the
- * H.264 parser cuts access units, the decoder decodes them and every picture ready for display goes to the callback as
- * YUV 4:2:0 planes (8 bit). All memory comes from the heap given to vd_open (main/h264/vlibc.c); nothing else is allocated.
+ * Feed it the bytes of the video PES packets (Annex B; one PES packet = one access unit, marked with VD_FEED_START): the decoder
+ * decodes each packet when the next one starts and every picture ready for display goes to the callback as YUV 4:2:0 planes (8 bit).
+ * All memory comes from the heap given to vd_open (main/h264/vlibc.c); nothing else is allocated.
  *
  * The decoder is slow next to a main loop pass (a QVGA picture is millions of instructions): vd_row_hook is called after every
  * row of macroblocks it has decoded (libavcodec's draw_horiz_band), which is where the firmware switches back to its main loop

@@ -63,7 +63,6 @@ int vd_open(void *heap, size_t bytes, vd_pic_cb cb, void *user)
     V.c->draw_horiz_band = band;
     V.c->slice_flags = SLICE_FLAG_CODED_ORDER | SLICE_FLAG_ALLOW_FIELD;
     V.c->get_format = get_format;
-    V.c->flags2 |= AV_CODEC_FLAG2_CHUNKS;            /* (an access unit split over PES packets is put together by the decoder) */
     V.c->flags2 |= AV_CODEC_FLAG2_SHOW_ALL;          /* joining a stream on an intra refresh (avc2ts: IDR every 4 s): show it building up */
     V.c->thread_count = 1;
     if (avcodec_open2(V.c, codec, 0) < 0) { vd_close(); return -1; }
@@ -121,8 +120,9 @@ static void decode_au(const uint8_t *d, int n)
     }
 }
 /* No H.264 parser: a transport stream already cuts the stream into PES packets, one access unit each in practice (ffmpeg's muxer,
- * avc2ts); a PES packet is decoded when the next one starts. An access unit split over several PES packets still decodes
- * (AV_CODEC_FLAG2_CHUNKS) as long as no NAL unit is split. The parser would cost ~110 kB of heap (its own SPS / PPS copies). */
+ * avc2ts); a PES packet is decoded when the next one starts, as one whole access unit. (AV_CODEC_FLAG2_CHUNKS would join access
+ * units split over PES packets, but after a damaged one it never finds the next frame start again: every later slice is refused
+ * with "Frame num change". Whole packets keep the damage to one picture.) The parser would cost ~110 kB of heap (its own SPS / PPS). */
 static void decode_pending(void)
 {
     if (V.pn) decode_au(V.pb, (int)V.pn);

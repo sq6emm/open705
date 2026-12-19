@@ -23,6 +23,7 @@
 volatile int main_loop_running;             /* read by the emulation rig: the main loop has started */
 uint32_t main_loop_t0;
 uint32_t app_poll_us, app_poll_us_max;       /* v09: one pass of the application (its drawing), microseconds (console `scope ui`, tests) */
+uint32_t main_pass_us_max;                  /* 20261219: the longest whole main-loop pass, microseconds (tests write 0 to start a measurement) */
 
 static void loop_pass(void)
 {
@@ -83,10 +84,12 @@ void fw_entry(uint32_t r0)
     log_printf("main loop: running, splash until the receiver runs (RX starts after confirm, home screen then)");
     main_loop_t0 = ms_now(); main_loop_running = 1;              /* (after the line: the rig stops at the flag) */
     for (;;) {
+        uint32_t pass_c0 = ccnt_read();
         loop_pass();
         { extern int app_paused; if (!app_paused) { uint32_t p0 = rt_prof_begin(RT_P_APP), c0 = ccnt_read(); app_poll(); app_poll_us = (ccnt_read() - c0) / (CPU_HZ / 1000000u); if (app_poll_us > app_poll_us_max) app_poll_us_max = app_poll_us; rt_prof_end(RT_P_APP, p0); } }
         tx_ka_hook();                       /* 20261216v01: the FD 31 keep-alive if due between the long participants (keyed only; tx.c) */
         { extern void dg_poll_guarded(void); uint32_t p0 = rt_prof_begin(RT_P_DG); dg_poll_guarded(); rt_prof_end(RT_P_DG, p0); }   /* M3: the decoders (a CPU fault inside them: rtcore/fault.c drops their state only); (main/firmware/dg, softfp + NEON): IQ ring -> digi, step(budget), results */
         tx_ka_hook();
+        { uint32_t us = (ccnt_read() - pass_c0) / (CPU_HZ / 1000000u); if (us > main_pass_us_max) main_pass_us_max = us; }   /* 20261219: the longest main-loop pass (tests: the DATV player must not stall it) */
     }
 }

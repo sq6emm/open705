@@ -22,7 +22,7 @@ src() {   # $1 size, $2 fps
 ts() {    # $1 name, $2 size, $3 fps, $4 muxrate, $5.. x264 options
   n=$1; sz=$2; fps=$3; mux=$4; shift 4
   ffmpeg -v error -y -f lavfi -i "$(src $sz $fps)" -f rawvideo "$O/${n}_src.yuv"
-  ffmpeg -v error -y -f lavfi -i "$(src $sz $fps)" -c:v libx264 "$@" -an \
+  ffmpeg -v error -y -f lavfi -i "$(src $sz $fps)" -c:v libx264 -threads 1 "$@" -an \
     -f mpegts -mpegts_pmt_start_pid 4095 -mpegts_start_pid 256 -mpegts_service_id 1 -mpegts_original_network_id 1 -mpegts_transport_stream_id 1 \
     -metadata service_name=SQ6EMM -metadata service_provider=Portsdown_4 -muxrate "$mux" -pcr_period 100 "$O/$n.ts"
   ffmpeg -v error -y -i "$O/$n.ts" -f rawvideo -pix_fmt yuv420p "$O/${n}_dec.yuv"
@@ -33,3 +33,8 @@ ts b 352x288 25 307200 -profile:v high -preset veryfast -tune zerolatency -g 25 
 ts c 320x240 15 172800 -profile:v baseline -preset veryfast -tune zerolatency -g 15 -b:v 100k -maxrate 110k -bufsize 110k
 ts d 320x240 15 172800 -profile:v high -preset medium -g 15 -b:v 100k -maxrate 110k -bufsize 110k -x264-params bframes=2:ref=2
 ts e 352x288 25 307200 -profile:v high -preset medium -g 25 -b:v 180k -maxrate 200k -bufsize 200k
+# the IQ capture of stream a for the real-time chain test: DVB-S 125 kS/s rate 3/4 at 192 kS/s int16, Es/N0 10 dB, 1 s of null
+# packets first, the carrier off 3.5 .. 4.0 s (main/datv/test/ts2iq.c, built here with the container's gcc)
+gcc -O2 -std=gnu11 -fno-math-errno -ffp-contract=off -Imain/datv main/datv/test/ts2iq.c main/datv/dvbs_tx.c main/datv/dvbs_fec.c main/datv/dvbs_rx.c -lm -o "$O/ts2iq"
+"$O/ts2iq" "$O/a.ts" "$O/a_125k_r34.raw" 192000 125000 2 16 10 1.0 3.5 0.5
+touch "$O/.done"
