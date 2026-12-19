@@ -3080,3 +3080,19 @@ other agent's; this goes into the next image).
   chosen. fw-input keys_touch (RED before: FM FIL1 after USB FIL1).
 - Suites on the merged build: fw-state, fw-settings, fw-input, fw-ui, fw-boot, fw-rx, fw-civ (11/11), fw-digi, fw-wlan, fw-power,
   fw-console, fw-api, fw-tx 43/43, fw-time. Emulator :8099 and the owner's radio on fw 20261218v31 1cff8c4dc884.
+
+## 2026-12-18: fw 20261218v39 (branch work) - PMR446 screen, FM tones, receive tone squelch (docs/PMR.md)
+
+- PMR446 screen (MODE sheet > PMR): 16 channels, FM-N, channel by the main dial and MULTI, CTCSS 1-38 / DCS 83 codes N / I per
+  channel, scan with a busy-stop, squelch presets, S-meter, RX / BUSY / TX, EXIT back with the state of before. Stored keys
+  pmrch (lazy), pmrtones, pmrsql.
+- Legal rule (coordinator): PMR446 is RECEIVE ONLY. The RT-core refuses every TX source on 446.000 .. 446.200 MHz (O705_TXR_BAND,
+  "TX blocked: PMR446 - MENU > Receiver > PMR446 TX to unlock (not legal with this radio in the EU)"). MENU > Receiver > PMR446 TX
+  (pmrtx -> RT-core txpmr) unlocks it at 5 % (0.5 W) with a warning at every key-up.
+- FM TONE / TSQL / DTCS for repeaters (MENU > FM tones), sent as the RT-core keys txtone / rxtone (word 61 + word 00 bits 20 / 19 at
+  the FM key-up; IF-DSP 7E 0B for the receive tone squelch). EV_STATE O705_ST_TSQL / O705_ST_TONE from the class-A word.
+- Tests (RED first): fw-tx pmr_block / pmr_unlock / pmr_app / pmr_rxtone, fw-input pmr_screen, fw-state pmr_keys, fw-ui pmr (golden),
+  fw-rx guard (7E 0B). Not on the radio.
+- IF-DSP 25Y (product, dsp_trxconv; 130928 bytes, crc32 13d561be) / 25Z (dsp_trx) = 25U / 25V + the receive tone squelch 7E 0B
+  (dsp/src/tone.inc): CTCSS opens in 170..335 ms, closes in 340..525 ms, rejects the neighbour tones; DCS opens in about 430 ms,
+  closes in about 450 ms, N / I; about +20 instructions a frame on average, about 200 in the worst frame. 25U stays as delivered.

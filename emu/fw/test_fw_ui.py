@@ -126,7 +126,7 @@ def t_scope():
     the screen's MAIN key k6 = scope.3d) with its 12 history lines full (2 lines a second); back to MAIN by M.SCOPE; goldens
     scope_2d, scope_3d"""
     s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
-    U.key(s, U.K_MSCOPE); s.run_for(10.5)
+    U.key(s, U.K_MSCOPE); s.run_for(11.0)                           # (20261218v39: 11.0 s, was 10.5 - with the longer IF-DSP image 25Y the 90th waterfall row came inside the 0.3 s stability window)
     r = U.rows(s)
     ok(U.screen(s) == "SCOPE" and s.u32("rad_view") == 1 and r[3] == "BAND USB FILTER SPAN MAIN" and r[2] == "SPAN 48 kHz . 2D . REF 0 dB", "SCOPE: %s rows %r" % (U.screen(s), r[:4]), bad)
     d0 = s.u32("rad_scope_drawn"); s.run_for(0.5)
@@ -446,6 +446,24 @@ def t_kbd():
     U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); U.key(s, U.K_EXIT)
     common(s, bad)
     return dict(passed=not bad, bad=bad, goldens=res, xvtr_name=name, emu_s=round(s.m.t() - t0, 1))
+
+
+@test
+def t_pmr():
+    """20261218: the PMR446 screen (PMR.LAY, app/pmr.c, docs/PMR.md) from the MODE sheet's PMR tile: channel 3 with CTCSS 11 (97.4 Hz), the
+    RX / TSQL state, the S-meter, the receive-only note (golden pmr; the message line masked: it changes with the time)"""
+    s = U.session(settle=4.0); bad = []; res = {}; t0 = s.m.t()
+    U.tap(s, *U.MAIN_MODE); U.tap(s, *U.MODE_TILE[11], after=0.8)
+    ok(U.screen(s) == "PMR", "PMR tile: %s" % U.screen(s), bad)
+    U.dial(s, 2, after=0.5)
+    for _ in range(11): U.tap(s, *U.PMR_KEY[4], after=0.15)
+    s.run_for(MSG_GONE)
+    ok(U.row(s, 0) == "PMR CH 3 446.03125 MHz" and U.row(s, 1) == "CTCSS 11 (97.4 Hz)", "PMR rows %r %r" % (U.row(s, 0), U.row(s, 1)), bad)
+    golden(s, "pmr", bad, res, mask=((8, 178, 464, 18),))
+    U.key(s, U.K_EXIT)
+    ok(U.screen(s) == "MAIN", "EXIT: %s" % U.screen(s), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
 
 
 if __name__ == "__main__":

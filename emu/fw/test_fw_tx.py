@@ -1758,6 +1758,163 @@ def t_split_breakin():
     return bad
 
 
+# ---------------------------------------------------------------- 20261218 PMR446 (docs/PMR.md): the RT-core's TX gate (rtcore/tx.c pmr_gate)
+PMR1, PMR16 = 446006250, 446193750                  # channel 1 / 16 (446.00625 + (n - 1) x 12.5 kHz)
+PMR_WHY = "TX blocked: PMR446"
+
+
+def pmr_session():
+    s, p = session(stations=((PMR1 + 3000, -90.0),)); enable(p)
+    p.call(F.SET_FREQ, F.freq(PMR1)); p.call(F.SET_MODE, F.mode(API_MODE["FM"], 2)); s.run_for(0.4)
+    return s, p
+
+
+def pmr_tune(s):
+    """console `tx tune 1` (a TUNE carrier from the console): (console text, keyed)"""
+    import test_fw_console as C
+    if not getattr(s, "con_up", False): C.connect(s); s.con_up = True
+    t = C.cmd(s, "tx tune 1"); s.run_for(0.1); k = sctxs(s)
+    s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.3)
+    return t, k
+
+
+@test
+def t_pmr_block():
+    """PMR446 (16 channels 446.00625 .. 446.19375 MHz) is licence-free in the EU only for type-approved handhelds with an integral antenna,
+    <= 0.5 W ERP - not this radio. With txpmr=0 (the default) every TX source is refused on 446.000 .. 446.200 MHz with O705_TXR_BAND and the
+    reason "TX blocked: PMR446 - MENU > Receiver > PMR446 TX to unlock (not legal with this radio in the EU)": TX_ARM (FM and TUNE), the
+    console's `tx tune`, a PTT after an ARM made outside (the dial moved onto a channel while armed), split with the TX VFO on a channel;
+    446.300 / 445.900 MHz (no PMR channel) key; SETTINGS_GET txpmr = 0"""
+    s, p = pmr_session(); bad = []
+    st, d, ans = p.call(F.SETTINGS_GET, F.setting("txpmr"))
+    ok(st == F.OK and any(b"txpmr=0" in e[2] for e in p.events if e[0] == 0x8027), "txpmr after power-on: %s" % st, bad)
+    for hz in (PMR1, PMR16, 446000000, 446200000, 446100000):
+        p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.3)
+        st, d, _ = arm(p, hz, hz, 100, API_MODE["FM"]); ok(st == F.EDENIED and d == TXR["BAND"], "%d Hz: ARM FM %s detail %s (want EDENIED / BAND)" % (hz, st, d), bad)
+        st, d, _ = arm(p, hz, hz, 100); ok(st == F.EDENIED and d == TXR["BAND"], "%d Hz: ARM TUNE %s detail %s" % (hz, st, d), bad)
+        ok(not sctxs(s) and not bit23_words(s), "%d Hz: keyed" % hz, bad)
+    lg = s.ram_log()
+    ok(PMR_WHY in lg and "MENU > Receiver > PMR446 TX" in lg and "not legal with this radio in the EU" in lg,
+       "the reason in the log: %s" % [l for l in lg.splitlines() if "ARM refused" in l][-1:], bad)
+    p.call(F.SET_FREQ, F.freq(PMR1)); s.run_for(0.3)
+    t, k = pmr_tune(s)
+    ok(not k and PMR_WHY in t, "console tx tune on PMR CH1: keyed %s, %r" % (k, t[-200:]), bad)
+    p.call(F.SET_FREQ, F.freq(446300000)); s.run_for(0.3)
+    st, d, _ = arm(p, 446300000, 446300000, 50, API_MODE["FM"]); ok(st == F.OK, "446.300 MHz: ARM %s %s" % (st, d), bad)
+    p.call(F.SET_FREQ, F.freq(PMR1 + 12500)); s.run_for(0.3)
+    st, d, _ = ptt(p, 1); ok(st == F.EDENIED and d == TXR["BAND"] and not sctxs(s), "armed at 446.300, dial on CH2: PTT %s %s keyed %s" % (st, d, sctxs(s)), bad)
+    p.call(F.TX_ABORT); s.run_for(0.2)
+    p.call(F.SET_FREQ, F.freq(145500000)); p.call(F.SET_FREQ, F.freq(PMR16, vfo=1)); vop(p, "SPLIT", 1); s.run_for(0.3)
+    st, d, _ = arm(p, 144000000, 146000000, 50, API_MODE["FM"]); ok(st == F.EDENIED and d == TXR["BAND"], "split, TX VFO on CH16: ARM %s %s" % (st, d), bad)
+    vop(p, "SPLIT", 0); s.run_for(0.2)
+    for hz in (446300000, 445900000):
+        p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.3)
+        t, k = pmr_tune(s)
+        ok(k and PMR_WHY not in t, "%d Hz (no PMR channel): tx tune keyed %s %r" % (hz, k, t[-160:]), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_pmr_unlock():
+    """txpmr=1 (MENU > Receiver > PMR446 TX, the operator's own decision): PMR446 keys, the power capped at 5 % (0.5 W of 10 W) whatever is
+    armed (100 % asked: "power 5 %" in the key-up line), EV_TX_STATE flags with O705_TXF_PMR (4) at every key-up, the log's WARNING line;
+    the tone of `txtone` goes with every FM key: c885 = word 61 index 8 (88.5 Hz in ICOM's table) + word 00 bit 20 (CTCSS) in the key
+    words, d023n = word 61 0x013 + bit 19 (DTCS), d023i = 0x213 (bit 9 inverts); txtone=0 = neither; bad tones refused;
+    446.300 MHz keys at the asked power without the PMR flag; txpmr=0 again = blocked"""
+    s, p = pmr_session(); bad = []; b = s.board
+    ok(p.call(F.SETTINGS_PUT, F.setting("txpmr=1"))[0] == F.OK, "txpmr=1", bad)
+    def key(tone, hz=PMR1, pct=100):
+        ok(p.call(F.SETTINGS_PUT, F.setting("txtone=" + tone))[0] == F.OK, "txtone=%s" % tone, bad)
+        p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.3); p.drain(); p.events.clear()
+        st, d, _ = arm(p, hz, hz, pct, API_MODE["FM"])
+        n = len(b.dspfpga.words)
+        st2, d2, _ = ptt(p, 1); s.run_for(0.05)
+        keyed = sctxs(s); s.run_for(0.2); fl = i32(s, "rad_tx_flags") if i32(s, "rad_tx_st") == 2 else None
+        ws = [w for w in b.dspfpga.words[n:] if w not in (0x80000000, 0xFFFFFFFF)]
+        kw = [w for w in ws if w >> 24 == 0 and w & 0x800000]
+        w61 = [w for w in ws if w >> 24 == 0x61]
+        ptt(p, 0); s.run_for(0.4); p.drain()
+        flags = [fl] if fl is not None else []
+        on = [l for l in s.ram_log().splitlines() if "tx: ON %d Hz" % hz in l]
+        return dict(arm=(st, d), ptt=(st2, d2), keyed=keyed, kw=kw, w61=w61, flags=flags, on=on[-1] if on else "")
+    r = key("0")
+    ok(r["keyed"] and "power 5 %" in r["on"], "CH1 txpmr=1 100 %% asked: keyed %s %s %s, %r" % (r["keyed"], r["arm"], r["ptt"], r["on"]), bad)
+    ok(r["flags"] and all(f & 4 for f in r["flags"]), "CH1: EV_TX_STATE flags %s (want bit 2 = O705_TXF_PMR)" % r["flags"], bad)
+    ok(r["kw"] and not any(w & 0x180000 for w in r["kw"]), "txtone=0: key words %s (no bit 20 / 19)" % hx(r["kw"]), bad)
+    wl = [l for l in s.ram_log().splitlines() if "tx: WARNING %d Hz" % PMR1 in l]
+    ok(wl and "PMR446" in wl[-1], "the PMR warning in the log: %s" % wl[-1:], bad)
+    for tone, w61, bit in (("c885", 0x61080000, 0x100000), ("d023n", 0x61000013, 0x080000), ("d023i", 0x61000213, 0x080000), ("c670", 0x61000000, 0x100000), ("c2503", 0x61310000, 0x100000), ("c1500", 0x61180000, 0x100000)):
+        r = key(tone)
+        ok(r["keyed"] and r["w61"] and r["w61"][-1] == w61, "%s: word 61 %s (want %08x)" % (tone, hx(r["w61"]), w61), bad)
+        ok(r["kw"] and all(w & 0x180000 == bit for w in r["kw"]), "%s: key words %s (want bit %06x)" % (tone, hx(r["kw"]), bit), bad)
+    for bad_tone in ("c886", "d028n", "d023x", "x", "c"):
+        ok(p.call(F.SETTINGS_PUT, F.setting("txtone=" + bad_tone))[0] != F.OK, "txtone=%s taken" % bad_tone, bad)
+    r = key("0", hz=446300000, pct=40)
+    ok(r["keyed"] and "power 40 %" in r["on"] and r["flags"] and not any(f & 4 for f in r["flags"]), "446.300 MHz: %r flags %s" % (r["on"], r["flags"]), bad)
+    ok(p.call(F.SETTINGS_PUT, F.setting("txpmr=0"))[0] == F.OK, "txpmr=0", bad)
+    p.call(F.SET_FREQ, F.freq(PMR16)); s.run_for(0.3)
+    st, d, _ = arm(p, PMR16, PMR16, 10, API_MODE["FM"]); ok(st == F.EDENIED and d == TXR["BAND"], "txpmr=0 again: ARM %s %s" % (st, d), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_pmr_app():
+    """the application on a PMR channel (SCOPE's TX key, TX enabled): txpmr=0 = "TX disabled: PMR446 (MENU > Receiver)" and nothing keyed;
+    MENU > Receiver > PMR446 TX on (pmrtx, the application sends txpmr=1): the TX key keys at 5 % with RF power 100 %, the key-up says
+    "PMR446 0.5 W: not legal in the EU" (rad_tx_flags bit 2, the info line while ON); the key again = receive"""
+    import uirig as U
+    s, p = pmr_session(); bad = []
+    U.key(s, U.K_MSCOPE)
+    s.m.uc.mem_write(s.syms["rad_tx_pct"], struct.pack("<i", 100))
+    U.tap(s, 454, 11, after=1.0)
+    ok(uicstr(s, "rad_msg") == "TX disabled: PMR446 (MENU > Receiver)" and not sctxs(s), "TX key, txpmr=0: msg %r keyed %s" % (uicstr(s, "rad_msg"), sctxs(s)), bad)
+    s.m.call("rad_txpmr_set", 1); s.run_for(0.4)
+    U.tap(s, 454, 11, after=0.2)
+    t0 = s.m.t()
+    s.m.run(until=lambda: (sctxs(s) and i32(s, "rad_tx_st") == 2) or s.m.t() - t0 > 3.0, chunk=20000, max_seconds=600)
+    s.run_for(0.3)
+    on = [l for l in s.ram_log().splitlines() if "tx: ON %d Hz" % PMR1 in l]
+    ok(sctxs(s) and i32(s, "rad_tx_flags") & 4 and uicstr(s, "rad_msg") == "PMR446 0.5 W: not legal in the EU" and on and "power 5 %" in on[-1],
+       "unlocked: keyed %s flags %d msg %r %s" % (sctxs(s), i32(s, "rad_tx_flags"), uicstr(s, "rad_msg"), on[-1:]), bad)
+    U.tap(s, 454, 11, after=0.8)
+    ok(not sctxs(s), "TX key again: still keyed", bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_pmr_rxtone():
+    """the receive tone squelch (IF-DSP 7E 0B, dsp/CONTRACT.md): rxtone=c885 sends 7E 0B 10 08 (kind 1 CTCSS, ICOM index 8), d023n 7E 0B 20 13,
+    d754i 7E 0B 31 EC, 0 = 7E 0B 00 00; EV_STATE flags O705_ST_TSQL (0x0800) while a tone is set in FM, O705_ST_TONE (0x1000) once the
+    IF-DSP's class-A word says the tone is heard (bit 9); SETTINGS_GET rxtone gives it back; a bad tone is refused"""
+    s, p = pmr_session(); bad = []; b = s.board; sh = b.dspfpga.sharc
+    tone_ok = [0]; p0 = sh.poll
+    def poll():
+        if sh.state == "running": sh.replies.append(0xA0000100 | (0x200 if tone_ok[0] else 0) | 0x12)
+        return p0()
+    sh.poll = poll
+    def w7e0b(): return [w for w in b.dspfpga.words if w >> 16 == 0x7E0B]
+    def flags(): return rxrig.app_state(s)["flags"]          # (EV_STATE goes to the application: its model of the state)
+    for tone, want in (("c885", 0x7E0B1008), ("d023n", 0x7E0B2013), ("d754i", 0x7E0B31EC), ("0", 0x7E0B0000), ("c2503", 0x7E0B1031)):
+        ok(p.call(F.SETTINGS_PUT, F.setting("rxtone=" + tone))[0] == F.OK, "rxtone=%s" % tone, bad)
+        s.run_for(0.3)
+        ok(w7e0b() and w7e0b()[-1] == want, "rxtone=%s: 7E 0B words %s (want %08x)" % (tone, hx(w7e0b()[-3:]), want), bad)
+    st, d, _ = p.call(F.SETTINGS_GET, F.setting("rxtone"))
+    ok(any(b"rxtone=c2503" in e[2] for e in p.events if e[0] == 0x8027), "SETTINGS_GET rxtone", bad)
+    p.drain(); p.events.clear(); s.run_for(0.6); p.drain()
+    f = flags(); ok(f is not None and f & 0x0800 and not f & 0x1000, "tone set, not heard: EV_STATE flags %s" % (hex(f) if f is not None else f), bad)
+    tone_ok[0] = 1; p.events.clear(); s.run_for(0.6); p.drain()
+    f = flags(); ok(f is not None and f & 0x1800 == 0x1800, "tone heard: flags %s" % (hex(f) if f is not None else f), bad)
+    p.call(F.SETTINGS_PUT, F.setting("rxtone=0")); p.events.clear(); s.run_for(0.6); p.drain()
+    f = flags(); ok(f is not None and not f & 0x1800, "rxtone=0: flags %s" % (hex(f) if f is not None else f), bad)
+    for bad_tone in ("c886", "d9", "dabcn"):
+        ok(p.call(F.SETTINGS_PUT, F.setting("rxtone=" + bad_tone))[0] != F.OK, "rxtone=%s taken" % bad_tone, bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
 if __name__ == "__main__":
     import json, time
     names = sys.argv[1:] or list(TESTS)

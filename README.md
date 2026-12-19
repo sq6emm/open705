@@ -20,7 +20,11 @@ It also has digital-mode decoders on board, a touch UI, WLAN, USB and Bluetooth.
 ## Features (release v0.4, firmware 20261218v24, bootloader 0.6)
 
 - **Receive and transmit:** SSB, CW (with keyer and break-in), AM, FM and data modes (USB-D: wide filter, AGC fast, NB / NR
-  off, transmit from USB audio only). All bands; transmit at any frequency, with a warning outside the amateur bands.
+  off, transmit from USB audio only). All bands; transmit at any frequency except PMR446 (below), with a warning outside the amateur bands.
+- **PMR446:** a PMR screen (MODE sheet > PMR): 16 channels, CTCSS / DCS per channel with a tone squelch in our IF-DSP, scan with a
+  busy-stop. **Receive only** - licence-free PMR446 is for type-approved handhelds with an integral antenna (<= 0.5 W ERP), not
+  the IC-705: transmit there is blocked (an explicit MENU unlock caps it at 0.5 W, not legal in the EU). FM TONE / TSQL / DTCS for
+  repeaters (MENU > FM tones). docs/PMR.md.
 - **Split, RIT / dTX and XFC**, also over CI-V (WSJT-X "Split Operation: Rig" works).
 - **Built-in digital decoders:** FT8, FT4, WSPR, JT4, Q65 (sub-modes 15A-C, 30A-D, 60A-E), PI4, CW.
 - **Spot reporting** over WLAN: decodes to PSKReporter, WSPR decodes to WSPRnet (MENU > Spots; call entered by hand,

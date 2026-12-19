@@ -174,6 +174,7 @@ static int set_mode(int mode, int fil)
     return 0;
 }
 void rad_mode_set(int mode) { if (mode != rad_mode) set_mode(mode, 0); }      /* M3: the DIGI screen (20261218: USB-D for the decoders) */
+void rad_mode_fil(int mode, int fil) { if (mode != rad_mode || fil != rad_fil) set_mode(mode, fil); }   /* 20261218: the PMR screen (FM FIL2) and its EXIT */
 /* v23: the service console's `freq [<Hz> [mode]]` (overnight bench work without anyone at the front panel). It tunes exactly as the UI does:
  * set_mode (the mode words, the filter kept) and rad_set_freq (O705_MSG_SET_FREQ: the RT-core switches the band, its filters and the
  * settings path; the band stack in RAM; the display is marked for redraw). Any frequency the receiver covers (MIF_F_MIN..MIF_F_MAX) is
@@ -301,6 +302,7 @@ int rad_tx_en, rad_tx_st, rad_tx_reason, rad_tx_pct = 10, rad_tx_tune, rad_tx_sr
 int rad_tx_flags;                           /* v19: EV_TX_STATE flags (O705_TXF_OUTBAND / O705_TXF_NOLPF): the out-of-band warning, never a block */
 const char *rad_tx_warn_text(void)          /* v19: the warning while transmitting outside the standard bands ("" = none) */
 {
+    if (rad_tx_st == 2 && (rad_tx_flags & O705_TXF_PMR)) return "PMR446 0.5 W: not legal in the EU";   /* 20261218 (txpmr=1) */
     if (rad_tx_st != 2 || !(rad_tx_flags & O705_TXF_OUTBAND)) return "";
     return rad_tx_flags & O705_TXF_NOLPF ? "TX POZA PASMEM - brak filtra LPF" : "TX POZA PASMEM";
 }
@@ -312,6 +314,7 @@ const char *rad_tx_reason_text(int r)
     static const char *const t[] = { "-", "not enabled (MENU > Receiver > TX enable)", "outside the ham band", "PLL unlocked", "PA supply low",
                                      "PA temperature", "SWR too high", "PA current", "time-out", "sub-CPU", "lease lost (no heartbeat)", "fault",
                                      "IF-DSP (no TX / TXERR)", "not ready (receiver / mode)", "aborted" };
+    if (r == O705_TXR_BAND && rad_tx_hz >= 446000000u && rad_tx_hz <= 446200000u) return "PMR446 (MENU > Receiver)";   /* 20261218: the RT-core's PMR block */
     return r >= 0 && r < (int)(sizeof t / sizeof t[0]) ? t[r] : "?";
 }
 static int tx_mode_ok(int m) { return m == MIF_LSB || MIF_SSB_USB(m) || m == MIF_CW || m == MIF_CWR || m == MIF_AM || m == MIF_FM; }
@@ -403,6 +406,13 @@ void rad_tx_enable(int on)
     setting_put("txenable=%d", on != 0);
     rad_tx_en = on != 0;                    /* (EV_TX_STATE.ban confirms it) */
     rad_say(on ? "TX enabled (until power-off)" : "TX disabled");
+}
+int rad_sq_open = 1, rad_tsql, rad_tone_ok, rad_txpmr;
+uint32_t rad_meter_n;
+void rad_txpmr_set(int on)                  /* 20261218: MENU > Receiver > PMR446 TX - the RT-core's txpmr (RAM; stored here as pmrtx) */
+{
+    rad_txpmr = on != 0; setting_put("txpmr=%d", rad_txpmr);
+    if (rad_txpmr) rad_say("PMR446 TX ON: 0.5 W - not legal in EU");
 }
 void rad_tx_timeout(int s) { rad_tx_tmo = s; setting_put("txtimeout=%d", s); }
 int rad_mic_gain = 25;                      /* v19: 25 % (word 58 byte 0 = 0x40); 50 % until v18 (the RT-core's MICGAIN_DEF too) */
@@ -1012,6 +1022,7 @@ void radio_state_event(const struct o705_state *s)
     pre_on = (s->flags & (O705_ST_PRE1 | O705_ST_PRE2)) != 0; att_on = (s->flags & O705_ST_ATT) != 0;
     rad_nb = (s->flags & O705_ST_NB) != 0; rad_nr = (s->flags & O705_ST_NR) != 0;
     rad_muted = (s->flags & O705_ST_MUTED) != 0;
+    rad_sq_open = (s->flags & O705_ST_SQL_OPEN) != 0; rad_tsql = (s->flags & O705_ST_TSQL) != 0; rad_tone_ok = (s->flags & O705_ST_TONE) != 0;   /* 20261218 */
     if (on) rad_agc = (s->flags & O705_ST_AGC_MASK) >> 8;     /* (before RX runs the operator's value is the one: sent with RX_START) */
     if (s->rx == O705_RX_FAILED) { static const char *const w[] = { "", "image CRC", "PWRS refused", "FPGA", "IF-DSP", "IF-DSP link", "RF path", "sub-CPU" };
                                    rad_say("RX FAILED: %s", s->why < 8 ? w[s->why] : "?"); }
@@ -1030,6 +1041,7 @@ void radio_meter_event(const struct o705_meter *m)
         if (rad_tx_st != 2) return;                                /* v05: (not ON: no TX meter, no S reading) */
         rad_mval[MT_PO] = m->po_x10w; rad_mval[MT_SWR] = (m->swr_x100 + 5) / 10; rad_mval[MT_ALC] = alc * 100 / 1023; rad_mval[MT_ID] = m->id_ma;
     } else if (rad_tx_st != 2) {
+        rad_meter_n++;                                              /* 20261218: fresh receive readings (the PMR scan waits for two after a channel change) */
         rad_meter.raw = m->s_raw & O705_SM_RAW_MASK; s_ext = (m->s_raw & O705_SM_EXT) != 0; s_le = (m->s_raw & O705_SM_LE) != 0;   /* v13 */
         rad_meter.polls++; dbm10_last = m->dbm_x10; rad_meter_r = MIF_OK;
     }

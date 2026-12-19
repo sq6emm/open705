@@ -21,6 +21,7 @@ PRB   := ../probes/common/lcd.c ../probes/common/rails.c ../probes/panel/touch.c
 # M3 (docs/M3_PLAN.md WP0): IQ stream, UTC, MMU (soft-float rtcore); main/firmware/dg glue + main/digi/ library built softfp + NEON (rules at the end)
 RT    += rtcore/iq.c rtcore/utc.c rtcore/mmu.c
 APP   += app/dgview.c app/timesync.c
+APP   += app/pmr.c
 # M4 (docs/M4_PLAN.md, rtcore/ext.h): external API sessions + lease + TX ownership, CI-V engine (the USB composite: usbcon.c / usbcdc.c)
 RT    += rtcore/extport.c rtcore/civ.c rtcore/usbcdc.c
 # API 0.9 (20261218): split, RIT / dTX, XFC - the VFO pair beside the receiver (docs/API.md 19)
@@ -33,6 +34,7 @@ RT    += rtcore/bt_inc.c rtcore/btsvc.c rtcore/btcfg.c
 RT    += rtcore/gps_inc.c rtcore/ntp.c
 # 20261218: the spot reporter - the radio's own decodes to PSKReporter (UDP) and WSPRnet (HTTP) over the WLAN station
 RT    += rtcore/spot.c
+RT    += rtcore/tone.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))

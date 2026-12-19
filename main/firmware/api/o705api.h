@@ -270,6 +270,8 @@ struct o705_state      { uint8_t rx; uint8_t band_row; uint8_t mode; uint8_t vfo
 #define O705_ST_NR       0x0080u
 #define O705_ST_AGC_MASK 0x0300u    /* enum o705_agc << 8 */
 #define O705_ST_SCOPE    0x0400u    /* scope frames running (M1: not yet) */
+#define O705_ST_TSQL     0x0800u    /* 20261218: receive tone squelch on (rxtone set, FM): the IF-DSP keeps the speaker closed unless the tone / code is heard */
+#define O705_ST_TONE     0x1000u    /* 20261218: the selected CTCSS tone / DCS code is heard (IF-DSP class-A word bit 9) */
 /* 0.9: o705_state.vfo = O705_SV_* bits (was 0 = A): the selected VFO, split, RIT, dTX, XFC and a 3-bit change count of the data that
  * EV_VFO carries (the unselected VFO, the shift): a client that does not take EV_VFO asks SETTINGS_GET "vfo" when the count moved */
 #define O705_SV_B        0x01u      /* VFO B is the selected one (the dial) */
@@ -285,6 +287,8 @@ struct o705_tx_state   { uint8_t state; uint8_t reason; uint8_t ban; uint8_t fla
  * (owner 2026-12-14: transmit unlocked at any frequency the radio tunes; O705_TXR_BAND is no longer given) */
 #define O705_TXF_OUTBAND 0x01u      /* outside the RT-core's table of standard amateur bands (IARU Region 1 + Poland, rtcore/tx.c hamb) */
 #define O705_TXF_NOLPF   0x02u      /* below 1.8 MHz: the radio has no transmit low-pass there (SM p.95) */
+#define O705_TXF_PMR     0x04u      /* 20261218: a PMR446 channel (446.000 .. 446.200 MHz), keyed only with txpmr=1 (O705_TXR_BAND otherwise: the ONE refusal by
+                                     * frequency, docs/PMR.md - licence-free PMR446 is for type-approved handhelds only), the power capped at 5 % */
 /* 0.9: split / RIT / dTX / XFC (rtcore/vfo.c, docs/API.md 19). The RIT and dTX share ONE shift (as stock), -9999..+9999 Hz. */
 struct o705_vfo_op     { uint8_t op; uint8_t v; uint8_t rsv[2]; int32_t val; } __attribute__((packed));
 enum o705_vfo_opcode {

@@ -2936,6 +2936,9 @@ bo_go:
     R5 = 0x200000               # bit 21: the gate
     R5 = R4 AND R5
     IF EQ JUMP bo_dn
+    CALL tn_btg                 # (PMR) and the receive tone squelch (7E 0B, src/tone.inc)
+    COMP(R5, R13)
+    IF EQ JUMP bo_dn
     F7 = 0.0020833333
     F6 = F6 + F7
     F7 = 1.0

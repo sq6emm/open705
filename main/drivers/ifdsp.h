@@ -21,6 +21,7 @@ struct mif_meter {
     uint8_t  noise, noise_valid;            /* FM / AM / DV noise sample (class-1 word with bits 27..26 = 2) */
     uint8_t  gate;                          /* AF gate as sent (word 01 bit 11; filled by the owner) */
     uint32_t polls, replies;
+    uint32_t cla; uint8_t cla_valid;        /* 20261218: the last class-A word (our IF-DSP: FM |frequency|, bit 8 tone squelch on, bit 9 tone / code heard) */
 };
 /* the link's state: read by the owner; written only here, except m.scale / m.gate / m.noise_valid (the owner's meter) */
 struct ifd_link {

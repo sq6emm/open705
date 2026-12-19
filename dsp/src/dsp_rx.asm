@@ -60,7 +60,8 @@
 #                     It also keeps class-0 bits 25 / 15 / 5 in DM(LK_CL0) (side tone, TX envelope, VOX voice)
 #   tx_avox           after the speaker sample is final (F0, preserved): anti-VOX detector, class-0 bit 4 (src/tx.inc)
 #   tone_rx           in the FM discriminator path, F0 = discriminator sample in / out unchanged: class-A word
-#                     0xA00000vv in DM(LK_CLA), DM(LK_CLASEQ) + 1 every 96 frames (src/tone.inc)
+#                     0xA00000vv in DM(LK_CLA), DM(LK_CLASEQ) + 1 every 96 frames (src/tone.inc); (25Y) + the receive tone squelch
+#                     detector of 7E 0B (tn_cmd from ext_cmd, tn_gate in s_neq; clobbers R1..R12, I4 while it is on)
 #   rxf_pre           F0 = xi, F1 = xq (after the word-27 gain) in / out: noise blanker
 #   rxf_agc           F0 = demodulated sample, F1 = detector input (SSB: |y|, AM: the carrier) -> F0 =
 #                     sample after the AGC. DM(DEMOD) = 0 SSB / CW, 1 AM
@@ -654,7 +655,7 @@ s_mix:                          # F0 = audio in front of ICOM's speaker mixer: r
     I2 = REQ + 0x10
     CALL bq3
 s_neq:
-    F5 = DM(MUTET)              # AF gate [I 128ff9]: +1/120 per block (10 ms) up to 1, -1/60 per block (5 ms) down to -0.5; 0 while <= 0
+    CALL tn_gate                # (PMR) F5 = DM(MUTET), 0.0 while the tone squelch (7E 0B, src/tone.inc) holds the gate. AF gate [I 128ff9]: +1/120 per block (10 ms) up to 1, -1/60 per block (5 ms) down to -0.5; 0 while <= 0
     F6 = DM(MUTEG)
     COMP(F5, F13)
     IF EQ JUMP s_gdn
@@ -1058,7 +1059,7 @@ ext_cmd:                        # our extension word 7E 00 .. ..: version / capa
     COMP(R4, R5)
     IF EQ JUMP ext_st
     COMP(R4, R13)
-    IF NE RTS
+    IF NE JUMP tn_cmd            # (PMR) 7E 0B: the receive tone squelch (src/tone.inc; only 7E words other than 00 / 04 get there: no extra cycle for any other word)
     R4 = 0xFE4F0000 | (EXT_VERSION << 8) | 1 | (TX_ENABLE << 1) | (IQ_CAP << 2) | (CONV_ENABLE << 3) | ((C_RECALC & 1) << 4) | 0x20 | ((1 - CONV_ENABLE) << 6) | 0x80 | (TX_ENABLE << 15)
     DM(LK_IDWORD) = R4          # answered like an identity reply: ready at the third frame, HSK0 high
     R4 = 3

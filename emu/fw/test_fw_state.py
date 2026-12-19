@@ -278,6 +278,30 @@ def t_flush_cap():
     return dict(passed=not bad, bad=bad)
 
 
+@test
+def t_pmr_keys():
+    """20261218 (docs/PMR.md): the stored PMR / FM tone keys come back after power-on - pmrtx=1 reaches the RT-core (its RAM txpmr), fmtmode=2
+    (TSQL) fmtone=1000 = txtone and rxtone c1000 in the RT-core, pmrch=7 / pmrsql=40 / pmrtones = the PMR screen's channel, squelch and
+    channel 7's tone (DCS 754I); pmrch is a LAZY key: a PUT changes the RAM text but starts no EEPROM commit"""
+    bad = []
+    halves = E.default_image()
+    tones = ",".join(["0"] * 6 + ["d754i"] + ["0"] * 9)
+    halves[1][0xF400:0xF800] = ts.old_copy("cfgver=1\neeporig=1234abcd\npmrtx=1\nfmtmode=2\nfmtone=1000\npmrch=7\npmrsql=40\npmrtones=%s\n" % tones)
+    s = eep_session(halves=halves)
+    ok(ready(s), "rad_state_ready never set", bad)
+    s.run_for(0.5)
+    got = {k: ts.get(s, k) for k in ("txpmr", "txtone", "rxtone")}
+    ok(got == {"txpmr": "txpmr=1", "txtone": "txtone=c1000", "rxtone": "rxtone=c1000"}, "RT-core keys after power-on: %s" % got, bad)
+    app = (s.u32("pmr_ch"), s.u32("pmr_sql"), s.u32("rad_txpmr"), s.u32("rad_fmt_mode"))
+    ok(app == (7, 40, 1, 2), "application: pmr_ch / pmr_sql / txpmr / fmtmode %s (want 7, 40, 1, 2)" % (app,), bad)
+    ok(s.m.mem(s.syms["pmr_tone"] + 6, 1)[0] == 1 + 38 + 83 + 82, "channel 7 tone index %d (want DCS 754I)" % s.m.mem(s.syms["pmr_tone"] + 6, 1)[0], bad)
+    n0 = s.u32("eep_commit_runs")
+    st = s.port.call(F.SETTINGS_PUT, F.setting("pmrch=9"))[0]; s.run_for(1.5)
+    ok(st == F.OK and s.u32("eep_commit_runs") == n0 and ts.get(s, "pmrch") == "pmrch=9", "pmrch PUT: %s, commits %d -> %d (want none: lazy)" % (st, n0, s.u32("eep_commit_runs")), bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 if __name__ == "__main__":
     for f, b in (ts.EEPW,):
         if not os.path.exists(f): print("FAIL state: %s missing - scripts/build_fw.sh first" % f); sys.exit(1)

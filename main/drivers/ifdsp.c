@@ -99,6 +99,7 @@ static void reply(uint32_t v)                       /* stock unpacker FUN_2011e0
     unsigned cls = v >> 28;
     ifd.m.replies++;
     if (cls == 0xC) { scope_frame(v); return; }
+    if (cls == 0xA) { ifd.m.cla = v; ifd.m.cla_valid = 1; return; }   /* 20261218: tone module (dsp/src/tone.inc) */
     if (cls != 1 && cls != 9) return;               /* 0 flags, 2 TX meter, 7 CW tune offset, 8, F identity: not used here */
     ifd.m.raw = (uint16_t)((v >> 16) & 0x3FFu);
     ifd.m.ovf = (uint8_t)(v >> 31);

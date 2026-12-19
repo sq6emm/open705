@@ -1,0 +1,29 @@
+# 20261218 PMR446 (app/pmr.c, docs/PMR.md): entered from the MODE sheet's PMR tile; EXIT / BACK = the screen before, with its frequency,
+# mode, filter and squelch. 16 channels 446.00625 .. 446.19375 MHz, FM narrow. The main dial and MULTI = the channel (no free tuning);
+# TONE - / + = the channel's CTCSS / DCS (held: the next group OFF / CTCSS / DCS N / DCS I); SCAN (also the SCAN key) stops on a busy
+# channel; SQL = the next squelch preset (the AF/RF/SQL knob too). Receive only: TX is blocked on these channels by the RT-core unless
+# MENU > Receiver > PMR446 TX (0.5 W at most; not legal with this radio in the EU).
+screen PMR
+label  utc    4   0   90  22 bind=utc fg=dim font=small
+label  ttl    100 0   140 22 text=PMR446 fg=accent font=small
+label  vin    250 0   70  22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  txpwr  322 0   60  22 bind=txpwr fg=dim align=r font=small
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+sep    s1     0   23  480 1
+label  ch     8   28  170 56 bind=pmr:0 fg=accent font=huge
+label  frq    180 28  292 28 bind=pmr:1 font=big align=r
+label  tone   180 58  292 26 bind=pmr:2 fg=cyan font=label align=r tap=pmr:4 hold=pmr:4
+label  rxtx   8   90  110 30 bind=pmr:3 fg=accent font=big
+meter  m      124 90  348 40
+label  sql    8   134 110 22 bind=pmr:4 fg=dim font=label tap=pmr:6
+label  scan   124 134 120 22 bind=pmr:5 fg=dim font=label tap=pmr:5
+label  note   8   158 464 18 bind=pmr:6 fg=dim font=small
+label  msg    8   178 464 18 bind=msg fg=accent font=small
+sep    s2     0   216 480 1
+key    k1     4   222 64 46 text=BACK tap=back
+key    k2     72  222 64 46 text=CH- tap=pmr:1
+key    k3     140 222 64 46 text=CH+ tap=pmr:2
+key    k4     208 222 64 46 text=TONE- tap=pmr:3 hold=pmr:3
+key    k5     276 222 64 46 text=TONE+ tap=pmr:4 hold=pmr:4
+key    k6     344 222 64 46 text=SCAN tap=pmr:5
+key    k7     412 222 64 46 text=SQL tap=pmr:6

@@ -244,7 +244,12 @@ done
 # board_init reads the codec straps FLAG11 / FLAG12 before driving them and programs ICOM's 0x18 codec lists where one reads low
 # (src/board.inc TITAB1 / TITAB2 / TITABS, BRDV, debug word E0000073; tools/pincheck.py group audio18). 25S / 25T stay as delivered
 # (release v0.3; 25S = main/firmware/images/O705RX25S.LDR).
-for v in 25U:dsp_trxconv 25V:dsp_trx; do
+# 25Y (dsp_trxconv, the product image) / 25Z (dsp_trx) = 25U / 25V + the receive tone squelch (PMR446 / FM repeaters, 2026-12-18): extension
+# word 7E 0B hh ll (kind CTCSS / DCS normal / DCS inverted + the tone index of TXCTCSS or the 9-bit DCS code) - in FM the speaker and the
+# headset receive gates open only on the selected CTCSS tone (two staggered 0.4 s Goertzel windows at 1500 Hz) or DCS word (134.4 bit/s
+# DPLL, the word twice within 0.4 s); class-A bits 8 / 9 = active / matched (src/tone.inc, CONTRACT.md 7, tools/tonecheck.py groups tsql,
+# dcs, tsqlbudget). Kind 0 (the default) = 25U / 25V's audio bit for bit. 25U / 25V stay as delivered (25U = main/firmware/images/O705RX25U.LDR).
+for v in 25Y:dsp_trxconv 25Z:dsp_trx; do
     n=O705RX${v%%:*}
     # (no pipe: a pipe's status is that of its last command, a failing mkradio.py would leave the old file and exit 0)
     $PY "$HERE/tools/mkradio.py" "$OUT/rx/${v#*:}.ldr" -o "$OUT/radio/$n.LDR.tmp" > "$OUT/radio/$n.txt.tmp" || exit 1
