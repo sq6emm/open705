@@ -119,6 +119,7 @@ int dg_start(int mode, int sub)
     if (mode == DG_JT4 && (sub < 0 || sub > 6)) return -1;
     if (mode == DG_Q65 && !dg_q65_ok(sub)) return -1;
     dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
+    { void fdv_stop(void); fdv_stop(); }                 /* (20261218: so does FreeDV, main/firmware/fdv) */
     if (dg_g.mode != DG_OFF) dg_stop();
     dg_g.mode = (uint8_t)mode; dg_g.sub = (uint8_t)sub;
     if (!dg_g.budget_us) dg_g.budget_us = 5000u;

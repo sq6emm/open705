@@ -33,7 +33,12 @@ RT    += rtcore/bt_inc.c rtcore/btsvc.c rtcore/btcfg.c
 RT    += rtcore/gps_inc.c rtcore/ntp.c
 # 20261218: the spot reporter - the radio's own decodes to PSKReporter (UDP) and WSPRnet (HTTP) over the WLAN station
 RT    += rtcore/spot.c
+# 20261218: FreeDV (docs/FREEDV.md): the PCM-path interface rtcore/apath.h (its stub until the real paths are merged), the screen app/fdview.c,
+# the glue main/firmware/fdv (softfp + NEON, rules at the end) and the codec2 port main/codec2 (libcodec2.a, main/codec2/codec2.mk)
+RT    += rtcore/apath_stub.c
+APP   += app/fdview.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
+FDVOBJS := $(B)/fdv/fdv.o $(B)/fdv/fdv_eng.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
 VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel
@@ -44,7 +49,7 @@ CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -f
 all: boundary imgcheck $(B)/fw.bin vfpcheck sizecheck
 # static layer check (PRODUCT_FW_PLAN 2.4): app/ includes only api/ headers and its own, and uses no register macros
 boundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' app/*.c app/*.h | grep -vE '"(app\.h|ui\.h|api\.h|o705api\.h|ui_fonts\.h|ui_builtin\.h|dg\.h)"|<std(int|arg)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' app/*.c app/*.h | grep -vE '"(app\.h|ui\.h|api\.h|o705api\.h|ui_fonts\.h|ui_builtin\.h|dg\.h|fdv\.h)"|<std(int|arg)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' app/*.c app/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: app/ reaches past main/firmware/api:"; echo "$$bad"; exit 1; fi
 $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h)
@@ -53,8 +58,8 @@ $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h)
 $(B)/start.o: start.S
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
-$(B)/fw.elf: $(OBJS) $(DGOBJS) $(B)/libdigi.a link.ld
-	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(B)/libdigi.a -lgcc
+$(B)/fw.elf: $(OBJS) $(DGOBJS) $(FDVOBJS) $(B)/libdigi.a $(B)/libcodec2.a link.ld
+	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(FDVOBJS) $(B)/libdigi.a $(B)/libcodec2.a -lgcc
 $(B)/fw.bin: $(B)/fw.elf
 	$(CROSS)objcopy -O binary $< $@
 	$(CROSS)size $<
@@ -81,7 +86,7 @@ $(B)/font.o: ../../build/fonts_fw/ui_fonts.h
 # Nothing reachable from the 1 kHz IRQ (tick.o) or tx.o may contain a VFP / NEON instruction: `vfpcheck` fails the build.
 # MMU = 0: the MMU / D-cache stay off (rtcore/mmu.c never switches them on) - the fallback build
 MMU ?= 1
-CFLAGS += -Idg -DMMU_ENABLE=$(MMU)
+CFLAGS += -Idg -Ifdv -DMMU_ENABLE=$(MMU)
 DIGIBASE := -mcpu=cortex-a9 -marm -mno-unaligned-access -g -ffreestanding -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections \
           -mfpu=neon-vfpv3 -mfloat-abi=softfp -O2 -fbuiltin -fno-math-errno -ffp-contract=off -std=gnu11 \
           -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Wno-unused-function -Wno-unused-parameter
@@ -125,3 +130,22 @@ sizecheck: $(B)/fw.elf
 	  printf "sizecheck: IMAGE %d of 2097152 (%.0f %%), BSS %d of 2097152 (%.0f %%), decoder arena %d bytes\n", img, img * 100 / 2097152, bss, bss * 100 / 2097152, ar; \
 	  if (img > 1887436 || bss > 1887436 || ar < 1572864) { print "sizecheck: FAILED (IMAGE / BSS over 90 %, or the arena under 1.5 MiB)"; exit 1 } }'
 .PHONY: dgboundary vfpcheck sizecheck
+# ---- 20261218: FreeDV (docs/FREEDV.md). The codec2 port (main/codec2, flags and sources in main/codec2/codec2.mk: the softfp + NEON set
+# above, -O2) as libcodec2.a; the glue main/firmware/fdv the same way as main/firmware/dg (main loop only, never reachable from tick.o / tx.o:
+# vfpcheck above still holds). fdvboundary: fdv.c includes only api/, rtcore/apath.h, the engine, digi and the port's c2_port.h.
+C2DIR := ../codec2
+include ../codec2/codec2.mk
+C2_OBJS := $(patsubst ../codec2/%.c,$(B)/codec2/%.o,$(C2_SRCS))
+$(C2_OBJS): $(B)/codec2/%.o: ../codec2/%.c $(wildcard ../codec2/src/*.h ../codec2/port/*.h ../codec2/port/include/*.h ../codec2/port/libm/*.h ../codec2/port/glibc/*.h)
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(C2_FLAGS) $(C2_FILEFLAGS) -c $< -o $@
+$(B)/libcodec2.a: $(C2_OBJS)
+	@rm -f $@; $(CROSS)ar rcs $@ $^
+FDVFLAGS := $(DIGIBASE) -isystem ../codec2/port/include -Ifdv -Iapi -Irtcore -I../digi/include -I../codec2/src -I../codec2/gen -I../codec2/port $(C2_DEFS)
+$(FDVOBJS): $(B)/fdv/%.o: fdv/%.c $(wildcard fdv/*.h api/*.h rtcore/apath.h ../digi/include/*.h ../codec2/src/*.h ../codec2/port/*.h)
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(FDVFLAGS) -c $< -o $@
+fdvboundary:
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' fdv/fdv.c fdv/fdv.h | grep -vE '"(fdv\.h|fdv_eng\.h|api\.h|o705api\.h|apath\.h|digi\.h|digi_deframe\.h|c2_port\.h)"|<(stdint|string)\.h>'; \
+	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' fdv/*.c fdv/*.h); \
+	 if [ -n "$$bad" ]; then echo "boundary: main/firmware/fdv reaches past api/ + apath.h + the engine:"; echo "$$bad"; exit 1; fi
+boundary: fdvboundary
+.PHONY: fdvboundary
