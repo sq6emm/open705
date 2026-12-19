@@ -624,3 +624,13 @@ is lost: fix, sats, course (deg, 0xFFFF unknown), unix_s (0), lat_e7 / lon_e7, s
 
 `aprs`, `aprstx`, `aprscall`, `aprssym`, `aprscmt`, `aprspath`, `aprsint`, `aprspos`, `aprslat`, `aprslon`, `aprsfreq`, `dprs`,
 `dprsr1`, `dprsr2`.
+
+### 22.7 The CPU PCM paths for FreeDV (`main/firmware/rtcore/apath.h`, implemented in `rtcore/apath.c`)
+
+The FreeDV agent's interface (branch 5aa9414), RT-core side, main loop only:
+
+| Call | Implementation |
+|---|---|
+| `apath_tx_write(s, n, rate)`, `apath_tx_space(rate)` | the transmit sample stream (22.1), format AUDIO at `rate` (8 / 12 / 16 / 24 / 48 kS/s), x2 = +6 dB saturating (FreeDV peaks at -6 dBFS); keys nothing: the first write of a voice transmission already ON opens the stream and switches that transmission's source to it (`tx_stream_join`: `7E 02 01 00` mid-over), the stream closes itself at the un-key (the next microphone key-up is the microphone). Back-pressure: at most 2048 samples queued; underrun = silence. Tested: fw-aprs/apath_tx |
+| `apath_mic_read(s, max, rate)` | CPU side done: the R slot of DCX_REC (received anyway while the stream runs), averaged to `rate`. **Missing in the IF-DSP (25U): the microphone (IN_MICH, after the DC block) on DCX_REC R while keyed** - proposed extension word `7E 0B 01 00` (mic to DCX_REC R on / `00` off); until then the samples are not the microphone (`apath_mic_ok()` = 0) |
+| `apath_rx_play(s, n, rate)`, `apath_rx_mute(on)` | **Missing**: needs DCR_PLAY L mixed into the speaker path in receive and the demodulator muted (IF-DSP word, e.g. `7E 0C 01 00` playback on + demod mute) and SSIF0 transmit in receive (22.2). Today: taken and dropped (counted `apath_rx_dropped`, logged once); the mute flag is kept |

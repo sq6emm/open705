@@ -1384,6 +1384,21 @@ int tx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
     return O705_EUNKNOWN;
 }
 int tx_rx_busy(void) { return X.hw != HW_IDLE; }
+/* 20261218 (apath.c, FreeDV): a voice transmission already keyed takes the CPU's transmit stream from now on (the source word now, the
+ * DCR_PLAY stream started); 1 = the stream is the source */
+int tx_stream_join(void)
+{
+    uint32_t sw;
+    if (txa_src) return 1;
+    if (X.hw != HW_KEYED || X.unkeying || !X.voice || !txa_is_open()) return 0;
+    sw = txa_src_word(X.code == 0x0B || X.code == 0x0C);
+    if (!sw || sw == 0xFFFFFFFFu) return 0;
+    txa_src = 1;
+    if (put(sw)) { txa_src = 0; log_printf("tx: word %08x (the transmit stream source) not taken", sw); return 0; }
+    txa_key(1);
+    log_printf("tx: the CPU's transmit stream is the source from now on (%08x)", sw);
+    return 1;
+}
 void tx_vfo_note(void) { if (X.hw != HW_KEYED && txflags(vfo_tx_hz()) != X.sent_flags) X.dirty = 1; }
 void tx_rx_note(uint16_t type, const uint8_t *p, int status)
 {
@@ -1994,6 +2009,7 @@ void tx_bt_set(int link, int mode, unsigned tot_s) { (void)link; (void)mode; (vo
 int tx_bt_active(void) { return 0; }
 int tx_bt_describe(char *o, int cap) { return snprintf_(o, cap, "PTT: no transmitter in this build"); }
 int tx_rx_busy(void) { return 0; }
+int tx_stream_join(void) { return 0; }
 void tx_vfo_note(void) { }
 void tx_rx_note(uint16_t type, const uint8_t *p, int status) { (void)type; (void)p; (void)status; }
 int tx_setting(const char *kv, int put_, char *out, int cap) { (void)put_; (void)out; (void)cap; return !strncmp(kv, "txenable", 8) ? -O705_EDENIED : 0; }

@@ -16,6 +16,7 @@
 #include "rt.h"
 #include "api.h"
 #include "tx.h"
+void apath_mic_set(const uint32_t *frames, uint32_t n);        /* apath.c: the DCX_REC frames of a finished set */
 
 /* main/probes/audio_common/aud.c (linked through main/drivers/dsp_aud_inc.c; its header is the probes' environment, so declared here) */
 int  aud_ssif_start(int src, int tx);
@@ -40,7 +41,7 @@ void iq_poll(void);
 #define SETF 4800u                                  /* frames a DMA register set: 100 ms */
 #define RING_SEC __attribute__((section(".rings"), aligned(32)))
 static uint32_t txb[2][SETF * 2u] RING_SEC;         /* DCR_PLAY register sets (uncached: .rings) */
-static uint32_t rxb[SETF * 2u] RING_SEC;            /* DCX_REC drained into one buffer (both register sets) */
+static uint32_t rxb[2][SETF * 2u] RING_SEC;         /* DCX_REC, both register sets (R slot = the microphone for apath_mic_read when the IF-DSP puts it there) */
 static const int16_t sin_q[257] = {                 /* sin(2 pi i / 256) x 32767, i = 0 .. 256 */
 #include "txa_sin.inc"
 };
@@ -50,7 +51,7 @@ static struct {
     uint32_t ph;                                    /* FM phase */
     int32_t s0, s1; uint32_t sub;                   /* interpolation: the two samples, the frame within */
     uint32_t sets, restarts, t_alive, opens, keys, under_run;
-    uint8_t last_rx, last_tx, dmark;
+    uint8_t last_rx, last_tx, dmark, auto_close;     /* auto_close: opened by apath_tx_write: closed again at the un-key */
     uint32_t d0;                                    /* sets filled when the end was reached */
 } T;
 static struct o705_txaring *ring(void) { return (struct o705_txaring *)O705_TXA_AREA; }
@@ -78,6 +79,15 @@ int txa_close(void)
     return O705_OK;
 }
 int txa_is_open(void) { return T.open; }
+int txa_streaming(void) { return T.on; }
+int txa_open_auto(int fmt, int rate)        /* apath.c: the stream opened for a transmission already keyed (closed at its un-key) */
+{
+    struct o705_stream_open o = { O705_STREAM_TX_AUDIO, O705_RING_TXA, (uint8_t)fmt, 0, (uint32_t)rate };
+    int r;
+    if (T.open && T.fmt == fmt && T.rate == (uint32_t)rate) return O705_OK;
+    if ((r = txa_open(&o)) == O705_OK) T.auto_close = 1;
+    return r;
+}
 uint32_t txa_src_word(int fm)                       /* the IF-DSP transmit source for a key-up (0 = the microphone mix: no stream) */
 {
     if (!T.open) return 0;
@@ -133,9 +143,9 @@ static void hw_stop(void)
 static int hw_start(void)
 {
     fill(0); fill(1);
-    aud_dma_rx_arm(AUD_SRC_REC, (uint32_t)rxb, SETF * 8u);
+    aud_dma_rx_arm(AUD_SRC_REC, (uint32_t)rxb[0], SETF * 8u);
     aud_dma_tx_arm((uint32_t)txb[0], SETF * 8u);
-    REG32(DMAC_CH(CH_RX) + DM_N1DA) = (uint32_t)rxb;
+    REG32(DMAC_CH(CH_RX) + DM_N1DA) = (uint32_t)rxb[1];
     REG32(DMAC_CH(CH_RX) + DM_CHCFG) = 0x61122263u;         /* the stock ping-pong (REN | RSW) */
     REG32(DMAC_CH(CH_TX) + DM_N1SA) = (uint32_t)txb[1];
     REG32(DMAC_CH(CH_TX) + DM_CHCFG) = 0x6122226Cu;
@@ -157,15 +167,19 @@ void txa_key(int on)
         if (!T.on) return;
         T.on = 0; r->keyed = 0;
         hw_stop();
+        if (T.auto_close) { T.auto_close = 0; T.open = 0; }          /* (apath: the next microphone key-up is the microphone again) */
         log_printf("txa: stream stopped: %u samples played, %u underruns, %u sets, %u restarts", r->played, r->underruns, T.sets, T.restarts);
     }
 }
 int txa_done(void) { if (T.done && !T.dmark) { T.dmark = 1; T.d0 = T.sets; } return T.on && T.dmark && T.sets >= T.d0 + 2u; }   /* the end reached the wire: the two sets after it played */
+#include "apath.h"
+/* apath.h (FreeDV) is called by code merged later and by the emulator tests: kept by the linker (--gc-sections) through this table */
+void *volatile const txa_apath_entries[] = { (void *)apath_tx_write, (void *)apath_tx_space, (void *)apath_mic_read, (void *)apath_rx_play, (void *)apath_rx_mute };
 void txa_pump(void)
 {
     int h, lost = 0;
-    if (!T.on) return;
-    if ((h = pump1(CH_RX, &T.last_rx)) >= 0) T.t_alive = ms_now();
+    if (!T.on) { (void)txa_apath_entries[0]; return; }
+    if ((h = pump1(CH_RX, &T.last_rx)) >= 0) { T.t_alive = ms_now(); apath_mic_set(rxb[h], SETF); }
     else if (h == -2 || ms_now() - T.t_alive > 300u) lost = 1;
     if (!lost) {
         h = pump1(CH_TX, &T.last_tx);

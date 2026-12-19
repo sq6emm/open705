@@ -3104,3 +3104,6 @@ other agent's; this goes into the next image).
   `(int64_t)(c + 0.5)` in softfp = the soft-float libgcc __fixdfdi / __fixunsdfdi) -> __aeabi_dmul spinning in its denormal
   normalisation loop (Thumb `it eq` loop). Timing / layout dependent; on the radio it would be a watchdog reset during a DCF77 sync.
   Suggested: do the conversion without libgcc (int64 from two float halves) or build digi_dcf77.c with the double conversion in VFP.
+- FreeDV PCM paths (rtcore/apath.h of the FreeDV branch) implemented on the transmit stream: TX audio (+6 dB, joins a running voice
+  transmission, closes at the un-key; fw-aprs/apath_tx); microphone to the CPU and CPU audio to the speaker need IF-DSP words that
+  25U does not have (docs/API.md 22.7: proposed 7E 0B / 7E 0C).

@@ -34,7 +34,7 @@ RT    += rtcore/gps_inc.c rtcore/ntp.c
 # 20261218: the spot reporter - the radio's own decodes to PSKReporter (UDP) and WSPRnet (HTTP) over the WLAN station
 RT    += rtcore/spot.c
 # 20261218 (API 0.9 + 20261218): the transmit sample stream (CPU samples -> DCR_PLAY -> the IF-DSP's modulator: APRS, D-PRS, FreeDV later)
-RT    += rtcore/txa.c
+RT    += rtcore/txa.c rtcore/apath.c
 # 20261218: APRS / D-PRS / the offline maps (app/aprs*.c, app/map.c; dg/aprs*.c, dg/dstar.c); the shared raw-deflate decoder of main/installer
 APP   += app/aprs.c app/aprsview.c app/map.c
 SVC   += ../installer/inflate.c

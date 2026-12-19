@@ -514,6 +514,48 @@ def t_screen():
     ok(U.screen(s) in ("APRS", 20), "still APRS: %s" % U.screen(s), bad)
     return bad
 
+@test
+def t_apath_tx():
+    """FreeDV's PCM transmit path (rtcore/apath.h on the transmit sample stream): keyed in USB by the API (TX_ARM + PTT: the microphone
+    is the source, 7E 02 00 00), apath_tx_write of a 1 kHz tone at 8 kS/s, -6 dBFS: the running transmission switches to the stream
+    (7E 02 01 00), DCR_PLAY L carries the tone x 2 (+6 dB, about full drive) interpolated to 48 kS/s, apath_tx_space limits the queue;
+    PTT off: the stream stops and closes, the next key-up is the microphone again (no 7E 02 01 00); apath_rx_play is taken and dropped
+    (no speaker path with IF-DSP 25U)"""
+    s, p = session(); bad = []
+    T.enable(p); s.run_for(0.3)
+    p.call(F.SET_FREQ, F.freq(14100000)); p.call(F.SET_MODE, F.mode(F.MODE["USB"], 2)); s.run_for(0.5)
+    n0 = len(s.wlog)
+    st = T.arm(p, mode=F.MODE["USB"])[0]; st2 = T.ptt(p, 1)[0]; s.run_for(0.3)
+    ok(st == F.OK and st2 == F.OK and sctxs(s), "keyed in USB: arm %s ptt %s sctxs %s" % (st, st2, sctxs(s)), bad)
+    sp = s.m.call("apath_tx_space", 8000)
+    tone = [int(16384 * math.sin(2 * math.pi * 1000 * k / 8000.0)) for k in range(4000)]
+    k0 = len(s.board.audio.tx_words); taken = 0
+    for blk in range(0, 4000, 400):
+        b = tone[blk:blk + 400]
+        s.m.uc.mem_write(SCRATCH + 0x1000, struct.pack("<%dh" % len(b), *b))
+        taken += s.m.call("apath_tx_write", SCRATCH + 0x1000, len(b), 8000)
+        p.call(F.TX_HEARTBEAT, b""); s.run_for(0.04)
+    s.run_for(0.2)
+    words = [w for t, w in s.wlog[n0:]]
+    L = [((l >> 16) - 65536 if l & 0x80000000 else l >> 16) for k, l, r in s.board.audio.tx_words[k0:]]
+    pk = max([abs(x) for x in L] or [0])
+    ok(0x7E020000 in words and 0x7E020100 in words and words.index(0x7E020000) < words.index(0x7E020100), "source words: %s" % ["%08x" % w for w in words if w >> 24 == 0x7E], bad)
+    ok(sp == 2048 and taken >= 2048, "space %s, taken %d" % (sp, taken), bad)
+    ok(30000 <= pk <= 32768, "the tone on DCR_PLAY L: peak %d (want 2 x 16384, clipped at full scale)" % pk, bad)
+    zc = sum(1 for a, b in zip(L, L[1:]) if a < 0 <= b)
+    nz = [i for i, x in enumerate(L) if x]; span = (nz[-1] - nz[0] + 1) / 48000.0 if nz else 0
+    ok(abs(zc - 500) <= 5, "1 kHz on the wire: %d crossings (want 500: 4000 samples at 8 kS/s; the test writes in bursts, the gaps are underrun silence) over %.3f s" % (zc, span), bad)
+    T.ptt(p, 0); s.run_for(0.6)
+    ok(not sctxs(s) and "txa: transmit stream open" in s.ram_log(), "un-keyed", bad)
+    n1 = len(s.wlog)
+    T.ptt(p, 1); s.run_for(0.4); T.ptt(p, 0); s.run_for(0.4)
+    w2 = [w for t, w in s.wlog[n1:]]
+    ok(0x7E020100 not in w2 and 0x7E020000 in w2, "the next key-up (microphone): %s" % ["%08x" % w for w in w2 if w >> 24 == 0x7E], bad)
+    r = s.m.call("apath_rx_play", SCRATCH + 0x1000, 100, 8000)
+    ok(r == 100 and s.u32("apath_rx_dropped") == 100, "rx_play: %s dropped %d" % (r, s.u32("apath_rx_dropped")), bad)
+    print("INFO fw-aprs/apath_tx: taken %d, peak %d, crossings %d in %d frames" % (taken, pk, zc, len(L)))
+    return bad
+
 
 def main(argv):
     names = argv or list(TESTS)
