@@ -34,6 +34,10 @@ Consequences:
 
 Stock = IC-705 E1.40 main application (RE corpus in the 705 tree, `notes_qemu/fwmap`).
 
+Since bootloader 0.7 a step 0 comes first (`usb_known_state()`, ours, not stock; docs/BOOTLOADER.md "Bootloader 0.7"): clock
+on, events off, EP0 / pipes NAK, status cleared, DPRPU off, USBE / UPLLE / SUSPM off; D+ off 400 ms with the hub powered when
+the device was still attached at entry; then UPWS driven low until 300 ms after the start (at least 10 ms).
+
 | Step | Write | Source |
 |---|---|---|
 | 1 | PMC7.13 = 0 (if set), `PSR7 = 0x20002000` (P7_13 = 1, masked write: bit 15 untouched), PM7.13 = 0 | SM p85/p87; same PSR idiom the stock uses for SDPWS |

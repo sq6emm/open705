@@ -153,6 +153,44 @@ def t_bootmenu():
 
 
 @test
+def t_bootmenu_usb_detach():
+    """20261219v16 (rtcore/usbcdc.c con_detach, called by plat_reset): `bootmenu` detaches from USB before the watchdog reset -
+    D+ pull-up (DPRPU) off first while the hub is still powered (UPWS high) for >= 350 ms (the hub reports the disconnect to
+    the PC: status-change poll + debounce), never pulled up again, then USB3R3V off (UPWS low) for >= 250 ms before the reset;
+    the module clock is stopped only after the last USB0 access (no model violation). Before v16 the reset came 50 ms after the
+    command with the pull-up and the hub on."""
+    s = rxrig.session(); bad = []
+    connect(s)
+    u = s.m.usb
+    tr = dict(pull_off=None, hub_at_pull_off=None, hub_off=None, pull_again=False)
+    def watch():
+        t, pu, hp = s.m.t(), u.pullup(), u.hub_powered()
+        if tr["pull_off"] is None:
+            if not pu: tr["pull_off"], tr["hub_at_pull_off"] = t, hp
+        elif pu: tr["pull_again"] = True
+        if tr["hub_off"] is None and not hp: tr["hub_off"] = t
+        return s.wdt_reset_at is not None or t > 60
+    ok(u.pullup() and u.hub_powered(), "attached before the command", bad)
+    s.h.write(b"bootmenu\r")
+    s.m.run(until=watch, chunk=20000, max_seconds=600)
+    rst = s.wdt_reset_at
+    log = s.ram_log()
+    ok(rst is not None, "no watchdog reset", bad)
+    if rst is not None and tr["pull_off"] is not None and tr["hub_off"] is not None:
+        tr.update(pullup_off_before_reset=round(rst - tr["pull_off"], 3), hub_powered_after_pullup_off=round(tr["hub_off"] - tr["pull_off"], 3),
+                  rail_off_before_reset=round(rst - tr["hub_off"], 3))
+        ok(tr["hub_at_pull_off"], "the hub was not powered when D+ was released", bad)
+        ok(rst - tr["pull_off"] >= 0.05, "D+ released only %.3f s before the reset (< 50 ms)" % (rst - tr["pull_off"]), bad)
+        ok(tr["hub_off"] - tr["pull_off"] >= 0.35, "D+ off with the hub powered only %.3f s" % (tr["hub_off"] - tr["pull_off"]), bad)
+        ok(rst - tr["hub_off"] >= 0.25, "USB3R3V off only %.3f s before the reset" % (rst - tr["hub_off"]), bad)
+    else: bad.append("pull-up / hub never released: %s" % tr)
+    ok(not tr["pull_again"], "D+ pulled up again after the detach", bad)
+    ok("usb: detached for the reset: D+ pull-up off" in log, "detach log line missing: %r" % log[-600:], bad)
+    clean(s, bad)
+    return dict(passed=not bad, bad=bad, trace=tr)
+
+
+@test
 def t_bootmenu_no_card_reboot():
     """no card: `bootmenu` refuses (CMD.TXT cannot be written; it says POWER held 3 s instead) and does NOT reset; `reboot`
     resets (receiver off first)"""

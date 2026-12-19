@@ -431,6 +431,55 @@ int con_init(void)
 
 void con_fault_reset(void) { in_poll = 0; }
 
+/* 20261219v16: the USB detach before every reset of our own (plat.c plat_reset: `bootmenu`, `reboot`, a fault). Until v57 the
+ * firmware reset with the device attached: D+ pull-up on, the TUSB2046 hub powered and configured. What the PC saw then depended
+ * on things nobody controls - how fast USB3R3V (hub + codec, UPWS P7_13, its pull-down R1199 once the reset makes the pin an
+ * input) decays until the bootloader drives UPWS high again ~0.2 s after the reset (bootloader 0.6), and whether the hub's
+ * status-change pipe reported the port in time. Twice on 2026-12-19 (v54 / v55, `bootmenu` of tools/bench/m.sh fwinst) the
+ * bootloader's console never appeared until the cable was replugged. Now the detach is deterministic:
+ *   1. every USB event off, every pipe NAK, D+ pull-up (DPRPU) off - the hub stays powered, so its port 2 reports the
+ *      disconnect to the PC: USB_DETACH_PULLUP_MS covers the hub's status-change poll (bInterval up to 255 ms) plus the PC's
+ *      100 ms connect debounce - the firmware's device is gone on the PC before anything else happens;
+ *   2. controller off (USBE, UPLLE), module clock stopped, UPWS low: USB3R3V off for USB_DETACH_RAIL_MS before the reset
+ *      (plus the bootloader's own time until it powers the hub again): the hub and the codec start from a power-on reset.
+ * The console is closed for good here (st.up = 0: con_poll cannot pull D+ up again, con_write drops). */
+#define USB_DETACH_PULLUP_MS 400u
+#define USB_DETACH_RAIL_MS   300u
+uint32_t usb_detach_t[3];                                   /* ms_now() of: D+ off, USB3R3V off, done (logged below) */
+void con_detach(void)
+{
+    int clocked = !(REG8(CPG_STBCR7) & 0x02u);
+    uint16_t vb0 = 0, vb1 = 0;
+    st.up = 0;                                              /* first: nothing below may re-enable the pull-up through con_poll */
+    if (clocked) {
+        vb0 = U16(INTSTS0) & 0x0080u;
+        U16(INTENB0) = 0; U16(INTENB1) = 0;
+        U16(BRDYENB) = 0; U16(NRDYENB) = 0; U16(BEMPENB) = 0;
+        pipes_off();
+        U16(DCPCTR) = 0;                                    /* EP0 NAK */
+        U16(SYSCFG0) = U16(SYSCFG0) & (uint16_t)~0x0010u;   /* DPRPU off: the hub sees port 2 disconnect */
+    }
+    st.pullup = 0; st.configured = 0; cfg_value = 0;
+    usb_detach_t[0] = ms_now();
+    delay_ms(USB_DETACH_PULLUP_MS);                         /* (feeds the watchdog) */
+    if (clocked) {
+        vb1 = U16(INTSTS0) & 0x0080u;
+        U16(SYSCFG0) = U16(SYSCFG0) & (uint16_t)~0x0001u;   /* USBE off */
+        U16(SUSPMODE) = 0;
+        U16(SYSCFG0) = U16(SYSCFG0) & (uint16_t)~0x0002u;   /* UPLLE off */
+        REG8(CPG_STBCR7) = (uint8_t)(REG8(CPG_STBCR7) | 0x02u);   /* module clock off (no USB0 access after this line) */
+        (void)REG8(CPG_STBCR7);
+    }
+    if (REG16(GPIO_PMC(UPWS_PORT)) & UPWS_BIT) REG16(GPIO_PMC(UPWS_PORT)) = REG16(GPIO_PMC(UPWS_PORT)) & (uint16_t)~UPWS_BIT;
+    REG32(GPIO_PSR(UPWS_PORT)) = (uint32_t)UPWS_BIT << 16;  /* UPWS low (driven): USB3R3V off */
+    REG16(GPIO_PM(UPWS_PORT)) = REG16(GPIO_PM(UPWS_PORT)) & (uint16_t)~UPWS_BIT;
+    usb_detach_t[1] = ms_now();
+    delay_ms(USB_DETACH_RAIL_MS);
+    usb_detach_t[2] = ms_now();
+    log_printf("usb: detached for the reset: D+ pull-up off %u ms (hub powered; VBUS0 %u -> %u), then USB3R3V off %u ms%s",
+               usb_detach_t[1] - usb_detach_t[0], vb0 != 0, vb1 != 0, usb_detach_t[2] - usb_detach_t[1], clocked ? "" : " (USB0 was not clocked)");
+}
+
 /* ---- function 0: the console's con_* (usb0.c semantics) */
 int con_connected(void) { return st.up && st.configured && (F[0].dtr || F[0].rx_seen) && !F[0].tx_dead; }
 int con_read(void *buf, int max)

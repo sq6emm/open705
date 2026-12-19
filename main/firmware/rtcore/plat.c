@@ -156,7 +156,9 @@ void safe_state(void)
 /* Watchdog reset = the way back to the bootloader (main/diag/plat.c plat_reset, same order) */
 void plat_reset(void)
 {
+    extern void con_detach(void);
     wdt_quiet = 1;
+    con_detach();                           /* 20261219v16 (usbcdc.c): D+ off 400 ms with the hub powered, then USB3R3V off 300 ms */
     delay_ms(50);
     (void)REG8(WDT_WRCSR);
     REG16(WDT_WRCSR) = 0xA500;

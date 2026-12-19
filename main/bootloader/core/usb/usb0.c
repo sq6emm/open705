@@ -370,10 +370,64 @@ void con_poll(void)
     in_poll = 0;
 }
 
+/* 0.7 (2026-12-19): the USB side from a known state, however the bootloader was entered. Until 0.6 con_init() relied on the
+ * reset having cleared the controller and on the hub having been unpowered long enough; after the firmware's `bootmenu` (a
+ * watchdog reset with the device attached) the PC twice never saw the bootloader's console until the cable was replugged.
+ * Now, before the normal init:
+ *   - module clock on, every USB event off, EP0 and every pipe NAK, status cleared, D+ pull-up off, controller off (USBE,
+ *     UPLLE, SUSPM) - whatever an earlier stage (firmware-main, a debugger, our own reset) left in the registers;
+ *   - if the device was still attached at entry (DPRPU set, or USB3R3V driven on): D+ off with the hub still powered for
+ *     BL_USB_DETACH_MS, so the hub reports the disconnect and the PC drops the old device first;
+ *   - then UPWS driven low (USB3R3V off) until BL_USB_RAIL_OFF_MS after the start of the bootloader (the rail has been off
+ *     since the reset, which makes P7_13 an input with pull-down R1199) - and in any case BL_USB_RAIL_MIN_MS: the hub and the
+ *     codec start from a power-on reset, the PC sees a new hub and then a new device, never a stale one. */
+#define BL_USB_DETACH_MS   400u
+#define BL_USB_RAIL_OFF_MS 300u
+#define BL_USB_RAIL_MIN_MS  10u
+static void usb_known_state(void)
+{
+    uint16_t s0, sm, ie;
+    uint32_t t0, off;
+    int rail_on = !(REG16(GPIO_PMC(UPWS_PORT)) & UPWS_BIT) && !(REG16(GPIO_PM(UPWS_PORT)) & UPWS_BIT) && (REG16(GPIO_P(UPWS_PORT)) & UPWS_BIT);
+    uint8_t stb = REG8(CPG_STBCR7);
+    REG8(CPG_STBCR7) = (uint8_t)(stb & 0xFDu);                        /* registers are only reachable with the clock on */
+    (void)REG8(CPG_STBCR7);
+    s0 = U16(SYSCFG0); sm = U16(SUSPMODE); ie = U16(INTENB0);
+    U16(INTENB0) = 0; U16(INTENB1) = 0;
+    U16(BRDYENB) = 0; U16(NRDYENB) = 0; U16(BEMPENB) = 0;
+    if (s0 & 0x0001u) {                                               /* controller was running: EP0 and the pipes NAK */
+        U16(DCPCTR) = PID_NAK;
+        for (int p = 1; p <= 9; p++) U16(PIPECTR(p)) = PID_NAK;
+    }
+    U16(SYSCFG0) = (uint16_t)(s0 & ~0x0010u);                         /* DPRPU off */
+    t0 = ms_now();
+    if (rail_on && (s0 & 0x0010u)) {                                  /* attached at entry: the hub (powered) reports the disconnect */
+        while (ms_now() - t0 < BL_USB_DETACH_MS) { }
+    }
+    U16(SYSCFG0) = (uint16_t)(s0 & 0x0004u);                          /* USBE, UPLLE off (UCKSEL kept) */
+    U16(SUSPMODE) = 0;
+    U16(DVSTCTR0) = 0;
+    U16(INTSTS0) = 0; U16(INTSTS1) = 0;
+    U16(BRDYSTS) = 0; U16(NRDYSTS) = 0; U16(BEMPSTS) = 0;
+    if (REG16(GPIO_PMC(UPWS_PORT)) & UPWS_BIT) REG16(GPIO_PMC(UPWS_PORT)) = REG16(GPIO_PMC(UPWS_PORT)) & (uint16_t)~UPWS_BIT;
+    REG32(GPIO_PSR(UPWS_PORT)) = (uint32_t)UPWS_BIT << 16;            /* UPWS driven low: USB3R3V off */
+    REG16(GPIO_PM(UPWS_PORT)) = REG16(GPIO_PM(UPWS_PORT)) & (uint16_t)~UPWS_BIT;
+    off = ms_now();
+    {
+        uint32_t need = BL_USB_RAIL_MIN_MS;
+        if (rail_on) need = BL_USB_RAIL_OFF_MS;                       /* on at entry: the full time from now */
+        else if (off < BL_USB_RAIL_OFF_MS && BL_USB_RAIL_OFF_MS - off > need) need = BL_USB_RAIL_OFF_MS - off;
+        while (ms_now() - off < need) { }
+    }
+    log_printf("usb: entry state SYSCFG0 %04x SUSPMODE %04x INTENB0 %04x STBCR7 %02x, USB3R3V %s -> D+ pull-up off %u ms, USB3R3V off %u ms (since the start: %u ms)",
+               s0, sm, ie, stb, rail_on ? "ON" : "off", ms_now() - t0, ms_now() - off, ms_now());
+}
+
 int con_init(void)
 {
     uint16_t v;
     memset(&st, 0, sizeof st);
+    usb_known_state();                                                /* 0.7 */
     /* 1. USB3R3V rail for the hub: UPWS = P7_13 high, only bit 13 is touched (bit 15 = PWRS!) */
     if (REG16(GPIO_PMC(UPWS_PORT)) & UPWS_BIT) REG16(GPIO_PMC(UPWS_PORT)) = REG16(GPIO_PMC(UPWS_PORT)) & (uint16_t)~UPWS_BIT;
     REG32(GPIO_PSR(UPWS_PORT)) = ((uint32_t)UPWS_BIT << 16) | UPWS_BIT;
