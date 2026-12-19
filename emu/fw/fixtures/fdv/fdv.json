@@ -1,5 +1,0 @@
-{
-  "700D": {"clip": 1, "tx_samples": 23040, "rx_samples": 23040, "text": "cq cq cq", "sync_frames": 16, "frames": 18, "ber": "BER......: 0.0000 Tbits: 3744 Terrs: 0", "coded_ber": "Coded BER: 0.0000 Tbits: 1792 Terrs: 0"},
-  "700E": {"clip": 1, "tx_samples": 23680, "rx_samples": 23680, "text": "cq cq cq ", "sync_frames": 35, "frames": 37, "ber": "BER......: 0.0000 Tbits: 4340 Terrs: 0", "coded_ber": "Coded BER: 0.0000 Tbits: 1960 Terrs: 0"},
-  "1600": {"clip": 0, "tx_samples": 24000, "rx_samples": 24160, "text": "oq cq cq ", "sync_frames": 135, "frames": 153, "ber": "BER......: 0.0000 Tbits: 4224 Terrs: 0", "coded_ber": ""}
-}

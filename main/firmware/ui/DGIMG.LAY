@@ -8,7 +8,7 @@
 screen DGIMG
 label  dgm    8   0  56 22 bind=dg.mode fg=accent on=dg.mode tap=dg.mode:1 hold=dg.mode:2 font=small
 label  frq    66  0  120 22 bind=dg.freq tap=dg.band hold=dg.band:-1 font=small
-label  inf    188 0  166 22 bind=dg.info on=dg.info fg=dim font=small
+label  inf    188 0  166 22 bind=dg.info fg=dim font=small
 label  utc    356 0  116 22 bind=dg.utc fg=dim align=r tap=dg.time font=small
 sep    s1     0   22 480 1
 deco   pic    0   23 480 183 rows=300

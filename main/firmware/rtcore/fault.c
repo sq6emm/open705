@@ -10,11 +10,9 @@ static const char *const names[] = { "?", "undefined instruction", "svc", "prefe
 const char *exc_name(int kind) { return (kind >= 1 && kind <= 11) ? names[kind] : names[0]; }
 
 int fault_dg_recover(struct regs *r, int kind);     /* M3: below */
-int fault_fdv_recover(struct regs *r, int kind);    /* 20261218: FreeDV, below */
 void fault_c(struct regs *r, int kind)
 {
     if (fault_dg_recover(r, kind)) return;                          /* M3: a fault of the decoders only (never returns when taken) */
-    if (fault_fdv_recover(r, kind)) return;                         /* 20261218: a fault of FreeDV only (never returns when taken) */
     volatile struct fw_crumb *c = FW_CRUMB;
     c->magic = FW_CRUMB_MAGIC; c->kind = (uint32_t)kind; c->pc = r->pc; c->lr = r->lr;
     c->addr = kind == EXC_DABT ? read_dfar() : kind == EXC_PABT ? read_ifar() : 0;
@@ -46,27 +44,5 @@ int fault_dg_recover(struct regs *r, int kind)
                kind == EXC_DABT ? read_dfar() : kind == EXC_PABT ? read_ifar() : 0u, dg_faults);
     dg_fault();
     svc_longjmp(dg_jb, 1);
-    return 1;                                                       /* (not reached) */
-}
-
-/* 20261218: the same for FreeDV (main/firmware/fdv, docs/FREEDV.md): a CPU fault or a failed codec2 assertion (fdv.c on_fail: a trap)
- * inside fdv_poll drops the FreeDV engine only (fdv_fault: re-opened 0.5 s later); the main loop goes on from fdv_poll_guarded's caller. */
-#include "fdv.h"
-static uint32_t fdv_jb[12];
-uint32_t fdv_faults, fdv_fault_pc;
-void fdv_poll_guarded(void)
-{
-    if (svc_setjmp(fdv_jb)) { fdv_in_poll = 0; return; }           /* (back from a FreeDV fault) */
-    fdv_poll();
-}
-int fault_fdv_recover(struct regs *r, int kind)
-{
-    if (!fdv_in_poll || (r->cpsr & 0x1Fu) != 0x13u || (kind != EXC_DABT && kind != EXC_PABT && kind != EXC_UNDEF)) return 0;
-    fdv_faults++; fdv_fault_pc = r->pc;
-    fdv_in_poll = 0;
-    log_printf("FAULT in FreeDV (fdv_poll): %s pc=%08x addr=%08x - the engine dropped, main loop continues (%u)", exc_name(kind), r->pc,
-               kind == EXC_DABT ? read_dfar() : kind == EXC_PABT ? read_ifar() : 0u, fdv_faults);
-    fdv_fault();
-    svc_longjmp(fdv_jb, 1);
     return 1;                                                       /* (not reached) */
 }

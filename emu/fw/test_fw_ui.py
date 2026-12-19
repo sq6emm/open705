@@ -126,7 +126,7 @@ def t_scope():
     the screen's MAIN key k6 = scope.3d) with its 12 history lines full (2 lines a second); back to MAIN by M.SCOPE; goldens
     scope_2d, scope_3d"""
     s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
-    U.key(s, U.K_MSCOPE); s.run_for(11.0)                         # (20261218v33: 11.0 s, was 10.5: the larger FPGA image OWN19T is clocked in ~0.15 s longer by the emulator, the waterfall filled its last row inside the stability window)   (FreeDV grew the image too)
+    U.key(s, U.K_MSCOPE); s.run_for(11.0)                         # (20261218v33: 11.0 s, was 10.5: the larger FPGA image OWN19T is clocked in ~0.15 s longer by the emulator, the waterfall filled its last row inside the stability window)
     r = U.rows(s)
     ok(U.screen(s) == "SCOPE" and s.u32("rad_view") == 1 and r[3] == "BAND USB FILTER SPAN MAIN" and r[2] == "SPAN 48 kHz . 2D . REF 0 dB", "SCOPE: %s rows %r" % (U.screen(s), r[:4]), bad)
     d0 = s.u32("rad_scope_drawn"); s.run_for(0.5)
@@ -694,9 +694,7 @@ def t_wfall_perf():
     m = W.measure(s, 3.0); res["scope2d"] = m
     ok(U.screen(s) == "SCOPE" and s.u32("rad_scope3d") == 0, "SCOPE 2D: %s 3d %d" % (U.screen(s), s.u32("rad_scope3d")), bad)
     ok(m["rad_scope_drawn"]["per_s"] >= 18.0, "SCOPE 2D: frames drawn %r" % m["rad_scope_drawn"], bad)
-    # (20261219 integration: rows painted and lines pushed are counted in the same 3 s window - one line pushed just before the window
-    #  and painted inside it counts once more on one side: equal within one count, 1 / 3 s; v52 gave 30 rows / 29 lines)
-    ok(abs(m["rad_wf_rows"]["per_s"] - m["rad_hist_lines"]["per_s"]) <= 0.34 and 9.0 <= m["rad_wf_rows"]["per_s"] <= 11.0 and m["rad_wf_rows"]["off"] <= 1 and m["rad_wf_rows"]["dt_ms_max"] <= 160,
+    ok(m["rad_wf_rows"]["per_s"] == m["rad_hist_lines"]["per_s"] and 9.0 <= m["rad_wf_rows"]["per_s"] <= 11.0 and m["rad_wf_rows"]["off"] <= 1 and m["rad_wf_rows"]["dt_ms_max"] <= 160,
        "SCOPE 2D: rows %r lines %r" % (m["rad_wf_rows"], m["rad_hist_lines"]), bad)
     ok(m["pass_us_max"] < 40000, "SCOPE 2D: longest pass %d us" % m["pass_us_max"], bad)
     U.key(s, U.K_MSCOPE)

@@ -25,9 +25,6 @@ It also has digital-mode decoders on board, a touch UI, WLAN, USB and Bluetooth.
 - **Built-in digital decoders:** FT8, FT4, WSPR, JT4, Q65 (sub-modes 15A-C, 30A-D, 60A-E), PI4, CW, RTTY (45 / 50 / 75 Bd),
   NAVTEX / SITOR-B (with the message list), ACARS (VHF airband, AM), PSK31 / 63 / 125, SSTV (Martin, Scottie, Robot, PD) and
   WEFAX weather fax. SSTV and fax pictures are shown on their own view and saved to the SD card as BMP.
-- **FreeDV digital voice** (700D, 700E, 1600; codec2 1.3.0 on the main CPU): the MODE sheet's FreeDV tile; sync, SNR, BER, the
-  received text, squelch. Decoding and encoding are complete; speech to the speaker and the modem signal to the transmitter wait
-  for the CPU audio paths ([`docs/FREEDV.md`](docs/FREEDV.md)).
 - **Spot reporting** over WLAN: decodes to PSKReporter, WSPR decodes to WSPRnet (MENU > Spots; call entered by hand,
   locator from GPS or entered by hand; off by default).
 - **Clock:** UTC from GPS, NTP over WLAN, or the DCF77 and e-CzasPL time signals (MENU > Time).
@@ -125,12 +122,11 @@ FPGA and `dsp/` on the IF-DSP. The rest is host-side: emulator, tools, build scr
 |---|---|---|
 | `main/bootloader/start/` | main CPU (RZ/A1H) | bootloader start code in flash block 0 (vectors, XIP part, RAM part) |
 | `main/bootloader/core/` | main CPU | bootloader body: SD, flash, menu, USB console, install / Restore ICOM (symbols and outputs still say `svc`, its historical name) |
-| `main/firmware/` | main CPU | product firmware (firmware-main): `rtcore/` hardware layer, `app/` UI, `api/` API, `dg/` decoder glue, `fdv/` FreeDV glue, `ui/` layouts, `images/` built-in FPGA + IF-DSP images |
+| `main/firmware/` | main CPU | product firmware (firmware-main): `rtcore/` hardware layer, `app/` UI, `api/` API, `dg/` decoder glue, `ui/` layouts, `images/` built-in FPGA + IF-DSP images |
 | `main/diag/` | main CPU | diagnostics firmware: every hardware function with PASS / FAIL / SKIP |
 | `main/installer/` | main CPU | the installer that package A / B carries |
 | `main/drivers/` | main CPU | drivers shared by the firmware, the diagnostics and the installer (sub-CPU link and programmer, DSP/FPGA boot, RF bus, I²C) |
 | `main/digi/` | main CPU | digital-mode library (FT8, FT4, WSPR, JT4, Q65, PI4, CW, time signals); RTTY, NAVTEX, ACARS, PSK, SSTV, WEFAX are in `main/firmware/dg/dgx*.c` |
-| `main/codec2/` | main CPU | FreeDV: the port of codec2 1.3.0 (700D, 700E, 1600; LGPL-2.1) with its freestanding maths and heap; the reference comparison with upstream |
 | `main/probes/` | main CPU | small hardware probes run from the bootloader console |
 | `main/fonts/` | (data) | the Nunito UI font, rasterized at build time |
 | `sub/` | sub-CPU (STM32L0) | sub-CPU firmware, its bootloader, the programmer the main CPU runs, models and tests |

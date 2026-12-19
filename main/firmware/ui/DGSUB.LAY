@@ -4,7 +4,7 @@
 screen DGSUB
 label  dgm    8   0  56 22 bind=dg.mode fg=accent font=small
 label  frq    66  0  120 22 bind=dg.freq font=small
-label  inf    188 0  166 22 bind=dg.info on=dg.info fg=dim font=small
+label  inf    188 0  166 22 bind=dg.info fg=dim font=small
 label  utc    356 0  116 22 bind=dg.utc fg=dim align=r font=small
 sep    s1     0   22 480 1
 tile   q0    8    30   88  62 bind=dg.subtile:0 bg=sel bd=none style=chip tap=dg.sub:0

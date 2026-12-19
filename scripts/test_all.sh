@@ -9,7 +9,7 @@
 # Groups: boot = bootloader 0.3 (15 suites: the ones of scripts/run_tests.sh + XIP cache model + ICOM byte scan), diag = diagnostics 0.7 (21 suites,
 # emu/diag/), sub = sub-CPU firmware 2.10 (9 suites, sub/emu/) + the embedded-image check, rel = the release
 # packages (emu/test_release.py; needs tools/build_release.sh; not default) + rel-policy (installer decisions, host gcc:13, ASan fuzz), fw = product firmware
-# (main/firmware/, emu/fw/: fw-boot, fw-api, fw-rx, fw-noicom, fw-settings, fw-console, fw-ui (pixel goldens emu/fw/golden/), fw-input, ..., fw-fdv (FreeDV, docs/FREEDV.md); needs scripts/build_fw.sh; not part of the default set until the product is released).
+# (main/firmware/, emu/fw/: fw-boot, fw-api, fw-rx, fw-noicom, fw-settings, fw-console, fw-ui (pixel goldens emu/fw/golden/), fw-input; needs scripts/build_fw.sh; not part of the default set until the product is released).
 cd "$(dirname "$0")/.." || exit 2
 SELF="$PWD/scripts/$(basename "$0")"
 L="${TEST_ALL_LOG:-out/test_all}"
@@ -89,7 +89,6 @@ fw-dec|scripts/dk.sh t-fw-dec python3 -u emu/fw/test_fw_dec.py
 fw-dvdsp|scripts/dk.sh t-fw-dvdsp python3 -u emu/fw/test_fw_dvdsp.py
 fw-dvsim|scripts/dk.sh t-fw-dvsim python3 -u emu/dvdsp/test_dvdsp_sim.py
 fw-dechost|docker run --rm --name o705-dechost-t --label owner=claude --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work gcc:13 sh main/firmware/dg/test/run.sh
-fw-fdv|scripts/dk.sh t-fw-fdv python3 -u emu/fw/test_fw_fdv.py
 rel-check|scripts/dk.sh t-rel-check python3 -u emu/test_release.py
 rel-policy|docker run --rm --name o705-inst-t-rel-policy --label owner=claude --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work gcc:13 sh emu/inst/run_policy.sh
 EOF

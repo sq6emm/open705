@@ -218,7 +218,7 @@ void app_poll(void)
     events();
     if (!rad_state_wait() && rx_want) { rx_want = 0; if (!app_m.rx_seq) start_rx(); }   /* 20261218v25: on the restored state (radio.c) */
     if (!app_home_shown) splash_poll();
-    if (app_home_shown) { rad_ui_poll(ms_now()); set_poll(ms_now()); fdvw_poll(); }   /* (20261218: fdvw_poll - FreeDV's TX state, fdview.c) */
+    if (app_home_shown) { rad_ui_poll(ms_now()); set_poll(ms_now()); }
     app_cmd_flush();
     gfx_flush();
 }
