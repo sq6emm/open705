@@ -21,7 +21,7 @@ volatile uint8_t dg_in_poll;                    /* 1 while dg_poll runs (fault.c
 extern uint8_t __dg_arena_start[], __dg_arena_end[];
 
 static const char *const mode_names[DG_NMODES] = { "off", "ft8", "ft4", "wspr", "jt4", "pi4", "q65", "cw", "olivia", "contestia", "mfsk", "dsc", "pocsag", "ax25",
-                                                   "rtty", "navtex", "acars", "psk31", "sstv", "wefax" };
+                                                   "rtty", "navtex", "acars", "psk31", "sstv", "wefax", "js8" };
 const char *dg_mode_name(int mode) { return mode >= 0 && mode < DG_NMODES ? mode_names[mode] : "?"; }
 
 static digi_mode_t lib_mode(int m)
@@ -29,7 +29,7 @@ static digi_mode_t lib_mode(int m)
     switch (m) {
     case DG_RTTY: case DG_NAVTEX: case DG_ACARS: case DG_PSK31: case DG_SSTV: case DG_WEFAX: return DIGI_FT8;   /* (the large arena slot) */
     case DG_FT8: return DIGI_FT8;  case DG_FT4: return DIGI_FT4;  case DG_WSPR: return DIGI_WSPR;
-    case DG_JT4: return DIGI_JT4;  case DG_PI4: return DIGI_PI4;  case DG_Q65: return DIGI_Q65;
+    case DG_JT4: return DIGI_JT4;  case DG_PI4: return DIGI_PI4;  case DG_Q65: return DIGI_Q65;  case DG_JS8: return DIGI_JS8;
     default:     return DIGI_CW;
     }
 }
@@ -170,6 +170,7 @@ static int lib_init(void)
         case DG_WSPR: rc = digi_wspr_init(dg_g.pd, &pc, arena, bytes); break;
         case DG_JT4:  rc = digi_jt4_init(dg_g.pd, &pc, arena, bytes); break;
         case DG_PI4:  rc = digi_pi4_init(dg_g.pd, &pc, arena, bytes); break;
+        case DG_JS8:  rc = digi_js8_init(dg_g.pd, &pc, arena, bytes); break;
         default:      pc.period_s = dg_q65_period(dg_g.sub); rc = digi_q65_init(dg_g.pd, &pc, arena, bytes); break;
         }
     }
@@ -185,6 +186,7 @@ int dg_start(int mode, int sub)
     int rc; char db[24];
     if (mode <= DG_OFF || mode >= DG_NMODES) return -1;
     if (mode == DG_JT4 && (sub < 0 || sub > 6)) return -1;
+    if (mode == DG_JS8 && (sub < 0 || sub > 3)) return -1;
     if (mode == DG_Q65 && !dg_q65_ok(sub)) return -1;
     if (dg_dec_is(mode) && !dg_dec_sub_ok(mode, sub)) return -1;     /* (20261218: dg_dec.c) */
     if (mode == DG_RTTY && ((sub & 7) >= DGX_RTTY_NPROF || (sub & ~0x0F))) return -1;
@@ -481,6 +483,9 @@ uint32_t dg_chan_dial(int mode, int i)
 /* the NAVTEX dial: the receiver in USB-D, the dial 1700 Hz below the carrier (the SITOR-B tones at 1615 / 1785 Hz audio) */
 uint32_t dg_navtex_dial(uint32_t carrier_hz) { return carrier_hz - 1700u; }
 int dg_sstv_lsb(uint32_t dial_hz) { return dial_hz < 10000000u; }
+/* JS8: JS8Call FrequencyList.cpp (a7ff1be0), every region: 160 m .. 2 m; no 630 m / 60 m / 4 m / 70 cm dial */
+static const uint32_t dial_js8[15]  = { 0u, 1842000u, 3578000u, 0u, 7078000u, 10130000u, 14078000u, 18104000u, 21078000u, 24922000u,
+                                        28078000u, 50318000u, 0u, 144178000u, 0u };
 uint32_t dg_band_dial(int mode, int band_row)
 {
     if (band_row < 0 || band_row >= 15) return 0;
@@ -491,5 +496,6 @@ uint32_t dg_band_dial(int mode, int band_row)
     if (mode == DG_FT4) return dial_ft4[band_row];
     if (mode == DG_WSPR) return dial_wspr[band_row];
     if (mode == DG_Q65) return dial_q65[band_row];
+    if (mode == DG_JS8) return dial_js8[band_row];
     return 0;
 }

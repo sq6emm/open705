@@ -21,6 +21,11 @@ Third-party code in this repository, under its own licence:
                                  wspr*, jt4*, jt72msg, fano232, msg77, ft8enc, q65enc, digi_util: derived from WSJT-X
                                  (the WSJT-X authors) - GPL-3.0-or-later (SPDX headers in the files;
                                  provenance: main/digi/PROVENANCE.md).
+- main/digi/src/modes/js8*.{c,h}, digi_js8.c
+                                 JS8 decoder: own code; the air interface, the (174,87) LDPC tables, the frame unpacking
+                                 (port of varicode.cpp / decodedtext.cpp / jsc.cpp) and the first 8192 JSC dictionary words
+                                 (js8_tab.h) from JS8Call (Jordan Sherer KN4CRD, Allan Bazinet W6BAZ; WSJT-X heritage),
+                                 github.com/js8call/js8call commit a7ff1be0 - GPL-3.0-or-later.
 - main/digi/src/modes/digi_lft_ecz_*
                                  from eCzasPL-TimeReceiver225kHz - MIT, Copyright (c) 2024 e-CzasPL.
 - main/firmware/dg/dec_olivia.c, dec_mfsk.c (and their generators in main/firmware/dg/test/gen.c)
