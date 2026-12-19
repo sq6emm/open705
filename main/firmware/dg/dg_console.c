@@ -61,6 +61,9 @@ static int stat(char *o, int cap)
     n += dg_fmt(o + n, cap - n, "digi: iq sets %u lost %u epoch %u ring head %u tail %u lost %u; level %d.%u dBFS; dial %s; arena %u K\n",
                 st.iq_sets, st.iq_lost, st.iq_epoch, r->head_set, r->tail_set, r->lost_sets, st.level_db10 / 10,
                 (unsigned)(st.level_db10 < 0 ? -st.level_db10 : st.level_db10) % 10u, dg_u64(st.dial_hz, db), st.arena_bytes / 1024u);
+    if (dg_dec_is(st.mode))                     /* (20261218: dg_dec.c) */
+        n += dg_fmt(o + n, cap - n, "digi: decoder cpu %u.%u %% (%u us over %u samples), %u lines\n", dg_dec_cpu_permille() / 10u,
+                    dg_dec_cpu_permille() % 10u, dg_dec_us, dg_dec_samples, dg_dec_lines);
     n += dg_fmt(o + n, cap - n, "digi: pass max %u us (all %u), budget %u us, servo %s: %u corrections, last %s%d ms, reinits %u",
                 st.step_us_max, dg_g.step_us_max_all, dg_g.budget_us, dg_g.servo_on ? "on" : "off", dg_g.sv_sets, DG_SG(st.time_off_ms), dg_g.reinits);
     if (ps)

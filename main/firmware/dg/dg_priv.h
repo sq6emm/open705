@@ -75,6 +75,15 @@ void dg_time_feed_done(void);                           /* after a set's audio w
 void dg_time_result(const digi_result_t *r);            /* a decode: collect its dt for the servo */
 void dg_time_period_done(void);                         /* the decoder went idle: evaluate the servo */
 uint32_t dg_utc_day_s(uint32_t t_ms_of_day);            /* unix seconds of a period start of today (or yesterday near midnight) */
+/* dg_dec.c (20261218): the continuous decoders of dg/dec_*.c */
+int  dg_dec_is(int mode);
+int  dg_dec_sub_ok(int mode, int sub);
+int  dg_dec_init(int mode, int sub, void *arena, uint32_t bytes, digi_queue_t *q);
+void dg_dec_stop(void);
+void dg_dec_audio(const int16_t *pcm, uint32_t n);
+void dg_dec_iq(const int32_t *iq, uint32_t npairs);
+uint32_t dg_dec_cpu_permille(void);
+extern uint32_t dg_dec_us, dg_dec_samples, dg_dec_lines, dg_dec_call_us_max;
 /* the RT-core's log (rtcore/log.c; declared here: main/firmware/dg includes no rtcore header) */
 int  log_printf(const char *fmt, ...);
 #endif

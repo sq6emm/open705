@@ -229,7 +229,7 @@ static void pkey_act(int bit, int is_long)
         else if (ui_cur == SC_MENU) ui_action(A_GROUP_OPEN, rad_sel, 0);
         else if (ui_cur == SC_GROUP) rad_menu_do(rad_sel, 1);
         else set_edit_ok();
-    } else if (bit == 1 && !is_long && ui_cur == SC_DGMODE) ui_action(A_DG_SET, rad_sel, 0);
+    } else if (bit == 1 && !is_long && ui_cur == SC_DGMODE) ui_action(A_DG_SET, rad_sel % DGV_PAGE, 0);   /* (the tile on rad_sel's page) */
     else if (bit == 1 && !is_long && ui_cur == SC_DGSUB) ui_action(A_DG_SUB, rad_sel, 0);   /* v27: the Q65 period / submode picker */   /* 20261218: the decoder picker */
     else if (bit == 1 && !is_long && (ui_cur == SC_MODE || ui_cur == SC_FIL)) ui_action(ui_cur == SC_MODE ? A_MODE_SET : A_FIL_SET, ui_cur == SC_MODE ? rad_sel : rad_sel + 1, 0);   /* 20261218: MULTI push on a picker = take the selection */
     else if (bit == 1 && !is_long && ui_cur == SC_FUNC) rad_fn_go(rad_sel);    /* v24: MULTI push on the FUNCTION tiles = the selected one */
@@ -338,7 +338,7 @@ void rad_ui_input(uint32_t t)
         }
         else if (ui_cur == SC_MODE) rad_sel = (rad_sel + a % MIF_NMODES + MIF_NMODES) % MIF_NMODES;   /* 20261218: the pickers */
         else if (ui_cur == SC_FIL) rad_sel = (rad_sel + a % 3 + 3) % 3;
-        else if (ui_cur == SC_DGMODE) rad_sel = (rad_sel + a % 7 + 7) % 7;
+        else if (ui_cur == SC_DGMODE) { int nd = dgv_ntiles(); rad_sel = (rad_sel + a % nd + nd) % nd; }   /* (20261218: every decoder, paged 10 a page) */
         else if (ui_cur == SC_DGSUB) rad_sel = (rad_sel + a % 12 + 12) % 12;   /* v27: the 12 Q65 period / submodes */   /* 20261218: the decoder picker (7 decoders) */
         else if (ui_cur == SC_FUNC) rad_sel = (rad_sel + a % RAD_FN_N + RAD_FN_N) % RAD_FN_N;   /* v24: the FUNCTION tile selection */
         else if (ui_cur == ui_home || ui_cur == SC_SCOPE || ui_cur == SC_MAIN || ui_cur == SC_ANALOG || ui_cur == SC_DUAL) { if (rad_mpop) rad_mpop_turn(a); else rad_multi_tune(a); }   /* v02: pop-up open = its value; closed = tune by the MULTI step (a turn never opens it) */
