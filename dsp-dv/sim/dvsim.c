@@ -9,7 +9,7 @@
  *   - McSPI slave = the RSPI0 link (DSP_CK / DSP_STB / DSP_SO / DSP_SI), GP15 = DSP_REQ, GP17 = DSP_DEMP
  *     (our program: RDY), GP16 + INT0 = DSP_PD.
  * Line protocol on stdin / stdout (times in ns since the reset release, monotonic):
- *     X <hh> <t>      run to t, exchange one McSPI byte                 -> "<miso hh> <req> <rdy>"
+ *     X <hh> <t>      run to t, exchange one McSPI byte                 -> "<miso hh> <req> <rdy>" (MISO one word late, as the chip)
  *     Q <t>           run to t                                          -> "<req> <rdy>"
  *     P <0|1> <t>     run to t, DSP_PD level (GP16; INT0 on the falling edge) -> "<req> <rdy>"
  *     S               statistics                                        -> "key value ..." on one line
@@ -62,6 +62,8 @@ static C55Core cpu;
 static C55Periph per;
 static double t_ns;                         /* DSP time reached */
 static uint64_t idle_cyc, xfers, pd_edges;
+static int latency = 1;
+static unsigned pipe = 0x00;                /* (radio run 3 read 00 as the stale first byte) */
 static void run_to(double t)
 {
     while (t_ns < t && !cpu.halted) {
@@ -137,6 +139,7 @@ int main(int argc, char **argv)
     if (argc == 3 && !strcmp(argv[1], "--dis")) { if (load(argv[2])) return 2; return dis(); }
     if (argc < 2) { fprintf(stderr, "usage: dvsim <boot image> | dvsim --dis <boot image>\n"); return 2; }
     if (getenv("DVSIM_LOG")) quiet = 0;
+    if (getenv("DVSIM_NOLATENCY")) latency = 0;
     if (load(argv[1])) return 2;
     c55_core_init(&cpu);
     C55Host h = { 0 };
@@ -157,7 +160,11 @@ int main(int argc, char **argv)
         double t = 0;
         if (ln[0] == 'X' && sscanf(ln + 1, "%x %lf", &v, &t) == 2) {
             run_to(t);
-            unsigned r = (unsigned)c55p_mcspi_slave_xfer(&per, v & 0xFF) & 0xFFu;
+            unsigned r = (unsigned)c55p_mcspi_slave_xfer(&per, v & 0xFFu) & 0xFFu;
+            /* the real McSPI slave (radio run 3, 2026-12-19): the word shifted out is what its shift register took at the END of
+             * the previous word, so whatever the program writes into TX appears one word later than in the model: modelled here
+             * as a one-word pipeline on MISO (DVSIM_NOLATENCY=1: the model alone, TX at the exchange itself) */
+            if (latency) { unsigned o = pipe; pipe = r; r = o; }
             xfers++;
             printf("%02x %u %u\n", r, req(), rdy());
         } else if (ln[0] == 'Q' && sscanf(ln + 1, "%lf", &t) == 1) {

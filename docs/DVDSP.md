@@ -107,13 +107,17 @@ counted twice: `SFTL ACx, #SHIFTW, ACy`) is worked around in `dvapp.py` and caug
 
 Sources copied from the emulator repository (705-qemu `qemu-machine/src/c55x_*`, `tools/c55x/c55asm.py`,
 `c55x_opcodes.txt`), unmodified, hashes in `dsp-dv/PROVENANCE.sha256`. Build (Docker, gcc:13): `dsp-dv/build.sh` ->
-`build/dvdsp/dvapp.bin` (1.2: 2874 bytes, CRC-32 df91b282; 1.1 2714 / 69f11d93, 1.0 2702 / ce916a97), `dvsim` (runner), listing; `--install` copies the image to
-`main/firmware/images/O705DV12.BIN`; the build then checks that copy is byte-identical (reproducible).
+`build/dvdsp/dvapp.bin` (1.3: 2874 bytes, CRC-32 b9f8ed31; 1.2 2874 / df91b282, 1.1 2714 / 69f11d93, 1.0 2702 / ce916a97), `dvsim` (runner), listing; `--install` copies the image to
+`main/firmware/images/O705DV13.BIN`; the build then checks that copy is byte-identical (reproducible).
 
 ## 4a. Program and link protocol
 
 Frames both ways: `A5 type seq lenlo lenhi payload crclo crchi`, CRC-16/CCITT-FALSE (poly 1021, init FFFF) over type..payload,
-payload <= 4096. The reply has the request's seq and type | 80.
+payload <= 4096. The reply has the request's seq and type | 80. **Since program 1.3 a reply starts `A5 5A`**, and the CPU scans for it
+after at most 6 stale bytes: the C5517's McSPI slave shifts out what its shift register took at the end of the PREVIOUS word, so the
+first byte of every reply is old (radio run 3 read `00 a5 81 03 28`; the C55x model sent TX at the exchange itself - dvsim now
+models the one-word pipeline on MISO, `DVSIM_NOLATENCY=1` turns it off; test `latency`). The CPU keeps SSL asserted (SSLKP) for
+the whole reply.
 
 | Type | Request payload | Reply |
 |---|---|---|
@@ -222,6 +226,27 @@ The C5517 tolerates the +1.3 % on CLKIN (122.8 -> 124.4 MHz, VCO 248.8 MHz: in r
 4. `dvdsp busy 15000` -> `dvdsp status`: about 1.84e9 cycles in about 15000 ms (= 122.8 MHz; the DSP's timer 1 against the
    CPU clock); `dvdsp clock 98`, `dvdsp ping`, `dvdsp clock 122`.
 5. Power as in 7.1 step 5 (I_reset, I_idle, I_sleep, I_busy), then `dvdsp off`, `rx restart` with the DSP up -> off.
+
+### 7.4 Radio run 3 (fw 20261219v06, program 1.2) and what changed for 20261219v08 (program 1.3)
+
+Result: the program booted and reached its command loop (RDY; boot 211 ms), but every HELLO failed with "bad reply header 00 a5
+81 03 28": the reply one byte late (the McSPI slave latency, 4a). Fixed on both sides: the DSP sends `A5 5A` before the header,
+the CPU skips stale bytes until `A5 5A` (at most 6) within one SSL assertion; dvsim reproduces the latency, and the old reader
+fails there exactly as on the radio. The console printed nothing for `dvdsp on`: for the seconds of the load and boot the
+console's USB / WLAN link was not served. Now `dvdsp on` serves it (`dvdsp_pump`), writes every line of its answer into the RAM
+log (`log`), and `dvdsp last` prints the last answer again.
+
+### 7.5 Steps for 20261219v08 (OWN21E unchanged + O705DV13)
+
+1. Install `OPEN705_20261219v08.FWM`, receiver running; `dvdsp status` -> off.
+2. `dvdsp on`. Expected: "up: 'open705-dv 1.3 20261219' ... (verified in the FPGA)" and "REQ start signature: H@.. L@.. H@..".
+   If the capture shows nothing: `dvdsp last` (and `log`). Send the whole output.
+3. `dvdsp ping` (expect < 1 ms), `dvdsp status` (frames counting, CRC / link errors 0), `dvdsp bench 4096 20`, `dvdsp rate 16`,
+   `dvdsp bench 4096 20`, `dvdsp rate 8`.
+4. `dvdsp busy 15000` -> `dvdsp status`: about 1.84e9 cycles in about 15000 ms (122.8 MHz). `dvdsp clock 98`, `dvdsp ping`,
+   `dvdsp clock 122`.
+5. Power: I_reset (before `on` / after `off`), I_idle (up), `dvdsp sleep` -> I_sleep, `dvdsp wake`, I_busy during `dvdsp busy 15000`.
+6. `dvdsp off`; `dvdsp on` again, then `rx restart` -> `dvdsp status` = off.
 
 ## 8. Phase 2+ (plan)
 

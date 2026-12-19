@@ -396,9 +396,14 @@ static void run(char *l)
     prompt();
 }
 
+/* 20261219v08: `dvdsp on` runs for seconds (thousands of RSPI3 words, the DSP boot): it calls this to keep the USB CDC and the WLAN
+ * console link served meanwhile (radio run 3: its answer never reached the console capture) */
+extern void (*dvdsp_pump)(void);
+static void con_pump(void) { if (con_up) con_poll(); if (wlancon_connected()) wlancon_pump(); }
 void console_init(void)
 {
     con_up = con_init() == 0;
+    dvdsp_pump = con_pump;
     log_printf("console: USB CDC service console %s", con_up ? "up (ver, status, log, screenshot, bootmenu, reboot)" : "NOT up (USB0 controller)");
 }
 static void usb_poll(void)

@@ -10,7 +10,7 @@ The product firmware on the receiver rig (rxrig: our FPGA + IF-DSP + open sub-CP
          release); McSPI = RSPI0 byte for byte at the firmware's own bit rate and times, GP15 = DSP_REQ, GP17 = DSP_DEMP, DSP_PD = GP16 +
          INT0. A process that is not started (no release, buffer not serving) answers nothing: FF, REQ / DEMP low (pull-downs).
 Cases: default power-on = C5517 held in reset, no buffer word, no boot (through RX start and the console); `dvdsp on` loads the
-program (the buffer content = O705DV12.BIN byte for byte), boots it, HELLO; ping; bench (echo integrity, throughput at 8 and 16
+program (the buffer content = O705DV13.BIN byte for byte), boots it, HELLO; ping; bench (echo integrity, throughput at 8 and 16
 Mbit/s); busy (collected by the main loop, cycle count); sleep / wake (the core idles); clock 98; a corrupted byte on the wire (CRC
 error, abort, next request fine); off; a receiver restart puts it back in reset; `on` refused without the receiver; the USB console
 command; every case: no violation of the board policy, no EEPROM write, no transmit."""
@@ -165,7 +165,7 @@ def clean(s, bad):
 
 def up(s, bad, rate=None):
     t = con(s, "on" + (" %d" % rate if rate else ""))
-    ok(t.startswith("dvdsp: up: 'open705-dv 1.2 20261219'"), "dvdsp on: %r" % t, bad)
+    ok(t.startswith("dvdsp: up: 'open705-dv 1.3 20261219'"), "dvdsp on: %r" % t, bad)
     return t
 
 
@@ -187,7 +187,7 @@ def t_default(bad):
 
 @test
 def t_on(bad):
-    """on: the buffer gets O705DV12.BIN byte for byte (AB 02 0000, one AC word per byte at its address, the FPGA count / sums checked, AB 01 0000), the reset is released, the program boots from
+    """on: the buffer gets O705DV13.BIN byte for byte (AB 02 0000, one AC word per byte at its address, the FPGA count / sums checked, AB 01 0000), the reset is released, the program boots from
     the buffer, RDY, serving off again, HELLO; then ping"""
     s = session(); b = s.board
     t0 = s.m.t()
@@ -197,7 +197,7 @@ def t_on(bad):
     st = b.dvdsp.starts
     ok(len(st) == 1 and st[0]["booted"], "starts %s" % [(x["t"], x["booted"]) for x in st], bad)
     ok(st and st[0]["image"][:len(DVIMG)] == DVIMG and st[0]["image"][len(DVIMG):] == bytes(4096 - len(DVIMG)) or
-       (st and st[0]["image"][:len(DVIMG)] == DVIMG), "buffer differs from O705DV12.BIN", bad)
+       (st and st[0]["image"][:len(DVIMG)] == DVIMG), "buffer differs from O705DV13.BIN", bad)
     w = b.dvbuf.words
     ok(w and w[0] == 0xAB020000 and w[-1] == 0xAB000000 and 0xAB010000 in w and sum(1 for x in w if x >> 24 == 0xAC) == len(DVIMG) and "(verified in the FPGA)" in RES.get("on", ""),
        "buffer words: first %s last %s, %d AC" % (hex(w[0]) if w else None, hex(w[-1]) if w else None, sum(1 for x in w if x >> 24 == 0xAC)), bad)
@@ -389,6 +389,16 @@ def t_console(bad):
     ok("dvdsp on" in t, "help without dvdsp", bad)
     t = tc.cmd(s, "dvdsp status")
     ok("dvdsp: off (C5517 held in reset)" in t, "console dvdsp status: %r" % t[-300:], bad)
+    # radio run 3: `dvdsp on` over the console printed nothing - the whole answer must come back, also via `last` and the log
+    t = tc.cmd(s, "dvdsp on", insns=8_000_000_000)
+    ok("dvdsp: up: 'open705-dv 1.3 20261219'" in t and "REQ start signature" in t, "console dvdsp on: %r" % t[-400:], bad)
+    RES["console_on"] = t[-300:]
+    t = tc.cmd(s, "dvdsp last")
+    ok("dvdsp: up:" in t, "dvdsp last: %r" % t[-300:], bad)
+    t = tc.cmd(s, "log")
+    ok("dvdsp on: dvdsp: up:" in t, "the answer is not in the RAM log", bad)
+    t = tc.cmd(s, "dvdsp ping")
+    ok("answered" in t, "console ping: %r" % t[-200:], bad)
     clean(s, bad)
 
 
