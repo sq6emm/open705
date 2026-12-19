@@ -437,6 +437,19 @@ DC-DC default `A7 55 38 15` (DCCLK1 = clk / 56: no harmonic in 160..12 m or CB, 
 docs/BIRDIES.md 4). OWN18 047e888d (370 173 B), OWN18T 618af177 (386 152 B); timing met, pin check
 PASS, suite green. VHF SINAD analysis and measurement plan: docs/VHF_SINAD.md.
 
+## OWN21D (2026-12-19, VERSION 0x46441508): DV-DSP boot buffer (TX image)
+
+`rtl/dvboot.v` (docs/DVDSP.md 3): the C5517 boots from a 4 KiB buffer the CPU fills with our words `AB 0f aa aa` /
+`AC d0 d1 d2` (strict commit), answered like a serial flash on RBT_*_DV (READ 03 / FAST READ 0B / RDSR 05, clocked by
+RBT_CK_DV itself, M9K instantiated under IC705_SYNTH). **Route 3 no longer connects IC553 to the C5517** (boot_ctrl.v): ICOM's
+DV program cannot reach it. Debug words 56..58. `quartus/build.sh` takes `IC705_TX=1` for the TX image; `.sdc` clock
+`rbt_ck_dv` 20 MHz.
+OWN21D 74d1e4ca (390 193 B) = OWN18T (1b367ea5, rebuilt bit-identical from HEAD as the baseline) + this: **23 027 LE
+(94 %) against 22 602 (92 %): +425 LE, +4 M9K (36 / 66), +32 768 memory bits**; timing met (clk64 setup slack 1.52 ns,
+rbt_ck_dv 13.8 ns), pin check PASS. `sim/test_dvboot.py` 17 / 17, `sim/run_all.sh` all PASS. Merge note: OWN19T (RDS) and
+OWN20W (wide IQ, 97 % LE) touch the same version word and need a refit with this module; the buffer could shrink to 2 KiB
+(`P_DVB_AW` 11, 2 M9K) if M9K become short - the phase-1 program is 2702 bytes.
+
 ## Modules (`rtl/`)
 
 | File | What |
@@ -464,7 +477,8 @@ PASS, suite green. VHF SINAD analysis and measurement plan: docs/VHF_SINAD.md.
 | `dcsync.v` | DC-DC sync outputs DCCLK1_P/N, DCCLK2_P/N: static low after reset; clock (divider inside each converter's range), high or low by command word 0xA7 |
 | `mclk_gen.v` | MCLK 12.288 MHz = clk_sys x 4/21 (ALTPLL in synthesis, divider in sim) |
 | `dsp_links.v` | I2S frames DFR_RXIF / DFR_SCIF / DFR_WFM out, DFX_TXIF in |
-| `boot_ctrl.v` | SPI router for the DSP boots (CPU-selected mode) + AD9266 SPI bridge |
+| `boot_ctrl.v` | SPI router for the DSP boots (CPU-selected mode) + AD9266 SPI bridge; route 3 routes nothing since OWN21D |
+| `dvboot.v` | DV-DSP boot buffer: 4 KiB the CPU fills (words AB / AC), served to the C5517 boot ROM like a serial flash (OWN21D) |
 | `*.hex` | ROMs (NCO, 4 FIR coefficient sets, scope shift), from `model/gen_tables.py` |
 
 Also: `model/ic705model.py` (bit-accurate numpy reference), `model/gen_tables.py` (ROM

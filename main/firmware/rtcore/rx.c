@@ -232,7 +232,8 @@ static void build(const struct rxset *s, uint32_t t[NWORDS], const uint32_t *pre
 int rx_allowed(uint32_t w)
 {
     static const uint8_t ok[] = { 0x00, 0x01, 0x02, 0x11, 0x12, 0x13, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x27, 0x30, 0x31, 0x40, 0x41, 0x42,
-                                  0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x52, 0x57, 0x58, 0x59, 0x61, 0x62, 0x6C, 0x71, 0x7E, 0xE0 };
+                                  0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x52, 0x57, 0x58, 0x59, 0x61, 0x62, 0x6C, 0x71, 0x7E, 0xE0,
+                                  0xAB, 0xAC };     /* 20261219v02: the FPGA's DV boot buffer (OWN21D, fpga/rtl/dvboot.v; dvdsp.c) */
     static const uint8_t modes[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x0A, 0x0B, 0x0C, 0x0F, 0x10 };
     uint32_t op = w >> 24, i;
     for (i = 0; i < sizeof ok && ok[i] != op; i++) { }
@@ -250,6 +251,7 @@ int rx_allowed(uint32_t w)
     if (op == 0x40 && w != 0x4007BDEFu) return 0;
     if ((op == 0x58 || op == 0x59) && (w & 0x00FFFFFFu)) return 0;      /* TX audio level / monitor */
     if (op == 0xE0 && (w & 0x00FFFFF8u)) return 0;
+    if (op == 0xAB && (w & 0x00FCF000u)) return 0;                     /* AB 0f aa aa: f bits 0 serve, 1 clear; address < 4096 */
     if (op == 0x7E) {                       /* our extension words (dsp/CONTRACT.md 7): v21 7E 09 (the receive equalizer); M3: 7E 00 query,
                                              * 7E 01 mm xx (IQ stream: mm 0..3 or FF = query, xx stream 0..2), 7E 03 receive options. NEVER 7E 02
                                              * (the transmit data source) or any other 7E word from the receive side */
@@ -259,6 +261,13 @@ int rx_allowed(uint32_t w)
         return sub == 0x00u || sub == 0x03u || sub == 0x09u;
     }
     return 1;
+}
+/* 20261219v02 (dvdsp.c): one word for the FPGA's DV boot buffer (AB / AC; the IF-DSP drops both opcodes) through the receive link's
+ * flow control (HSK0), while the receiver runs; 0 = sent */
+int rx_fpga_word(uint32_t w)
+{
+    if (!R.on || ((w >> 24) != 0xABu && (w >> 24) != 0xACu)) return -1;
+    return ifd_put(w) == IFD_OK ? 0 : -1;
 }
 uint32_t rx_refused_n;
 static void refused_say(uint32_t w) { rx_refused_n++; log_printf("rx: word %08x refused by the receive guard: not sent", w); }

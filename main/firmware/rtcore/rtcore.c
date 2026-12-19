@@ -398,6 +398,7 @@ void rtcore_poll(void)
     PROF(RT_P_TX, tx_poll());
     PROF(RT_P_CW, cw_poll());
     PROF(RT_P_POWER, power_poll());
+    dvdsp_poll();                                                          /* 20261219v02: a BUSY reply of the DV-DSP, its reset by a receiver restart */
     PROF(RT_P_IQ, iq_poll()); PROF(RT_P_UTC, { utc_poll(); gps_poll(); ntp_poll(); spot_poll(); imgsave_poll(); });   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
     api_clock_ms = ms_now();
 }

@@ -1,0 +1,373 @@
+/* open705 product firmware - the DV-DSP (IC602, TMS320C5517) as a coprocessor, phase 1 (owner 2026-12-19; docs/DVDSP.md).
+ *
+ * Our own program (dsp-dv/dvapp.py -> main/firmware/images/O705DV10.BIN, built in) is booted through the FPGA's DV boot buffer
+ * (fpga/rtl/dvboot.v, image OWN21D): the C5517's boot ROM reads the RBT_*_DV SPI like a serial flash (straps SPI boot, SM p84) and
+ * the FPGA answers from a RAM this file fills over RSPI3 (words AB / AC, sent through the receive link's flow control, rx.c
+ * rx_fpga_word). IC553 is never connected to the C5517 in OWN21D, so ICOM's DV program (IC553 region 0) cannot run.
+ *
+ * Default (power-on, every receiver start, `dvdsp off`, any failure): DRESDD (P4_8) driven LOW = C5517 in reset, DSP_PD (P7_14)
+ * low, RSPI0 off, the FPGA buffer not serving. Nothing here starts the DSP by itself.
+ *
+ * Link (docs/DVDSP.md 4): RSPI0 master (P2_12..15 = DSP_CK / DSP_STB / DSP_SO / DSP_SI, the C5517's McSPI slave), frames
+ *   A5 type seq lenlo lenhi payload crclo crchi, CRC-16/CCITT-FALSE over type..payload, payload <= 4096.
+ *   RDY = DSP_DEMP (P3_7): the DSP waits in its command loop -> a request may be clocked in, in one burst.
+ *   REQ = DSP_REQ (P3_8): the reply is ready -> 5 header bytes, then len + 2 more, FF clocked out.
+ *   DSP_PD high for 20 us: abort (the DSP drops a half frame) / wake-up from SLEEP (INT0 on the falling edge).
+ *
+ * Console (`dvdsp ...`, console.c): on [Mbit/s] | off | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake |
+ *   clock 98|196 | rate 1|2|4|8|16. */
+#include "rt.h"
+#include "tx.h"
+#include "images.h"
+#include "bootimg.h"                        /* img_crc, struct img_allow */
+extern const struct img_allow fw_allow_fpga[];  /* images.c: the FPGA of this release (TX_BUILD: OWN21D, with the DV boot buffer) */
+
+#ifndef REG8
+#define REG8(a)  (*(volatile uint8_t  *)(a))
+#define REG16(a) (*(volatile uint16_t *)(a))
+#define REG32(a) (*(volatile uint32_t *)(a))
+#endif
+#define GP_P(n)     (0xFCFE3000u + 4u * (n))
+#define GP_PSR(n)   (0xFCFE3100u + 4u * (n))
+#define GP_PPR(n)   (0xFCFE3200u + 4u * (n))
+#define GP_PM(n)    (0xFCFE3300u + 4u * (n))
+#define GP_PMC(n)   (0xFCFE3400u + 4u * (n))
+#define GP_PFC(n)   (0xFCFE3500u + 4u * (n))
+#define GP_PFCE(n)  (0xFCFE3600u + 4u * (n))
+#define GP_PFCAE(n) (0xFCFE3A00u + 4u * (n))
+#define GP_PIBC(n)  (0xFCFE7000u + 4u * (n))
+#define GP_PBDC(n)  (0xFCFE7100u + 4u * (n))
+#define GP_PIPC(n)  (0xFCFE7200u + 4u * (n))
+#define STBCR10     0xFCFE043Cu                 /* bit 7 = RSPI0 module stop */
+#define R0          0xE800C800u                 /* RSPI0 */
+#define R0_SPCR     REG8(R0 + 0x00)
+#define R0_SSLP     REG8(R0 + 0x01)
+#define R0_SPPCR    REG8(R0 + 0x02)
+#define R0_SPDR     REG8(R0 + 0x04)
+#define R0_SPSCR    REG8(R0 + 0x08)
+#define R0_SPBR     REG8(R0 + 0x0A)
+#define R0_SPDCR    REG8(R0 + 0x0B)
+#define R0_SPCKD    REG8(R0 + 0x0C)
+#define R0_SSLND    REG8(R0 + 0x0D)
+#define R0_SPND     REG8(R0 + 0x0E)
+#define R0_SPCMD0   REG16(R0 + 0x10)
+#define R0_SPBFCR   REG8(R0 + 0x20)
+#define R0_SPBFDR   REG16(R0 + 0x22)
+#define P2_LINK     0xF000u                     /* P2_12..15 RSPCK0 / SSL00 / MOSI0 / MISO0 (alternative 2), SM p85 */
+#define P3_RDY      (1u << 7)                   /* DSP_DEMP = C5517 GP17: our RDY */
+#define P3_REQ      (1u << 8)                   /* DSP_REQ  = C5517 GP15 */
+#define P4_DRESDD   (1u << 8)                   /* C5517 RESET via R632; input = R631 releases it */
+#define P7_PD       (1u << 14)                  /* DSP_PD = C5517 INT0 + GP16 */
+
+#define SOF 0xA5u
+#define DV_MAXPAY 4096u
+enum { T_HELLO = 1, T_ECHO, T_BUSY, T_TIME, T_SLEEP, T_CLOCK, T_ERR = 0x7F };
+enum { DV_OFF, DV_UP, DV_BUSY, DV_SLEEP, DV_FAIL };
+static const char *const st_name[] = { "off (C5517 held in reset)", "up", "busy (BUSY running)", "asleep (IDLE until DSP_PD)", "failed (C5517 held in reset)" };
+
+extern const uint8_t img_dvdsp[], img_dvdsp_end[];
+#if TX_BUILD
+#define DV_IMG_CRC 0xCE916A97u                  /* O705DV10.BIN (MANIFEST): CRC-32 / length checked before every load */
+#define DV_IMG_LEN 2702u
+#endif
+
+static struct {
+    int state, rate;                            /* rate: Mbit/s of RSPI0 (default 8) */
+    uint8_t seq, req_level;
+    char why[96], version[25];
+    uint32_t loads, boots, frames, crc_err, link_err, aborts, boot_ms, clock;
+    uint32_t bench_bytes, bench_us, bench_n, bench_bad, ping_us;
+    uint32_t busy_t0, busy_ms, busy_cycles, busy_macs, busy_res, busy_done, busy_t_ms;
+    uint32_t fpga_words;
+} D = { .rate = 8 };
+static uint8_t buf[DV_MAXPAY + 8], pay[DV_MAXPAY];
+
+/* ------------------------------------------------------------------ pins */
+static void psr(unsigned port, uint32_t mask, uint32_t val) { REG32(GP_PSR(port)) = (mask << 16) | (val & mask); }
+static void rmw(uint32_t a, uint32_t clr, uint32_t set) { REG16(a) = (uint16_t)((REG16(a) & ~clr) | set); }
+static int pin(unsigned port, uint32_t m) { return (REG16(GP_PPR(port)) & m) ? 1 : 0; }
+static int rdy(void) { return pin(3, P3_RDY); }
+static int req(void) { return pin(3, P3_REQ); }
+static void hold_reset(void) { psr(4, P4_DRESDD, 0); rmw(GP_PM(4), P4_DRESDD, 0); rmw(GP_PMC(4), P4_DRESDD, 0); }
+static int reset_held(void) { return !(REG16(GP_PM(4)) & P4_DRESDD) && !(REG16(GP_P(4)) & P4_DRESDD); }
+static void release_reset(void) { rmw(GP_PIBC(4), 0, P4_DRESDD); rmw(GP_PM(4), 0, P4_DRESDD); }   /* stock PMSR4 0x01000100 */
+static void pd(int level) { psr(7, P7_PD, level ? P7_PD : 0); }
+static void inputs(void)                        /* DSP_DEMP, DSP_REQ: inputs with their buffers (100k pull-downs, SM p84) */
+{
+    rmw(GP_PMC(3), P3_RDY | P3_REQ, 0); rmw(GP_PIPC(3), P3_RDY | P3_REQ, 0); rmw(GP_PBDC(3), P3_RDY | P3_REQ, 0);
+    rmw(GP_PM(3), 0, P3_RDY | P3_REQ); rmw(GP_PIBC(3), 0, P3_RDY | P3_REQ);
+}
+static void us_wait(uint32_t us) { uint32_t t0 = rt_us_now(); while (rt_us_now() - t0 < us) { } }
+
+/* ------------------------------------------------------------------ RSPI0 (stock FUN_20200368 with our bit rate) */
+static void link_setup(void)
+{
+    /* bit rate = P1 64 MHz / (2 (SPBR + 1) 2^BRDV): 16 / 8 / 4 / 2 Mbit/s with BRDV 0, 1 Mbit/s = stock (SPBR 3, BRDV 3) */
+    uint8_t spbr = D.rate >= 16 ? 1 : D.rate >= 8 ? 3 : D.rate >= 4 ? 7 : D.rate >= 2 ? 15 : 3;
+    uint16_t brdv = D.rate >= 2 ? 0 : 3;
+    rmw(GP_PBDC(2), P2_LINK, 0); rmw(GP_PFC(2), 0, P2_LINK); rmw(GP_PFCE(2), P2_LINK, 0); rmw(GP_PFCAE(2), P2_LINK, 0);
+    rmw(GP_PIPC(2), 0, P2_LINK); rmw(GP_PMC(2), 0, P2_LINK);
+    REG8(STBCR10) &= (uint8_t)~0x80u; (void)REG8(STBCR10);
+    R0_SPCR = 0; R0_SPCR = 0x08; R0_SPPCR = 0x20; R0_SPBR = spbr; R0_SPDCR = 0x20;
+    R0_SPCKD = 0; R0_SSLND = 0; R0_SPND = 0; R0_SPSCR = 0;
+    R0_SPCMD0 = (uint16_t)(0xE780u | brdv << 2);          /* stock 0xE78C: 8 bits, MSB first, SSLKP, CPOL = CPHA = 0 */
+    R0_SPBFCR = 0xF0; R0_SPBFCR = 0x30; R0_SSLP = 0;
+    R0_SPCR = 0x08;
+}
+static void link_off(void)
+{
+    if (REG8(STBCR10) & 0x80u) return;
+    R0_SPCR = 0;
+    rmw(GP_PMC(2), P2_LINK, 0); rmw(GP_PBDC(2), P2_LINK, 0); rmw(GP_PFC(2), P2_LINK, 0); rmw(GP_PFCE(2), P2_LINK, 0);
+    rmw(GP_PFCAE(2), P2_LINK, 0); rmw(GP_PIPC(2), P2_LINK, 0);
+    REG8(STBCR10) |= 0x80u; (void)REG8(STBCR10);
+}
+/* n bytes out, n bytes in (in may be 0: dropped; out 0: FF), one SSL assertion, 8 at a time through the FIFO */
+static int xfer(const uint8_t *out, uint8_t *in, uint32_t n)
+{
+    uint32_t i = 0;
+    R0_SPCR = 0x48;
+    while (i < n) {
+        uint32_t k = n - i > 8u ? 8u : n - i, guard = 400000u;
+        for (uint32_t j = 0; j < k; j++) R0_SPDR = out ? out[i + j] : 0xFFu;
+        while ((R0_SPBFDR & 0x3Fu) < k) if (!--guard) { R0_SPCR = 0x08; return 0; }
+        for (uint32_t j = 0; j < k; j++) { uint8_t v = R0_SPDR; if (in) in[i + j] = v; }
+        i += k;
+        if (!(i & 0x3FFu)) wdt_feed();
+    }
+    R0_SPCR = 0x08;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ frames */
+static uint16_t crc16(uint16_t c, const uint8_t *p, uint32_t n)
+{
+    while (n--) { c ^= (uint16_t)(*p++ << 8); for (int i = 0; i < 8; i++) c = (c & 0x8000u) ? (uint16_t)((c << 1) ^ 0x1021u) : (uint16_t)(c << 1); }
+    return c;
+}
+static int wait_pin(int (*f)(void), int level, uint32_t ms)
+{
+    uint32_t t0 = ms_now();
+    while (f() != level) { if (ms_now() - t0 >= ms) return 0; wdt_feed(); }
+    return 1;
+}
+static void abort_link(void) { pd(1); us_wait(20); pd(0); D.aborts++; }
+static int send_req(uint8_t type, const uint8_t *p, uint32_t n)
+{
+    uint16_t c;
+    if (!wait_pin(rdy, 1, 50)) { snprintf_(D.why, sizeof D.why, "RDY low: the DSP is not in its command loop"); return 0; }
+    D.seq++;
+    buf[0] = SOF; buf[1] = type; buf[2] = D.seq; buf[3] = (uint8_t)n; buf[4] = (uint8_t)(n >> 8);
+    for (uint32_t i = 0; i < n; i++) buf[5 + i] = p[i];
+    c = crc16(0xFFFFu, buf + 1, n + 4u);
+    buf[5 + n] = (uint8_t)c; buf[6 + n] = (uint8_t)(c >> 8);
+    if (!xfer(buf, 0, n + 7u)) { snprintf_(D.why, sizeof D.why, "RSPI0 does not shift"); return 0; }
+    return 1;
+}
+/* the reply: REQ high within ms, header, payload, CRC. Returns the payload length, -1 = failure (D.why) */
+static int get_reply(uint8_t *type, uint8_t *p, uint32_t ms)
+{
+    uint8_t h[5], t[2];
+    uint32_t n;
+    if (!wait_pin(req, 1, ms)) { snprintf_(D.why, sizeof D.why, "no reply within %u ms (DSP_REQ low)", ms); return -1; }
+    if (!xfer(0, h, 5)) { snprintf_(D.why, sizeof D.why, "RSPI0 does not shift"); return -1; }
+    n = h[3] | (uint32_t)h[4] << 8;
+    if (h[0] != SOF || n > DV_MAXPAY) { snprintf_(D.why, sizeof D.why, "bad reply header %02x %02x %02x %02x %02x", h[0], h[1], h[2], h[3], h[4]); return -1; }
+    if (!xfer(0, p, n) || !xfer(0, t, 2)) { snprintf_(D.why, sizeof D.why, "RSPI0 does not shift"); return -1; }
+    if (crc16(crc16(0xFFFFu, h + 1, 4), p, n) != (uint16_t)(t[0] | t[1] << 8)) { D.crc_err++; snprintf_(D.why, sizeof D.why, "reply CRC wrong"); return -1; }
+    if (h[2] != D.seq) { snprintf_(D.why, sizeof D.why, "reply sequence %u, sent %u", h[2], D.seq); return -1; }
+    *type = h[1];
+    D.frames++;
+    return (int)n;
+}
+/* one request + its reply of type | 80; on a link failure: abort pulse (the DSP drops a half frame) */
+static int call(uint8_t type, const uint8_t *p, uint32_t n, uint8_t *r, uint32_t ms)
+{
+    uint8_t rt;
+    int k;
+    if (!send_req(type, p, n) || (k = get_reply(&rt, r, ms)) < 0) { D.link_err++; abort_link(); return -1; }
+    if (rt != (uint8_t)(type | 0x80u)) {
+        if (rt == T_ERR && k >= 1) snprintf_(D.why, sizeof D.why, "DSP error %u to request %02x", r[0], type);
+        else snprintf_(D.why, sizeof D.why, "reply type %02x to request %02x", rt, type);
+        D.link_err++;
+        return -1;
+    }
+    return k;
+}
+static uint32_t le32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+/* ------------------------------------------------------------------ on / off */
+static void stop(const char *why, int fail)
+{
+    hold_reset(); pd(0); link_off();
+    if (rx_running()) { if (rx_fpga_word(0xAB000000u) != 0) log_printf("dvdsp: FPGA buffer serve-off word not sent"); }
+    D.state = fail ? DV_FAIL : DV_OFF;
+    if (fail) snprintf_(D.why, sizeof D.why, "%s", why);
+    log_printf("dvdsp: %s: C5517 held in reset%s%s", fail ? "FAILED" : "off", fail ? ": " : "", fail ? why : "");
+}
+static int hello(void)
+{
+    int k = call(T_HELLO, 0, 0, pay, 50);
+    if (k < 40) return 0;
+    for (int i = 0; i < 24; i++) D.version[i] = (char)pay[i];
+    D.version[24] = 0;
+    D.clock = pay[26] | (uint32_t)pay[27] << 8;
+    return 1;
+}
+static int dv_on(char *o, int cap)
+{
+    uint32_t n = (uint32_t)(img_dvdsp_end - img_dvdsp), t0, c;
+    if (D.state == DV_UP || D.state == DV_BUSY || D.state == DV_SLEEP) return snprintf_(o, cap, "dvdsp: already %s", st_name[D.state]);
+#if !TX_BUILD
+    (void)n; (void)t0; (void)c;
+    return snprintf_(o, cap, "dvdsp: not in this build (TX_BUILD=0: FPGA OWN18 has no DV boot buffer)");
+#else
+    if (!rx_running()) return snprintf_(o, cap, "dvdsp: the receiver is not running (the DSP's clock MCLK and its boot buffer are in the FPGA)");
+    if (tx_rx_busy()) return snprintf_(o, cap, "dvdsp: the transmitter holds the IF-DSP link");
+    if (img_fpga_crc_seen != fw_allow_fpga[0].crc) return snprintf_(o, cap, "dvdsp: the running FPGA %08x is not OWN21D", img_fpga_crc_seen);
+    c = img_crc(img_dvdsp, n, wdt_feed);
+    if (n != DV_IMG_LEN || c != DV_IMG_CRC || img_dvdsp[0] != 0x09u || img_dvdsp[1] != 0xAAu)
+        return snprintf_(o, cap, "dvdsp: built-in DSP image %u bytes crc32 %08x is not O705DV10 (%u, %08x): not loaded", n, c, DV_IMG_LEN, DV_IMG_CRC);
+    hold_reset(); pd(0);
+    us_wait(100);
+    /* the FPGA buffer: address 0, counters cleared, not serving; the image in AC words (zero padded); then serving */
+    D.fpga_words = 0;
+    if (rx_fpga_word(0xAB020000u) != 0) { stop("FPGA word AB not sent", 1); return snprintf_(o, cap, "dvdsp: %s", D.why); }
+    for (uint32_t i = 0; i < n; i += 3) {
+        uint32_t w = 0xAC000000u | (uint32_t)img_dvdsp[i] << 16 | (i + 1 < n ? (uint32_t)img_dvdsp[i + 1] << 8 : 0u) | (i + 2 < n ? img_dvdsp[i + 2] : 0u);
+        if (rx_fpga_word(w) != 0) { stop("FPGA word AC not sent", 1); return snprintf_(o, cap, "dvdsp: %s", D.why); }
+        D.fpga_words++;
+    }
+    if (rx_fpga_word(0xAB010000u) != 0) { stop("FPGA serve word not sent", 1); return snprintf_(o, cap, "dvdsp: %s", D.why); }
+    D.loads++;
+    inputs(); link_setup();
+    release_reset();
+    t0 = ms_now();
+    D.state = DV_FAIL;                          /* until the HELLO answer */
+    if (!wait_pin(rdy, 1, 1500)) {
+        snprintf_(D.why, sizeof D.why, "no RDY within 1.5 s of the reset release (DSP_REQ %d%s)", req(), req() ? ": the program's self-check failed" : "");
+        { char w[96]; snprintf_(w, sizeof w, "%s", D.why); stop(w, 1); }
+        return snprintf_(o, cap, "dvdsp: FAILED: %s", D.why);
+    }
+    D.boot_ms = ms_now() - t0;
+    if (rx_fpga_word(0xAB000000u) != 0) log_printf("dvdsp: serve-off word not sent");       /* RBT_DI_DV released again */
+    if (!hello()) { char w[96]; snprintf_(w, sizeof w, "HELLO: %s", D.why); stop(w, 1); return snprintf_(o, cap, "dvdsp: FAILED: %s", D.why); }
+    D.boots++;
+    D.state = DV_UP;
+    log_printf("dvdsp: up: '%s' after %u ms, link %d Mbit/s, %u FPGA words", D.version, D.boot_ms, D.rate, D.fpga_words);
+    return snprintf_(o, cap, "dvdsp: up: '%s', boot %u ms (reset release -> RDY), image %u bytes crc32 %08x in %u FPGA words, link %d Mbit/s",
+                     D.version, D.boot_ms, n, c, D.fpga_words, D.rate);
+#endif
+}
+
+/* ------------------------------------------------------------------ main-loop poll: a BUSY reply, a receiver restart */
+void dvdsp_poll(void)
+{
+    if (D.state == DV_OFF || D.state == DV_FAIL) return;
+    if (reset_held()) {                         /* rx restart / safe state: the idle set drove DRESDD low */
+        link_off(); D.state = DV_OFF; log_printf("dvdsp: the C5517 was put in reset (receiver restart / safe state)");
+        return;
+    }
+    if (D.state == DV_BUSY && req()) {
+        uint8_t rt;
+        int k = get_reply(&rt, pay, 5);
+        D.state = DV_UP;
+        if (k == 12 && rt == (0x80u | T_BUSY)) {
+            D.busy_cycles = 2u * (le32(pay + 4) - le32(pay)); D.busy_res = le32(pay + 8); D.busy_done++;
+            D.busy_t_ms = ms_now() - D.busy_t0;
+            log_printf("dvdsp: BUSY done: %u cycles (%u MACs) in %u ms", D.busy_cycles, D.busy_macs, D.busy_t_ms);
+        } else { D.link_err++; abort_link(); log_printf("dvdsp: BUSY reply bad: %s", D.why); }
+    }
+}
+int dvdsp_state(void) { return D.state; }
+
+/* ------------------------------------------------------------------ console */
+static int u32arg(const char *a, uint32_t *v) { uint32_t x = 0; int n = 0; while (*a == ' ') a++; while (*a >= '0' && *a <= '9') { x = x * 10u + (uint32_t)(*a++ - '0'); n++; } *v = x; return n; }
+static const char *word2(const char *a) { while (*a == ' ') a++; while (*a && *a != ' ') a++; while (*a == ' ') a++; return a; }
+int dvdsp_console(const char *a, char *o, int cap)
+{
+    int n = 0;
+    uint32_t v = 0;
+    if (a[0] == 'o' && a[1] == 'n' && (!a[2] || a[2] == ' ')) {
+        if (u32arg(a + 2, &v) && (v == 1 || v == 2 || v == 4 || v == 8 || v == 16)) D.rate = (int)v;
+        return dv_on(o, cap);
+    }
+    if (streq(a, "off")) { if (D.state == DV_OFF) { hold_reset(); return snprintf_(o, cap, "dvdsp: off (C5517 held in reset)"); } stop("console", 0); return snprintf_(o, cap, "dvdsp: off: C5517 held in reset, RSPI0 off, FPGA buffer not serving"); }
+    if (a[0] == 'r' && a[1] == 'a' && a[2] == 't' && a[3] == 'e') {
+        if (!u32arg(a + 4, &v) || !(v == 1 || v == 2 || v == 4 || v == 8 || v == 16)) return snprintf_(o, cap, "usage: dvdsp rate 1|2|4|8|16 (Mbit/s; McSPI slave limit 22 MHz, sprs727 Table 5-39)");
+        D.rate = (int)v;
+        if (D.state == DV_UP) link_setup();
+        return snprintf_(o, cap, "dvdsp: link %d Mbit/s", D.rate);
+    }
+    if (!a[0] || streq(a, "status")) {
+        n += snprintf_(o + n, cap - n, "dvdsp: %s; DRESDD %s, DSP_PD %d, RDY(DEMP) %d, REQ %d; link %d Mbit/s\n", st_name[D.state],
+                       reset_held() ? "driven low" : "released", pin(7, P7_PD), rdy(), req(), D.rate);
+        n += snprintf_(o + n, cap - n, "dvdsp: program '%s', clock mode %u (%s MHz); loads %u, boots %u (last %u ms), frames %u, CRC errors %u, link errors %u, aborts %u\n",
+                       D.version[0] ? D.version : "-", D.clock, D.clock == 1 ? "98.304" : D.clock == 2 ? "196.608" : "?", D.loads, D.boots, D.boot_ms,
+                       D.frames, D.crc_err, D.link_err, D.aborts);
+        n += snprintf_(o + n, cap - n, "dvdsp: ping %u us; bench %u x %u bytes in %u us (%u bad), %u kB/s each way; busy %u done: %u cycles, %u MACs, %u ms, result %08x\n",
+                       D.ping_us, D.bench_n, D.bench_bytes, D.bench_us, D.bench_bad, D.bench_us ? (uint32_t)((uint64_t)D.bench_n * D.bench_bytes * 1000u / D.bench_us) : 0u,
+                       D.busy_done, D.busy_cycles, D.busy_macs, D.busy_t_ms, D.busy_res);
+        if (D.state == DV_FAIL || D.why[0]) n += snprintf_(o + n, cap - n, "dvdsp: last problem: %s\n", D.why[0] ? D.why : "-");
+        return n;
+    }
+    if (D.state == DV_BUSY) return snprintf_(o, cap, "dvdsp: BUSY still running (%u ms so far)", ms_now() - D.busy_t0);
+    if (streq(a, "wake")) {
+        if (D.state != DV_SLEEP) return snprintf_(o, cap, "dvdsp: not asleep");
+        pd(1); us_wait(20); pd(0);
+        if (!wait_pin(rdy, 1, 20)) return snprintf_(o, cap, "dvdsp: no RDY after the DSP_PD pulse");
+        D.state = DV_UP;
+        return snprintf_(o, cap, "dvdsp: awake (INT0), RDY high");
+    }
+    if (D.state != DV_UP) return snprintf_(o, cap, "dvdsp: %s (dvdsp on)", st_name[D.state]);
+    if (streq(a, "ping")) {
+        uint32_t t0 = rt_us_now();
+        if (!hello()) return snprintf_(o, cap, "dvdsp: ping FAILED: %s", D.why);
+        D.ping_us = rt_us_now() - t0;
+        return snprintf_(o, cap, "dvdsp: '%s' answered in %u us; DSP timer %u ticks (SYSCLK / 2), frames %u", D.version, D.ping_us, le32(pay + 28), le32(pay + 32));
+    }
+    if (a[0] == 'b' && a[1] == 'e' && a[2] == 'n' && a[3] == 'c' && a[4] == 'h') {
+        uint32_t len = 4096, cnt = 4, bad = 0, t0, x = 0x705u;
+        if (u32arg(a + 5, &v) && v >= 1 && v <= DV_MAXPAY) len = v;
+        if (u32arg(word2(a + 5), &v) && v >= 1 && v <= 1000) cnt = v;
+        t0 = rt_us_now();
+        for (uint32_t r = 0; r < cnt; r++) {
+            static uint8_t tx_p[DV_MAXPAY];
+            for (uint32_t i = 0; i < len; i++) { x = x * 1103515245u + 12345u; tx_p[i] = (uint8_t)(x >> 16); }
+            int k = call(T_ECHO, tx_p, len, pay, 50);
+            if (k != (int)len) { bad++; continue; }
+            for (uint32_t i = 0; i < len; i++) if (pay[i] != tx_p[i]) { bad++; break; }
+            wdt_feed();
+        }
+        D.bench_us = rt_us_now() - t0; D.bench_n = cnt; D.bench_bytes = len; D.bench_bad = bad;
+        return snprintf_(o, cap, "dvdsp: bench %u echoes of %u bytes: %u bad, %u us, %u kB/s each way (%u kB/s on the wire both ways), link %d Mbit/s",
+                         cnt, len, bad, D.bench_us, (uint32_t)((uint64_t)cnt * len * 1000u / (D.bench_us ? D.bench_us : 1u)),
+                         (uint32_t)((uint64_t)cnt * (2u * len + 14u) * 1000u / (D.bench_us ? D.bench_us : 1u)), D.rate);
+    }
+    if (a[0] == 'b' && a[1] == 'u' && a[2] == 's' && a[3] == 'y') {
+        uint32_t ms, cyc, k = 60000u, nn;
+        uint8_t p[4];
+        if (!u32arg(a + 4, &ms) || !ms || ms > 20000u) return snprintf_(o, cap, "usage: dvdsp busy <ms 1..20000> (MAC loop; the reply is collected by the main loop: dvdsp status)");
+        cyc = ms * (D.clock == 1 ? 98304u : 196608u);
+        nn = (cyc + k - 1u) / k; if (nn > 65535u) nn = 65535u;
+        if (cyc < k) { k = cyc; nn = 1; }
+        p[0] = (uint8_t)nn; p[1] = (uint8_t)(nn >> 8); p[2] = (uint8_t)k; p[3] = (uint8_t)(k >> 8);
+        if (!send_req(T_BUSY, p, 4)) { D.link_err++; abort_link(); return snprintf_(o, cap, "dvdsp: busy FAILED: %s", D.why); }
+        D.busy_macs = nn * k; D.busy_t0 = ms_now(); D.busy_ms = ms; D.state = DV_BUSY;
+        return snprintf_(o, cap, "dvdsp: BUSY started: %u x %u MACs (~%u ms at %s MHz); dvdsp status for the result", nn, k, ms, D.clock == 1 ? "98.304" : "196.608");
+    }
+    if (streq(a, "sleep")) {
+        if (call(T_SLEEP, 0, 0, pay, 50) < 0) return snprintf_(o, cap, "dvdsp: sleep FAILED: %s", D.why);
+        D.state = DV_SLEEP;
+        return snprintf_(o, cap, "dvdsp: asleep: IDLE (CPU + ports idle, peripheral clocks gated); dvdsp wake = DSP_PD pulse (INT0)");
+    }
+    if (a[0] == 'c' && a[1] == 'l' && a[2] == 'o' && a[3] == 'c' && a[4] == 'k') {
+        uint8_t p[2];
+        if (!u32arg(a + 5, &v) || (v != 98 && v != 196)) return snprintf_(o, cap, "usage: dvdsp clock 98|196 (MHz: PLL 12.288 MHz x 8 / x 16)");
+        p[0] = v == 98 ? 1 : 2; p[1] = 0;
+        if (call(T_CLOCK, p, 2, pay, 50) < 2) return snprintf_(o, cap, "dvdsp: clock FAILED: %s", D.why);
+        D.clock = pay[0];
+        return snprintf_(o, cap, "dvdsp: SYSCLK %s MHz", D.clock == 1 ? "98.304" : "196.608");
+    }
+    return snprintf_(o, cap, "usage: dvdsp on [Mbit/s] | off | status | ping | bench [bytes] [n] | busy <ms> | sleep | wake | clock 98|196 | rate 1|2|4|8|16");
+}
