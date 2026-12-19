@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * dec_ale.c - 2G ALE (MIL-STD-188-141B Appendix A / FED-STD-1045) receiver on 8 kS/s USB audio (digi_x.h).
  *
- * Air interface: 8-FSK, tones 750 .. 2500 Hz in 250 Hz steps (tone index = 3 bits, MSB first), 125 symbols/s (8 ms = 64 samples:
+ * Air interface: 8-FSK, tones 750 .. 2500 Hz in 250 Hz steps, Gray coded (symbol 000 750 Hz, 001 1000,
+ * 011 1250, 010 1500, 110 1750, 111 2000, 101 2250, 100 2500 Hz; 3 bits a symbol, MSB first; cross-checked with gr-ale), 125 symbols/s (8 ms = 64 samples:
  * the tones are orthogonal over one symbol).  A word = 24 bits: preamble (3) + three 7-bit characters.  Each 12-bit half is
  * Golay(24,12) encoded (systematic, generator x^11 + x^9 + x^7 + x^6 + x^5 + x + 1 plus an even overall parity bit as the LSB of
  * the 12 check bits), the check bits of the second half inverted; the two codewords are interleaved bit by bit (A23 B23 A22 ... B0)
@@ -30,6 +31,7 @@
 #define AL_TW     (49u * AL_N)         /* samples per word */
 #define AL_MAXF   6
 #define AL_FLD    40
+#define GRAY(k)   ((k) ^ ((k) >> 1))   /* tone index (0 = 750 Hz) -> its 3-bit symbol (MIL-STD-188-141 App. A, gr-ale) */
 
 static const char *const AL_PRE[8] = { "DATA", "THRU", "TO", "TWAS", "FROM", "TIS", "CMD", "REP" };
 enum { P_DATA = 0, P_THRU, P_TO, P_TWAS, P_FROM, P_TIS, P_CMD, P_REP };
@@ -216,10 +218,10 @@ static void symbol(al_t *s, int p, const float *pw)
     int best = 0; float tot = 0.0f;
     uint32_t k = s->nsym[p] & (AL_SYMS - 1u);
     for (int i = 0; i < 8; i++) { tot += pw[i]; if (pw[i] > pw[best]) best = i; }
-    s->sym[p][k] = (uint8_t)best; s->sp[p][k] = pw[best]; s->np_[p][k] = (tot - pw[best]) / 7.0f;
+    s->sym[p][k] = (uint8_t)GRAY(best); s->sp[p][k] = pw[best]; s->np_[p][k] = (tot - pw[best]) / 7.0f;
     for (int t = 0; t < 3; t++) {
         float m0 = 0.0f, m1 = 0.0f;
-        for (int i = 0; i < 8; i++) { if ((i >> (2 - t)) & 1) { if (pw[i] > m1) m1 = pw[i]; } else if (pw[i] > m0) m0 = pw[i]; }
+        for (int i = 0; i < 8; i++) { if ((GRAY(i) >> (2 - t)) & 1) { if (pw[i] > m1) m1 = pw[i]; } else if (pw[i] > m0) m0 = pw[i]; }
         s->lb[p][k][t] = dm_fast_log2f(m0 + 1e-12f) - dm_fast_log2f(m1 + 1e-12f);
     }
     s->nsym[p]++;

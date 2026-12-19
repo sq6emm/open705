@@ -206,24 +206,33 @@ static uint32_t t_golay(uint32_t d)
 }
 enum { A_DATA = 0, A_THRU, A_TO, A_TWAS, A_FROM, A_TIS, A_CMD, A_REP };
 static uint32_t aw(int pre, const char *c) { return (uint32_t)pre << 21 | (uint32_t)c[0] << 14 | (uint32_t)c[1] << 7 | (uint32_t)c[2]; }
-/* words -> 8-FSK continuous phase at 8 kS/s; tone k = 750 + 250 k + df */
+/* one word -> its 49 tone indices (0 = 750 Hz .. 7 = 2500 Hz): Golay halves (the second's check bits inverted), interleaved A23 B23
+ * ... A0 B0 + stuff bit, three copies, 3 bits a symbol MSB first; tone = the symbol Gray-coded (MIL-STD-188-141 App. A / gr-ale
+ * g_symbol_lookup: 000 750 Hz, 001 1000, 011 1250, 010 1500, 110 1750, 111 2000, 101 2250, 100 2500 Hz); flips: channel bit errors */
+static void ale_word_tones(uint32_t w, int *tone, th_rng_t *r, int flips)
+{
+    static const uint8_t ungray[8] = { 0, 1, 3, 2, 7, 6, 4, 5 };   /* symbol -> tone index */
+    uint32_t A = w >> 12, B = w & 0xFFFu, Ac = A << 12 | t_golay(A), Bc = (B << 12 | t_golay(B)) ^ 0xFFFu;
+    uint8_t b49[49], b[147];
+    for (int j = 0; j < 24; j++) { b49[2 * j] = (Ac >> (23 - j)) & 1u; b49[2 * j + 1] = (Bc >> (23 - j)) & 1u; }
+    b49[48] = 0;
+    for (int j = 0; j < 147; j++) b[j] = b49[j % 49];
+    for (int f = 0; f < flips; f++) { int j = (int)(th_uniform(r) * 147); b[j] ^= 1; }
+    for (int k = 0; k < 49; k++) tone[k] = ungray[b[3 * k] << 2 | b[3 * k + 1] << 1 | b[3 * k + 2]];
+}
+/* tone indices -> 8-FSK continuous phase at 8 kS/s from *pos; tone k = 750 + 250 k + df */
+static void add_tones(th_scene_t *s, const int *tone, int n, uint32_t *pos, double *ph, double a, double df)
+{
+    for (int k = 0; k < n; k++) {
+        double f = 750.0 + 250.0 * tone[k] + df;
+        for (int i = 0; i < 64; i++, (*pos)++) { *ph += 2 * M_PI * f / 8000.0; if (*pos < s->n) s->x[*pos] += (float)(a * sin(*ph)); }
+    }
+}
 static void add_ale(th_scene_t *s, const uint32_t *w, int nw, double t0, double snr, double df, th_rng_t *r, int flips)
 {
     double a = th_amp(s, snr), ph = 0;
     uint32_t pos = (uint32_t)(t0 * 8000.0);
-    for (int i = 0; i < nw; i++) {
-        uint32_t A = w[i] >> 12, B = w[i] & 0xFFFu, Ac = A << 12 | t_golay(A), Bc = (B << 12 | t_golay(B)) ^ 0xFFFu;
-        uint8_t b49[49], b[147];
-        for (int j = 0; j < 24; j++) { b49[2 * j] = (Ac >> (23 - j)) & 1u; b49[2 * j + 1] = (Bc >> (23 - j)) & 1u; }
-        b49[48] = 0;
-        for (int j = 0; j < 147; j++) b[j] = b49[j % 49];
-        for (int f = 0; f < flips; f++) { int j = (int)(th_uniform(r) * 147); b[j] ^= 1; }   /* channel bit errors */
-        for (int k = 0; k < 49; k++) {
-            int tone = b[3 * k] << 2 | b[3 * k + 1] << 1 | b[3 * k + 2];
-            double f = 750.0 + 250.0 * tone + df;
-            for (int n = 0; n < 64; n++, pos++) { ph += 2 * M_PI * f / 8000.0; if (pos < s->n) s->x[pos] += (float)(a * sin(ph)); }
-        }
-    }
+    for (int i = 0; i < nw; i++) { int t[49]; ale_word_tones(w[i], t, r, flips); add_tones(s, t, 49, &pos, &ph, a, df); }
 }
 static int ale_run(const uint32_t *w, int nw, double snr, double df, uint64_t seed, int flips, double t0)
 {
@@ -261,6 +270,99 @@ static void t_ale_golay(void)
     int dmin = 24;                                                /* minimum distance 8 */
     for (uint32_t d = 1; d < 4096; d++) { int w = __builtin_popcount(d) + __builtin_popcount(t_golay(d)); if (w < dmin) dmin = w; }
     CHECK(dmin == 8, "Golay(24,12) minimum weight %d", dmin);
+}
+/* gr-ale reference vectors (tools/ref/ale: `grale_ref tones <word>`: gr-ale e1dfcd92's own encode_table, de-interleave and tone
+ * lookup inverted; gr-ale decodes its own audio of them): word -> 49 tones, '0' = 750 Hz .. '7' = 2500 Hz */
+static const struct { uint32_t w; const char *t; } ALE_REF[] = {
+    { 0x74E8B6, "2374345720050572163212241702724174617665040141504" },   /* TWAS SQ6 */
+    { 0x1166CD, "0676115164321445034377574511752271213324227742664" },   /* DATA EMM */
+    { 0xF4E8B6, "5374345753167561263212242604424764617665147221533" },   /* REP  SQ6 */
+    { 0x506143, "1041006642275154072070345164275503173012274514257" },   /* TO   ABC */
+    { 0xB62CB1, "4474471121457535223223076752426266616603342651464" },   /* TIS  XY1 */
+    { 0x0CA040, "0012031020270774000671071714033200034073040501117" },   /* DATA 2@@ */
+    { 0xD066C4, "6676005007332140344370270311175012213014010774270" },   /* CMD  AMD */
+    { 0x082445, "0711002113431671030770177621044071033004336772203" },   /* DATA " HE" */
+    { 0x13264F, "0671612662606076034047644647373371202335235313113" },   /* DATA LLO */
+    { 0xB62CDA, "4475761717424405223243740421520266615132021756714" },   /* TIS  XYZ */
+};
+static const char *ale_ref_tones(uint32_t w)
+{
+    for (unsigned i = 0; i < sizeof ALE_REF / sizeof ALE_REF[0]; i++) if (ALE_REF[i].w == w) return ALE_REF[i].t;
+    return 0;
+}
+static void t_ale_ref(void)
+{
+    /* 1: the test generator == gr-ale's encoding (so every other ALE test runs on the standard's air interface) */
+    for (unsigned i = 0; i < sizeof ALE_REF / sizeof ALE_REF[0]; i++) {
+        int t[49]; char s[50];
+        ale_word_tones(ALE_REF[i].w, t, 0, 0);
+        for (int k = 0; k < 49; k++) s[k] = (char)('0' + t[k]);
+        s[49] = 0;
+        CHECK(!strcmp(s, ALE_REF[i].t), "word %06X: tones %s, gr-ale %s", ALE_REF[i].w, s, ALE_REF[i].t);
+    }
+    /* 2: the decoder on audio built from the reference tone strings alone (no test-side encoder) */
+    ale_msgs();
+    for (int m = 0; m < 3; m++) {
+        const uint32_t *w = m == 0 ? W_SOUND : m == 1 ? W_CALL : W_AMD; int nw = m == 0 ? 8 : m == 1 ? 9 : 6;
+        th_scene_t s; th_rng_t r; double ph = 0; uint32_t pos = 8000;
+        th_seed(&r, 4242 + m);
+        th_scene_init(&s, 8000.0, 1.0 + nw * 0.392 + 2.5, 0, 1000.0);
+        for (int i = 0; i < nw; i++) {
+            const char *ts = ale_ref_tones(w[i]); int t[49];
+            CHECK(ts != 0, "no reference vector for %06X", w[i]);
+            if (!ts) break;
+            for (int k = 0; k < 49; k++) t[k] = ts[k] - '0';
+            add_tones(&s, t, 49, &pos, &ph, th_amp(&s, 10.0), 0.0);
+        }
+        th_scene_noise(&s, &r);
+        run_audio(&digi_xmode_ale, &s, 0, 0);
+        th_scene_free(&s);
+        CHECK(res.n == 1 && !strcmp(res.r[0].text, A_WANT[m]), "reference tones '%s': %d lines '%s'", A_WANT[m], res.n, res.n ? res.r[0].text : "");
+    }
+}
+/* the test generator's frames as files for gr-ale (tools/ref/ale/run.sh dec out/digi/host_hf/ale_ours_<m>.s16): +20 dB, 1 s lead */
+static void t_ale_files(void)
+{
+    static const char *const nm[3] = { "sound", "call", "amd" };
+    ale_msgs();
+    for (int m = 0; m < 3; m++) {
+        const uint32_t *w = m == 0 ? W_SOUND : m == 1 ? W_CALL : W_AMD; int nw = m == 0 ? 8 : m == 1 ? 9 : 6;
+        th_scene_t s; th_rng_t r; uint32_t clip; char path[64]; FILE *f;
+        th_seed(&r, 77 + m);
+        th_scene_init(&s, 8000.0, 1.0 + nw * 0.392 + 3.0, 0, 1000.0);
+        add_ale(&s, w, nw, 1.0, 20.0, 0.0, &r, 0);
+        th_scene_noise(&s, &r);
+        int16_t *x = th_scene_s16(&s, &clip);
+        snprintf(path, sizeof path, "/o/host_hf/ale_ours_%s.s16", nm[m]);
+        f = fopen(path, "wb");
+        CHECK(f != 0, "open %s", path);
+        if (f) { fwrite(x, 2, s.n, f); fclose(f); printf("  wrote %s (%s)\n", path, A_WANT[m]); }
+        free(x); th_scene_free(&s);
+    }
+}
+/* gr-ale's own audio (tools/ref/ale/run.sh enc out/digi/host_hf/ale_ref_<m>.s16 <words>, docs/DECODERS3.md "ALE cross-check")
+ * through the decoder: skipped when the files are not there */
+static void t_ale_xcheck(void)
+{
+    static const char *const nm[3] = { "sound", "call", "amd" };
+    for (int m = 0; m < 3; m++) {
+        char path[64]; FILE *f; long n; int16_t *x; digi_x_cfg_t c;
+        snprintf(path, sizeof path, "/o/host_hf/ale_ref_%s.s16", nm[m]);
+        if (!(f = fopen(path, "rb"))) { printf("  ale xcheck: %s not there, skipped\n", path); continue; }
+        fseek(f, 0, SEEK_END); n = ftell(f) / 2; fseek(f, 0, SEEK_SET);
+        x = malloc((size_t)n * 2);
+        CHECK(x && fread(x, 2, (size_t)n, f) == (size_t)n, "read %s", path);
+        fclose(f);
+        memset(&c, 0, sizeof c); c.on_result = th_collect; c.user = &res; res.n = 0;
+        CHECK(digi_xmode_ale.init(state, &c) == 0, "ale init");
+        for (long i = 0; i < n; i += 400) {
+            digi_xmode_ale.feed_audio(state, x + i, (uint32_t)(n - i < 400 ? n - i : 400));
+            for (int g = 0; g < 1000 && digi_xmode_ale.step(state, 5000) == DIGI_BUSY; g++) ;
+        }
+        free(x);
+        CHECK(res.n == 1 && !strcmp(res.r[0].text, A_WANT[m]), "gr-ale audio %s: %d lines '%s'", path, res.n, res.n ? res.r[0].text : "");
+        if (res.n) printf("  ale xcheck %s: '%s'\n", nm[m], res.r[0].text);
+    }
 }
 static void t_ale_msgs(void)
 {
@@ -322,11 +424,10 @@ static void t_hfdl_viterbi(void)
     static uint8_t in[N + 6], cw[2 * (N + 6)], out[N + 6]; static int16_t soft[2 * (N + 6)];
     static uint8_t work[(N + 6) * 64 + 1024] __attribute__((aligned(8)));
     th_rng_t r; th_seed(&r, 99);
-    /* known vector: a single 1 gives the generator taps 133 / 171 octal interleaved */
+    /* known vector: a single 1 gives the impulse responses of the two generators interleaved */
+    /* libfec viterbi27 polynomials 0x6d, 0x4f (the newest bit the LSB), as dumphfdl (checked against it: tools/ref/hfdl/xcheck.sh) */
     memset(in, 0, sizeof in); in[0] = 1; hfdl_conv_encode(in, 7, cw);
-    /* taps 133 / 171 octal with the newest bit as the LSB of the register (so the impulse response is the taps LSB first);
-     * NOT yet checked against dumphfdl / ARINC 635 (the reference could not be fetched): the opposite tap order is a one-line change */
-    { static const uint8_t g0[7] = { 1, 1, 0, 1, 1, 0, 1 }, g1[7] = { 1, 0, 0, 1, 1, 1, 1 }; int ok = 1;
+    { static const uint8_t g0[7] = { 1, 0, 1, 1, 0, 1, 1 }, g1[7] = { 1, 1, 1, 1, 0, 0, 1 }; int ok = 1;
       for (int i = 0; i < 7; i++) ok &= cw[2 * i] == g0[i] && cw[2 * i + 1] == g1[i];
       CHECK(ok, "impulse response of the K=7 code"); }
     for (int snr = 0; snr < 3; snr++) {
@@ -350,6 +451,9 @@ int main(int argc, char **argv)
 {
     if (only(argc, argv, "hfdl_viterbi")) t_hfdl_viterbi();
     if (only(argc, argv, "ale_golay")) t_ale_golay();
+    if (only(argc, argv, "ale_ref")) t_ale_ref();
+    if (only(argc, argv, "ale_files")) t_ale_files();
+    if (only(argc, argv, "ale_xcheck")) t_ale_xcheck();
     if (only(argc, argv, "ale_msgs")) t_ale_msgs();
     if (only(argc, argv, "ale_hard")) t_ale_hard();
     if (only(argc, argv, "ale_false")) t_ale_false();
