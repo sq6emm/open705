@@ -3390,3 +3390,13 @@ other agent's; this goes into the next image).
 - Suites on 20261218v56: fw-aprs 10/10, fw-aprs-host, fw-digi 35/35, fw-ui 13/13 (scope_3d_multi regenerated: 3D phase), fw-input
   11/11, fw-settings 11/11, fw-boot 11/11, fw-api 8/8, fw-tx 50/50, fw-fdv 13/13, fw-time 10/10, fw-state 6/6, fw-mod 9/9, fw-rx
   18/18, fw-civ 16/16, rel-policy (inst-policy 533 checks).
+
+## 2026-12-19: fw 20261218v57 - waterfall: continuous 3D depth shading, deterministic 3D cadence
+
+- Merge of f3ca247 (the waterfall agent): continuous 3D depth shading (rows3d 32..192), the 3D cadence counted in DSP frames (no more
+  phase-dependent goldens), goldens captured after a phase-0 surface (uirig.sync3d), rounding fixes in view.c trace smoothing and
+  sc_med16, emu/diag/rig.py call() steps out of o705_ring_put. Its wfall_perf (3 s windows, cadence in DSP frames) replaces the 6 s /
+  2-off stopgap of v54. Conflict scope_3d_multi.png: the branch's golden kept; fw-ui passes on the merged tree without regeneration.
+- Resident 77 % (1 612 752 B), BSS 90 %; .fwm 2124921 B.
+- Suites on 20261218v57: fw-ui 13/13, fw-input 11/11, fw-rx 18/18, fw-digi 35/35, fw-state 6/6, fw-boot 11/11, fw-tx 50/50,
+  fw-settings 11/11, fw-api 8/8, diag-m_lftime 33/33.

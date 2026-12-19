@@ -64,6 +64,30 @@ def i32(s, name, off=0): return struct.unpack("<i", s.m.mem(s.syms[name] + off, 
 def cstr(s, name, n=41): return s.m.mem(s.syms[name], n).split(b"\0")[0].decode(errors="replace")
 def msg(s): return cstr(s, "rad_msg")
 def screen(s): return SC_NAME.get(s.u32("ui_cur"), s.u32("ui_cur"))
+def sync3d(s, limit=2.0):
+    """20261219v11: on a screen with the 3D surface, run until a surface has just been finished whose glide phase is 0 (rad_3d_ph) and
+    its flip reached the panel: a golden of a 3D screen is then taken at the same point of the 3D cadence every time, whatever the
+    main loop's pass timing (a few instructions moved by an unrelated change shifted the capture by a frame before). No 3D surface
+    within 0.35 s (2D screens): nothing waited for."""
+    if "rad_3d_ph" not in s.syms: return False
+    f0 = s.u32("rad_3d_frames"); t0 = s.m.t()
+    while s.m.t() - t0 < limit:
+        s.run_for(0.002)
+        f = s.u32("rad_3d_frames")
+        if f != f0:
+            if i32(s, "rad_3d_ph") == 0:
+                s.run_for(0.03)                                     # (the LCD_FLIP of this pass: the RT-core copies it on its next passes)
+                return True
+            f0 = f
+        elif s.m.t() - t0 > 0.35: return False
+    return False
+def safe_call(s, name, *args):
+    """s.m.call(name, ...) at a point where the image is not inside the command / stream ring code: a host call made while the
+    stopped CPU is in the middle of o705_ring_put (the application's own command) runs a second ring_put inside the first one and
+    the command is lost or refused (seen 20261219: fw-ui freq_txcolour, `command seq N refused: EINVAL` - a timing accident of where
+    the emulator's run stopped, not a firmware fault: on the radio nothing calls into the application from outside). The rig's
+    call (emu/diag/rig.py) now leaves these functions itself before every call, for every suite; this name stays for the readers."""
+    return s.m.call(name, *args)
 def app_log(s):
     n = s.u32("app_log_n")
     return [s.m.mem(s.syms["app_log"] + 96 * (i % 16), 96).split(b"\0")[0].decode(errors="replace") for i in range(max(0, n - 16), n)]

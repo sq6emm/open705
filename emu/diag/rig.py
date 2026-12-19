@@ -374,7 +374,10 @@ class DMachine(Machine):
         if getattr(self, "_tspans", None) is None:
             addrs = sorted(set(self.syms.values()))
             sp = []
-            for n in ("ms_now", "ccnt_read", "ccnt_ret"):
+            # 20261219 (product firmware): also the command / stream ring code - a host call made while the CPU was stopped inside
+            # o705_ring_put (the application's own command) ran a second ring_put inside the first: the command was lost (fw-ui
+            # freq_txcolour, fw-state lazy failed or passed with the code layout)
+            for n in ("ms_now", "ccnt_read", "ccnt_ret", "o705_ring_put", "o705_ring_get", "app_cmd", "api_cmd", "api_stream_get"):
                 if n in self.syms:
                     lo = self.syms[n]; hi = next((x for x in addrs if x > lo), lo + 0x40)
                     sp.append((lo, hi))
