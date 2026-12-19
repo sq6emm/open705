@@ -73,7 +73,7 @@ static void dsp_sdlog(const char *fmt, ...)
 /* ---- boot sources (module m_boot: `fpga load` / `dsp load`; code in the m_boot part at the end of this file).
  * len 0 = IC553, ICOM's images: the state after every start of this image - nothing here is kept over a reset.
  * Both stores are in .bss (not in the free RAM the audio module and the RAM test use). ---- */
-static uint32_t mb_fpga_store[(16u + DF_BITSTREAM_MAX) / 4u];           /* a struct df_img: magic, len, crc, flags, data */
+static uint32_t mb_fpga_store[(16u + MB_FPGA_MAX) / 4u];       /* (MB_FPGA_MAX = DF_BITSTREAM_MAX unless the build makes it smaller) */           /* a struct df_img: magic, len, crc, flags, data */
 #define MB_FPGA ((struct df_img *)(void *)mb_fpga_store)
 static uint8_t mb_dsp_data[SHARC_BYTES];
 static uint32_t mb_dsp_len, mb_dsp_crc;
@@ -460,7 +460,7 @@ static int mb_fpga_ram(struct df_cfg *c)
     const uint32_t ck = P4_RBT_CK, d0 = P4_RBT_DI;
     pr_memset(c, 0, sizeof *c);
     mb_cfg_why = "no bitstream image in RAM";
-    if (im->magic != DF_IMG_MAGIC || im->len < 0x1000u || im->len > DF_BITSTREAM_MAX) return 0;
+    if (im->magic != DF_IMG_MAGIC || im->len < 0x1000u || im->len > MB_FPGA_MAX) return 0;
     for (n = 0; n < im->len; n += 0x1000u) { crc = df_crc(crc, im->data + n, im->len - n < 0x1000u ? im->len - n : 0x1000u); pr_wdt_feed(); }
     mb_cfg_why = "bitstream image in RAM changed (CRC)";
     if (~crc != im->crc) return 0;

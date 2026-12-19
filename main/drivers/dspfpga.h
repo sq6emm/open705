@@ -46,7 +46,9 @@ void maud_quit(void);
 void maud_quiet(void);
 
 /* ---- module m_boot: boot sources in RAM, IC553 backup, discovery / debug read-out, our FPGA's A7 / A8 / AA words ---- */
+#ifndef MB_FPGA_MAX                     /* 20261219v07: the product firmware builds with 0x70000 (448 KiB: its own images only, OWN22AT 396 896 bytes; main/firmware/Makefile) */
 #define MB_FPGA_MAX   0x80000u          /* DF_BITSTREAM_MAX: what stock streams at most */
+#endif
 #define MB_DSP_MAX    0x3FFF8u          /* region 1 without its 8-byte tag */
 #define DISC_POLLS    256u
 

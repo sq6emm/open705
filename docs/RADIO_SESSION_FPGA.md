@@ -7,14 +7,16 @@ receive only**, unless the owner decides otherwise at the radio (then only into 
 
 | Item | Value |
 |---|---|
-| Firmware (radio image) | `out/fw/OPEN705_20261219v07.FWM` of branch `worktree-agent-a183743e59f06f14f`, @MD5@, @SIZE@ bytes (image 88 % of 2 MiB) |
+| Firmware (radio image) | `out/fw/OPEN705_20261219v07.FWM` of branch `worktree-agent-a183743e59f06f14f`, md5 02f9ef2c6ef6ae18683c89cce11be815 (source id e87b2a5cddb4), 1 842 524 bytes (image 88 %, BSS 87 % of 2 MiB) |
 | FPGA (built in) | **OWN22AT** 396 896 bytes, crc32 **9565d86d**, VERSION **46441708** (`fpga/STATUS.md`) |
 | IF-DSP (built in) | **25W** 131 424 bytes, crc32 **c6861a06** (25U + `src/wide.inc` + the tone squelch 7E 0B) |
-| DV-DSP program (built in) | O705DV12.BIN 2 874 bytes, crc32 df91b282 (program 1.2, 122.8 MHz) |
+| DV-DSP program (built in) | O705DV13.BIN 2 874 bytes, crc32 b9f8ed31 (program 1.3: 122.8 MHz, replies start A5 5A; dvdsp.c of DV branch e21661f: link capped at 8 Mbit/s + retry - radio run 4 there: boot 212 ms, 0 errors up to 8 Mbit/s) |
 | Rollback | `out/install_v48.FWM` in the main checkout (/data/claude/open705) = fw 20261218v48 (OWN19T + 25U) |
 
 New against v48 on the wire: the DV boot buffer words are now **AD / AE** (they were AB / AC in OWN21E, which the wide IQ
-path also used). The DV agent's `docs/DVDSP.md` 7.3 still says VERSION 46441608: with this image `dvdsp diag` shows 46441708.
+path also used). The DV agent's `docs/DVDSP.md` 7.3 / 7.5 still speak of OWN21E (VERSION 46441608): with this image `dvdsp diag` shows 46441708.
+
+Everything this session runs is in the firmware image in flash (FPGA, IF-DSP and DV-DSP programs, the H.264 module compressed inside it): nothing is loaded from the SD card (owner rule 2026-12-19: no application code on the card); the card is only the install medium.
 
 Write down for every step: time, what was shown, the console answer (copy the text), and the supply current where asked.
 
@@ -86,11 +88,11 @@ seconds and average, or use its averaging) and write the figure down.
 
 1. `dvdsp status` -> off. **Current A (DV-DSP in reset)**, 30 s.
 2. `dvdsp diag` -> VERSION **46441708**, route, RBT_CK_DV rises 0 after a cold start.
-3. `dvdsp on`. Expected: "up: 'open705-dv 1.2 20261219' ... (verified in the FPGA)" and "REQ start signature: H@~200ms L@+1ms
-   H@+4ms". Otherwise the answer names the stage ("never started" / "stuck before the PLL lock wait" / "died at the switch to
+3. `dvdsp on`. Expected: "up: 'open705-dv 1.3 20261219' ... (verified in the FPGA)" and "REQ start signature: H@~200ms L@+1ms
+   H@+4ms". If the console shows nothing: `dvdsp last` (and `log`). Otherwise the answer names the stage ("never started" / "stuck before the PLL lock wait" / "died at the switch to
    the PLL" / "alive at the PLL clock, stuck after it" / "blink code N"): copy it and a `dvdsp diag`, then `dvdsp off`.
 4. If up: **Current B (DV-DSP idle, running)**, 30 s.
-5. `dvdsp ping` (round trip), `dvdsp bench 4096 20`, `dvdsp rate 16`, `dvdsp bench 4096 20`, `dvdsp rate 8`.
+5. `dvdsp ping` (round trip), `dvdsp bench 4096 20` (radio run 4 on the DV branch: ~190 kB/s, 0 errors at 8 Mbit/s; the rate is capped at 8).
 6. `dvdsp busy 15000` -> **Current C (DV-DSP busy, MAC loop)** during the 15 s; then `dvdsp status`: about 1.84e9 cycles in
    about 15000 ms (= 122.8 MHz).
 7. `dvdsp sleep` -> **Current D (sleep)**, 30 s; `dvdsp wake`, `dvdsp ping`.

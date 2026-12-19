@@ -96,6 +96,9 @@ $(B)/font.o: ../../build/fonts_fw/ui_fonts.h
 # MMU = 0: the MMU / D-cache stay off (rtcore/mmu.c never switches them on) - the fallback build
 MMU ?= 1
 CFLAGS += -Idg -DMMU_ENABLE=$(MMU)
+# 20261219v07: the FPGA image store of main/drivers/dspfpga.c sized for this firmware's own images (OWN22AT 396 896 bytes; stock streams 512 KiB):
+# -64 KiB BSS (BSS was 90.3 % with the merged features)
+CFLAGS += -DMB_FPGA_MAX=0x70000u
 DIGIBASE := -mcpu=cortex-a9 -marm -mno-unaligned-access -g -ffreestanding -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections \
           -mfpu=neon-vfpv3 -mfloat-abi=softfp -O2 -fbuiltin -fno-math-errno -ffp-contract=off -std=gnu11 \
           -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Wno-unused-function -Wno-unused-parameter

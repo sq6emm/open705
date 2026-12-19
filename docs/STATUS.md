@@ -3265,3 +3265,30 @@ other agent's; this goes into the next image).
   11 goldens regenerated there on v48, deliberately). No conflict with v49; no golden of mine changed.
 - Suites on 20261218v50: fw-ui 13/13 (+ wfall_perf), fw-input 11/11, fw-rx 18/18, fw-digi 32/32, fw-state 6/6, fw-boot 11/11,
   fw-tx 50/50. Image 71 %.
+
+## 2026-12-19: fw 20261219v07 - ONE FPGA image + ONE IF-DSP program for the radio session (docs/RADIO_SESSION_FPGA.md)
+
+- Merged onto main v50: WFM + RDS (c64b395), wide IQ / DVB-S (cfb07e6) + DATV pictures (95ba195), DV-DSP (e21661f: program 1.3
+  O705DV13), the PMR446 tone squelch's IF-DSP part only (7f80d65 dsp/; its app part is left to the integrator).
+- FPGA **OWN22AT** 9565d86d (396 896 B, VERSION 46441708): RDS + wide IQ + DV boot buffer; the DV words moved AB / AC -> **AD / AE**
+  (they clashed with the wide IQ words); 21 495 LE (87 %, the plain merge was 24 476 = 99 % and missed timing on 3 of 4 seeds),
+  50 / 66 M9K, clk64 slack +1.87 .. +2.36 ns over four seeds, pin check PASS (fpga/STATUS.md). `sim/run_all.sh` 361 / 361.
+- IF-DSP **25W** c6861a06 (131 424 B) = 25U + wide.inc + the tone squelch 7E 0B; `dsp/check.sh` 127 / 127 (cosim txpoll stall60
+  now over four stall seeds, dsp/STATUS.md).
+- Emulator: the rigs' `call` (emu/diag/rig.py, and svcemu.Machine.call) keep d0-d31 + FPSCR; fw-datv's own wrapper removed.
+  fw-api boundary test knows the DATV API and copies main/h264 for the planted-include build.
+- BSS: the product firmware's FPGA store 448 KiB (-DMB_FPGA_MAX=0x70000u; diag keeps 512 KiB): BSS 87 % (90.3 % before, over the
+  90 % sizecheck). Image 88 %.
+- Known red, NOT from this merge: fw-time lf_session (the e-CzasPL session ends at once "stopped: tuned away", the mode still LSB
+  right after `time lf eczas`) fails the same way on main v48 built alone (2026-12-19).
+- RX health watchdog (rtcore/rx.c `health`): the "no scope frame for 2 s" and "one restart in 20 s" tests compare signed now - a
+  restart that ran inside the same pass (sc_t_frame / rx_restart_ms newer than the pass's t) read as 49 days and restarted the
+  receiver a second time at once (fw-dvdsp restart after the merge: the main loop then sat in the second restart).
+- Emulator suites on the final image (md5 02f9ef2c6ef6ae18683c89cce11be815, source id e87b2a5cddb4): 23 of 26 green - fw-boot 11,
+  fw-rx 18, fw-noicom 5, fw-settings 11, fw-console 5, fw-input 11, fw-power 13, fw-state 6, fw-tx 50, fw-usb2 4, fw-civ 16, fw-ext 8,
+  fw-wlan 22, fw-bt 22, fw-datv 8, fw-rds 2, fw-platform 3, fw-iq 10, fw-iqw 12, fw-digi 32, fw-dec 9, fw-dvdsp, fw-dvsim.
+  Red: fw-api boundary (app/view.c calls ccnt_read - main v50 alone fails the same way), fw-time lf_session (main v48 alone fails
+  the same way), fw-ui home / home_b / wfall_perf (main v50 alone passes): the 3D history snapshots main_night / main_10ghz /
+  main_999ghz differ in the scrolled noise only (deterministic, same scene) and one history-line interval is 160.3 ms against the
+  160 ms limit (9.3 lines/s against 9.7 on main; longest main-loop pass 12.85 against 12.31 ms) - the merged features' extra
+  main-loop work in the emulator. Goldens NOT regenerated: left to the waterfall / integration owner.

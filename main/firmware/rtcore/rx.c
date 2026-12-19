@@ -1123,10 +1123,10 @@ static void health(uint32_t t)
     int why = 0;
     if (SC.on && !sc_t_frame && !t_open) t_open = t;
     if (!SC.on) t_open = 0;
-    if (SC.on && sc_t_frame && t - sc_t_frame > 2000u) why = 1;   /* (frames came, then stopped: a program that never sends frames is not restarted for it) */
+    if (SC.on && sc_t_frame && (int32_t)(t - sc_t_frame) > 2000) why = 1;   /* (20261219v07: signed - t may be older than a restart that ran inside this pass and set sc_t_frame / rx_restart_ms; unsigned, that read as 49 days and restarted again) (frames came, then stopped: a program that never sends frames is not restarted for it) */
     if (t - t_s >= 1000u) { if (t_s && ifd.m.replies - rep0 > 4000u) why = 2; rep0 = ifd.m.replies; t_s = t; }
     if (sc_word_fails >= 3) why = 3;
-    if (!why || (rx_restart_ms && t - rx_restart_ms < 20000u)) return;
+    if (!why || (rx_restart_ms && (int32_t)(t - rx_restart_ms) < 20000)) return;
     if (rx_restarts >= 3) { static int said; if (!said) { said = 1; log_printf("rx: HEALTH: reason %d again after 3 restarts: no more automatic restarts (console `rx restart`)", why); } return; }
     sc_word_fails = 0; t_open = 0;
     rx_restart(why);
