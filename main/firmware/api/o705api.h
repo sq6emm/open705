@@ -531,6 +531,11 @@ static inline int o705_notxf_of(uint32_t hz) { return hz > O705_NOTXF_LO_HZ && h
 #define O705_RX_GAP_HI_HZ 400000000u        /* the first receivable Hz above it */
 #define O705_RX_HI_HZ     470000000u
 static inline int o705_rx_ok(uint32_t hz) { return hz >= O705_RX_LO_HZ && hz <= O705_RX_HI_HZ && (hz <= O705_RX_GAP_LO_HZ || hz >= O705_RX_GAP_HI_HZ); }
+/* 20261220 (owner: P.AMP must not be usable at the lowest frequencies; docs/SMETER_CAL.md "P.AMP lockout"): below this DIAL frequency
+ * P.AMP1 / P.AMP2 LOSE signal (HP 8642B sweep out/smcal_prelf.txt: PRE1 -11.7 dB @40 kHz ... -2.0 @80k, +0.5 @90k, +1.9 @100k; PRE2
+ * -10.3 @40k, -0.4 @80k, +4.5 @100k). The RT-core refuses SET_PREAMP 1/2 below it (O705_EDENIED; CI-V 16 02 01/02 -> FA) and switches
+ * an active P.AMP off when the dial goes below it (it does not come back by itself); the application's P.AMP key says so. */
+#define O705_PRE_MIN_HZ   100000u
 static inline uint32_t o705_rx_clamp(int64_t v)   /* the nearest receivable frequency (the gap: its nearer edge) */
 {
     if (v < (int64_t)O705_RX_LO_HZ) return O705_RX_LO_HZ;

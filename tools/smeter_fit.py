@@ -31,6 +31,7 @@ SRC = {"meas": 0, "interp": 1, "1209": 2}
 # 2026-12-09 direct calibration (docs/SMETER_CAL.md table, HP straight into the socket): OFF dBm for the rows >= 150 MHz
 OFF_1209 = [(137000000, 200000000, -123.90), (400000000, 470000001, -119.06)]
 UHF_KEEP_HZ = 150000000                     # rows from here up keep OFF_1209 (coordinator 2026-12-20: the later HP->pad path is suspect there)
+PRE_MIN_HZ = 100000                         # = main/firmware/api/o705api.h O705_PRE_MIN_HZ: no P.AMP below it, its points are fitted but not checked
 
 
 def parse(paths):
@@ -195,7 +196,7 @@ def check(paths):
     res = {}
     for (f, conf), data in sorted(pts.items()):
         r = fit_one(data)
-        if not r: continue
+        if not r or (conf in ("pre", "pre2") and f < PRE_MIN_HZ): continue     # (the P.AMP lockout: the firmware never reads with it there)
         i = row(f); hi, off, pre, pre2, att, src = tab[i]
         errs = []
         for d, raw in data:

@@ -465,6 +465,27 @@ def t_rx_gap():
 
 
 @test
+def t_pre_lockout():
+    """20261220 (owner: no P.AMP at the lowest frequencies, o705api.h O705_PRE_MIN_HZ = 100 kHz): at 90 kHz 16 02 01 and 16 02 02 -> FA,
+    the read stays 00, 16 02 00 -> FB; P.AMP1 at 7.074 MHz, then 05 50 kHz -> FB and the preamp reads 00 (switched off, EV_STATE flags
+    too); 05 7.074 MHz again -> still 00 (not restored by itself)"""
+    s, p, a1 = session(); bad = []
+    def pre_flags(): s.run_for(0.3); return rxrig.app_state(s)["flags"] & 0x06
+    ok(q(s, a1, civ(0x05, *bcd5(90000))) == FB, "05 90 kHz: FB", bad)
+    for v in (1, 2): ok(q(s, a1, civ(0x16, 0x02, v)) == FA, "16 02 %02x at 90 kHz: FA" % v, bad)
+    ok(q(s, a1, civ(0x16, 0x02)) == ans(0x16, 0x02, 0x00) and pre_flags() == 0, "90 kHz: the preamp reads 00", bad)
+    ok(q(s, a1, civ(0x16, 0x02, 0x00)) == FB, "16 02 00 at 90 kHz: FB", bad)
+    ok(q(s, a1, civ(0x05, *bcd5(7074000))) == FB and q(s, a1, civ(0x16, 0x02, 0x01)) == FB, "7.074 MHz + 16 02 01: FB", bad)
+    ok(q(s, a1, civ(0x16, 0x02)) == ans(0x16, 0x02, 0x01) and pre_flags() == 0x02, "7.074 MHz: P.AMP1 on", bad)
+    ok(q(s, a1, civ(0x05, *bcd5(50000))) == FB, "05 50 kHz: FB", bad)
+    ok(q(s, a1, civ(0x16, 0x02)) == ans(0x16, 0x02, 0x00) and pre_flags() == 0, "50 kHz: P.AMP1 not switched off (flags %02x)" % pre_flags(), bad)
+    ok(q(s, a1, civ(0x05, *bcd5(7074000))) == FB, "05 7.074 MHz: FB", bad)
+    ok(q(s, a1, civ(0x16, 0x02)) == ans(0x16, 0x02, 0x00) and pre_flags() == 0, "7.074 MHz again: P.AMP came back by itself", bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+@test
 def t_ptt_nofilter():
     """20261219 (owner: "the filter cuts it"): no transmit filter path 200..390 MHz (SM p.91, api/o705api.h o705_notxf_of) = blocked for
     every source. 20261218v48: the radio does not even RECEIVE 200-400 MHz any more (docs/API.md 25), so 300 MHz cannot be tuned:

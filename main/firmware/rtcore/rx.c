@@ -413,13 +413,20 @@ static void tune_say(void)
 }
 
 /* ------------------------------------------------------------------ the receive RF path follows the frequency */
+static int pre_cut(uint32_t dial)                  /* 20261220: the P.AMP lockout (o705api.h O705_PRE_MIN_HZ) - P.AMP off, not back by itself */
+{
+    if (dial >= O705_PRE_MIN_HZ || !W.pre) return 0;
+    W.pre = 0; R.state_dirty = 1;
+    log_printf("rx: P.AMP off below %u kHz (%u Hz)", O705_PRE_MIN_HZ / 1000u, (unsigned)dial);
+    return 1;
+}
 static int rf_follow(uint32_t hz)                  /* the rfp_tune() result (v10: RFP_T_ROW = the RF row changed) */
 {
     int r = rfp_tune(hz);
     if (r == RFP_T_ROW) {                               /* a row change: pre-amplifier / attenuator off (as `band`), then what was asked */
         if (W.pre && rfp_set_preamp(W.pre)) log_printf("rx: PRE not set: %s", rfp_error());
         if (W.att && hz < 74800000u && rfp_set_att(1)) log_printf("rx: ATT not set: %s", rfp_error());
-    }
+    } else if (r != RFP_T_FAIL && !W.pre && rfp_preamp() && rfp_set_preamp(0)) log_printf("rx: PRE not cleared: %s", rfp_error());   /* (the P.AMP lockout, pre_cut) */
     if (r == RFP_T_FAIL) log_printf("rx: RF front end NOT set (%s): nothing reaches the receiver", rfp_error());
     S.preamp = rfp_preamp() != 0;
     return r;
@@ -433,10 +440,26 @@ static int rf_follow(uint32_t hz)                  /* the rfp_tune() result (v10
 enum { SMC_MEAS, SMC_INTERP, SMC_C1209 };
 static const struct { uint32_t hi; int16_t off, pre, pre2, att; uint8_t src; } smcal[] = {
     /* SMCAL-BEGIN (tools/smeter_fit.py table) */
-    {      98107u, -1035,  -31,  -20,  191, SMC_MEAS },   /* 0.03-0.09811 MHz: 0.07 MHz */
-    {     165831u, -1097,   65,   93,  194, SMC_MEAS },   /* 0.09811-0.1658 MHz: 0.1375 MHz */
-    {     308220u, -1111,   89,  119,  194, SMC_MEAS },   /* 0.1658-0.3082 MHz: 0.2 MHz */
-    {     689202u, -1111,  110,  152,  194, SMC_MEAS },   /* 0.3082-0.6892 MHz: 0.475 MHz */
+    {      34641u,  -905, -113, -101,  192, SMC_MEAS },   /* 0.03-0.03464 MHz: 0.03 MHz */
+    {      44721u,  -954, -113, -101,  192, SMC_MEAS },   /* 0.03464-0.04472 MHz: 0.04 MHz */
+    {      54772u,  -990,  -87,  -78,  192, SMC_MEAS },   /* 0.04472-0.05477 MHz: 0.05 MHz */
+    {      64807u, -1016,  -50,  -41,  192, SMC_MEAS },   /* 0.05477-0.06481 MHz: 0.06 MHz */
+    {      74833u, -1036,  -31,  -20,  192, SMC_MEAS },   /* 0.06481-0.07483 MHz: 0.07 MHz */
+    {      84852u, -1055,  -20,   -3,  192, SMC_MEAS },   /* 0.07483-0.08485 MHz: 0.08 MHz */
+    {      94868u, -1067,    1,   26,  193, SMC_MEAS },   /* 0.08485-0.09487 MHz: 0.09 MHz */
+    {     104880u, -1075,   20,   44,  193, SMC_MEAS },   /* 0.09487-0.1049 MHz: 0.1 MHz */
+    {     114891u, -1083,   36,   61,  194, SMC_MEAS },   /* 0.1049-0.1149 MHz: 0.11 MHz */
+    {     124899u, -1091,   48,   73,  194, SMC_MEAS },   /* 0.1149-0.1249 MHz: 0.12 MHz */
+    {     133697u, -1096,   58,   84,  194, SMC_MEAS },   /* 0.1249-0.1337 MHz: 0.13 MHz */
+    {     138744u, -1097,   65,   93,  194, SMC_MEAS },   /* 0.1337-0.1387 MHz: 0.1375 MHz */
+    {     144913u, -1100,   65,   92,  194, SMC_MEAS },   /* 0.1387-0.1449 MHz: 0.14 MHz */
+    {     157321u, -1103,   72,   98,  195, SMC_MEAS },   /* 0.1449-0.1573 MHz: 0.15 MHz */
+    {     172336u, -1108,   78,  106,  195, SMC_MEAS },   /* 0.1573-0.1723 MHz: 0.165 MHz */
+    {     189736u, -1112,   82,  110,  195, SMC_MEAS },   /* 0.1723-0.1897 MHz: 0.18 MHz */
+    {     223606u, -1112,   89,  118,  195, SMC_MEAS },   /* 0.1897-0.2236 MHz: 0.2 MHz */
+    {     273861u, -1115,   96,  126,  195, SMC_MEAS },   /* 0.2236-0.2739 MHz: 0.25 MHz */
+    {     377491u, -1116,  102,  135,  194, SMC_MEAS },   /* 0.2739-0.3775 MHz: 0.3 MHz */
+    {     689202u, -1111,  110,  152,  194, SMC_MEAS },   /* 0.3775-0.6892 MHz: 0.475 MHz */
     {    1600000u, -1112,  110,  156,  204, SMC_MEAS },   /* 0.6892-1.6 MHz: 1 MHz */
     {    2000000u, -1114,  109,  155,  195, SMC_MEAS },   /* 1.6-2 MHz: 1.84 MHz */
     {    3400000u, -1113,  110,  156,  198, SMC_INTERP },   /* 2-3.4 MHz: no point (OFF interp) */
@@ -468,15 +491,20 @@ static const struct { uint32_t hi; int16_t off, pre, pre2, att; uint8_t src; } s
     {   74800000u,  -982,  135,  182,  213, SMC_MEAS },   /* 72.05-74.8 MHz: 74 MHz */
     {   93808315u, -1229,  133,  133,    0, SMC_MEAS },   /* 74.8-93.81 MHz: 88 MHz */
     {  108000000u, -1239,  127,  127,    0, SMC_MEAS },   /* 93.81-108 MHz: 100 MHz */
-    {  137000000u, -1220,  133,  127,    0, SMC_MEAS },   /* 108-137 MHz: 118 MHz */
-    {  140541232u, -1230,  133,  127,    0, SMC_MEAS },   /* 137-140.5 MHz: 137 MHz */
-    {  149489029u, -1229,  133,  127,    0, SMC_MEAS },   /* 140.5-149.5 MHz: 144.174 MHz */
-    {  200000000u, -1239,  133,  127,    0, SMC_C1209 },   /* 149.5-200 MHz: 155 MHz, 174 MHz, 199 MHz (OFF 1209) */
-    { 0xFFFFFFFFu, -1191,  133,  127,    0, SMC_C1209 },   /* 400-470 MHz: 400 MHz, 432.174 MHz, 440 MHz, 469 MHz (OFF 1209) */
+    {  137000000u, -1220,  132,  132,    0, SMC_MEAS },   /* 108-137 MHz: 118 MHz */
+    {  140541232u, -1230,  126,  126,    0, SMC_MEAS },   /* 137-140.5 MHz: 137 MHz */
+    {  149489029u, -1229,  131,  131,    0, SMC_MEAS },   /* 140.5-149.5 MHz: 144.174 MHz */
+    {  164225454u, -1239,  136,  136,    0, SMC_C1209 },   /* 149.5-164.2 MHz: 155 MHz (OFF 1209) */
+    {  186080627u, -1239,  112,  112,    0, SMC_C1209 },   /* 164.2-186.1 MHz: 174 MHz (OFF 1209) */
+    {  200000000u, -1239,  163,  163,    0, SMC_C1209 },   /* 186.1-200 MHz: 199 MHz (OFF 1209) */
+    {  415775901u, -1191,  158,  158,    0, SMC_C1209 },   /* 400-415.8 MHz: 400 MHz (OFF 1209) */
+    {  436069444u, -1191,  162,  162,    0, SMC_C1209 },   /* 415.8-436.1 MHz: 432.174 MHz (OFF 1209) */
+    {  454268642u, -1191,  163,  163,    0, SMC_C1209 },   /* 436.1-454.3 MHz: 440 MHz (OFF 1209) */
+    { 0xFFFFFFFFu, -1191,  162,  162,    0, SMC_C1209 },   /* 454.3-470 MHz: 469 MHz (OFF 1209) */
     /* SMCAL-END */
 };
 #define SM_ROWS  (int)(sizeof smcal / sizeof smcal[0])
-#define SM_ROWS_MAX 48                      /* (the PAVG offsets, the MENU rows) */
+#define SM_ROWS_MAX 64                      /* (the PAVG offsets; app/menu.c MENU_CAL_ROWS the MENU rows) - 20261220: 61 rows with the 30-300 kHz sweep */
 _Static_assert(SM_ROWS <= SM_ROWS_MAX, "smcal: more rows than SM_ROWS_MAX");
 static int sm_row(uint32_t hz) { int r = 0; while (hz >= smcal[r].hi && r < SM_ROWS - 1) r++; return r; }
 int rx_smeter_dbm10(uint32_t hz, unsigned raw, int pre, int att)        /* tenths of a dBm; raw below O705_SM_FLOOR_RAW = the floor */
@@ -630,6 +658,7 @@ static int start(void)
     if (!rails_get()) return fail_start(O705_RXW_RAILS, "%s", "PWRS refused by the rail interlock (SCTXS not low?)");
     /* 3: the RF front end of the frequency (its own PWRS reference) */
     S.hz = tuned(W.hz); s_dial = W.hz;
+    pre_cut(W.hz);
     rf_follow(S.hz);
     if (!rfp_active()) { rails_put(); return fail_start(O705_RXW_RFPATH, "RF front end: %s", rfp_error()); }
     /* 4: FPGA (passive serial from RAM) + SHARC boot from RAM */
@@ -749,6 +778,7 @@ static int set_freq(uint32_t dial)
     uint32_t old = S.hz, hz = tuned(dial);                              /* (20261218: + RIT / XFC) */
     if (r != O705_OK) return r;
     S.hz = hz; s_dial = dial;
+    pre_cut(dial);
     row = rf_follow(hz);
     if (!rfp_active()) { R.why = O705_RXW_RFPATH; return O705_EIO; }
     if (row != RFP_T_ROW && !R.held && !diff_but13()
@@ -844,6 +874,7 @@ int rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
         if (!o705_rx_ok(f->hz)) return O705_ERANGE;                     /* (20261219: not into 200-400 MHz either, o705api.h) */
         if (f->vfo == 1) return O705_ENOTIMPL;                          /* (VFO B: the application's own in M1) */
         W.hz = f->hz; R.state_dirty = 1;
+        pre_cut(f->hz);                                                 /* (also stored: RX_START starts without it) */
         if (!R.on) return O705_OK;                                      /* stored: used by RX_START */
         return set_freq(f->hz); }
     case O705_MSG_SET_MODE: {
@@ -899,6 +930,7 @@ int rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
         return rfp_set_att(v) ? O705_EIO : O705_OK;
     case O705_MSG_SET_PREAMP:
         if (v > 2) return O705_EINVAL;
+        if (v && W.hz < O705_PRE_MIN_HZ) return O705_EDENIED;          /* 20261220: the P.AMP lockout (o705api.h) - CI-V answers FA */
         W.pre = v; R.state_dirty = 1;
         if (!R.on) return O705_OK;
         if ((r = chk()) != O705_OK) return r;

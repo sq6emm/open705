@@ -66,7 +66,9 @@ The emulator's receiver model (emu/diag/test_m_ifdsp.RxModel) has a flat IF: it 
 Data: HP 8642B sweeps with the bench script (tools/bench/smcal.py), one log line per point:
 `<f> USB <conf> ant <dBm> dBm (HP <set>): fw <dBm> dBm raw <raw> [PRE n ATT n]`, conf = off | pre | pre2 | att, plus
 `<f> USB <conf> ant off: ... raw <raw> (floor)` (the noise floor). 2026-12-20: out/smcal_v66_off.txt (PRE off, 33 frequencies) and
-out/smcal_v69_preatt.txt (P.AMP1 / P.AMP2 / ATT); copies for the test in emu/fw/fixtures/smcal/.
+out/smcal_v69_preatt.txt (P.AMP1 / P.AMP2 / ATT, 33 frequencies) and out/smcal_prelf.txt (off / P.AMP1 / P.AMP2 at 30, 40, ..., 300 kHz;
+fit out/smcal_prelf_fit.txt); copies for the test in emu/fw/fixtures/smcal/ (gzip). The table has 61 rows (rtcore/rx.c SM_ROWS_MAX and
+app/menu.c MENU_CAL_ROWS = 64).
 
 1. **Fit** (`python3 tools/smeter_fit.py fit <logs>`, in the tools container): per frequency and configuration the points with raw
    30..480; a straight line raw = slope x dBm + b; the top point dropped while it lies more than 1 dB below the line (compression),
@@ -87,6 +89,31 @@ out/smcal_v69_preatt.txt (P.AMP1 / P.AMP2 / ATT); copies for the test in emu/fw/
 4. **Check** (`... check <logs>`): every point of each linear region through the table as the firmware computes (integer
    raw x 10000 / 5175 + OFF - PRE(level) + ATT): max error per row, its worst frequency / configuration, and the "shape" error (the
    level offset taken out). fw-rx smeter_rows does the same through the FIRMWARE's rx_smeter_dbm10 on the emulator and checks that
-   both tables are exactly what the generator makes from the fixtures. Target <= 1 dB on MEAS rows (2026-12-20: max 0.7 dB).
+   both tables are exactly what the generator makes from the fixtures. Target <= 1 dB on MEAS rows (2026-12-20 with the LF sweep:
+   max 1.0 dB, 144 MHz P.AMP1). P.AMP points below O705_PRE_MIN_HZ are fitted (their columns are in the table) but not checked: the
+   firmware never reads with P.AMP there (the lockout below).
 
 To recalibrate: put the new logs into emu/fw/fixtures/smcal/ (gzip), `tools/smeter_fit.py table <fixtures> --write`, build, fw-rx.
+
+## P.AMP lockout below 100 kHz (20261220, owner: "PRE must not be usable at the lowest frequencies")
+
+The LF sweep (out/smcal_prelf_fit.txt, HP 8642B, USB) shows both pre-amplifiers LOSING signal at the bottom of the range; OFF itself
+rolls off steeply too (OFF -90.6 dBm @30 kHz, -98.9 @50k, -103.8 @70k, -107.4 @100k, -110.1 @150k, about -111.5 from 200 kHz):
+
+| f kHz | 40 | 50 | 60 | 70 | 80 | 90 | 100 | 110 | 130 | 150 | 200 | 300 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| P.AMP1 gain dB | -11.7 | -8.5 | -5.1 | -3.3 | -2.0 | +0.5 | +1.9 | +3.9 | +6.1 | +7.4 | +8.2 | +10.3 |
+| P.AMP2 gain dB | -10.3 | -7.6 | -4.1 | -2.0 | -0.4 | +2.8 | +4.5 | +6.5 | +8.8 | +10.1 | +11.3 | +13.5 |
+
+One constant, `O705_PRE_MIN_HZ` = 100000 (main/firmware/api/o705api.h; tools/smeter_fit.py `PRE_MIN_HZ` must equal it - fw-rx
+smeter_rows checks), on the DIAL frequency (what the display shows):
+
+- the RT-core refuses SET_PREAMP 1 / 2 below it with O705_EDENIED (0 is always taken) - so the API and CI-V `16 02 01` / `16 02 02`
+  (answer FA) cannot switch it on;
+- an active P.AMP1 / P.AMP2 goes off when the dial goes below it (SET_FREQ, also stored while the receiver is stopped, RX_START, the
+  RIT / split retune): W.pre = 0, EV_STATE without PRE1 / PRE2, the RF frame without HPREONS (sent again even inside the same RF row).
+  It does **not** come back by itself above 100 kHz;
+- the application's P.AMP key / FUNCTION tile / MENU item below it shows "P.AMP off below 100 kHz" and sends nothing; at start-up a
+  remembered P.AMP is not sent below it.
+
+Tests: fw-rx pre_lockout (API), fw-civ pre_lockout (CI-V), fw-input pamp_lockout (the key and the message).

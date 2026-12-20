@@ -216,6 +216,41 @@ def t_modes_controls():
 
 
 @test
+def t_pre_lockout():
+    """20261220 (owner: P.AMP must not be usable at the lowest frequencies; o705api.h O705_PRE_MIN_HZ = 100 kHz, docs/SMETER_CAL.md
+    "P.AMP lockout"): SET_PREAMP 1 / 2 below 100 kHz -> EDENIED, nothing sent, the RF frame without HPREONS; 0 is taken. An active P.AMP2
+    at 7.1 MHz goes off when the dial goes to 90 kHz (another RF row) - EV_STATE without PRE1 / PRE2, the RF frame's byte 0 without
+    HPREONS / HPRE1S / HPRE2S; P.AMP1 at 150 kHz -> 99.999 kHz (the same RF row: the frame is sent again without the pre-amplifier);
+    back at 7.1 MHz it stays off (not restored by itself); 100.000 kHz exactly takes P.AMP1"""
+    s = rxrig.session(); bad = []; p = Port(s); b = s.board
+    def rf0(): return [f[2] for f in b.rfbus.frames if f[1] == "rf"][-1][0]
+    def pre_flags(): s.run_for(0.3); return rxrig.app_state(s)["flags"] & 0x06
+    step(s, p, F.SET_FREQ, F.freq(7100000), None, bad, "freq 7.1")
+    step(s, p, F.SET_PREAMP, F.u8(2), None, bad, "PRE 2 at 7.1 MHz")
+    ok(pre_flags() == 0x04 and rf0() & 0xE0 == 0xA0, "PRE 2: flags %02x RF byte 0 %02x" % (pre_flags(), rf0()), bad)
+    step(s, p, F.SET_FREQ, F.freq(90000), None, bad, "freq 90 kHz")
+    ok(pre_flags() == 0 and rf0() & 0xE0 == 0, "90 kHz: P.AMP2 not switched off: flags %02x RF byte 0 %02x" % (pre_flags(), rf0()), bad)
+    for v in (1, 2):
+        step(s, p, F.SET_PREAMP, F.u8(v), [], bad, "PRE %d at 90 kHz" % v, status=F.EDENIED)
+        ok(pre_flags() == 0 and rf0() & 0xE0 == 0, "PRE %d at 90 kHz: flags %02x RF byte 0 %02x" % (v, pre_flags(), rf0()), bad)
+    step(s, p, F.SET_PREAMP, F.u8(0), None, bad, "PRE 0 at 90 kHz")
+    step(s, p, F.SET_FREQ, F.freq(150000), None, bad, "freq 150 kHz")
+    step(s, p, F.SET_PREAMP, F.u8(1), None, bad, "PRE 1 at 150 kHz")
+    ok(pre_flags() == 0x02 and rf0() & 0xE0 == 0xC0, "PRE 1 at 150 kHz: flags %02x RF byte 0 %02x" % (pre_flags(), rf0()), bad)
+    n = len(b.rfbus.frames)
+    step(s, p, F.SET_FREQ, F.freq(99999), None, bad, "freq 99.999 kHz")
+    ok(pre_flags() == 0 and rf0() & 0xE0 == 0 and len(b.rfbus.frames) > n, "99.999 kHz (same RF row): flags %02x RF byte 0 %02x" % (pre_flags(), rf0()), bad)
+    step(s, p, F.SET_FREQ, F.freq(7100000), None, bad, "back to 7.1")
+    ok(pre_flags() == 0 and rf0() & 0xE0 == 0, "7.1 MHz again: P.AMP came back: flags %02x" % pre_flags(), bad)
+    step(s, p, F.SET_FREQ, F.freq(100000), None, bad, "freq 100.000 kHz")
+    step(s, p, F.SET_PREAMP, F.u8(1), None, bad, "PRE 1 at 100.000 kHz")
+    ok(pre_flags() == 0x02 and rf0() & 0xE0 == 0xC0, "PRE 1 at 100 kHz: flags %02x RF byte 0 %02x" % (pre_flags(), rf0()), bad)
+    step(s, p, F.SET_PREAMP, F.u8(0), None, bad, "PRE 0")
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
 def t_usbd_profile():
     """20261218 USB-D (owner: a USB-DATA mode whose settings suit the digital modes): SET_MODE USB-D (API mode 11) = USB demodulation
     with the receive DATA profile - AGC FAST, NB and NR off - while the operator's USB settings are kept aside: USB SLOW + NB + NR ->
@@ -357,7 +392,8 @@ def t_smeter():
     s = rxrig.session(); bad = []; p = Port(s); res = []
     tab = smcal_rows(); lo = 30000
     for hi, off, pre, pre2, att, src in tab:
-        top = min(hi, 470000000); hz = (lo + top) // 2 if not (200000000 <= (lo + top) // 2 < 400000000) else 450000000
+        if lo == 200000000: lo = 400000000                           # (the 200-400 MHz receive gap: the row above it starts at 400 MHz;
+        top = min(hi, 470000000); hz = (lo + top) // 2                  #  20261220: was a fixed 450 MHz, another row with the 61-row table)
         lo = hi
         for raw in (30, 196, 400):
             for pr, at in ((0, 0), (1, 0), (2, 0), (0, 1)):
@@ -567,19 +603,21 @@ def t_smeter_rows():
     each frequency's linear region (every 2nd), replayed through the FIRMWARE's rx_smeter_dbm10 with its P.AMP level and ATT, reads within
     1 dB of the generator level where the row's OFF is from this sweep (SMC_MEAS); rows kept at the 2026-12-09 values are only listed"""
     sys.path.insert(0, os.path.join(ROOT, "tools")); import smeter_fit as SF
-    fx = [os.path.join(ROOT, "emu", "fw", "fixtures", "smcal", n) for n in ("smcal_v66_off.txt.gz", "smcal_v69_preatt.txt.gz")]
+    fx = [os.path.join(ROOT, "emu", "fw", "fixtures", "smcal", n) for n in ("smcal_v66_off.txt.gz", "smcal_v69_preatt.txt.gz", "smcal_prelf.txt.gz")]
     bad = []; res = {}
     want = SF.c_rows(SF.table(SF.fit_all(fx)))
     for path in SF.TARGETS:
         src = open(path).read(); have = src[src.index(SF.MARK_A) + len(SF.MARK_A):src.index(SF.MARK_B)].strip()
         ok(have == want.strip(), "%s: the table is not what tools/smeter_fit.py makes from the fixtures" % os.path.relpath(path, ROOT), bad)
     tab = SF.read_table()
+    hdr = open(os.path.join(ROOT, "main", "firmware", "api", "o705api.h")).read()
+    ok("#define O705_PRE_MIN_HZ   %du" % SF.PRE_MIN_HZ in hdr, "tools/smeter_fit.py PRE_MIN_HZ != o705api.h O705_PRE_MIN_HZ", bad)
     s = rxrig.session()
     pts, _ = SF.parse(fx)
     worst = {}
     for (f, conf), data in sorted(pts.items()):
         r = SF.fit_one(data)
-        if not r: continue
+        if not r or (conf in ("pre", "pre2") and f < SF.PRE_MIN_HZ): continue   # (the P.AMP lockout below 100 kHz: never read with P.AMP there)
         lv = dict(off=0, pre=1, pre2=2, att=0)[conf]; att = 1 if conf == "att" else 0
         row = 0
         while f >= tab[row][0] and row < len(tab) - 1: row += 1
