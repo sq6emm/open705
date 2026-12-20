@@ -1,0 +1,27 @@
+# FreeDV - the digital-voice mode (main/firmware/fdv via app/fdview.c; docs/FREEDV.md): header, the received text, status lines, keys.
+# Entry: the MODE sheet's FreeDV tile (MODE.LAY m11), or tap=screen:FDV from any layout; entering = USB + FreeDV on the last submode.
+# The header label / SUB = the next submode (700D 700E 1600); SQL tap = squelch on / off, hold = threshold +1 dB; TEST = test frames
+# (BER); the TX label is SCOPE's (tap = TX through the normal gates, hold = TUNE). BACK / a home screen = FreeDV off.
+# 20261219 (UI consistency, docs/UI_CONSISTENCY.md): the header row x 8 .. 472 (11 px, the mode in the accent, UTC dim), rule at y 22;
+# the message line 11 px accent; the key row y 226..270 on the 6-column grid
+screen FDV
+label  fm     8   0   84  22 bind=fdv:0 fg=accent on=fdv:0 tap=fdv:1 font=small
+label  frq    94  0   130 22 bind=fdv:1 font=small
+label  syn    226 0   110 22 bind=fdv:2 on=fdv:2 font=small
+label  utc    338 0   86  22 bind=utc fg=dim align=r font=small
+label  tx     426 0   46  22 bind=tx tap=tx hold=tune font=small
+sep    s1     0   22  480 1
+label  txt    8   28  464 40 bind=fdv:5 fg=accent font=big
+sep    s2     0   72  480 1
+label  snr    8   78  150 26 bind=fdv:3 on=fdv:3
+label  sql    160 78  150 26 bind=fdv:6 on=fdv:6
+label  foff   312 78  160 26 bind=fdv:10 fg=dim
+label  ber    8   108 464 26 bind=fdv:4
+label  txtx   8   138 464 26 bind=fdv:7 fg=dim
+label  msg    8   200 464 16 bind=msg fg=accent font=small
+key    k1     8   226 72 44 text=BACK tap=back
+key    k2     86  226 72 44 text=MODE tap=sheet:MODE
+key    k3     164 226 72 44 text= bind=fdv:12 tap=fdv:1
+key    k4     242 226 72 44 text= bind=fdv:13 on=fdv:13 tap=fdv:2 hold=fdv:3
+key    k5     320 226 73 44 text= bind=fdv:11 on=fdv:11 tap=fdv:4
+key    k6     399 226 73 44 text=MENU tap=menu
