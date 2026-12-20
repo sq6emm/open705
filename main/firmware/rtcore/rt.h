@@ -96,6 +96,7 @@ int  rx_codec_board(void);       /* 20261218v17: bit 0 IC251, bit 1 IC301 an AK4
 void rx_poll(void);                         /* main loop: meter, lock watch, EV_STATE on change */
 void rx_safe(void);                         /* safe_state(): receive path idle, FPGA / DSP in reset (rails dropped by the caller) */
 int  rx_describe(char *o, int cap);           /* one line for the service console */
+int  rx_level(int which);                    /* 20261220v69 (CI-V 14 01 / 02 / 03): the operator's AF (1) / RF gain (2) / SQL (3) 0..255, -1 otherwise */
 /* M1.5: scope stream, CW side tone */
 int  rx_scope_cfg(const struct o705_scope_cfg *c);
 int  rx_scope_open(const struct o705_stream_open *o);

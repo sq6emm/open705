@@ -947,6 +947,8 @@ void rx_poll(void)
     if (R.state_dirty) state_send();
 }
 
+/* 20261220v69: the levels EV_STATE does not carry (CI-V 14 01 / 02 / 03 reads) */
+int rx_level(int which) { return which == 1 ? W.af : which == 2 ? W.rf : which == 3 ? W.sql : -1; }
 /* ---- the service console's `status` line */
 int rx_describe(char *o, int cap)
 {

@@ -21,6 +21,13 @@
  *   14 0A            RF power 0000..0255 (RAM, clamped, default 0026 = 10 %); while keyed by this session it is sent at once
  *   14 0B            MIC gain 0000..0255 of the current slot (20261219v15, rtcore/tx.c: the mode and the source - the radio's mic or the
  *                    headset; = word 58 byte 0; set = round(v x 100 / 255) %, stored like MENU > Mic gain); out of range FA
+ *   14 01 / 02 / 03  AF level / RF gain / SQL 0000..0255 (20261220v69; read = the RT-core's operator values; AF while muted is kept for
+ *                    the unmute). The application does not follow these three (EV_STATE has no field for them)
+ *   11               attenuator: read 00 / 20; set 00 (off) / 20 (20 dB); FA above 74.8 MHz (no attenuator there, as stock)
+ *   16 02            preamp: read / set 00 off, 01 P.AMP1, 02 P.AMP2 (20261220v69)
+ *   16 12            AGC: read / set 01 FAST, 02 MID, 03 SLOW; 00 = AGC OFF (open705 extension; the stock radio has no 16 12 00)
+ *   16 22 / 16 40    NB / NR: read / set 00 off, 01 on (on = the UI key's levels: NB 5, NR 8)
+ *                    (11 / 16 reads come from the last EV_STATE: the application follows, the `status` line shows PRE / ATT / AGC)
  *   19 00            ID: A4
  *   0F               split: read 00 / 01; set 00 (off) / 01 (on): receive on the selected VFO, transmit on the unselected one (rtcore/vfo.c)
  *   07               07 alone (VFO mode) FB; 07 00 / 01 select VFO A / B, 07 B0 exchange A and B, 07 A0 equalize (the unselected = the
@@ -75,6 +82,12 @@ static int cmd(struct ext_sess *s, uint16_t type, const void *pl, int n, uint16_
     return st;
 }
 static int ctrl(struct ext_sess *s) { return s->lease || ext_lease(s, 1, CIV_LEASE_MS) == O705_OK; }
+static int set_u8(struct ext_sess *s, uint16_t type, int v)                            /* 20261220v69: PRE / ATT / AGC / NB / NR / AF / RF / SQL */
+{
+    struct o705_set_u8 m = { (uint8_t)v, { 0, 0, 0 } };
+    if (v < 0 || v > 255 || !ctrl(s)) return O705_EDENIED;
+    return cmd(s, type, &m, sizeof m, 0);
+}
 
 /* ---- modes */
 static const uint8_t api2civ[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x17, 0x00, 0x01, 0x02, 0x05 };
@@ -284,6 +297,16 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
             }
             break;
         }
+        if (dn >= 1 && d[0] >= 0x01 && d[0] <= 0x03) {                               /* 20261220v69: AF / RF gain / SQL 0000..0255 */
+            static const uint16_t lt[3] = { O705_MSG_SET_AF, O705_MSG_SET_RF, O705_MSG_SET_SQL };
+            if (dn == 1 && rx_level(d[0]) >= 0) { r[0] = 0x14; r[1] = d[0]; bcd4(r + 2, (unsigned)rx_level(d[0])); reply(s, from, r, 4); return; }
+            if (dn == 3) {
+                int v = unbcd4(d + 1);
+                if (v < 0 || v > 255 || set_u8(s, lt[d[0] - 1], v) != O705_OK) break;
+                ok_(s, from); return;
+            }
+            break;
+        }
         if (dn < 1 || d[0] != 0x0A) break;
         if (dn == 1) { r[0] = 0x14; r[1] = 0x0A; bcd4(r + 2, s->civ.rfpwr); reply(s, from, r, 4); return; }
         if (dn == 3) {
@@ -294,6 +317,25 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
             ok_(s, from); return;
         }
         break;
+    case 0x11:                                                                       /* 20261220v69: attenuator 00 off / 20 = 20 dB */
+        if (!st) break;
+        if (dn == 0) { r[0] = 0x11; r[1] = (st->flags & O705_ST_ATT) ? 0x20 : 0x00; reply(s, from, r, 2); return; }
+        if (dn == 1 && (d[0] == 0x00 || d[0] == 0x20) && set_u8(s, O705_MSG_SET_ATT, d[0] ? 1 : 0) == O705_OK) { ok_(s, from); return; }
+        break;
+    case 0x16: {                                                                     /* 20261220v69: 02 preamp, 12 AGC, 22 NB, 40 NR */
+        int cur, v = -1; uint16_t t;
+        if (dn < 1 || dn > 2 || !st) break;
+        switch (d[0]) {
+        case 0x02: t = O705_MSG_SET_PREAMP; cur = (st->flags & O705_ST_PRE2) ? 2 : (st->flags & O705_ST_PRE1) ? 1 : 0; if (dn == 2 && d[1] <= 2) v = d[1]; break;
+        case 0x12: t = O705_MSG_SET_AGC; cur = (st->flags & O705_ST_AGC_MASK) >> 8; if (dn == 2 && d[1] <= 3) v = d[1]; break;   /* (00 = AGC off: open705) */
+        case 0x22: t = O705_MSG_SET_NB; cur = (st->flags & O705_ST_NB) != 0; if (dn == 2 && d[1] <= 1) v = d[1] ? 5 : 0; break;   /* (levels as the UI's key) */
+        case 0x40: t = O705_MSG_SET_NR; cur = (st->flags & O705_ST_NR) != 0; if (dn == 2 && d[1] <= 1) v = d[1] ? 8 : 0; break;
+        default: t = 0; cur = 0; break;
+        }
+        if (!t) break;
+        if (dn == 1) { r[0] = 0x16; r[1] = d[0]; r[2] = (uint8_t)cur; reply(s, from, r, 3); return; }
+        if (v >= 0 && set_u8(s, t, v) == O705_OK) { ok_(s, from); return; }
+        break; }
     case 0x19:                                                                       /* ID */
         if (dn != 1 || d[0] != 0x00) break;
         r[0] = 0x19; r[1] = 0x00; r[2] = CIV_ADDR; reply(s, from, r, 3); return;

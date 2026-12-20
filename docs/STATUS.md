@@ -3709,3 +3709,16 @@ other agent's; this goes into the next image).
   m_gps, m_ifdsp, m_power, m_shot, m_wlan, m_ntp, m_audio, m_lftime, m_rxtx 22/22, m_txmod 9/9, m_tx 25/25.
 - OPEN (diag image vs the unified images, not from this change): diag-m_boot fpga_dcdc + own18_allow and diag-m_radio rx_own18t fail
   (OWN18 / OWN18T paths of the diagnostics image after the unified merge; to look at with the diag owner).
+
+## 2026-12-20: fw 20261220v69 - CI-V receiver controls for automated RX measurements (preamp, ATT, AGC, NB, NR, AF / RF / SQL)
+
+- rtcore/civ.c (the existing lease rule: every set takes the session's lease via ctrl(), FA when another session holds it; reads
+  always answer): 16 02 preamp 00 / 01 / 02 (SET_PREAMP), 11 attenuator 00 / 20 (SET_ATT; FA above 74.8 MHz, the RT-core's ERANGE),
+  16 12 AGC 01 FAST / 02 MID / 03 SLOW and 00 = AGC OFF (open705 extension; SET_AGC), 16 22 NB / 16 40 NR 00 / 01 (on = the UI key's
+  levels NB 5, NR 8), 14 01 / 02 / 03 AF / RF gain / SQL 0000..0255 (SET_AF / SET_RF / SET_SQL). 11 / 16 reads come from the cached
+  EV_STATE; 14 01..03 reads from the RT-core's operator values (new read helper rx_level(), rtcore/rx.c).
+- The application follows PRE / ATT / AGC / NB / NR through EV_STATE (radio.c); the `status` line shows "AGC n, PRE n ATT n".
+  Not followed by the application: AF / RF / SQL (EV_STATE carries no field for them; the next knob turn sends the app's own value).
+- 15 02 unchanged: 0000..0241, S9 = 0120, S9+60 = 0241 (IARU R1: S9 -73 dBm HF / -93 dBm from 30 MHz, 6 dB per S unit, linear in dB).
+- New fw-civ rxctl (sets, read back, EV_STATE flags, the application's rad_agc / rad_nb / rad_nr, `status` line, bad values FA,
+  FA while another session holds the lease with the reads still answering).
