@@ -476,7 +476,7 @@ static void check_bundle(void)
     /* sub-CPU application */
     {
         const struct pkg_part *q = &P->part[i_sub];
-        struct subprog_job j = { sub_data, q->arg0, sub_len, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0 };
+        struct subprog_job j = { sub_data, q->arg0, sub_len, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0, 0, 0 };
         uint32_t w;
         int e = subprog_check_image(&j);
         if (q->arg0 != 0x2000u || sub_len != 0xE000u || e != SUBPROG_OK) { log_printf("sub-CPU part: base %x len %x check %d", q->arg0, sub_len, e); to_menu("sub-CPU part invalid"); }
@@ -633,29 +633,137 @@ uint32_t subprog_plat_ms(void) { return ms_now(); }
 void subprog_plat_log(const char *fmt, ...) { char b[160]; va_list ap; va_start(ap, fmt); vsnprintf_(b, (int)sizeof b, fmt, ap); va_end(ap); log_printf("%s", b); }
 int diag_tx_frame_ok(const uint8_t *f, int n) { (void)f; (void)n; return 0; }   /* main/drivers/subcpu.c: nothing beyond its allow-list */
 void irq_c(void) { }                        /* main/firmware/start.S irq_entry: interrupts stay masked in the installer */
-static void do_sub(void)
+/* ---- the radio's own sub-CPU application on the card (policy.h "sub-CPU safety", docs/REGIONS.md) */
+#define SUBBK ((uint8_t *)0x20880000u)      /* the backup image (64 KiB; inside BLBODY, which step 4 does not use) */
+static char bk_name[40], bk_ident[SUB_IDENT_LEN + 1];
+static uint32_t bk_len, bk_boot_crc;
+static int read_file(const char *path, uint8_t *buf, uint32_t max, uint32_t *len)
 {
-    const struct pkg_part *q = &P->part[i_sub];
-    struct subprog_job j = { sub_data, q->arg0, sub_len, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0 };
+    static FIL f; UINT br;
+    int r = -1;
+    *len = 0;
+    if (f_open(&f, path, FA_READ) != FR_OK) return -1;
+    if (f_size(&f) <= max && f_read(&f, buf, (UINT)f_size(&f), &br) == FR_OK && br == f_size(&f)) { *len = br; r = 0; }
+    f_close(&f);
+    return r;
+}
+static int backup_load(const char *name)     /* SUBB_OK / SUBB_BAD; fills bk_* */
+{
+    char path[80]; uint32_t crc; const char *bad;
+    if (sub_backup_parse_name(name, bk_ident, &crc)) { log_printf("sub-CPU backup: '%s' is not a backup file name", name); return SUBB_BAD; }
+    memcpy(path, SUB_BACKUP_DIR "/", sizeof SUB_BACKUP_DIR); memcpy(path + sizeof SUB_BACKUP_DIR, name, 30);
+    if (read_file(path, SUBBK, 0x10000u, &bk_len)) { log_printf("sub-CPU backup: %s cannot be read (or larger than 64 KiB)", path); return SUBB_BAD; }
+    if ((bad = sub_backup_check(SUBBK, bk_len, bk_ident, crc, &bk_boot_crc))) { log_printf("sub-CPU backup: %s: %s", path, bad); return SUBB_BAD; }
+    memcpy(bk_name, name, 30);
+    log_printf("sub-CPU backup: %s verified: %u bytes, CRC-32 %08x = its name, identity %s%s", path, bk_len, crc, bk_ident,
+               bk_boot_crc ? "" : " (application only: the radio's boot block must be a known one)");
+    if (bk_boot_crc) log_printf("sub-CPU backup: its boot block crc %08x", bk_boot_crc);
+    return SUBB_OK;
+}
+/* ident: the identity the sub-CPU reports; NULL (no identity) = the backup recorded in SUB_ACTIVE.TXT by an earlier run */
+static int backup_find(const char *id)
+{
+    static DIR dir; static FILINFO fno;
+    char nm[40], fid[SUB_IDENT_LEN + 1]; uint32_t crc, n = 0, len;
+    if (!sd_mounted) { log_printf("sub-CPU backup: no SD card"); return SUBB_NONE; }
+    if (!id) {
+        static char t[48];
+        if (read_file(SUB_ACTIVE_FILE, (uint8_t *)t, sizeof t - 1, &len)) { log_printf("sub-CPU backup: no %s", SUB_ACTIVE_FILE); return SUBB_NONE; }
+        while (len && (t[len - 1] == '\r' || t[len - 1] == '\n' || t[len - 1] == ' ')) len--;
+        t[len] = 0;
+        log_printf("sub-CPU backup: recorded by an earlier run: '%s'", t);
+        return backup_load(t);
+    }
+    if (f_opendir(&dir, SUB_BACKUP_DIR) != FR_OK) { log_printf("sub-CPU backup: no folder %s", SUB_BACKUP_DIR); return SUBB_NONE; }
+    while (f_readdir(&dir, &fno) == FR_OK && fno.fname[0]) {
+        if (fno.fattrib & AM_DIR) continue;
+        if (sub_backup_parse_name(fno.fname, fid, &crc) || memcmp(fid, id, SUB_IDENT_LEN)) continue;
+        if (n++ == 0) memcpy(nm, fno.fname, 30);
+        log_printf("sub-CPU backup: candidate %s/%s", SUB_BACKUP_DIR, fno.fname);
+    }
+    f_closedir(&dir);
+    if (n == 0) { log_printf("sub-CPU backup: no %s/SUB_%s_<crc32>.BIN on the card", SUB_BACKUP_DIR, id); return SUBB_NONE; }
+    if (n > 1) return SUBB_MANY;
+    return backup_load(nm);
+}
+static int active_write(const char *name)    /* SUB_ACTIVE.TXT = name, read back; 0 = ok */
+{
+    static FIL f; UINT bw; uint32_t len; static char t[48];
+    f_mkdir(SUB_BACKUP_DIR);
+    if (f_open(&f, SUB_ACTIVE_FILE, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return -1;
+    if (f_write(&f, name, 29, &bw) != FR_OK || bw != 29) { f_close(&f); return -1; }
+    if (f_close(&f) != FR_OK) return -1;
+    return read_file(SUB_ACTIVE_FILE, (uint8_t *)t, sizeof t - 1, &len) || len != 29 || memcmp(t, name, 29) ? -1 : 0;
+}
+static int sub_job(const uint8_t *img, const uint32_t *boots, int nboots, const char *what)   /* -> SUBPROG_*; 2 attempts */
+{
+    struct subprog_job j = { img, 0x2000u, 0xE000u, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0,
+                             boots, (uint32_t)nboots };
     struct subprog_result res;
-    uint32_t c = 0;
     int e = -1;
-    step = "sub-CPU";
-    scr(C_WHITE, "4 sub-CPU firmware %u.%02x ...", q->ver >> 8, q->ver & 0xFF);
-    if (relink(1500)) {
-        c = sub_fw_open == 1 ? sub_crc_now() : 0;
-        log_printf("sub-CPU: identity '%s' (%s), installed crc %08x, package crc %08x", ident, sub_fw_open == 1 ? "open705" : "other firmware", c, q->arg1);
-    } else log_printf("sub-CPU: no identity (no application running, or no answer) - installing");
-    if (sub_fw_open == 1 && c == q->arg1) { scr(C_GREEN, "  already installed (%s)", ident); return; }
-    scr(C_YELLOW, "  installing, about 30 s - keep power on");
-    for (int attempt = 1; attempt <= 2 && e != SUBPROG_OK; attempt++) {
+    for (int attempt = 1; attempt <= 2 && e != SUBPROG_OK && e != SUBPROG_E_BOOTUNKNOWN; attempt++) {
         memset(&res, 0, sizeof res);
         subprog_rza1_open();
         e = subprog_run(subprog_rza1_hal(), &j, &res);
-        log_printf("sub-CPU: attempt %d: %s: %u blocks programmed, %u verified, boot block crc %08x -> %08x", attempt, subprog_strerror(e),
+        log_printf("sub-CPU: %s, attempt %d: %s: %u blocks programmed, %u verified, boot block crc %08x -> %08x", what, attempt, subprog_strerror(e),
                    res.blocks_programmed, res.blocks_verified, res.boot_crc_before, res.boot_crc_after);
     }
-    if (e != SUBPROG_OK) { sub_open(); to_menu("sub-CPU update failed (installer retries at the next start)"); }
+    return e;
+}
+static const uint8_t *bk_app(void) { return bk_len == 0x10000u ? SUBBK + 0x2000 : SUBBK; }
+/* the boot block may have erased the application: every error after the handshake (the stub upload erases it) */
+static int sub_erased(int e) { return !(e == SUBPROG_OK || e == SUBPROG_E_ENTER || e == SUBPROG_E_SYNC || e == SUBPROG_E_SYNC55 || e == SUBPROG_E_KEY ||
+                                        e == SUBPROG_E_VERSION || e == SUBPROG_E_LENGTH || e == SUBPROG_E_ARG || e == SUBPROG_E_RANGE ||
+                                        e == SUBPROG_E_IMAGE || e == SUBPROG_E_STUBSIZE); }
+static void sub_put_back(void)
+{
+    int e;
+    log_printf("sub-CPU: writing the radio's original application back from %s/%s", SUB_BACKUP_DIR, bk_name);
+    scr(C_YELLOW, "  putting the original sub-CPU firmware back");
+    e = sub_job(bk_app(), 0, 0, "original application back");
+    if (relink(3000)) log_printf("sub-CPU: after the write-back: identity '%s'", ident);
+    log_printf("sub-CPU: original application %s", e == SUBPROG_OK ? "back, every block read back and compared" : "NOT back - run the installer again (the backup stays on the card)");
+}
+
+static void do_sub(void)
+{
+    const struct pkg_part *q = &P->part[i_sub];
+    struct sub_facts sf;
+    uint32_t c = 0, boots[4];
+    int e, d, nb, answered;
+    step = "sub-CPU";
+    scr(C_WHITE, "4 sub-CPU firmware %u.%02x ...", q->ver >> 8, q->ver & 0xFF);
+    answered = relink(1500);
+    sf.cls = sub_classify(answered, ident);
+    if (sf.cls == SUBC_OPEN) c = sub_crc_now();
+    sf.key_e = !memcmp(P->model_key, ICOM_KEY_E, 16); sf.same_crc = sf.cls == SUBC_OPEN && c == q->arg1; sf.backup = SUBB_NONE;
+    if (answered) log_printf("sub-CPU: identity '%s' (%s), installed crc %08x, package crc %08x", ident,
+                             sf.cls == SUBC_OPEN ? "open705" : sf.cls == SUBC_ICOM_E ? "ICOM E 1.20" : "other firmware", c, q->arg1);
+    else log_printf("sub-CPU: no identity (no application running, or no answer)");
+    log_printf("sub-CPU: radio family %s (model key of the package and of the bootloader in flash)", sf.key_e ? "E" : "not E (J)");
+    if (sf.cls != SUBC_OPEN && !(sf.key_e && (sf.cls == SUBC_ICOM_E || sf.cls == SUBC_NONE))) sf.backup = backup_find(answered ? ident : 0);
+    d = sub_decide(&sf);
+    log_printf("sub-CPU: decision %d: %s", d, sub_decide_text(d));
+    if (d < 0) {
+        log_printf("sub-CPU: nothing was sent to the sub-CPU but the identity request. Restore ICOM with the official file returns the radio to stock;"
+                   " to install open705 put the 64 KiB dump of THIS radio's sub-CPU flash on the card as %s/SUB_<identity>_<CRC-32>.BIN (docs/INSTALL_FROM_ICOM.md)", SUB_BACKUP_DIR);
+        to_menu(sub_decide_text(d));
+    }
+    if (d == SUBD_SKIP) { scr(C_GREEN, "  already installed (%s)", ident); return; }
+    if (d == SUBD_WRITE_BACKED) {
+        if (active_write(bk_name)) to_menu("cannot record the sub-CPU backup name on the card - sub-CPU not touched");
+        log_printf("sub-CPU: %s = %s (the way back: docs/INSTALL_FROM_ICOM.md, restore mode)", SUB_ACTIVE_FILE, bk_name);
+        scr(C_GREEN, "  original sub-CPU firmware on the card: %s", bk_ident);
+    }
+    nb = sub_boot_list(d == SUBD_WRITE_BACKED ? bk_boot_crc : 0, boots);
+    scr(C_YELLOW, "  installing, about 30 s - keep power on");
+    e = sub_job(sub_data, boots, nb, "open705 firmware");
+    if (e != SUBPROG_OK) {
+        if (d == SUBD_WRITE_BACKED && sub_erased(e)) sub_put_back();
+        sub_open();
+        to_menu(e == SUBPROG_E_BOOTUNKNOWN ? "sub-CPU boot block is not a known one - open705 firmware NOT programmed"
+                                           : "sub-CPU update failed (installer retries at the next start)");
+    }
     if (!relink(3000) || sub_fw_open != 1 || (c = sub_crc_now()) != q->arg1) {
         log_printf("sub-CPU: after the update: identity '%s', crc %08x", ident, c);
         to_menu("sub-CPU does not report the new firmware");
@@ -713,6 +821,61 @@ static void do_fwmain(void)
     scr(C_GREEN, "  written and verified");
 }
 
+/* ------------------------------------------------------------------ restore mode: the radio's original sub-CPU application back
+ * (\OPEN705\RESTORE_SUB.TXT = RESTORE-SUB-CPU; docs/INSTALL_FROM_ICOM.md "Back to stock on a J radio"). Step 1 of 2 on the way back
+ * to stock where ICOM's firmware does not restore the sub-CPU itself (J): the backup recorded in SUB_ACTIVE.TXT goes back (open
+ * stub: every block read back and compared), then firmware-main is invalidated (its header block erased) so that nothing of
+ * open705 but the bootloader starts any more, and the radio restarts into the bootloader menu for step 2, Restore ICOM. */
+static int restore_requested(void)
+{
+    static char t[64]; uint32_t len;
+    if (!sd_mounted || read_file(RESTORE_SUB_FILE, (uint8_t *)t, sizeof t, &len)) return 0;
+    if (restore_token_ok(t, (int)len)) return 1;
+    log_printf("restore: %s present but its content is not RESTORE-SUB-CPU - ignored, normal install", RESTORE_SUB_FILE);
+    return 0;
+}
+static void do_restore_sub(void) __attribute__((noreturn));
+static void do_restore_sub(void)
+{
+    uint32_t boots[4], nw = 0, ns = 0;
+    int nb, e, r = -1;
+    step = "restore sub-CPU";
+    log_printf("restore: %s = RESTORE-SUB-CPU: writing the radio's original sub-CPU application back, then firmware-main invalidated", RESTORE_SUB_FILE);
+    scr(C_YELLOW, "R RESTORE MODE: original sub-CPU firmware back");
+    if (backup_find(0) != SUBB_OK) to_menu("restore: no valid sub-CPU backup recorded (\\OPEN705\\BACKUP\\SUB_ACTIVE.TXT) - nothing written");
+    if (relink(1500)) log_printf("restore: sub-CPU identity now '%s'", ident);
+    if (sub_classify(1, ident) != SUBC_OPEN && !memcmp(ident, bk_ident, SUB_IDENT_LEN)) {
+        log_printf("restore: the sub-CPU already reports the backup's identity %s: not written again", bk_ident);
+    } else {
+        nb = sub_boot_list(bk_boot_crc, boots);
+        scr(C_YELLOW, "  writing %s, about 30 s - keep power on", bk_ident);
+        e = sub_job(bk_app(), boots, nb, "original application back");
+        if (e != SUBPROG_OK) { sub_open(); to_menu("restore: the original sub-CPU application could not be written (run again; the backup stays on the card)"); }
+        if (relink(3000)) log_printf("restore: sub-CPU identity after the write-back '%s'%s", ident,
+                                     memcmp(ident, bk_ident, SUB_IDENT_LEN) ? " - NOT the backup's (the write itself was verified block by block)" : " = the backup's");
+        else log_printf("restore: no identity after the write-back (the write itself was verified block by block)");
+    }
+    f_unlink(RESTORE_SUB_FILE);
+    {   const struct fwm_hdr *h = (const struct fwm_hdr *)(XIP + FWM_OFF);       /* \recovery.dat = this installer: out of the way */
+        if (!memcmp(h->magic, "O705FWM1", 8) && h->len <= FWM_REGION_LEN - 256u && file_matches("/recovery.dat", XIP + FWM_OFF, h->len + 256u)) {
+            f_unlink("/recovery.done");
+            if (f_rename("/recovery.dat", "/recovery.done") == FR_OK) log_printf("restore: \\recovery.dat (this installer) renamed to \\recovery.done");
+        } }
+    for (int t = 0, r0 = -1; t < 3 && r0; t++) { r0 = fl_write(FWM_OFF, 0x10000, fl_ff_reader, 0, 0, &nw, &ns); r = r0; }
+    if (r) { log_printf("restore: firmware-main header block NOT erased: %s", fl_err); to_menu("restore: sub-CPU original back, but firmware-main could not be invalidated - use bootloader menu 3 now"); }
+    log_printf("restore: firmware-main header block 0x%06x erased: only the bootloader starts now", FWM_OFF);
+    busy_led = 0; led_set(1);
+    log_printf("RESULT: OK: original sub-CPU application back. NEXT: put the official ICOM file (705J141.dat / 705J140.dat) on the card as \\recovery.dat,"
+               " bootloader menu -> 3 Restore ICOM");
+    scr(C_GREEN, "  original sub-CPU firmware back");
+    scr(C_WHITE, "NEXT: official ICOM .dat as \\recovery.dat,");
+    scr(C_WHITE, "  bootloader menu -> 3 Restore ICOM");
+    scr_status(C_GREEN, "SUB-CPU RESTORED - restarting");
+    if (log_sd) { f_close(&logf); log_sd = 0; }
+    delay_ms(5000);
+    plat_reset();
+}
+
 /* ------------------------------------------------------------------ entry */
 static void sd_up(void)
 {
@@ -742,6 +905,7 @@ void fw_entry(uint32_t r0)
     sd_up();
     check_bundle();
     check_radio();
+    if (restore_requested()) do_restore_sub();
     safety_copy();
     do_sub();
     do_bootloader();

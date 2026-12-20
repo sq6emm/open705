@@ -51,6 +51,7 @@ const char *subprog_strerror(int e)
     case SUBPROG_E_VERIFY: return "read-back differs";
     case SUBPROG_E_CHECKSUM: return "checksum refused";
     case SUBPROG_E_BOOTCHANGED: return "boot block changed";
+    case SUBPROG_E_BOOTUNKNOWN: return "unknown boot block (nothing programmed)";
     case SUBPROG_E_TX: return "byte not sent (SCACK handshake)";
     }
     return "?";
@@ -328,6 +329,15 @@ static int update(struct ctx *c, const struct subprog_job *j, struct subprog_res
         if (read_boot(c, &r->boot_crc_before, &bsum, j->boot_ref, &r->boot_matches_ref)) return SUBPROG_E_BOOTREAD;
         LOG("subprog: open stub v%u, boot block crc %08x, matches reference: %u",
             id[2], (unsigned)r->boot_crc_before, r->boot_matches_ref);
+        if (j->n_boot_crcs && j->boot_crcs) {
+            uint32_t k;
+            for (k = 0; k < j->n_boot_crcs && j->boot_crcs[k] != r->boot_crc_before; k++) { }
+            if (k == j->n_boot_crcs) {
+                LOG("subprog: boot block crc %08x is not on the list of %u known boot blocks - nothing programmed",
+                    (unsigned)r->boot_crc_before, (unsigned)j->n_boot_crcs);
+                return SUBPROG_E_BOOTUNKNOWN;
+            }
+        }
     } else {
         for (off = 0; off < SUBPROG_APP_LO; off++) bsum = (uint16_t)(bsum + j->boot_ref[off]);
     }

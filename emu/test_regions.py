@@ -14,7 +14,14 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import icom_format as F, blrekey, mkbl, mkrelease as M, install_regions as IR
 
 INP = os.path.join(ROOT, "inputs")
-REL = sys.argv[1] if len(sys.argv) > 1 else None
+def _newest_rel():                            # default: the newest out/release/<ver> that has both families
+    d = os.path.join(ROOT, "out", "release")
+    vs = sorted(v for v in (os.listdir(d) if os.path.isdir(d) else []) if len(v) == 11 and v[8] == "v"
+                and os.path.exists(os.path.join(d, v, "OPEN705_%s_ICOM_JA_TO_OPEN.dat" % v)))
+    return os.path.join(d, vs[-1]) if vs else None
+
+
+REL = sys.argv[1] if len(sys.argv) > 1 else _newest_rel()
 BL = os.path.join(ROOT, "prebuilt", "bootloader", "OPEN705_BOOTLOADER_0.6_2a2864e62388.bin")
 res = []
 

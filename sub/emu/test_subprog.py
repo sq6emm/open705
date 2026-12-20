@@ -1,6 +1,6 @@
 """The C module subprog (compiled for the RZ/A1H, run on an emulated main CPU through its real
 register-level HAL) against the REAL ICOM boot block running on the STM32L0 model."""
-import unittest
+import unittest, zlib
 from common import *
 
 OSTUB = load('open705_substub.bin')
@@ -8,7 +8,7 @@ DAT = open('/in/705E140.dat', 'rb').read()
 APP = STOCK[0x2000:]
 E = dict(OK=0, ARG=-1, RANGE=-2, IMAGE=-3, STUBSIZE=-4, ENTER=-10, SYNC=-11, SYNC55=-12, KEY=-13,
          VERSION=-14, LENGTH=-15, UPLOAD=-16, IDENT=-17, BOOTREAD=-18, PROGRAM=-20, VERIFY=-21,
-         CHECKSUM=-22, BOOTCHANGED=-23, TX=-30)
+         CHECKSUM=-22, BOOTCHANGED=-23, BOOTUNKNOWN=-24, TX=-30)
 
 
 class DatContainer(unittest.TestCase):
@@ -134,6 +134,61 @@ class Update(unittest.TestCase):
         ret, _, r = m.update(APP, OSTUB, boot_ref=BOOT)
         self.assertEqual(ret, 0, m.lines)
         self.assertEqual(sub.flash_image(), STOCK)
+
+
+class BootListAndBackup(unittest.TestCase):
+    """docs/REGIONS.md: the installer accepts only known boot blocks, and an ICOM application that ICOM's firmware would not
+    put back (J) is replaced only with a verified backup of it, which it writes back on the way to stock."""
+    OPEN = load('open705_sub_diag.bin')                                  # our sub-CPU firmware 0x2000-0xFFFF
+    BOOT_CRC = zlib.crc32(STOCK[:0x2000]) & 0xFFFFFFFF                   # 0f92c1c0 (the E radio's boot block)
+
+    @staticmethod
+    def j_app():
+        """stand-in for ICOM's J application 1.20-J00 (no dump exists): the E application with its version text changed"""
+        a = bytearray(APP); k = a.find(b'1.20-E00'); assert k > 0
+        a[k:k + 8] = b'1.20-J00'
+        return bytes(a)
+
+    def test_known_boot_block_is_programmed(self):
+        sub, m = mkmain(STOCK, quantum=100)
+        ret, _, r = m.update(self.OPEN, OSTUB, boot_crcs=[0x12345678, self.BOOT_CRC])
+        self.assertEqual(ret, 0, m.lines)
+        self.assertEqual(sub.flash_image(), BOOT + self.OPEN)
+        self.assertEqual(r['boot_crc_before'], 0x0F92C1C0)
+
+    def test_unknown_boot_block_nothing_programmed_and_application_already_erased(self):
+        # also the evidence that the application can NOT be read back over the link: the boot block erases it before
+        # any stub of ours runs, so when the open stub can first read (and check the boot block) it is gone already
+        sub, m = mkmain(STOCK, quantum=100)
+        ret, _, r = m.update(self.OPEN, OSTUB, boot_crcs=[0x12345678])
+        self.assertEqual(ret, E['BOOTUNKNOWN'], m.lines)
+        self.assertEqual(r['programmed'], 0)
+        img = sub.flash_image()
+        self.assertEqual(img[:0x2000], BOOT, 'boot block untouched')
+        self.assertEqual(img[0x2000:], bytes(0xE000), 'application region erased by the boot block before the stub ran')
+        self.assertTrue(any('not on the list of 1 known boot blocks' in ln for ln in m.lines), m.lines)
+
+    def test_backup_written_back_over_open705(self):
+        # restore mode on a J radio: our firmware runs, the saved J application goes back, the boot block hands over to it
+        sub, m = mkmain(BOOT + self.OPEN, quantum=100)
+        sub.run(3000000)
+        japp = self.j_app()
+        ret, _, r = m.update(japp, OSTUB, boot_crcs=[self.BOOT_CRC])
+        self.assertEqual(ret, 0, m.lines)
+        self.assertEqual(sub.flash_image(), BOOT + japp)
+        self.assertEqual(r['verified'], 224)                         # every block read back and compared by the open stub
+        self.assertEqual(r['boot_crc_before'], r['boot_crc_after'])
+        sub.run(5000000)
+        self.assertGreaterEqual(sub.pc, 0x08002000)                  # the restored application runs
+
+    def test_backup_written_back_after_unknown_boot_refusal(self):
+        # the installer's recovery path: refused on the boot block (application erased) -> the backup goes back at once
+        sub, m = mkmain(BOOT + self.j_app(), quantum=100)
+        self.assertEqual(m.update(self.OPEN, OSTUB, boot_crcs=[0x12345678])[0], E['BOOTUNKNOWN'])
+        self.assertEqual(sub.flash_image()[0x2000:], bytes(0xE000))
+        ret, _, r = m.update(self.j_app(), OSTUB)                    # write-back: no list (it puts back what was there)
+        self.assertEqual(ret, 0, m.lines)
+        self.assertEqual(sub.flash_image(), BOOT + self.j_app())
 
 
 if __name__ == '__main__':

@@ -499,9 +499,87 @@ static void t_inflate(void)
     free(d);
 }
 
+/* ------------------------------------------------------------------ sub-CPU safety (docs/REGIONS.md): classes, backup file, decision */
+static uint32_t put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); return v; }
+/* a synthetic ICOM-style sub-CPU flash (64 KiB): boot block pattern, application with the boot block's markers and a version text */
+static void make_subflash(uint8_t *f, const char *vtext)
+{
+    for (uint32_t i = 0; i < 0x10000; i++) f[i] = (uint8_t)(i * 7 + 3);
+    memcpy(f + 0x4E5C, vtext, 8);
+    put32(f + 0xFFFC, 0x08000F4Cu);          /* -> "Icom Inc" in the boot block */
+    put32(f + 0xFFF4, 0x08000EF8u);          /* -> "0.00-000" in the boot block */
+}
+static void t_sub(void)
+{
+    static uint8_t f[0x10000];
+    char nm[64], id[SUB_IDENT_LEN + 1];
+    uint32_t crc, bcrc;
+    /* classes */
+    CHECK(sub_classify(0, "") == SUBC_NONE, "no answer = none");
+    CHECK(sub_classify(1, "O705D1212D01") == SUBC_OPEN, "open705 identity");
+    CHECK(sub_classify(1, "120E00101E00") == SUBC_ICOM_E, "ICOM E 1.20 identity");
+    CHECK(sub_classify(1, "120J00101J00") == SUBC_OTHER, "J identity = other");
+    CHECK(sub_classify(1, "121E00101E00") == SUBC_OTHER, "unknown E version = other (not known to be restored by ICOM)");
+    CHECK(sub_classify(1, "????????????") == SUBC_OTHER, "garbage = other");
+    CHECK(sub_classify(1, "O705") == SUBC_OTHER, "short identity = other");
+    /* file names */
+    CHECK(sub_backup_name("120J00101J00", 0x1A2B3C4Du, nm) > 0 && !strcmp(nm, "SUB_120J00101J00_1A2B3C4D.BIN"), "name %s", nm);
+    CHECK(sub_backup_name("12?J00101J00", 1, nm) < 0, "identity with a character that is not a letter / digit");
+    CHECK(sub_backup_parse_name("SUB_120J00101J00_1A2B3C4D.BIN", id, &crc) == 0 && !strcmp(id, "120J00101J00") && crc == 0x1A2B3C4Du, "parse");
+    CHECK(sub_backup_parse_name("sub_120J00101J00_1a2b3c4d.bin", id, &crc) == 0 && crc == 0x1A2B3C4Du, "parse lower case (FAT)");
+    CHECK(sub_backup_parse_name("SUB_120J00101J00_1A2B3C4.BIN", id, &crc) < 0, "short crc");
+    CHECK(sub_backup_parse_name("SUB_120J0010J00_1A2B3C4D.BIN", id, &crc) < 0, "short identity");
+    CHECK(sub_backup_parse_name("SUB_120J00101J00_1A2B3C4G.BIN", id, &crc) < 0, "not hex");
+    CHECK(sub_backup_parse_name("SUB_120J00101J00_1A2B3C4D.BAK", id, &crc) < 0, "extension");
+    CHECK(sub_backup_parse_name("XSUB_120J00101J00_1A2B3C4D.BIN", id, &crc) < 0, "prefix");
+    /* the backup image: 64 KiB dump (boot block CRC reported) or the 0xE000 application */
+    make_subflash(f, "1.20-J00");
+    crc = crc32_upd(0, f, 0x10000);
+    CHECK(sub_backup_check(f, 0x10000, "120J00101J00", crc, &bcrc) == 0 && bcrc == crc32_upd(0, f, 0x2000), "good 64 KiB dump");
+    CHECK(sub_backup_check(f + 0x2000, 0xE000, "120J00101J00", crc32_upd(0, f + 0x2000, 0xE000), &bcrc) == 0 && bcrc == 0, "good application-only image");
+    CHECK(sub_backup_check(f, 0x10000, "120J00101J00", crc ^ 1, &bcrc) != 0, "CRC differs from the name");
+    CHECK(sub_backup_check(f, 0x8000, "120J00101J00", crc32_upd(0, f, 0x8000), &bcrc) != 0, "size");
+    CHECK(sub_backup_check(f, 0x10000, "120E00101E00", crc, &bcrc) != 0, "version text of the identity not in the image");
+    CHECK(sub_backup_check(f, 0x10000, "ABCDEFGHIJKL", crc, &bcrc) != 0, "identity format not understood");
+    put32(f + 0xFFFC, 0); crc = crc32_upd(0, f, 0x10000);
+    CHECK(sub_backup_check(f, 0x10000, "120J00101J00", crc, &bcrc) != 0, "no boot block hand-over marker (the boot block would not start it)");
+    memset(f + 0x2000, 0, 0xE000); crc = crc32_upd(0, f, 0x10000);
+    CHECK(sub_backup_check(f, 0x10000, "120J00101J00", crc, &bcrc) != 0, "erased application");
+    make_subflash(f, "1.20-J00"); memcpy(f + 0x3000, "O705D", 5); crc = crc32_upd(0, f, 0x10000);
+    CHECK(sub_backup_check(f, 0x10000, "120J00101J00", crc, &bcrc) != 0, "an open705 sub-CPU image is not a backup of ICOM's");
+    CHECK(sub_backup_check(0, 0x10000, "120J00101J00", 0, &bcrc) != 0, "NULL");
+    /* the decision before anything is sent to the sub-CPU beyond the identity request */
+    { struct sub_facts s;
+#define SD(c, k, same, b) (s.cls = (c), s.key_e = (k), s.same_crc = (same), s.backup = (b), sub_decide(&s))
+      CHECK(SD(SUBC_OPEN, 1, 1, SUBB_NONE) == SUBD_SKIP && SD(SUBC_OPEN, 0, 1, SUBB_NONE) == SUBD_SKIP, "same open705 image: skip");
+      CHECK(SD(SUBC_OPEN, 1, 0, SUBB_NONE) == SUBD_WRITE && SD(SUBC_OPEN, 0, 0, SUBB_NONE) == SUBD_WRITE, "other open705 image: write");
+      CHECK(SD(SUBC_ICOM_E, 1, 0, SUBB_NONE) == SUBD_WRITE, "ICOM E on an E radio: write (ICOM's E firmware restores it)");
+      CHECK(SD(SUBC_NONE, 1, 0, SUBB_NONE) == SUBD_WRITE, "no application on an E radio: write (as before)");
+      CHECK(SD(SUBC_OTHER, 1, 0, SUBB_NONE) == SUBD_E_NOBACKUP, "unknown sub-CPU firmware on an E radio without backup: refused");
+      CHECK(SD(SUBC_OTHER, 0, 0, SUBB_NONE) == SUBD_E_NOBACKUP, "J sub-CPU without backup: refused");
+      CHECK(SD(SUBC_ICOM_E, 0, 0, SUBB_NONE) == SUBD_E_NOBACKUP, "E identity on a J radio without backup: refused");
+      CHECK(SD(SUBC_NONE, 0, 0, SUBB_NONE) == SUBD_E_NOBACKUP, "no identity on a J radio without the recorded backup: refused");
+      CHECK(SD(SUBC_OTHER, 0, 0, SUBB_OK) == SUBD_WRITE_BACKED && SD(SUBC_NONE, 0, 0, SUBB_OK) == SUBD_WRITE_BACKED, "with a verified backup: write");
+      CHECK(SD(SUBC_OTHER, 0, 0, SUBB_BAD) == SUBD_E_BADBACKUP, "damaged backup: refused");
+      CHECK(SD(SUBC_OTHER, 0, 0, SUBB_MANY) == SUBD_E_MANY, "several backups for this identity: refused");
+      CHECK(SD(7, 1, 0, SUBB_OK) == SUBD_E_NOBACKUP, "unknown class: refused");
+      for (int d = -3; d <= 2; d++) CHECK(sub_decide_text(d)[0] != '?', "text for %d", d);
+#undef SD
+    }
+    /* boot blocks the installer accepts: the known E one, plus the one of the radio's own backup */
+    { uint32_t l[4]; int n = sub_boot_list(0, l); CHECK(n == 1 && l[0] == SUB_BOOT_CRC_E, "E only");
+      n = sub_boot_list(0x12345678u, l); CHECK(n == 2 && l[1] == 0x12345678u, "+ backup");
+      n = sub_boot_list(SUB_BOOT_CRC_E, l); CHECK(n == 1, "backup boot block = E: listed once"); }
+    /* the restore-mode token */
+    CHECK(restore_token_ok("RESTORE-SUB-CPU", 15) && restore_token_ok("RESTORE-SUB-CPU\r\n", 17) && restore_token_ok(" RESTORE-SUB-CPU ", 17), "token");
+    CHECK(!restore_token_ok("RESTORE-SUB", 11) && !restore_token_ok("restore-sub-cpu", 15) && !restore_token_ok("RESTORE-SUB-CPUX", 16) && !restore_token_ok("", 0)
+          && !restore_token_ok(0, 5), "not the token");
+}
+
 int main(int argc, char **argv)
 {
     uint32_t slen; uint8_t *syn = make_bundle(&slen);
+    t_sub();
     t_build_id();
     t_decide();
     t_loop();

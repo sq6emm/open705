@@ -98,6 +98,7 @@ fw-aprs|scripts/dk.sh t-fw-aprs python3 -u emu/fw/test_fw_aprs.py
 fw-aprs-host|sh emu/fw/aprs_host/run.sh host
 fw-aprs-ref|APRS_OUT=out/aprs_ref sh emu/fw/aprs_host/run.sh host >/dev/null && APRS_OUT=out/aprs_ref sh emu/fw/aprs_host/run.sh ref
 rel-check|scripts/dk.sh t-rel-check python3 -u emu/test_release.py
+rel-regions|scripts/dk.sh t-rel-regions python3 -u emu/test_regions.py
 rel-policy|docker run --rm --name o705-inst-t-rel-policy --label owner=claude --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work gcc:13 sh emu/inst/run_policy.sh
 EOF
 }

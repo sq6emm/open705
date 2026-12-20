@@ -350,7 +350,7 @@ static void print_last(void)
 /* ---- check ---- */
 static void do_check(void)
 {
-    struct subprog_job j = { sub_diag_image, APP_LO, sizeof sub_diag_image, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0 };
+    struct subprog_job j = { sub_diag_image, APP_LO, sizeof sub_diag_image, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0, 0, 0 };
     uint32_t crc = subprog_crc32(0, sub_diag_image, 0xDFF0);
     int e = subprog_check_image(&j), r;
     uint8_t d[32], st = 0;
@@ -554,7 +554,7 @@ static int do_update(const struct subprog_job *j, const char *name, int want_ope
 
 static int install_diag(void)
 {
-    struct subprog_job j = { sub_diag_image, APP_LO, sizeof sub_diag_image, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0 };
+    struct subprog_job j = { sub_diag_image, APP_LO, sizeof sub_diag_image, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0, 0, 0 };
     return do_update(&j, "open705 sub-CPU diagnostic firmware", 1);
 }
 
@@ -643,7 +643,7 @@ static void guard_selftest(void)
 {
     static const struct { uint32_t base, len; } bad[] = { { 0x0000, 0x10000 }, { 0x1F00, 0xE100 }, { 0x1000, 0x2000 }, { 0x2000, 0xE100 },
                                                           { 0x2080, 0xDF80 }, { 0xFF00, 0x200 }, { 0x10000, 0x100 }, { 0x2000, 0 } };
-    struct subprog_job j = { sub_diag_image, APP_LO, sizeof sub_diag_image, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0 };
+    struct subprog_job j = { sub_diag_image, APP_LO, sizeof sub_diag_image, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0, 0, 0 };
     int n = 0;
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         j.image_base = bad[i].base; j.image_len = bad[i].len;

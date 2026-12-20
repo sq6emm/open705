@@ -17,6 +17,7 @@ struct params {                 /* at 0x20200000, written by the harness */
     uint32_t stub, stub_len, stub_kind, key, flags, boot_ref;
     uint32_t dat, dat_len, work, work_size, aux1, aux1_max, aux2;
     uint32_t no_open;
+    uint32_t boot_crcs, n_boot_crcs;    /* optional list of accepted boot-block CRCs (subprog_job.boot_crcs) */
     /* results */
     int32_t  ret;
     uint32_t aux1_len;
@@ -64,7 +65,8 @@ static void run(void)
 {
     struct subprog_job j = { (const uint8_t *)P->image, P->image_base, P->image_len,
                              (const uint8_t *)P->stub, (uint16_t)P->stub_len, (uint8_t)P->stub_kind,
-                             (uint8_t)P->key, (uint8_t)P->flags, (const uint8_t *)P->boot_ref };
+                             (uint8_t)P->key, (uint8_t)P->flags, (const uint8_t *)P->boot_ref,
+                             (const uint32_t *)P->boot_crcs, P->n_boot_crcs };
     switch (P->op) {
     case 1:
         if (!P->no_open) subprog_rza1_open();

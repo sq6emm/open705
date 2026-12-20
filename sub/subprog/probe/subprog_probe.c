@@ -38,7 +38,7 @@ void subprog_plat_log(const char *fmt, ...)
 uint32_t probe_main(uint32_t a0, uint32_t a2, uint32_t a3)
 {
     struct subprog_job j = { subfw_image, 0x2000, sizeof subfw_image, subprog_stub_blob,
-                             (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0 };
+                             (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0, 0, 0 };
     struct subprog_result r;
     int e;
     (void)a2; (void)a3;

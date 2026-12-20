@@ -61,4 +61,43 @@ struct bl_loop {
 };
 int bl_write_loop(const struct bl_loop *l);        /* 0 = the package's bootloader is in flash, 1 = the previous one is */
 
+/* ---- sub-CPU safety (docs/REGIONS.md, docs/RELEASE_PACKAGES.md "Sub-CPU safety"). The sub-CPU application is the one part
+ * of a radio that Restore ICOM puts back only on the E family: ICOM's E firmware re-flashes its own sub-CPU image (carried by
+ * every E .dat); J files carry none and ICOM's J firmware never programs the sub-CPU. The boot block ERASES the whole
+ * application before any stub of ours runs (docs/SUB_BOOTLOADER.md section 1 step 7), so the application can NOT be read
+ * back over the link: an ICOM application other than E 1.20 is replaced only when the card holds a verified copy of it
+ * (an SWD dump of the radio's sub-CPU flash), \OPEN705\BACKUP\SUB_<identity>_<CRC-32 of the file>.BIN. */
+#define SUB_IDENT_LEN   12
+#define ICOM_KEY_E      "JEBA88IP1BQAY3AV"      /* model key of ICOM's E family (tools/icom_format.py) */
+#define SUB_IDENT_E120  "120E00101E00"          /* identity of ICOM's E sub-CPU application 1.20 (in every E .dat) */
+#define SUB_BOOT_CRC_E  0x0F92C1C0u             /* CRC-32 of ICOM's sub-CPU boot block 0x0000-0x1FFF as read on the E radio */
+#define SUB_BACKUP_DIR  "/OPEN705/BACKUP"
+#define SUB_ACTIVE_FILE "/OPEN705/BACKUP/SUB_ACTIVE.TXT"   /* name of the backup that belongs to this radio, written before the first sub write */
+#define RESTORE_SUB_FILE "/OPEN705/RESTORE_SUB.TXT"         /* restore mode: write the backup back (content RESTORE-SUB-CPU) */
+enum { SUBC_NONE = 0,           /* no identity (no application, or no answer) */
+       SUBC_OPEN = 1,           /* open705 sub-CPU firmware ("O705...") */
+       SUBC_ICOM_E = 2,         /* ICOM's E application 1.20 */
+       SUBC_OTHER = 3 };        /* anything else: J, another version, unknown */
+int sub_classify(int answered, const char *ident);
+int sub_backup_name(const char *ident, uint32_t crc, char out[40]);           /* "SUB_<ident>_<CRC>.BIN", length or -1 */
+int sub_backup_parse_name(const char *name, char ident[SUB_IDENT_LEN + 1], uint32_t *crc);   /* 0 = a backup name */
+/* a backup image: 0x10000 bytes (whole flash, boot block first) or 0xE000 (application 0x2000-0xFFFF); CRC-32 = name_crc, the
+ * boot block's hand-over markers (subprog_check_image), the identity's version text ("120J00..." -> "1.20-J00") inside the
+ * application, not erased, not an open705 image. *boot_crc = CRC-32 of its boot block (0 for an application-only image).
+ * NULL = good, else the reason. */
+const char *sub_backup_check(const uint8_t *img, uint32_t len, const char *ident, uint32_t name_crc, uint32_t *boot_crc);
+enum { SUBB_NONE = 0, SUBB_OK = 1, SUBB_BAD = 2, SUBB_MANY = 3 };
+struct sub_facts {
+    int cls;                    /* SUBC_* */
+    int key_e;                  /* the package (= the bootloader in flash) carries ICOM's E key */
+    int same_crc;               /* open705 sub-CPU firmware with the package's CRC already installed */
+    int backup;                 /* SUBB_*: the backup for this radio on the card */
+};
+enum { SUBD_SKIP = 0, SUBD_WRITE = 1, SUBD_WRITE_BACKED = 2,
+       SUBD_E_NOBACKUP = -1, SUBD_E_BADBACKUP = -2, SUBD_E_MANY = -3 };
+int sub_decide(const struct sub_facts *f);
+const char *sub_decide_text(int d);
+int sub_boot_list(uint32_t backup_boot_crc, uint32_t out[4]);  /* boot blocks accepted before programming: E + the backup's */
+int restore_token_ok(const char *s, int n);                     /* RESTORE_SUB_FILE content = "RESTORE-SUB-CPU" (blanks / CR LF around) */
+
 #endif

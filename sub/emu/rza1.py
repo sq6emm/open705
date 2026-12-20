@@ -16,7 +16,8 @@ PARAMS = 0x20200000
 A_IMAGE, A_STUB, A_BOOT, A_WORK, A_AUX1, A_AUX2, A_DAT = (0x20210000, 0x20220000, 0x20230000,
                                                           0x20240000, 0x20250000, 0x20260000, 0x21000000)
 FIELDS = ('op image image_base image_len stub stub_len stub_kind key flags boot_ref '
-          'dat dat_len work work_size aux1 aux1_max aux2 no_open').split()
+          'dat dat_len work work_size aux1 aux1_max aux2 no_open boot_crcs n_boot_crcs').split()
+A_BCRC = 0x20270000
 
 
 class MainFault(Exception):
@@ -294,14 +295,17 @@ class Main:
     def get(self, addr, n):
         return bytes(self.uc.mem_read(addr, n))
 
-    def update(self, image, stub, stub_kind=0, base=0x2000, key=0, flags=0, boot_ref=None, length=None):
+    def update(self, image, stub, stub_kind=0, base=0x2000, key=0, flags=0, boot_ref=None, length=None, boot_crcs=None):
         self.put(A_IMAGE, image)
         self.put(A_STUB, stub)
         if boot_ref is not None:
             self.put(A_BOOT, boot_ref)
+        if boot_crcs:
+            self.put(A_BCRC, struct.pack('<%dI' % len(boot_crcs), *boot_crcs))
         return self.call(op=1, image=A_IMAGE, image_base=base, image_len=len(image) if length is None else length,
                          stub=A_STUB, stub_len=len(stub), stub_kind=stub_kind, key=key, flags=flags,
-                         boot_ref=A_BOOT if boot_ref is not None else 0)
+                         boot_ref=A_BOOT if boot_ref is not None else 0,
+                         boot_crcs=A_BCRC if boot_crcs else 0, n_boot_crcs=len(boot_crcs or ()))
 
     def extract(self, dat):
         self.put(A_DAT, dat)
