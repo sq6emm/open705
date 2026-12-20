@@ -85,6 +85,27 @@ void lcd_stop(void)
     running = 0;
 }
 
+/* The hand-over without a dark gap (bootloader 0.7 / fw 20261220v77, see lcd.h). lcd_scan_from: the new start address with the update
+ * bits lcd_stop uses (the frame-buffer read registers are taken at the next vertical sync: both buffers hold the same picture then).
+ * lcd_adopt: only when everything lcd_start would leave behind is there - VDC5 clocked (STBCR9 bit 1 clear, checked BEFORE any VDC5
+ * register is read), LCD_PWS and LCD_ON driven high, the pixel pins on their LCD function, panel clock on, layer 2 shown and reading
+ * exactly LCD_FB_ADDR; anything else (a cold start, a bootloader without a picture, another stage's buffer) = 0, start as usual. */
+void lcd_scan_from(uint32_t fb)
+{
+    REG32(GR2_FLM2) = fb;
+    REG32(GR2_UPDATE) = REG32(GR2_UPDATE) | 0x111u;
+}
+int lcd_adopt(void)
+{
+    if (REG8(0xFCFE0438u) & 0x02u) return 0;                                                      /* STBCR9: VDC5 ch0 clock stopped */
+    if ((REG16(GPIO_PM(8)) & 0x8000u) || !(REG16(GPIO_P(8)) & 0x8000u)) return 0;                 /* LCD_PWS */
+    if ((REG16(GPIO_PM(6)) & 0x0080u) || !(REG16(GPIO_P(6)) & 0x0080u)) return 0;                 /* LCD_ON */
+    if ((REG16(GPIO_PMC(6)) & 0xFF00u) != 0xFF00u || (REG16(GPIO_PMC(10)) & 0xFF00u) != 0xFF00u || (REG16(GPIO_PMC(11)) & 0xF000u) != 0xF000u) return 0;
+    if (!(REG16(PANEL_CLK) & 0x0100u) || !(REG32(GR2_FLM_RD) & 1u) || !(REG32(GR2_AB1) & 3u) || REG32(GR2_FLM2) != LCD_FB_ADDR) return 0;
+    running = 1;
+    return 1;
+}
+
 /* ---- frame buffer ---- */
 void lcd_pixel(int x, int y, uint16_t c) { if ((unsigned)x < LCD_W && (unsigned)y < LCD_H) LCD_FB[y * LCD_W + x] = c; }
 void lcd_rect(int x, int y, int w, int h, uint16_t c)

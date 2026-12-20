@@ -324,11 +324,11 @@ def t_chg_temp():
     d, t = until(s, ("FAST",))
     for name, val, word in (("hot", 940, "hot"), ("cold", 300, "cold")):
         b.ana["temp"] = val
-        d, t = until(s, ("WAIT",), 8.0); res[name] = (d.get("state"), d.get("hold"))
+        until(s, ("WAIT",), 8.0); d, t = settle(s); res[name] = (d.get("state"), d.get("hold"))
         ok(d.get("state") == "WAIT" and word in d.get("hold", "") and dm.reg16(s, 0) & 1, "%s: %s opt0 %04x" % (name, t[:300], dm.reg16(s, 0)), bad)
         s.run_for(0.6); ok(led(s) in (0, None), "%s: CHARGE LED %s" % (name, led(s)), bad)
         b.ana["temp"] = 420
-        d, t = until(s, ("FAST",), 8.0)
+        until(s, ("FAST",), 8.0); d, t = settle(s)              # (20261220v77: the inhibit bit is written a pass after the state changes - a shifted start timing showed it)
         ok(d.get("state") == "FAST" and not dm.reg16(s, 0) & 1, "%s gone: %s" % (name, t[:300]), bad)
     n0 = len(b.sub.frames_all)
     b.sub.cmd[2] = 0                                   # (what the transmitter's last frame / a sub-CPU reset does)

@@ -174,7 +174,7 @@ Keep the bootloader contract (0x20000000-0x20004FFF untouched until `confirm` re
 1. Entry (`start.S`): stacks, vectors, bss. Then MMU flat map with the image cached and the rest uncached (MEMORY_PLAN §4; needed by M3, but worth doing in M1 for UI speed). IRQ off.
 2. `plat_init`: time base, LED, watchdog on (kicked from the main loop and checked by the tick).
 3. Power decision from DSFR (M_POWER §6): woken by a source and not by the key → **charge-while-off screen**; nothing else is started.
-4. LCD + backlight + splash: "open705 <ver>" and a progress line.
+4. LCD + backlight + splash: since 20261220v77 the start screen shared with the bootloader (main/common/splash.h, docs/BOOTLOADER.md "0.7 also: the start screen shared with the firmware": the same logo + link at the same pixels), below it "firmware fw <ver> <id>" and a progress line.
 5. SD mount → settings load (`RADIO.CFG`, `STATE.CFG`). Without a card: built-in defaults, an "SD missing: settings not saved" banner, and AF 0.
 6. Main loop starts; app home screen from the layouts (built-in, or the card's `\OPEN705\UI\` when `uiset=sd`).
 7. **`confirm()` after 2 s of main-loop life**, independent of the RF chain. An RF-chain failure must show an error screen in the product and must not push the radio into the bootloader menu. A crash loop (fault or watchdog before 2 s) still counts toward the bootloader's 3 unconfirmed starts. This is the safety net.

@@ -55,21 +55,34 @@ void app_init(void)
     app_cmd(O705_MSG_HELLO, &h, sizeof h, 0);               /* (the settings are asked for at the first EV_BOOT: the store is read by then) */
     app_cmd(O705_MSG_CAPS_GET, 0, 0, 0);
 }
+/* The splash = the start screen shared with the bootloader (20261220v77, owner request 2026-12-20; layout spec tools/splashgen.py,
+ * main/common/splash.h): rows 0..149 logo "open705" + project link + accent rule, drawn ONLY by splash_draw_region() - the
+ * bootloader's boot screen draws the same region with the same function, so the operator sees one picture from power-on until the
+ * receiver runs (emu/splash/test_splash.py: the region of both emulator screenshots pixel-identical). Below it, in the shared
+ * palette and in the fonts the bootloader's info lines use (F_BIG / F_LABEL = its BF_BIG / BF_LABEL): the firmware line in the
+ * bootloader's form ("firmware" + the .fwm header's version text) and the progress line. Independent of the theme (ui_pal). */
+#include "splash.h"                         /* main/common (the Makefile allows it in app/: data + drawing into the canvas, no registers) */
+_Static_assert(O705_LCD_W == SPLASH_W && O705_LCD_H == SPLASH_H, "the shared start screen is 480 x 272");
+#ifndef FW_VERSION
+#define FW_VERSION "unversioned"
+#endif
+#ifndef FW_BUILD_ID
+#define FW_BUILD_ID "unknown"
+#endif
 static char splash_said[41];                /* the splash's progress line as shown (tests read it) */
 void app_splash(const char *step)
 {
     static int drawn;
+    static const char fwline[] = "firmware fw " FW_VERSION " " FW_BUILD_ID;
     ensure_ui();
     if (step != splash_said) snprintf_(splash_said, sizeof splash_said, "%s", step);
-    if (!drawn) {
-        gfx_fill(ui_pal[K_BG]);
-        uf_text(F_HUGE, 150, 120, ui_pal[K_ACCENT], UF_BLEND, "open705");
-        gfx_present(0, 0, LCD_W, LCD_H);
-        drawn = 1;
-    }
-    gfx_rect(0, 140, LCD_W, 24, ui_pal[K_BG]);
-    uf_text(F_LABEL, 150, 156, ui_pal[K_DIM], UF_BLEND, splash_said);
-    gfx_present(0, 140, LCD_W, 24);
+    if (!drawn) splash_draw_region(gfx_fb);
+    gfx_rect(0, SPLASH_REGION_H, LCD_W, LCD_H - SPLASH_REGION_H, SPLASH_BG);
+    uf_text(F_BIG, (LCD_W - uf_width(F_BIG, fwline)) / 2, SPLASH_STATUS_BASE, SPLASH_TEXT, SPLASH_BG, fwline);
+    uf_text(F_LABEL, (LCD_W - uf_width(F_LABEL, splash_said)) / 2, SPLASH_STEP_BASE, SPLASH_ACC, SPLASH_BG, splash_said);
+    if (!drawn) gfx_present(0, 0, LCD_W, LCD_H);
+    else gfx_present(0, SPLASH_REGION_H, LCD_W, LCD_H - SPLASH_REGION_H);
+    drawn = 1;
     app_cmd_flush(); gfx_flush();
 }
 void app_charge_screen(const char *wake)

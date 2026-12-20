@@ -82,9 +82,25 @@ leaves "no valid firmware-main", never a half-valid one), then verifies CRC-32 +
 ### State at the hand-over (fixed)
 
 SVC mode, ARM state, IRQ and FIQ masked, MMU and caches off, flash in XIP mode, USB detached (pull-up
-off, module clock stopped), SD interface off, display and backlight off, touch pins released, PWRS
-never touched (off), watchdog stopped, `r0 = 0`, `r1 = 0x20004000` (service block), `sp = 0x20A00000`,
-`lr` = an address that resets the radio if firmware-main returns.
+off, module clock stopped), SD interface off, touch pins released, PWRS never touched (off), watchdog
+stopped, `r0 = 0`, `r1 = 0x20004000` (service block), `sp = 0x20A00000`, `lr` = an address that resets
+the radio if firmware-main returns.
+
+Display (changed in 0.7, owner decision 2026-12-20: the screen stays lit from the bootloader into
+firmware-main): when the display step brought the picture up and the link to the sub-CPU is healthy,
+a normal start (`fwm_boot`: power-on, menu item 1, `boot`, `boot force`) leaves it **on**: the start
+screen (`starting ...`) is copied to RAM `0x20900000` (480 x 272 RGB565, `LCD_FB_MAIN`, the product
+firmware's front buffer) and VDC5 layer 2 scans it; LCD_PWS, LCD_ON, the pixel pins, the panel clock
+and VDC5 stay as they are; the SCIF3 link is closed without exit frames, so the sub-CPU stays in mode 2
+with the backlight on. Not kept (everything off as before, `display off` state): the display step did
+not run or failed, a frame to the sub-CPU broke off, or the payload's RAM range covers `0x20900000`.
+firmware-main takes the running display over (`lcd_adopt()` in main/probes/common/lcd.c: VDC5 clocked,
+LCD_PWS and LCD_ON driven high, pixel pins on VDC5, panel clock on, layer 2 shown at exactly its own
+front buffer) instead of starting it again, and starts it as before when any of that is missing. Every
+other exit (reset, uploaded code `go`, `display off`) still switches the display off first. Rescue path:
+a firmware-main that never confirms ends in a reset; the reset clears the chip (pins, VDC5), only the
+sub-CPU keeps mode 2 and its backlight, and the bootloader's display step starts from there as it
+always did (`disp_off("restart")`, then the full start).
 
 ### Confirmation contract (exact)
 
@@ -252,6 +268,46 @@ the reset by itself, so the bootloader 0.6 on the radios is enough for `bootmenu
 do not pass `plat_reset` (the hang detector's watchdog, a debugger, the bootloader's own resets). Tests: `emu/usbmodel/test_usbmon.py
 dirty` (entry with firmware-main's controller state: D+ off with the hub powered >= 350 ms, rail off >= 250 ms, new enumeration;
 clean entry: rail off until >= 250 ms after the start).
+
+### 0.7 also: the start screen shared with the firmware (owner request 2026-12-20)
+
+Only the screen. The boot screen and the product firmware's splash (fw 20261220v77 on) are one picture: the same logo
+(`open705`, Nunito wght 800, 48 px, baseline 96), the same link under it (`https://github.com/sq6emm/open705`, 14 px, baseline
+124, secondary colour) and the accent rule (40 x 3 px, y 142), at the same pixels, from power-on until the firmware's receiver
+runs. Only the info area below (rows 150..271) says what each stage is doing:
+
+| | bootloader | firmware |
+|---|---|---|
+| baseline 186, 19 px | `firmware <.fwm version text>` (alarm colour: missing / invalid / did not start 3 times) | `firmware fw <version> <source id>` (the same text as the bootloader's line) |
+| baseline 214, 14 px, accent | `starting ...`, `opening the menu`, ... | `SD card ...`, `confirming the start ...`, `receiver starting ...`, ... |
+| baseline 258, 14 px, dim | `bootloader 0.7` left, `hold POWER: 3 s menu, 10 s recovery` right | - |
+
+- **One asset, one spec**: `tools/splashgen.py` is the layout spec (positions, palette, fonts) and renders the logo and the link
+  once into `main/common/splash_art.h` (generated, committed: 4-bit alpha bitmaps with their colour tables already mixed against
+  the background). `main/common/splash.h` `splash_draw_region(fb)` writes every pixel of rows 0..149 from it and nothing else;
+  `disp_boot_screen()` (disp.c) and `app_splash()` (main/firmware/app/home.c) draw that region only through this function, so
+  the two cannot drift. disp.c checks at compile time that its palette and LCD size are the shared ones.
+- **Same LCD on both sides**: 480 x 272 RGB565, rows top-down, no rotation - the VDC5 layer of `main/probes/common/lcd_seq.h`
+  that both builds program (the firmware's front buffer 0x20900000, the bootloader's `disp_fb`). The firmware splash uses the
+  shared palette, not the theme (`ui_pal`).
+- **Fonts**: the bootloader's 48 px title font is gone (the logo is a bitmap now); `big` is wght 700 instead of 750, so both
+  bootloader fonts are exactly the firmware's `F_LABEL` / `F_BIG` (`emu/splash/test_splash.py fonts` compares every ASCII
+  glyph) and the info lines look the same in both stages. Image 141,596 bytes (0.7 USB: 138,740), inside the budget with the
+  16 KiB reserve.
+- **No dark gap** (owner decision 2026-12-20): the hand-over leaves the picture lit and firmware-main takes the display over
+  (see "State at the hand-over" above). The firmware still holds its splash until the receiver runs (or 20 s); startup stays
+  unmuted. The backlight goes from the bootloader's level 40 to the firmware's 60 without going through 0.
+- **Hand-over test**: `emu/splash/test_handover.py` (suite `fw-splash`, test `handover`) runs the real boot chain with this
+  firmware-main up to the jump, carries what survives a jump on the radio (the LCD ports' GPIO registers, the VDC5 registers,
+  STBCR9, the sub-CPU's state, the front buffer RAM) into the firmware rig and runs the firmware to main loop + 1 s. Every frame
+  period on both sides: panel visible, backlight not 0, rows 0..149 = splash_art.h; no backlight-0 / standby frame; the firmware
+  logs "taken over from the bootloader". Then the rescue path: a fresh chip with the sub-CPU as the firmware left it - the
+  bootloader starts its display as always and hands over lit again. PNGs `out/splash/handover_bl.png`, `handover_fw.png`.
+- **Tests**: `emu/uimodel/test_display.py splash` (the boot screen in the real boot chain: region = splash_art.h, whole screen =
+  golden `emu/splash/golden/bl_splash.png` = host render), `emu/fw/test_fw_boot.py splash` (the firmware splash at main loop +
+  0.5 s: region = splash_art.h, whole screen = golden `emu/splash/golden/fw_splash.png` except the firmware line), and
+  `emu/splash/test_splash.py` (suite `fw-splash`: runs both, requires rows 0..149 of the two screenshots to be pixel-identical,
+  writes `out/splash/compare.png`). `GOLDEN_UPDATE=1` writes the goldens anew.
 
 ## Bootloader 0.5: what changed against 0.4 (owner request 2026-12-18: nicer fonts, less information)
 

@@ -38,6 +38,13 @@ int  lcd_start(void);                           /* pins, LCD_ON, VDC5: stock seq
 void lcd_stop(void);                            /* LCD_ON low, panel clock off, pins back to inputs (own sequence);
                                                    VDC5 keeps its module clock and register values */
 int  lcd_running(void);
+/* bootloader 0.7 / fw 20261220v77 (owner 2026-12-20: the screen stays lit from the bootloader into firmware-main): the bootloader copies
+ * its picture to LCD_FB_MAIN (the product firmware's front buffer), lets layer 2 scan it (lcd_scan_from) and leaves LCD power, LCD_ON,
+ * the pixel pins and VDC5 running; firmware-main takes the running display over with lcd_adopt() instead of starting it again. */
+#define LCD_FB_MAIN 0x20900000u
+void lcd_scan_from(uint32_t fb);                /* layer 2 reads this frame buffer from the next frame on (same geometry) */
+int  lcd_adopt(void);                           /* 1 = VDC5 already scans LCD_FB_ADDR with LCD power, LCD_ON, pixel pins and panel
+                                                 * clock on: taken over as running (no lcd_start); 0 = start it as usual */
 void lcd_fill(uint16_t c);
 void lcd_rect(int x, int y, int w, int h, uint16_t c);
 void lcd_pixel(int x, int y, uint16_t c);

@@ -80,6 +80,8 @@ int      strcmp_nocase(const char *a, const char *b);
 #define DISP_LEVEL_DEFAULT 40   /* backlight level of 100 (the sub-CPU's scale; 100 = 24 % duty = the stock maximum) */
 int  disp_on(int level);        /* 0 = picture + backlight on; <0 = skipped, everything off again (reason in the log) */
 void disp_off(const char *why); /* backlight 0, sub-CPU standby, LCD off, pins released; bounded; safe in any state */
+int  disp_keep_for_main(uint32_t load, uint32_t len);  /* 0.7: picture + backlight stay on for firmware-main (1); 0 = not kept */
+void boot_screen(const char *next);                     /* main.c: the boot screen with the firmware-main line and this step */
 void disp_force_off(void);      /* LCD power off by plain port writes (after a fault inside disp_off) */
 void disp_poll(void);           /* main loop: read what the sub-CPU offers */
 void disp_report(void);         /* `display`: state to the console / log */
@@ -91,7 +93,7 @@ void disp_rect(int x, int y, int w, int h, uint16_t c);
 void disp_text(int x, int y, int sc, uint16_t fg, const char *s);        /* 5x7 font, cell 6 x 8, integer scale (the result page) */
 void disp_rrect(int x, int y, int w, int h, uint16_t c);                 /* filled, corner radius 6 */
 /* anti-aliased Nunito (bl_fonts.h, tools/fontgen_bl.py): y = the baseline, bg = the solid colour under the text */
-enum { BF_LABEL, BF_BIG, BF_TITLE };    /* 14 px ASCII, 19 px ASCII, 48 px "open705" only */
+enum { BF_LABEL, BF_BIG };              /* 14 px ASCII, 19 px ASCII (= the firmware's F_LABEL / F_BIG); the logo: main/common/splash.h */
 int  disp_uwidth(int f, const char *s);
 int  disp_utext(int f, int x, int y, uint16_t fg, uint16_t bg, const char *s);   /* -> x after the text */
 void disp_ucentre(int f, int y, uint16_t fg, uint16_t bg, const char *s);

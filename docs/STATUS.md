@@ -3846,3 +3846,26 @@ other agent's; this goes into the next image).
   read; fails on v72's wdt_feed, passes now), NEW fw-tx breakin_phase (8 break-in overs, 36.00 .. 37.75 ms in 0.25 ms steps: hang
   300 ms, no watchdog reset, no fault record); breakin_sweep now also checks for no watchdog reset / fault record (wdt_ok). On the
   splash commit with this fix: breakin_sweep passes at 37 ms.
+
+## 2026-12-20: fw 20261220v77 (branch commits named v74) + bootloader 0.7 - one start screen from power-on until the receiver runs
+
+- Owner request 2026-12-20: the bootloader's boot screen and the firmware's splash look the same. One asset + one spec:
+  `tools/splashgen.py` (layout, palette, fonts) renders the logo `open705` (Nunito 800, 48 px, baseline 96) and the link
+  `https://github.com/sq6emm/open705` (14 px, baseline 124) once into `main/common/splash_art.h` (committed); `main/common/splash.h`
+  `splash_draw_region()` draws rows 0..149 (logo, link, accent rule) and is the only code that draws them, in disp.c and in
+  app/home.c. Below: bootloader = firmware-main line, step, version + POWER hint; firmware = `firmware fw <ver> <id>` (the
+  bootloader's text for the same image) and the progress line. Same LCD (480 x 272 RGB565, the stock VDC5 layer), same palette
+  (compile-time checks), bootloader fonts = the firmware's F_LABEL / F_BIG (big wght 750 -> 700; the 48 px title font dropped).
+- Firmware: the splash no longer follows the theme (shared palette); held until the receiver runs as before; startup unmuted as
+  before. app/ may include `splash.h` (Makefile boundary, fw-api boundary).
+- Bootloader 0.7 (version stays 0.7, release.conf / prebuilt unchanged): image 141,596 B. Owner decision 2026-12-20, no dark gap: a normal
+  start hands the lit start screen over (copied to 0x20900000, VDC5 layer 2 on it, sub-CPU left in mode 2 with the backlight on);
+  rtcore/hmi.c lcd_adopt() takes the running display over (else the full start as before). docs/BOOTLOADER.md "State at the hand-over".
+  NEW emu/splash/test_handover.py (fw-splash handover): every frame from the first lit bootloader frame to firmware main loop + 1 s
+  lit, backlight never 0, rows 0..149 unchanged; plus the rescue path (reset after the jump: the bootloader starts its display again).
+- Tests: NEW display/splash, fw-boot/splash (goldens emu/splash/golden/), NEW suite fw-splash (emu/splash/test_splash.py: rows
+  0..149 of both emulator screenshots pixel-identical, bl/fw label + big glyphs identical, out/splash/compare.png); fw-boot
+  splash_sig / is_splash now require the region to equal splash_art.h; fw-api title row 110 -> 80.
+- fw-power chg_temp now waits for the manager cycle (settle) before it reads the inhibit bit. The branch's open point (fw-tx
+  breakin_sweep 37 ms with its first image) was a watchdog-feed race, not the splash and not tx.c: fixed in v76 (rtcore/plat.c
+  wdt_feed, entry above).
