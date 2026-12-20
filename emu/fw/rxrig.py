@@ -38,7 +38,8 @@ def setup_rx(stations=((7075000, -73.0),), sub="open2", after=None):
         fb.rxm = b.rxm = ti.RxModel(s); b.rxm.stations = list(stations)
         b.sub.fd_frames = []; b.sub.fp_words = []; b.sub.locked = 0; b.sub.lo = []
         b.ext[(0, 4)] = lambda: 1 if b.sub.locked else 0        # UNLK
-        if sub == "open2": b.sub.__class__ = ti.OpenSub2; b.sub.ident = b"O705D1211D01"
+        if sub == "open2": b.sub.__class__ = ti.OpenSub2; b.sub.ident = b"O705D1212D01"; b.sub.ver = 0x0212; b.sub.plan = 0   # (20261219v13: 2.12, the centred IF plan)
+        elif sub == "open211": b.sub.__class__ = ti.OpenSub2; b.sub.ident = b"O705D1211D01"; b.sub.ver = 0x0211; b.sub.plan = 0   # (ICOM's LO plan only)
         elif sub == "open1": b.sub.__class__ = ti.OpenSub; b.sub.ident = b"O705D1100D01"
         # sub == "icom": the stock sub-CPU model (ICOM's firmware, identity 120E00101E00)
         b.sub.frames_all = []

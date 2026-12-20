@@ -78,6 +78,7 @@
 #include "rfpath.h"
 #include "images.h"
 #include "tx.h"
+#include "../../../sub/subfw/ifplan.h"      /* 20261219v13: the first-LO plan (TRAPV follows the IF) */
 
 #if TX_BUILD
 /* v21: the debug-word reads of the main loop (TXERR poll, monitor) run with tx_link_main set: the 1 kHz interrupt sends no CW key
@@ -528,7 +529,7 @@ static void values(uint32_t hz, unsigned pct, unsigned vd, unsigned cap, int tx,
     o->trapv = 255;
     if ((hz >= tx_band[17].lo && hz < tx_band[19].lo) || (hz >= tx_band[23].lo && hz < tx_band[25].lo)) {
         ys[0] = c[0x18C]; ys[1] = c[0x18B]; ys[2] = c[0x18A];
-        o->trapv = (uint8_t)itp(((1000000u - hz % 1000000u) & 0xFFFFFu) >> 4, ax_trap, ys, 3, 0, 0);
+        o->trapv = (uint8_t)itp(((ifp_if(hz, rx_if_plan()) - IFP_IF_LOW) & 0xFFFFFu) >> 4, ax_trap, ys, 3, 0, 0);   /* 20261219v13: IF - 38.35 MHz of the plan the sub-CPU keeps for the stock frames */
     }
 }
 static unsigned po_mw(unsigned forl, int g)
@@ -960,10 +961,11 @@ static void give_back(int fast)
     X.unkeying = 0;
     if (ifd_alive()) {
         uint32_t rh = rx_tuned_hz();                                /* 0.9: the receiver's own frequency (RIT / split: not the TX one) */
-        uint8_t a[4] = { (uint8_t)(rh >> 24), (uint8_t)(rh >> 16), (uint8_t)(rh >> 8), (uint8_t)rh }, d[12], st = 0xFF;
+        uint8_t a[5], d[12], st = 0xFF;
+        int na = rx_sub_tune_args(rh, a);                          /* 20261219v13: with the IF plan (sub 2.12), as the receiver tunes */
         (void)put(X.saved[1] | 1u);
         for (int k = 0; k < IFD_NWORDS; k++) if (k != 1 && ifd.w[k] != X.saved[k]) (void)put(X.saved[k]);
-        (void)sub_diag(SD_TUNE, a, 4, d, sizeof d, &st, 100);   /* v25: 300 -> 100 ms (its answer is not used; in the emulator it never came
+        (void)sub_diag(SD_TUNE, a, na, d, sizeof d, &st, 100);   /* v25: 300 -> 100 ms (its answer is not used; in the emulator it never came
                                                     * and the TX key showed "off" 0.5 s after the touch; replies are matched by command, a late one is skipped) */
         ifd_lock_reset(); (void)ifd_lock_wait(rh);   /* (20261219: the transmitter's lock waits - here and at key-up - stay blocking: only around a transmission, never per tune; no RF before lock) */
         (void)put(X.saved[1]);

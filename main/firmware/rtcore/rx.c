@@ -35,6 +35,7 @@
 #include "rfpath.h"
 #include "images.h"
 #include "api.h"                            /* (M1.5: the scope stream ring) */
+#include "../../../sub/subfw/ifplan.h"      /* 20261219v13: the sub-CPU's first-LO plans (shared with the sub firmware) */
 
 /* ---- stock mode index of the IF-DSP block (main/diag/m_ifdsp.h MIF_*) */
 enum { M_LSB, M_USB, M_CW, M_CWR, M_RTTY, M_RTTYR, M_AM, M_FM, M_WFM, M_DV, M_N };
@@ -331,10 +332,26 @@ int rx_sub_version(void)                    /* 20261218v13: the cached open sub 
     if (sub_ver_cache < 0) { int v = sub_open_version(300); if (v >= 0) sub_ver_cache = v; }
     return sub_ver_cache;
 }
+/* 20261219v13 (radio: RDS fails on 89.8 / 90.0 / 96.0 MHz, decodes on 95.8 / 97.7): with ICOM's first-LO plan (LO in 1 MHz steps)
+ * a signal on a whole MHz sits on the edge of the 38.35..39.35 MHz IF window (SM p.76) and wide signals (WFM MPX, RDS, DATV, wide
+ * IQ) are cut. The open sub firmware 2.12 tunes with the centred plan when FD 15 carries a fifth byte 1: IF 38.85 MHz +- 100 kHz
+ * (sub/subfw/ifplan.h, shared here: the NCO-only retune needs to know when the LO changes, the IF notch TRAPV where the IF is).
+ * Older sub firmware: four bytes, ICOM's plan. The plan stays in the sub-CPU for the transmitter's stock frames. */
+static unsigned if_plan;                    /* IFP_* of the last tune */
+unsigned rx_if_plan(void) { return if_plan; }
+int rx_sub_tune_args(uint32_t hz, uint8_t a[5])
+{
+    int v = rx_sub_version();
+    a[0] = (uint8_t)(hz >> 24); a[1] = (uint8_t)(hz >> 16); a[2] = (uint8_t)(hz >> 8); a[3] = (uint8_t)hz;
+    if (v < SUB_OPEN_V212) { if_plan = IFP_STOCK; return 4; }
+    if_plan = IFP_CENTRED; a[4] = (uint8_t)IFP_CENTRED;
+    return 5;
+}
+uint32_t rx_lo_mismatch;                    /* (tests) replies whose LO is not the plan's */
 static int tune(uint32_t hz)
 {
     static uint8_t rep[SUB_REPLY];
-    char id[13]; uint8_t a[4], d[12], st = 0xFF, c; int k, v;
+    char id[13]; uint8_t a[5], d[12], st = 0xFF, c; int k, v, na; unsigned plan0 = if_plan;
     R.tune_ok = 0; R.tune_word = 0;
     if (!hmi_sub_ok) { sub_ver_cache = -1; snprintf_(R.tune_why, sizeof R.tune_why, "the sub-CPU link is not up"); return 0; }
     if (sub_fw_open != 1) {
@@ -345,15 +362,23 @@ static int tune(uint32_t hz)
             return 0;
         }
     }
-    a[0] = (uint8_t)(hz >> 24); a[1] = (uint8_t)(hz >> 16); a[2] = (uint8_t)(hz >> 8); a[3] = (uint8_t)hz;
     v = rx_sub_version();
     if (v < 0) { snprintf_(R.tune_why, sizeof R.tune_why, "FD 01: the sub-CPU did not report its version"); return 0; }
+    na = rx_sub_tune_args(hz, a);
     c = v >= SUB_OPEN_V2 ? SD_TUNE : SD_FPGA_FREQ;                         /* 2.00 and later: tuning word AND first LO (FD 15) */
-    k = sub_diag(c, a, 4, d, sizeof d, &st, 300);
+    if (c != SD_TUNE) na = 4;
+    k = sub_diag(c, a, na, d, sizeof d, &st, 300);
     if (k < 0) { snprintf_(R.tune_why, sizeof R.tune_why, "FD %02x: %s", c, k == SUB_E_NOREQ ? "no answer from the sub-CPU" : sub_err(k)); return 0; }
     if (st || k < 4) { snprintf_(R.tune_why, sizeof R.tune_why, "FD %02x: status %02x, %d data bytes", c, st, k); return 0; }
     R.tune_word = (uint32_t)d[0] << 24 | (uint32_t)d[1] << 16 | (uint32_t)d[2] << 8 | d[3];
     R.tune_ok = 1;
+    if (c == SD_TUNE && k >= 8) {                                          /* the LO it set: the plan's (ifplan.h) - else say so */
+        uint32_t lo = (uint32_t)d[4] << 24 | (uint32_t)d[5] << 16 | (uint32_t)d[6] << 8 | d[7];
+        if (lo != ifp_lo(hz, if_plan) || R.tune_word != ifp_word(hz, if_plan)) {
+            if (!rx_lo_mismatch++) log_printf("rx: the sub-CPU's LO %u / word %u at %u Hz is not the IF plan's (%u / %u)", lo, R.tune_word, hz, ifp_lo(hz, if_plan), ifp_word(hz, if_plan));
+        }
+    }
+    if (if_plan != plan0 && hz >= IFP_F_DIRECT) (void)rfp_dac_refresh();   /* the IF notch (TRAPV, 25..30 / 50..74.8 MHz) follows the IF: plan known only now */
     return 1;
 }
 static void tune_say(void)
@@ -638,8 +663,8 @@ static int apply(int hold)
     return O705_OK;
 }
 /* v10 (owner: audio jumps while the dial turns): a retune is classified.
- *  (a) NCO only: the same RF row, the same first LO (below 25 MHz: direct sampling, no LO; from 25 MHz up: the same 1 MHz LO step,
- *      tuning word = hz % 1 MHz + 25.162 MHz) and no IF-DSP word but word 13 (dial / 100 Hz) differs from what the DSP has: word 13
+ *  (a) NCO only: the same RF row, the same first LO (below 25 MHz: direct sampling, no LO; from 25 MHz up: the same LO of the IF plan - ICOM's 1 MHz
+ *      step or, 20261219v13, the centred plan's 100 kHz step, sub/subfw/ifplan.h) and no IF-DSP word but word 13 (dial / 100 Hz) differs from what the DSP has: word 13
  *      alone and the FPGA tuning word through the sub-CPU - NO word-01 hold, no block resend, no lock wait, so no mute, no AGC or
  *      filter reset. At the dial's rate (EV_KNOB at most every 20 ms) this is one word + one sub-CPU frame a step.
  *  (b) anything else (band / RF row, LO step from 25 MHz up, a word of the block that follows the frequency: 02 range bit, 27 gain):
@@ -655,7 +680,7 @@ static int set_freq(uint32_t dial)
     row = rf_follow(hz);
     if (!rfp_active()) { R.why = O705_RXW_RFPATH; return O705_EIO; }
     if (row != RFP_T_ROW && !R.held && !diff_but13()
-        && ((hz < IFD_F_LOCK && old < IFD_F_LOCK) || (hz >= IFD_F_LOCK && old >= IFD_F_LOCK && hz / 1000000u == old / 1000000u))) {
+        && ((hz < IFD_F_LOCK && old < IFD_F_LOCK) || (hz >= IFD_F_LOCK && old >= IFD_F_LOCK && ifp_lo(hz, if_plan) == ifp_lo(old, if_plan)))) {
         rx_tune_nco++;
         if (sync() != IFD_OK) return O705_EIO;                              /* (word 13 only) */
         tune(hz);
@@ -855,7 +880,7 @@ void rx_poll(void)
         if (!ifd_alive()) lost("FPGA / IF-DSP not running any more");
         else {
             lock_watch();
-            if (rx_t_settle && t - rx_t_settle < RX_SETTLE_MS) { }       /* v05: settling after a transmission: no reading */
+            if (rx_t_settle && (int32_t)(t - rx_t_settle) < (int32_t)RX_SETTLE_MS) { }   /* v05: settling after a transmission: no reading (20261219v13: signed - rx_t_settle = ms_now() | 1 can be 1 ms AHEAD of t, the unsigned difference then wrapped and the window was skipped: fw-tx meter_release) */
             else if (t - R.t_meter >= 125u || rx_t_settle) {
                 int got;
                 if (rx_t_settle) { rx_t_settle = 0; rx_settles++; }

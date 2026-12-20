@@ -1034,7 +1034,7 @@ def t_opensub():
     held by FD 31 every 100 ms for longer than the 1 s test gate and the 250 ms keep-alive; analog values from the
     keep-alive; `tx off` ends with FD 22; bands: TXS / TXS VTXS / TXS UTXS; the PLL lock from the sub-CPU's own tuning"""
     s = new_open(); b = s.board; c = s.couple; bad = []
-    ok(c.holds_open_fw() and b"D2.11-O7" in c.flash(), "the embedded sub image is not the open firmware 2.11", bad)
+    ok(c.holds_open_fw() and b"D2.12-O7" in c.flash(), "the embedded sub image is not the open firmware 2.12", bad)
     for hz, want in ((14100000, "TXS"), (145000000, "TXS VTXS"), (433000000, "TXS UTXS")):
         n0 = len(c.frames); g0 = len(c.gate_log); p0 = len(c.pll_words)
         t, n, nd, nf = tx_on(s, hz, 100, extra=("tx timeout 20",))

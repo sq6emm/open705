@@ -23,7 +23,7 @@ images() {
 
 case "$MODE" in
   release) [ -n "$TAG" ] && [ -n "$FW_VERSION" ] && [ -n "$REL_VERSION" ] || { echo "release.conf defines no release yet (TAG, FW_VERSION, REL_VERSION are empty): nothing to build"; exit 2; } ;;
-  nightly) FW_VERSION="$(date -u +%Y%m%d)v00"; REL_VERSION="$FW_VERSION"; BL_IMAGE="${NIGHTLY_BL_IMAGE:-$BL_IMAGE}" ;;
+  nightly) FW_VERSION="$(date -u +%Y%m%d)v00"; REL_VERSION="$FW_VERSION"; BL_IMAGE="${NIGHTLY_BL_IMAGE:-$BL_IMAGE}"; SUB_VERSION="${NIGHTLY_SUB_VERSION:-$SUB_VERSION}" ;;
   bootloader) images; mkdir -p out build; scripts/build.sh; exit 0 ;;
   *) echo "unknown mode $MODE"; exit 2 ;;
 esac

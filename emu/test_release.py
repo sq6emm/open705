@@ -63,7 +63,7 @@ def b_parts():
     assert blv[0] == "bootloader" and tuple(map(int, blv[1].split("."))) >= (0, 3), \
         "release bootloader must be 0.3 or later (no ICOM code), got %r" % " ".join(blv)
     sub = b["parts"][M.T_SUBAPP]
-    assert len(sub["data"]) == 0xE000 and sub["args"][0] == 0x2000 and sub["ver"] == 0x0211
+    assert len(sub["data"]) == 0xE000 and sub["args"][0] == 0x2000 and sub["ver"] == 0x0212
     assert struct.unpack_from("<I", sub["data"], 0xDFF0)[0] == sub["args"][1] == M.crc(sub["data"][:0xDFF0])
     n = b["parts"][M.T_NOTICE]["data"].replace(b"\n", b" ")
     assert b"GNU General Public License version 3" in n

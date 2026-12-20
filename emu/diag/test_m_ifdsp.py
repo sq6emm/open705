@@ -83,7 +83,7 @@ class RxModel:
     def tuned(self):
         """the receiver hears the dial frequency only if the FPGA got the matching tuning word"""
         f = self.dial(); fp = getattr(self.b.sub, "fp_words", [])
-        want = f if f < 25000000 else f % 1000000 + 25162000
+        want = ifplan.word(f, getattr(self.b.sub, "plan", 0))           # (20261219v13: the plan of the last FD 15)
         return f if fp and fp[-1] == want else None
     def passband(self):
         """(lo, hi) in Hz relative to the dial"""
@@ -399,19 +399,34 @@ def t_freq():
     return dict(passed=not bad, bad=bad, fp=b.sub.fp_words)
 
 
+def _load_ifplan():
+    """sub/emu/ifplan.py, the reference of the sub firmware's first-LO plans (loaded by path: sub/emu has its own host.py /
+    stm32l0.py that must not shadow emu/diag/subemu's)"""
+    import importlib.util
+    sp = importlib.util.spec_from_file_location("ifplan", os.path.join(ROOT, "sub", "emu", "ifplan.py"))
+    m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+    return m
+ifplan = _load_ifplan()
+
+
 class OpenSub2(OpenSub):
-    """the open sub firmware 2.00 as far as this module uses it: FD 01 (version 2.00) and FD 15 TUNE (tuning word + LO)"""
+    """the open sub firmware 2.00 as far as this module uses it: FD 01 (version 2.00) and FD 15 TUNE (tuning word + LO).
+    ver = 0x0212 (20261219v13): FD 15 takes a fifth byte, the IF plan (0 ICOM's, 1 centred IF, sub/emu/ifplan.py), which
+    stays for the stock frames until the next FD 15 (self.plan)"""
+    ver = 0x0200
+    plan = 0
     def handle(self, f):
         if f[0] != 0xFD or f[1] not in (0x01, 0x15): return OpenSub.handle(self, f)
         self.fd_frames.append(f)
-        if f[1] == 0x01: self.txq.append(b"\xFD\x01\x00O705D1" + bytes([2, 0, self.mode, 0]) + b"\xFE"); return
+        if f[1] == 0x01: self.txq.append(b"\xFD\x01\x00O705D1" + bytes([self.ver >> 8, self.ver & 0xFF, self.mode, 0]) + b"\xFE"); return
         raw, a, i = f[2:-1], bytearray(), 0
         while i < len(raw):
             if raw[i] == 0xFF and i + 1 < len(raw): a.append(0xF0 | raw[i + 1] & 0x0F); i += 2
             else: a.append(raw[i]); i += 1
-        hz = int.from_bytes(a, "big")
-        w = hz if hz < 25000000 else hz % 1000000 + 25162000
-        lo = 0 if hz < 25000000 else hz - hz % 1000000 + 39350000
+        if len(a) not in (4, 5) or (len(a) == 5 and (self.ver < 0x0212 or a[4] > 1)):
+            self.txq.append(b"\xFD\x15\xE1\xFE"); return
+        hz = int.from_bytes(a[:4], "big"); self.plan = a[4] if len(a) == 5 else 0
+        w, lo = ifplan.word(hz, self.plan), ifplan.lo(hz, self.plan)
         self.fp_words.append(w); self.lo.append(lo)
         out = bytearray([0xFD, 0x15, 0x00])
         for x in w.to_bytes(4, "big") + lo.to_bytes(4, "big") + bytes([1 if lo else 0, 6]): out += bytes([0xFF, x & 0x0F]) if x >= 0xFB else bytes([x])

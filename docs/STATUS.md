@@ -3514,3 +3514,70 @@ other agent's; this goes into the next image).
 - Resident 78 % (1 629 892 B); IMG link headroom 96 836 B; .fwm 2141305 B.
 - Suites: fw-settings 13/13, fw-tx 56/56 (55 + modes re-run), fw-input 13/13, fw-ui 14/14, fw-civ 17/17, fw-state 7/7, fw-boot 11/11,
   fw-bt 22/22, fw-api 8/8, fw-wlan 22/22.
+## 2026-12-19: fw 20261219v13 + sub-CPU 2.12 - the IF centred in its window from 25 MHz up (RDS / WFM / DATV / wide IQ)
+
+- Radio (fw 20261219v07, OWN22AT): RDS decodes on 97.7 / 95.8 MHz, not on 89.8 / 90.0 / 96.0 MHz. Cause: ICOM's first-LO plan
+  (LO = floor(f / 1 MHz) x 1 MHz + 39.35 MHz, sub/subfw/op.c) puts the IF anywhere in the 38.35..39.35 MHz IF window (SM p.76:
+  HPF fc 38.35, BPF 38.85, LPF fc 39.35 MHz, the same filters in TX), ON its edge for a whole MHz: 90.0 / 96.0 / 437.0 MHz at
+  39.35 MHz, 89.8 / 95.8 at 38.55 (95.8: a strong station), 97.7 at 38.65. The LO filters after the PLL (SM p.76: LPF fc 78.85,
+  113.85, 263.85, HPF 438.85 / LPF 508.85 MHz = band edge + 38.85) show 38.85 MHz as the design IF.
+- **Method** (`sub/subfw/ifplan.h`, shared by the sub and the main firmware; reference model `sub/emu/ifplan.py`): centred plan
+  LO = round(f / 100 kHz) x 100 kHz + 38.85 MHz; moved +50 / -50 kHz when the LMX2571 would have an integer-boundary spur closer
+  than 50 kHz or a 1/2, 1/4, 1/8 fractional spur closer than 30 kHz to the carrier (ICOM moved its LO only for two such cases,
+  430 MHz 1/8 at 25 kHz and 438 MHz integer at 39 kHz; stock tolerated 2.8 kHz at 80 MHz). IF = 38.85 MHz +- 50 kHz (+- 100 kHz
+  with the move; 11 % of the 10 kHz steps of 25..200 / 400..470 MHz are moved). The LO is a multiple of 50 kHz and the VCO step of
+  ICOM's default register set is 2 kHz (N step 129.024 MHz, DEN 64512), so the LO is exact; the FPGA word = f + 64.512 MHz - LO
+  stays exact, and so does the transmit frequency (the DUC uses the same word with the same LO). Output dividers: ICOM's LO ranges,
+  limits 67.35 / 135.35 / 439.35 lowered to 67.25 / 134.45 / 300 MHz so that the VCO stays in 4302..5376 MHz (LMX2571 SNAS654A
+  fVCO 4300..5376 MHz; DEN up to 2^24 - 1, CHDIV1 4..7 x CHDIV2 1..64, VCO calibration 140 us); ICOM's two special register sets
+  belonged to its LOs 469.35 / 477.35 MHz and are not used by the centred plan.
+- **Sub-CPU 2.12**: FD 15 TUNE takes a fifth byte (0 ICOM's plan, 1 centred); the plan stays for the stock frames (the
+  transmitter's key-up) until the next FD 15 or a reset; four bytes = ICOM's plan, so ICOM's main firmware and older open main
+  firmware see 2.11. FD 34 + plan byte. PROTOCOL.md section 1.
+- **Main 20261219v13**: with sub 2.12 the receiver (and the un-key retune) send FD 15 + plan 1; the NCO-only retune (no hold, no
+  lock wait) is now "same LO of the plan" (a 100 kHz step instead of the whole MHz; a whole MHz is no longer an LO step); TRAPV
+  (the IF notch Q371, receive rfpath.c and transmit tx.c) follows the IF of the plan (stock rule = IF - 38.35 MHz, unchanged
+  values with ICOM's plan); the sub-CPU's reported LO / word are checked against the plan (`rx_lo_mismatch`, logged once).
+- IF before / after (ICOM plan -> centred): 90.000 39.350 -> 38.850; 96.000 39.350 -> 38.850; 97.700 38.650 -> 38.850;
+  89.800 38.550 -> 38.900; 145.500 38.850 -> 38.850; 437.000 39.350 -> 38.850 MHz.
+- S-meter: rows unchanged; their measurement frequencies move 200..350 kHz towards the window's middle (docs/SMETER_CAL.md,
+  "IF centring"): no measured difference yet, re-measure on the radio.
+- Update path: the sub-CPU image goes in with the installer package (part SUBAPP, step 4: written when the radio's open sub
+  firmware CRC differs, ~30 s); main/diag/sub_diag_image.bin synced (tools/sync_sub_image.sh), release.conf SUB_VERSION 0212.
+- Fixed on the way (rx.c): the receiver's settle window after a transmission was compared unsigned; `rx_t_settle = ms_now() | 1` can be
+  1 ms ahead of the poll's `t`, the difference wrapped and the 300 ms window was skipped (fw-tx meter_release failed once the
+  timing moved by a millisecond: first S reading 134 ms after the un-key). Now a signed difference.
+- **Radio test plan** (emulator only so far; nothing ran on the radio or :8099):
+  1. Install the package (sub-CPU 2.12 is written by installer step 4); `ver` / FD 01 must say 2.12; the log line "rx: the sub-CPU's
+     LO ... is not the IF plan's" must never appear.
+  2. WFM + RDS on 90.0, 96.0, 89.8 MHz (failed on v07) and 95.8 / 97.7 (worked): RDS PS / RT must decode on all five.
+  3. Tune across a 100 kHz boundary in SSB (e.g. 144.249 -> 144.251 MHz): one short hold (PLL relock, as across a whole MHz
+     before), no UNLK / HELD; inside a 100 kHz step and across a whole MHz (144.999 -> 145.001): no hold, no click.
+  4. S-meter with the HP 8642B at the five calibration rows and on the whole MHz next to them (docs/SMETER_CAL.md "IF centring"),
+     compared with v07; 144.500 / 432.500 MHz must read as on v07 (same IF in both plans).
+  5. With the owner, into the 50 W dummy load / 30 dB pad to the Siglent: TUNE at minimum power on 50.100, 144.000, 145.500,
+     432.000, 437.000 MHz and a 2 m repeater split (145.000 / 145.600): the carrier on the Siglent at the dial frequency within the
+     analyser's accuracy (the LO is exact; a whole-MHz carrier is now in the middle of the TX IF filters, so the power at the same
+     setting may be slightly higher than with v07 there - note it), no spurs near the carrier above the v07 picture.
+  6. Birdie check: receiver at 50.000, 144.000, 432.000 MHz and a few 100 kHz steps around, antenna terminated: no new lines.
+- Tests (Docker, emulator): sub 10 suites all OK (test_operate 45 incl. the new IfPlan class on the real image: LO / word /
+  registers / exact LO from the registers for 28 frequencies, word-only retune inside a 100 kHz step, plan 0 / four bytes / bad
+  plan, the plan kept for the stock TX frames with exact TX frequency, the model over 25..200 / 400..470 MHz every 10 kHz;
+  test_stock_compare: ICOM parity unchanged); sub-image-sync 12/12; fw-rx 19/19 (new if_centre, dial_nco across the plan's
+  steps), fw-tx 51/51 (new if_plan_tx), fw-input 11/11, fw-civ 16/16, fw-state 6/6; diag subdiag 13/13, m_tx 25/25, m_ifdsp 16/16,
+  m_power 17/17. Not caused here: fw-api boundary (fdview.c / FreeDV, fails on main v52 too), diag m_rxtx own_* 5 (need
+  out/ifdsp/radio/O705RX23O.LDR, a DSP build not in this tree). Source id of 20261219v13: 840f4377f27d; sub-CPU 2.12 md5
+  62cd0dcf1823047bf0dc9e64ee9e5b90.
+
+## 2026-12-20: fw 20261218v62 + sub-CPU 2.12 - the IF centred in its window from 25 MHz up (merge 86a67af)
+
+- Merge of 86a67af (sub/subfw/ifplan.h, sub firmware 2.12: FD 15 fifth byte = the plan; main/diag/sub_diag_image.bin synced; rx.c /
+  rfpath.c / tx.c TRAPV per plan; a signed-compare fix in the RX settle window; tests fw-rx if_centre, fw-tx if_plan_tx).
+- release.conf: the branch's SUB_VERSION change REVERTED (the v0.4 definition untouched, it keeps reproducing its sums); the nightly
+  labels the new sub image with its own NIGHTLY_SUB_VERSION=0212 (ci/build.sh nightly).
+- Changes the sub-CPU firmware and the TX tuning path (coordinator installs it; RX tests only while the antenna is connected).
+- Resident 78 % (1 631 804 B); IMG link headroom 94 948 B; .fwm 2145401 B.
+- Suites: fw-rx 19/19, fw-tx 57/57, fw-ui 14/14, fw-boot 11/11, fw-input 13/13, fw-civ 17/17, fw-state 7/7, fw-noicom 5/5,
+  diag-subdiag 13/13 (after rebuilding the diagnostics image: it embeds the sub image), diag-m_ifdsp 16/16, diag-m_tx 25/25,
+  diag-m_txmod 9/9, sub-image-sync 12/12, rel-policy (533 checks). NOT run here: sub-diagfw, sub-operate - they need the stock sub-CPU
+  flash dump and the decoded ICOM file (sub/dk.sh SUB_STOCK_BIN / SUB_DEC_DIR), not mounted in this environment.

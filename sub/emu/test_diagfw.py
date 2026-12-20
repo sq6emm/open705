@@ -157,7 +157,7 @@ class Boot(unittest.TestCase):
         self.assertTrue(s.sleeping)
         self.assertGreaterEqual(s.stop_mode_entries, 1)
         self.assertTrue(s.sysclk_is_hsi16())
-        self.assertIn(b'open705 sub diag O705D1 v2.11, ram ok', bytes(s.console))
+        self.assertIn(b'open705 sub diag O705D1 v2.12, ram ok', bytes(s.console))
         self.assertEqual(r.gates(), (0, 0, 0))
         self.assertEqual([s.mode('C', b) for b in (6, 7, 8)], [1, 1, 1])
         self.assertEqual((s.wire('B', 4), s.wire('B', 7)), (1, 1))
@@ -453,7 +453,7 @@ class Diag(unittest.TestCase):
     def test_ident_also_in_standby(self):
         r = Rig()
         st, d = r.diag(1)
-        self.assertEqual((st, d[:6], d[6:8], d[8]), (0, b'O705D1', b'\x02\x11', 1))
+        self.assertEqual((st, d[:6], d[6:8], d[8]), (0, b'O705D1', b'\x02\x12', 1))
         r.l.us(3000)
         self.assertTrue(r.sub.sleeping)
         r.run(0xA1)
@@ -634,7 +634,7 @@ class Diag(unittest.TestCase):
         r.sub.console_in += list(b'isgm?')
         r.l.us(400000)
         out = bytes(r.sub.console).decode()
-        for text in ('ident O705D1 v2.11 mode 0', 'selftest 007f', 'gpio idr A', 'matrix 00 00 00', 'i ident, s selftest'):
+        for text in ('ident O705D1 v2.12 mode 0', 'selftest 007f', 'gpio idr A', 'matrix 00 00 00', 'i ident, s selftest'):
             self.assertIn(text, out)
 
 

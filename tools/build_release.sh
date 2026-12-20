@@ -9,7 +9,7 @@
 # Inputs (all must exist; nothing is rebuilt here - each part is built and tested by its own script):
 #   out/fw/OPEN705_<fwver>.FWM        product firmware-main (scripts/build_fw.sh; TX_BUILD=1, EEP_WRITE_ENABLE=0)
 #   out/open705_bootloader.bin        bootloader region image (scripts/build.sh); BL_IMAGE=<file> for another one
-#   sub/out/open705_sub_diag.bin   open sub-CPU firmware (sub/, tools/sync_sub_image.sh), SUB_VERSION (hex, 0211)
+#   sub/out/open705_sub_diag.bin   open sub-CPU firmware (sub/, tools/sync_sub_image.sh), SUB_VERSION (hex, 0212)
 #   inputs/705E140.dat  OPTIONAL: the official ICOM file; when present the packages are also checked against it and
 #                       scanned for ICOM bytes (tools/mkrelease.py check). The format bytes come from tools/icom_format.py.
 # Outputs in out/release/<ver>/:
@@ -26,7 +26,7 @@ case "$VER" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]v[0-9][0-9]) ;; *) echo "
 FWM="${FWM:-out/fw/OPEN705_$FWVER.FWM}"
 BLI="${BL_IMAGE:-out/open705_bootloader.bin}"
 SUB="${SUB_IMAGE:-sub/out/open705_sub_diag.bin}"
-SUBV="${SUB_VERSION:-0211}"
+SUBV="${SUB_VERSION:-0212}"
 REF="${ICOM_REF:-inputs/705E140.dat}"; [ -f "$REF" ] || REF=-     # optional: without it, no ICOM match scan (tools/icom_format.py has the format bytes)
 for f in "$FWM" "$BLI" "$SUB"; do [ -f "$f" ] || { echo "missing input: $f"; exit 2; }; done
 # pack: with ICOM's file mkrelease.py (format checked against it + ICOM match scan); without it tools/relpack.py (same bytes)

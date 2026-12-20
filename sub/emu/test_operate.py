@@ -7,6 +7,7 @@
 import struct, unittest
 from common import *
 from test_diagfw import Rig, IMAGE, unpack10
+import ifplan as P
 
 HOLD = (0x30, ord('T'), ord('X'), ord('H'), ord('D'))
 R_NONE, R_OFF, R_ALIVE, R_SCTXS, R_MODE, R_REQ, R_THM, R_HOT, R_SUPPLY, R_CAP, R_TEST = range(11)
@@ -110,15 +111,15 @@ def tuning(image):
 
 
 class Version(unittest.TestCase):
-    def test_identity_says_version_2_11(self):
+    def test_identity_says_version_2_12(self):
         r = Rig()
-        self.assertIn(b'open705 sub diag O705D1 v2.11, ram ok', bytes(r.sub.console))
+        self.assertIn(b'open705 sub diag O705D1 v2.12, ram ok', bytes(r.sub.console))
         r.run(0xA4)
         img = r.report(0x0D, 0x02)
-        self.assertEqual(bytes(img[i] for i in range(3, 15)), b'O705D1211D01')
+        self.assertEqual(bytes(img[i] for i in range(3, 15)), b'O705D1212D01')
         st, d = r.diag(1)
-        self.assertEqual((st, d[:6], d[6:8]), (0, b'O705D1', b'\x02\x11'))
-        self.assertIn(b'D2.11-O7', IMAGE)
+        self.assertEqual((st, d[:6], d[6:8]), (0, b'O705D1', b'\x02\x12'))
+        self.assertIn(b'D2.12-O7', IMAGE)
 
 
 class StockTuning(unittest.TestCase):
@@ -358,11 +359,11 @@ class Tuning(unittest.TestCase):
     def test_op_status(self):
         r = Op()
         st, d = r.diag(0x34)
-        self.assertEqual((st, len(d), d[0], d[1], struct.unpack('>I', d[3:7])[0]), (0, 23, 0, 0, 0))
+        self.assertEqual((st, len(d), d[0], d[1], struct.unpack('>I', d[3:7])[0]), (0, 24, 0, 0, 0))
         r.pll_init()
         r.freq(433000000, 1)
         st, d = r.diag(0x34)
-        mode, flags, band, hz, lo, word, r22, r20, r18, n = struct.unpack('>BBBIIIHHHH', d)
+        mode, flags, band, hz, lo, word, r22, r20, r18, n = struct.unpack(">BBBIIIHHHH", d[:23])
         self.assertEqual((mode, flags, band, hz, lo, word), (0, 0x0F, 2, 433000000, 472350000, 25162000))
         self.assertEqual((r22, r20, r18, n), (0x8568, 0x3024, 0x9996, 47 + 6))
         r.freq(14100000)
@@ -412,6 +413,122 @@ class Tune(unittest.TestCase):
         self.assertEqual(r.diag(*HOLD)[0], 0)
         self.assertEqual(r.diag(0x15, *struct.pack('>I', 145000000))[0], 0xE3)
         self.assertEqual(take(r.words), [])
+
+
+START_SET = {22: 0x9168, 21: 0x0204, 20: 0x3027, 19: 0xFC00, 18: 0xE2B0, 17: 0x0000}
+
+
+class IfPlan(unittest.TestCase):
+    """2.12: FD 15 with a fifth byte 1 tunes with the centred IF plan (subfw/ifplan.h, reference emu/ifplan.py): the IF of
+    the tuned frequency at 38.85 MHz +- 100 kHz, the middle of the 38.35..39.35 MHz window (SM p.76), instead of anywhere
+    in it (on its edge for a whole MHz). The plan stays for the stock frames (the transmitter's frames) until the next FD 15;
+    FD 15 with four bytes (or the fifth byte 0) = ICOM's plan, and ICOM's main CPU never sends FD 15: stock behaviour."""
+    maxDiff = None
+    WANT = (89800000, 90000000, 95800000, 96000000, 97700000, 145500000, 437000000, 28074000, 50313000, 70154000, 144174000,
+            432174000, 25000000, 29999999, 67199999, 74800000, 95849999, 95850000, 199999999, 400000000, 430000000, 438000000,
+            469999999, 470000000)
+
+    def setUp(self):
+        self.regs = dict(START_SET)
+
+    def tune(self, r, hz, *plan, st_want=0):
+        st, d = r.diag(0x15, *struct.pack('>I', hz), *plan)
+        self.assertEqual(st, st_want, hz)
+        if st: return None
+        r.l.us(5000)
+        word, lo, flags, n = struct.unpack('>IIBB', d)
+        w = take(r.words)
+        for x in w:
+            if 17 <= x >> 16 <= 22: self.regs[x >> 16] = x & 0xFFFF
+        return word, lo, w, fp_words(r.sub)
+
+    def shadow(self): return [self.regs[k] for k in (22, 21, 20, 19, 18, 17)]
+
+    def check(self, hz, word, lo, fp):
+        from fractions import Fraction
+        self.assertEqual((lo, word, fp), (P.lo(hz, 1), P.word(hz, 1), [P.word(hz, 1)]), hz)
+        self.assertLessEqual(abs(lo - hz - P.IF_CENTRE), 100000, hz)            # IF in 38.75..38.95 MHz
+        self.assertEqual(lo - (P.FS - word), hz)                                 # f = LO - IF exactly (receive and transmit)
+        self.assertEqual(self.shadow(), P.registers(lo, 1), hz)
+        d2, _, d1, _ = P.divider(lo)
+        self.assertEqual(P.lo_of_registers(self.shadow(), (d2, d1, 4, 8, 2)), Fraction(lo), hz)   # the LMX2571 gives exactly that LO
+        self.assertTrue(P.VCO_MIN <= lo * d1 * d2 <= P.VCO_MAX, hz)
+
+    def test_centred_lo_word_and_registers(self):
+        r = Op(code=0xA4)
+        shifted = [f for f in range(144000000, 146000000, 10000) if P.lo(f, 1) != (f + 50000) // 100000 * 100000 + P.IF_CENTRE][:4]
+        self.assertTrue(shifted)
+        for hz in self.WANT + tuple(shifted):
+            word, lo, w, fp = self.tune(r, hz, 1)
+            self.check(hz, word, lo, fp)
+        st, d = r.diag(0x34)
+        self.assertEqual((len(d), d[23]), (24, 1))                              # FD 34 byte 23: the plan
+
+    def test_named_frequencies(self):
+        """the stations / signals of the report: IF before (stock) and now"""
+        for hz, stock_if, centred_if in ((90000000, 39350000, 38850000), (96000000, 39350000, 38850000), (97700000, 38650000, 38850000),
+                                         (145500000, 38850000, 38850000), (437000000, 39350000, 38850000), (89800000, 38550000, 38900000)):
+            self.assertEqual((P.if_hz(hz, 0), P.if_hz(hz, 1)), (stock_if, centred_if), hz)
+
+    def test_retune_inside_the_lo_step_is_word_only(self):
+        r = Op(code=0xA4)
+        self.tune(r, 145500000, 1)
+        for hz in (145520000, 145549999, 145450000):
+            word, lo, w, fp = self.tune(r, hz, 1)
+            self.assertEqual((w, lo, fp), ([], 184350000, [hz + P.FS - 184350000]), hz)
+        word, lo, w, fp = self.tune(r, 145550000, 1)                             # the next 100 kHz step: new LO, FCAL
+        self.check(145550000, word, lo, fp)
+        self.assertEqual(w[-1], 0x000043)
+
+    def test_plan_0_four_bytes_and_bad_plan(self):
+        r = Op(code=0xA4)
+        word, lo, w, fp = self.tune(r, 90000000, 1)
+        self.assertEqual(lo, 128850000)
+        word, lo, w, fp = self.tune(r, 90000000, 0)
+        self.assertEqual((word, lo, fp), (25162000, 129350000, [25162000]))
+        self.tune(r, 90000000, 1)
+        word, lo, w, fp = self.tune(r, 90000000)                                 # four bytes: ICOM's plan (old main CPU firmware)
+        self.assertEqual((word, lo), (25162000, 129350000))
+        st, d = r.diag(0x34)
+        self.assertEqual(d[23], 0)
+        self.tune(r, 90000000, 2, st_want=0xE1)
+        self.tune(r, 7074000, 1)                                                 # below 25 MHz: direct sampling, no LO
+        self.assertEqual(self.tune(r, 7074000, 1)[:2], (7074000, 0))
+
+    def test_plan_stays_for_the_stock_frames_and_the_transmit_frequency_is_exact(self):
+        r = Op()                                                                 # mode 0 (FB A1), as the transmitter's key-up
+        r.pll_init()
+        r.freq(145000000)
+        self.tune(r, 437000000, 1)                                               # the receiver's tune
+        for hz, tx in ((437000000, 0), (437000000, 1), (437600000, 1), (145012500, 1), (29600000, 1)):
+            r.freq(hz, tx)
+            st, d = r.diag(0x34)
+            lo, word = struct.unpack('>II', d[7:15])
+            self.assertEqual((lo, word, d[23]), (P.lo(hz, 1), P.word(hz, 1), 1), hz)
+            self.assertEqual(lo - (P.FS - word), hz)
+        r.send(0xFC, 0x0D, 0x03)                                                 # the key-up's PLL start: restart, then the same LO
+        r.l.us(15000)
+        take(r.words)
+        st, d = r.diag(0x34)
+        self.assertEqual(struct.unpack('>II', d[7:15]), (P.lo(29600000, 1), P.word(29600000, 1)))
+        self.tune(r, 437000000)                                                  # FD 15 with four bytes: ICOM's plan again
+        r.freq(437600000, 1)
+        st, d = r.diag(0x34)
+        self.assertEqual(struct.unpack('>II', d[7:15]) + (d[23],), (476350000, 25762000, 0))
+
+    def test_model_over_the_receive_range(self):
+        """emu/ifplan.py alone, every 10 kHz of 25..200 and 400..470 MHz: VCO inside the data sheet's 4300..5376 MHz, IF
+        within 100 kHz of 38.85 MHz, no integer-boundary spur closer than 50 kHz and no 1/2, 1/4, 1/8 one closer than 30 kHz
+        to the carrier (ICOM's application moved its LO only for two such cases: 430 MHz (1/8, 25 kHz) and 438 MHz (integer,
+        39 kHz), stock 0x080029F8), the LO on the 50 kHz grid (exact with the 2 kHz VCO step)"""
+        for a, b in ((25000000, 200000000), (400000000, 470000001)):
+            for hz in range(a, b, 10000):
+                lo = P.lo(hz, 1)
+                self.assertTrue(P.VCO_MIN <= P.vco(hz, 1) <= P.VCO_MAX, hz)
+                self.assertLessEqual(abs(lo - hz - P.IF_CENTRE), 100000, hz)
+                self.assertTrue(P.spur_ok(lo), hz)
+                self.assertEqual(lo % 50000, 0, hz)
+                self.assertEqual(P.word(hz, 0), hz % 1000000 + 25162000)        # (the stock rule, as before)
 
 
 class AutoReport(unittest.TestCase):
