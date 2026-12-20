@@ -388,8 +388,14 @@ int iqw_console(const char *args, char *o, int cap)
         return snprintf_(o, cap, "iqw: gain %u (x %u): %s", g, 1u << (g & 15u), st == O705_OK ? "OK" : st == O705_EINVAL ? "refused: 0..15" : "word not taken");
     }
     if (!strcmp(args, "check")) {
-        W.chk_on = 1;                               /* (the slices run in iqw_poll only: this may be called from anywhere) */
-        return snprintf_(o, cap, "iqw: check: frames %u errors %u (state %s)", W.chk_frames, W.chk_err, state_txt());
+        /* 20261220 (radio, unified v07 session: every first `iqw check` answered "frames 0" while the stream ran - the first call only
+         * armed the consumer, the count came with the next passes): the first call also runs one slice at once (the consoles call
+         * this from the main loop, as iqw_poll), so the answer already counts the frames waiting; later calls report the running count */
+        int first = !W.chk_on;
+        W.chk_on = 1;
+        if (first && W.state == ST_RUN && !tx_rx_busy()) check_run(4);
+        return snprintf_(o, cap, "iqw: check: frames %u errors %u (state %s)%s", W.chk_frames, W.chk_err, state_txt(),
+                         first ? (W.state == ST_RUN ? "; checking every pass from now on" : "; armed: checks once the stream runs") : "");
     }
     if (*args && strcmp(args, "stat")) return snprintf_(o, cap, "iqw: usage: iqw [stat] | open 1|2|3 [gain] [pat] | close | gain 0..15 | check");
     n += snprintf_(o + n, cap - n, "iqw: state %s", state_txt());

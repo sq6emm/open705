@@ -664,12 +664,13 @@ class Machine:
         cpsr = uc.reg_read(UC_ARM_REG_CPSR)
         if not cpsr & 0x20 or cpsr & 0x0600FC00: return
         pc = self.pc & ~1
-        try: back = self.mem(pc - 18, 18)
+        try: back = self.mem(pc - 20, 20)
         except Exception: return
-        hw = lambda a: back[a - (pc - 18)] | back[a - (pc - 18) + 1] << 8
+        hw = lambda a: back[a - (pc - 20)] | back[a - (pc - 20) + 1] << 8
         for p in range(pc - 2, pc - 19, -2):
             h = hw(p)
             if (h & 0xFF00) != 0xBF00 or not h & 0xF: continue
+            if (hw(p - 2) >> 11) in (0x1D, 0x1E, 0x1F): continue     # (the second half of a 32-bit instruction, e.g. b.w ... bfed: not an IT - boot-audio)
             it = h & 0xFF; n = 4 - ((h & 0xF) & -(h & 0xF)).bit_length() + 1      # block length: 4 - trailing zeros of the mask
             a, k = p + 2, 0
             while a < pc and k < n:

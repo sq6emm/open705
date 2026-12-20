@@ -3671,3 +3671,19 @@ other agent's; this goes into the next image).
   fw-ui 14/14, fw-input 13/13, fw-state 7/7, fw-tx 57/57, fw-civ 17/17, fw-wlan 22/22, fw-bt 22/22, fw-apath 4/4, fw-datv 8/8,
   fw-rds 2/2, fw-platform 3/3, fw-time 10/10, fw-iq 10/10, fw-iqw 12/12, fw-digi 35/35, fw-dec 13/13, fw-dvdsp 14/14, fw-dvsim 12/12,
   fw-fdv 13/13, fw-mod 9/9, fw-dec3 6/6, fw-jtty 3/3, fw-aprs 10/10, fw-aprs-host.
+
+## 2026-12-20: fw 20261220v65 - `iqw check` counts at once; boot-audio 10/10 (an emulator false positive of the v56 IT fix)
+
+- `iqw check` answered "frames 0" on the radio (unified v07 session) while the wide stream ran (stat: state RUN, frames = lost, frames
+  waiting 33600 = the full hold of 14 sets): the FIRST call only armed the firmware's consumer, the reads came with the next main loop
+  passes - the session always asked once right after `iqw stat`. Now the first call runs one check slice at once (the consoles run in
+  the main loop) and says "checking every pass from now on"; later calls report the running count. New fw-iqw first_check (the radio's
+  order: open, 1.5 s without a consumer, stat, check -> >= 1024 frames, 0 pattern errors; a second check later counts on).
+- boot-audio 7/10 (probe_tone, boot_then_probe, boot_refusals_and_typing "probe did not return", since v56 - 48ac854 had it too): the
+  probe faulted "undef in uploaded code" at a Thumb `blt.n` in libgcc __aeabi_ldivmod with IT bits in the CPSR. Cause: emu/svcemu.py
+  _it_fix (v56) took the second halfword of a 32-bit `b.w` (0xbfed) for an IT instruction and set an IT state that did not exist.
+  A halfword after a 32-bit prefix (11101 / 11110 / 11111) is no longer taken for an IT; the window reads 20 bytes. boot-audio 10/10;
+  fw-time dcf77 (the real IT case) still passes.
+- Resident 83 %; .fwm 2538784 B.
+- Suites: fw-iqw 13/13, fw-datv 8/8, fw-rds 2/2, fw-boot 11/11, fw-api 8/8, fw-console 6/6, boot-audio 10/10, fw-time 10/10, fw-fdv 13/13,
+  fw-mod 9/9, fw-dvdsp 14/14, fw-digi 35/35.

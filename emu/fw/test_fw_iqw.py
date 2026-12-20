@@ -120,6 +120,26 @@ def pattern_run(mode, secs, bad, step=0.25):
 
 
 @test
+def t_first_check():
+    """20261220 (radio, unified v07 session): the radio's order - `iqw open 1 0 pat`, 1.5 s with no consumer (the ring full, frames
+    counted lost), `iqw stat`, then the FIRST `iqw check`: it already reads and counts the frames waiting (one slice, 1024 frames,
+    0 pattern errors); before, the first call only armed the consumer and answered "frames 0" on the radio every time"""
+    s = session(); bad = []
+    t = con(s, "open 1 0 pat")
+    ok("OK" in t, "open 1 pattern: %s" % t, bad)
+    s.run_for(1.5)
+    st = con(s, "stat")
+    ok("state RUN" in st and (num(st, "waiting") or 0) > 0, "stat before the first check: %s" % st, bad)
+    c = con(s, "check")
+    ok((num(c, "frames") or 0) >= 1024 and num(c, "errors") == 0 and "checking every pass" in c, "the first check: %r" % c, bad)
+    s.run_for(0.5); c2 = con(s, "check")
+    ok((num(c2, "frames") or 0) > (num(c, "frames") or 0) and num(c2, "errors") == 0, "the second check: %r" % c2, bad)
+    con(s, "close")
+    tb.common(s, bad)
+    return dict(passed=not bad, bad=bad, first=c, second=c2)
+
+
+@test
 def t_pattern_m3():
     """the accept run of the path: mode 3 (384 kS/s, 8 + 8 bit, two lines), the FPGA's counter pattern, IQW_SECS (120) virtual
     seconds with a consumer every 250 ms (`iqw check` = iqw_read + the counter test): every sample in order (0 pattern errors), 0 lost,
