@@ -12,15 +12,17 @@ EEP_WRITE_ENABLE ?= 0
 # TX_BUILD = 1: the transmitter (M2, rtcore/tx.c + the 1 kHz tick) and the transmit pair OWN18T + 25S (25Q until 20261217v03; 25S from 20261217v09, 25O until 20261216v06, 25M until 20261216v04, 25K until 20261216v01, 25I until 20261215v06, 25G until 20261215v05, 25E until 20261215v03, 25C until 20261215v02, 25A until 20261215v01, 23Y until v22, 23W until v21, 23U until v20, 23S until v19, 23Q until v18, 23O until v17, 23K until v15, 23J until v11) built in; 0 = M1 behaviour
 TX_BUILD ?= 1
 TOP   := main.c
-RT    := rtcore/plat.c rtcore/log.c rtcore/boot.c rtcore/fault.c rtcore/power.c rtcore/hmi.c rtcore/sd.c rtcore/prshim.c rtcore/rtcore.c rtcore/rx.c rtcore/rfpath.c rtcore/cal.c rtcore/images.c rtcore/drvglue.c rtcore/eepcfg.c rtcore/console.c rtcore/usbcon.c rtcore/panel.c rtcore/cw.c rtcore/cw_keyer.c rtcore/tx.c rtcore/tx_tab.c rtcore/tick.c
+RT    := rtcore/plat.c rtcore/log.c rtcore/boot.c rtcore/fault.c rtcore/power.c rtcore/hmi.c rtcore/sd.c rtcore/prshim.c rtcore/rtcore.c rtcore/rx.c rtcore/rfpath.c rtcore/cal.c rtcore/images.c rtcore/drvglue.c rtcore/eepcfg.c rtcore/console.c rtcore/usbcon.c rtcore/panel.c rtcore/cw.c rtcore/cw_keyer.c rtcore/tx.c rtcore/tx_tab.c rtcore/tick.c rtcore/dvdsp.c
 APP   := app/home.c app/gfx.c app/fmt.c app/aa.c app/font.c app/meter.c app/lay.c app/view.c app/input.c app/menu.c app/radio.c
 API   := api/ring.c api/api.c
 DRV   := ../drivers/subcpu.c ../drivers/dspfpga.c ../drivers/ifdsp.c ../drivers/bootimg.c ../drivers/rf_bus.c ../drivers/i2c.c ../drivers/dsp_link_inc.c ../drivers/dsp_aud_inc.c
 SVC   := ../bootloader/core/util.c ../bootloader/core/sdhi.c ../bootloader/core/diskio.c ../bootloader/core/fatfs/ff.c ../bootloader/core/fatfs/ffunicode.c ../bootloader/core/sha256.c ../installer/inflate.c
 PRB   := ../probes/common/lcd.c ../probes/common/rails.c ../probes/panel/touch.c
 # M3 (docs/M3_PLAN.md WP0): IQ stream, UTC, MMU (soft-float rtcore); main/firmware/dg glue + main/digi/ library built softfp + NEON (rules at the end)
-RT    += rtcore/iq.c rtcore/utc.c rtcore/mmu.c
-APP   += app/dgview.c app/timesync.c app/xvtr.c app/cwview.c app/pmr.c   # (20261219: pmr.c the PMR446 screen, FM tones) (20261219: cwview.c the CW skimmer rows)
+RT    += rtcore/iq.c rtcore/iqw.c rtcore/datv.c rtcore/utc.c rtcore/mmu.c
+# 20261219 (docs/DATV_VIDEO.md): the DATV picture player + the deflate decoder of the video module (main/h264/h264.mk: the module, the coroutine)
+RT    += rtcore/vplay.c   # (20261220: the decoder is module H264 - its own deflate unpacker rtcore/inflate.c is gone: the module manager unpacks it)
+APP   += app/dgview.c app/timesync.c app/xvtr.c app/cwview.c app/pmr.c app/datvview.c   # (20261219: pmr.c the PMR446 screen, FM tones; cwview.c the CW skimmer rows; 20261220: datvview.c DATV)
 # M4 (docs/M4_PLAN.md, rtcore/ext.h): external API sessions + lease + TX ownership, CI-V engine (the USB composite: usbcon.c / usbcdc.c)
 RT    += rtcore/extport.c rtcore/civ.c rtcore/usbcdc.c
 # API 0.9 (20261218): split, RIT / dTX, XFC - the VFO pair beside the receiver (docs/API.md 19)
@@ -37,8 +39,8 @@ RT    += rtcore/spot.c rtcore/rbn.c rtcore/tone.c          # (20261219: rbn.c th
 RT    += rtcore/imgsave.c
 # 20261219: the module manager (docs/MODULES.md): loadable modules from the module directory in the flash (main/modules)
 RT    += rtcore/mod.c
-# 20261218 (API 0.9 + 20261218): the transmit sample stream (CPU samples -> DCR_PLAY -> the IF-DSP's modulator: APRS, D-PRS, FreeDV) and
-# rtcore/apath.c, the PCM paths of rtcore/apath.h (20261219 merge: the real TX path replaces FreeDV's apath_stub.c; RX play / mute still no-ops)
+# 20261219v12: the transmit sample stream (CPU samples -> DCR_PLAY -> the IF-DSP modulator; the APRS branch 15f22c8) + the CPU audio paths of
+# rtcore/apath.h (FreeDV: microphone -> CPU over DCX_REC, CPU -> speaker over DCR_PLAY in receive; IF-DSP 27A words 7E 0C / 7E 0D)
 RT    += rtcore/txa.c rtcore/apath.c
 # 20261218: FreeDV (docs/FREEDV.md): the screen app/fdview.c, the glue main/firmware/fdv; the engine + codec2 are module FDV
 APP   += app/fdview.c
@@ -52,6 +54,12 @@ DGOBJS += $(B)/dg/aprs_modem.o $(B)/dg/aprs_parse.o $(B)/dg/aprs_db.o $(B)/dg/ap
 DGOBJS += $(B)/dg/dg_dec.o $(B)/dg/dg_dec_util.o $(patsubst dg/%.c,$(B)/dg/%.o,$(wildcard dg/dec_*.c))
 # 20261218: the own stream decoders of the DIGI screen (dg/dgx.h: RTTY, NAVTEX, ACARS, PSK31, SSTV)
 DGOBJS += $(B)/dg/dgx.o $(B)/dg/dgx_fsk.o $(B)/dg/dgx_rtty.o $(B)/dg/dgx_navtex.o $(B)/dg/dgx_acars.o $(B)/dg/dgx_psk.o $(B)/dg/dgx_img.o $(B)/dg/dgx_sstv.o $(B)/dg/dgx_wefax.o
+DATV_OBJS := $(B)/datv/dvbs_rx.o $(B)/datv/dvbs_fec.o $(B)/datv/ts.o     # main/datv: the DVB-S receiver (rule below, beside the digi library)
+# 20261219 (docs/DATV_VIDEO.md): the coroutine the DATV decoder runs in (VCORO_OBJS); the decoder itself is module H264 since 20261220 (main/modules/h264)
+.DEFAULT_GOAL := all
+H264_DIR := ../h264
+include ../h264/h264.mk
+DGOBJS += $(B)/dg/dg_rds.o     # 20261218v33: the RDS decoder (WFM)
 FDVOBJS := $(B)/fdv/fdv.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(B)/mod_manifest.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
@@ -72,8 +80,8 @@ $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h)
 $(B)/start.o: start.S
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
-$(B)/fw.elf: $(OBJS) $(DGOBJS) $(FDVOBJS) $(B)/libdigi.a link.ld
-	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(FDVOBJS) $(B)/libdigi.a -lgcc
+$(B)/fw.elf: $(OBJS) $(DGOBJS) $(FDVOBJS) $(DATV_OBJS) $(VCORO_OBJS) $(B)/libdigi.a link.ld
+	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(FDVOBJS) $(DATV_OBJS) $(VCORO_OBJS) $(B)/libdigi.a -lgcc
 $(B)/fw.bin: $(B)/fw.elf
 	$(CROSS)objcopy -O binary $< $@
 	$(CROSS)size $<
@@ -84,7 +92,7 @@ clean:
 # the built-in images (main/firmware/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
 imgcheck:
 	@python3 images/imgcheck.py
-$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN18T.RBF images/O705RX25S.LDR
+$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN22AT.RBF images/O705RX27A.LDR images/O705DV13.BIN
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
 .PHONY: imgcheck
@@ -101,6 +109,9 @@ $(B)/font.o: ../../build/fonts_fw/ui_fonts.h
 # MMU = 0: the MMU / D-cache stay off (rtcore/mmu.c never switches them on) - the fallback build
 MMU ?= 1
 CFLAGS += -Idg -Ifdv -DMMU_ENABLE=$(MMU)
+# 20261219v07: the FPGA image store of main/drivers/dspfpga.c sized for this firmware's own images (OWN22AT 396 896 bytes; stock streams 512 KiB):
+# -64 KiB BSS (BSS was 90.3 % with the merged features)
+CFLAGS += -DMB_FPGA_MAX=0x70000u
 DIGIBASE := -mcpu=cortex-a9 -marm -mno-unaligned-access -g -ffreestanding -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections \
           -mfpu=neon-vfpv3 -mfloat-abi=softfp -O2 -fbuiltin -fno-math-errno -ffp-contract=off -std=gnu11 \
           -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Wno-unused-function -Wno-unused-parameter
@@ -124,6 +135,9 @@ $(B)/digi/ft8/%.o: ../digi/src/owner/ft8/ft8/%.c
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIFLAGS) $(DIGIOWNW) -include ../digi/src/owner/ft8/ft8_port.h -c $< -o $@
 $(B)/digi/ft8/ft8_port.o: ../digi/src/owner/ft8/ft8_port.c
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIFLAGS) $(DIGIOWNW) -include ../digi/src/owner/ft8/ft8_port.h -c $< -o $@
+# main/datv: the DVB-S receiver (rtcore/datv.c feeds it from the wide IQ stream), built like the digi library (NEON, softfp)
+$(DATV_OBJS): $(B)/datv/%.o: ../datv/%.c ../datv/dvbs.h ../datv/ts.h
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(DIGIBASE) -isystem ../digi/tools/arm_compat -I../datv -c $< -o $@
 $(B)/libdigi.a: $(DIGI_OBJS)
 	@rm -f $@; $(CROSS)ar rcs $@ $^
 $(DGOBJS): $(B)/dg/%.o: dg/%.c $(wildcard dg/*.h api/*.h ../digi/include/*.h)

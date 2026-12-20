@@ -360,6 +360,9 @@ There is no TDM and no MCLK-clocked fast link.
   The FIR's second rail smooths the CORDIC magnitude: level byte = clamp(16 log2|z| - 112) with a
   4-bit mantissa (0.376 dB per step) [G scale; the DSP flags level/255 < 0.998]. No de-emphasis
   (the DSP's FUN_sw_0012bdd9 filters the audio; whether that is the de-emphasis is not known).
+- **RDS** (OWN19, 2026-12-18, `wfm_rx.v` rd_*): the discriminator output (MPX) x exp(-j 2 pi 19 n / 128) (57 kHz; table
+  `rds_lut.hex`, product >>> 17), FIR 256 /8 (`coef_rd.hex`, 2.5 / 8 kHz) x 2^8 -> 48 kS/s complex 24 bit. While opcode 22 byte 2
+  is 0x0F (WFM) `ic705_core.v` sends it on DFR_RXIF instead of the receiver IQ (status nibbles unchanged). `docs/WFM_RDS.md`.
 - **TX** (`dsp_links.v` -> `duc.v`): 48 kS/s complex baseband, 24-bit in bits 31..8 (the ISR
   writes x 0.99 x 2^31 masked to 0xFFFFFF00 [C]). Full scale: Icom's FM key-down carrier has L and
   R at -15 dBFS each, |z| = 0.25 [C by run], so the DUC takes sat18(in >>> 4): |z| = 0.25 of the

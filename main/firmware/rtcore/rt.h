@@ -85,6 +85,10 @@ extern uint32_t rt_cmds, rt_bad, rt_acks, rt_ev_drops;
 #define RX_HZ_MAX 470000000u
 int  rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail);   /* the receive commands of o705api.h: an O705_* status */
 int  rx_running(void);
+int  rx_fpga_word(uint32_t w);              /* 20261219v02: AD / AE words for the FPGA's DV boot buffer through the receive link; 0 = sent */
+int  dvdsp_console(const char *a, char *o, int cap);   /* 20261219v02: the DV-DSP coprocessor, phase 1 (dvdsp.c, docs/DVDSP.md) */
+void dvdsp_poll(void);
+int  dvdsp_state(void);
 int  rx_sub_version(void);       /* 20261218v13: the open sub firmware version, cached (rx.c) */
 unsigned rx_if_plan(void);      /* 20261219v13: the first-LO plan the sub-CPU tunes with (sub/subfw/ifplan.h IFP_*; rx.c) */
 int  rx_sub_tune_args(uint32_t hz, uint8_t a[5]);   /* 20261219v13: the FD 15 arguments for hz (4 or 5 bytes: with the plan from 2.12) */
@@ -201,11 +205,48 @@ int  utc_console(const char *args, char *o, int cap);
 /* mmu.c (WP1): flat map + D-cache, enabled once after confirm() (MMU=0 build: never) */
 void mmu_after_confirm(void);
 int  mmu_on(void);
+void mmu_sync_code(uint32_t a, uint32_t n);  /* 20261219: after writing code to RAM (rtcore/vplay.c) */
 /* plat.c (WP1): free-running microseconds, wraps at 2^32 (digi_set_clock) */
 uint32_t rt_us_now(void);
 /* M3-B (WP2): rx.c <-> iq.c / utc.c */
 int  rx_iq_word(uint32_t w);                /* 7E 00 / 7E 01 / 7E 03 to the IF-DSP through the receive guard: an O705_* status */
+int  rx_wide_word(uint32_t w);              /* wide IQ: AB mm gg oo to the FPGA / IF-DSP through the receive guard (never AC = transmit) */
+extern int rx_wide_iq;                      /* wide IQ stream on: the FPGA scope links carry samples, spans 4..8 refused */
+void iqw_init(void);                        /* rtcore/iqw.c (docs/BANDWIDTH.md): the wide IQ stream 96 / 192 / 384 kS/s */
+int  iqw_open(unsigned mode, unsigned gain, unsigned pat);   /* mode 1..3, gain 2^0..2^15, pat 1 = the FPGA's counter pattern: an O705_* status */
+int  iqw_close(void);
+int  iqw_gain(unsigned gain);
+int  iqw_is_open(void);
+unsigned iqw_read(uint32_t *dst, unsigned max_frames);   /* whole 48 kHz frames (2 or 4 words each), oldest first: the count */
+void iqw_poll(void);
+void iqw_rx_stopped(void);
+void iqw_safe(void);
+int  iqw_console(const char *args, char *o, int cap);
+int  iq_is_open(void);                      /* iq.c: the 12 kS/s stream is wanted */
+void datv_poll(void);                       /* rtcore/datv.c: DVB-S receive on the wide IQ stream (a slice of work per call) */
+int  datv_open(uint32_t symrate, unsigned rate);   /* rate 0..4 = 1/2 .. 7/8, 5 = search */
+int  datv_close(void);
+int  datv_console(const char *args, char *o, int cap);
+struct o705_datv;
+void datv_status(struct o705_datv *d);       /* 20261219: the receiver part of api_datv_get */
+void vplay_poll(void);                       /* rtcore/vplay.c (docs/DATV_VIDEO.md): the DATV picture player, a coroutine slice per call */
+int  vplay_open(void);
+void vplay_close(void);
+int  vplay_arena_busy(void);                 /* 1 while the player holds the decoder arena (dg_start refuses) */
+int  vplay_console(const char *args, char *o, int cap);
 void iq_rx_stopped(void);                   /* rx.c stop(): the SSIF5 DMA off (rx_restart keeps the stream wanted) */
 void iq_rx_started(void);                   /* rx.c start() done: 7E 01 02 00 again when the stream is open, epoch + 1 */
 int  utc_setting(const char *kv, int put, char *out, int cap);   /* utc_off=<minutes> (RAM): 1 handled, -status refused, 0 not this key */
+/* 20261219v12: the CPU audio paths (rtcore/apath.c, apath.h; IF-DSP 27A words 7E 0C / 7E 0D, dsp/CONTRACT.md 7.2) */
+int  rx_ap_word(uint32_t w);                /* 7E 0C / 7E 0D through the receive guard (receive only): an O705_* status */
+int  tx_ap_word(uint32_t w);                /* 7E 0C / 7E 0D while the transmitter holds the IF-DSP: 0 = sent */
+void apath_rx_started(void);                /* rx.c start() done: the 7E 0D state (mute) again */
+void apath_cap_reset(void);                 /* ask the IF-DSP for the paths again (tests)  */
+void apath_poll(void);                      /* main loop: the receive playback's idle stop, the words after a transmission */
+void apath_key_end(void);                   /* txa.c txa_key(0): the transmission's stream stopped */
+void apath_rx_fill(uint32_t *frames, uint32_t n);   /* txa.c: n DCR_PLAY frames of the receive playback (L = sample << 16, R = 0) */
+int  txa_play_start(void);                  /* txa.c: SSIF0 transmit in receive for the playback (0 = running) */
+void txa_play_stop(void);
+int  txa_play_running(void);
+int  apath_describe(char *o, int cap);
 #endif

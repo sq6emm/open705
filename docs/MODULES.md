@@ -16,6 +16,9 @@ Modules of this build (`sizecheck` prints this table):
 |---|---|---|---|---|---|---|
 | `CWNN` | neural CW reader + its 253 KB int8 weights (main/modules/cwnn) | 281 864 | 254 761 | 280 K | 182 | ~294 ms |
 | `FDV` | FreeDV 700D / 700E / 1600: codec2 1.3.0 port + engine (main/modules/fdv) | 219 612 | 168 318 | 216 K | 445 | ~200 ms |
+| `JS8` | JS8 decoder core (main/modules/js8) | 95 112 | 63 646 | 100 K | 184 | ~83 ms |
+| `JTTY` | JTTY decoder core (main/modules/jtty) | 32 792 | 22 409 | 36 K | 154 | ~33 ms |
+| `H264` | DATV video: the vendored FFmpeg 7.1.3 H.264 subset + vdec / vdraw / vlibc (main/modules/h264, main/h264; 20261220) | 560 084 | 286 848 | 612 K | 4307 | - |
 | `MODTEST` | the module system's test module | 696 | 546 | 4 K | 22 | 5 ms |
 | `MODDEP` | dependency test (needs MODTEST) | 216 | 211 | 4 K | 4 | - |
 
@@ -207,7 +210,7 @@ time (e.g. `cwnn_cfg_t.on_result = digi_queue_put`), never symbols.
    the pointer). Never cache the pointer across a stop; never call the module from an interrupt or the TX path.
 5. **Faults**: the feature needs its own guarded poll (as `dg_poll_guarded` / `fdv_poll_guarded` with a recover function in
    fault.c) so that a fault inside it returns to the main loop; `mod_fault_note` already marks the module.
-6. **H.264 (DATV branch)**: `vdm` is already a module in spirit (separately linked at VDM_BASE, deflated, own hooks table).
+6. **H.264 (DATV branch) - DONE 20261220 (v64)**: module `H264` (main/modules/h264: module.mk over main/h264/h264.mk's lists and flags, h264_mod.c the table, h264_rt.c its own run-time because vlibc has memcpy & co.; modules.mk got `.S` sources and `MOD_<m>_RT`; ffmpeg's asm.S `movrel` uses `ldr =` in a module, -DO705_MOD). vplay.c: `mod_get("H264")` in the coroutine (it waits while mod_poll loads), `mod_put` at the close; the decoder heap is the whole decoder arena after the stack (~2.0 MB, was 1.4 MB). Original plan: `vdm` is already a module in spirit (separately linked at VDM_BASE, deflated, own hooks table).
    Convert: link `vdm` with main/modules/mod.ld at 0 + `-q` instead of the fixed VDM_BASE, put the `vdm_api_t` hooks in the
    export table / `init`, drop vdmdata.S + zpack.py (the directory carries it), and replace vplay.c `load()` by
    `mod_get("H264")`. Its ~560 KB fit the arena alone (960 K); with CWNN + FDV loaded it does not - the DATV screen should

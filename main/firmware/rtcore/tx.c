@@ -117,8 +117,8 @@ static const uint16_t thml_level[5] = { 0, 371, 531, 598, 1023 };
  * keyed unless `tx mon on`; `tx refresh <ms>` moves the word-00 refresh (RAM, for the bench) */
 uint8_t tx_mon_keyed;                       /* v05: 0 = no monitor batch while keyed (default; global: the tests turn it on) */
 static uint32_t dsp_ms = DSP_MS;            /* v05: the word-00 refresh period (50 .. 600 ms; < DSP_DEAD) */
-#define FPGA_T_CRC 0x1B367EA5u
-#define DSP_T_CRC  0x1F87ABE6u              /* (20261219 merge: 25U kept - 25Y, 25U + the receive tone squelch, held back for the unified IF-DSP image) 20261218v17: IF-DSP 25U (25S + the 0x18 codec board variant); 20261218v13: IF-DSP 25S (FM atan2 + 300 Hz high-pass; c07758f4 20261217v09) (25Q e6370b05 until 20261217v03, 25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
+#define FPGA_T_CRC 0x9565D86Du              /* 20261219v07: FPGA OWN22AT (RDS + wide IQ + DV boot buffer); OWN19T de6d816b until 20261218v48; 20261218v33: FPGA OWN19T (OWN18T + RDS in WFM); OWN18T 1b367ea5 until v31 */
+#define DSP_T_CRC  0x5891B3D8u              /* 20261219v12: IF-DSP 27A (25W + apath.inc); 25W c6861a06 until 20261219v11; 20261219v07: IF-DSP 25W (25U + wide.inc + tone squelch); 25U 1f87abe6 until 20261218v48; 20261218v17: IF-DSP 25U (25S + the 0x18 codec board variant); 20261218v13: IF-DSP 25S (FM atan2 + 300 Hz high-pass; c07758f4 20261217v09) (25Q e6370b05 until 20261217v03, 25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
 #define W_RX  0x00400902u
 #define W_TX2 0x00800902u
 #define W_TX3 0x00800912u
@@ -991,7 +991,7 @@ static int ready(char *why, int cap)        /* the checks before arming and befo
     if (S.capblk) { snprintf_(why, cap, "TX blocked: transverter profile power limit 0"); return O705_TXR_BAND; }   /* 20261219: txcapx=block, every source */
     if (!rx_running() || !ifd_alive()) { snprintf_(why, cap, "the receiver is not running"); return O705_TXR_STATE; }
     { int pg = pmr_gate(vfo_tx_hz(), why, cap); if (pg) return pg; }          /* 20261218: PMR446 blocked unless txpmr=1 (pmr_gate above) */
-    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN18T + 25U", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
+    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN22AT + 27A", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
     if (!hmi_sub_ok || sub_link_dead() || sub_fw_open != 1 || rx_sub_version() < SUB_OPEN_V2) {     /* 20261218v13: cached (rx.c) */ snprintf_(why, cap, "the sub-CPU is not the open firmware 2.00 or later"); return O705_TXR_SUBCPU; }
     caps = rx_caps_bits();
     if (caps >= 0 && !(caps & 2)) { snprintf_(why, cap, "the IF-DSP reports no transmit (7E 00 caps %04x)", (unsigned)caps); return O705_TXR_DSP; }
@@ -1651,6 +1651,14 @@ int tx_stream_join(void)
     txa_key(1);
     log_printf("tx: the CPU's transmit stream is the source from now on (%08x)", sw);
     return 1;
+}
+/* 20261219v12 (apath.c): 1 = a voice transmission is keyed and not un-keying (the CPU audio paths may join it) */
+int tx_voice_keyed(void) { return X.hw == HW_KEYED && !X.unkeying && X.voice; }
+/* 20261219v12 (apath.c): a 7E 0C / 7E 0D word while the transmitter holds the IF-DSP (the receive guard rx_allowed admits both); 0 = sent */
+int tx_ap_word(uint32_t w)
+{
+    if (X.hw == HW_IDLE || ((w >> 16) != 0x7E0Cu && (w >> 16) != 0x7E0Du) || !rx_allowed(w)) return -1;
+    return put(w);
 }
 void tx_vfo_note(void) { if (X.hw != HW_KEYED && txflags(vfo_tx_hz()) != X.sent_flags) X.dirty = 1; }
 void tx_rx_note(uint16_t type, const uint8_t *p, int status)
@@ -2439,6 +2447,8 @@ int tx_bt_active(void) { return 0; }
 int tx_bt_describe(char *o, int cap) { return snprintf_(o, cap, "PTT: no transmitter in this build"); }
 int tx_rx_busy(void) { return 0; }
 int tx_stream_join(void) { return 0; }
+int tx_ap_word(uint32_t w) { (void)w; return -1; }
+int tx_voice_keyed(void) { return 0; }
 void tx_vfo_note(void) { }
 void tx_rx_note(uint16_t type, const uint8_t *p, int status) { (void)type; (void)p; (void)status; }
 int tx_setting(const char *kv, int put_, char *out, int cap) { (void)put_; (void)out; (void)cap; return !strncmp(kv, "txenable", 8) ? -O705_EDENIED : 0; }

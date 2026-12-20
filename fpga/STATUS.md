@@ -437,6 +437,87 @@ DC-DC default `A7 55 38 15` (DCCLK1 = clk / 56: no harmonic in 160..12 m or CB, 
 docs/BIRDIES.md 4). OWN18 047e888d (370 173 B), OWN18T 618af177 (386 152 B); timing met, pin check
 PASS, suite green. VHF SINAD analysis and measurement plan: docs/VHF_SINAD.md.
 
+## OWN19T (2026-12-18, VERSION 0x46441208): the RDS baseband on DFR_RXIF in WFM
+
+`wfm_rx.v` mixes the MPX with 57 kHz and decimates it (FIR 256 /8) to 48 kS/s complex; `ic705_core.v` sends it on DFR_RXIF while the
+demodulator byte (opcode 22) is 0x0F. Model `ic705model.wfm_rds`, tests `sim/test_chains.py` (bit-exact) and `sim/test_rds.py` (top).
+Built only as the transmit image (`IC705_TX=1 quartus/build.sh`): OWN19T de6d816b, 391 842 B, 23 150 LE (94 %), 84 multipliers,
+265 504 memory bits, timing met, pin check PASS. Not run on a radio yet. `docs/WFM_RDS.md`, `docs/DAB_FEASIBILITY.md`.
+
+## OWN20W / OWN20WT (2026-12-19, VERSION 0x46441308): OWN19 (RDS) + wide IQ - never loaded on a radio
+
+The RDS change above merged with the wide IQ work (`docs/BANDWIDTH.md` 5.1):
+- wide IQ receive, word `AB mm gg oo`: the scope DDC + `wide_rx.v`, 96 / 192 / 384 kS/s continuous on DFR_SCIF / DFR_WFM;
+- wide transmit samples, word `AC 01 gg 3C` (3C is a key: any other AC word switches the path off): 192 kS/s 8 + 8 bit on
+  DFX_TXIF, FIR x4 + CIC5 x84 in `duc.v`;
+- the receiver gain stage (`rxg`: shift, then the -5 dB multiplier) in two clocks instead of one. It was the critical path:
+  with both changes in the device (98 %) five fitter seeds missed timing by 0.2..1.2 ns there. Same values on DFR_RXIF, one
+  clock later.
+
+After reset the behaviour is OWN19's (every earlier suite passes, `sim/run_all.sh` incl. `test_rds.py` and `test_wide.py`).
+
+| Image | Bytes | CRC-32 | Logic | Setup / hold slack (slow 100 C) |
+|---|---|---|---|---|
+| OWN20W | 383 003 | 30a0ce22 | 22 606 LE (92 %) | +1.442 / +0.224 ns |
+| OWN20WT (IC705_TX) | 406 267 | 29ad8f59 | 23 986 LE (97 %), 94 / 132 multipliers, 284 512 memory bits (47 %) | +0.408 / +0.212 ns |
+
+LE budget of the transmit image: OWN18T 22 602; + RDS 23 150 (the WFM / RDS branch's figure); + wide IQ alone 23 930;
+both 23 986 (638 LE free). Pin check PASS. Copies: `main/firmware/images/OWN20W.RBF` / `OWN20WT.RBF` (MANIFEST; not built
+in). Build: `fpga/quartus/build.sh`, `IC705_TX=1 fpga/quartus/build.sh` (`QSEED=n` for another fitter seed).
+## OWN21E (2026-12-19, VERSION 0x46441608): DV-DSP boot buffer, addressed words, SPI diagnostics
+
+After radio run 1 (docs/DVDSP.md 7.0): `AC 0a aa dd` = one byte at its own address (a word repeated by the receive link's
+resend insurance is harmless; OWN21D's auto-incrementing `AC d0 d1 d2` was not); debug words 50..59 (bytes sent, address sum,
+first / second / last SPI frame header, RBT_CS_DV falls / frames, written count + sum, state, last address, RBT_CK_DV edges).
+OWN21E 743e58e1 (390 107 B): 23 209 LE (94 %, +607 against OWN18T), 36 / 66 M9K, timing met (clk64 setup 1.92 ns, hold
+0.23 ns), pin check PASS; `sim/test_dvboot.py` 18 / 18.
+
+## OWN21D (2026-12-19, VERSION 0x46441508): DV-DSP boot buffer (TX image)
+
+`rtl/dvboot.v` (docs/DVDSP.md 3): the C5517 boots from a 4 KiB buffer the CPU fills with our words `AB 0f aa aa` /
+`AC d0 d1 d2` (strict commit), answered like a serial flash on RBT_*_DV (READ 03 / FAST READ 0B / RDSR 05, clocked by
+RBT_CK_DV itself, M9K instantiated under IC705_SYNTH). **Route 3 no longer connects IC553 to the C5517** (boot_ctrl.v): ICOM's
+DV program cannot reach it. Debug words 56..58. `quartus/build.sh` takes `IC705_TX=1` for the TX image; `.sdc` clock
+`rbt_ck_dv` 20 MHz.
+OWN21D 74d1e4ca (390 193 B) = OWN18T (1b367ea5, rebuilt bit-identical from HEAD as the baseline) + this: **23 027 LE
+(94 %) against 22 602 (92 %): +425 LE, +4 M9K (36 / 66), +32 768 memory bits**; timing met (clk64 setup slack 1.52 ns,
+rbt_ck_dv 13.8 ns), pin check PASS. `sim/test_dvboot.py` 17 / 17, `sim/run_all.sh` all PASS. Merge note: OWN19T (RDS) and
+OWN20W (wide IQ, 97 % LE) touch the same version word and need a refit with this module; the buffer could shrink to 2 KiB
+(`P_DVB_AW` 11, 2 M9K) if M9K become short - the phase-1 program is 2702 bytes.
+
+## OWN22A / OWN22AT (2026-12-19, VERSION 0x46441708): ONE image - RDS + wide IQ + the DV-DSP boot buffer
+
+The session image of fw 20261219v07 (`docs/RADIO_SESSION_FPGA.md`): OWN20WT (OWN19 RDS in WFM + wide IQ receive / transmit
+samples) merged with OWN21E's `dvboot.v`. Changes besides the merge:
+- **The DV boot buffer's words moved from `AB` / `AC` to `AD` / `AE`** (`P_DVB_OPCODE` / `P_DVB_DATA`): OWN20W and OWN21E had
+  both claimed AB / AC (wide IQ receive / transmit samples there). `rtcore/dvdsp.c`, `rx.c` (allow-list, `rx_fpga_word`),
+  `sim/tb_dvboot.sv`, `emu/fw/test_fw_dvdsp.py` follow. Same format otherwise (`AD 0f 00 00`, `AE 0a aa dd`).
+- **`cic_var.v` (the scope's variable CIC, 5 621 LE / 4 800 registers in the merged fit)**: its two rings (integrators and
+  combs, 2 x 20 x 102 bits) lost their synchronous clear, so Quartus maps them to M9K shift registers (altshift_taps; 50 of 66 M9K in all);
+  the clear is carried by a valid bit per entry (an entry not written since the clear reads 0, as the zeroed register did).
+  Bit-exact (`test_scope_wide.py`, `test_top.py`, `test_chains.py` unchanged and green).
+- Two clk64 critical paths of the 99 % fit cut: `cic_var` output (shift -> round -> clamp) gets one more register (the scope
+  frame comes one clock later; values unchanged); `wfm_rx` RDS mixer: the negation of the Q product moved from the multiply
+  stage into the rounding (`mq = (65536 - ps) >>> 17`, bit for bit the old `(-ps + 65536) >>> 17`).
+- The DV buffer stays 4 KiB (4 M9K): program 1.2 (`O705DV12.BIN`) is 2 874 bytes, more than the 2 KiB once proposed; LE, not
+  M9K, was the limit.
+
+Before these changes the plain merge fitted at **24 476 LE (99.4 %)**, setup slack +0.344 ns with the default seed, but
+seeds 2 / 3 / 4 missed timing (-0.783 / -0.154 / -0.114 ns at cic_var `ts -> i_out` and wfm_rx `rd_lut -> ps`). After:
+
+| Image | Seed | Bytes | CRC-32 | Logic | M9K | clk64 setup / hold slack (slow 100 C) | worst hold (fast -40 C) |
+|---|---|---|---|---|---|---|---|
+| OWN22AT (IC705_TX) | default | 396 896 | 9565d86d | 21 495 LE (87 %) | 50 / 66 | +2.362 / +0.217 ns | +0.184 ns |
+| OWN22AT | 2 | | | 21 508 LE | 50 / 66 | +1.872 / +0.259 ns | +0.217 ns |
+| OWN22AT | 3 | | | 21 514 LE | 50 / 66 | +2.213 / +0.287 ns | +0.235 ns |
+| OWN22AT | 4 | | | 21 525 LE | 50 / 66 | +2.101 / +0.293 ns | +0.239 ns |
+| OWN22A (receive only) | default | 376 140 | 7a5eb902 | 19 363 LE (79 %) | 44 / 66 | +1.882 / +0.295 ns | |
+
+All: 94 / 132 multipliers (TX), adc_dco setup >= +2.13 ns, rbt_ck_dv >= +12.1 ns, dspck >= +28.4 ns, pin check PASS (66 checks
++ self-test 19 / 19). The released file is the default seed (`main/firmware/images/OWN22AT.RBF`, built into fw 20261219v07;
+`OWN22A.RBF` not built in). `sim/run_all.sh`: 14 suites, 361 checks, all PASS (incl. test_wide 41, test_dvboot 18, test_rds 6,
+test_top 46, test_link 57). Never loaded on a radio before the 2026-12-19 session.
+
 ## Modules (`rtl/`)
 
 | File | What |
@@ -452,6 +533,7 @@ PASS, suite green. VHF SINAD analysis and measurement plan: docs/VHF_SINAD.md.
 | `cic_var.v` | serial CIC10 with run-time decimation D and shift ROM |
 | `scope_ddc.v` | scope DDC: NCO (FP + offset) -> CIC5 /21 -> CIC10 /D |
 | `scope_link.v` | scope burst/stream sender with trigger and filler pairs, 2048 FIFO |
+| `wide_rx.v` | wide IQ receive (OWN19): FIR /2 behind the scope DDC, gain, 16 / 8 bit packing, preamble, test pattern |
 | `fm_disc.v` | serial CORDIC phase discriminator + magnitude |
 | `wfm_rx.v` | wide-FM receiver: discriminator, 15 kHz audio FIR /8, level byte |
 | `fir_int.v` | polyphase interpolating FIR x8 (TX) |
@@ -464,7 +546,8 @@ PASS, suite green. VHF SINAD analysis and measurement plan: docs/VHF_SINAD.md.
 | `dcsync.v` | DC-DC sync outputs DCCLK1_P/N, DCCLK2_P/N: static low after reset; clock (divider inside each converter's range), high or low by command word 0xA7 |
 | `mclk_gen.v` | MCLK 12.288 MHz = clk_sys x 4/21 (ALTPLL in synthesis, divider in sim) |
 | `dsp_links.v` | I2S frames DFR_RXIF / DFR_SCIF / DFR_WFM out, DFX_TXIF in |
-| `boot_ctrl.v` | SPI router for the DSP boots (CPU-selected mode) + AD9266 SPI bridge |
+| `boot_ctrl.v` | SPI router for the DSP boots (CPU-selected mode) + AD9266 SPI bridge; route 3 routes nothing since OWN21D |
+| `dvboot.v` | DV-DSP boot buffer: 4 KiB the CPU fills (words AB / AC), served to the C5517 boot ROM like a serial flash (OWN21D) |
 | `*.hex` | ROMs (NCO, 4 FIR coefficient sets, scope shift), from `model/gen_tables.py` |
 
 Also: `model/ic705model.py` (bit-accurate numpy reference), `model/gen_tables.py` (ROM

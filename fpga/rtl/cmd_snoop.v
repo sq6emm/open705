@@ -12,6 +12,9 @@
 //   0x31  scope: D = bits 8..0 (= trunc(1536 / span_kHz)) [C]
 //   0xA7  (`P_DC_OPCODE) our own word, not one of Icom's: DC-DC sync configuration, bits 23..0
 //         -> dcsync.v (modes and dividers). Reset value 0 = all four sync outputs static low
+//   0xAB  (`P_WB_OPCODE) our own word: wide IQ receive, AB mm gg oo (wide_rx.v); reset: off
+//   0xAC  (`P_WT_OPCODE) our own word: wide IQ transmit samples on DFX_TXIF, AC mm gg 00 (duc.v); reset: off
+//   0xAD / 0xAE (`P_DVB_OPCODE / `P_DVB_DATA) our own words: the DV-DSP boot buffer (dvboot.v; AB / AC in OWN21D / OWN21E)
 `include "ic705_params.vh"
 module cmd_snoop (
     input  wire        clk,
@@ -40,6 +43,12 @@ module cmd_snoop (
     output reg         spi_go,          // pulse: an AA word with bit 15 set
     output reg         tx_key,          // pulse: a word 00 with bit 23 set (re-arms the TX timer)
     output reg         dac_rev,         // 0xAA bit 13 = write, bit 14 = value: DAC ball order (TX image only)
+    output reg  [1:0]  wb_mode,         // 0xAB: wide IQ receive mode 0..3 (wide_rx.v), reset 0
+    output reg  [3:0]  wb_gain,
+    output reg         wb_pat,
+    output reg         wb_restart,      // pulse: the mode changed, or AB bit 7
+    output reg         wt_mode,         // 0xAC: 1 = DFX_TXIF carries 192 kS/s 8 + 8 bit samples (duc.v), reset 0
+    output reg  [7:0]  wt_gain,
     output reg  [31:0] words,
     // debug counters (dbg_port.v)
     output reg  [15:0] dropped,         // word frames ended (idle gap) that were not a clean 32-bit word
@@ -48,7 +57,9 @@ module cmd_snoop (
 );
     // strict words: our own opcodes, accepted only as exactly 32 bits between two idle gaps
     function strict_op(input [7:0] op);
-        strict_op = (op == `P_DC_OPCODE) || (op == `P_R1_OPCODE) || (op == `P_DBG_MAGIC) || (op == `P_ADC_SPI_OPCODE);
+        strict_op = (op == `P_DC_OPCODE) || (op == `P_R1_OPCODE) || (op == `P_DBG_MAGIC) || (op == `P_ADC_SPI_OPCODE) ||
+                    (op == `P_WB_OPCODE) || (op == `P_WT_OPCODE) ||
+                    (op == `P_DVB_OPCODE) || (op == `P_DVB_DATA);       // OWN21D: the DV-DSP boot buffer (dvboot.v)
     endfunction
     // Framing (fixed 2026-12-08 after the radio run out/radio2/fpga_own.txt): the CPU's RSPI3 runs
     // with SPCMD0 = 0xE70C, i.e. 8-bit frames and SSLKP = 0: DSPCS is NEGATED BETWEEN THE FOUR BYTES
@@ -72,11 +83,12 @@ module cmd_snoop (
     reg        bad;                     // a frame of this word ended inside a byte
     reg [7:0]  idle;                    // clocks with DSPCS high, saturating at P_SNOOP_IDLE
     always @(posedge clk) begin
-        word_v <= 1'b0; scope_off_v <= 1'b0; sc_restart <= 1'b0; spi_go <= 1'b0; tx_key <= 1'b0;
+        word_v <= 1'b0; scope_off_v <= 1'b0; sc_restart <= 1'b0; spi_go <= 1'b0; tx_key <= 1'b0; wb_restart <= 1'b0;
         if (rst) begin
             n <= 0; bad <= 1'b0; idle <= 0; tx <= 1'b0; scope_off <= 0; dial_100hz <= 0; demod <= 8'h00; words <= 0;
             rt_mode <= 2'd0; rt_flag <= 1'b0; sc_span <= 10'd0; sc_hidden <= 1'b1; sc_d <= 9'd1;
             dc_cfg <= `P_DC_DEFAULT; r1_opt <= 8'd0; adc_opt <= 8'd0; gain_opt <= 8'd0; spi_cmd <= 16'd0; dac_rev <= `P_DAC_REV_DEFAULT; dropped <= 0; cs_falls <= 0; ck_rises <= 0;
+            wb_mode <= 2'd0; wb_gain <= 4'd0; wb_pat <= 1'b0; wt_mode <= 1'b0; wt_gain <= 8'd0;
         end else begin
             if (scs[2] && !scs[1]) cs_falls <= cs_falls + 1'b1;
             if (!scs[1] && rise) ck_rises <= ck_rises + 1'b1;
@@ -127,6 +139,12 @@ module cmd_snoop (
                     sc_restart <= 1'b1;
                 end
                 `P_DC_OPCODE: dc_cfg <= word[23:0];
+                // wide IQ (OWN20W): AB mm gg oo receive, AC 01 gg 3C transmit (ic705_params.vh)
+                `P_WB_OPCODE: begin
+                    wb_mode <= word[17:16]; wb_gain <= word[11:8]; wb_pat <= word[0];
+                    wb_restart <= (word[17:16] != wb_mode) | word[7];
+                end
+                `P_WT_OPCODE: begin wt_mode <= (word[23:16] == 8'd1) && (word[7:0] == `P_WT_KEY); wt_gain <= word[15:8]; end   // any other AC word: off
                 // A8 bits 23..16 (OWN16): the ADC SPI write as diag's `fpga adcreplay` sends it (a88k0000 =
                 // the full list on candidate k, a8ck0000 = only the probe 14 = 80 + FF = 01). The fine-gain
                 // override that r13..OWN15 kept here is gone (the -5 dB default is fixed).

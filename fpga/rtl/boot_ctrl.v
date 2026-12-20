@@ -15,7 +15,8 @@
 //         the CPU has returned its RSPI4 pins to GPIO, FUN_2011d128), RBT_DI -> RBT_DI_IF. While
 //         SCS_ADC is low the same SPI goes to the AD9266 instead (SDIO turned around after the
 //         16-bit instruction of a read, bit 15 = 1).
-//  mode 3 (3,0) DV-DSP boot: the C5517 masters the flash: RBT_*_DV -> RBT_*, RBT_DI -> RBT_DI_DV.
+//  mode 3 (3,0) DV-DSP boot: until OWN20 the C5517 mastered the flash here (RBT_*_DV -> RBT_*); since OWN21D
+//         NOTHING is routed: the C5517 reads the FPGA's own boot buffer (dvboot.v), never IC553 (ICOM's DV program).
 // The routed paths are combinational (pad to pad), as a pass-through must be.
 `include "ic705_params.vh"
 module boot_ctrl (
@@ -48,15 +49,16 @@ module boot_ctrl (
     wire m_ifrun  = (mode == `P_RT_IFRUN);
     wire m_dv     = (mode == `P_RT_DVBOOT);
 
-    // flash side: driven only when a DSP is the flash master
-    assign rbt_oe   = m_ifrun | m_dv;
-    assign rbt_cs_o = m_dv ? rbt_cs_dv : rbt_cs_if_i;
-    assign rbt_ck_o = m_dv ? rbt_ck_dv : rbt_ck_if_i;
-    assign rbt_do_o = m_dv ? rbt_do_dv : rbt_do_if_i;
-    // RBT_DI_DV goes to C5517 ball P6: SPI_RX in its boot, but muxed with UHPI_HD[0] (I/O)
-    // [D tms320c5517.pdf, pin table / PUDINHIBR3]: driven only in route 3, else R657 holds it
-    assign rbt_di_dv    = rbt_di;
-    assign rbt_di_dv_oe = m_dv;
+    // flash side: driven only when the IF-DSP is the flash master. OWN21D (2026-12-19): route 3 NO LONGER connects
+    // the C5517 to IC553 - region 0 there is ICOM's DV program, which must never run (docs/DVDSP.md 3). The C5517
+    // boots from the FPGA's own buffer instead (dvboot.v drives RBT_DI_DV; ic705_core.v); these two outputs stay 0.
+    wire unused_dv = m_dv & rbt_cs_dv & rbt_ck_dv & rbt_do_dv;
+    assign rbt_oe   = m_ifrun;
+    assign rbt_cs_o = rbt_cs_if_i;
+    assign rbt_ck_o = rbt_ck_if_i;
+    assign rbt_do_o = rbt_do_if_i;
+    assign rbt_di_dv    = 1'b1;
+    assign rbt_di_dv_oe = 1'b0;
 
     // IF-DSP side: driven only while the CPU streams the boot image to the SHARC's SPI slave, and
     // RELEASED at the end of that stream (2026-12-08). ICOM's program 3.06 makes RBT_DO_IF / CK_IF /

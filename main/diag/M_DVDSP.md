@@ -3,6 +3,8 @@
 Code: `main/diag/m_dvdsp.h`, `main/diag/m_dvdsp.c` (driver), `main/diag/m_dvdsp_t.c` (tests + console), `main/diag/m_dvdsp_rows.h`.
 Tests: `emu/diag/test_m_dvdsp.py`, models `emu/diag/m_dvdsp_model.py`, reference link `emu/diag/m_dvdsp_ref/`.
 
+**2026-12-19: ICOM code is never run (owner rule); our FPGA OWN21D no longer routes IC553 to the C5517 in route 3, so this module cannot boot ICOM's program on our FPGA. The DV-DSP now runs our own program: docs/DVDSP.md.**
+
 **Nothing here has run on a radio.** The vocoder (AMBE), the GMSK modem, header FEC and the on-air slow-data
 scrambling stay inside ICOM's DSP image (IC553 region 0); none of it is reimplemented or extracted. Only the
 main-CPU side of the link is in this module.

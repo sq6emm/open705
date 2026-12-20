@@ -51,9 +51,13 @@
 `define P_DS_QUIET     15'd27095  // 420 us of clk_sys
 `define P_DBG_MAGIC    8'hA9      // debug read-out frame (dbg_port.v)
 `define P_DBG_ID       32'h705DF0D1
-`define P_DBG_VERSION  32'h46441108  // "FD" design revision 17 (OWN18: DCCLK1 1.152 MHz)
+`define P_DBG_VERSION  32'h46441708  // "FD" design revision 23 (OWN22A: OWN20W (OWN19 RDS + wide IQ words AB / AC, 46441308) + the DV-DSP boot buffer of OWN21E (46441608) on words AD / AE; OWN18 was 46441108)
 `define P_ADC_SPI_OPCODE 8'hAA  // AA 00 cc kk: write the AD9266 list on candidate kk (adc_spi.v), cc bit 7 = go,
                                 // bit 0 = only the format probe 14 = 80 / 81 + FF = 01, bit 1 = probe value 81
+// ---- DV-DSP boot buffer (dvboot.v, OWN21D, docs/DVDSP.md 3): our own words, strict commit like A7 / A8 / AA
+`define P_DVB_OPCODE   8'hAD      // AD 0f 00 00: f bit 0 serve, bit 1 clear the counters
+`define P_DVB_DATA     8'hAE      // AE 0a aa dd: one byte at address aaa (OWN21E; ignored while serving)
+`define P_DVB_AW       12         // 4 KiB buffer (4 M9K)
 `define P_DAC_REV_DEFAULT 1'b0  // DAC ball order after reset: 0 forward (R11 = DB0), 1 reversed (R11 = DB11)
 `define P_ADC_SPI_BOOT_K 5      // candidate written at start-up: k = 5 = CSB P2, SCLK P1, SDIO N1 (radio probe
                                 // 2026-12-09, out/radio2/adcprobe_run.txt: format flipped at once, twice)
@@ -126,6 +130,15 @@
 `define P_WA_OW        24
 `define P_DISC_K       1311       // audio18 = sat18(rnd(dphase24 * 1311, 16)): 0.02 = 1.28 / 64
 `define P_CORDIC_IT    18
+// 20261218 (OWN19): RDS baseband. MPX (discriminator, 384 kS/s) x exp(-j 2 pi 19 n / 128) (57 kHz; 128-entry table, amplitude
+// 131071, product >>> 17), FIR 256 taps /8 (2.5 kHz pass, 8 kHz stop, coef_rd.hex) x 2^(17 - 9) -> 48 kS/s complex 24 bit,
+// on DFR_RXIF instead of the receiver IQ while opcode 22 byte 2 (demodulator) = 0x0F (WFM)
+`define P_RD_NT        256
+`define P_RD_D         8
+`define P_RD_SH        9
+`define P_RD_OW        24
+`define P_RD_STEP      19
+`define P_RD_MODE      8'd15      // WFM
 
 // TX DUC <- DFX_TXIF: 48 kS/s, 24-bit, L = Q, R = I [G order, as DFR_RXIF]. |z| = 0.25 FS is
 // Icom's full drive (FM key-down carrier: L and R at -15 dBFS [C by run]), so the input is x4:
@@ -138,6 +151,37 @@
 `define P_TX_CIC_W     50
 `define P_TX_CIC_SH    30         // gain 168^4 / 2^30 = 0.742
 `define P_DAC_SH       21         // DAC = sat12(rnd(I*cos - Q*sin, 21)); 2026-12-15: was 23, +12.04 dB DAC level (630 m drive = ICOM level; the clip moves to the 12-bit DAC, the 18-bit path keeps 1.0 FS)
+
+// ---- wide IQ (OWN20W, docs/BANDWIDTH.md) -------------------------------------------------------
+// Receive, our own word AB mm gg oo (strict, like A7): mm = 0 off (reset: the scope / WFM links as
+// before), 1 = 96 kS/s 16 + 16 bit on DFR_SCIF, 2 = 192 kS/s 16 + 16 bit on DFR_SCIF + DFR_WFM,
+// 3 = 384 kS/s 8 + 8 bit on both; gg bits 3..0 = gain 2^g; oo bit 0 = counter test pattern,
+// bit 7 = restart (zero frames, marker frame, then data). Chain: the scope DDC (NCO = FP + word 12
+// offset, CIC5 /21, CIC10 /d with d = P_WB_Dm) -> rnd(>> P_WB_IN_SH) -> FIR 96 taps /2 (coef_wb.hex,
+// inverse-CIC pass band to 0.443 fs, stop band from 0.557 fs) -> 24 bit -> gain -> 16 / 8 bit.
+`define P_WB_OPCODE    8'hAB
+`define P_WB_NT        96
+`define P_WB_D         2
+`define P_WB_SH        11
+`define P_WB_OW        24
+`define P_WB_IN_SH     5          // the CIC10 output is y18 << 5 (d = 4, 8, 16: gain exactly 1)
+`define P_WB_PRE       32         // zero frames before the marker frame
+`define P_WB_D1        16
+`define P_WB_D2        8
+`define P_WB_D3        4
+`define P_WB_MARK      32'h705AA500   // marker: L = MARK | mode << 4 | line, R = ~L
+// Transmit, our own word AC 01 gg 3C (strict; 3C = P_WT_KEY, any other AC word = off = the 48 kS/s 24-bit link, reset state):
+// 192 kS/s 8 + 8 bit: 4 samples per frame on DFX_TXIF (L = {Q1, I1, Q0, I0}, R = {Q3, I3, Q2, I2}),
+// x18 = sat18(s8 * gg << P_WT_IN_SH) (gg = 128: 8-bit full scale = 18-bit full scale) -> FIR 192 taps x4
+// (coef_wt.hex) -> 768 kS/s -> CIC5 x84 (shift P_WT_CIC_SH: 84^4 / 2^26 = 0.742, as the x168 path) -> mixer.
+`define P_WT_OPCODE    8'hAC
+`define P_WT_KEY       8'h3C      // low byte of the word that switches the wide transmit path ON; any other AC word switches it off
+`define P_WT_NT        192
+`define P_WT_L         4
+`define P_WT_FIR_SH    16
+`define P_WT_R         84
+`define P_WT_CIC_SH    26
+`define P_WT_IN_SH     3
 
 // ---- DSP boot / flash routing (IC553 IS25LP016D) ----------------------------------------------
 // The CPU drives every boot itself (docs/research/sharc.md section 3); the FPGA only routes the

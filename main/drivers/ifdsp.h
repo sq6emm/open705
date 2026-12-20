@@ -40,6 +40,7 @@ extern uint32_t mif_scope_pad_words;        /* pad words read after frames (21C 
 void ifd_open(int (*allowed)(uint32_t w), void (*refused)(uint32_t w));
 int  ifd_alive(void);                       /* PWRS on, DRESD driven high, nCONFIG high, the RSPI3 pins: the DSP still runs */
 int  ifd_put(uint32_t w);                   /* one word: guard, waiting replies read, HSK0 low, word, once more if a frame started under it */
+int  ifd_put_once(uint32_t w);              /* 20261219v04: the same, never sent twice (dvdsp.c: the FPGA boot buffer counts words) */
 void ifd_drain(void);                       /* replies waiting (HSK0 high) read and handled (meter, scope frames) */
 void ifd_reply(uint32_t v);                  /* v22: a reply word already read handled as ifd_drain would (a class-C scope header reads its frame) */
 int  ifd_is_scope_hdr(uint32_t v);          /* v22: v is a panorama frame header Cs qq 3C ff (s span 0..8, flags < 16) */

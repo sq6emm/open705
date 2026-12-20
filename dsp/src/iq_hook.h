@@ -16,10 +16,14 @@
  *     t:OFF:DB                  complex tone at OFF Hz (negative = below the dial), DB dBFS peak
  *     am:DB:FM:M[:OFF]          carrier a (1 + M cos(2 pi FM t)) at OFF Hz
  *     fm:DB:FM:DEV[:OFF]        carrier with phase (DEV / FM) sin(2 pi FM t), peak deviation DEV Hz
+ *     f2:DB:F1:DEV1:F2:DEV2[:OFF]  (PMR) carrier FM-modulated by two tones at once (peak deviations DEV1, DEV2 Hz): a CTCSS tone + voice
+ *     dcs:DB:WORD:DEV[:OFF[:VF:VDEV]]  (PMR) carrier FM-modulated by a DCS word: NRZ 134.4 bit/s, the 23 bits of WORD LSB first,
+ *                               repeated; a 1 = -DEV, a 0 = +DEV (src/tx.inc tx_dtcs sign); optional voice tone VF Hz at VDEV Hz
  *     n:DB                      complex white Gaussian noise, DB = rms of |sample| in dBFS (deterministic)
  *     p:PERIOD_MS:DB[:WIDTH]    impulses of amplitude DB on I, every PERIOD_MS, WIDTH samples wide (default 1)
  *     l:HZ:DB   r:HZ:DB         real tone on the L slot only / the R slot only (HZ 0 = DC)
  *     ln:DB     rn:DB           real white Gaussian noise (rms DB) on the L / R slot only
+ *     file:PATH               (26R) float32 LE pairs (I, Q) per 48 kHz frame from a file (I on the R slot, Q on L), 0 after its end
  *     e:DB:TAU_MS               (23Y) a decaying step on the R slot: DB x exp(-(t - T0) / TAU) from T0 of its @T0[:T1] window on
  *                               (a mic-bias / supply step through a coupling capacitor; the word clips at full scale as the ADC)
  * Low byte of the words (the FPGA's side channels; the sample bits above are masked to 24 bit as before):
@@ -47,8 +51,10 @@
 
 #define IQ_MAX 64
 #define STIM_NETS 16
-struct iq_comp { int net; char kind; double a, f1, f2, off, t0, t1; uint64_t rng; };
+struct iq_comp { int net; char kind; double a, f1, f2, off, t0, t1; uint64_t rng; double f3, f4, acc; uint32_t word; };
 static struct iq_comp iq_c[IQ_MAX];
+static float *stim_file[IQ_MAX];            /* (26R) file: components, (I, Q) float pairs per frame */
+static uint64_t stim_file_n[IQ_MAX];
 static int iq_n;
 static uint64_t stim_k[STIM_NETS];          /* words handed out per net */
 static uint64_t stim_first[STIM_NETS];      /* core cycle of the first word + 1 */
@@ -64,7 +70,7 @@ static void stim_parse(int net, const char *spec)
     stim_used[net] = 1;
     for (char *p = strtok_r(s, ";", &save); p && iq_n < IQ_MAX; p = strtok_r(NULL, ";", &save)) {
         struct iq_comp *c = &iq_c[iq_n];
-        double v[4] = { 0, 0, 0, 0 };
+        double v[6] = { 0, 0, 0, 0, 0, 0 };
         char *at = strchr(p, '@'), *q;
         int nv = 0;
         memset(c, 0, sizeof *c);
@@ -81,25 +87,38 @@ static void stim_parse(int net, const char *spec)
         if (!q) { fprintf(stderr, "bad stimulus component %s\n", p); exit(2); }
         if (!strncmp(p, "am:", 3)) c->kind = 'a';
         else if (!strncmp(p, "fm:", 3)) c->kind = 'f';
+        else if (!strncmp(p, "f2:", 3)) c->kind = 'g';     /* (PMR) f2:DB:F1:DEV1:F2:DEV2[:OFF]  FM by two tones (a CTCSS tone + a voice tone) */
+        else if (!strncmp(p, "dcs:", 4)) c->kind = 'D';    /* (PMR) dcs:DB:WORD:DEV[:OFF[:VF:VDEV]]  FM by a DCS word, see stim_rx */
         else if (!strncmp(p, "ln:", 3)) c->kind = 'L';
         else if (!strncmp(p, "rn:", 3)) c->kind = 'R';
         else if (!strncmp(p, "sb:", 3)) c->kind = 'S';
+        else if (!strncmp(p, "c:", 2)) c->kind = 'c';        /* c:SEED  raw 32-bit pattern words (wide IQ pass-through check): word k = (k + SEED) x 2654435761 */
         else if (!strncmp(p, "sc:", 3)) c->kind = 'Z';     /* (22) sc:HZ:DB:FS  OWN15 wide-scope link on nets 6 (SP3A) and 9 (SP4B R) */
         else if (!strncmp(p, "lv:", 3)) c->kind = 'V';
         else if (!strncmp(p, "lw:", 3)) c->kind = 'W';
+        else if (!strncmp(p, "file:", 5)) {      /* (26R) file:PATH  float32 LE (I, Q) per 48 kHz frame, added (I on R, Q on L); 0 after its end */
+            FILE *fp = fopen(p + 5, "rb"); long nb;
+            if (!fp) { perror(p + 5); exit(2); }
+            fseek(fp, 0, SEEK_END); nb = ftell(fp); fseek(fp, 0, SEEK_SET);
+            stim_file[iq_n] = malloc((size_t)nb + 8); stim_file_n[iq_n] = (uint64_t)nb / 8u;
+            if (fread(stim_file[iq_n], 1, (size_t)nb, fp) != (size_t)nb) { perror(p + 5); exit(2); }
+            fclose(fp); c->kind = 'F'; iq_n++; continue;
+        }
         else if (!strncmp(p, "t:", 2) || !strncmp(p, "n:", 2) || !strncmp(p, "p:", 2) ||
                  !strncmp(p, "l:", 2) || !strncmp(p, "r:", 2) || !strncmp(p, "y:", 2) || !strncmp(p, "e:", 2)) c->kind = p[0];
         else { fprintf(stderr, "bad stimulus kind %s\n", p); exit(2); }
-        while (q && nv < 4) { v[nv++] = strtod(q + 1, NULL); q = strchr(q + 1, ':'); }
+        while (q && nv < 6) { v[nv++] = strtod(q + 1, NULL); q = strchr(q + 1, ':'); }
         switch (c->kind) {
         case 't': case 'l': case 'r': c->off = v[0]; c->a = pow(10, v[1] / 20); break;
         case 'a': case 'f': c->a = pow(10, v[0] / 20); c->f1 = v[1]; c->f2 = v[2]; c->off = v[3]; break;
+        case 'g': c->a = pow(10, v[0] / 20); c->f1 = v[1]; c->f2 = v[2]; c->f3 = v[3]; c->f4 = v[4]; c->off = v[5]; break;
+        case 'D': c->a = pow(10, v[0] / 20); c->word = (uint32_t)v[1] & 0x7FFFFFu; c->f2 = v[2]; c->off = v[3]; c->f3 = v[4]; c->f4 = v[5]; break;
         case 'y': c->f1 = v[0]; break;
         case 'e': c->a = pow(10, v[0] / 20); c->f1 = v[1] > 0 ? v[1] / 1000.0 : 0.001; break;   /* (23Y) tau in s */
         case 'Z': c->f1 = v[0]; c->a = pow(10, v[1] / 20); c->f2 = v[2] > 0 ? v[2] : 3072000; break;           /* side-channel low byte, see the head: no signal, only the low 8 bits */
         case 'n': case 'L': case 'R': c->a = pow(10, v[0] / 20); break;
         case 'p': c->f1 = v[0]; c->a = pow(10, v[1] / 20); c->f2 = v[2] > 0 ? v[2] : 1; break;
-        case 'S': c->a = v[0]; break;
+        case 'S': case 'c': c->a = v[0]; break;
         case 'V': case 'W': c->a = v[0]; c->f1 = v[1]; break;
         }
         iq_n++;
@@ -132,6 +151,8 @@ static int stim_rx(int net, uint32_t *w)
 {
     if (net < 0 || net >= STIM_NETS || !stim_used[net]) return 0;
     if (!stim_first[net] && stim_cycles) stim_first[net] = *stim_cycles + 1;
+    for (int i = 0; i < iq_n; i++)              /* c:SEED  raw pattern: every word of the net, all 32 bits */
+        if (iq_c[i].net == net && iq_c[i].kind == 'c') { *w = (uint32_t)((stim_k[net]++ + (uint64_t)iq_c[i].a) * 2654435761u); return 1; }
     for (int i = 0; i < iq_n; i++) {            /* (22) OWN15 scope link: bursts of 2048 complex samples (x = Q, y = I, 24 bit),
                                                    then a trigger pair, filler to the end of the 1600-frame period; two samples a
                                                    frame packed as model/ic705model.py sc_pack: SP3A L, SP3A R, SP4B R */
@@ -179,6 +200,7 @@ static int stim_rx(int net, uint32_t *w)
                 if (c->kind == 'V') stim_lb[net] = b; else stim_rb[net] = b;
                 continue;
             }
+            if (c->kind == 'F') { if (k < stim_file_n[i]) { r += stim_file[i][2 * k]; l += stim_file[i][2 * k + 1]; } continue; }
             if (c->kind == 'y') {               /* y:HZ  low byte 0xFF of both words while cos(2 pi HZ t) > 0, else 0 (ICOM's FPGA side channel) */
                 if (t >= c->t0 && t < c->t1 && cos(2 * M_PI * c->f1 * t) > 0) stim_lb[net] = stim_rb[net] = 0xFF;
                 continue;
@@ -208,6 +230,14 @@ static int stim_rx(int net, uint32_t *w)
             if (c->kind == 'e') { r += a * exp(-(t - c->t0) / c->f1); continue; }
             if (c->kind == 'a') a *= 1 + c->f2 * cos(2 * M_PI * c->f1 * t);
             else if (c->kind == 'f') ph += (c->f2 / c->f1) * sin(2 * M_PI * c->f1 * t);
+            else if (c->kind == 'g') ph += (c->f1 > 0 ? (c->f2 / c->f1) * sin(2 * M_PI * c->f1 * t) : 0) + (c->f3 > 0 ? (c->f4 / c->f3) * sin(2 * M_PI * c->f3 * t) : 0);
+            else if (c->kind == 'D') {     /* (PMR) NRZ at 134.4 bit/s, bit (floor(134.4 t) mod 23) of WORD (LSB first): -DEV for a 1, +DEV for a 0 (the
+                                                 * sign of our encoder, src/tx.inc tx_dtcs: the output is the NEGATED level); + an optional voice tone */
+                int bit = (int)((c->word >> (unsigned)((uint64_t)floor(t * 134.4) % 23u)) & 1u);
+                c->acc += 2 * M_PI * (bit ? -c->f2 : c->f2) / 48000.0;
+                if (c->acc > M_PI) c->acc -= 2 * M_PI; else if (c->acc < -M_PI) c->acc += 2 * M_PI;
+                ph += c->acc + (c->f3 > 0 ? (c->f4 / c->f3) * sin(2 * M_PI * c->f3 * t) : 0);
+            }
             r += a * cos(ph);
             l += a * sin(ph);
         }

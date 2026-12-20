@@ -51,3 +51,9 @@ create_clock -name dspck -period 100.000 [get_ports DSPCK]
 set_clock_groups -asynchronous -group {dspck} -group {clk64} -group {adc_dco adc_virt}
 # MCLK (PLL output) counted in clk64 through a 3-stage synchroniser: the first stage is asynchronous
 set_false_path -to [get_registers {*u_core|mck_s[0]}]
+# DV-DSP boot buffer (dvboot.v, OWN21D, 2026-12-19): an SPI flash model clocked by the C5517's boot SPI clock RBT_CK_DV
+# itself (< 10 MHz in boot mode 0110, sprs727 Table 6-33; 20 MHz here for margin and FAST READ); rising and falling edges
+# are used (address / fetch on the rising, MISO shift register on the falling edge). Asynchronous to everything else: the
+# CPU-side write port (clk64) is idle while the buffer serves (writes are ignored then).
+create_clock -name rbt_ck_dv -period 50.000 [get_ports RBT_CK_DV]
+set_clock_groups -asynchronous -group {rbt_ck_dv} -group {dspck} -group {clk64} -group {adc_dco adc_virt}

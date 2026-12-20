@@ -234,7 +234,8 @@ static void build(const struct rxset *s, uint32_t t[NWORDS], const uint32_t *pre
 int rx_allowed(uint32_t w)
 {
     static const uint8_t ok[] = { 0x00, 0x01, 0x02, 0x11, 0x12, 0x13, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x27, 0x30, 0x31, 0x40, 0x41, 0x42,
-                                  0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x52, 0x57, 0x58, 0x59, 0x61, 0x62, 0x6C, 0x71, 0x7E, 0xE0 };
+                                  0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x52, 0x57, 0x58, 0x59, 0x61, 0x62, 0x6C, 0x71, 0x7E, 0xAB, 0xE0,   /* AB: wide IQ receive (rx_wide_word; AC = transmit samples is not here) */
+                                  0xAD, 0xAE };     /* 20261219v06: the FPGA's DV boot buffer (fpga/rtl/dvboot.v; dvdsp.c) - AD / AE since OWN22A (AB / AC in OWN21D / OWN21E clashed with the wide IQ words) */
     static const uint8_t modes[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x0A, 0x0B, 0x0C, 0x0F, 0x10 };
     uint32_t op = w >> 24, i;
     for (i = 0; i < sizeof ok && ok[i] != op; i++) { }
@@ -252,16 +253,28 @@ int rx_allowed(uint32_t w)
     if (op == 0x40 && w != 0x4007BDEFu) return 0;
     if ((op == 0x58 || op == 0x59) && (w & 0x00FFFFFFu)) return 0;      /* TX audio level / monitor */
     if (op == 0xE0 && (w & 0x00FFFFF8u)) return 0;
+    if (op == 0xAD && (w & 0x00FCFFFFu)) return 0;                     /* AD 0f 00 00: f bits 0 serve, 1 clear (OWN21E) */
+    if (op == 0xAE && (w & 0x00F00000u)) return 0;                     /* AE 0a aa dd: address < 4096 (OWN21E) */
     if (op == 0x7E) {                       /* our extension words (dsp/CONTRACT.md 7): v21 7E 09 (the receive equalizer); M3: 7E 00 query,
                                              * 7E 01 mm xx (IQ stream: mm 0..3 or FF = query, xx stream 0..2), 7E 03 receive options. NEVER 7E 02
                                              * (the transmit data source) or any other 7E word from the receive side */
         uint32_t sub = (w >> 16) & 0xFFu, mm = (w >> 8) & 0xFFu;
         if (sub == 0x01u) return (mm <= 3u || mm == 0xFFu) && (w & 0xFFu) <= 2u;
+        if (sub == 0x57u) return mm <= 3u && !(w & 0xFFu);          /* wide IQ: the IF-DSP route word 7E 57 0m 00 (never 7E 58 = the transmit route) */
         if (sub == 0x0Au) return mm == 0u && (w & 0xFFu) <= 30u;      /* 20261216v07: 7E 0A 00 gg, the BT MOD (headset mic) gain 0..30 dB (25Q) */
         if (sub == 0x0Bu) return (w & 0x0E00u) == 0u && ((w >> 12) & 0xFu) <= 3u;   /* 20261218: 7E 0B the receive tone squelch (kind 0..3, bits 8..0) */
+        if (sub == 0x0Cu) return mm == 0u && (w & 0xFFu) <= 1u;       /* 20261219v12: 7E 0C 00 0m, the microphone to DCX_REC (IF-DSP 27A; rtcore/apath.c) */
+        if (sub == 0x0Du) return mm == 0u && (w & 0xFFu) <= 3u;       /* 20261219v12: 7E 0D 00 vv, DCR_PLAY to the speaker / the demodulator muted (27A; apath.c) */
         return sub == 0x00u || sub == 0x03u || sub == 0x09u;
     }
     return 1;
+}
+/* 20261219v02 (dvdsp.c): one word for the FPGA's DV boot buffer (AD / AE since OWN22A; the IF-DSP drops both opcodes) through the receive link's
+ * flow control (HSK0), while the receiver runs; 0 = sent */
+int rx_fpga_word(uint32_t w)
+{
+    if (!R.on || ((w >> 24) != 0xADu && (w >> 24) != 0xAEu)) return -1;
+    return ifd_put_once(w) == IFD_OK ? 0 : -1;  /* (20261219v04: never twice - ifd_put resends when HSK0 rises under a word) */
 }
 uint32_t rx_refused_n;
 static void refused_say(uint32_t w) { rx_refused_n++; log_printf("rx: word %08x refused by the receive guard: not sent", w); }
@@ -618,6 +631,7 @@ static int start(void)
     if (put(RX_OPT_7E03) != IFD_OK) log_printf("rx: 7E 03 (FM de-emphasis) not sent");
     BTR.mic_sent = 0xFF; if (BTR.route) BTR.dirty = 1;                  /* 20261216v07: the program starts at its own BT MOD gain default: ours again */
     iq_rx_started();                                                    /* M3: 7E 01 02 00 again when the IQ stream is open (rx_restart) */
+    apath_rx_started();                                                 /* 20261219v12: the CPU audio paths' 7E 0D state again (rtcore/apath.c) */
     /* 6: what was asked beyond the start block */
     if ((W.width || W.shift) && pbt(W.width, W.shift) != O705_OK) log_printf("rx: PBT %d / %d not applied", W.width, W.shift);
     if (W.sql) R.sq_open = 1;
@@ -647,7 +661,7 @@ bad:
 static int stop(void)
 {
     if (!R.on) { if (R.rx != O705_RX_NOT_STARTED) set_rx(O705_RX_NOT_STARTED); return O705_OK; }
-    iq_rx_stopped();                                    /* M3: the SSIF5 DMA off before the DSP goes into reset */
+    iqw_rx_stopped(); iq_rx_stopped();                                    /* M3: the SSIF5 DMA off before the DSP goes into reset */
     if (ifd_alive()) { if (SC.on) put(0x6C000000u); gate(G_HOLD); dl_off(); mif_teardown(); }
     SC.on = 0;
     dsp_touched = 0;                                    /* (everything in reset, RSPI clocks off: nothing for the fault path to do) */
@@ -975,7 +989,7 @@ int rx_scope_cfg(const struct o705_scope_cfg *c)
 {
     if (c->span > 8 || c->avg > 8) return O705_EINVAL;
     if ((R.on ? S.hz : W.hz) > 25000000u && c->span > 5) return O705_ERANGE;  /* the IF window above 25 MHz (SM p76) */
-    if (c->span > 3 && !rx_wide_ok) return O705_ERANGE;         /* v08: the wide path hung the IF-DSP on the radio: off until widespan=1 */
+    if (c->span > 3 && (!rx_wide_ok || rx_wide_iq)) return O705_ERANGE;         /* v08: the wide path hung the IF-DSP on the radio: off until widespan=1 */
     SC.span = c->span; SC.avg = c->avg;
     if (!SC.on || !R.on) return O705_OK;
     if (chk() != O705_OK) return O705_EIO;
@@ -988,7 +1002,7 @@ int rx_scope_open(const struct o705_stream_open *o)
     if (!R.on) return O705_ESTATE;
     if (chk() != O705_OK) return O705_EIO;
     if (S.hz > 25000000u && SC.span > 5) SC.span = 5;
-    if (SC.span > 3 && !rx_wide_ok) SC.span = 0;               /* (v08: the wide path only with widespan=1) */
+    if (SC.span > 3 && (!rx_wide_ok || rx_wide_iq)) SC.span = 0;               /* (v08: the wide path only with widespan=1) */
     SC.rate = (uint8_t)(o->rate / 10u);
     if (!scope_word()) log_printf("rx: scope word 6C not taken by the IF-DSP link: stream open all the same, sent again within 1 s");   /* (v04: v03 gave EIO and stayed closed) */
     ifd_scope_unfresh();
@@ -1068,6 +1082,38 @@ int rx_iq_word(uint32_t w)
     if ((r = chk()) != O705_OK) return r;
     return put(w) == IFD_OK ? O705_OK : O705_EIO;
 }
+/* 20261219v12 (rtcore/apath.c): the CPU audio paths' words 7E 0C 00 0m / 7E 0D 00 vv (IF-DSP 27A, dsp/CONTRACT.md 7.2) in receive -
+ * through the receive guard, never while the transmitter holds the IF-DSP (then tx.c sends them: tx_ap_word) */
+int rx_ap_word(uint32_t w)
+{
+    uint32_t h = w >> 16; int r;
+    if ((h != 0x7E0Cu && h != 0x7E0Du) || !rx_allowed(w)) return O705_EINVAL;
+    if (tx_rx_busy()) return O705_ESTATE;
+    if ((r = chk()) != O705_OK) return r;
+    return put(w) == IFD_OK ? O705_OK : O705_EIO;
+}
+/* wide IQ (rtcore/iqw.c, docs/BANDWIDTH.md): the word AB mm gg oo of the FPGA OWN20W (with the IF-DSP's route word, below) - receive only
+ * (AC, the transmit sample word, is never sent from here). While mm != 0 the FPGA's scope links carry samples: the panorama stays on
+ * the narrow spans (rx_scope_cfg / rx_scope_open refuse or clamp 4..8). */
+int rx_wide_iq;
+int rx_wide_word(uint32_t w)
+{
+    int r;
+    if ((w >> 24) != 0xABu) return O705_EINVAL;
+    if (tx_rx_busy()) return O705_ESTATE;
+    if ((r = chk()) != O705_OK) return r;
+    if (w & 0x00030000u) {
+        if (SC.span > 3) { SC.span = 3; if (SC.on) (void)scope_word(); R.state_dirty = 1; }
+        rx_wide_iq = 1;
+    } else rx_wide_iq = 0;
+    {   /* two words: the IF-DSP's route 7E 57 0m 00 (dsp/src/wide.inc: an extension sub-function, so no other word pays for its test)
+         * and the FPGA's AB word. Route first when the stream starts (the marker must pass), last when it ends */
+        uint32_t m = (w >> 16) & 3u, d = 0x7E570000u | m << 8;
+        if (m) return put(d) == IFD_OK && put(w) == IFD_OK ? O705_OK : O705_EIO;
+        r = put(w) == IFD_OK;
+        return put(d) == IFD_OK && r ? O705_OK : O705_EIO;
+    }
+}
 int rx_cw_tone(int on, unsigned pitch_hz)   /* 0 = sent */
 {
     if (chk() != O705_OK) return -1;
@@ -1133,10 +1179,10 @@ static void health(uint32_t t)
     int why = 0;
     if (SC.on && !sc_t_frame && !t_open) t_open = t;
     if (!SC.on) t_open = 0;
-    if (SC.on && sc_t_frame && t - sc_t_frame > 2000u) why = 1;   /* (frames came, then stopped: a program that never sends frames is not restarted for it) */
+    if (SC.on && sc_t_frame && (int32_t)(t - sc_t_frame) > 2000) why = 1;   /* (20261219v07: signed - t may be older than a restart that ran inside this pass and set sc_t_frame / rx_restart_ms; unsigned, that read as 49 days and restarted again) (frames came, then stopped: a program that never sends frames is not restarted for it) */
     if (t - t_s >= 1000u) { if (t_s && ifd.m.replies - rep0 > 4000u) why = 2; rep0 = ifd.m.replies; t_s = t; }
     if (sc_word_fails >= 3) why = 3;
-    if (!why || (rx_restart_ms && t - rx_restart_ms < 20000u)) return;
+    if (!why || (rx_restart_ms && (int32_t)(t - rx_restart_ms) < 20000)) return;
     if (rx_restarts >= 3) { static int said; if (!said) { said = 1; log_printf("rx: HEALTH: reason %d again after 3 restarts: no more automatic restarts (console `rx restart`)", why); } return; }
     sc_word_fails = 0; t_open = 0;
     rx_restart(why);
@@ -1218,7 +1264,7 @@ static void rx_tone_heard(void)             /* after a status poll: the class-A 
 /* 20261219 (integration, coordinator): the tone module is in IF-DSP 25Y, which is HELD BACK (a unified IF-DSP image is being built);
  * this build runs 25U, which has no 7E 0B. So a receive tone is refused (ENOTIMPL, logged once) and nothing is sent: plain carrier
  * squelch as before. RX_TONE_DSP = 1 again with the image that has the tone module. */
-#define RX_TONE_DSP 0
+#define RX_TONE_DSP 1                       /* 20261220 (unified merge): IF-DSP 27A has the tone module (7E 0B) */
 static int rx_tone_setting(const char *kv, int put_, char *out, int cap)
 {
     int k, v;

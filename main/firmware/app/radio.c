@@ -5,6 +5,7 @@
  * its variable at once (the screen follows the knob) and the next EV_STATE confirms or corrects it. Band stacks and VFO B are the
  * application's (RAM, as diag). v12 (M2 step 2): transmit through TX_ARM / PTT / TX_HEARTBEAT only (the section "transmit" below). */
 #include "ui.h"
+#include "dg.h"                                    /* (20261218v33: dg_rds_want) */
 
 /* ---- state (ui.h; read by the UI and the tests) */
 int  rad_on, rad_page_shown = 1, rad_knobs, rad_tx_presses, rad_band = -1, rad_primed;
@@ -1228,6 +1229,7 @@ void ui_cw_event(const struct o705_cw_ev *e)
 void rad_ui_poll(uint32_t t)
 {
     radio_poll(t);
+    dg_rds_want(rad_on && rad_mode == MIF_WFM, rad_hz);  /* 20261218v33: RDS in WFM (main/firmware/dg/dg_rds.c) */
     rad_ui_enter();
     rad_meter_physics(t);
     rad_ui_input(t);

@@ -282,7 +282,7 @@ def t_boundary():
     own = set(l.split()[-1] for l in dfn.splitlines() if len(l.split()) == 3)
     syms = sorted(set(l.split()[-1] for l in und.splitlines() if l.strip().startswith("U")) - own)
     allowed = {"api_cmd", "api_event", "api_stream_get", "api_time_ms", "api_sample", "api_lcd_back", "memcpy", "memset", "memmove",
-               "api_utc_get", "api_iq_ring", "api_time_us", "api_cycles", "api_file_read", "api_file_size", "inflate_dec", "memcmp", "strcmp", "strlen"} | {x for x in syms if x.startswith(("dg_", "fdv_", "aprs_", "ax25_", "hdlc_", "afsk_", "gmsk_", "dstar_", "dprs_"))}     # (M3: main/firmware/dg/dg.h is the decoders' interface of the app; 20261218: aprs.h / dstar.h, the read-only file call, the shared inflate)
+               "api_utc_get", "api_iq_ring", "api_time_us", "api_cycles", "api_file_read", "api_file_size", "inflate_dec", "memcmp", "strcmp", "strlen"} | {x for x in syms if x.startswith(("dg_", "fdv_", "api_datv_", "aprs_", "ax25_", "hdlc_", "afsk_", "gmsk_", "dstar_", "dprs_"))}     # (M3: main/firmware/dg/dg.h is the decoders' interface of the app; 20261218: aprs.h / dstar.h, the read-only file call, the shared inflate)
     syms_bad = [x for x in syms if x not in allowed and not x.startswith("__aeabi_")]
     res["undefined"] = syms
     ok(syms and not syms_bad, "app objects reference %s" % syms_bad, bad)

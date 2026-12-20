@@ -11,14 +11,16 @@ MOD_LIST := $(strip $(shell cat $(MODDIR)/MODULES))
 MOD_COMMON := -mword-relocations -fno-common -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-exceptions -I$(MODDIR)/include
 MOD_LDARCH := -mcpu=cortex-a9 -marm -mfpu=neon-vfpv3 -mfloat-abi=softfp
 $(foreach m,$(MOD_LIST),$(eval include $(MODDIR)/$(m)/module.mk))
-mod_obj = $(B)/mod/$(1)/$(subst ../,,$(patsubst %.c,%.o,$(2)))
+mod_obj = $(B)/mod/$(1)/$(subst ../,,$(patsubst %.S,%.o,$(patsubst %.c,%.o,$(2))))
+# (20261220) a module may bring its own run-time instead of modrt.c (MOD_<m>_RT: H264, whose C library has memcpy & co. already)
+mod_rt = $(if $(MOD_$(1)_RT),$(MOD_$(1)_RT),$(MODDIR)/rt/modrt.c)
 define MOD_OBJ_RULE
 $(call mod_obj,$(1),$(2)): $(2) $(MODDIR)/include/o705mod.h $(wildcard $(dir $(2))*.h)
 	@mkdir -p $$(dir $$@); echo CC $$<; $(CROSS)gcc $$(MOD_$(1)_CFLAGS) $$(MOD_$(1)_FILEFLAGS) $(MOD_COMMON) -c $$< -o $$@
 endef
 define MOD_RULES
-MOD_$(1)_OBJS := $(foreach s,$(MOD_$(1)_SRCS) $(MODDIR)/rt/modrt.c,$(call mod_obj,$(1),$(s)))
-$(foreach s,$(MOD_$(1)_SRCS) $(MODDIR)/rt/modrt.c,$(eval $(call MOD_OBJ_RULE,$(1),$(s))))
+MOD_$(1)_OBJS := $(foreach s,$(MOD_$(1)_SRCS) $(call mod_rt,$(1)),$(call mod_obj,$(1),$(s)))
+$(foreach s,$(MOD_$(1)_SRCS) $(call mod_rt,$(1)),$(eval $(call MOD_OBJ_RULE,$(1),$(s))))
 $(B)/mod/$(1)/mod.elf: $$(MOD_$(1)_OBJS) $(MODDIR)/mod.ld
 	@echo LD $$@; $(CROSS)gcc $(MOD_LDARCH) -nostdlib -Wl,-q -Wl,--gc-sections -Wl,-T,$(MODDIR)/mod.ld -Wl,-Map,$(B)/mod/$(1)/mod.map -o $$@ \
 	  -Wl,--start-group $$(MOD_$(1)_OBJS) -Wl,--end-group -lgcc

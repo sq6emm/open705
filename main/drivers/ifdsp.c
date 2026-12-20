@@ -139,6 +139,24 @@ int ifd_put(uint32_t w)
     }
     return again ? IFD_OK : IFD_E_LINK;
 }
+/* 20261219v04 (dvdsp.c): one word, sent exactly ONCE (no resend when HSK0 rises under it): the FPGA snoops every word on the bus
+ * whatever the IF-DSP does with it, and the DV boot buffer counts the words it took - a second copy would spoil that count */
+int ifd_put_once(uint32_t w)
+{
+    uint32_t t0 = pr_cycles();
+    if (!guard || !guard(w)) { ifd.refused++; if (on_refused) on_refused(w); return IFD_E_REFUSED; }
+    ifd_drain();
+    while (dl_hsk0() && pr_cycles() - t0 < M_US(2000)) { }
+    if (dl_hsk0()) { ifd_drain(); if (dl_hsk0()) return IFD_E_LINK; }
+    m_gap(5);
+    if (!m_xfer(w)) return IFD_E_LINK;
+    m_gap(30);
+    ifd.sent++;
+    if (ifd.nlog < IFD_NLOG) ifd.log[ifd.nlog] = w;
+    ifd.nlog++;
+    pr_wdt_feed();
+    return IFD_OK;
+}
 int ifd_ident(unsigned rec, unsigned half, uint32_t *v)
 {
     int r = DL_E_BUSY;

@@ -670,7 +670,8 @@ def evaluate(var, r, base_iop=None):
 FEATURE_WORDS = ([0x7E010000 | mm << 8 | xx for mm in (1, 2, 3, 0) for xx in (0, 1, 2)] + [0x7E01FF00, 0x7E000000] +
                  [0x7E020000 | mm << 8 | xx for mm in (1, 2, 0) for xx in (0, 1, 2, 3)] + [0x7E030000 | x for x in (0x10, 0x1F, 0)] +
                  [0x00800512, 0x00400306, 0x00A10516, 0x00800516, 0x00C00306, 0x00400306, 0x02000090, 0x020001A0] +
-                 [0x6C030001])                      # (23C) the panorama (its announcement writes TXSPIB 0x2803 = 0 before the frame)
+                 [0x6C030001] +                       # (23C) the panorama (its announcement writes TXSPIB 0x2803 = 0 before the frame)
+                 [0x7E0C0001, 0x7E0D0003, 0x7E0D0000, 0x7E0C0000])   # (27A) the CPU audio paths (src/apath.inc): SPCTL7 / SPCTL5 in receive
 
 
 def quiet_base(var):

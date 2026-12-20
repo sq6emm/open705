@@ -34,11 +34,14 @@ module dsp_links (
     input  wire        wa_v,
     input  wire [23:0] wa_audio,
     input  wire [7:0]  wa_lvl,
+    input  wire        wfl_ov,       // wide IQ on two lines: the DFR_WFM L slot carries wfl_w instead of the WFM audio
+    input  wire [31:0] wfl_w,
     output reg         dfr_wfm,
     // TX
     input  wire        dfx_txif,
     output reg         tx_v,
     output reg  [23:0] tx_i, tx_q,
+    output wire [31:0] tx_wl, tx_wr, // the two DFX_TXIF words as received (wide IQ transmit): the shift registers, complete and stable while tx_v
     // debug: what the RXIF serialiser was loaded with (the words now on the pin)
     output wire [31:0] rxif_l, rxif_r,
     output wire        rxif_ld
@@ -71,7 +74,7 @@ module dsp_links (
         if (fload) begin
             rl <= {lq, stb};        rr <= {li, 8'h00};
             cl <= sc_w3l;           cr <= sc_w3r;
-            fl <= {wa, wl8};        fr <= sc_w4r;
+            fl <= wfl_ov ? wfl_w : {wa, wl8}; fr <= sc_w4r;
         end
         if (en && bph == 0) begin
             dfr_rxif <= (bit_i2s < 6'd32) ? rl[b] : rr[b];
@@ -83,6 +86,7 @@ module dsp_links (
     // ---------------- DFX_TXIF
     reg [2:0]  sx;
     reg [31:0] sl, srr;
+    assign tx_wl = sl; assign tx_wr = srr;
     always @(posedge clk) begin
         sx <= {sx[1:0], dfx_txif};
         tx_v <= 1'b0;
