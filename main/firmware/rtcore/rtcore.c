@@ -258,6 +258,25 @@ static int h_time_set(struct cmd *c) { return utc_set((const void *)c->p); }    
 static int h_time_offer(struct cmd *c) { return utc_offer_msg((const void *)c->p); }                 /* 0.9: DCF77 / e-CzasPL from the application */
 static int h_img_save(struct cmd *c) { return imgsave_cmd((const void *)c->p); }                     /* 20261218: rtcore/imgsave.c */
 static int h_set_cw(struct cmd *c) { return cw_set((const void *)c->p); }
+/* 20261220: the accelerometer (rtcore/accel.c) and the GPS screen's hold (rtcore/gps_inc.c): the answer goes to the port that asked */
+int accel_command(int who, uint8_t op); void api_accel_get(struct o705_accel *a);
+int gnss_command(int who, uint8_t op); void api_gnss_get(struct o705_gnss *g);
+static int h_accel(struct cmd *c)
+{
+    struct o705_accel a;
+    int r = accel_command(c->port == &api_app ? 0 : 2, c->p[0]);
+    if (r == O705_EINVAL) return r;
+    api_accel_get(&a); put(c->port, O705_EV_ACCEL, &a, sizeof a);
+    return r;
+}
+static int h_gnss(struct cmd *c)
+{
+    struct o705_gnss g;
+    int r = gnss_command(c->port == &api_app ? 0 : 1, c->p[0]);
+    if (r == O705_EINVAL) return r;
+    api_gnss_get(&g); put(c->port, O705_EV_GNSS, &g, sizeof g);
+    return r;
+}
 
 /* receiver commands: rx.c */
 static int h_rx(struct cmd *c);
@@ -288,6 +307,8 @@ static const struct { uint16_t type, len; handler fn; } table[] = {
     { O705_MSG_BACKLIGHT, 4, h_backlight },
     { O705_MSG_LED, sizeof(struct o705_led), h_led },
     { O705_MSG_BEEP, sizeof(struct o705_beep), h_notimpl },
+    { O705_MSG_ACCEL, sizeof(struct o705_set_u8), h_accel },                       /* 20261220: rtcore/accel.c */
+    { O705_MSG_GNSS, sizeof(struct o705_set_u8), h_gnss },                         /* 20261220: rtcore/gps_inc.c */
     { O705_MSG_POWER_OFF, 0, h_power_off },                                         /* v08: deep standby (no charger manager yet) */
     { O705_MSG_REBOOT_BL, 0, h_reboot_bl },
     { O705_MSG_TIME_SET, sizeof(struct o705_time), h_time_set },                                    /* M3: rtcore/utc.c */
@@ -426,6 +447,6 @@ void rtcore_poll(void)
     PROF(RT_P_CW, cw_poll());
     PROF(RT_P_POWER, power_poll());
     dvdsp_poll();                                                          /* 20261219v02: a BUSY reply of the DV-DSP, its reset by a receiver restart */
-    PROF(RT_P_IQ, { iq_poll(); iqw_poll(); datv_poll(); vplay_poll(); apath_poll(); }); PROF(RT_P_UTC, { utc_poll(); gps_poll(); gps_ev_poll(); ntp_poll(); spot_poll(); imgsave_poll(); });   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
+    PROF(RT_P_IQ, { iq_poll(); iqw_poll(); datv_poll(); vplay_poll(); apath_poll(); }); PROF(RT_P_UTC, { utc_poll(); gps_poll(); gps_ev_poll(); ntp_poll(); spot_poll(); imgsave_poll(); }); { extern void accel_poll(void); accel_poll(); }   /* (20261220: the accelerometer, rtcore/accel.c) */   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
     api_clock_ms = ms_now();
 }

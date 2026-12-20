@@ -14,7 +14,7 @@ Seconds (UTC 2026-12-20 10:15:00 + n):
   4 ..     3D fix at 51.1079 N 17.0385 E (Wroclaw, JO81mc), 3 m/s course 75.3 deg, altitude 121.4 m; the same satellites and SNRs every second
   9, 21    a sentence with a wrong checksum (an RMC: refused, nothing changes)
   13       the GLGSV cycle loses its message 2 (the previous GLONASS list stays)
-  60 seconds in all; the emulator's GPS model (emu/diag/models/gps.py replay) plays block n at second n + 1 and starts again after the last."""
+  60 seconds in all; the emulator's GPS model (emu/diag/models/gps.py replay) plays block n in the n-th second after the start command (@GSP) and starts again after the last."""
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))

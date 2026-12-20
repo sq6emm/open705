@@ -12,6 +12,7 @@ enum { TS_AUTO = 0, TS_GPS, TS_NTP, TS_DCF77, TS_ECZAS, TS_RTC, TS_NMODE };    /
 #define NTP_SERVER_MAX 48
 struct utc_cfg {
     uint8_t loaded, mode, gps_on;           /* mode TS_*; gps_on: gpson=1 powers the receiver (default 0: off) */
+    uint8_t gns;                            /* 20261220: gpssys = gps (default) / gps+glo / gps+glo+sbas -> the @GNS mask 0x09 / 0x0B / 0x0F */
     uint32_t gen;                           /* +1 per load */
     char ntp_server[NTP_SERVER_MAX + 1];    /* ntpsrv, default pool.ntp.org */
 };
@@ -31,6 +32,7 @@ void gps_irq(void);                         /* the 1 kHz interrupt: SCIF2's rece
 void gps_poll(void);                        /* main loop: power on / off as utc_cfg.gps_on says, the start-up commands, sentences, the time */
 int  gps_stat(char *o, int cap);            /* one short line: off / starting / searching, n sats / fix 3D, n sats */
 int  gps_describe(char *o, int cap);        /* console lines */
+int  gps_console(const char *a, char *o, int cap);   /* 20261220: console `gps [sats]` */
 int  gps_fix_locator(char loc[7]);          /* 20261218: 1 = a valid fix, loc = its 6-character locator AA00aa (spot.c, mygrid=auto) */
 void gps_ev_poll(void);                     /* 20261218 (API 0.9 addition): EV_GPS once a second (APRS) */
 extern uint32_t gps_lat_ms;                /* receiver delay from the UTC second to the first byte of its sentence burst (0: not measured) */

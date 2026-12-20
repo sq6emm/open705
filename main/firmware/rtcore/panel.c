@@ -165,7 +165,8 @@ static void touch(void)
 }
 
 void input_irq(void) { if (input_knobs_open) input_sample(); }   /* v13 (TX_BUILD=1): the encoders also every millisecond from the timer interrupt (no edge lost in a long pass) */
-static void sample_hook(void) { wdt_feed(); input_sample(); cw_sample(); tx_cw_pump(); tx_ka_hook(); }   /* v25: + the FD 31 keep-alive */
+void accel_sample(void);
+static void sample_hook(void) { wdt_feed(); input_sample(); cw_sample(); tx_cw_pump(); tx_ka_hook(); accel_sample(); }   /* v25: + the FD 31 keep-alive; 20261220: + a ready accelerometer sample (rtcore/accel.c; never from the interrupt) */
 /* (v07: the UI's long draws also feed the watchdog; v12: the CW keyer and the key words of a CW transmission) */
 void input_init(void)
 {

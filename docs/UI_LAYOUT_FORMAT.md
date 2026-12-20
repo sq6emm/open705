@@ -61,6 +61,8 @@ screen MAIN                                   (optional; the file name decides t
 | `tile` | a key with lines split at `\|` (`bind=band.tile:N`) | band tiles: the band in use is highlighted, the MULTI selection too |
 | `list` | the open setting group: `rows=` rows of `name ... value >`; in CHOICE the choices | a tap opens the item (its editor, or runs its action) / takes the choice; MULTI selects, MULTI push opens / OK |
 | `bar` | a level bar: rounded track and fill, the bind's state in per mille (`pop.level`) | the knob popup |
+| `level`, `axes`, `trace` | 20261220, the MOTION screen (app/motion.c): the bubble level over an artificial horizon (rings 2 / 5 / 10 deg, 15 deg at the edge); the X / Y / Z bars (+-2 g); the last 5 s of X / Y / Z (+-1.25 g) | binds `accel:N`, actions `accel:N` (ui.h motion_bind / motion_action) |
+| `sky`, `snr` | 20261220, the GPS screen (app/gnssview.c): the polar sky plot (elevation rings 0 / 30 / 60, north up, colour = the system, filled = used; `tap=gnss:9` selects the nearest satellite); the SNR bars with the systems' legend | binds `gnss:N`, actions `gnss:N` (ui.h gnssv_bind / gnssv_action) |
 
 ### Keys
 

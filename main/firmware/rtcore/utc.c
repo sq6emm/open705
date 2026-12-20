@@ -263,6 +263,7 @@ int utc_cfg_check(const char *kv)
     if (keyis(kv, "timesrc", &v)) return mode_of(v) >= 0 ? 1 : -O705_ERANGE;
     if (keyis(kv, "ntpsrv", &v)) return !v[0] || host_ok(v) ? 1 : -O705_ERANGE;          /* (empty = the default) */
     if (keyis(kv, "gpson", &v)) return (v[0] == '0' || v[0] == '1') && !v[1] ? 1 : -O705_ERANGE;
+    if (keyis(kv, "gpssys", &v)) return !v[0] || streq(v, "gps") || streq(v, "gps+glo") || streq(v, "gps+glo+sbas") ? 1 : -O705_ERANGE;   /* 20261220: the @GNS mask */
     if (keyis(kv, "ntpsync", &v)) return streq(v, "1") ? 2 : -O705_ERANGE;
     if (keyis(kv, "timestat", &v) || keyis(kv, "timegps", &v) || keyis(kv, "timentp", &v) || keyis(kv, "timedcf", &v) || keyis(kv, "timeecz", &v))
         return -O705_EDENIED;                       /* (read only) */
@@ -341,6 +342,7 @@ void utc_cfg_load(void)
     c->gen++; c->loaded = 1;
     v = value(&s, "timesrc"); m = mode_of(v); c->mode = (uint8_t)(m >= 0 ? m : TS_AUTO);
     v = value(&s, "gpson"); c->gps_on = streq(v, "1");
+    v = value(&s, "gpssys"); c->gns = streq(v, "gps+glo") ? 0x0B : streq(v, "gps+glo+sbas") ? 0x0F : 0x09;   /* 20261220 (M_GPS.md: stock 0x09, | 2 GLONASS, | 4 SBAS) */
     v = value(&s, "ntpsrv"); snprintf_(c->ntp_server, sizeof c->ntp_server, "%s", host_ok(v) ? v : NTP_SERVER_DEFAULT);
     if (!streq(old, c->ntp_server) && old[0]) ntp_kick();
     log_printf("utc: settings: source %s, GPS receiver %s, NTP server %s", mode_key[c->mode], c->gps_on ? "on" : "off", c->ntp_server);

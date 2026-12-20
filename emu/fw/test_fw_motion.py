@@ -104,6 +104,8 @@ def t_driver():
         ok(a and near(a["pitch"], want[0], 5) and (near(abs(a["roll"]), abs(want[1]), 5)), "%s: pitch %s roll %s (want %s)" % (name, a and a["pitch"], a and a["roll"], want), bad)
     kx.accel = [0.0, 0.0, 1.0]; s.run_for(0.5)
     us = s.u32("accel_us_max"); res["accel_us_max"] = us
+    res["us_by_state"] = list(struct.unpack("<7I", s.m.mem(s.syms["accel_us_st"], 28)))   # (off open wai cfg run stop fail)
+    res["us_hist"] = list(struct.unpack("<4I", s.m.mem(s.syms["accel_us_hist"], 16)))      # (calls < 250, < 500, < 1000, >= 1000 us)
     ok(0 < us < 1000, "longest driver step %d us (>= 1 ms)" % us, bad)
     st, a = accel(p, OP_STANDBY); s.run_for(0.3)
     ok(st == F.OK and a and a["state"] == ST_STANDBY, "standby: %s %s" % (st, a), bad)

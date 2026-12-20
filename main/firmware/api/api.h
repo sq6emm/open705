@@ -53,4 +53,12 @@ void api_datv_stop(void);
 void api_datv_get(struct o705_datv *d);
 /* the last picture into the rectangle x, y, w, h of fb (stride in pixels), letterboxed; 1 = drawn, 0 = no picture (fb untouched) */
 int  api_datv_draw(uint16_t *fb, int stride, int x, int y, int w, int h);
+/* 20261220: the MOTION / LEVEL screen (rtcore/accel.c) and the GPS screen (rtcore/gps_inc.c) - direct reads (main loop only; run / stand-by /
+ * zero and the receiver's hold go through the ring: O705_MSG_ACCEL / O705_MSG_GNSS) */
+void     api_accel_get(struct o705_accel *a);
+int      api_accel_trace(int16_t *xyz, int max);    /* the low-passed X / Y / Z (mg) at 25 Hz, oldest first, up to max samples of 3: the count */
+uint32_t api_accel_seq(void);                       /* +1 with every sample */
+void     api_gnss_get(struct o705_gnss *g);
+int      api_gnss_sats(struct o705_gnss_sat *s, int max);   /* the satellites in view (GSV), used ones marked (GSA): the count */
+uint32_t api_gnss_seq(void);                        /* +1 with every accepted sentence */
 #endif

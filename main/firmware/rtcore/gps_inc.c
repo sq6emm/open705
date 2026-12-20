@@ -111,8 +111,8 @@ static int g_put(const char *s)                     /* into the transmit FIFO (1
 }
 
 /* ---- the driver */
-enum { GS_OFF, GS_RESET, GS_BOOT, GS_CMD, GS_PAUSE, GS_RUN, GS_DOWN, GS_FAIL };
-static const char *const g_st_name[] = { "off", "reset", "booting", "set-up", "set-up", "running", "powering down", "failed" };
+enum { GS_OFF, GS_RESET, GS_BOOT, GS_CMD, GS_PAUSE, GS_RUN, GS_DOWN, GS_FAIL, GS_RECONF };   /* (20261220: GS_RECONF a new @GNS mask while running) */
+static const char *const g_st_name[] = { "off", "reset", "booting", "set-up", "set-up", "running", "powering down", "failed", "new systems" };
 static const char *const g_cmds[] = { "GSTP", "GSTP", "GVI", "GSOP 1 1000 0", "GSBA 1", "BSSL 0x000040EF", "ABPT 60", "ABUP 1", "AEPS 1", "PSPM 0x1",
                                       "", "GNS 0x09", "GSP" };       /* "" = the stock 500 ms pause before @GNS */
 #define G_NCMD (int)(sizeof g_cmds / sizeof g_cmds[0])
@@ -125,6 +125,8 @@ static struct {
     int ll; uint8_t lover;
     uint32_t burst_ms;                              /* ms_now() of the first byte of the latest burst */
     uint32_t burst_seen;                            /* g_bursts taken */
+    uint8_t hold, gns, rc_i, ttff_seen;             /* 20261220: hold bit 0 the application (the GPS screen), bit 1 an external client; the @GNS mask sent; GS_RECONF step */
+    uint32_t ttff_ms, seq;                          /* time to first fix after the start command (0 = none yet); +1 per accepted sentence */
 } G;
 
 static void g_power_on(void)
@@ -142,7 +144,10 @@ static void g_power_off(void)
 }
 static void g_send(const char *c)
 {
-    char b[32]; int i = 0, k = 0;
+    char b[32], gn[12]; int i = 0, k = 0;
+    if (c[0] == 'G' && c[1] == 'N' && c[2] == 'S' && c[3] == ' ') {     /* 20261220: @GNS with the mask of MENU > Time > GNSS systems (gpssys) */
+        G.gns = utc_cfg.gns ? utc_cfg.gns : 0x09; { static const char hx[] = "0123456789ABCDEF"; snprintf_(gn, sizeof gn, "GNS 0x%c%c", hx[G.gns >> 4], hx[G.gns & 15]); } c = gn;   /* (upper case, as M_GPS.md) */
+    }
     b[k++] = '@';
     for (; c[i] && k < 28; i++) b[k++] = c[i];
     b[k++] = '\r'; b[k++] = '\n'; b[k] = 0;
@@ -173,8 +178,11 @@ static void g_line(char *l)
         g_burst_now();
         r = gps_nmea_line(l, now);
         if (r < 0) return;
-        G.t_rx = now; G.no_data = 0;
-        if (r == GPS_T_RMC && !gps_time_invalid(now)) {
+        G.t_rx = now; G.no_data = 0; G.seq++;
+        if (!G.ttff_seen && G.st == GS_RUN && gps.pos_valid && gps.fix_mode >= 2) {          /* 20261220: time to first fix */
+            G.ttff_seen = 1; G.ttff_ms = now - G.t_on ? now - G.t_on : 1u; log_printf("gps: first fix %u ms after the start", G.ttff_ms);
+        }
+        if (r == GPS_T_RMC && utc_cfg.gps_on && !gps_time_invalid(now)) {   /* (20261220: a receiver held only by the GPS screen is not a time source) */
             G.rmc_ok++;
             if (now - G.burst_ms < 950u) {          /* (the RMC of this burst: its second began gps_lat_ms before the burst) */
                 char note[24];
@@ -212,7 +220,7 @@ static void g_lines(void)
 void gps_poll(void)
 {
     uint32_t now = ms_now();
-    int want = utc_cfg.gps_on;
+    int want = utc_cfg.gps_on || G.hold;            /* (20261220: or held by the GPS screen / an external client) */
     if (!boot_confirmed()) return;
     if (!G.t_conf) G.t_conf = now | 1u;
     if (G.st != GS_OFF && G.st != GS_FAIL) g_lines();
@@ -226,6 +234,7 @@ void gps_poll(void)
         if (!want || (!rx_running() && now - G.t_conf < 20000u)) return;    /* (after the receiver's start, as WLAN) */
         memset(G.version, 0, sizeof G.version); G.acked = G.sent = 0; G.ll = 0; G.lover = 0; G.said_silent = 0;
         gps_nmea_stale();
+        G.ttff_seen = 0; G.ttff_ms = 0; G.gns = 0;
         g_power_on(); G.starts++;
         log_printf("gps: receiver on (SCIF2, P11_1 GPSPWS, P11_2 GPS_RST)");
         return;
@@ -265,6 +274,16 @@ void gps_poll(void)
         return;
     case GS_RUN:
         if (!G.no_data && (int32_t)(now - G.t_rx) > 5000) {   /* (signed: t_rx may be later than now - g_lines ran after it was read) */ G.no_data = 1; gps_nmea_stale(); log_printf("gps: no sentence for 5 s"); }
+        if (G.gns && G.gns != (utc_cfg.gns ? utc_cfg.gns : 0x09)) { G.st = GS_RECONF; G.rc_i = 0; G.waiting = 0; log_printf("gps: systems changed (gpssys): @GSTP, @GNS, @GSP"); }
+        return;
+    case GS_RECONF:                                 /* 20261220: a setting change while running, the stock order (M_GPS.md): @GSTP, 500 ms, the setting, @GSP */
+        if (G.waiting && !G.reply && now - G.t_cmd < 1000u) return;
+        G.waiting = 0;
+        if (G.rc_i == 0) { g_send("GSTP"); G.rc_i = 1; G.t = now; return; }
+        if (G.rc_i == 1) { if (now - G.t < 500u) return; g_send("GNS 0x09"); G.rc_i = 2; return; }   /* (g_send puts the mask of gpssys in) */
+        if (G.rc_i == 2) { g_send("GSP"); G.rc_i = 3; return; }
+        G.st = GS_RUN; G.t_rx = now; G.no_data = 0;
+        log_printf("gps: running with @GNS 0x%02X", G.gns);
         return;
     case GS_DOWN:                                   /* stock shutdown FUN_20123714: @GSTP, @BUP, then the supply */
         if (G.waiting && !G.reply && now - G.t_cmd < 1000u) return;
@@ -330,4 +349,79 @@ void gps_ev_poll(void)
     e.speed_kmh10 = gps.sog_valid ? (uint16_t)(gps.speed_ckmh / 10u) : 0u;
     e.alt_m = gps.alt_valid ? (int16_t)(gps.alt_dm / 10) : 0;
     if (rt_event(O705_EV_GPS, &e, sizeof e)) had = (uint8_t)ok;
+}
+
+/* ==== 20261220: the GPS screen (app/gnssview.c) - the hold, the state for the screen and MSG_GNSS, the console's `gps [sats]` ==== */
+int gnss_command(int who, uint8_t op)               /* who: 0 the application, 1 an external client */
+{
+    switch (op) {
+    case O705_GNSS_OP_RELEASE: G.hold &= (uint8_t)~(1u << who); return O705_OK;
+    case O705_GNSS_OP_HOLD:
+        if (!(G.hold & (1u << who))) log_printf("gps: held by the %s%s", who ? "external client" : "GPS screen", utc_cfg.gps_on ? "" : " (gpson=0: not a time source)");
+        G.hold |= (uint8_t)(1u << who); return O705_OK;
+    case O705_GNSS_OP_GET: return O705_OK;
+    }
+    return O705_EINVAL;
+}
+static int g_live(uint32_t now) { return (G.st == GS_RUN || G.st == GS_RECONF) && !G.no_data && now - gps.t_any_ms <= 5000u; }
+void api_gnss_get(struct o705_gnss *o)
+{
+    uint32_t now = ms_now();
+    int live;
+    memset(o, 0, sizeof *o);
+    o->held = G.hold; o->gns = G.gns ? G.gns : (utc_cfg.gns ? utc_cfg.gns : 0x09);
+    o->sentences = gps.n_ok; o->cksum_bad = gps.n_cksum; o->ttff_ms = G.ttff_ms;
+    o->hdop = o->pdop = o->vdop = 0xFFFFu;
+    if (G.st == GS_OFF || G.st == GS_FAIL || G.st == GS_DOWN) { o->state = O705_GNSS_OFF; return; }
+    if (G.st != GS_RUN && G.st != GS_RECONF) { o->state = O705_GNSS_STARTING; return; }
+    o->on_ms = now - G.t_on;
+    live = g_live(now);
+    if (!live) { o->state = O705_GNSS_NODATA; return; }
+    o->in_view = gps.n_sat; o->used = gps.n_used;
+    for (int i = 0; i < gps.n_sat; i++) if (gps.sat[i].sys < 8) o->view_sys[gps.sat[i].sys]++;
+    for (int i = 0; i < gps.n_used; i++) if (gps.used[i].sys < 8) o->used_sys[gps.used[i].sys]++;
+    o->fix = gps.pos_valid ? (gps.fix_mode >= 2 ? gps.fix_mode : 2) : 0;
+    o->state = o->fix ? O705_GNSS_FIX : O705_GNSS_SEARCHING;
+    o->hdop = gps.hdop; o->pdop = gps.pdop; o->vdop = gps.vdop;
+    if (gps.pos_valid) {
+        char l8[9];
+        o->flags |= O705_GNSS_F_POS; o->lat_e7 = gps.lat_e7; o->lon_e7 = gps.lon_e7;
+        gps_locator(gps.lat_e7, gps.lon_e7, l8);
+        for (int i = 0; i < 6; i++) o->locator[i] = i < 4 ? l8[i] : (char)(l8[i] - 'A' + 'a');
+    }
+    if (gps.alt_valid) { o->flags |= O705_GNSS_F_ALT; o->alt_dm = gps.alt_dm; }
+    if (gps.sog_valid) { o->flags |= O705_GNSS_F_SOG; o->speed_kmh10 = (uint16_t)((gps.speed_ckmh + 5u) / 10u); o->course_d10 = (uint16_t)((gps.course_cdeg + 5u) / 10u % 3600u); }
+    if (gps.have_tod) { o->flags |= O705_GNSS_F_TIME; o->hh = gps.hh; o->mm = gps.mm; o->ss = gps.ss; }
+    if (gps.have_date) { o->flags |= O705_GNSS_F_DATE; o->year = gps.year; o->mon = gps.mon; o->day = gps.day; }
+}
+int api_gnss_sats(struct o705_gnss_sat *s, int max)
+{
+    int n = 0;
+    if (!g_live(ms_now())) return 0;
+    for (int i = 0; i < gps.n_sat && n < max; i++, n++) {
+        const struct gps_sat *g = &gps.sat[i];
+        s[n].prn = g->prn; s[n].az = g->az; s[n].el = g->el; s[n].snr = g->snr; s[n].sys = g->sys; s[n].used = (uint8_t)gps_sat_used(g);
+    }
+    return n;
+}
+uint32_t api_gnss_seq(void) { return G.seq; }
+int gps_console(const char *a, char *o, int cap)
+{
+    struct o705_gnss g;
+    int n;
+    api_gnss_get(&g);
+    n = gps_describe(o, cap);
+    n += snprintf_(o + n, cap - n, "\ngps: screen state %u, fix %u, used %u / %u in view (G %u S %u R %u E %u C %u J %u), TTFF %u ms, @GNS 0x%02X, held %x",
+                   g.state, g.fix, g.used, g.in_view, g.view_sys[0], g.view_sys[1], g.view_sys[2], g.view_sys[3], g.view_sys[4], g.view_sys[5], g.ttff_ms, g.gns, g.held);
+    if (streq(a, "sats")) {
+        struct o705_gnss_sat s[GPS_MAX_SATS];
+        int k = api_gnss_sats(s, GPS_MAX_SATS);
+        for (int i = 0; i < k && n < cap - 48; i++) {
+            char az[6], sn[4];
+            if (s[i].az == 0xFFFFu) snprintf_(az, sizeof az, "-"); else snprintf_(az, sizeof az, "%u", s[i].az);
+            if (s[i].snr == 255) snprintf_(sn, sizeof sn, "-"); else snprintf_(sn, sizeof sn, "%u", s[i].snr);
+            n += snprintf_(o + n, cap - n, "\ngps: %c%02u el %d az %s snr %s%s", gps_sys_letter[s[i].sys < GSYS_N ? s[i].sys : GSYS_N - 1], s[i].prn, s[i].el, az, sn, s[i].used ? " used" : "");
+        }
+    } else if (a[0]) n += snprintf_(o + n, cap - n, "\nusage: gps [sats]");
+    return n;
 }

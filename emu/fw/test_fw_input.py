@@ -179,7 +179,7 @@ def t_keys_touch():
     U.key(s, U.K_MENU); U.multi(s, 2); sel2 = s.u32("rad_sel"); U.multi(s, -2)
     ok(U.screen(s) == "MENU" and sel2 == 2 and s.u32("rad_sel") == 0, "MULTI in MENU: +2 -> %d, -2 -> %d" % (sel2, s.u32("rad_sel")), bad)
     U.key(s, U.K_MULTI)
-    ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 0 and U.row(s, 0) == "MENU > Display (1/1)", "MULTI push in MENU: %s grp %d %r" % (U.screen(s), s.u32("set_grp"), U.row(s, 0)), bad)
+    ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 0 and U.row(s, 0) == "MENU > Display (1/2)", "MULTI push in MENU: %s grp %d %r" % (U.screen(s), s.u32("set_grp"), U.row(s, 0)), bad)
     U.multi(s, 1)
     ok(s.u32("rad_sel") == 1, "MULTI +1 in GROUP: sel %d" % s.u32("rad_sel"), bad)
     U.key(s, U.K_MULTI)
@@ -806,7 +806,7 @@ def t_motion_gps_touch():
     """20261220: the MOTION and GPS screens by touch. MOTION (MENU > Display > Motion / level screen): ZERO = the attitude now is level
     (row 0 "zero set", pitch / roll 0.0), FREEZE stops the trace (key LIVE), CLEAR forgets the zero, BACK = home and the KX123 in stand-by.
     GPS (MENU > Display > GPS screen, the fixture): a tap on a satellite of the sky plot selects it (G18: "G18 el 73 az 71 SNR 47 used"),
-    SYS = one constellation (GLO: the GLONASS satellites only - a tap on G18's place selects nothing), USED = used satellites only,
+    SYS = one constellation (GLO: the GLONASS satellites only - a tap on G05's place selects nothing), USED = used satellites only,
     GNSS = the receiver's systems (gpssys=gps+glo -> @GNS 0x0B), BACK = home and the receiver released"""
     import math
     s = U.session(settle=2.0); bad = []; res = {}
@@ -834,8 +834,8 @@ def t_motion_gps_touch():
     ok(U.row(s, 8) == "R66 el 58 az 18 SNR 42 used", "tap R66: %r" % U.row(s, 8), bad)
     U.tap(s, *U.KEYS5[1], after=0.5); U.tap(s, *U.KEYS5[1], after=0.5)          # ALL -> GPS -> GLO
     ok("[GLO]" in U.row(s, 0), "SYS twice: %r" % U.row(s, 0), bad)
-    U.tap(s, *U.sky_xy(73, 71), after=0.5)
-    ok(U.row(s, 8) == "tap a satellite", "G18 hidden by SYS GLO: %r" % U.row(s, 8), bad)
+    U.tap(s, *U.sky_xy(62, 132), after=0.5)
+    ok(U.row(s, 8) == "tap a satellite", "G05 hidden by SYS GLO: %r" % U.row(s, 8), bad)
     for _ in range(5): U.tap(s, *U.KEYS5[1], after=0.3)                        # GLO -> GAL -> BDS -> QZS -> SBS -> ALL
     ok("[" not in U.row(s, 0), "SYS round: %r" % U.row(s, 0), bad)
     U.tap(s, *U.KEYS5[2], after=0.5)

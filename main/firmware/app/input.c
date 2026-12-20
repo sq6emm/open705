@@ -496,6 +496,19 @@ static void text_rows_build(void)
         pmr_bind(2, rt[1], sizeof rt[1]);
         pmr_bind(3, d, sizeof d); pmr_bind(4, e, sizeof e); pmr_bind(5, f, sizeof f); snprintf_(rt[2], sizeof rt[2], "%s %s %s", d, e, f);
     }
+    else if (ui_cur == SC_MOTION) {                                 /* 20261220: "MOTION 50 Hz", "Pitch +1.2 Roll -0.4", X / Y / Z, STILL, tilt */
+        char a[24], c[24];
+        motion_bind(0, b, sizeof b); snprintf_(rt[0], sizeof rt[0], "MOTION %s", b);
+        motion_bind(1, a, sizeof a); motion_bind(2, c, sizeof c); snprintf_(rt[1], sizeof rt[1], "%s %s", a, c);
+        motion_bind(7, rt[2], sizeof rt[2]); motion_bind(3, rt[3], sizeof rt[3]); motion_bind(4, rt[4], sizeof rt[4]);
+        return;
+    }
+    else if (ui_cur == SC_GPS) {                                    /* 20261220: "GPS 3D fix 20/30" + the info rows + the selected satellite */
+        gnssv_bind(0, b, sizeof b); snprintf_(rt[0], sizeof rt[0], "GPS %s", b);
+        for (int r = 1; r <= 7; r++) gnssv_bind(r, rt[r], sizeof rt[r]);
+        gnssv_bind(12, rt[8], sizeof rt[8]);
+        return;
+    }
     else if (ui_cur == SC_MENU) {                                   /* row 0 the title, rows 1.. the groups */
         snprintf_(rt[0], sizeof rt[0], "MENU  %s", set_dirty ? "(changed)" : "");
         for (int g = 0; g < set_ngroups() && g + 1 < NROW; g++) {
