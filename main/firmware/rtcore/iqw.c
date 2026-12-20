@@ -372,15 +372,22 @@ int iqw_console(const char *args, char *o, int cap)
     if (!strncmp(args, "open", 4)) {
         const char *a = args + 4; unsigned mode, gain, pat; int st;
         while (*a == ' ') a++;
-        if (*a < '1' || *a > '3') return snprintf_(o, cap, "iqw: usage: iqw open 1|2|3 [gain 0..15] [pat]   (1 = 96 kS/s 16 bit, 2 = 192 kS/s 16 bit, 3 = 384 kS/s 8 bit)");
+        if (*a < '1' || *a > '9') return snprintf_(o, cap, "iqw: usage: iqw open 1|2|3 [gain 0..15] [pat]   (1 = 96 kS/s 16 bit, 2 = 192 kS/s 16 bit, 3 = 384 kS/s 8 bit; 96 / 192 / 384 work too)");
         mode = num(&a); gain = num(&a);
+        if (mode == 96u || mode == 192u || mode == 384u) mode = mode == 96u ? 1u : mode == 192u ? 2u : 3u;   /* 20261220 (radio: `iqw open 192`): the rate as the mode */
         while (*a == ' ') a++;
         pat = !strncmp(a, "pat", 3);
         st = iqw_open(mode, gain, pat);
-        return snprintf_(o, cap, "iqw: open mode %u gain %u%s: %s", mode, gain, pat ? " pattern" : "", st == O705_OK ? "OK" :
-                         st == O705_EINVAL ? "refused: usage (mode 1..3, gain 0..15)" : st == O705_EBUSY ? "refused: open already" :
-                         st == O705_ESTATE ? (!rx_running() ? "refused: receiver off" : "refused: transmit holds the IF-DSP, the 12 kS/s IQ stream is open, or WFM is selected") :
-                         "FAILED (AB word not taken)");
+        /* 20261220 (radio, 97.7 MHz WFM: `iqw open 2` and then "state closed"): each refusal names its reason, and the next step */
+        return snprintf_(o, cap, "iqw: open mode %u (%u kS/s) gain %u%s: %s", mode, mode >= 1 && mode <= 3 ? 48u << mode : 0u, gain, pat ? " pattern" : "", st == O705_OK ? "OK - `iqw check` reads and tests it, `iqw stat` shows the rate, `iqw close` ends it" :
+                         st == O705_EINVAL ? "refused: usage (mode 1..3 or 96 / 192 / 384, gain 0..15)" : st == O705_EBUSY ? "refused: open already (`iqw close` first)" :
+                         st != O705_ESTATE ? "FAILED (AB word not taken)" :
+                         !rx_running() ? "refused: receiver off" :
+                         tx_rx_busy() ? "refused: the transmitter holds the IF-DSP" :
+                         iq_is_open() ? (rx_dial_mode() == O705_MODE_WFM ? "refused: RDS in WFM holds the 12 kS/s IQ stream - select another mode (FM, USB, ...) first" :
+                                         "refused: the 12 kS/s IQ stream is open (DIGI / FreeDV running: leave it first)") :
+                         rx_dial_mode() == O705_MODE_WFM ? "refused: WFM is selected (DFR_WFM carries its audio) - mode 1 (96 kS/s) works in WFM, modes 2 / 3 in any other mode" :
+                         "refused (state)");
     }
     if (!strcmp(args, "close")) { iqw_close(); return snprintf_(o, cap, "iqw: closed"); }
     if (!strncmp(args, "gain", 4)) {

@@ -219,6 +219,44 @@ def t_go():
 
 
 @test
+def t_bootmenu():
+    """20261220 (coordinator: getting from DIAG back to the bootloader menu needed a failing CMD.TXT): `bootmenu` writes
+    \\OPEN705\\CMD.TXT = "stay-in-the-menu" and restarts with the product firmware's USB detach (lib/usb0.c con_detach): D+ off
+    with the hub powered for >= 350 ms, never pulled up again, USB3R3V off >= 250 ms before the watchdog reset; `reboot` detaches too.
+    No card: refused, no restart"""
+    import testlib
+    bad = []; res = {}
+    for cmd in (b"bootmenu", b"reboot"):
+        s = Session(flags=3); u = s.m.usb
+        tr = dict(pull_off=None, hub_at_pull_off=None, hub_off=None, pull_again=False)
+        def watch():
+            t, pu, hp = s.m.t(), u.pullup(), u.hub_powered()
+            if tr["pull_off"] is None:
+                if not pu: tr["pull_off"], tr["hub_at_pull_off"] = t, hp
+            elif pu: tr["pull_again"] = True
+            if tr["hub_off"] is None and not hp: tr["hub_off"] = t
+            return s.wdt_reset_at is not None or t > 60
+        ok(u.pullup() and u.hub_powered(), "%s: attached before" % cmd, bad)
+        s.h.write(cmd + b"\r")
+        s.m.run(until=watch, chunk=20000, max_seconds=600)
+        rst = s.wdt_reset_at; k = cmd.decode()
+        ok(rst is not None, "%s: no watchdog reset" % k, bad)
+        if rst is not None and tr["pull_off"] is not None and tr["hub_off"] is not None:
+            res[k] = dict(pullup_off_with_hub=round(tr["hub_off"] - tr["pull_off"], 3), rail_off_before_reset=round(rst - tr["hub_off"], 3))
+            ok(tr["hub_at_pull_off"] and tr["hub_off"] - tr["pull_off"] >= 0.35, "%s: D+ off with the hub powered only %.3f s" % (k, tr["hub_off"] - tr["pull_off"]), bad)
+            ok(rst - tr["hub_off"] >= 0.25, "%s: USB3R3V off only %.3f s before the reset" % (k, rst - tr["hub_off"]), bad)
+        else: bad.append("%s: pull-up / hub never released: %s" % (k, tr))
+        ok(not tr["pull_again"], "%s: D+ pulled up again" % k, bad)
+        f = testlib.sd_read(s.card.img, "OPEN705/CMD.TXT")
+        ok((f == b"stay-in-the-menu\r\n") == (cmd == b"bootmenu"), "%s: CMD.TXT %r" % (k, f), bad)
+        ok(not s.m.violations, "%s: violations %s" % (k, s.m.violations[:3]), bad)
+    s = Session(flags=3, card=None)
+    t = s.cmd("bootmenu"); s.run_for(1.0)
+    ok("FAILED" in t and s.wdt_reset_at is None and s.m.usb.pullup(), "no card: %r reset %s" % (t[-200:], s.wdt_reset_at), bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
 def t_ui():
     """POWER short = next page (held 2 s = power off: test_m_power key_off); touch buttons; watch views end on a key and restore the table"""
     press = []                                           # (t0, t1) intervals with the key held
@@ -240,7 +278,7 @@ def t_ui():
     ok("watch accel ended" in t, "watch accel: %s" % t[-200:], bad)
     t = s.cmd("watch gps", keys=("$GPGGA", b"x")); ok("watch gps ended" in t, "watch gps: %s" % t[-200:], bad)
     b.touch.touch(100, 100)
-    t = s.cmd("watch touch", keys=("touch x 9", b"x")); ok("watch touch ended" in t, "watch touch: %s" % t[-200:], bad)
+    t = s.cmd("watch touch", keys=("touch x 100 y 100", b"x")); ok("watch touch ended" in t, "watch touch: %s" % t[-200:], bad)   # (20261220: the panel model's touch at 100, 100 comes back as exactly 100, 100 through the stock calibration - the old expectation "x 9x" was stale; diag-diag had not been run for a while)
     b.touch.release()
     t = s.cmd("watch knobs", keys=("encoder A 0", b"x")); ok("watch knobs ended" in t, "watch knobs: %s" % t[-200:], bad)
     t = s.cmd("watch nonsense"); ok("watch what?" in t, "watch usage", bad)

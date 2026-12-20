@@ -468,6 +468,37 @@ void con_flush(uint32_t timeout_ms)
     while ((tx_w != tx_r || need_zlp) && st.configured && ms_now() - t0 < timeout_ms) con_poll();
 }
 
+/* 20261220 (coordinator: the diagnostics image had no USB detach - after its `reboot` the bootloader's USB port did not appear
+ * without a replug): the same deterministic detach as the product firmware's (main/firmware/rtcore/usbcdc.c con_detach): every
+ * USB event off, pipes NAK, D+ pull-up off with the hub still powered (the PC sees the disconnect: 400 ms covers the hub's
+ * status poll and the PC's debounce), then USBE / UPLLE / the module clock off and UPWS low - USB3R3V off 300 ms before the
+ * reset, so the hub and the codec start from a power-on reset. The console is closed for good (st.up = 0). */
+void con_detach(void)
+{
+    int clocked = !(REG8(CPG_STBCR7) & 0x02u);
+    st.up = 0;
+    if (clocked) {
+        U16(INTENB0) = 0; U16(INTENB1) = 0;
+        U16(BRDYENB) = 0; U16(NRDYENB) = 0; U16(BEMPENB) = 0;
+        pipes_off();
+        U16(DCPCTR) = 0;                                              /* EP0 NAK */
+        U16(SYSCFG0) = U16(SYSCFG0) & (uint16_t)~0x0010u;             /* DPRPU off: the hub sees port 2 disconnect */
+    }
+    st.pullup = 0; st.configured = 0; cfg_value = 0;
+    for (int i = 0; i < 400; i++) delay_us(1000);
+    if (clocked) {
+        U16(SYSCFG0) = U16(SYSCFG0) & (uint16_t)~0x0001u;             /* USBE off */
+        U16(SUSPMODE) = 0;
+        U16(SYSCFG0) = U16(SYSCFG0) & (uint16_t)~0x0002u;             /* UPLLE off */
+        REG8(CPG_STBCR7) = (uint8_t)(REG8(CPG_STBCR7) | 0x02u);       /* module clock off (no USB0 access after this line) */
+        (void)REG8(CPG_STBCR7);
+    }
+    if (REG16(GPIO_PMC(UPWS_PORT)) & UPWS_BIT) REG16(GPIO_PMC(UPWS_PORT)) = REG16(GPIO_PMC(UPWS_PORT)) & (uint16_t)~UPWS_BIT;
+    REG32(GPIO_PSR(UPWS_PORT)) = (uint32_t)UPWS_BIT << 16;            /* UPWS low (driven): USB3R3V off */
+    REG16(GPIO_PM(UPWS_PORT)) = REG16(GPIO_PM(UPWS_PORT)) & (uint16_t)~UPWS_BIT;
+    for (int i = 0; i < 300; i++) delay_us(1000);
+}
+
 /* ---- break-in while uploaded code runs (the only use of an interrupt in the service image) ----
  * While the debuggee runs nobody polls USB. So for that time only, the controller's interrupt
  * (USBI0, GIC id 73) is let through for: data on the console OUT pipe (gdb's Ctrl-C, any key), SETUP

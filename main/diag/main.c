@@ -154,7 +154,14 @@ static void exec_line(char *line)
         dprintf("build: radio (no ICOM code: nothing booted from IC553, ICOM's images refused)");
 #endif
     }
-    else if (streq(line, "reboot")) { rfp_off(); m_time_shutdown(); dprintf("watchdog reset -> bootloader"); for (int i = 0; i < 300; i++) { bg_poll(); delay_us(1000); } safe_state(); plat_reset(); }
+    else if (streq(line, "reboot") || streq(line, "bootmenu")) {   /* 20261220: `bootmenu` = blmenu + reboot; both detach USB first (con_detach, lib/usb0.c) */
+        void con_detach(void); int m_dbg_blmenu(void);
+        if (line[0] == 'b' && m_dbg_blmenu() != 0) { dprintf("bootmenu: FAILED (CMD.TXT not written): no restart"); return; }
+        rfp_off(); m_time_shutdown();
+        dprintf(line[0] == 'b' ? "bootmenu: USB detach, watchdog reset -> the bootloader stays in its menu" : "USB detach, watchdog reset -> bootloader");
+        for (int i = 0; i < 300; i++) { bg_poll(); delay_us(1000); }
+        safe_state(); con_detach(); plat_reset();
+    }
     else dprintf("unknown command '%s' (help)", line);
 }
 

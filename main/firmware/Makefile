@@ -54,7 +54,7 @@ DGOBJS += $(B)/dg/aprs_modem.o $(B)/dg/aprs_parse.o $(B)/dg/aprs_db.o $(B)/dg/ap
 DGOBJS += $(B)/dg/dg_dec.o $(B)/dg/dg_dec_util.o $(patsubst dg/%.c,$(B)/dg/%.o,$(wildcard dg/dec_*.c))
 # 20261218: the own stream decoders of the DIGI screen (dg/dgx.h: RTTY, NAVTEX, ACARS, PSK31, SSTV)
 DGOBJS += $(B)/dg/dgx.o $(B)/dg/dgx_fsk.o $(B)/dg/dgx_rtty.o $(B)/dg/dgx_navtex.o $(B)/dg/dgx_acars.o $(B)/dg/dgx_psk.o $(B)/dg/dgx_img.o $(B)/dg/dgx_sstv.o $(B)/dg/dgx_wefax.o
-DATV_OBJS := $(B)/datv/dvbs_rx.o $(B)/datv/dvbs_fec.o $(B)/datv/ts.o     # main/datv: the DVB-S receiver (rule below, beside the digi library)
+DATV_OBJS := $(B)/datv/ts.o     # main/datv: the transport-stream demultiplexer (vplay.c, datv.c); the DVB-S receiver is module DVBS since 20261220 (main/modules/dvbs)
 # 20261219 (docs/DATV_VIDEO.md): the coroutine the DATV decoder runs in (VCORO_OBJS); the decoder itself is module H264 since 20261220 (main/modules/h264)
 .DEFAULT_GOAL := all
 H264_DIR := ../h264

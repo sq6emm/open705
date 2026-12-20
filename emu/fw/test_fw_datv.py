@@ -351,13 +351,22 @@ def t_rx_profile():
     addrs = [a for a, n in syms]
     raw = open(os.path.join(VID, "a_125k_r34.raw"), "rb").read()[:4 * 384000]
     dcon(s, "mem 2 125000 34"); s.run_for(0.01)
+    # (20261220: the receiver is module DVBS - its functions from the module ELF at the slot base `mod list` shows)
+    import test_fw_mod as TM
+    sys.path.insert(0, os.path.join(ROOT, "tools")); import mkmod
+    try: TM.tc.connect(s); d, _, _ = TM.mlist(s); base = d.get("DVBS", {}).get("base", 0)
+    except Exception: base = 0                    # (no console: the module part of the profile is then "?")
+    if base:
+        el = mkmod.Elf(open(os.path.join(ROOT, "build", "fw", "mod", "dvbs", "mod.elf"), "rb").read())
+        syms += [((v & ~1) + base, n) for n, v, sz, info, shndx in el.symbols() if n and (info & 15) == 2]
+        syms.sort(); addrs = [a for a, n in syms]
     count = {}; on = [False]
     def blk(uc, addr, size, ud):
         if on[0]:
             i = bisect.bisect_right(addrs, addr) - 1
             n = syms[i][1] if i >= 0 else "?"
             count[n] = count.get(n, 0) + size // 4
-    m.uc.hook_add(UC_HOOK_BLOCK, blk, None, 0x20100000, 0x202FFFFF)
+    m.uc.hook_add(UC_HOOK_BLOCK, blk, None, 0x20010000, 0x202FFFFF)      # (the module arena 0x20010000.. + the image)
     for i in range(0, len(raw), 4 * 4096):
         chunk = raw[i:i + 4 * 4096]
         m.uc.mem_write(0x20800000, chunk)

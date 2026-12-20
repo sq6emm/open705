@@ -546,7 +546,7 @@ void m_radio_end(const char *why)
 void m_radio_before_cmd(const char *line)
 {
     static const char *const ends[] = { "run", "band", "bpf", "lpf", "preamp", "att", "rfoff", "subflash", "dv", "wlan", "gps",
-                                        "i2c", "dbg", "blmenu", "peek", "ntp", "time", "lftime", "power", "ic553", "fpga", "dsp", "reboot",
+                                        "i2c", "dbg", "blmenu", "bootmenu", "peek", "ntp", "time", "lftime", "power", "ic553", "fpga", "dsp", "reboot",
                                         "watch", "bt" };
     static const char *const reads[] = { "status", "dbg", "opt", "dcdc", "adcreplay" };
     char w[16], w2[16]; int n = 0, k = 0; const char *a;

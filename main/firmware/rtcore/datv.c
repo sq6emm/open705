@@ -19,12 +19,18 @@
 #include "rt.h"
 #include "api.h"
 #include "../../datv/dvbs.h"
+#include "../../modules/dvbs/dvbs_mod.h"
+#include "mod.h"
 
 #define DATV_SLICE_MS   8u                          /* work per datv_poll */
 #define DATV_FRAMES     128u                        /* 48 kHz frames per read: 1024 samples in mode 3 */
 #define NPID            8
 
-static dvbs_rx_t RXD;
+/* 20261220: the receiver itself is module DVBS (main/modules/dvbs; its state in the module's .bss): loaded at the first open / memory
+ * start, put at the close. The load is waited for here (a ~30 KB module: tens of ms, the watchdog fed): a DATV start is an operator
+ * action, its first pass may be long. */
+static const struct dvbs_exports *X;
+#define RXD (*X->state())
 static struct {
     uint8_t on, src, mode, rate, gain, have_hash;   /* src: 0 the wide stream, 1 memory (datv_feed_*) */
     uint32_t symrate, fs, t_open, t_agc, t_first;
@@ -56,15 +62,29 @@ static void ts_cb(void *user, const uint8_t ts[DVBS_TS_LEN], int corrected)
     if (datv_sink) datv_sink(ts, corrected);
 }
 static void idle(void) { wdt_feed(); }                /* dvbs_rx_init builds its filter tables: some 10 ms */
+static int mod_up(void)                             /* 0 = module DVBS ready (X set), else O705_ESTATE (refused: `mod list`) */
+{
+    int st = 0; uint32_t t0 = ms_now();
+    if (X) return 0;
+    while (!(X = mod_get("DVBS", &st))) {
+        if (st != MOD_PENDING || ms_now() - t0 > 3000u) { log_printf("datv: module DVBS not available: %s", mod_why("DVBS")); return O705_ESTATE; }
+        mod_poll(); wdt_feed();
+    }
+    if (X->ver != DVBS_EXPORTS_VER) { mod_put("DVBS"); X = 0; log_printf("datv: module DVBS: wrong exports version"); return O705_ESTATE; }
+    *X->idle = idle;
+    return 0;
+}
+static void mod_down(void) { if (X) { mod_put("DVBS"); X = 0; } }
 static int start_rx(uint32_t symrate, unsigned rate)
 {
+    int r;
     memset(&D, 0, sizeof D);
-    dvbs_idle = idle;
+    if ((r = mod_up()) != 0) return r;
     D.symrate = symrate; D.rate = (uint8_t)rate;
     D.mode = symrate * 5u <= 96000u * 4u ? 1 : symrate * 5u <= 192000u * 4u ? 2 : 3;     /* fs >= 1.25 x the symbol rate */
     D.fs = 48000u << D.mode;
-    if (symrate < 8000u || symrate * 5u > 384000u * 4u || rate > DVBS_RAUTO) return O705_EINVAL;
-    if (dvbs_rx_init(&RXD, D.fs, symrate, (dvbs_rate_t)rate, ts_cb, 0) != 0) return O705_EINVAL;
+    if (symrate < 8000u || symrate * 5u > 384000u * 4u || rate > DVBS_RAUTO) { mod_down(); return O705_EINVAL; }
+    if (X->rx_init(&RXD, D.fs, symrate, (dvbs_rate_t)rate, ts_cb, 0) != 0) { mod_down(); return O705_EINVAL; }
     return O705_OK;
 }
 int datv_open(uint32_t symrate, unsigned rate)
@@ -73,7 +93,7 @@ int datv_open(uint32_t symrate, unsigned rate)
     if (D.on) return O705_EBUSY;
     if ((r = start_rx(symrate, rate)) != O705_OK) return r;
     D.gain = D.mode == 3 ? 4 : 0;
-    if ((r = iqw_open(D.mode, D.gain, 0)) != O705_OK) return r;
+    if ((r = iqw_open(D.mode, D.gain, 0)) != O705_OK) { mod_down(); return r; }
     D.on = 1; D.src = 0; D.t_open = D.t_agc = ms_now();
     log_printf("datv: DVB-S receive %u symbols/s on the wide IQ stream mode %u (%u kS/s)", symrate, D.mode, D.fs / 1000u);
     return O705_OK;
@@ -81,7 +101,7 @@ int datv_open(uint32_t symrate, unsigned rate)
 int datv_close(void)
 {
     if (D.on && !D.src) iqw_close();
-    D.on = 0;
+    D.on = 0; mod_down();
     return O705_OK;
 }
 /* memory source (tests): the receiver without the stream. A first call (re)starts it. */
@@ -90,12 +110,12 @@ int datv_feed_start(uint32_t fs_mode, uint32_t symrate, unsigned rate)
     int r;
     if (D.on && !D.src) return O705_EBUSY;
     if ((r = start_rx(symrate, rate)) != O705_OK) return r;
-    if (fs_mode >= 1 && fs_mode <= 3) { D.mode = (uint8_t)fs_mode; D.fs = 48000u << fs_mode; if (dvbs_rx_init(&RXD, D.fs, symrate, (dvbs_rate_t)rate, ts_cb, 0) != 0) return O705_EINVAL; }
+    if (fs_mode >= 1 && fs_mode <= 3) { D.mode = (uint8_t)fs_mode; D.fs = 48000u << fs_mode; if (X->rx_init(&RXD, D.fs, symrate, (dvbs_rate_t)rate, ts_cb, 0) != 0) { mod_down(); return O705_EINVAL; } }
     D.on = 1; D.src = 1; D.t_open = ms_now();
     return O705_OK;
 }
-unsigned datv_feed_s8(const int8_t *iq, unsigned npairs)   { if (!D.on || !D.src) return 0; dvbs_rx_s8(&RXD, iq, npairs); D.samples += npairs; return D.packets; }
-unsigned datv_feed_s16(const int16_t *iq, unsigned npairs) { if (!D.on || !D.src) return 0; dvbs_rx_s16(&RXD, iq, npairs); D.samples += npairs; return D.packets; }
+unsigned datv_feed_s8(const int8_t *iq, unsigned npairs)   { if (!D.on || !D.src) return 0; X->rx_s8(&RXD, iq, npairs); D.samples += npairs; return D.packets; }
+unsigned datv_feed_s16(const int16_t *iq, unsigned npairs) { if (!D.on || !D.src) return 0; X->rx_s16(&RXD, iq, npairs); D.samples += npairs; return D.packets; }
 
 static void level(const uint32_t *w, unsigned nwords)       /* mean |I| of a chunk (every 8th sample) */
 {
@@ -116,13 +136,13 @@ void datv_poll(void)
     static uint32_t buf[DATV_FRAMES * 4u];
     uint32_t t0, now;
     if (!D.on || D.src) return;
-    if (!iqw_is_open()) { D.on = 0; log_printf("datv: the wide IQ stream closed: receive stopped"); return; }
+    if (!iqw_is_open()) { D.on = 0; mod_down(); log_printf("datv: the wide IQ stream closed: receive stopped"); return; }
     t0 = ms_now();
     do {
         unsigned n = iqw_read(buf, DATV_FRAMES), wpf = D.mode == 1 ? 2u : 4u;
         if (!n) break;
-        if (D.mode == 3) dvbs_rx_s8(&RXD, (const int8_t *)buf, n * 8u);
-        else dvbs_rx_s16(&RXD, (const int16_t *)buf, n * wpf);
+        if (D.mode == 3) X->rx_s8(&RXD, (const int8_t *)buf, n * 8u);
+        else X->rx_s16(&RXD, (const int16_t *)buf, n * wpf);
         D.samples += D.mode == 3 ? n * 8u : n * wpf;
         level(buf, n * wpf);
         now = ms_now();
@@ -135,7 +155,8 @@ static int f10(float v) { return (int)(v * 10.0f + (v < 0 ? -0.5f : 0.5f)); }
 void datv_status(struct o705_datv *d)
 {
     dvbs_stats_t st;
-    dvbs_rx_stats(&RXD, &st);
+    memset(&st, 0, sizeof st);
+    if (X) X->rx_stats(&RXD, &st);
     d->rx_on = D.on; d->rate_cfg = D.rate; d->symrate = D.symrate;
     d->lock = D.on || D.packets ? (uint8_t)st.lock : 0u; d->rate = (uint8_t)(D.on || D.packets ? st.rate : D.rate);
     d->mer_db10 = (int16_t)(d->lock ? f10(st.mer_db) : -1);
@@ -178,7 +199,8 @@ int datv_console(const char *args, char *o, int cap)
     if (*args && strcmp(args, "stat")) return snprintf_(o, cap, "datv: usage: datv [stat] | rx <symbols/s> [12|23|34|56|78] | stop | mem <mode> <symbols/s> [rate] | feed <hex address> <pairs> | video [on|off|stat]");
     {
         dvbs_stats_t st; int mer, cf, ppm, ber;
-        dvbs_rx_stats(&RXD, &st);
+        memset(&st, 0, sizeof st);
+        if (X) X->rx_stats(&RXD, &st);
         mer = f10(st.mer_db); cf = (int)st.carrier_hz; ppm = f10(st.timing_ppm); ber = (int)(st.ber_in * 1000000.0f);
         n += snprintf_(o + n, cap - n, "datv: %s, %u symbols/s at %u kS/s (%s), code rate %s%s\n", !D.on ? "off" : D.src ? "ON (memory source)" : "ON (wide IQ stream)",
                        D.symrate, D.fs / 1000u, D.mode == 3 ? "8 bit" : "16 bit", rn[D.on || D.packets ? st.rate : D.rate], D.rate == DVBS_RAUTO ? " (searched)" : "");

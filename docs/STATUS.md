@@ -3687,3 +3687,25 @@ other agent's; this goes into the next image).
 - Resident 83 %; .fwm 2538784 B.
 - Suites: fw-iqw 13/13, fw-datv 8/8, fw-rds 2/2, fw-boot 11/11, fw-api 8/8, fw-console 6/6, boot-audio 10/10, fw-time 10/10, fw-fdv 13/13,
   fw-mod 9/9, fw-dvdsp 14/14, fw-digi 35/35.
+
+## 2026-12-20: fw 20261220v66 - DVB-S receiver as module DVBS; `iqw open` syntax and reasons; diag `bootmenu` + USB detach (DIAG08X)
+
+- Module DVBS (main/modules/dvbs: main/datv dvbs_rx.c + dvbs_fec.c with the digi flags, the receiver state in the module's .bss):
+  image 13 632 B + bss 47 784 B, stored 10 209 B. rtcore/datv.c: mod_get at the open / memory start (waited for, the watchdog fed:
+  a DATV start is an operator action), mod_put at the close and when the wide stream closes; ts.c stays resident (vplay.c uses it).
+  fw-datv rx_profile attributes the module's functions (its ELF at the slot base of `mod list`). fw-mod list knows DVBS.
+- `iqw open` (radio, 97.7 MHz WFM: `iqw open 192` -> usage, `iqw open 2` -> "state closed" afterwards): 96 / 192 / 384 work as the
+  mode; every refusal names its reason - in WFM: "RDS in WFM holds the 12 kS/s IQ stream - select another mode first" (that was the
+  radio's case); after OK the answer names check / stat / close. New fw-iqw open_syntax.
+- Diagnostics image (coordinator): `bootmenu` = blmenu (\OPEN705\CMD.TXT "stay-in-the-menu") + restart; `reboot` and `bootmenu`
+  detach USB first (lib/usb0.c con_detach, as the product firmware's: D+ off with the hub powered 400 ms, USB3R3V off 300 ms).
+  New diag test bootmenu (D+ off with the hub 0.41 s, rail off 0.48 s before the reset, no card -> refused, no restart).
+  Radio image: out/radio/DIAG08X.FWM md5 7a0f7ced599eaa349fb5e3418e7a1233 (799 796 B, source id dba2716cb5f9, no ICOM code).
+- diag-diag ui: its `watch touch` expectation "touch x 9.." was stale - the panel model's touch at 100, 100 comes back as exactly
+  "touch x 100 y 100" through the stock calibration (the diag touch code is unchanged since v0.1; diag-diag had not been run).
+- Resident 82 % (IMG link headroom ~369 KB).
+- .fwm 2540817 B. Suites on 20261220v66: fw-iqw 14/14, fw-datv 8/8, fw-mod 9/9, fw-rds 2/2, fw-boot 11/11, fw-api 8/8, fw-console 6/6,
+  fw-ui 14/14 (DVBS build); diag-diag (bootmenu, ui) green, diag-rf 25/25, diag-ship 5/5, diag-qemu-defaults 7/7, i2c, m_bt, m_dvdsp,
+  m_gps, m_ifdsp, m_power, m_shot, m_wlan, m_ntp, m_audio, m_lftime, m_rxtx 22/22, m_txmod 9/9, m_tx 25/25.
+- OPEN (diag image vs the unified images, not from this change): diag-m_boot fpga_dcdc + own18_allow and diag-m_radio rx_own18t fail
+  (OWN18 / OWN18T paths of the diagnostics image after the unified merge; to look at with the diag owner).

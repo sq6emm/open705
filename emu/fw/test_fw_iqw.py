@@ -120,6 +120,29 @@ def pattern_run(mode, secs, bad, step=0.25):
 
 
 @test
+def t_open_syntax():
+    """20261220 (radio, 97.7 MHz WFM: `iqw open 192` -> usage, `iqw open 2` -> nothing visible, `iqw check` -> state closed): the rate
+    works as the mode (`iqw open 192` = mode 2) and the answer says what to do next; in WFM modes 2 / 3 are refused with that reason
+    and mode 1 (96 kS/s) - in WFM RDS holds the 12 kS/s IQ stream, so the open is refused with that reason; in FM `iqw open 96`
+    opens and `iqw check` counts frames"""
+    s = session(); bad = []; res = {}
+    t = con(s, "open 192"); res["open192"] = t
+    ok("open mode 2 (192 kS/s)" in t and "OK" in t, "open 192: %r" % t, bad)
+    con(s, "close"); s.run_for(0.2)
+    p = Port(s); p.call(F.SET_MODE, F.mode(F.MODE["WFM"], 1)); s.run_for(1.0)
+    t = con(s, "open 2"); res["wfm_open2"] = t        # (in WFM, RDS runs on the 12 kS/s IQ stream: the radio's case at 97.7 MHz)
+    ok("refused: RDS in WFM holds the 12 kS/s IQ stream" in t, "open 2 in WFM: %r" % t, bad)
+    p.call(F.SET_MODE, F.mode(F.MODE["FM"], 2)); s.run_for(1.0)
+    t = con(s, "open 96"); res["fm_open96"] = t
+    ok("open mode 1 (96 kS/s)" in t and "OK" in t, "open 96 in FM: %r" % t, bad)
+    s.run_for(1.0); c = con(s, "check"); res["check"] = c
+    ok((num(c, "frames") or 0) > 0 and "state RUN" in c, "check in FM mode 1: %r" % c, bad)
+    con(s, "close")
+    tb.common(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
 def t_first_check():
     """20261220 (radio, unified v07 session): the radio's order - `iqw open 1 0 pat`, 1.5 s with no consumer (the ring full, frames
     counted lost), `iqw stat`, then the FIRST `iqw check`: it already reads and counts the frames waiting (one slice, 1024 frames,

@@ -121,7 +121,7 @@ def t_list():
     s = session(); bad = []
     d, hd, out = mlist(s)
     ok(hd and hd[1] == "1" and hd[2] == "0" and hd[3] == "20010000" and hd[4] == "20100000" and hd[6] == "ok", "header %r" % out[:300], bad)
-    ok(set(d) == {"MODTEST", "MODDEP", "CWNN", "FDV", "JS8", "JTTY", "H264"}, "modules %s" % list(d), bad)   # (20261219 v55: + JS8, JTTY, decoders group 3)
+    ok(set(d) == {"MODTEST", "MODDEP", "CWNN", "FDV", "JS8", "JTTY", "H264", "DVBS"}, "modules %s" % list(d), bad)   # (20261219 v55: + JS8, JTTY, decoders group 3)
     ok(all(v["state"] == "idle" and v["users"] == 0 and v["stored"] > 0 for v in d.values()), "states %s" % d, bad)
     alive(s, bad); tc.clean(s, bad); tb.common(s, bad)
     return dict(passed=not bad, bad=bad, free_k=int(hd[5]) if hd else None)
