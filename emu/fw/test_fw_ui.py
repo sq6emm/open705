@@ -743,6 +743,73 @@ def t_pmr():
     return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
 
 
+
+
+@test
+def t_motion():
+    """20261220: the MOTION / LEVEL screen (ui/MOTION.LAY, app/motion.c) from MENU > Display > Motion / level screen: the KX123 model at a fixed
+    attitude (X 0.17 g, Y -0.09 g): pitch +9.8 / roll -5.2 deg, the bubble off centre, the XYZ bars, the 5 s trace full and flat, STILL;
+    goldens motion (DAY) and motion_amber (AMBER); the accelerometer runs only while the screen is shown (MENU: stand-by, back: running,
+    BACK home: stand-by); the application's longest pass on the screen"""
+    import math
+    s = U.session(settle=4.0); bad = []; res = {}; t0 = s.m.t()
+    kx = s.board.kx; kx.accel = [0.17, -0.09, math.sqrt(1 - 0.17 ** 2 - 0.09 ** 2)]
+    ok(s.u32("accel_state") == 0, "accelerometer running before the screen: %d" % s.u32("accel_state"), bad)
+    U.open_menu_item(s, U.MENU_DISPLAY, U.ROW_MOTION)
+    ok(U.screen(s) == "MOTION" and s.u32("accel_state") == 2, "MOTION: %s accel %d" % (U.screen(s), s.u32("accel_state")), bad)
+    s.run_for(6.5)                                                  # (the trace: 5.1 s)
+    r = U.rows(s)
+    ok(r[0].startswith("MOTION 50 Hz") and r[1] == "Pitch +9.8 Roll -5.2" and r[2] == "X +0.170 Y -0.090 Z +0.981 g" and r[3] == "STILL", "rows %r" % r[:5], bad)
+    s.m.uc.mem_write(s.syms["app_poll_us_max"], struct.pack("<I", 0)); s.run_for(3.0)
+    res["app_us_max"] = s.u32("app_poll_us_max")
+    ok(res["app_us_max"] < 15000, "longest application pass on MOTION %d us" % res["app_us_max"], bad)
+    golden(s, "motion", bad, res)
+    U.menu_key(s)
+    s.run_for(0.4)
+    ok(U.screen(s) == "MENU" and s.u32("accel_state") == 0, "MENU: %s accel %d (stand-by expected)" % (U.screen(s), s.u32("accel_state")), bad)
+    for _ in range(3): U.tap(s, *U.KEYS6[2])                         # DAY -> NIGHT -> PHOSPHOR -> AMBER
+    U.tap(s, *U.KEYS6[0])
+    ok(U.screen(s) == "MOTION" and s.u32("rad_theme") == 3 and s.u32("accel_state") == 2, "back: %s theme %d accel %d" % (U.screen(s), s.u32("rad_theme"), s.u32("accel_state")), bad)
+    s.run_for(6.5)
+    golden(s, "motion_amber", bad, res)
+    U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0])     # AMBER -> DAY
+    U.tap(s, *U.KEYS5[0], after=0.6)
+    ok(U.screen(s) == "MAIN" and s.u32("accel_state") == 0 and not kx.reg[0x18] & 0x80, "BACK: %s accel %d CNTL1 %02x" % (U.screen(s), s.u32("accel_state"), kx.reg[0x18]), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+
+
+@test
+def t_gps():
+    """20261220: the GPS screen (ui/GPS.LAY, app/gnssview.c) from MENU > Display > GPS screen with the receiver off in MENU (gpson=0): the
+    screen holds it on; the fixture emu/fw/fixtures/gnss_multi.nmea (GPS + SBAS + GLONASS + Galileo + BeiDou + QZSS): the sky plot by
+    constellation (used = filled), the SNR bars, 3D fix 20 / 30, DOPs, position, JO81mc, altitude, speed / course; goldens gps (DAY) and
+    gps_night (NIGHT) with the UTC row and the TTFF row masked; BACK: released, the receiver off again"""
+    s = U.session(settle=4.0); bad = []; res = {}; t0 = s.m.t()
+    s.board.gps.load_replay(U.FIXTURE_GNSS)
+    U.open_menu_item(s, U.MENU_DISPLAY, U.ROW_GPS)
+    ok(U.screen(s) == "GPS", "GPS: %s" % U.screen(s), bad)
+    s.run_for(12.0)
+    r = U.rows(s)
+    ok(r[0] == "GPS 3D fix 20/30" and r[1] == "3D fix  used 20 / 30 in view" and r[2] == "HDOP 0.82 PDOP 1.41 VDOP 1.15", "rows 0-2 %r" % r[:3], bad)
+    ok(r[3] == "51.10790 N  17.03850 E" and r[4] == "JO81mc  alt 121.4 m" and r[5] == "10.8 km/h  course 75.3", "rows 3-5 %r" % r[3:6], bad)
+    ok(r[6].startswith("2026-12-20 10:15:") and r[6].endswith(" UTC") and r[7].startswith("TTFF "), "rows 6-7 %r" % r[6:8], bad)
+    s.m.uc.mem_write(s.syms["app_poll_us_max"], struct.pack("<I", 0)); s.run_for(3.0)
+    res["app_us_max"] = s.u32("app_poll_us_max")
+    ok(res["app_us_max"] < 15000, "longest application pass on GPS %d us" % res["app_us_max"], bad)
+    mask = ((212, 111, 260, 34),)                                   # (the UTC time row and TTFF row)
+    golden(s, "gps", bad, res, mask=mask)
+    U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0])     # NIGHT
+    s.run_for(2.0)
+    ok(U.screen(s) == "GPS" and s.u32("rad_theme") == 1, "NIGHT: %s %d" % (U.screen(s), s.u32("rad_theme")), bad)
+    golden(s, "gps_night", bad, res, mask=mask)
+    U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0])   # NIGHT -> DAY
+    U.tap(s, *U.KEYS5[0], after=0.6); s.run_for(4.0)
+    ok(U.screen(s) == "MAIN" and s.board.gpio.driven(11, 1) != 1, "BACK: %s GPSPWS %s" % (U.screen(s), s.board.gpio.driven(11, 1)), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)
     res = {}

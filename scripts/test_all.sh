@@ -83,6 +83,8 @@ fw-datv|main/datv/video_tools/streams.sh && scripts/dk.sh t-fw-datv python3 -u e
 fw-rds|scripts/dk.sh t-fw-rds python3 -u emu/fw/test_fw_rds.py
 fw-platform|scripts/dk.sh t-fw-platform python3 -u emu/fw/test_fw_platform.py
 fw-time|scripts/dk.sh t-fw-time python3 -u emu/fw/test_fw_time.py
+fw-motion|scripts/dk.sh t-fw-motion python3 -u emu/fw/test_fw_motion.py
+fw-gnss|scripts/dk.sh t-fw-gnss python3 -u emu/fw/test_fw_gnss.py
 fw-iq|scripts/dk.sh t-fw-iq python3 -u emu/fw/test_fw_iq.py
 fw-iqw|scripts/dk.sh t-fw-iqw python3 -u emu/fw/test_fw_iqw.py
 fw-digi|scripts/dk.sh t-fw-digi python3 -u emu/fw/test_fw_digi.py

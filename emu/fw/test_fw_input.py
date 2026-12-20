@@ -799,6 +799,60 @@ def t_xvtr_band():
 
 
 
+
+
+@test
+def t_motion_gps_touch():
+    """20261220: the MOTION and GPS screens by touch. MOTION (MENU > Display > Motion / level screen): ZERO = the attitude now is level
+    (row 0 "zero set", pitch / roll 0.0), FREEZE stops the trace (key LIVE), CLEAR forgets the zero, BACK = home and the KX123 in stand-by.
+    GPS (MENU > Display > GPS screen, the fixture): a tap on a satellite of the sky plot selects it (G18: "G18 el 73 az 71 SNR 47 used"),
+    SYS = one constellation (GLO: the GLONASS satellites only - a tap on G18's place selects nothing), USED = used satellites only,
+    GNSS = the receiver's systems (gpssys=gps+glo -> @GNS 0x0B), BACK = home and the receiver released"""
+    import math
+    s = U.session(settle=2.0); bad = []; res = {}
+    kx = s.board.kx; kx.accel = [0.1, 0.05, math.sqrt(1 - 0.0125)]
+    U.open_menu_item(s, U.MENU_DISPLAY, U.ROW_MOTION); s.run_for(1.5)
+    ok(U.screen(s) == "MOTION" and U.row(s, 1) == "Pitch +5.7 Roll +2.9", "MOTION %s %r" % (U.screen(s), U.row(s, 1)), bad)
+    U.tap(s, *U.KEYS5[1], after=0.8)
+    ok("zero set" in U.row(s, 0) and U.row(s, 1) == "Pitch +0.0 Roll +0.0", "ZERO: %r %r" % (U.row(s, 0), U.row(s, 1)), bad)
+    U.tap(s, *U.KEYS5[3], after=0.5)
+    n0 = s.u32("motion_trace_n"); s.run_for(1.0)
+    ok(s.u32("motion_frozen") == 1 and s.u32("motion_trace_n") == n0, "FREEZE: frozen %d trace %d -> %d" % (s.u32("motion_frozen"), n0, s.u32("motion_trace_n")), bad)
+    U.tap(s, *U.KEYS5[3], after=0.5)
+    ok(s.u32("motion_frozen") == 0, "LIVE: %d" % s.u32("motion_frozen"), bad)
+    U.tap(s, *U.KEYS5[2], after=0.8)
+    ok("zero set" not in U.row(s, 0) and U.row(s, 1) == "Pitch +5.7 Roll +2.9", "CLEAR: %r %r" % (U.row(s, 0), U.row(s, 1)), bad)
+    U.tap(s, *U.KEYS5[0], after=0.6)
+    ok(U.screen(s) == "MAIN" and s.u32("accel_state") == 0, "BACK: %s accel %d" % (U.screen(s), s.u32("accel_state")), bad)
+    # GPS
+    s.board.gps.load_replay(U.FIXTURE_GNSS)
+    U.open_menu_item(s, U.MENU_DISPLAY, U.ROW_GPS); s.run_for(11.0)
+    ok(U.screen(s) == "GPS" and U.row(s, 0) == "GPS 3D fix 20/30", "GPS %s %r" % (U.screen(s), U.row(s, 0)), bad)
+    U.tap(s, *U.sky_xy(73, 71), after=0.5)
+    ok(U.row(s, 8) == "G18 el 73 az 71 SNR 47 used", "tap G18: %r" % U.row(s, 8), bad)
+    U.tap(s, *U.sky_xy(58, 18), after=0.5)
+    ok(U.row(s, 8) == "R66 el 58 az 18 SNR 42 used", "tap R66: %r" % U.row(s, 8), bad)
+    U.tap(s, *U.KEYS5[1], after=0.5); U.tap(s, *U.KEYS5[1], after=0.5)          # ALL -> GPS -> GLO
+    ok("[GLO]" in U.row(s, 0), "SYS twice: %r" % U.row(s, 0), bad)
+    U.tap(s, *U.sky_xy(73, 71), after=0.5)
+    ok(U.row(s, 8) == "tap a satellite", "G18 hidden by SYS GLO: %r" % U.row(s, 8), bad)
+    for _ in range(5): U.tap(s, *U.KEYS5[1], after=0.3)                        # GLO -> GAL -> BDS -> QZS -> SBS -> ALL
+    ok("[" not in U.row(s, 0), "SYS round: %r" % U.row(s, 0), bad)
+    U.tap(s, *U.KEYS5[2], after=0.5)
+    ok("[USED]" in U.row(s, 0) and s.u32("gnssv_used_only") == 1, "USED: %r" % U.row(s, 0), bad)
+    U.tap(s, *U.sky_xy(4, 168), after=0.5)                                      # G29: not used
+    ok(U.row(s, 8) == "tap a satellite", "G29 hidden by USED: %r" % U.row(s, 8), bad)
+    U.tap(s, *U.KEYS5[2], after=0.5)
+    n = len(s.board.events)
+    U.tap(s, *U.KEYS5[3], after=0.5); s.run_for(3.0)
+    c = [w for t, w in s.board.events[n:] if str(w).startswith("gps: cmd")]
+    ok(any("@GNS 0x0B" in x for x in c), "GNSS key: %s" % c, bad)
+    U.tap(s, *U.KEYS5[0], after=0.6); s.run_for(4.0)
+    ok(U.screen(s) == "MAIN" and s.board.gpio.driven(11, 1) != 1, "BACK: %s GPSPWS %s" % (U.screen(s), s.board.gpio.driven(11, 1)), bad)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)
     res = {}

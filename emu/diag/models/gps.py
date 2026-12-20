@@ -51,7 +51,14 @@ class Gps:
         self.epoch = epoch              # 2026-01-01 00:00:00 UTC at board.t() = 0
         self.cmd, self.nav, self.was_on = bytearray(), False, False
         self.next_sec = 1.0
+        self.replay, self.replay_n = None, 0    # 20261220: a list of per-second blocks (bytes, CR LF lines) played instead of the synthetic output
         uart.attach(self)
+
+    def load_replay(self, path):
+        """20261220 (fw-gnss, the GPS screen): blocks of sentences separated by blank lines (emu/fw/fixtures/gnss_multi.nmea); block n
+        is the output of the n-th second after the start command (@GSP / @GCD ...), the file starts again after its last block"""
+        txt = open(path).read().replace('\r', '')
+        self.replay = [('\r\n'.join(b.split('\n')) + '\r\n').encode() for b in txt.strip().split('\n\n')]
 
     def ext_level(self, port, bit):
         return None
@@ -83,6 +90,10 @@ class Gps:
                 self.u.feed(self.second(t), at=t)
 
     def second(self, t):
+        if self.replay:                 # (block 0 = the first second after the start command: a fixed time to first fix)
+            b = self.replay[self.replay_n % len(self.replay)]
+            self.replay_n += 1
+            return b
         tm = time.gmtime(self.epoch + int(t))
         hms = '%02d%02d%02d.00' % (tm.tm_hour, tm.tm_min, tm.tm_sec)
         dmy = '%02d%02d%02d' % (tm.tm_mday, tm.tm_mon, tm.tm_year % 100)
@@ -132,6 +143,8 @@ class Gps:
                 if name == 'GSTP':
                     self.nav = False
                 elif name in START:
+                    if not self.nav:
+                        self.replay_n = 0
                     self.nav = True
                 if name == 'GVI':
                     self.u.feed(('%s,%s\r\n' % (self.version, self.build)).encode())
