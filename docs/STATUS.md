@@ -3709,3 +3709,20 @@ other agent's; this goes into the next image).
   m_gps, m_ifdsp, m_power, m_shot, m_wlan, m_ntp, m_audio, m_lftime, m_rxtx 22/22, m_txmod 9/9, m_tx 25/25.
 - OPEN (diag image vs the unified images, not from this change): diag-m_boot fpga_dcdc + own18_allow and diag-m_radio rx_own18t fail
   (OWN18 / OWN18T paths of the diagnostics image after the unified merge; to look at with the diag owner).
+
+## 2026-12-20: fw 20261220v67 - the three diag failures: OWN18T 618af177 back in the shared driver's lists
+
+- diag-m_boot fpga_dcdc + own18_allow and diag-m_radio rx_own18t failed on v63 as well (not the unified merge). Root cause:
+  main/drivers/dspfpga.c (shared by the diagnostics image and the firmware) lists the FPGA images that set the ADC up themselves
+  (mb_fpga_sets_adc: no ICOM priming) and that start with the A7 default a7553815 (mb_dcdc_default). When OWN18T was rebuilt its new
+  CRC 1b367ea5 (the firmware's) REPLACED the old 618af177 there - already so at the restructure 752c0f5 (2026-12-17) - while the
+  diagnostics image still allow-lists and loads OWN18T 618af177 (main/diag/m_boot.c; out/fpga/ic705_fpga_T_618af177.rbf). With it, diag
+  primed the ADC with ICOM's program on our image and put a7553615 back. Both CRCs are in the lists now (both are our builds); the
+  tests unchanged.
+- Resident 82 %; .fwm 2540817 B.
+- Suites on 20261220v67 (all green): the diag group (diag-diag 19/19, diag-dsp 24/24, diag-rf 25/25, i2c 12/12, subdiag 13/13,
+  qemu_defaults 7/7, m_bt 13/13, m_dvdsp 18/18, m_ifdsp 16/16, m_wlan 16/16, m_gps 14/14, m_ntp 17/17, m_power 17/17, m_tx 25/25,
+  m_audio 16/16, m_rxtx 22/22, m_txmod 9/9, m_lftime 33/33, m_shot 5/5, m_boot 29/29, m_radio 52/52, ship 5/5) and the fw group
+  (fw-boot 11/11, api 8/8, rx 19/19, noicom 5/5, settings 13/13, console 6/6, ui 14/14, input 13/13, state 7/7, tx 57/57, civ 17/17,
+  wlan 22/22, bt 22/22, apath 4/4, datv 8/8, rds 2/2, platform 3/3, time 10/10, iq 10/10, iqw 14/14, digi 35/35, dec 13/13, dvdsp,
+  dvsim, fdv 13/13, mod 9/9, dec3 6/6, jtty 3/3, aprs 10/10, aprs-host).
