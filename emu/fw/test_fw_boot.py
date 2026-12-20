@@ -23,6 +23,8 @@ rig.FWM = os.environ.get("FW_FWM") or os.path.join(ROOT, "out", "open705_fw.fwm"
 rig.BUILD = os.environ.get("FW_BUILD") or os.path.join(ROOT, "build", "fw")
 sys.path.insert(0, HERE)
 import gicfw                                        # M2: the 1 kHz OSTM0 interrupt of TX_BUILD=1 images
+sys.path.insert(0, os.path.join(EMU, "splash"))
+import splashlib                                    # 20261220v74: the start screen shared with the bootloader (main/common/splash.h)
 _load_syms = svcemu.load_syms                       # the rig reads <BUILD>/diag.sym: give it the product's symbol file
 svcemu.load_syms = lambda p: _load_syms(os.path.join(rig.BUILD, "fw.sym") if p.endswith("diag.sym") else p)
 
@@ -141,18 +143,20 @@ def app_log(s):
 
 def splash_sig(s):
     """the panel as the splash leaves it (owner 2026-12-15: the splash stays until the receiver runs): every pixel the background
-    colour but the "open705" title (y 85..130, x 140..400) and the progress line (y 140..164) -> dict(text, prog, other) of
-    non-background pixels; a splash = other 0 and the title there"""
+    colour but the shared region (20261220v74, main/common/splash.h: logo, link, rule in rows 0..149) and the info area (rows
+    150..271: the firmware line, the progress line) -> dict(text, prog, other) of non-background pixels; a splash = the region exactly
+    main/common/splash_art.h (other 0) and text in both"""
     w, h, rows = s.board.framebuffer(s.m.mem)
-    bg = rows[2][2]
+    want = splashlib.region_rgb()
+    bg = want[2][2]
     t = p = o = 0
     for y in range(h):
         r = rows[y]
         for x in range(w):
-            if r[x] == bg: continue
-            if 85 <= y < 130 and 140 <= x < 400: t += 1
-            elif 140 <= y < 164 and 140 <= x < 480: p += 1
-            else: o += 1
+            if y < len(want):
+                if r[x] != want[y][x]: o += 1
+                elif r[x] != bg: t += 1
+            elif r[x] != bg: p += 1
     return dict(text=t, prog=p, other=o)
 def is_splash(sig): return sig["other"] == 0 and sig["text"] > 500 and sig["prog"] > 50
 
@@ -202,6 +206,27 @@ def t_handover():
     png(s, "fw_home_boot.png")
     common(s, bad)
     return dict(passed=not bad, bad=bad, version=s.hdr["version"], log=[l for l in log.splitlines()][:12])
+
+
+@test
+def t_splash():
+    """20261220v74 (owner request 2026-12-20): the splash = the start screen shared with the bootloader (main/common/splash.h). At main
+    loop + 0.5 s: rows 0..149 = main/common/splash_art.h exactly (logo, link, rule: the same region as the bootloader's boot screen),
+    the whole screen = emu/splash/golden/fw_splash.png exactly except the firmware line (rows 160..195: version + source id change
+    with every build; checked to be drawn), the progress line "confirming the start ...". PNG out/splash/fw_splash.png for
+    emu/splash/test_splash.py"""
+    bad = []
+    s = session()
+    s.run_for(0.5)
+    w, h, pix = s.board.framebuffer(s.m.mem)
+    splashlib.write_png(os.path.join(splashlib.OUT, "fw_splash.png"), w, h, pix)
+    said = s.m.mem(s.syms["splash_said"], 41).split(b"\0")[0].decode(errors="replace")
+    bg = splashlib.region_rgb()[2][2]
+    fwline = sum(1 for y in range(160, 196) for x in range(w) if pix[y][x] != bg)
+    bad += splashlib.check_region(pix, "firmware splash") + splashlib.check_golden("fw_splash", pix, mask_rows=((160, 196),))
+    ok(s.u32("app_home_shown") == 0 and said == "confirming the start ..." and fwline > 300, "home shown %d, progress line %r, firmware line %d pixels" % (s.u32("app_home_shown"), said, fwline), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad[:4], png="out/splash/fw_splash.png", golden="written" if splashlib.UPDATE else "compared")
 
 
 @test

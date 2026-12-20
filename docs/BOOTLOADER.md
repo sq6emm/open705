@@ -253,6 +253,40 @@ do not pass `plat_reset` (the hang detector's watchdog, a debugger, the bootload
 dirty` (entry with firmware-main's controller state: D+ off with the hub powered >= 350 ms, rail off >= 250 ms, new enumeration;
 clean entry: rail off until >= 250 ms after the start).
 
+### 0.7 also: the start screen shared with the firmware (owner request 2026-12-20)
+
+Only the screen. The boot screen and the product firmware's splash (fw 20261220v74 on) are one picture: the same logo
+(`open705`, Nunito wght 800, 48 px, baseline 96), the same link under it (`https://github.com/sq6emm/open705`, 14 px, baseline
+124, secondary colour) and the accent rule (40 x 3 px, y 142), at the same pixels, from power-on until the firmware's receiver
+runs. Only the info area below (rows 150..271) says what each stage is doing:
+
+| | bootloader | firmware |
+|---|---|---|
+| baseline 186, 19 px | `firmware <.fwm version text>` (alarm colour: missing / invalid / did not start 3 times) | `firmware fw <version> <source id>` (the same text as the bootloader's line) |
+| baseline 214, 14 px, accent | `starting ...`, `opening the menu`, ... | `SD card ...`, `confirming the start ...`, `receiver starting ...`, ... |
+| baseline 258, 14 px, dim | `bootloader 0.7` left, `hold POWER: 3 s menu, 10 s recovery` right | - |
+
+- **One asset, one spec**: `tools/splashgen.py` is the layout spec (positions, palette, fonts) and renders the logo and the link
+  once into `main/common/splash_art.h` (generated, committed: 4-bit alpha bitmaps with their colour tables already mixed against
+  the background). `main/common/splash.h` `splash_draw_region(fb)` writes every pixel of rows 0..149 from it and nothing else;
+  `disp_boot_screen()` (disp.c) and `app_splash()` (main/firmware/app/home.c) draw that region only through this function, so
+  the two cannot drift. disp.c checks at compile time that its palette and LCD size are the shared ones.
+- **Same LCD on both sides**: 480 x 272 RGB565, rows top-down, no rotation - the VDC5 layer of `main/probes/common/lcd_seq.h`
+  that both builds program (the firmware's front buffer 0x20900000, the bootloader's `disp_fb`). The firmware splash uses the
+  shared palette, not the theme (`ui_pal`).
+- **Fonts**: the bootloader's 48 px title font is gone (the logo is a bitmap now); `big` is wght 700 instead of 750, so both
+  bootloader fonts are exactly the firmware's `F_LABEL` / `F_BIG` (`emu/splash/test_splash.py fonts` compares every ASCII
+  glyph) and the info lines look the same in both stages. Image 141,140 bytes (0.7 USB: 138,740), inside the budget with the
+  16 KiB reserve.
+- **Unchanged**: the firmware still holds its splash until the receiver runs (or 20 s), startup stays unmuted; the hand-over still
+  switches the backlight off before firmware-main starts (`disp_off()` before every hand-over, a rule of this file) and the
+  firmware brings the LCD up again with the same picture - a short dark gap between the two stages remains.
+- **Tests**: `emu/uimodel/test_display.py splash` (the boot screen in the real boot chain: region = splash_art.h, whole screen =
+  golden `emu/splash/golden/bl_splash.png` = host render), `emu/fw/test_fw_boot.py splash` (the firmware splash at main loop +
+  0.5 s: region = splash_art.h, whole screen = golden `emu/splash/golden/fw_splash.png` except the firmware line), and
+  `emu/splash/test_splash.py` (suite `fw-splash`: runs both, requires rows 0..149 of the two screenshots to be pixel-identical,
+  writes `out/splash/compare.png`). `GOLDEN_UPDATE=1` writes the goldens anew.
+
 ## Bootloader 0.5: what changed against 0.4 (owner request 2026-12-18: nicer fonts, less information)
 
 Only the screen. Every function stays as it was: the six menu items and their commands, the POWER-key gestures

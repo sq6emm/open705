@@ -8,7 +8,7 @@ mkdir -p build out
 ICOMDAT=inputs/705E140.dat; [ -f "$ICOMDAT" ] || ICOMDAT=-
 # build id = hash of all image sources -> identical sources give a byte-identical image and .dat
 # (main/bootloader/core/disp.c includes the LCD / sub-CPU sources of main/probes/common: they are image sources too)
-SHARED="main/probes/common/lcd.c main/probes/common/lcd.h main/probes/common/lcd_seq.h main/probes/common/subcpu.c main/probes/common/subcpu.h main/probes/common/probe.h main/probes/panel/touch.c main/probes/panel/touch.h"
+SHARED="main/common/splash.h main/common/splash_art.h main/probes/common/lcd.c main/probes/common/lcd.h main/probes/common/lcd_seq.h main/probes/common/subcpu.c main/probes/common/subcpu.h main/probes/common/probe.h main/probes/panel/touch.c main/probes/panel/touch.h"
 # full build id = SHA-256 of that list; the short id (version text, file names) is its first 12 digits; `ver` prints both
 IDFULL=$( (find main/bootloader/core main/bootloader/start -type f; ls $SHARED tools/mkbl.py tools/mkfwm.py tools/ic_rza1_repack.py tools/icom_rza1_decode.py) | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-64)
 # BUILD_ID_OVERRIDE=<id>: build with this full id instead (proof that a change moved files but not code: same id = same image bytes)

@@ -3826,3 +3826,25 @@ other agent's; this goes into the next image).
 - Tests: NEW fw-rx pre_lockout, fw-civ pre_lockout, fw-input pamp_lockout; fw-rx smeter_rows skips P.AMP points below 100 kHz (never
   read with P.AMP there) and checks PRE_MIN_HZ = O705_PRE_MIN_HZ; fw-rx smeter: the row above the 200-400 MHz gap is probed inside
   itself (was a fixed 450 MHz, another row with 61 rows).
+
+## 2026-12-20: fw 20261220v74 + bootloader 0.7 - one start screen from power-on until the receiver runs
+
+- Owner request 2026-12-20: the bootloader's boot screen and the firmware's splash look the same. One asset + one spec:
+  `tools/splashgen.py` (layout, palette, fonts) renders the logo `open705` (Nunito 800, 48 px, baseline 96) and the link
+  `https://github.com/sq6emm/open705` (14 px, baseline 124) once into `main/common/splash_art.h` (committed); `main/common/splash.h`
+  `splash_draw_region()` draws rows 0..149 (logo, link, accent rule) and is the only code that draws them, in disp.c and in
+  app/home.c. Below: bootloader = firmware-main line, step, version + POWER hint; firmware = `firmware fw <ver> <id>` (the
+  bootloader's text for the same image) and the progress line. Same LCD (480 x 272 RGB565, the stock VDC5 layer), same palette
+  (compile-time checks), bootloader fonts = the firmware's F_LABEL / F_BIG (big wght 750 -> 700; the 48 px title font dropped).
+- Firmware: the splash no longer follows the theme (shared palette); held until the receiver runs as before; startup unmuted as
+  before. app/ may include `splash.h` (Makefile boundary, fw-api boundary).
+- Bootloader 0.7 (screen only, version stays 0.7, release.conf / prebuilt unchanged): image 141,140 B. The hand-over still turns
+  the backlight off before firmware-main (a short dark gap between the two identical pictures remains).
+- Tests: NEW display/splash, fw-boot/splash (goldens emu/splash/golden/), NEW suite fw-splash (emu/splash/test_splash.py: rows
+  0..149 of both emulator screenshots pixel-identical, bl/fw label + big glyphs identical, out/splash/compare.png); fw-boot
+  splash_sig / is_splash now require the region to equal splash_art.h; fw-api title row 110 -> 80.
+- fw group: 31 of 33 suites green (fw-dvdsp / fw-dvsim need build/dvdsp, not built in this tree). fw-power chg_temp now waits for
+  the manager cycle (settle) before it reads the inhibit bit. OPEN: fw-tx breakin_sweep offset 37 ms un-keys 72 ms after the last
+  element instead of 300 ms with this image. main's home.c passes, and so does this home.c with an extra busy loop in app_splash,
+  so it is the main loop's timing phase and not the splash: a latent break-in timing dependence (rtcore/tx.c cw_pump / bk_due) to fix
+  separately.

@@ -91,7 +91,7 @@ void disp_rect(int x, int y, int w, int h, uint16_t c);
 void disp_text(int x, int y, int sc, uint16_t fg, const char *s);        /* 5x7 font, cell 6 x 8, integer scale (the result page) */
 void disp_rrect(int x, int y, int w, int h, uint16_t c);                 /* filled, corner radius 6 */
 /* anti-aliased Nunito (bl_fonts.h, tools/fontgen_bl.py): y = the baseline, bg = the solid colour under the text */
-enum { BF_LABEL, BF_BIG, BF_TITLE };    /* 14 px ASCII, 19 px ASCII, 48 px "open705" only */
+enum { BF_LABEL, BF_BIG };              /* 14 px ASCII, 19 px ASCII (= the firmware's F_LABEL / F_BIG); the logo: main/common/splash.h */
 int  disp_uwidth(int f, const char *s);
 int  disp_utext(int f, int x, int y, uint16_t fg, uint16_t bg, const char *s);   /* -> x after the text */
 void disp_ucentre(int f, int y, uint16_t fg, uint16_t bg, const char *s);

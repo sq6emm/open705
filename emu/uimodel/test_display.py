@@ -17,6 +17,7 @@ models as the UI probes (board.py):
   fault    the VDC5 register page aborts: step skipped, LCD power off again, image runs
   go       uploaded code (`go`): the display side is put back to its off state first
   sdflags  \\OPEN705\\NODISPLAY, the \\OPEN705\\DISPLAY.TRY guard, `display off` in CMD.TXT, the boot screen
+  splash   the boot screen = the start screen shared with the firmware (main/common/splash.h): region + golden, out/splash/bl_splash.png
   budget   image / bss / frame buffer inside the RAM map of main/bootloader/core/link.ld
 In every test: no forbidden pin (PWRS, SCRES, SCTXS, ...), only allow-listed frames, no violation of
 the machine's I/O allow-list. Evidence: out/display_evidence.txt; exit code 0 = all pass.
@@ -31,6 +32,8 @@ import testlib
 from testlib import mk_flash, mk_sd, sd_read, sd_ls, sd_fsck
 import svcemu
 from svcemu import Machine, SDCard
+sys.path.insert(0, os.path.join(EMU, "splash"))
+import splashlib                                    # the shared start screen (main/common/splash.h, bootloader 0.7)
 
 OUT = os.path.join(ROOT, "out")
 EV = []
@@ -46,7 +49,7 @@ LEVEL = 40                                  # default backlight level (of 100)
 ALLOWED = re.compile(r"^(fba4a4fe|fba3a3fe|fc0000[0-6][0-9a-f]fe)$")
 # the palette (main/bootloader/core/svc.h UI_*, docs/ui_proposal/README.md), RGB565
 BG, SURF, LINE, TEXT, DIM, ACC, SELBG, ALARM = 0x0862, 0x1905, 0x29C9, 0xEF7E, 0x9516, 0xFD84, 0x2922, 0xFAC9
-LABEL, BIG, TITLEF = 0, 1, 2                # svc.h BF_LABEL, BF_BIG, BF_TITLE
+LABEL, BIG = 0, 1                           # svc.h BF_LABEL, BF_BIG (0.7: the logo is main/common/splash.h, no font)
 
 
 def ev(title, text=""):
@@ -69,7 +72,7 @@ def fonts():
             b = re.search(r"ufb_%s\[\d+\] = \{(.*?)\n\};" % name, src, re.S).group(1)
             _fonts.append((int(first), int(last), [tuple(int(v) for v in t) for t in re.findall(r"\{ (-?\d+), (-?\d+), (-?\d+), (-?\d+), (-?\d+), (-?\d+) \}", g)],
                            bytes(int(v, 16) for v in re.findall(r"0x([0-9a-f]{2})", b))))
-        assert len(_fonts) == 3, "bl_fonts.h: %d fonts" % len(_fonts)
+        assert len(_fonts) == 2, "bl_fonts.h: %d fonts" % len(_fonts)
     return _fonts
 
 
@@ -134,11 +137,10 @@ def compare(pix, want, box=(0, 0, W, H), what="screen"):
 
 
 def boot_canvas(status, status_colour, nxt):
-    """the boot screen (main/bootloader/core/disp.c disp_boot_screen)"""
+    """the boot screen (main/bootloader/core/disp.c disp_boot_screen): the shared region of main/common/splash.h (logo, link, rule:
+    rendered from splash_art.h, emu/splash/splashlib.py) + this stage's info lines"""
     c = Canvas()
-    c.centre(TITLEF, 96, TEXT, BG, TITLE)
-    c.centre(LABEL, 124, DIM, BG, URL)
-    c.rect(W // 2 - 20, 142, 40, 3, ACC)
+    for y, row in enumerate(splashlib.region565()): c.p[y] = list(row)
     c.centre(BIG, 186, status_colour, BG, status)
     c.centre(LABEL, 214, ACC, BG, nxt)
     c.text(LABEL, 12, 258, DIM, BG, VERSION)
@@ -316,7 +318,7 @@ def t_boot():
           and fr == ["fba4a4fe", "fc0000%02xfe" % LEVEL] and b.sub.mode == 2 and not b.sub.txq and b.sub.cur is None
           and -1 not in order and order == sorted(order) and not saf and not b.wdt.running() and b.wdt.starts == 0
           and VERSION in info and "display on" in disp and "backlight %d" % LEVEL in disp
-          and URL in open(os.path.join(ROOT, "build", "svc.bin"), "rb").read().decode("latin1")
+          and all(bm[5] in open(os.path.join(ROOT, "build", "svc.bin"), "rb").read() for bm in splashlib.art()["bm"])     # 0.7: logo + project URL = the bitmaps of main/common/splash_art.h
           and "SQ6EMM" not in open(os.path.join(ROOT, "build", "svc.bin"), "rb").read().decode("latin1") and mode == "menu")
     ev("menu screen (no firmware-main)", ["texts expected on the screen:"] + ["  %s: %s" % (w, t) for t, w in lines] +
        ["screen vs host render: %s" % (scr or "identical"), "VDC5 vs stock: %s" % (vm or "identical"), "layer: %s" % geo, "picture state: %s" % st,
@@ -647,6 +649,22 @@ def t_touch():
     return dict(passed=bool(ok), safety=saf[:3], **res)
 
 
+def t_splash():
+    """bootloader 0.7 (owner request 2026-12-20): the boot screen = the start screen shared with the product firmware. The picture in the
+    real boot chain (as `sdflags` looks at it, 0.4 s after the display came on, firmware-main valid, "starting ..."): rows 0..149 =
+    main/common/splash_art.h exactly (logo, link, rule), the whole screen = emu/splash/golden/bl_splash.png exactly and = the host
+    render; PNG out/splash/bl_splash.png for emu/splash/test_splash.py (the same region of the firmware's splash must be identical)"""
+    m, _, _ = _chain({}, pwrk=lambda t: 0 if t < 2.5 else 1, until_display=True)
+    pix = m.ui.framebuffer(m.mem)[2]
+    splashlib.write_png(os.path.join(splashlib.OUT, "bl_splash.png"), W, H, pix)
+    bad = splashlib.check_region(pix, "bootloader boot screen") + splashlib.check_golden("bl_splash", pix)
+    bad += compare(pix, boot_canvas("firmware dummy-ok 1.0", TEXT, "starting ..."), what="boot screen")
+    on = m.ui.picture_visible()
+    if not on: bad.append("panel not on")
+    ev("shared start screen (bootloader)", bad or ["region = splash_art.h, screen = golden = host render; out/splash/bl_splash.png"])
+    return dict(passed=not bad, bad=bad[:4], png="out/splash/bl_splash.png", golden="written" if splashlib.UPDATE else "compared")
+
+
 def t_budget():
     """RAM map: image inside its budget, bss (with the 261 KiB frame buffer) below the stacks, link.ld = the symbols"""
     sy = svcemu.load_syms(os.path.join(ROOT, "build", "svc.sym"))
@@ -663,7 +681,7 @@ def t_budget():
     return dict(passed=bool(ok), **res)
 
 
-TESTS = dict(budget=t_budget, boot=t_boot, cmd=t_cmd, reset=t_reset, dead=t_dead, fault=t_fault, go=t_go, exits=t_exits, sdflags=t_sdflags, touch=t_touch)
+TESTS = dict(budget=t_budget, boot=t_boot, splash=t_splash, cmd=t_cmd, reset=t_reset, dead=t_dead, fault=t_fault, go=t_go, exits=t_exits, sdflags=t_sdflags, touch=t_touch)
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)

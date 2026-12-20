@@ -125,23 +125,26 @@ void disp_ucentre(int f, int y, uint16_t fg, uint16_t bg, const char *s)
     disp_utext(f, (LCD_W - disp_uwidth(f, s)) / 2, y, fg, bg, s);
 }
 
-/* Boot screen (emu/uimodel/test_display.py renders the same on the host and compares every pixel):
- *   baseline  96  title "open705" (48 px)        baseline 124  project URL (14 px, dim)
- *   y 142..144    a short accent rule
+/* Boot screen = the start screen shared with the product firmware (bootloader 0.7, owner request 2026-12-20; layout spec
+ * tools/splashgen.py, main/common/splash.h): rows 0..149 logo "open705" + project link + accent rule, drawn ONLY by
+ * splash_draw_region() (the firmware's splash draws the same region with the same function: one picture from power-on until the
+ * receiver runs). Below it, this stage's info (emu/uimodel/test_display.py renders the same on the host and compares every pixel):
  *   baseline 186  firmware-main status (19 px)   baseline 214  what happens next (14 px, accent)
  *   baseline 258  bootloader version left, POWER-key hint right (14 px, dim)
  * Build id, flash id, boot counters and the rest: console `ver` / `info`, menu item Info. */
+#include "../../common/splash.h"
+_Static_assert(LCD_W == SPLASH_W && LCD_H == SPLASH_H, "the shared start screen is 480 x 272");
+_Static_assert(UI_BG == SPLASH_BG && UI_TEXT == SPLASH_TEXT && UI_DIM == SPLASH_DIM && UI_ACC == SPLASH_ACC && UI_ALARM == SPLASH_ALARM,
+               "bootloader palette = the shared start screen's palette");
 #define BOOT_HINT "hold POWER: 3 s menu, 10 s recovery"
 void disp_boot_screen(const char *status, uint16_t status_colour, const char *next)
 {
-    lcd_fill(UI_BG);
-    disp_ucentre(BF_TITLE, 96, UI_TEXT, UI_BG, "open705");
-    disp_ucentre(BF_LABEL, 124, UI_DIM, UI_BG, "https://github.com/sq6emm/open705");
-    lcd_rect(LCD_W / 2 - 20, 142, 40, 3, UI_ACC);
-    disp_ucentre(BF_BIG, 186, status_colour, UI_BG, status);
-    disp_ucentre(BF_LABEL, 214, UI_ACC, UI_BG, next);
-    disp_utext(BF_LABEL, 12, 258, UI_DIM, UI_BG, BL_VERSION_STR);
-    disp_utext(BF_LABEL, LCD_W - 12 - disp_uwidth(BF_LABEL, BOOT_HINT), 258, UI_DIM, UI_BG, BOOT_HINT);
+    splash_draw_region(disp_fb);
+    lcd_rect(0, SPLASH_REGION_H, LCD_W, LCD_H - SPLASH_REGION_H, UI_BG);
+    disp_ucentre(BF_BIG, SPLASH_STATUS_BASE, status_colour, UI_BG, status);
+    disp_ucentre(BF_LABEL, SPLASH_STEP_BASE, UI_ACC, UI_BG, next);
+    disp_utext(BF_LABEL, SPLASH_FOOT_MARGIN, SPLASH_FOOT_BASE, UI_DIM, UI_BG, BL_VERSION_STR);
+    disp_utext(BF_LABEL, LCD_W - SPLASH_FOOT_MARGIN - disp_uwidth(BF_LABEL, BOOT_HINT), SPLASH_FOOT_BASE, UI_DIM, UI_BG, BOOT_HINT);
 }
 
 /* reports the sub-CPU offers (keys + status after the wake, key changes): read and dropped, as the

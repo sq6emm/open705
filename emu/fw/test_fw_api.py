@@ -233,8 +233,8 @@ def t_app_pair():
     ok(have_hello == 1 and re.match(r"fw 20[0-9]{6}v[0-9]{2} ", build), "app HELLO: %d %r" % (have_hello, build), bad)
     ok(boots == 2, "EV_BOOT seen %d times (want 2: start + after confirm)" % boots, bad)
     fb = s.m.mem(0x20900000, 480 * 2)
-    title = len(set(struct.unpack_from("<480H", s.m.mem(0x20900000 + 480 * 2 * 110, 480 * 2))))  # 20261215v06: the splash until the receiver is up ("open705", row 110)
-    ok(title > 1 and s.u32("gfx_flips") > 0 and s.u32("app_home_shown") == 0, "splash row 110 of the front buffer: %d colours, %d flips, home %d" % (title, s.u32("gfx_flips"), s.u32("app_home_shown")), bad)
+    title = len(set(struct.unpack_from("<480H", s.m.mem(0x20900000 + 480 * 2 * 80, 480 * 2))))  # 20261215v06: the splash until the receiver is up ("open705": 20261220v74 the shared logo, row 80)
+    ok(title > 1 and s.u32("gfx_flips") > 0 and s.u32("app_home_shown") == 0, "splash row 80 of the front buffer: %d colours, %d flips, home %d" % (title, s.u32("gfx_flips"), s.u32("app_home_shown")), bad)
     tb.run_to_home(s); s.run_for(0.3)                                                            # (this board: the RX start fails -> home screen)
     head = len(set(struct.unpack_from("<480H", s.m.mem(0x20900000 + 480 * 2 * 11, 480 * 2))))   # M1.5: the layout UI status bar text (row 11)
     ok(head > 1 and s.u32("app_home_shown") == 1, "row 11 of the front buffer: %d colours, %d flips" % (head, s.u32("gfx_flips")), bad)
@@ -273,7 +273,7 @@ def t_boundary():
         if not f.endswith((".c", ".h")): continue
         t = open(os.path.join(app, f)).read()
         for inc in re.findall(r'^\s*#\s*include\s*([<"][^>"]+[>"])', t, re.M):
-            ok(inc in ('"app.h"', '"ui.h"', '"api.h"', '"o705api.h"', '"ui_fonts.h"', '"ui_builtin.h"', "<stdint.h>", "<stdarg.h>", '"dg.h"', '"fdv.h"', '"aprs.h"', '"dstar.h"', '"map.h"'), "%s includes %s" % (f, inc), bad)   # (20261218: + the APRS / D-STAR interface of dg/, the app's map.h)
+            ok(inc in ('"app.h"', '"ui.h"', '"api.h"', '"o705api.h"', '"ui_fonts.h"', '"ui_builtin.h"', "<stdint.h>", "<stdarg.h>", '"dg.h"', '"fdv.h"', '"aprs.h"', '"dstar.h"', '"map.h"', '"splash.h"'), "%s includes %s" % (f, inc), bad)   # (20261218: + the APRS / D-STAR interface of dg/, the app's map.h; 20261220v74: main/common/splash.h, the start screen shared with the bootloader - data + drawing into the canvas)
         ok(not re.search(r"\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}", t), "%s uses a register macro / address" % f, bad)
     # M1.5: the app is many files: what the app objects together leave undefined must be the API and libgcc / mem* only
     objs = [os.path.join(os.environ.get("FW_BUILD") or os.path.join(ROOT, "build", "fw"), f[:-2] + ".o") for f in sorted(os.listdir(app)) if f.endswith(".c")]
