@@ -255,6 +255,10 @@ Runs (no radio, never the live :8099):
 | - restore mode (`RESTORE_SUB.TXT`, JA package B as `recovery.dat`) | backup back (48 blocks, 224 verified), identity `120J00101J00` again, firmware-main invalidated, menu "firmware missing" |
 | - Restore ICOM with `705J141.dat` (J-keyed bootloader) | ICOM J 1.41 runs; **flash = end state of `705J141.dat` (0 of 256 blocks differ), sub-CPU flash byte-identical to the original (md5 `f55d9dec...`)** |
 | - file list of ICOM's updater | names with <= 23 characters before `.dat` listed, 24 and more not (the first JA name, 35 characters, was invisible): package A names shortened to `OPEN705_<ver>_EU` / `_JA` |
+| - the final packages (installer `c466f9444f9b`, `OPEN705_20261218v24_EU.dat` / `_JA.dat`), from the stock J 1.41 state left by the run above | both listed; EU "Illegal Data"; JA with the backup installs and the product runs; restore mode + Restore ICOM `705J141.dat` again: flash = J141 end state (0 of 256), sub-CPU flash identical |
+
+The runs used the installer built for fw 20261218v24 (v0.4's firmware): today's firmware makes package B too large for
+package A (`docs/STATUS.md`, size rule) for both families alike.
 
 Limits: the emulator's J sub-CPU image is ICOM's E sub-CPU dump with its version text changed (no J dump exists), so the
 boot block, the identity format and the behaviour of a real J sub-CPU are assumptions; the J main firmware ran on the QEMU

@@ -3848,4 +3848,8 @@ other agent's; this goes into the next image).
   today's firmware (fw 20261220v67, the newest .fwm built on this host, 2540817 B) package B is 1998944 B, 884832 B over ICOM's
   0x110000: the builder refuses both (REGIONS=JA alone: the same 1998944 B, 884832 B over);
   test builds used fw 20261218v24 (v0.4's firmware): package B 1001584 B, margin 112528 B.
-- Suites: rel-regions 13/13, rel-check 23/23, rel-policy (all pass), sub test_subprog incl. BootListAndBackup 4/4.
+- Suites: rel-regions 13/13, rel-check 23/23, rel-policy 582 checks, sub test_subprog BootListAndBackup 4/4; boot group all pass
+  (core 16, bootloader 6, integration 3, fwm 9, menu 6, restore 7, blupdate 4, usbmon 10, hwcheck 17, ui 14, display 10, dspfpga 20,
+  audio 10, xipcache 8, icomscan CLEAN) with the bootloader built from source. Packages (fw 20261218v24 test build, installer
+  c466f9444f9b): A EU f9d41c1b..., A JA 69e46415..., B 2e708b51..., B JA 7161a5c4...; both A listed + EU refused + JA installed and
+  restored on the private QEMU J.
