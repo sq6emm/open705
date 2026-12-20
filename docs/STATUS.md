@@ -3826,3 +3826,23 @@ other agent's; this goes into the next image).
 - Tests: NEW fw-rx pre_lockout, fw-civ pre_lockout, fw-input pamp_lockout; fw-rx smeter_rows skips P.AMP points below 100 kHz (never
   read with P.AMP there) and checks PRE_MIN_HZ = O705_PRE_MIN_HZ; fw-rx smeter: the row above the 200-400 MHz gap is probed inside
   itself (was a fixed 450 MHz, another row with 61 rows).
+
+## 2026-12-20: fw 20261220v76: watchdog feed race - a CW break-in over could end in a watchdog reset (rtcore/plat.c wdt_feed)
+
+- Found through fw-tx breakin_sweep, which failed at offset 37 ms with the splash image (f79d67b) only: "un-key 72 ms after the last
+  element". The un-key itself still came 300 ms after the last element. SCTXS was still high; the rig's watchdog model had fired
+  131 ms after the last feed, which ended the test's wait early. The fault record was kind 10 (wdt_feed "starved", from delay_us).
+  On the radio this is a watchdog reset in the middle of a CW over.
+- Cause: wdt_feed is also called from the 1 kHz interrupt. Its CW key words (cw_pump_irq -> put() -> ifd_put() -> pr_wdt_feed) and
+  the mic release mute both feed. The main loop's wdt_feed read OSTM1; the interrupt came before the tick_ms compare, advanced
+  tick_ms and fed itself (wf_tick = the new ms, wf_cnt = a LATER count). Back in the main loop tick_ms == wf_tick and the unsigned
+  `now - wf_cnt` wrapped to ~134 s >= 3 s: "starved", no more feeding, reset 126 ms later. Whether it happens depends only on where
+  the main loop is when a key word goes out, so it showed up with one image and one offset.
+- Fix: the difference in wdt_feed is signed (a count from after `now`, from an interrupt's feed in between, is never 3 s old) and
+  tick_ms is read once; wf_cnt never moves backwards (a later count an interrupt stored is kept). No interrupt masking: a first version held the interrupts over the
+  check, which broke fw-jtty jtty_own / jtty_ref (USB D+ pull-up late: the decoder feeds very often and the emulator takes a pending
+  tick only between chunks). The real stand-still detection is unchanged (fw-boot wdt_starve). rtcore/tx.c cw_pump / bk_due needed no change: the break-in hang is timed correctly.
+- Tests: NEW fw-tx wdt_feed_race (the interleaved state built directly for interrupt feeds 1 count .. 2 ms after the main loop's
+  read; fails on v72's wdt_feed, passes now), NEW fw-tx breakin_phase (8 break-in overs, 36.00 .. 37.75 ms in 0.25 ms steps: hang
+  300 ms, no watchdog reset, no fault record); breakin_sweep now also checks for no watchdog reset / fault record (wdt_ok). On the
+  splash commit with this fix: breakin_sweep passes at 37 ms.

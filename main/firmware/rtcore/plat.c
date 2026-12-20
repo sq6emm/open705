@@ -77,14 +77,22 @@ static void __attribute__((noinline)) wdt_starved(uint32_t ra)
 }
 volatile uint32_t wdt_fed_tick;             /* (v21) tick_ms of the last feed: tick.c late_tick */
 volatile uint8_t wdt_quiet;                 /* (v21) 1 = a reset / power-off of our own is on its way: no late-feed record */
+/* 20261220 (fw-tx breakin_sweep at one main-loop phase: a watchdog reset 131 ms into a CW break-in over, record kind 10 from delay_us):
+ * wdt_feed is ALSO called from the 1 kHz interrupt - its CW key words go out through put() -> ifd_put() -> pr_wdt_feed() (and the mic
+ * release mute, 7E 07). The main loop read OSTM1, the interrupt came in before the tick_ms compare, advanced tick_ms and fed: wf_tick
+ * = the new ms, wf_cnt = a LATER count than the main loop's `now`; back in the main loop tick_ms == wf_tick, and the unsigned now - wf_cnt
+ * wrapped to ~134 s >= 3 s: "starved", the watchdog no longer fed, a reset on the radio. Now the difference is signed: a count from
+ * after `now` (an interrupt's feed in between) is never 3 s old; tick_ms is read once; and wf_cnt never moves backwards (an
+ * interrupt's feed between this read and the store left a later count: it is kept). (No interrupt masking: it would hold the 1 kHz
+ * tick back on every feed.) */
 void wdt_feed(void)
 {
     if (!wdt_on || wdt_held) return;
     wdt_fed_tick = tick_ms;
     if (boot_confirmed()) {
-        uint32_t now = REG32(0xFCFEC404u);
-        if (tick_ms != wf_tick || !wf_armed) { wf_tick = tick_ms; wf_cnt = now; wf_armed = 1; }
-        else if (now - wf_cnt >= 3000u * 32000u) { wdt_starved((uint32_t)__builtin_return_address(0)); return; }
+        uint32_t now = REG32(0xFCFEC404u), t = tick_ms;
+        if (t != wf_tick || !wf_armed) { wf_tick = t; if (!wf_armed || (int32_t)(now - wf_cnt) > 0) wf_cnt = now; wf_armed = 1; }
+        else if ((int32_t)(now - wf_cnt) >= (int32_t)(3000u * 32000u)) { wdt_starved((uint32_t)__builtin_return_address(0)); return; }
     }
     REG16(WDT_WTCNT) = 0x5A00;
 }

@@ -525,10 +525,77 @@ def t_breakin_sweep():
         res[off] = el_check(mk, "offset %d ms" % off, bad)
         hang = (t_off - mk[-1][1]) * 1000 if mk else -1
         ok(not sctxs(s) and 270 <= hang <= 340, "offset %d ms: un-key %.0f ms after the last element (want 300); %s" % (off, hang, " | ".join(l for l in s.ram_log().splitlines() if "tx:" in l or "cw:" in l)[-400:]), bad)
+        wdt_ok(s, "offset %d ms" % off, bad)
         s.run_for(0.6)
         ok(u8(s, "tx_dbg_state") == 1, "offset %d ms: state after the over %d" % (off, u8(s, "tx_dbg_state")), bad)
     print("breakin_sweep element lengths: %s" % res, flush=True)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+def wdt_ok(s, what, bad):
+    """20261220: no watchdog reset (the rig records it and runs on) and no fault record of a detector"""
+    crumb = s.m.mem(0x209E0000, 24); kind, pc = struct.unpack_from("<II", crumb, 4)
+    ok(s.wdt_reset_at is None and not (crumb[:4] == b"TUAF" and kind in (8, 9, 10, 11)),
+       "%s: watchdog reset at %s, record %r kind %d from %08x (10 = wdt_feed 'starved')" % (what, s.wdt_reset_at, crumb[:4], kind, pc), bad)
+
+
+@test
+def t_breakin_phase():
+    """20261220 (breakin_sweep failed at 37 ms with one image only - a main-loop phase): break-in overs at 36.00 .. 37.75 ms in 0.25 ms steps
+    (the interrupt's CW key words against every phase of the main loop's own watchdog feed): every over un-keys 300 ms (+- 30) after its
+    last element, elements 60 ms, no watchdog reset, no fault record (wdt_feed_race: the cause, deterministic)"""
+    s, p, st, d = cw_session(30); bad = []
+    ok(st == F.OK, "ARM CW break-in: %s %s" % (st, d), bad)
+    hangs = {}
+    for i in range(8):
+        off = 36.0 + 0.25 * i
+        on, mk, t0, t_off = bk_over(s, p, off)
+        ok(on and len(mk) >= 3, "offset %.2f ms: ON %s, %d elements" % (off, on, len(mk)), bad)
+        el_check(mk, "offset %.2f ms" % off, bad)
+        hang = (t_off - mk[-1][1]) * 1000 if mk else -1; hangs[off] = round(hang)
+        ok(not sctxs(s) and 270 <= hang <= 340, "offset %.2f ms: un-key %.0f ms after the last element (want 300)" % (off, hang), bad)
+        wdt_ok(s, "offset %.2f ms" % off, bad)
+        s.run_for(0.6)
+    print("breakin_phase hangs: %s" % hangs, flush=True)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_wdt_feed_race():
+    """20261220 (the cause of the breakin_sweep failure: a watchdog reset 131 ms into a CW over, record kind 10 'starved' from delay_us):
+    wdt_feed is also called from the 1 kHz interrupt (its CW key words: put() -> ifd_put() -> pr_wdt_feed). The main loop's wdt_feed read
+    OSTM1, the interrupt fed in between (the same tick_ms, a LATER OSTM1 count in wf_cnt): the unsigned difference wrapped and the feed
+    refused for ever. That state, made directly for interrupt feeds 1 count .. 2 ms after the main loop's read: wdt_feed feeds (no hold),
+    the watchdog runs on; and a new ms with an interrupt's later count already stored: wf_cnt is not moved backwards (a real stand-still
+    still refuses: fw-boot wdt_starve)"""
+    s, p = session(); bad = []; res = {}
+    sy = s.syms; o1 = s.board.ostm1; uc = s.m.uc
+    def feed(k):
+        tk = s.u32("tick_ms"); now = o1.cnt()
+        uc.mem_write(sy["wf_tick"], struct.pack("<I", tk)); uc.mem_write(sy["wf_cnt"], struct.pack("<I", (now + k) & 0xFFFFFFFF))
+        uc.mem_write(sy["wf_armed"], b"\1")
+        s.m.call("wdt_feed")
+        return s.m.mem(sy["wdt_held"], 1)[0]
+    ok(s.m.mem(sy["wdt_on"], 1)[0] == 1, "watchdog not running", bad)
+    for k in (1, 7, 100, 1000, 16000, 31999, 32000, 64000):
+        h = feed(k); res[k] = h
+        ok(h == 0, "interrupt feed %d OSTM1 counts after the main loop's read: wdt_feed refused (held %d)" % (k, h), bad)
+    # the other interleaving: the main loop saw a NEW ms (wf_tick older), an interrupt fed before its store (a later count in wf_cnt):
+    # the store takes the new ms and keeps the later count (wf_cnt never moves backwards)
+    for k in (7, 1000, 31999):
+        tk = s.u32("tick_ms"); now = o1.cnt(); later = (now + k) & 0xFFFFFFFF
+        uc.mem_write(sy["wf_tick"], struct.pack("<I", (tk - 1) & 0xFFFFFFFF)); uc.mem_write(sy["wf_cnt"], struct.pack("<I", later))
+        uc.mem_write(sy["wf_armed"], b"\1")
+        s.m.call("wdt_feed")
+        cnt, wt = struct.unpack("<I", s.m.mem(sy["wf_cnt"], 4))[0], struct.unpack("<I", s.m.mem(sy["wf_tick"], 4))[0]
+        held = s.m.mem(sy["wdt_held"], 1)[0]
+        ok(cnt == later and held == 0 and wt in (tk, tk + 1), "new ms, interrupt count %d later: wf_cnt %08x want %08x (kept), wf_tick %d want %d, held %d" % (k, cnt, later, wt, tk, held), bad)
+    s.run_for(0.5)
+    wdt_ok(s, "after the interleaved feeds", bad)
+    # (a real stand-still still refuses: fw-boot wdt_starve - not here: s.m.call returns through 0x209E0000, the fault record's address)
+    print("wdt_feed_race: %s" % res, flush=True)
     return bad
 
 
