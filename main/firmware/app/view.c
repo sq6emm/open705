@@ -920,6 +920,7 @@ void ui_draw_widget(const struct uiw *cw, int full)
     b[0] = 0;
     if (w->bind > B_TEXT) st = ui_bind_text(w->bind, w->barg, b, sizeof b);
     if (w->on) on = ui_bind_text(w->on, 0, t, sizeof t) != 0;
+    if (w->type == W_KEY && (w->bind == B_ACCEL || w->bind == B_GNSS) && st) on = 1;   /* 20261220: the MOTION / GPS keys show their own state (FREEZE, SYS, USED) */
     snprintf_(t, sizeof t, "%s%s", w->text, b);
     switch (w->type) {
     case W_METER: case W_NEEDLE:
@@ -932,6 +933,8 @@ void ui_draw_widget(const struct uiw *cw, int full)
         return;
     case W_DECO: case W_WFALL: if (w->type == W_DECO && w->rows == 301) datv_widget(w, full); else dgv_widget(w, full); return;           /* M3: the decode list, the decoder waterfall (dgview.c) */   /* (20261219: rows=301 = the DATV picture, datvview.c) */
     case W_APRSL: case W_MAP: aprsv_widget(w, full); return;          /* 20261218: the APRS station list, the map (aprsview.c) */
+    case W_LEVEL: case W_AXES: case W_TRACE: motion_widget(w, full); return;   /* 20261220: the MOTION screen (motion.c) */
+    case W_SKY: case W_SNR: gnssv_widget(w, full); return;          /* 20261220: the GPS screen (gnssview.c) */
     case W_LIST: {
         int n = rad_menu_count(), page = rad_menu_page * w->rows;
         h = hashi(hashi(hashi(h, rad_sel), page), rad_theme);

@@ -102,6 +102,8 @@ enum o705_msg_type {
     O705_MSG_BACKLIGHT      = 0x0402,   /* M1  o705_set_u8     (0..255) */
     O705_MSG_LED            = 0x0403,   /* M1  o705_led */
     O705_MSG_BEEP           = 0x0404,   /*     o705_beep */
+    O705_MSG_ACCEL          = 0x0405,   /* 20261220 o705_set_u8 op (O705_ACC_OP_*): the accelerometer (KX123) - run / stand-by / zero -> ACK + EV_ACCEL */
+    O705_MSG_GNSS           = 0x0406,   /* 20261220 o705_set_u8 op (O705_GNSS_OP_*): hold the GPS receiver on (the GPS screen) / release / get -> ACK + EV_GNSS */
 
     /* system 0x05xx */
     O705_MSG_POWER_OFF      = 0x0501,   /* M1  (no payload; settings / state saved first) */
@@ -134,6 +136,8 @@ enum o705_msg_type {
     O705_EV_SCOPE           = 0x8029,   /* M1.5 o705_scope_frame: ONLY in the scope stream ring (O705_RING_SCOPE), never the event ring */
     O705_EV_CW              = 0x802A,   /* M1.5 o705_cw_ev: key down / up, decoded character (practice only) */
     O705_EV_VFO             = 0x802B,   /* 0.9 o705_vfo: the VFO pair, split, RIT / dTX, XFC, receive and transmit frequency, on change */
+    O705_EV_ACCEL           = 0x802C,   /* 20261220 o705_accel: the answer to MSG_ACCEL (to the port that asked) */
+    O705_EV_GNSS            = 0x802D,   /* 20261220 o705_gnss: the answer to MSG_GNSS (to the port that asked) */
 };
 
 /* ---- status codes (ACK.status) ---------------------------------------------------------------------------------- */
@@ -609,5 +613,48 @@ struct o705_datv {
     uint32_t pic_seq;                            /* changes with every new picture */
     char     why[32];                            /* why there is no picture ("" = none) */
 } __attribute__((packed));
+
+/* 20261220: the accelerometer - IC753 KX123 on RIIC2 (MO_SCL P1_4 / MO_SDA P1_5, address 0x1F, INT1 = MO_INT P7_12; service manual p.85),
+ * rtcore/accel.c. It runs only while somebody holds it (the MOTION screen, the console's `accel on`, an external client): otherwise the chip
+ * stays in its stand-by (CNTL1.PC1 = 0, its state after power-up) and RIIC2 is stopped. MSG_ACCEL ops; every op answers EV_ACCEL. */
+enum { O705_ACC_OP_STANDBY = 0, O705_ACC_OP_RUN, O705_ACC_OP_ZERO, O705_ACC_OP_CLEAR, O705_ACC_OP_GET };
+enum { O705_ACC_STANDBY = 0, O705_ACC_STARTING, O705_ACC_RUNNING, O705_ACC_FAILED };
+#define O705_ACC_F_ZERO   0x01u                  /* a zero (the level reference) is set: stored as accelzero=x,y,z (mg) */
+#define O705_ACC_F_MOVED  0x02u                  /* the attitude changed (the fast low-pass left the slow one by > 40 mg) in the last 2 s */
+#define O705_ACC_F_SHAKEN 0x04u                  /* a sample left the low-pass by > 300 mg in the last 2 s */
+#define O705_ACC_F_DRDY   0x08u                  /* samples are taken on the DRDY pin (INT1 -> P7_12), not on the time-out */
+struct o705_accel {
+    uint8_t  state, who_am_i, flags, holders;    /* O705_ACC_*; WHO_AM_I (0x20 = KX123); O705_ACC_F_*; bit 0 the application, 1 the console, 2 external */
+    int16_t  x_mg, y_mg, z_mg;                   /* low-passed (1/4 a sample at 50 Hz: ~70 ms), the chip's own axes, +-2 g range */
+    int16_t  pitch_d10, roll_d10, tilt_d10;      /* 0.1 deg relative to the zero (none: to the chip's Z axis): pitch = atan2(x, sqrt(y^2 + z^2)),
+                                                  * roll = atan2(y, z); tilt = the angle between g and the zero's vertical */
+    uint16_t g_mg, rate_hz10, shake_mg;          /* |a|; samples a second over the last second x 10; the largest high-pass value of the last second */
+    int16_t  zx_mg, zy_mg, zz_mg;                /* the zero vector (0, 0, 0 = none) */
+    uint32_t samples, errors, moves, shakes;     /* since power-up: samples, bus errors, MOVED / SHAKEN events */
+} __attribute__((packed));
+_Static_assert(sizeof(struct o705_accel) == 44, "o705_accel");
+/* 20261220: the GPS screen - the receiver's state (rtcore/gps_inc.c, the parser main/diag/m_gps_nmea.c). MSG_GNSS ops; every op answers
+ * EV_GNSS. A hold powers the receiver while MENU > Time > GPS receiver is off (gpson=0); such a receiver is NOT a UTC source. */
+enum { O705_GNSS_OP_RELEASE = 0, O705_GNSS_OP_HOLD = 1, O705_GNSS_OP_GET = 4 };
+enum { O705_GNSS_OFF = 0, O705_GNSS_STARTING, O705_GNSS_NODATA, O705_GNSS_SEARCHING, O705_GNSS_FIX };
+enum { O705_GSYS_GPS = 0, O705_GSYS_SBAS, O705_GSYS_GLO, O705_GSYS_GAL, O705_GSYS_BDS, O705_GSYS_QZS, O705_GSYS_NAV };   /* = m_gps.h GSYS_* */
+#define O705_GNSS_F_POS  0x01u
+#define O705_GNSS_F_ALT  0x02u
+#define O705_GNSS_F_SOG  0x04u
+#define O705_GNSS_F_TIME 0x08u                   /* hh:mm:ss received */
+#define O705_GNSS_F_DATE 0x10u
+struct o705_gnss {
+    uint8_t  state, fix, used, in_view;          /* O705_GNSS_*; 0 / 2 (2D) / 3 (3D); satellites used (GSA) / in view (GSV) */
+    uint8_t  view_sys[8], used_sys[8];           /* per O705_GSYS_* */
+    uint16_t hdop, pdop, vdop;                   /* x 100, 0xFFFF = none */
+    int32_t  lat_e7, lon_e7, alt_dm;             /* degrees x 1e7, metres x 10 (above the geoid) */
+    uint16_t speed_kmh10, course_d10, year;      /* km/h x 10, degrees x 10 (true) */
+    uint8_t  mon, day, hh, mm, ss, flags, gns;   /* UTC of the receiver; O705_GNSS_F_*; the @GNS mask in use (0x09 GPS + QZSS, 0x0B + GLONASS, 0x0F + SBAS) */
+    char     locator[8];                         /* "JO81mc" ("" without a position) */
+    uint32_t ttff_ms, on_ms, sentences, cksum_bad;   /* time to first fix after the start command (0 = no fix yet); ms since then; counters */
+    uint8_t  held, rsv[3];                       /* bit 0 the application, bit 1 an external client */
+} __attribute__((packed));
+_Static_assert(sizeof(struct o705_gnss) == 79, "o705_gnss");
+struct o705_gnss_sat { uint16_t prn, az; int8_t el; uint8_t snr, sys, used; } __attribute__((packed));   /* az 0xFFFF / el -1 / snr 255 = not given */
 
 #endif

@@ -1,0 +1,25 @@
+# 20261220 GPS (app/gnssview.c): the receiver's sky, SNRs and fix (IC181, rtcore/gps_inc.c). Opened from MENU > Display > GPS screen or MENU >
+# Time > GPS screen; the screen holds the receiver on while it (or the MENU over it) is shown. sky = the polar plot (rings 0 / 30 / 60 deg,
+# north up; colour = the system, filled = used in the fix; tap = select), snr = the SNR bars with the systems' legend. SYS = one system,
+# USED = used satellites only, GNSS = the receiver's systems (GPS + QZSS / + GLONASS / + SBAS, stored as gpssys).
+screen GPS
+label  ttl    8   0   40  22 text=GPS fg=accent font=small tap=gnss:0
+label  st     50  0   250 22 bind=gnss:0 fg=dim font=small
+label  utc    300 0   82  22 bind=utc fg=dim font=small align=r
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+sep    s1     0   22  480 1
+sky    sky    8   26  196 196 tap=gnss:9
+label  g1     212 26  260 17 bind=gnss:1 font=small
+label  g2     212 43  260 17 bind=gnss:2 font=small
+label  g3     212 60  260 17 bind=gnss:3 font=small
+label  g4     212 77  260 17 bind=gnss:4 font=small
+label  g5     212 94  260 17 bind=gnss:5 font=small
+label  g6     212 111 260 17 bind=gnss:6 fg=dim font=small
+label  g7     212 128 260 17 bind=gnss:7 fg=dim font=small
+label  g8     212 145 260 17 bind=gnss:12 fg=dim font=small
+snr    snr    212 164 260 58
+key    k1     8   226 88 44 text=BACK tap=gnss:0
+key    k2     102 226 88 44 text= bind=gnss:8 tap=gnss:1
+key    k3     196 226 88 44 text= bind=gnss:10 tap=gnss:2
+key    k4     290 226 88 44 text= bind=gnss:11 tap=gnss:3
+key    k5     384 226 88 44 text=MENU tap=menu

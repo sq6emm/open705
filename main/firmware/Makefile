@@ -33,6 +33,8 @@ RT    += rtcore/wlan_inc.c rtcore/wlansvc.c rtcore/wlancfg.c
 RT    += rtcore/bt_inc.c rtcore/btsvc.c rtcore/btcfg.c
 # 20261218: UTC sources - the GPS receiver (gps_inc.c includes main/diag/m_gps_nmea.c), the NTP client over the WLAN station (ntp.c); rtcore/utc.c is the selector
 RT    += rtcore/gps_inc.c rtcore/ntp.c
+# 20261220: the accelerometer KX123 (the MOTION / LEVEL screen; non-blocking RIIC2)
+RT    += rtcore/accel.c
 # 20261218: the spot reporter - the radio's own decodes to PSKReporter (UDP) and WSPRnet (HTTP) over the WLAN station
 RT    += rtcore/spot.c rtcore/rbn.c rtcore/tone.c          # (20261219: rbn.c the RBN telnet port of the CW skimmer, docs/RBN.md)
 # 20261218: the pictures of the image decoders (SSTV, WEFAX) to the SD card (O705_MSG_IMG_SAVE)
@@ -44,6 +46,8 @@ RT    += rtcore/mod.c
 RT    += rtcore/txa.c rtcore/apath.c
 # 20261218: FreeDV (docs/FREEDV.md): the screen app/fdview.c, the glue main/firmware/fdv; the engine + codec2 are module FDV
 APP   += app/fdview.c
+# 20261220: the MOTION / LEVEL screen (the accelerometer) and the GPS screen (sky plot, SNR bars, fix)
+APP   += app/motion.c app/gnssview.c
 # 20261218: APRS / D-PRS / the offline maps (app/aprs*.c, app/map.c; dg/aprs*.c, dg/dstar.c)
 APP   += app/aprs.c app/aprsview.c app/map.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o

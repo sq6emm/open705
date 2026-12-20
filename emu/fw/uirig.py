@@ -21,7 +21,7 @@ import test_m_ifdsp as ti
 import test_m_radio as tr
 
 # screens (main/firmware/app/ui.h enum order)
-SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17, DGMODE=18, DGSUB=19, DGIMG=20, FDV=21, APRS=22, MAP=23, PMR=24, DATV=25)   # (20261219: + APRS, MAP, PMR; 20261220: DATV) (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
+SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17, DGMODE=18, DGSUB=19, DGIMG=20, FDV=21, APRS=22, MAP=23, PMR=24, DATV=25, MOTION=26, GPS=27)   # (20261219: + APRS, MAP, PMR; 20261220: DATV, MOTION, GPS) (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
 SC_NAME = {v: k for k, v in SC.items()}
 K_PBT, K_MULTI, K_RIT, K_MENU, K_AFPUSH, K_CALL, K_VOX, K_FUNCTION, K_MSCOPE, K_QUICK, K_EXIT, K_SPEECH, K_AUTOTUNE, K_SCAN, K_MPAD, K_XFC = range(16)
 STATIONS = ((7075000, -73.0), (7080000, -60.0))
@@ -278,3 +278,21 @@ def kbd_type(s, text, seen=None, hold=0.12, after=0.2):
         if kbd_page(s) == 0: t(KBD_PAGE)
         if kbd_page(s) != want: t(KBD_SHIFT)
         t(KBD_SLOT[KBD_PAGES[want].index(ch)])
+
+
+# ---------------------------------------------------------------- 20261220: the MOTION / LEVEL and GPS screens (main/firmware/ui/MOTION.LAY, GPS.LAY)
+KEYS5 = [centre(8 + 94 * k, 226, 88, 44) for k in range(5)]         # MOTION: BACK ZERO CLEAR FREEZE MENU; GPS: BACK SYS USED GNSS MENU
+MENU_DISPLAY, ROW_MOTION, ROW_GPS = 0, 4, 5                          # MENU > Display: ... Anti-aliasing (3), Motion / level screen (4), GPS screen (5: page 2)
+SKY = (8, 26, 196, 196)                                              # GPS.LAY: the sky plot; centre and the horizon ring's radius (elevation 0)
+SKY_C, SKY_R = (8 + 98, 26 + 98), 88
+FIXTURE_GNSS = os.path.join(HERE, "fixtures", "gnss_multi.nmea")
+def sky_xy(el, az):
+    """the screen point of a satellite at elevation el, azimuth az (degrees) on the sky plot (app/gnssview.c: r = R (90 - el) / 90)"""
+    import math
+    r = SKY_R * (90 - el) / 90.0
+    return int(round(SKY_C[0] + r * math.sin(math.radians(az)))), int(round(SKY_C[1] - r * math.cos(math.radians(az))))
+def open_menu_item(s, group, idx, after=1.0):
+    """MENU > group > item idx (paged: 5 rows a page) - an action item opens its screen"""
+    menu_key(s); tap(s, *MENU_TILE[group])
+    for _ in range(idx // 5): tap(s, *GROUP_NEXT)
+    tap(s, *list_row(idx % 5), after=after)

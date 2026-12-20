@@ -1,0 +1,22 @@
+# 20261220 MOTION / LEVEL (app/motion.c): the radio's attitude from the accelerometer (IC753 KX123, rtcore/accel.c). Opened from MENU > Display >
+# Motion / level screen; the accelerometer runs only while this screen is shown. level = the bubble over the artificial horizon (rings 2 / 5 /
+# 10 deg, 15 deg at the edge), axes = the X / Y / Z bars (+-2 g), trace = the last 5 s of X / Y / Z (+-1.25 g). ZERO = this attitude is level
+# (stored), held: CLEAR; FREEZE stops the trace. The common style: header + rule, the key row y 226..270 (docs/UI_CONSISTENCY.md).
+screen MOTION
+label  ttl    8   0   130 22 text="MOTION / LEVEL" fg=accent font=small tap=accel:0
+label  st     140 0   240 22 bind=accel:0 fg=dim font=small
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+sep    s1     0   22  480 1
+level  lvl    8   26  178 178
+label  mv     8   206 178 18 bind=accel:3 fg=dim font=label align=c
+label  pit    194 26  138 26 bind=accel:1 font=big
+label  rol    334 26  138 26 bind=accel:2 font=big
+label  tlt    194 52  278 18 bind=accel:4 fg=dim font=small
+axes   xyz    194 72  278 66
+trace  tr     194 142 278 62
+label  note   194 206 278 18 bind=accel:5 fg=dim font=small
+key    k1     8   226 88 44 text=BACK tap=accel:0
+key    k2     102 226 88 44 text=ZERO tap=accel:1 hold=accel:2
+key    k3     196 226 88 44 text=CLEAR tap=accel:2
+key    k4     290 226 88 44 text= bind=accel:6 tap=accel:3
+key    k5     384 226 88 44 text=MENU tap=menu

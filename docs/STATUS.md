@@ -3910,3 +3910,40 @@ other agent's; this goes into the next image).
   fw-settings 13/13, fw-noicom 5/5; diag: diag-rf 26/26, i2c 12/12, m_ifdsp 16/16, m_radio 52/52, m_tx 25/25, m_rxtx 22/22, m_txmod 9/9,
   m_audio 16/16, m_boot 29/29, m_dvdsp 12/12, dsp, diag. Radio image out/fw/OPEN705_20261220v78.FWM (2553105 B, md5
   68a8b3b54b88c5f4046d316b40abfab3, source id 1da377edf60a); not on the radio yet.
+
+## 2026-12-20: fw 20261220v79 - the MOTION / LEVEL screen (accelerometer KX123) and the GPS screen (sky plot, SNR, fix)
+
+- **Hardware checked in the service manual (20261220):** p.85 IC753 KX123: SCL = MO_SCL = P1_4 (ball B17), SDA = MO_SDA = P1_5 (C16) =
+  RIIC2, 4.7 k R756 / R757 to 3R3V, SDO/ADDR + nCS on 3R3V (I2C, address 0x1F), INT1 = MO_INT = P7_12 (M1) with 100 k R759 to ground,
+  TRIG grounded (R758 0 ohm), INT2 only to CP751, Vdd / IO Vdd = 3R3V through EP751; p.77 "IC753 ACCELERO" on MO_SCL / MO_SDA / MO_INT;
+  3R3V is not the hold rail H3R3V: it comes from the PA-A unit (p.94 J101 pin 32 -> p.80 J51 pin 9), its regulator not traced.
+  p.78: the GPS module is IC181 GSU-141A (docs/HW_INVENTORY.md updated).
+- **RT-core:** rtcore/accel.c - the KX123 driver with a non-blocking RIIC2 state machine (at most 40 us for one flag, 400 us a call,
+  20 ms = bus error, RIIC internal reset; 5 errors = FAILED), 50 Hz on the DRDY pin (time-out reads if the pin stays low), +-2 g, low-pass
+  1/4, pitch / roll / tilt by an integer CORDIC atan2, MOVED / SHAKEN, a 5 s trace at 25 Hz, the zero stored as accelzero=x,y,z (block S).
+  The chip runs only while held (the MOTION screen, `accel on`, an external MSG_ACCEL run) - otherwise CNTL1 = 0 and RIIC2 off; stock
+  never wakes it and power-up leaves it in stand-by. A ready sample is also read from the application's sampling hook (api_sample).
+  gps_inc.c: MSG_GNSS hold / release / get (the GPS screen runs the receiver with gpson=0; such a receiver is not a UTC source),
+  api_gnss_get / api_gnss_sats, time to first fix, gpssys = gps / gps+glo / gps+glo+sbas -> @GNS 0x09 / 0x0B / 0x0F (the stock bits,
+  main/diag/M_GPS.md; upper-case hex), changed while running: @GSTP, 500 ms, @GNS, @GSP. Console `accel [on|off|zero|clear]`, `gps [sats]`.
+  docs/API.md 30.
+- **Application:** app/motion.c + ui/MOTION.LAY (bubble level over an artificial horizon, pitch / roll, X / Y / Z bars, 5 s trace,
+  STILL / MOVED / SHAKEN, ZERO / CLEAR / FREEZE; the axes are the chip's own - its mounting was not checked, the screen says so);
+  app/gnssview.c + ui/GPS.LAY (sky plot by system, used = filled, tap = select; SNR bars with the legend; fix, DOPs, position, locator,
+  altitude, speed / course, UTC, TTFF; SYS / USED / GNSS keys). Both from MENU > Display (rows 5 and 6: the group has 2 pages now);
+  the GPS screen also from MENU > Time (last row). Themes DAY / NIGHT / PHOSPHOR / AMBER.
+- **Tests:** NEW fw-motion (standby_default, driver, zero, moved_shaken, console, absent), fw-gnss (sky, robust, hold, gpssys - with the
+  fixture emu/fw/fixtures/gnss_multi.nmea from emu/fw/gnssgen.py: NMEA 4.10/4.11 GPS + SBAS + GLONASS + Galileo + BeiDou + QZSS,
+  synthesised, not a radio recording), fw-ui motion / gps (goldens motion, motion_amber, gps, gps_night), fw-input motion_gps_touch;
+  the emulator's GPS model replays per-second blocks (block 0 = the first second after @GSP).
+- **Results (emulator, image 3707924ece55):** fw-motion 6/6, fw-gnss 4/4, fw-ui 16/16 (group_display golden regenerated: the Display
+  group's 5th row), fw-input 15/15, fw-time 10/10, fw-console 7/7, fw-api 8/8 (boundary allows api_accel_* / api_gnss_*), fw-settings
+  13/13. Timing in the emulator (~1/8 of the radio's speed): every accelerometer call <= 550 us (budget 400 us + one step), 50 samples
+  a second on fw-motion's rig; the MOTION screen's longest application pass 13.0 ms (home B 13.2 ms), GPS 4.7 ms steady and 25.9 ms
+  with the sky plot and SNR bars redrawn (the satellites sorted, so the plot is redrawn only when they change). On the MOTION screen
+  the emulator's long passes take ~35 of the 50 samples a second (the radio: all). Not run on the radio.
+- Merge notes (v79 on main): the branch's commits were named v76; here they are v79. accel.c: the rate window now starts at the first
+  sample, not at `accel on`. The sensor's start-up before its first DRDY made fw-motion console read 47.7 Hz for 50. Suites: fw group
+  38/38 (fw-motion 6/6, fw-gnss 4/4, fw-ui 16/16), diag-m_gps 14/14. fw-ui wfall_perf failed on the v78 image alone (two 3D surfaces
+  one DSP frame late, starts {'2':22,'3':2}; measured cost unchanged against v77; it moves with the code layout) and passes again with
+  v79. To be fixed in the rig's time accounting (a full chunk charged when emu_start returns early, the ccnt read cost) - open.

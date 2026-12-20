@@ -10,7 +10,7 @@
 #include "dg.h"                                    /* (20261218v33: B_RDS, dg_rds_line) */
 
 struct uiscr ui_scr[SC_N];
-const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "FDV", "APRS", "MAP", "PMR", "DATV" };
+const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "FDV", "APRS", "MAP", "PMR", "DATV", "MOTION", "GPS" };
 int ui_cur = SC_MAIN, ui_home = SC_MAIN, rad_theme, rad_uiset = 1;
 uint16_t ui_pal[K_N];
 char ui_err[160];
@@ -21,7 +21,7 @@ static uint8_t loaded;
 static const uint8_t sheet_mode[MIF_NMODES] = { MIF_LSB, MIF_USB, MIF_CW, MIF_CWR, MIF_RTTY, MIF_RTTYR, MIF_AM, MIF_FM, MIF_WFM, MIF_DV, MIF_USBD };   /* MODE.LAY tiles 0..10 (20261218: 10 = USB-D) */
 int ui_sheet(int s) { return s == SC_BAND || s == SC_MODE || s == SC_FIL || s == SC_DGMODE || s == SC_DGSUB; }   /* (v27: + DGSUB, the Q65 period / submode picker) */   /* (20261218: + DGMODE, the decoder picker of DIGI) */
 
-static const char *const type_name[W_NTYPE] = { "box", "sep", "label", "freq", "vfotag", "meter", "needle", "scope", "key", "tile", "list", "bar", "deco", "wfall", "aprsl", "map" };
+static const char *const type_name[W_NTYPE] = { "box", "sep", "label", "freq", "vfotag", "meter", "needle", "scope", "key", "tile", "list", "bar", "deco", "wfall", "aprsl", "map", "level", "axes", "trace", "sky", "snr" };
 static const char *const font_name[F_N] = { "small", "label", "big", "dig_l", "dig_m", "dig_s", "huge", "seg_l", "seg_m", "seg_s" };
 static const char *const slot_name[K_N] = { "bg", "text", "dim", "line", "accent", "cyan", "key", "keyb", "scope", "wf", "hz", "barbg", "fill",
                                             "shade", "sel", "wfhi", "keyon", "cur", "txwarn", "txoff" };
@@ -31,7 +31,7 @@ static const char *const act_name[A_N] = { "none", "menu", "screen", "back", "mo
     "entry.digit", "entry.dot", "entry.del", "entry.clr", "entry.unit", "entry.enter", "menu.prev", "menu.next", "xvtr.prev", "xvtr.next",
     "theme.next", "home.next", "na", "freq.entry", "group.open", "edit.dec", "edit.inc", "edit.ok", "edit.cancel", "edit.left", "edit.right",
     "cfg.save", "xvtr.edit", "scope.speed", "tune", "function", "quick", "fn.go", "multi", "dg.mode", "dg.band", "dg.clr", "dg.time",
-    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set", "dg.sub", "dg.page", "fdv", "aprs", "pmr", "datv.sr", "datv.fec", "datv.info" };
+    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set", "dg.sub", "dg.page", "fdv", "aprs", "pmr", "datv.sr", "datv.fec", "datv.info", "accel", "gnss" };
 static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", "filter", "filter.sub", "agc", "pamp", "flags", "vin", "utc",
     "rx", "vfo", "vfo.sub", "step", "rit", "band", "info", "meter.value", "meter.name", "freq.main", "freq.sub", "scope.lo", "scope.hdr",
     "scope.hi", "page", "entry", "entry.tune", "xvtr.name", "xvtr.rf", "xvtr.if", "xvtr.lo", "xvtr.err", "xvtr.tx", "xvtr.pwr", "xvtr.n",
@@ -39,7 +39,7 @@ static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", 
     "menu.tile", "menu.path", "edit.name", "edit.value", "edit.help", "saved", "dsp.own", "vd", "iin", "knob", "pop.name", "pop.value", "pop.level", "tx",
     "fn.tile", "mpop.title", "mpop.name", "mpop.value", "dg.mode", "dg.freq", "dg.info", "dg.utc",
     "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show",
-    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "fdv", "aprs", "pmr", "datv.freq", "datv.svc", "datv.lock", "datv.sr", "datv.fec", "datv.info", "datv.stat", "rds" };
+    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "fdv", "aprs", "pmr", "datv.freq", "datv.svc", "datv.lock", "datv.sr", "datv.fec", "datv.info", "datv.stat", "rds", "accel", "gnss" };
 const char *ui_action_name(int a) { return a >= 0 && a < A_N ? act_name[a] : "?"; }
 
 uint16_t ui_col(int32_t c) { return c & UI_RGB ? (uint16_t)c : c >= 0 && c < K_N ? ui_pal[c] : ui_pal[K_BG]; }
@@ -275,6 +275,7 @@ void ui_go(int s)
     if (from_dg != s) datv_screen(from_dg, s);                      /* 20261219: the DATV receiver starts / stops with its screen (datvview.c) */
     if (from_dg != s) fdvw_screen(from_dg, s);                      /* 20261218: FreeDV starts / stops with the FDV screen (fdview.c) */
     if (from_dg != s) pmr_screen(from_dg, s);                       /* 20261218: the PMR446 screen (pmr.c) */
+    if (from_dg != s) { motion_screen(from_dg, s); gnssv_screen(from_dg, s); }   /* 20261220: the MOTION / GPS screens hold the accelerometer / the receiver (motion.c, gnssview.c) */
     rad_view = s == SC_SCOPE;
     rad_overlay = s == SC_BAND ? 1 : s == SC_MENU ? 2 : s == SC_FREQ ? 3 : s == SC_XVTR ? 4 : s == SC_GROUP ? 5 : s == SC_EDIT ? 6 : s == SC_CHOICE ? 7 : s == SC_FUNC ? 8 : s == SC_KBD ? 9 : s == SC_MODE ? 10 : s == SC_FIL ? 11 : s == SC_DGMODE || s == SC_DGSUB ? 12 : s == SC_PMR ? 13 : 0;   /* (v24: FUNCTION 8: the dial does not tune there; v04: the keyboard 9) */
     if (s == SC_FUNC) rad_sel = 0;
@@ -499,6 +500,8 @@ int ui_bind_text(int b, int arg, char *o, int cap)
     case B_APRS: return aprsv_bind(b, arg, o, cap);                 /* 20261218 (aprsview.c) */
     case B_KBD_KEY: case B_KBD_TEXT: case B_KBD_COUNT: case B_KBD_SHIFT: case B_KBD_PAGE: case B_KBD_SHOW: return kbd_bind(b, arg, o, cap);   /* v04 (menu.c) */
     case B_PMR: return pmr_bind(arg, o, cap);                       /* 20261218: the PMR446 screen (pmr.c) */
+    case B_ACCEL: return motion_bind(arg, o, cap);                  /* 20261220 (motion.c) */
+    case B_GNSS: return gnssv_bind(arg, o, cap);                    /* 20261220 (gnssview.c) */
     case B_FILW: width_text(rad_fil_hz(), o, cap); return 0;                   /* 20261218: the filter chip "2.4k" (always, as the mode chip) */                      /* 20261218: the filter chip "2.4k" */
     case B_TXPWR: snprintf_(o, cap, "RF %d%%", rad_tx_pct); return 0;                       /* the RF power setting (MENU > RF power, %) */
     case B_BATT: {                                                                            /* text "87%" / "DC" / "USB"; state: the level 0..100, -1 none */
@@ -703,6 +706,8 @@ int ui_action(int a, int arg, int is_long)
                      if (arg >= 0 && arg < MIF_NMODES) { rad_mode_set(sheet_mode[arg]); rad_sel = arg; } if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0); break;
     case A_FIL_SET: for (int k = 0; k < 3 && (rad_fil != arg || rad_width); k++) rad_fil_next(); if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0); break;
     case A_PMR: pmr_action(arg, is_long); break;                    /* 20261218: the PMR446 screen (pmr.c) */
+    case A_ACCEL: motion_action(arg); break;                        /* 20261220 (motion.c) */
+    case A_GNSS: gnssv_action(arg); break;                          /* 20261220 (gnssview.c) */
     case A_BAND_NEXT: rad_band_go(1); break;
     case A_BAND_PREV: rad_band_go(-1); break;
     case A_ENTRY_UNIT: case A_ENTRY_ENTER: {
