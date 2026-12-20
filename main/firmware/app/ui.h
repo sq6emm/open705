@@ -435,6 +435,7 @@ void gfx_copy(uint16_t *d, const uint16_t *s, int n);   /* n pixels, 32 bytes a 
 extern uint32_t gfx_flips, gfx_flip_px;
 /* radio.c: the receiver model fed by events */
 void radio_state_event(const struct o705_state *s);
+void radio_levels_event(const struct o705_state_lv *l);   /* 20261220 v70: EV_STATE's AF / RF / SQL (radio.c) */
 void radio_meter_event(const struct o705_meter *m);
 void radio_power_event(const struct o705_power *p);
 int  rad_charger_text(char *o, int cap);      /* 20261216: the charge state in one line (MENU > System "Charger") */

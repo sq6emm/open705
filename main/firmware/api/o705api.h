@@ -351,6 +351,10 @@ _Static_assert(sizeof(struct o705_hello) == 36, "o705_hello");
 _Static_assert(sizeof(struct o705_set_freq) == 8, "o705_set_freq");
 _Static_assert(sizeof(struct o705_meter) == 20, "o705_meter");
 _Static_assert(sizeof(struct o705_state) == 12, "o705_state");
+/* 20261220 (v70): EV_STATE carries 4 more bytes after struct o705_state (16 in all; a reader of 12 bytes ignores them): the operator's
+ * AF / RF gain / SQL 0..255 as the RT-core has them (set by the application, the API or CI-V 14 01..03), levels bit 0 = valid */
+struct o705_state_lv { uint8_t af, rf, sql, levels; } __attribute__((packed));
+_Static_assert(sizeof(struct o705_state_lv) == 4, "o705_state_lv");
 _Static_assert(sizeof(struct o705_setting) == 120, "o705_setting");
 _Static_assert(sizeof(struct o705_boot) == 44, "o705_boot");
 _Static_assert(sizeof(struct o705_scope_cfg) == 4, "o705_scope_cfg");

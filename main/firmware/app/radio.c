@@ -112,7 +112,27 @@ void rad_say(const char *fmt, ...)          /* the screen's message line (5 s) +
 }
 
 /* ------------------------------------------------------------------ commands */
-static void u8cmd(uint16_t type, int v) { struct o705_set_u8 s = { (uint8_t)v, { 0, 0, 0 } }; app_cmd(type, &s, sizeof s, 0); }
+static uint32_t lv_t[3];                    /* when the application sent it: an EV_STATE from before (its old value) is not taken back */
+#define LV_OWN_MS 500u
+static int lv_sent[3] = { -1, -1, -1 };    /* 20261220 v70: the AF / RF / SQL the application last sent (EV_STATE levels: only someone else's change is taken) */
+static void u8cmd(uint16_t type, int v)
+{
+    struct o705_set_u8 s = { (uint8_t)v, { 0, 0, 0 } };
+    int k = type == O705_MSG_SET_AF ? 0 : type == O705_MSG_SET_RF ? 1 : type == O705_MSG_SET_SQL ? 2 : -1;
+    if (k >= 0) { lv_sent[k] = v & 0xFF; lv_t[k] = ms_now(); }
+    app_cmd(type, &s, sizeof s, 0);
+}
+/* 20261220 v70: EV_STATE's levels - AF / RF / SQL that someone else set (CI-V 14 01..03, the API) are followed; the values the application
+ * sent itself (also the squelch opened while PTT is held) are not taken back */
+uint32_t rad_levels_taken;                  /* (tests) */
+void radio_levels_event(const struct o705_state_lv *l)
+{
+    if (!(l->levels & 1) || lv_sent[0] < 0 || lv_sent[1] < 0 || lv_sent[2] < 0) return;   /* (not before the application's own start values went out) */
+    uint32_t now = ms_now();
+    if (l->af != lv_sent[0] && now - lv_t[0] >= LV_OWN_MS) { rad_af = l->af > rad_aflimit ? rad_aflimit : l->af; lv_sent[0] = l->af; rad_levels_taken++; rad_ui_mark(); }
+    if (l->rf != lv_sent[1] && now - lv_t[1] >= LV_OWN_MS) { rad_rf = l->rf; lv_sent[1] = l->rf; rad_levels_taken++; rad_ui_mark(); }
+    if (l->sql != lv_sent[2] && now - lv_t[2] >= LV_OWN_MS) { rad_sql = l->sql; lv_sent[2] = l->sql; rad_levels_taken++; rad_ui_mark(); }
+}
 static void freq_cmd(uint32_t hz) { struct o705_set_freq f = { 0, { 0, 0, 0 }, hz }; app_cmd(O705_MSG_SET_FREQ, &f, sizeof f, 0); }
 static void mode_cmd(int mode, int fil) { struct o705_set_mode m = { to_api[mode % MIF_NMODES], (uint8_t)fil, { 0, 0 } }; app_cmd(O705_MSG_SET_MODE, &m, sizeof m, 0); }
 static uint8_t switching;                   /* band_go between its mode and frequency change: the band left keeps its memory */
@@ -839,8 +859,8 @@ static void wanted(void)                    /* what the operator has, before RX_
 {
     freq_cmd(rad_hz); mode_cmd(rad_mode, rad_fil);
     u8cmd(O705_MSG_SET_AGC, rad_agc);
-    if (rad_rf != 255) u8cmd(O705_MSG_SET_RF, rad_rf);
-    if (rad_sql) u8cmd(O705_MSG_SET_SQL, rad_sql);
+    if (rad_rf != 255) u8cmd(O705_MSG_SET_RF, rad_rf); else lv_sent[1] = 255;   /* (v71: the RT-core's default = the application's) */
+    if (rad_sql) u8cmd(O705_MSG_SET_SQL, rad_sql); else lv_sent[2] = 0;
     if (rad_nb) u8cmd(O705_MSG_SET_NB, 5);
     if (rad_nr) u8cmd(O705_MSG_SET_NR, 8);
     if (pre_on) u8cmd(O705_MSG_SET_PREAMP, 1);
@@ -1106,7 +1126,7 @@ void radio_state_event(const struct o705_state *s)
         tx_hz_guess();
         if (!rad_xfc) rad_rx_hz = rad_hz + (rad_rit ? (uint32_t)rad_rit_hz : 0u);
     }
-    pre_on = (s->flags & (O705_ST_PRE1 | O705_ST_PRE2)) != 0; att_on = (s->flags & O705_ST_ATT) != 0;
+    pre_on = (s->flags & O705_ST_PRE2) ? 2 : (s->flags & O705_ST_PRE1) ? 1 : 0; att_on = (s->flags & O705_ST_ATT) != 0;   /* (20261220 v70: P.AMP2 = 2) */
     rad_nb = (s->flags & O705_ST_NB) != 0; rad_nr = (s->flags & O705_ST_NR) != 0;
     rad_muted = (s->flags & O705_ST_MUTED) != 0;
     rad_sq_open = (s->flags & O705_ST_SQL_OPEN) != 0; rad_tsql = (s->flags & O705_ST_TSQL) != 0; rad_tone_ok = (s->flags & O705_ST_TONE) != 0;   /* 20261218 */

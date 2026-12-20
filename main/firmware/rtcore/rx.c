@@ -528,6 +528,7 @@ static void rx_tone_start(void), rx_tone_poll(void), rx_tone_heard(void);
 /* ------------------------------------------------------------------ state event */
 static void state_send(void)
 {
+    struct { struct o705_state s; struct o705_state_lv lv; } __attribute__((packed)) e;   /* (20261220 v70: the levels appended) */
     struct o705_state s;
     int pre = rfp_preamp();
     s.rx = R.rx; s.hz = R.on ? s_dial : W.hz; s.band_row = (uint8_t)band_of(s.hz); s.mode = W.api_mode; s.vfo = vfo_state_bits();   /* (0.9: O705_SV_*) */
@@ -535,7 +536,8 @@ static void state_send(void)
     s.flags = (uint16_t)((W.muted ? O705_ST_MUTED : 0) | (pre == 1 ? O705_ST_PRE1 : pre == 2 ? O705_ST_PRE2 : 0) | (rfp_att() ? O705_ST_ATT : 0)
             | (R.tune_ok && R.on ? O705_ST_TUNED : 0) | (R.sq_open ? O705_ST_SQL_OPEN : 0) | (W.nb ? O705_ST_NB : 0) | (W.nr ? O705_ST_NR : 0)
             | (uint16_t)W.agc << 8 | (SC.on && R.on ? O705_ST_SCOPE : 0) | (R.on && rx_tsql() ? O705_ST_TSQL : 0) | (R.on && rx_tone_ok() ? O705_ST_TONE : 0));
-    if (rt_event(O705_EV_STATE, &s, sizeof s)) { R.state_dirty = 0; vfo_mark(); }
+    e.s = s; e.lv.af = (uint8_t)W.af; e.lv.rf = (uint8_t)W.rf; e.lv.sql = (uint8_t)W.sql; e.lv.levels = 1;
+    if (rt_event(O705_EV_STATE, &e, sizeof e)) { R.state_dirty = 0; vfo_mark(); }
 }
 static void set_rx(int rx) { if (R.rx != rx) { R.rx = (uint8_t)rx; } R.state_dirty = 1; }
 
@@ -860,18 +862,21 @@ int rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
         S.preamp = v != 0;                                              /* the IF-DSP's RX total gain (word 27) follows */
         return apply(0);
     case O705_MSG_SET_SQL:
+        if (W.sql != v) R.state_dirty = 1;                             /* (20261220 v71: EV_STATE carries the levels) */
         W.sql = v; R.sql = v;
         if (!R.on) return O705_OK;
         if ((r = chk()) != O705_OK) return r;
         if (!v) { R.sq_open = 1; return gate(gate_word()) == IFD_OK ? O705_OK : O705_EIO; }
         return O705_OK;                                                 /* (decided at the next status poll) */
     case O705_MSG_SET_AF:
+        if (W.af != v) R.state_dirty = 1;
         W.af = v;
         if (!R.on) return O705_OK;
         if ((r = chk()) != O705_OK) return r;
         if (R.muted) return O705_OK;                                    /* (muted: AF stays 0 until unmuted) */
         S.af = v; return apply(0);
     case O705_MSG_SET_RF:
+        if (W.rf != v) R.state_dirty = 1;
         W.rf = v;
         if (!R.on) return O705_OK;
         if ((r = chk()) != O705_OK) return r;

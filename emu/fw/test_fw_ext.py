@@ -109,7 +109,7 @@ def t_session_rules():
     ok(st(c.call(C.LEASE, C.lease(1, 3000))) == "OK", "LEASE", bad)
     ok(st(c.call(C.SET_FREQ, C.set_freq(7100000))) == "OK", "SET_FREQ with lease", bad)
     c.pump(0.5)
-    sts = [struct.unpack("<BBBBIHBB", e[2]) for e in c.events if e[0] == C.EV_STATE]
+    sts = [struct.unpack_from("<BBBBIHBB", e[2]) for e in c.events if e[0] == C.EV_STATE]   # (v70: 16 bytes, the levels appended)
     ok(sts and sts[-1][4] == 7100000, "EV_STATE after SET_FREQ: %s" % sts[-1:], bad)
     import test_fw_console as TC
     s.h.open(); s._until("fw> ", 400_000_000, 2000)

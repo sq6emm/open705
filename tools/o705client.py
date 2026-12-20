@@ -138,7 +138,7 @@ def main(argv):
         t_end = time.time() + 2.0
         while time.time() < t_end: c.pump()
         for e in c.events:
-            if e[0] == EV_STATE and cmd == "state": print("state: rx %d band %d mode %d vfo %d hz %d flags %04x filter %d why %d" % struct.unpack("<BBBBIHBB", e[2]))
+            if e[0] == EV_STATE and cmd == "state": print("state: rx %d band %d mode %d vfo %d hz %d flags %04x filter %d why %d" % struct.unpack_from("<BBBBIHBB", e[2]))
             if e[0] == EV_METER and cmd == "meter": print("meter: s_raw %d dbm_x10 %d po %d swr %d alc %d id %d vd %d vin %d iin %d thml %d" % struct.unpack("<HhHHHHHHHh", e[2]))
     elif cmd == "ping": show("PING", c.call(PING))
     elif cmd == "lease": show("LEASE", c.call(LEASE, lease(1, int(args[0]) if args else 3000)))

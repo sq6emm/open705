@@ -3793,3 +3793,16 @@ other agent's; this goes into the next image).
   ICOM's ROM defaults (never aligned); console `tx cal` (read only), `tx bias4m on|off`, `tx drv4m` (RAM only); fw-tx 4m_drive;
   docs/TX_OWN.md. The radio TX test waits for the Siglent.
 - .fwm 2544913 B. Suites: fw-tx 58/58, fw-console 7/7, fw-boot 11/11, fw-api 8/8, fw-civ 18/18, fw-rx 19/19.
+
+## 2026-12-20: fw 20261220v71 - the application follows CI-V / API AF, RF gain, SQL; P.AMP2 shown
+
+- EV_STATE is 16 bytes now: struct o705_state (12, unchanged) + struct o705_state_lv { af, rf, sql, levels } (o705api.h; a reader of
+  12 bytes ignores the tail: extport.c takes the first 12, the Python parsers unpack_from). The RT-core marks the state dirty when AF /
+  RF / SQL change (rx.c), so a CI-V 14 01..03 set reaches the application at once.
+- radio.c radio_levels_event: a level that differs from what the application itself sent last (and not within 500 ms of its own send:
+  an older event cannot take its value back) is taken - rad_af (clamped to the AF limit), rad_rf, rad_sql; nothing before the start
+  values went out; the PTT-held squelch opening (SQL 0 sent by the application) is its own value, not taken.
+- P.AMP2: the application keeps the level (rfp_preamp() 0 / 1 / 2, from EV_STATE PRE1 / PRE2); the chip says "P.AMP2"; the P.AMP key
+  still toggles off / P.AMP1 (P.AMP2 from CI-V 16 02 02 or the API).
+- fw-civ rxctl: + the application follows 14 01 / 02 / 03 (rad_af 77, rad_rf 128, rad_sql 10, then 0) and rfp_preamp() follows 16 02.
+- .fwm 2544913 B. Suites on 20261220v71: the whole fw group green (32 suites: civ 18/18, rx 19/19, input 13/13, state 7/7, api 8/8, ui 14/14, ext 8/8, boot 11/11, console 7/7, settings 13/13, tx 58/58, wlan 22/22, bt 22/22, usb2 4/4, noicom 5/5, digi 35/35, fdv 13/13, time 10/10, aprs 10/10, mod 9/9, datv 8/8, iqw 14/14, apath 4/4, rds 2/2, iq 10/10, dec 13/13, dec3 6/6, jtty 3/3, dvdsp, dvsim, platform 3/3, aprs-host).

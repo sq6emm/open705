@@ -165,7 +165,11 @@ static void event(const uint8_t *m, int n)
         }
         break;
     case O705_EV_STATE:
-        if (pn >= (int)sizeof(struct o705_state)) { app_m.st = *(const struct o705_state *)p; app_m.have_state = 1; radio_state_event(&app_m.st); }
+        if (pn >= (int)sizeof(struct o705_state)) {
+            app_m.st = *(const struct o705_state *)p; app_m.have_state = 1;
+            if (pn >= (int)(sizeof(struct o705_state) + sizeof(struct o705_state_lv))) radio_levels_event((const struct o705_state_lv *)(p + sizeof(struct o705_state)));   /* 20261220 v70 */
+            radio_state_event(&app_m.st);
+        }
         break;
     case O705_EV_METER:
         if (pn >= (int)sizeof(struct o705_meter)) { app_m.mt = *(const struct o705_meter *)p; app_m.have_meter = 1; radio_meter_event(&app_m.mt); }

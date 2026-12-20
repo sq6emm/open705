@@ -220,6 +220,7 @@ def t_rxctl():
     for v, bit in ((1, 0x02), (2, 0x04), (0, 0)):
         ok(q(s, a1, civ(0x16, 0x02, v)) == FB, "16 02 %02x" % v, bad)
         fl = flags(); ok(fl & 0x06 == bit, "PRE %d: EV_STATE flags %04x" % (v, fl), bad)
+        ok(s.m.call("rfp_preamp") == v, "PRE %d: the application's P.AMP %d (v71: P.AMP2 = 2, shown as P.AMP2)" % (v, s.m.call("rfp_preamp")), bad)
         ok(q(s, a1, civ(0x16, 0x02)) == ans(0x16, 0x02, v), "16 02 read back %d" % v, bad)
     ok(q(s, a1, civ(0x16, 0x02, 0x01)) == FB, "16 02 01 again", bad)
     ok(q(s, a1, civ(0x11, 0x20)) == FB, "11 20", bad)
@@ -235,10 +236,12 @@ def t_rxctl():
     ok(q(s, a1, civ(0x16, 0x22)) == ans(0x16, 0x22, 0x01) and q(s, a1, civ(0x16, 0x40)) == ans(0x16, 0x40, 0x01), "NB / NR read back", bad)
     ok(q(s, a1, civ(0x16, 0x22, 0x00)) == FB and q(s, a1, civ(0x16, 0x40, 0x00)) == FB, "NB / NR off", bad)
     fl = flags(); ok(not fl & 0xC0, "NB + NR off: flags %04x" % fl, bad)
-    for sub, val in ((0x01, (0x00, 0x77)), (0x02, (0x01, 0x28)), (0x03, (0x00, 0x10))):
+    for sub, val, var, want in ((0x01, (0x00, 0x77), "rad_af", 77), (0x02, (0x01, 0x28), "rad_rf", 128), (0x03, (0x00, 0x10), "rad_sql", 10)):
         ok(q(s, a1, civ(0x14, sub, *val)) == FB, "14 %02x set" % sub, bad)
         ok(q(s, a1, civ(0x14, sub)) == ans(0x14, sub, *val), "14 %02x read back" % sub, bad)
+        s.run_for(0.3); ok(s.u32(var) == want, "14 %02x: the application follows (v71, EV_STATE levels): %s %d want %d" % (sub, var, s.u32(var), want), bad)
     ok(q(s, a1, civ(0x14, 0x03, 0x00, 0x00)) == FB, "14 03 0000 (squelch open again)", bad)
+    s.run_for(0.3); ok(s.u32("rad_sql") == 0, "14 03 0000: rad_sql %d" % s.u32("rad_sql"), bad)
     for f in (civ(0x16, 0x02, 0x03), civ(0x11, 0x10), civ(0x16, 0x12, 0x04), civ(0x16, 0x22, 0x02), civ(0x16, 0x40, 0x05), civ(0x16, 0x99),
               civ(0x14, 0x01, 0x02, 0x56), civ(0x14, 0x02, 0x01, 0xAA), civ(0x14, 0x03, 0x01), civ(0x16, 0x02, 0x01, 0x00)):
         ok(q(s, a1, f) == FA, "%s FA" % f.hex(), bad)

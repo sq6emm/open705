@@ -91,7 +91,7 @@ const struct o705_meter *ext_last_meter(void) { return have_mt ? &last_mt : 0; }
 
 void ext_event(uint16_t type, const void *pl, uint16_t n)
 {
-    if (type == O705_EV_STATE && n == sizeof last_st) { memcpy(&last_st, pl, n); have_st = 1; }
+    if (type == O705_EV_STATE && n >= sizeof last_st) { memcpy(&last_st, pl, sizeof last_st); have_st = 1; }   /* (v70: 16 bytes, the levels after it) */
     if (type == O705_EV_METER && n == sizeof last_mt) { memcpy(&last_mt, pl, n); have_mt = 1; }
     if (!ext_any_hello) return;                          /* (idle: no API session listening) */
     for (int i = 0; i < EXT_NSESS; i++) {
