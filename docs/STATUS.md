@@ -3581,3 +3581,24 @@ other agent's; this goes into the next image).
   diag-subdiag 13/13 (after rebuilding the diagnostics image: it embeds the sub image), diag-m_ifdsp 16/16, diag-m_tx 25/25,
   diag-m_txmod 9/9, sub-image-sync 12/12, rel-policy (533 checks). NOT run here: sub-diagfw, sub-operate - they need the stock sub-CPU
   flash dump and the decoded ICOM file (sub/dk.sh SUB_STOCK_BIN / SUB_DEC_DIR), not mounted in this environment.
+
+## 2026-12-20: fw 20261218v63 - waterfall v18 (UI buffers out of IMG, cached .bss / stacks), console "if:" line, FreeDV 700E TX fix
+
+- Merge of wf-radio-v17 up to 152c912 (waterfall agent; radio-measured, source id 5a4a23c0730d: 3D surface 35 -> 4.4 ms, longest
+  pass 10.3 -> 5.3 ms, CWNN load 3370 -> 287 ms): .fastbss 0x20560000-0x2057FFFF + .fastfb 0x205C0000-0x205FFFFF (cached 4 KiB pages of
+  the ring MiB, link asserts), stacks and the whole .bss write-back, page tables in .rings; sizecheck reports the sections; WATERFALL.md 7.
+  IMG link headroom 464380 bytes.
+- Console (coordinator, radio): `status` has an "if:" line - the frequency of the last tune, plan stock / centred, the sub version,
+  the LO and the tuning word the sub-CPU reported, the IF, "NOT the plan's" when they differ (fw-rx if_centre checks it, sub 2.12 and 2.11).
+- Fix (fw-fdv tx_700e, seen after the timing moved): rtcore/apath.c (main's copy) read the microphone only once a write had opened the
+  transmit stream - FreeDV 700E waits for speech before its first modem sample, so it never wrote and never read: 0 modem samples. The
+  first apath_mic_read now opens / joins the stream too (as the unified branch's apath.c does).
+- fw-fdv ui: the FreeDV tile by U.MODE_TILE[11] (the 5 x 3 MODE grid since v58 PMR; the test had the old 4 x 3 coordinates - it was
+  not in v58's suite list).
+- Diagnostics image (coordinator note, low priority): diag has no `bootmenu` and no USB detach - getting from DIAG back to the
+  bootloader menu needs a failing CMD.TXT today; add `bootmenu` (CMD.TXT stay-in-the-menu + detach) to the diag image some time.
+- Resident 78 %; .fwm 2145401 B.
+- Suites (final build unless noted): fw-ui 14/14, fw-input 13/13, fw-rx 19/19, fw-digi 35/35, fw-state 7/7, fw-boot 11/11, fw-tx 57/57,
+  fw-api 8/8, fw-settings 13/13, fw-civ 17/17, fw-bt 22/22, fw-wlan 22/22, fw-mod 9/9, fw-fdv 13/13, fw-time 10/10, fw-aprs 10/10,
+  fw-console 6/6 (fw-bt / fw-wlan / fw-mod / fw-civ / fw-settings / fw-state / fw-input / fw-time / fw-digi on the build before the
+  "if:" line and the apath read fix).

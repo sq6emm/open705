@@ -348,6 +348,17 @@ int rx_sub_tune_args(uint32_t hz, uint8_t a[5])
     return 5;
 }
 uint32_t rx_lo_mismatch;                    /* (tests) replies whose LO is not the plan's */
+static uint32_t if_lo_seen, if_hz_seen;     /* 20261220: the LO the sub-CPU reported at the last tune (FD 15) and its frequency */
+int rx_if_describe(char *o, int cap)        /* 20261220 (console `status` "if:"): the IF plan in use, the sub version, LO, word, IF */
+{
+    int v = rx_sub_version();
+    if (!if_hz_seen) return snprintf_(o, cap, "no tune yet (sub %x.%02x)", v >= 0 ? v >> 8 : 0, v >= 0 ? v & 0xFF : 0);
+    if (if_hz_seen < IFP_F_DIRECT) return snprintf_(o, cap, "%u Hz: direct sampling, no LO (sub %x.%02x, plan %s); word %u Hz", if_hz_seen,
+                                                    v >> 8, v & 0xFF, if_plan == IFP_CENTRED ? "centred" : "stock", R.tune_word);
+    return snprintf_(o, cap, "%u Hz: plan %s (sub %x.%02x), LO %u Hz, word %u Hz, IF %u Hz%s", if_hz_seen, if_plan == IFP_CENTRED ? "centred" : "stock",
+                     v >> 8, v & 0xFF, if_lo_seen, R.tune_word, if_lo_seen - if_hz_seen,
+                     if_lo_seen != ifp_lo(if_hz_seen, if_plan) || R.tune_word != ifp_word(if_hz_seen, if_plan) ? " - NOT the plan's" : "");
+}
 static int tune(uint32_t hz)
 {
     static uint8_t rep[SUB_REPLY];
@@ -374,6 +385,7 @@ static int tune(uint32_t hz)
     R.tune_ok = 1;
     if (c == SD_TUNE && k >= 8) {                                          /* the LO it set: the plan's (ifplan.h) - else say so */
         uint32_t lo = (uint32_t)d[4] << 24 | (uint32_t)d[5] << 16 | (uint32_t)d[6] << 8 | d[7];
+        if_lo_seen = lo; if_hz_seen = hz;
         if (lo != ifp_lo(hz, if_plan) || R.tune_word != ifp_word(hz, if_plan)) {
             if (!rx_lo_mismatch++) log_printf("rx: the sub-CPU's LO %u / word %u at %u Hz is not the IF plan's (%u / %u)", lo, R.tune_word, hz, ifp_lo(hz, if_plan), ifp_word(hz, if_plan));
         }

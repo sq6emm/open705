@@ -77,7 +77,13 @@ int apath_mic_read(int16_t *s, int max, int rate)
     int n = 0;
     if (!ok_rate(rate)) return 0;
     if (P.mic_rate != (uint32_t)rate) { P.mic_rate = (uint32_t)rate; P.mic_h = P.mic_t = 0; P.mic_acc = 0; P.mic_n = 0; }
-    if (!txa_streaming()) return 0;
+    if (!txa_streaming()) {                                     /* 20261220: the first read opens the stream too (as the first write does): a
+                                                                 * modem that waits for speech before its first sample (FreeDV 700E) never wrote -
+                                                                 * the microphone was never read (fw-fdv tx_700e; unified apath.c does the same) */
+        if (max <= 0 || txa_open_auto(O705_TXA_FMT_AUDIO, rate) != O705_OK) return 0;
+        tx_stream_join();
+        if (!txa_streaming()) return 0;
+    }
     while (n < max && P.mic_t != P.mic_h) s[n++] = P.mic[P.mic_t++ % MICQ];
     return n;
 }

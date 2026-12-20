@@ -409,7 +409,7 @@ def t_ui():
     s = U.session(settle=3.0); bad = []
     U.tap(s, *U.MAIN_MODE)
     ok(scr(s) == "MODE", "mode chip: %s" % scr(s), bad)
-    U.tap(s, *U.centre(359, 210, 111, 57), after=0.8)
+    U.tap(s, *U.MODE_TILE[11], after=0.8)          # (20261220: the 5 x 3 MODE grid since v58 PMR - tile 11 = FreeDV)
     ok(scr(s) == "FDV" and s.m.call("fdv_running") == 1 and s.u32("rad_mode") == 1, "FreeDV tile: screen %s running %d mode %d" % (scr(s), s.m.call("fdv_running"), s.u32("rad_mode")), bad)
     r0 = U.rows(s)
     ok(any("700D" in x for x in r0), "rows %r" % r0, bad)

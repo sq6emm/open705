@@ -73,6 +73,11 @@ reset_h:
 4:  cmp   r0, r1
     strlo r2, [r0], #4
     blo   4b
+    ldr   r0, =__fastfb_start           /* 20261220v17: the gfx canvas (link.ld .fastfb) */
+    ldr   r1, =__fastfb_end
+5:  cmp   r0, r1
+    strlo r2, [r0], #4
+    blo   5b
     ldr   r0, =__arena_bss_start       /* M3: the digi library's .bss lives in the arena (main/firmware/link.ld) */
     ldr   r1, =__arena_bss_end
 3:  cmp   r0, r1

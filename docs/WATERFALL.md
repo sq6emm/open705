@@ -178,3 +178,24 @@ The 3D tests depended on where the main loop's passes happened to fall (an extra
 
 Checked by a build with a dummy 1700-iteration function at the top of `app_poll` (code and timing moved): home, scope,
 scope_3d_multi, home_b, v24_panels and wfall_perf pass against the same goldens.
+
+## 7. The 3D cost on the radio (v60 / 20261220v17 / v18)
+
+Radio v57 (home B, 64 rows): a surface 59 ms, strips 15 / 29 ms, present 5.9 ms, the longest pass 32 ms - the emulator has no cache
+model and could not show it. All of the memory is on-chip RAM (no SDRAM is used); with the MMU on only the image, the module arena
+and the decoder arena were cached - the gfx canvas, the 3D tables, the LCD back buffer, the stacks and all of .bss were strongly
+ordered: every store waited for the bus.
+
+- v60 (build A, d1417e0): the UI buffers cached (then inside IMG), the LCD back buffer write-back (4 KiB pages of the MiB 0x209),
+  the 3D surface in STRIPS3D strips (32 -> 2, 64 -> 4, 96 -> 6, 128 -> 8, 192 -> 12) whose later strips are drawn on the following
+  main-loop passes; console `scope ui` "3D last surface: N strips, longest strip, px". Radio (rows3d 96 there: 6 strips): longest
+  pass 10.2 ms (was 32), surface 35.2 ms (was 59), present 0.61 ms (was 5.9), 10 surfaces a second.
+- 20261220v17 (4149bc0): the UI buffers OUT of IMG (they took 370 KiB of the code room): no whole free MiB exists in 0x203-0x206
+  (0x203-0x204 .bss, 1.5 MiB used; 0x205-0x206 the rings 0x20500000-~0x20534000, TX audio 0x20580000-0x205A0040, RX audio
+  0x205B0000-0x205BFFFF reserved, IQ ring 0x20600000-0x2064B000, application scratch 0x2064C000-0x206FFFFF; 0x207-0x208 the decoder
+  arena, used to its end by the decoders / FreeDV heap), so they sit in two free stretches of the ring MiB mapped write-back in
+  4 KiB pages: .fastbss 0x20560000-0x2057FFFF (the tables, 107 KiB of 128) and .fastfb 0x205C0000-0x205FFFFF (the canvas, 255 KiB
+  of 256); link asserts for both and for the rings (now up to 0x20560000); sizecheck reports them. And the stacks
+  0x209F0000-0x209FFFFF write-back (the only DMA is the IQ / TX-audio rings and the .rings buffers).
+- 20261220v18 (bfe88cf): v17 + all of .bss write-back (0x203-0x204); the page tables moved to .rings (strongly ordered, for the
+  non-cacheable table walks). USB and the SD card are PIO (SDHI CC_EXT_MODE DMA off), so nothing but the CPU touches .bss.

@@ -23,7 +23,8 @@
 #define LCD_W ((int)O705_LCD_W)
 #define LCD_H ((int)O705_LCD_H)
 #define RGB(r, g, b) RGB565(r, g, b)
-#define FASTBSS __attribute__((section(".fastbss")))   /* 20261219v14: a zeroed buffer in the CACHED image range (link.ld .fastbss): the UI's pixel work */
+#define FASTBSS __attribute__((section(".fastbss")))   /* a zeroed buffer in CACHED RAM (link.ld .fastbss 0x20560000, 128 KiB): the UI's pixel work */
+#define FASTFB  __attribute__((section(".fastfb")))    /* 20261220v17: the gfx canvas (link.ld .fastfb 0x205C0000, cached, 256 KiB) */
 #define LCD_COLS 40
 uint32_t ms_now(void);                      /* the RT-core's millisecond clock (api_time_ms) */
 int  snprintf_(char *b, int cap, const char *fmt, ...);

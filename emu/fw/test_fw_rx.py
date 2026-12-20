@@ -534,7 +534,8 @@ def t_if_centre():
     38.35..39.35 MHz IF window, SM p.76): with the open sub firmware 2.12 the receiver tunes with FD 15 + plan byte 1 (centred IF,
     sub/subfw/ifplan.h) - the LO and the FPGA tuning word the sub-CPU reports are the plan's, the IF of the tuned frequency is
     38.85 MHz +- 100 kHz (before: 38.35..39.35), f = LO - (64.512 MHz - word) exactly, no LO / plan mismatch logged, the station is
-    heard. With sub firmware 2.11 (no plan byte): four bytes, ICOM's plan, the stock words as before"""
+    heard. With sub firmware 2.11 (no plan byte): four bytes, ICOM's plan, the stock words as before. 20261220: console `status`
+    line "if:" = the plan, the sub version, LO, word and IF of the last tune"""
     stations = [(hz + 1000, -73.0) for hz in IF_CENTRE_HZ]
     res = {}; bad = []
     for sub, plan in (("open2", 1), ("open211", 0)):
@@ -551,7 +552,10 @@ def t_if_centre():
             if plan: ok(abs(ifh - ti.ifplan.IF_CENTRE) <= 100000, "%s %d: IF %d not centred" % (sub, hz, ifh), bad)
             else: ok(w == hz % 1000000 + 25162000, "%s %d: stock word %d" % (sub, hz, w), bad)
             ok(a["raw"] > 150, "%s %d: station not heard (raw %d)" % (sub, hz, a["raw"]), bad)
-        ok(s.u32("rx_lo_mismatch") == 0, "%s: LO mismatches %d" % (sub, s.u32("rx_lo_mismatch")), bad)
+        import test_fw_console as C                 # 20261220 (coordinator): `status` shows the IF plan on one "if:" line
+        C.connect(s); t = C.cmd(s, "status")
+        want = "if: %d Hz: plan %s (sub 2.%s), LO %d Hz, word %d Hz, IF %d Hz" % (hz, "centred" if plan else "stock", "12" if plan else "11", lo, w, lo - hz)
+        ok(want in t and "NOT the plan" not in t, "%s: status %r (want %r)" % (sub, [l for l in t.splitlines() if l.startswith("if:")], want), bad)
         sane(s, bad)
     return dict(passed=not bad, bad=bad, tunes=res)
 # ---------------------------------------------------------------- v13: the S-meter below the raw floor from PAVG (debug word E0000010)
