@@ -8,7 +8,7 @@ byte time while the 16-byte FIFO has room, MOSI = the P5_3 pin level; a byte in 
 is cleared is dropped (re_stop_completes_byte=True models the opposite extreme)."""
 import struct
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM
-from unicorn.arm_const import UC_ARM_REG_PC
+from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_CPSR
 from stm32l0 import SubMcu
 
 BYTE_NS = 4000
@@ -282,7 +282,10 @@ class Main:
         self.done = self.killed = False
         self.uc.reg_write(UC_ARM_REG_PC, 0x20000000)
         while not self.done and not self.killed:
-            self.uc.emu_start(self.uc.reg_read(UC_ARM_REG_PC), 0xFFFFFFF0, count=50000)
+            # resume in the state the CPU stopped in: a 50000-instruction slice may end inside Thumb code (libgcc's
+            # __aeabi_uidivmod); Unicorn takes the Thumb state from bit 0 of the start address
+            pc = self.uc.reg_read(UC_ARM_REG_PC) | (1 if self.uc.reg_read(UC_ARM_REG_CPSR) & 0x20 else 0)
+            self.uc.emu_start(pc, 0xFFFFFFF0, count=50000)
         raw = bytes(self.uc.mem_read(PARAMS + 4 * len(FIELDS), 40))
         ret, aux1_len, err, fail, nprog, nver, retr, crc0, crc1, match, sver = struct.unpack('<iIiIHHHxxIIBB', raw[:34])
         return ret, aux1_len, dict(err=err, fail_addr=fail, programmed=nprog, verified=nver, retries=retr,
