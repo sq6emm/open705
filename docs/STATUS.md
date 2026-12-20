@@ -3468,3 +3468,15 @@ other agent's; this goes into the next image).
 - Suites: fw-console 6/6, fw-boot 11/11, fw-wlan 22/22, fw-api 8/8, boot-core 16/16, boot-bootloader 6/6, boot-integration 3/3,
   boot-fwm 9/9, boot-menu 6/6, boot-blupdate 4/4, boot-usbmon 10/10, boot-ui 14/14, rel-policy (inst-policy 517 checks), rel-check
   22/23 (above), boot-restore 7/7.
+
+## 2026-12-20: fw 20261218v60 - 3D speed on the radio (build A: .fastbss, cached back buffer, 3D strips)
+
+- Merge of d1417e0 (waterfall agent, build A; build B 4373a2a with cached stacks NOT taken - not measured): UI pixel buffers and 3D
+  tables in .fastbss (cached image range), LCD back buffer 0x20940000-0x2097FFFF write-back via 4 KiB pages, 3D in strips over
+  main-loop passes (32 rows -> 2 .. 192 -> 12), console 3D strip timing, wfall_perf absolute rates >= 8/s. Radio (coordinator):
+  longest pass 32 -> 10 ms, 3D surface 59 -> 35 ms, present 5.9 -> 0.6 ms.
+- sizecheck now prints .fastbss and the IMG link headroom: .fastbss 370 396 B, headroom 99 460 B (97 KB). Coordinator decision:
+  .fastbss moves to its own cached area outside IMG (waterfall agent, follow-up).
+- Resident 78 % (1 627 284 B), BSS 72 %; .fwm 2141305 B.
+- Suites: fw-ui 14/14, fw-input 12/12, fw-rx 18/18, fw-digi 35/35, fw-state 7/7, fw-boot 11/11, fw-tx 54/54, fw-settings 11/11,
+  fw-api 8/8, fw-console 6/6, fw-mod 9/9.

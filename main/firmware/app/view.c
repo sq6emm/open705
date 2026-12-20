@@ -405,7 +405,7 @@ void ui_view_meter(int full)
  * the waterfall / 3D history takes ONE line per period of its SPEED, made of every frame since the last line (average or peak
  * hold): slow = more averaging, less noise "grass" */
 #define NHIST 12                            /* the 2D history lines kept (the waterfall rows still to draw when a frame was not drawn) */
-static uint8_t hist[NHIST][MIF_SCOPE_BINS]; static int hist_n, hist_head;
+static uint8_t hist[NHIST][MIF_SCOPE_BINS] FASTBSS; static int hist_n, hist_head;
 static const int16_t speed_t10[6] = { 200, 100, 50, 20, 10, 5 };     /* lines a second x 10 */
 int rad_wf_speed = 1, rad_3d_speed = 1;     /* index: 20 / 10 / 5 / 2 / 1 / 0.5 lines a second (2D and 3D default 10) */
 int rad_scope_acc;                          /* 0 = average, 1 = peak hold between history lines */
@@ -425,7 +425,7 @@ int rad_wfmap;                              /* 0 classic, 1 mono, 2 theme */
 int rad_scope_range = 2;                    /* index: 30 / 45 / 60 / 75 dB (the display range above REF) */
 static const int8_t range_db[4] = { 30, 45, 60, 75 };
 int rad_range_db(void) { return range_db[rad_scope_range & 3]; }
-static uint16_t wfc[256], wfd[4][256]; static int wfc_key = -1, wfc_gen;
+static uint16_t wfc[256] FASTBSS, wfd[4][256] FASTBSS; static int wfc_key = -1, wfc_gen;
 static uint16_t rgb_q(int r, int g, int b, int k)                   /* 8-bit RGB -> RGB565, k/8 of a 565 step added before the cut */
 {
     int r5 = (r * 31 * 8 + 255 * k) / (255 * 8), g6 = (g * 63 * 8 + 255 * k) / (255 * 8), b5 = (b * 31 * 8 + 255 * k) / (255 * 8);
@@ -492,7 +492,7 @@ static void grid(const struct uiw *w, int h)
 /* 20261219 (owner: blocky): the 240 bins are no longer stretched to the 480 px by doubling (nearest bin) but interpolated linearly:
  * pixel x of a widget w px wide is at bin x * 240 / w (even pixels exactly on a bin at w = 480 - a peak keeps its full height, bin
  * 120 = the dial = the centre pixel); xm_i = the bin left of it, xm_f = the weight of the next one (Q8, 0..256) */
-static uint8_t xm_i[LCD_W]; static uint16_t xm_f[LCD_W]; static int xm_w = -1;
+static uint8_t xm_i[LCD_W] FASTBSS; static uint16_t xm_f[LCD_W] FASTBSS; static int xm_w = -1;
 static void xmap(int w)
 {
     if (w == xm_w || w <= 0) return;
@@ -510,7 +510,7 @@ static inline int bin8(const uint8_t *b, int x) { int i = xm_i[x]; return (b[i] 
  * blended by their coverage (1/16 px; a flat piece = two pixels as Wu's line); the area under it filled from the run down */
 static void __attribute__((optimize("O2"))) spec_2d(const struct uiw *w, const uint8_t *bins, int floor)
 {
-    static int16_t yv[LCD_W];
+    static int16_t yv[LCD_W] FASTBSS;
     int h = w->rows < w->h ? w->rows : w->h, px0, px1, fl8 = floor << 8, k = h * 16 * 256 / (2 * rad_range_db()), n = w->w;   /* (1/16 px per bin unit, Q8) */
     int ytop = w->y * 16, ylast = w->y + h - 1;
     uint16_t cf = ui_pal[K_FILL], ct = ui_pal[K_CYAN];
@@ -592,7 +592,7 @@ static int waterfall_2d(const struct uiw *w, int floor)          /* the rows pai
  * count (0.93 a row at 64 rows; at 128 / 192 rows the same front-to-back ratio, the rows denser instead of piled up at the back). */
 int rad_3d_cols, rad_3d_hidden;             /* pixels drawn / pixels of farther lines painted over by nearer ones (tests) */
 #define N3D 192
-static uint8_t h3[N3D][MIF_SCOPE_BINS], h3l[N3D][MIF_SCOPE_BINS + 1]; static int16_t h3fl[N3D]; static int h3_n, h3_head, h3_k;   /* h3fl = the floor each row was pushed with; h3l its levels (k = kl12 they were made with) */
+static uint8_t h3[N3D][MIF_SCOPE_BINS] FASTBSS, h3l[N3D][MIF_SCOPE_BINS + 1] FASTBSS; static int16_t h3fl[N3D]; static int h3_n, h3_head, h3_k;   /* h3fl = the floor each row was pushed with; h3l its levels (k = kl12 they were made with) */
 int rad_3d_rows = 64, rad_3d_depth = 70, rad_3d_amp = 50;   /* rows, the back's rise in % of the panel, the front's amplitude in % */
 uint32_t rad_3d_frames, rad_3d_px;
 static void levels(uint8_t *l, const uint8_t *b, int fl, int k)
@@ -613,7 +613,7 @@ static void h3_levels(void)                 /* the display range changed: every 
     h3_k = k;
 }
 /* the depth of row k (Q12 sums of q^i): q such that q^rows = 0.93^64 (the v04 look at 64 rows), found once per row count (Q30) */
-static int32_t gk3[N3D + 1]; static int gk3_rows = -1;
+static int32_t gk3[N3D + 1] FASTBSS; static int gk3_rows = -1;
 static void depths(int rows)
 {
     int64_t want = 1 << 30, lo = 1 << 29, hi = 1 << 30, q = 0;
@@ -632,7 +632,7 @@ static void depths(int rows)
 }
 #define HOME3D_PARTS 2                      /* home screen B draws its 3D surface in 2 column strips, one a scope frame: no long pass */
 #define HOME3D_MS 100u                      /* 20261219: home screen B: a new surface 10 times a second (was 5: 4 strips, 200 ms); rad_3d_fast: every frame */
-static int16_t rcp12[LCD_H + 1];           /* 4096 / n */
+static int16_t rcp12[LCD_H + 1] FASTBSS;           /* 4096 / n */
 /* one row of the surface over n columns (no marker column among them): col = the frame buffer column of the first, hz = its horizon,
  * pt / pc = the nearer row's top and colour (Q8 of the 128-colour index) in each column - read, then replaced by this row's;
  * bpos / bstep = its bin position (Q16) and step; rt = the ridge colours (the live front row) or 0 (a history row: the band shaded in
@@ -668,8 +668,8 @@ static int __attribute__((optimize("O2"), noinline)) span3d(uint16_t *col, int16
  * the live trace's levels (241); ph = the glide (Q12) */
 static void __attribute__((optimize("O2"))) scope_3d(const struct uiw *w, const uint8_t *live, int xa, int xb, int head, int hn, int ph)
 {
-    static int16_t horizon[LCD_W], ptop[LCD_W], pcol[LCD_W];
-    static uint16_t pal3[128], rcd[16][128], rt0[128]; static int gen3 = -1;   /* the colours of the 16 depths (100 % .. 9/16): made once a colour map */
+    static int16_t horizon[LCD_W] FASTBSS, ptop[LCD_W] FASTBSS, pcol[LCD_W] FASTBSS;
+    static uint16_t pal3[128] FASTBSS, rcd[16][128] FASTBSS, rt0[128] FASTBSS; static int gen3 = -1;   /* the colours of the 16 depths (100 % .. 9/16): made once a colour map */
     const uint16_t *rc = rcd[0];
     uint16_t *fb = gfx_fb, bgc;
     int y0 = w->y, ph_ = w->rows < w->h ? w->rows : w->h, ybot = y0 + ph_ - 1, rows = rad_3d_rows < 8 ? 8 : rad_3d_rows > N3D ? N3D : rad_3d_rows;
@@ -769,6 +769,33 @@ uint32_t rad_3d_us;                         /* the last whole 3D surface, micros
 uint32_t rad_3d_fast_us = 8000;              /* the threshold (tests raise it to run the fast path in the emulator) */
 static void fast3(uint32_t us) { rad_3d_us = us; rad_3d_fast = rad_3d_fast ? us < rad_3d_fast_us * 5u / 4u : us < rad_3d_fast_us; }
 static uint32_t us_since(uint32_t c0) { return (api_cycles() - c0) / 384u; }   /* (the cycle counter, 384 MHz; 20261219: through api_cycles - the app may not read it itself, fw-api boundary) */
+/* 20261219v14 (radio, v57: a 64-row surface 59 ms, strips of 15 / 29 ms, the longest pass 32 ms): the surface in STRIPS3D column strips -
+ * a constant by the row count (the radio's cost, not a measured time: the same on every build) - and the strips after the first one
+ * drawn on the following MAIN-LOOP passes (ui_view_scope_idle), not one a scope frame: 4 strips still make 10 surfaces a second.
+ * s3 = the surface being drawn (its snapshot of the history, the live levels and the glide phase) */
+#define STRIPS3D(rows) ((rows) <= 32 ? 2 : (rows) <= 64 ? 4 : (rows) <= 96 ? 6 : (rows) <= 128 ? 8 : 12)
+static struct { const struct uiw *w; int part, parts, head, n, ph; uint32_t sum, smax; uint8_t live[MIF_SCOPE_BINS + 1]; } s3 FASTBSS;
+uint32_t rad_3d_strip_max, rad_3d_strips;  /* the last whole surface: its longest strip (us), its strip count (console `scope ui`) */
+static int strip3d(const struct uiw *w)     /* the next strip; 1 = the surface is whole */
+{
+    uint32_t c1 = api_cycles();
+    int p = s3.parts > 0 ? s3.parts : 1;
+    scope_3d(w, s3.live, w->w * s3.part / p, w->w * (s3.part + 1) / p, s3.head, s3.n, s3.ph);
+    rad_prof_us[2] = us_since(c1); s3.sum += rad_prof_us[2];
+    if (!s3.part || rad_prof_us[2] > s3.smax) s3.smax = rad_prof_us[2];
+    if (++s3.part < p) return 0;
+    s3.part = 0; fast3(s3.sum); rad_3d_ph = s3.ph; rad_3d_strip_max = s3.smax; rad_3d_strips = (uint32_t)p;
+    return 1;
+}
+void ui_view_scope_idle(void)
+{
+    const struct uiw *w = scope_w();
+    uint32_t c0;
+    if (!s3.part || !w || w != s3.w || !rad_view_can) return;
+    c0 = api_cycles();
+    if (strip3d(w)) gfx_present(w->x, w->y, w->w, w->rows < w->h ? w->rows : w->h);   /* (the 3D panel, whole) */
+    rad_scope_us = us_since(c0);
+}
 uint32_t rad_scope_drawn, rad_scope_t_draw;  /* frames drawn (rad_scope_frames: received), when the last one was drawn */
 void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
 {
@@ -817,29 +844,21 @@ void ui_view_scope_frame(const uint8_t *bins, int floor, int draw)
     if (is3d) {                                                     /* v09: the 3D surface (10 / s; rad_3d_fast: every frame) over the 2D waterfall */
         /* the surface in HOME3D_PARTS column strips on as many frames (home screen B and, 20261219v11, the SCOPE screen's 3D too: no
          * pass over ~15 ms in the emulator); the waterfall under it (SCOPE) goes on every frame; the panel is shown when a surface is whole */
-        static int part, parts = HOME3D_PARTS, head3, n3, ph3; static uint32_t sum; static uint8_t live3[MIF_SCOPE_BINS + 1];
-        static const struct uiw *w3;
         int done = 0, start = 0, rows2;
         int rows3 = rad_3d_rows < 8 ? 8 : rad_3d_rows > N3D ? N3D : rad_3d_rows;
         int need3 = rad_3d_fast ? 1 : fr10 * (int)HOME3D_MS / 10000, lpf = fr10 % speed_t10[sp] ? 0 : fr10 / speed_t10[sp];   /* (frames a surface, frames a line) */
-        if (w != w3) { w3 = w; part = 0; }
-        if (!part && f3 >= need3 && (line3 || lpf != need3 || f3 >= 2 * need3)) {     /* a new surface: 10 a second (fast: every frame); when a line comes every
+        if (w != s3.w) { s3.w = w; s3.part = 0; }
+        if (!s3.part && f3 >= need3 && (line3 || lpf != need3 || f3 >= 2 * need3)) {     /* a new surface: 10 a second (fast: every frame); when a line comes every
                                                                        * surface, the surface starts with the line (the same glide phase every time) */
             f3 = 0; start = 1; line3 = 0;
-            parts = rad_3d_fast ? 1 : rows3 <= 64 ? HOME3D_PARTS : rows3 <= 96 ? 3 : rows3 <= 128 ? 4 : 6;   /* (the strips by the row count, not by a measured time:
-                                                                       * the same on every build; emulator ~14 ms a strip, the radio ~4 x less) */
-            sum = 0; rad_3d_starts++;
-            levels(live3, live, floor, kl12()); head3 = h3_head; n3 = h3_n;
-            ph3 = lpf == need3 ? 0 : ph;                             /* (a line every surface: the surface begins with its line, glide phase 0 by
+            s3.parts = rad_3d_fast ? 1 : STRIPS3D(rows3);
+            s3.sum = 0; rad_3d_starts++;
+            levels(s3.live, live, floor, kl12()); s3.head = h3_head; s3.n = h3_n;
+            s3.ph = lpf == need3 ? 0 : ph;                           /* (a line every surface: the surface begins with its line, glide phase 0 by
                                                                        * definition - also when that frame was not drawn and it begins one frame later; the
                                                                        * glide matters at slower lines; a steady band gives the same picture every time) */
         }
-        if (part || start) {
-            c1 = api_cycles();
-            scope_3d(w, live3, w->w * part / parts, w->w * (part + 1) / parts, head3, n3, ph3);
-            rad_prof_us[2] = us_since(c1); sum += rad_prof_us[2];
-            if (++part >= parts) { part = 0; fast3(sum); done = 1; rad_3d_ph = ph3; }
-        }
+        if (s3.part || start) done = strip3d(w);
         c1 = api_cycles(); rows2 = waterfall_2d(w, floor); rad_prof_us[1] = us_since(c1);   /* (home screen B: no waterfall, 0) */
         if (!done) py = w->rows;                                    /* (the surface not whole yet: only the waterfall below) */
         if (!rows2) ph_ = w->rows;

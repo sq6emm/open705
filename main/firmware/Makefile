@@ -145,7 +145,9 @@ sizecheck: $(B)/fw.elf $(B)/fw_full.bin
 	@python3 ../../tools/mkmod.py info $(B)/fw_full.bin | sed 's/^/sizecheck: /'
 	@echo "sizecheck: firmware-main payload $$(wc -c < $(B)/fw_full.bin) bytes (resident + module directory) of at most 9306112 (the bootloader's RAM copy ends below 0x209E0000)"
 	@$(CROSS)nm -t d $(B)/fw.elf | awk '{ s[$$3] = $$1 + 0 } END { img = s["__image_end"] - 537919488; bss = s["__bss_end"] - 540016640; ar = s["__dg_arena_end"] - s["__dg_arena_start"]; \
+	  fb = s["__fastbss_end"] - s["__fastbss_start"]; head = 540016640 - (s["__fastbss_end"] ? s["__fastbss_end"] : s["__image_end"]); \
 	  printf "sizecheck: IMAGE %d of 2097152 (%.0f %%), BSS %d of 2097152 (%.0f %%), decoder arena %d bytes\n", img, img * 100 / 2097152, bss, bss * 100 / 2097152, ar; \
+	  printf "sizecheck: .fastbss %d bytes in IMG after the image; IMG link headroom %d bytes (code + data + .fastbss up to 0x20300000)\n", fb, head; \
 	  if (img > 1887436 || bss > 1887436 || ar < 1572864) { print "sizecheck: FAILED (IMAGE / BSS over 90 %, or the arena under 1.5 MiB)"; exit 1 } }'
 .PHONY: dgboundary vfpcheck sizecheck
 # ---- 20261218: FreeDV (docs/FREEDV.md). The codec2 port (main/codec2, flags and sources in main/codec2/codec2.mk: the softfp + NEON set

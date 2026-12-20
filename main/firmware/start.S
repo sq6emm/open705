@@ -68,7 +68,12 @@ reset_h:
 2:  cmp   r0, r1
     strlo r2, [r0], #4
     blo   2b
-    ldr   r0, =__arena_bss_start        /* M3: the digi library's .bss lives in the arena (main/firmware/link.ld) */
+    ldr   r0, =__fastbss_start          /* 20261219v14: the UI's cached buffers (main/firmware/link.ld .fastbss) */
+    ldr   r1, =__fastbss_end
+4:  cmp   r0, r1
+    strlo r2, [r0], #4
+    blo   4b
+    ldr   r0, =__arena_bss_start       /* M3: the digi library's .bss lives in the arena (main/firmware/link.ld) */
     ldr   r1, =__arena_bss_end
 3:  cmp   r0, r1
     strlo r2, [r0], #4

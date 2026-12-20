@@ -678,6 +678,8 @@ def t_wfall_perf():
     7.3 a second, 130..137 ms); every application pass under 40 ms; the fast 3D path (rad_3d_fast: a surface every frame when one costs
     under rad_3d_fast_us - on the radio; the emulator's 48 MIPS needs the threshold raised to run it, and its CPU is then full): >= 12
     surfaces a second, passes under 50 ms; back to 10 a second at the normal threshold;
+    (20261219v14: the rates at least 8 a second and at least 0.45 x the frames taken - the emulator's main loop takes 17..20 frames a
+    second, the radio's 20; the cadence itself is the frame-step check)
     20261219v11 (owner: segments in depth): the home B surface continuous in depth - under 3 % of the vertical pixel neighbours jump
     by more than 40 in luminance (v50: 5.7 %), the longest pass under 20 ms; at 192 rows (more strips, <= 6) >= 2.5 surfaces a second,
     passes under 30 ms, continuous too"""
@@ -688,8 +690,8 @@ def t_wfall_perf():
     ok(U.screen(s) == "MAIN", "screen %s" % U.screen(s), bad)
     def steady(x, slack):                                           # (the cadence counted in DSP frames: 2 frames a line / a surface at 20 frames
         fs = x["frames_steps"]; return sum(v for k, v in fs.items() if k != "2") <= slack and all(int(k) <= 4 for k in fs)   #  and 10 a second)
-    ok(m["rad_3d_frames"]["per_s"] >= 9.0 and steady(m["rad_3d_starts"], 1) and m["rad_3d_frames"]["dt_ms_max"] <= 210, "home B: 3D surfaces %r starts %r" % (m["rad_3d_frames"], m["rad_3d_starts"]), bad)
-    ok(9.0 <= m["rad_hist_lines"]["per_s"] <= 11.0 and steady(m["rad_hist_lines"], 0) and m["rad_hist_lines"]["dt_ms_max"] <= 210, "home B: history lines %r" % m["rad_hist_lines"], bad)
+    ok(m["rad_3d_frames"]["per_s"] >= 8.0 and m["rad_3d_frames"]["per_s"] >= 0.45 * m["scope_records"]["per_s"] and steady(m["rad_3d_starts"], 1) and m["rad_3d_frames"]["dt_ms_max"] <= 210, "home B: 3D surfaces %r starts %r" % (m["rad_3d_frames"], m["rad_3d_starts"]), bad)
+    ok(8.0 <= m["rad_hist_lines"]["per_s"] <= 11.0 and m["rad_hist_lines"]["per_s"] >= 0.45 * m["scope_records"]["per_s"] and steady(m["rad_hist_lines"], 0) and m["rad_hist_lines"]["dt_ms_max"] <= 210, "home B: history lines %r" % m["rad_hist_lines"], bad)
     ok(m["pass_us_max"] < 40000, "home B: longest pass %d us" % m["pass_us_max"], bad)
     ds = W.depth_steps(U.grab(s), U.MAIN_SCOPE); res["main"]["depth_steps"] = ds; res["main"]["surface_us"] = s.u32("rad_3d_us")
     ok(ds < 0.03, "home B: the 3D surface not continuous in depth: %.4f of the vertical neighbours jump (v50 with rows as strips: 0.057)" % ds, bad)
