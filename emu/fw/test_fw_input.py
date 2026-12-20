@@ -404,6 +404,37 @@ def t_v24_keys():
 
 
 @test
+def t_mic_slot_ui():
+    """20261219v15: the MIC gain row names the slot it sets - QUICK row 2 "Mic SSB 25 %" in USB; MULTI pop-up on MAIN, push to the
+    Mic row, MULTI +2 = 27 % (the pop-up steps by 1): stored by the RT-core in micssb (the other slots stay 25); mode FM from outside (aux SET_MODE): the row
+    is "Mic FM 25 %" (the FM slot's own value), the pop-up's MULTI -1 on it sets micfm 24, micssb keeps 27"""
+    s = U.session(settle=1.0); bad = []; p = Port(s); res = {}
+    def get(k):
+        st, d, a = p.call(F.SETTINGS_GET, F.setting(k))
+        return a[0][2].split(b"\0")[0].decode() if st == F.OK and a else None
+    U.key(s, U.K_QUICK)
+    r = U.row(s, 2); res["usb"] = r
+    ok(r.startswith("Mic SSB") and r.endswith("25 %"), "QUICK row 2 in USB: %r" % r, bad)
+    U.key(s, U.K_QUICK)
+    U.key(s, U.K_MULTI); U.key(s, U.K_MULTI)                        # pop-up -> the Mic row
+    U.multi(s, 2)
+    ok(s.u32("rad_mic_gain") == 27, "MULTI +2 on Mic SSB: %d" % s.u32("rad_mic_gain"), bad)
+    U.key(s, U.K_EXIT); s.run_for(0.3)
+    ok(get("micssb") == "micssb=27" and get("micfm") == "micfm=25" and get("micbtssb") == "micbtssb=25", "slots: %s %s %s" % (get("micssb"), get("micfm"), get("micbtssb")), bad)
+    p.call(F.SET_MODE, F.mode(5, 2)); s.run_for(0.6)                 # FM
+    U.key(s, U.K_QUICK)
+    r = U.row(s, 2); res["fm"] = r
+    ok(r.startswith("Mic FM") and r.endswith("25 %"), "QUICK row 2 in FM: %r" % r, bad)
+    U.key(s, U.K_QUICK)
+    U.key(s, U.K_MULTI); U.key(s, U.K_MULTI)
+    U.multi(s, -1)
+    U.key(s, U.K_EXIT); s.run_for(0.3)
+    ok(get("micfm") == "micfm=24" and get("micssb") == "micssb=27", "FM slot: %s %s" % (get("micfm"), get("micssb")), bad)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad, **res)
+
+
+@test
 def t_af_hold_mute():
     """20261216v03 (owner decision 2026-12-16: a long hold of AF/RF/SQL should turn MUTE on/off, and MUTE
     should be OFF by default): MUTE is off after power-on; AF/RF/SQL held = MUTE on, held again = off; a short push still steps the knob function"""

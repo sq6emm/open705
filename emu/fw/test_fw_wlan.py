@@ -891,7 +891,7 @@ def t_budget():
                "smooth=4", "meterstyle=needle", "meterdyn=analog", "pep=1", "smeterdbm=1", "widespan=1", "rows3d=96", "depth3d=80", "amp3d=60"] \
         + ["xvtr%d=v2,XVTR-NAME,470000,300000000,-99999,500,10000" % i for i in range(1, 5)] \
         + ["cwprac=1", "cwmode=3", "cwwpm=50", "cwweight=75", "cwratio=45", "cwrev=1", "cwpitch=900", "cwlevel=100", "txpower=100", "cwbkin=100",
-           "micgain=100", "ssbbw=2400", "eqtx=1", "eqtxl=-10", "eqtxm=-10", "eqtxh=-10", "eqrx=1", "eqrxl=-10", "eqrxm=-10", "eqrxh=-10", "micgate=1"] \
+           "micgain=100", "micssb=100", "micam=100", "micfm=100", "micbtssb=100", "micbtam=100", "micbtfm=100", "ssbbw=2400", "eqtx=1", "eqtxl=-10", "eqtxm=-10", "eqtxh=-10", "eqrx=1", "eqrxl=-10", "eqrxm=-10", "eqrxh=-10", "micgate=1"] \
         + ["wlan=0", "wlanssid=" + "S" * 32, "wlanpass=" + "P" * 63, "wlansec=wpa2", "wlanport=65535", "wlanctrl=1", "wlanptt=1",
            "wlanapssid=" + "A" * 32, "wlanappass=" + "Q" * 63, "wlanapsec=wpa2", "wlanapch=13",
            "bt=0", "btname=" + "N" * 16, "btpin=" + "1" * 16, "btctrl=1", "btptt=1",

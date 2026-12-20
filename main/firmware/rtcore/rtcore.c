@@ -38,6 +38,7 @@ static int put(struct api_port *p, uint16_t type, const void *payload, uint16_t 
     return 1;
 }
 int rt_event(uint16_t type, const void *payload, uint16_t n) { ext_event(type, payload, n); return put(&api_app, type, payload, n); }   /* M4: + external API sessions */
+int rt_app_event(uint16_t type, const void *payload, uint16_t n) { return put(&api_app, type, payload, n); }   /* 20261219v15: the application only (txmicslot) */
 static void ack(struct api_port *p, uint32_t seq, int status, int detail)
 {
     struct o705_ack a;
@@ -209,6 +210,9 @@ static int h_settings_put(struct cmd *c)
     int sd = q->kv[O705_SETTING_MAX - 1] ? 0 : tx_send_check(q->kv);               /* 20261218v29: sendout / sendin / txdelayhf .. txdelay430 (stored) */
     if (sd < 0) return -sd;
     if (sd) { int r0 = eepcfg_put(q->kv, &c->detail); tx_send_load(); return r0; }
+    int mg = q->kv[O705_SETTING_MAX - 1] ? 0 : tx_mic_check(q->kv);                /* 20261219v15: micssb .. micbtfm, the MIC gain slots (stored) */
+    if (mg < 0) return -mg;
+    if (mg) { int r0 = eepcfg_put(q->kv, &c->detail); tx_mic_load(); return r0; }
     int net = wlancfg_check(q->kv), bt = net ? 0 : btcfg_check(q->kv);             /* M4: MENU > WLAN / Bluetooth keys (checked first) */
     if (net < 0) return -net;
     if (net == 2) return wlansvc_scan_start();          /* 20261216v04: wlanscan=1 - an action, not stored */

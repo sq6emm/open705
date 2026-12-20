@@ -468,6 +468,26 @@ void rad_txpmr_set(int on)                  /* 20261218: MENU > Receiver > PMR44
 void rad_tx_timeout(int s) { rad_tx_tmo = s; setting_put("txtimeout=%d", s); }
 int rad_mic_gain = 25;                      /* v19: 25 % (word 58 byte 0 = 0x40); 50 % until v18 (the RT-core's MICGAIN_DEF too) */
 void rad_tx_micgain(int pct) { rad_mic_gain = pct < 0 ? 0 : pct > 100 ? 100 : pct; setting_put("txmicgain=%d", rad_mic_gain); }
+/* 20261219v15: MIC gain per mode and source. The RT-core owns the six slots (stored micssb .. micbtfm, rtcore/tx.c) and says which
+ * one is current (the receiver's mode, the headset connected or not) with txmicslot - asked at start, then sent by itself on every
+ * change (mode, headset, a value set by the MENU, the chip, CI-V 14 0B or the console). The MENU / QUICK / pop-up row is named after
+ * it ("Mic SSB", "Mic BT FM") and txmicgain sets that slot. */
+char rad_mic_label[16] = "Mic SSB";
+int rad_mic_slot(const char *v)
+{
+    int bt = v[0] == 'b' && v[1] == 't' && v[2] == ',', x = 0, n = 0;
+    const char *p = v + (bt ? 3 : 4), *m;
+    if (!bt && !(v[0] == 'm' && v[1] == 'i' && v[2] == 'c' && v[3] == ',')) return 0;
+    m = p[0] == 's' && p[1] == 's' && p[2] == 'b' && p[3] == ',' ? "SSB" : p[0] == 'a' && p[1] == 'm' && p[2] == ',' ? "AM" : p[0] == 'f' && p[1] == 'm' && p[2] == ',' ? "FM" : 0;
+    if (!m) return 0;
+    p += m[0] == 'S' ? 4 : 3;
+    for (; *p >= '0' && *p <= '9' && n < 3; p++, n++) x = x * 10 + (*p - '0');
+    if (!n || *p || x > 100) return 0;
+    char lab[16];
+    snprintf_(lab, (int)sizeof lab, "Mic %s%s", bt ? "BT " : "", m);
+    if (x != rad_mic_gain || !streq(lab, rad_mic_label)) { rad_mic_gain = x; snprintf_(rad_mic_label, (int)sizeof rad_mic_label, "%s", lab); rad_ui_mark(); }
+    return 1;
+}
 int rad_tx_bw = 2400;                       /* v20: SSB TX audio upper edge (owner decision 2026-12-14: 2.1 - 2.4 kHz), MENU > TX bandwidth, stored as "ssbbw" */
 void rad_tx_ssbbw(int hz) { rad_tx_bw = hz == 2100 ? 2100 : 2400; setting_put("txbw=%d", rad_tx_bw); }
 /* v21: MENU > Equalizer (IF-DSP 23W): TX EQ (7E 08), RX EQ (7E 09), mic noise gate (7E 07). Stored as eqtx / eqtxl / eqtxm / eqtxh,

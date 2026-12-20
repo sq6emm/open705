@@ -7,6 +7,8 @@
  * v12: Receiver > TX enable (the RT-core's txenable: RAM only, off at every power-on, never stored here), RF power (txpower), TX time-out
  * (txtimeout, RT-core, RAM), Transmit (state, read only); CW keyer > Break-in (cwbkin). The transverters' TX inhibit stays fixed.
  * v15: Receiver > Mic gain (micgain, stored; sent to the RT-core as txmicgain = word 58 byte 0, 50 % = 0x80; v19 default 25 % = 0x40).
+ * 20261219v15: Mic gain per mode (SSB / AM / FM) and source (the mic / the BT headset): the RT-core owns and stores the slots (micssb ..
+ *   micbtfm); the row is named after the current one (rad_mic_label, the RT-core's txmicslot) and txmicgain sets it.
  * v19: the "630 m TX" item (25 % cap) is gone: TX at any frequency, outside the standard bands only a warning (radio.c).
  * v20: Receiver > TX bandwidth (ssbbw, stored; 2.1 / 2.4 kHz, default 2.4: sent to the RT-core as txbw = the IF-DSP 23U SSB low pass, 7E 06).
  * v21: the Equalizer group (11th tile): TX EQ on/off + low 200 Hz / mid 1 kHz / high 2 kHz, RX EQ on/off + low 200 Hz / mid 1 kHz / high
@@ -85,7 +87,7 @@ static void build(void)
     add(G_RX, K_BOOL, I_TXEN, "TX enable", 0);                     /* v12: the RT-core's txenable - RAM only, off at every power-on */
     add(G_RX, K_ENUM, I_FMTM, "FM tone mode", "fmtmode"); add(G_RX, K_ENUM, I_FMTONE, "FM tone", "fmtone");   /* 20261218: FM TONE / TSQL / DTCS (pmr.c); 20261219 (coordinator): in Receiver, no 17th MENU group */
     add(G_RX, K_ENUM, I_FMDCS, "DTCS code", "fmdcs"); add(G_RX, K_ENUM, I_FMDCSP, "DTCS polarity", "fmdcsp");             /* 20261218: the RT-core's txpmr (RAM) - stored here; off = PMR446 blocked (docs/PMR.md) */
-    add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, "Mic gain", "micgain"); add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */
+    add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, rad_mic_label, 0);   /* (20261219v15: named after the RT-core's current slot, stored there) */ add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */
     add(G_RX, K_ENUM, I_TXTMO, "TX time-out", 0);
     add(G_RX, K_BOOL, I_TXAIR, "Airband TX", 0);                  /* 20261218v29 (owner): the RT-core's stored txair - 108..137 MHz transmit unlocked (default locked) */
     add(G_RX, K_BOOL, I_TXPMR, "PMR446 TX", "pmrtx");             /* 20261218: the RT-core's txpmr (RAM) - stored here; off = PMR446 blocked (docs/PMR.md); 20261219: next to the airband gate */
@@ -1391,7 +1393,7 @@ int set_xvtr_parse(int n, const char *v)    /* 20261218v30: "v2,name,if,rf,loerr
  * for each with SETTINGS_GET. In this build the store is RAM only (EEP_WRITE_ENABLE=0): the values last until power-off. */
 static const char *const managed[] = { "bl", "theme", "home", "aa", "bootmute", "af", "mute", "aflimit", "agc", "step", "mstep", "dialdiv",
                                        "scope3d", "scopeauto", "wfmap", "range", "wfspeed", "speed3d", "scopeacc", "smooth", "meterstyle", "meterdyn", "pep",
-                                       "smeterdbm", "widespan", "rows3d", "depth3d", "amp3d", "xvtr1", "xvtr2", "xvtr3", "xvtr4", "cwprac", "cwmode", "cwwpm", "cwweight", "cwratio", "cwrev", "cwpitch", "cwlevel", "txpower", "cwbkin", "micgain", "ssbbw",
+                                       "smeterdbm", "widespan", "rows3d", "depth3d", "amp3d", "xvtr1", "xvtr2", "xvtr3", "xvtr4", "cwprac", "cwmode", "cwwpm", "cwweight", "cwratio", "cwrev", "cwpitch", "cwlevel", "txpower", "cwbkin", "ssbbw",
                                        "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate", "splitofs", "pmrtx", "fmtmode", "fmtone", "fmdcs", "fmdcsp" };   /* (20261218: PMR446 TX, FM tones) */   /* (v21: the Equalizer group; 20261218: splitofs) */
 static const char *const eq_keys[8] = { "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh" };   /* v21: k = 4 x rx + 0 on / 1..3 band */
 static int eq_key(const char *k) { for (int i = 0; i < 8; i++) if (streq(k, eq_keys[i])) return i; return -1; }
@@ -1420,7 +1422,7 @@ static int line_of(int m, char *o, int cap)                         /* "key=valu
               : streq(k, "wfspeed") ? rad_wf_speed : streq(k, "speed3d") ? rad_3d_speed : streq(k, "smooth") ? rad_scope_smooth : streq(k, "pep") ? rad_pep
               : streq(k, "smeterdbm") ? rad_dbm : streq(k, "widespan") ? rad_widespan : streq(k, "rows3d") ? rad_3d_rows : streq(k, "depth3d") ? rad_3d_depth : streq(k, "amp3d") ? rad_3d_amp : streq(k, "cwprac") ? app_cwset.practice : streq(k, "cwmode") ? app_cwset.mode : streq(k, "cwwpm") ? app_cwset.wpm
               : streq(k, "cwweight") ? app_cwset.weight : streq(k, "cwratio") ? app_cwset.ratio : streq(k, "cwrev") ? app_cwset.reverse
-              : streq(k, "cwpitch") ? app_cwset.pitch : streq(k, "cwlevel") ? app_cwset.level : streq(k, "txpower") ? rad_tx_pct : streq(k, "cwbkin") ? rad_bkin : streq(k, "micgain") ? rad_mic_gain : streq(k, "ssbbw") ? rad_tx_bw
+              : streq(k, "cwpitch") ? app_cwset.pitch : streq(k, "cwlevel") ? app_cwset.level : streq(k, "txpower") ? rad_tx_pct : streq(k, "cwbkin") ? rad_bkin : streq(k, "ssbbw") ? rad_tx_bw
               : streq(k, "splitofs") ? rad_qsplit_khz : streq(k, "pmrtx") ? rad_txpmr : *rad_cfg_int(k);
         return snprintf_(o, cap, "%s=%d", k, v);
     }
@@ -1463,6 +1465,8 @@ void set_request_all(void)
     }
     aprs_request_keys();                                            /* 20261218: MENU > APRS */
     pmr_request();                                                  /* 20261218: pmrch / pmrtones / pmrsql */
+    memset(&s, 0, sizeof s); snprintf_(s.kv, (int)sizeof s.kv, "txmicslot");   /* 20261219v15: the current MIC gain slot (later changes come by themselves) */
+    app_cmd(O705_MSG_SETTINGS_GET, &s, sizeof s, 0);
     rad_state_request();                                            /* 20261218v25: the operating state last (its step / AF win over the keys above) */
 }
 static int num(const char *s, int lo, int hi, int *v)
@@ -1485,6 +1489,7 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     if (kv[n] != '=') return;
     if (net_load(k, kv + n + 1)) return;                            /* M4 (an empty value counts there: "none") */
     if (streq(k, "vfo")) { rad_vfo_load(kv + n + 1); return; }      /* 20261218: the RT-core's VFO pair (not a stored key) */
+    if (streq(k, "txmicslot")) { rad_mic_slot(kv + n + 1); return; }   /* 20261219v15: the RT-core's current MIC gain slot (radio.c) */
     if (rad_state_key(k, kv + n + 1)) return;                       /* 20261218v25: the operating state (rstate / rstk<band>, radio.c; empty = none stored) */
     if (!kv[n + 1]) return;
     v = kv + n + 1;
@@ -1527,7 +1532,7 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     else if (streq(k, "cwlevel") && num(v, 0, 100, &x)) { app_cwset.level = (uint8_t)x; cw_send(); }
     else if (streq(k, "txpower") && num(v, 0, 100, &x)) rad_tx_pct = x;          /* v12 */
     else if (streq(k, "cwbkin") && num(v, 0, 100, &x)) rad_bkin = x;
-    else if (streq(k, "micgain") && num(v, 0, 100, &x)) rad_tx_micgain(x);     /* v15 */
+    /* (micgain, v15..20261219v14: no longer the application's - the RT-core reads it once as the default of its MIC gain slots) */
     else if (streq(k, "ssbbw") && num(v, 2100, 2400, &x)) rad_tx_ssbbw(x);     /* v20: 2100 | 2400 */
     else if (eq_key(k) >= 0 && num(v, eq_key(k) % 4 ? -10 : 0, eq_key(k) % 4 ? 10 : 1, &x)) {   /* v21: eqtx / eqrx 0|1, the bands -10..+10 */
         int e = eq_key(k);

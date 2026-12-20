@@ -370,6 +370,71 @@ def t_send_keys():
     return dict(passed=not bad, bad=bad)
 
 
+MIC_KEYS = ("micssb", "micam", "micfm", "micbtssb", "micbtam", "micbtfm")
+
+
+def cur_copy(pair):
+    """(header, text) of the current copy (the higher sequence)"""
+    a, b = copy(pair, 0x51), copy(pair, 0x53)
+    return a if (a[0] or {}).get("seq", 0) >= (b[0] or {}).get("seq", 0) else b
+
+
+@test
+def t_mic_slots():
+    """20261219v15: MIC gain per mode (SSB / AM / FM) and source (the radio's mic / the Bluetooth headset), stored by the RT-core in
+    block S as micssb micam micfm micbtssb micbtam micbtfm (0..100 %): GET before any PUT = 25 (the default) each; out of range /
+    empty / not a number ERANGE and nothing written; txmicgain (MENU / chip / CI-V 14 0B) sets the CURRENT slot (receiver USB, no
+    headset = micssb) and stores it; txmicslot (read only) = "src,mode,value"; after a "reboot" every slot comes back and the
+    application's rad_mic_gain is the current slot's"""
+    s = new(); bad = []; pair = s.pair
+    for k in MIC_KEYS: ok(get(s, k) == "%s=25" % k, "default %s: %s" % (k, get(s, k)), bad)
+    ok(get(s, "txmicslot") == "txmicslot=mic,ssb,25", "txmicslot default: %s" % get(s, "txmicslot"), bad)
+    n = len(pair.txn)
+    for kv in ("micssb=101", "micam=", "micbtfm=x", "micfm=-1", "micbtam=1000"): ok(put(s, kv)[0] == F.ERANGE, "%s: want ERANGE" % kv, bad)
+    ok(put(s, "txmicslot=bt,fm,40")[0] == F.EDENIED, "txmicslot is read only", bad)
+    ok(len(pair.txn) == n, "a refused value was written", bad)
+    ok(put_many(s, ["micssb=40", "micam=55", "micfm=60", "micbtssb=30", "micbtam=35", "micbtfm=45"]) == F.OK, "PUT the six slots", bad)
+    ok(get(s, "txmicgain") == "txmicgain=40" and get(s, "txmicslot") == "txmicslot=mic,ssb,40", "current slot after PUT micssb: %s %s" % (get(s, "txmicgain"), get(s, "txmicslot")), bad)
+    ok(put(s, "txmicgain=42")[0] == F.OK, "PUT txmicgain=42", bad)
+    ok(get(s, "micssb") == "micssb=42" and get(s, "micfm") == "micfm=60" and get(s, "micbtssb") == "micbtssb=30", "txmicgain changed the current slot only: %s" % [get(s, k) for k in MIC_KEYS], bad)
+    h, text = cur_copy(pair)
+    want = ("micssb=42\n", "micam=55\n", "micfm=60\n", "micbtssb=30\n", "micbtam=35\n", "micbtfm=45\n")
+    ok(text and all(x in text for x in want) and "txmicgain" not in text and "txmicslot" not in text, "stored text %r" % text, bad)
+    s.run_for(0.3)
+    ok(s.u32("rad_mic_gain") == 42, "application rad_mic_gain %d (want 42)" % s.u32("rad_mic_gain"), bad)
+    s2 = new(halves=pair.halves_mem, card=s.card, run=0.6)
+    got = [get(s2, k) for k in MIC_KEYS]
+    ok(got == ["micssb=42", "micam=55", "micfm=60", "micbtssb=30", "micbtam=35", "micbtfm=45"], "after the reboot %s" % got, bad)
+    ok(get(s2, "txmicgain") == "txmicgain=42", "txmicgain after the reboot: %s" % get(s2, "txmicgain"), bad)
+    s2.run_for(0.5)
+    ok(s2.u32("rad_mic_gain") == 42, "application rad_mic_gain after the reboot %d (want 42)" % s2.u32("rad_mic_gain"), bad)
+    end(s, bad); end(s2, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_mic_migrate():
+    """20261219v15 migration: a store from before (one MIC gain, the application's key micgain=70, no slot keys) gives EVERY slot 70
+    (nothing changes for the operator), the current slot too (txmicgain, the application's rad_mic_gain); a slot stored next to it
+    wins (micam=10); a later PUT of one slot leaves the others at the old value; the old key itself is left as it was (not rewritten)"""
+    bad = []
+    halves = E.default_image()
+    halves[1][0xF400:0xF800] = old_copy("cfgver=1\nmicgain=70\nmicam=10\neeporig=1234abcd\n")
+    s = new(halves=halves); pair = s.pair
+    got = [get(s, k) for k in MIC_KEYS]
+    ok(got == ["micssb=70", "micam=10", "micfm=70", "micbtssb=70", "micbtam=70", "micbtfm=70"], "migrated slots %s" % got, bad)
+    ok(get(s, "txmicgain") == "txmicgain=70", "txmicgain %s" % get(s, "txmicgain"), bad)
+    s.run_for(0.5)
+    ok(s.u32("rad_mic_gain") == 70, "application rad_mic_gain %d (want 70)" % s.u32("rad_mic_gain"), bad)
+    ok(put(s, "micfm=20")[0] == F.OK, "PUT micfm=20", bad)
+    got = [get(s, k) for k in MIC_KEYS]
+    ok(got == ["micssb=70", "micam=10", "micfm=20", "micbtssb=70", "micbtam=70", "micbtfm=70"], "after micfm=20 %s" % got, bad)
+    h, text = cur_copy(pair)
+    ok(text and "micgain=70\n" in text and "micfm=20\n" in text, "stored text %r" % text, bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 if __name__ == "__main__":
     for f, b in (EEPW, RADIO):
         if not os.path.exists(f): print("FAIL settings: %s missing - scripts/build_fw.sh first" % f); sys.exit(1)

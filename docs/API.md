@@ -724,3 +724,19 @@ The FreeDV agent's interface (branch 5aa9414), RT-core side, main loop only:
 | `rxtone=<token>` | RT-core key, RAM, default `0`: the receive tone squelch, IF-DSP `7E 0B` (kind << 12 \| index / code; dsp/CONTRACT.md); the receive guard passes exactly `7E 0B` with kind 0..3 |
 | `O705_ST_TSQL` 0x0800, `O705_ST_TONE` 0x1000 | o705_state.flags: a receive tone is set and the mode is FM / the tone or code is heard (the IF-DSP's class-A word bit 9, now read by main/drivers/ifdsp.c: `ifd.m.cla`) |
 | application keys | `pmrch` (LAZY, as `rstate`), `pmrtones`, `pmrsql`, `pmrtx`, `fmtmode`, `fmtone`, `fmdcs`, `fmdcsp` (docs/PMR.md) |
+
+## 28. Product 20261219v15 (API version unchanged 0.9): MIC gain per mode and per source (main/firmware/rtcore/tx.c, rtcore.c, civ.c, main.c; main/firmware/app/radio.c, menu.c; tests fw-settings mic_slots / mic_migrate, fw-tx micgain_modes / micgain_bt, fw-civ micgain, fw-input mic_slot_ui)
+
+Six MIC gain slots replace the single value of 12: source (the radio's own mic = MIC1, the hand mic or the built-in one; the Bluetooth
+headset = BT MOD, summed before the same word 58 byte 0 gain) x mode (SSB = USB / LSB, AM, FM). The data modes USB-D / LSB-D take no
+mic (word 58 byte 0 = 0, USB MOD only, as before); AM-D / FM-D, CW, RTTY, DV, WFM have no slot of their own (CW / RTTY / DV / WFM count
+as SSB for the current slot, AM-D / FM-D as AM / FM).
+
+| Item | Meaning |
+|---|---|
+| keys (stored, RT-core) | `micssb`, `micam`, `micfm` (the mic), `micbtssb`, `micbtam`, `micbtfm` (the headset) = 0..100 %, block S. SETTINGS_PUT checked (anything else ERANGE, nothing stored), GET = the live value. Default: the old single value - the application's stored key `micgain` (v15..20261219v14) when there is one, else 25. A slot not stored keeps following `micgain`; the key `micgain` itself is no longer written (the application dropped it) |
+| key-up | word 58 byte 0 = round(slot x 255 / 100) of the slot of the mode being keyed (the IF-DSP code: 00 / 01 SSB, 0A AM, 0B / 0C FM) and the audio source really used: keyed by the headset PTT (BT MOD) = the headset's slot, any other key (mic PTT, API / CI-V PTT, SEND jack) = the mic's slot, also while a headset is connected |
+| current slot | keyed: the keyed one; else the receiver's mode and the headset (connected = BT). `txmicgain=0..100` (SETTINGS_PUT, the console `tx micgain`, MENU / QUICK / the MULTI pop-up, CI-V 14 0B) sets and STORES the current slot (while keyed in a voice mode word 58 goes at once, as before); GET = its value |
+| `txmicslot` (GET, read only: PUT EDENIED) | `mic\|bt,ssb\|am\|fm,<0..100>`, the current slot. The RT-core also sends it to the application as an EV_SETTING by itself on every change (mode, headset connected / gone, a value set from anywhere); never to the external sessions |
+| CI-V `14 0B` | read `0000..0255` = the current slot as word 58 byte 0 (25 % = `0064`); set `14 0B hh ll` 0000..0255 -> round(v x 100 / 255) % into the current slot (stored), FB; over 0255, bad BCD, another length, no control lease -> FA |
+| UI | the MENU > Receiver / QUICK / pop-up row is named after the slot it sets: `Mic SSB`, `Mic AM`, `Mic FM`, `Mic BT SSB`, `Mic BT AM`, `Mic BT FM` (was `Mic gain`); its value `NN %`. MENU > Bluetooth > Headset > Mic gain (dB) (`bthsmic`, the IF-DSP's BT MOD pre-gain 7E 0A) is unchanged and separate |

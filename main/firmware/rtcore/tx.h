@@ -36,6 +36,10 @@ int  tx_setting(const char *kv, int put, char *out, int cap);  /* txenable / txt
 int  tx_send_check(const char *kv);         /* 20261218v29: SETTINGS_PUT of sendout / sendin / txdelayhf / txdelay50 / txdelay144 / txdelay430:
                                              * 0 not one of them, 1 valid (store it, then tx_send_load), -O705_ERANGE */
 void tx_send_load(void);                    /* 20261218v29: those keys from the settings store (start, after a SETTINGS_PUT of one) */
+int  tx_mic_check(const char *kv);          /* 20261219v15: SETTINGS_PUT of micssb / micam / micfm / micbtssb / micbtam / micbtfm: 0 not one of them,
+                                             * 1 valid (store it, then tx_mic_load), -O705_ERANGE */
+void tx_mic_load(void);                     /* 20261219v15: the MIC gain slots from the settings store (start, after a SETTINGS_PUT of one) */
+int  tx_micgain_civ(int set, unsigned v);   /* 20261219v15: CI-V 14 0B - read: the current slot 0..255; set 0..255: 0 = taken, -1 refused */
 int  tx_frame_ok(const uint8_t *f, int n);  /* hmi.c diag_tx_frame_ok: the sub-CPU frames of a running transmission */
 int  tx_sub_txbit(void);                    /* v14: 1 = the sub-CPU's command byte 0B bit 0 (TX bit) is set by the transmitter: any frame
                                              * writing byte 0B must keep it (panel.c key request = FC 0B 0D FE then), else the open sub

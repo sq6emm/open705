@@ -3480,3 +3480,37 @@ other agent's; this goes into the next image).
 - Resident 78 % (1 627 284 B), BSS 72 %; .fwm 2141305 B.
 - Suites: fw-ui 14/14, fw-input 12/12, fw-rx 18/18, fw-digi 35/35, fw-state 7/7, fw-boot 11/11, fw-tx 54/54, fw-settings 11/11,
   fw-api 8/8, fw-console 6/6, fw-mod 9/9.
+
+## 2026-12-19: fw 20261219v15 - MIC gain per mode and per source (owner request; docs/API.md 27)
+
+- Six slots: the radio's mic (hand mic / built-in, MIC1) and the Bluetooth headset (BT MOD) x SSB / AM / FM. Stored by the RT-core in
+  block S as micssb micam micfm micbtssb micbtam micbtfm (0..100 %). Migration: a slot not stored takes the old single value (the
+  application's micgain), else 25 % - nothing changes for an existing radio until a slot is set.
+- The key-up picks the slot of the mode it keys and of the audio source it really uses (the headset PTT = BT MOD = the headset slot;
+  every other key = the mic slot, also with a headset connected); word 58 byte 0 = that slot. USB-D / LSB-D unchanged (no mic).
+- The current slot (keyed: the keyed one; else the receiver's mode + headset connected or not) is what MENU / QUICK / the MULTI pop-up,
+  txmicgain, the console `tx micgain` and the new CI-V 14 0B (0000..0255 = word 58 byte 0) read and set, and it is stored. The row is
+  named after it: "Mic SSB", "Mic FM", "Mic BT SSB", ... (was "Mic gain"); the RT-core sends txmicslot (src,mode,value) to the
+  application by itself on every change (mode change, headset connect / disconnect, a value set from anywhere).
+- MENU > Bluetooth > Headset > Mic gain (dB) (bthsmic, the IF-DSP's BT MOD pre-gain 7E 0A) unchanged and separate. CI-V 1A 05: not
+  done (no per-mode MIC gain item in the stock IC-705 CI-V list to be compatible with).
+- Tests (written first, red on v57): fw-settings mic_slots / mic_migrate, fw-tx micgain_modes / micgain_bt (the word 58 sent at the
+  key-up per mode and per source, txmicslot on mode change and headset connect / disconnect), fw-civ micgain (14 0B), fw-input
+  mic_slot_ui (row name, pop-up edit per slot). Goldens quick and mpop_main regenerated on purpose (the row "Mic SSB").
+- On the radio, TX banned: MENU > QUICK shows "Mic SSB 25 %" (or the old value); MODE FM -> "Mic FM"; headset connected -> "Mic BT ...";
+  console `tx` / `tx status` line "mic: gain N %"; no key needed.
+- Suites on 20261219v15: fw-settings 13/13, fw-tx 52/52 (modes: sets the three mic slots to 50 % now, gain is per mode), fw-input
+  12/12, fw-ui 13/13, fw-civ 17/17, fw-state 6/6, fw-boot 11/11, fw-bt 22/22, fw-api 8/8, fw-wlan/budget (79 keys, 1259 bytes).
+  The same nine suites were all green on v57 before the change. .fwm out/fw/OPEN705_20261219v15.FWM (source id 415e8de4c234).
+
+## 2026-12-20: fw 20261218v61 - MIC gain per mode (SSB / AM / FM) and per source (mic / Bluetooth headset)
+
+- Merge of 97a69de: six RT-core stored keys micssb micam micfm micbtssb micbtam micbtfm (block S), migration from the application's
+  micgain, txmicslot, CI-V 14 0B, MENU row named after the current slot. Conflicts with PMR resolved (menu.c: the FM tone rows kept,
+  micgain out of the managed keys; tx.c: word 61 of the FM tone, then the key's MIC slot). docs/API.md: PMR = 27, MIC gain = 28.
+- Start-up requests: the application's managed keys lost micgain and gained one txmicslot GET: no overflow (fw-state 7/7, no drops).
+- fw-tx modes: a 200 ms refresh of the keyed word can fall between the test's word snapshot and the PTT-off command (seen on the merged
+  build only, by timing); leading refresh words are skipped before the un-key sequence is compared (the sequence itself unchanged).
+- Resident 78 % (1 629 892 B); IMG link headroom 96 836 B; .fwm 2141305 B.
+- Suites: fw-settings 13/13, fw-tx 56/56 (55 + modes re-run), fw-input 13/13, fw-ui 14/14, fw-civ 17/17, fw-state 7/7, fw-boot 11/11,
+  fw-bt 22/22, fw-api 8/8, fw-wlan 22/22.

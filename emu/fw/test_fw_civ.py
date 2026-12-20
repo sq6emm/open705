@@ -179,6 +179,31 @@ HAMLIB = [
 
 
 @test
+def t_micgain():
+    """20261219v15: 14 0B = MIC gain 0000..0255 of the CURRENT slot (mode + source, rtcore/tx.c): read 0064 (25 %, the default = word 58
+    byte 0 0x40); 14 0B 0128 -> FB, 50 % in micssb (receiver USB, no headset), read back 0128; 06 05 (FM) -> the FM slot is read (0064,
+    untouched); 14 0B 0204 -> micfm 80 %, micssb stays 50; 14 0B 0256 / bad BCD / 3 bytes -> FA"""
+    s, p, a1 = session(); bad = []
+    def get(k):
+        st, d, a = p.call(F.SETTINGS_GET, F.setting(k))
+        return a[0][2].split(b"\0")[0].decode() if st == F.OK and a else None
+    ok(q(s, a1, civ(0x14, 0x0B)) == ans(0x14, 0x0B, 0x00, 0x64), "14 0B read default", bad)
+    ok(q(s, a1, civ(0x14, 0x0B, 0x01, 0x28)) == FB, "14 0B 0128", bad)
+    ok(get("micssb") == "micssb=50" and get("txmicgain") == "txmicgain=50", "after 14 0B 0128: %s %s" % (get("micssb"), get("txmicgain")), bad)
+    ok(q(s, a1, civ(0x14, 0x0B)) == ans(0x14, 0x0B, 0x01, 0x28), "14 0B read back 0128", bad)
+    ok(q(s, a1, civ(0x06, 0x05, 0x01)) == FB, "06 FM", bad)
+    s.run_for(0.3)
+    ok(q(s, a1, civ(0x14, 0x0B)) == ans(0x14, 0x0B, 0x00, 0x64), "14 0B in FM (the FM slot)", bad)
+    ok(q(s, a1, civ(0x14, 0x0B, 0x02, 0x04)) == FB, "14 0B 0204 in FM", bad)
+    ok(get("micfm") == "micfm=80" and get("micssb") == "micssb=50", "FM slot: %s %s" % (get("micfm"), get("micssb")), bad)
+    ok(q(s, a1, civ(0x14, 0x0B)) == ans(0x14, 0x0B, 0x02, 0x04), "14 0B read back 0204", bad)
+    for f in (civ(0x14, 0x0B, 0x02, 0x56), civ(0x14, 0x0B, 0x01, 0xAA), civ(0x14, 0x0B, 0x01)): ok(q(s, a1, f) == FA, "%s FA" % f.hex(), bad)
+    ok(get("micfm") == "micfm=80", "after the refused frames: %s" % get("micfm"), bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+@test
 def t_no_dtr():
     """v27 (a tester's WSJT-X got no CI-V answer): the CI-V port answers with DTR held LOW (WSJT-X "Force Control Lines",
     DTR / RTS used for PTT) - stock ICOM does; a read frequency (03) and a set (05) answer; the port closed (DTR high -> low after

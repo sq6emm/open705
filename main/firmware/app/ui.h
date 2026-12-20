@@ -270,8 +270,10 @@ int rad_tx_stop_any(void);                  /* v04: any stop action while transm
 extern int rad_tx_stops;
 void rad_tx_enable(int on);                 /* v12: SETTINGS_PUT txenable (RT-core, RAM only, off at power-on) */
 void rad_tx_timeout(int s);                 /* v12: SETTINGS_PUT txtimeout */
-void rad_tx_micgain(int pct);               /* v15: SETTINGS_PUT txmicgain (MENU > Mic gain, stored as "micgain") */
-extern int rad_mic_gain;                    /* v15: 0..100 %, default 50 (= word 58 byte 0 0x80) */
+void rad_tx_micgain(int pct);               /* v15: SETTINGS_PUT txmicgain (MENU > Mic gain); 20261219v15: = the RT-core's CURRENT slot (mode x source), stored there */
+extern int rad_mic_gain;                    /* v15: 0..100 %; 20261219v15: the current slot's value (the RT-core's txmicslot) */
+extern char rad_mic_label[16];              /* 20261219v15: the MENU row's name = the slot being set: "Mic SSB" / "Mic AM" / "Mic FM" / "Mic BT SSB" .. */
+int  rad_mic_slot(const char *v);           /* 20261219v15: EV_SETTING txmicslot = "mic|bt,ssb|am|fm,<0..100>" (sent by the RT-core on a change) */
 void rad_tx_ssbbw(int hz);                   /* v20: SETTINGS_PUT txbw 2100 | 2400 (MENU > TX bandwidth, stored as "ssbbw"; IF-DSP 23U 7E 06) */
 extern int rad_tx_bw;                       /* v20: 2100 | 2400 Hz, default 2400 */
 extern int rad_eq_on[2], rad_eq[2][3], rad_gate;   /* v21: [0] TX / [1] RX equalizer: on, low / mid / high dB (-10..+10); mic noise gate on */

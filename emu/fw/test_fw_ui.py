@@ -294,7 +294,7 @@ def t_menu_eq():
 @test
 def t_v24_panels():
     """v24: the FUNCTION key's tiles (P.AMP ATT NB NR AGC / FILTER MUTE VFO SCOPE EQ, MULTI selection on NB), the QUICK list (page 1:
-    RF power, Mic gain, TX bandwidth, Mic noise gate, TX EQ) and the MULTI pop-up over MAIN (RF power / Mic gain / Filter / AGC, the
+    RF power, Mic SSB (20261219v15: the MIC gain slot), TX bandwidth, Mic noise gate, TX EQ) and the MULTI pop-up over MAIN (RF power / Mic SSB / Filter / AGC, the
     first row selected); goldens function, quick, mpop_main"""
     s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
     U.key(s, U.K_FUNCTION); U.multi(s, 2); s.run_for(MSG_GONE)
@@ -303,7 +303,7 @@ def t_v24_panels():
     golden(s, "function", bad, res)
     U.key(s, U.K_FUNCTION); U.key(s, U.K_QUICK); s.run_for(MSG_GONE)
     r = U.rows(s)
-    ok(U.screen(s) == "GROUP" and r[0] == "MENU > QUICK (1/3)" and r[1].startswith("RF power ") and r[2].startswith("Mic gain") and r[3].startswith("TX bandwidth")
+    ok(U.screen(s) == "GROUP" and r[0] == "MENU > QUICK (1/3)" and r[1].startswith("RF power ") and r[2].startswith("Mic SSB") and r[3].startswith("TX bandwidth")
        and r[4].startswith("Mic noise gate") and r[5].startswith("TX EQ"), "QUICK rows: %r" % r, bad)
     golden(s, "quick", bad, res)
     U.key(s, U.K_QUICK); s.run_for(MSG_GONE)
