@@ -131,12 +131,13 @@ void plat_reset(void)
 }
 
 /* Before the hand-over to firmware-main: everything the bootloader switched on goes off again, so
- * that firmware-main starts from a known state: display off + sub-CPU in standby, log file closed,
+ * that firmware-main starts from a known state: display off + sub-CPU in standby (0.7: unless
+ * disp_keep_for_main() handed the lit picture over - disp_off() then does nothing), log file closed,
  * USB detached + controller and USB3R3V off, SD card rail off. PWRS was never on, the watchdog never started. */
 void plat_quiesce(const char *why)
 {
     disp_off(why);
-    log_printf("%s: display off, closing the log, USB off, SD card off", why);
+    log_printf("%s: closing the log, USB off, SD card off", why);
     log_close();
     con_shutdown();
     sd_off();

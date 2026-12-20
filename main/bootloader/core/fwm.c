@@ -151,6 +151,7 @@ int fwm_boot(int force)
     oprintf("OK starting firmware-main %s", fwm_version);
     log_printf("boot: firmware-main %s: load 0x%08x entry 0x%08x length %u, attempt %d, unconfirmed before %u", fwm_version, h->load, h->entry, h->len,
                (int)attempt, a.streak);
+    disp_keep_for_main(h->load, h->len);            /* 0.7: the screen stays lit into firmware-main (else plat_quiesce switches it off) */
     plat_quiesce("starting firmware-main");
     handed_over = 1;                                /* from here on every fault of ours ends in a reset */
     memcpy((void *)h->load, h + 1, h->len);

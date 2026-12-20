@@ -12,6 +12,8 @@ tools/splashgen.py): from power-on through the bootloader into the firmware one 
            allowed in it - and equal to main/common/splash_art.h; writes out/splash/compare.png (bootloader left, firmware right)
   fonts    the info lines use the same glyphs in both stages: bl_fonts.h label / big = the firmware's F_LABEL / F_BIG
            (build/fonts_fw/ui_fonts.h) for every ASCII character
+  handover emu/splash/test_handover.py: the real bootloader chain into this firmware-main, sampled every frame period: the panel
+           lit, the backlight never 0 and rows 0..149 unchanged from the bootloader's first lit frame to the firmware's splash
 Exit code 0 = all pass."""
 import os, re, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -68,7 +70,15 @@ def t_fonts():
     return dict(passed=not bad, bad=bad)
 
 
-TESTS = dict(capture=t_capture, compare=t_compare, fonts=t_fonts)
+def t_handover():
+    """bootloader 0.7 -> firmware-main with the screen lit all the way (emu/splash/test_handover.py, its own process: two rigs)"""
+    p = subprocess.run([sys.executable, "-u", "emu/splash/test_handover.py"], cwd=ROOT, capture_output=True, text=True)
+    lines = [l for l in p.stdout.splitlines() if l.startswith(("PASS", "FAIL"))]
+    ok = p.returncode == 0 and lines and lines[-1].startswith("PASS")
+    return dict(passed=bool(ok), run=(lines[-1] if lines else p.stderr[-600:])[:900])
+
+
+TESTS = dict(capture=t_capture, compare=t_compare, fonts=t_fonts, handover=t_handover)
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)

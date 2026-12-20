@@ -80,6 +80,8 @@ int      strcmp_nocase(const char *a, const char *b);
 #define DISP_LEVEL_DEFAULT 40   /* backlight level of 100 (the sub-CPU's scale; 100 = 24 % duty = the stock maximum) */
 int  disp_on(int level);        /* 0 = picture + backlight on; <0 = skipped, everything off again (reason in the log) */
 void disp_off(const char *why); /* backlight 0, sub-CPU standby, LCD off, pins released; bounded; safe in any state */
+int  disp_keep_for_main(uint32_t load, uint32_t len);  /* 0.7: picture + backlight stay on for firmware-main (1); 0 = not kept */
+void boot_screen(const char *next);                     /* main.c: the boot screen with the firmware-main line and this step */
 void disp_force_off(void);      /* LCD power off by plain port writes (after a fault inside disp_off) */
 void disp_poll(void);           /* main loop: read what the sub-CPU offers */
 void disp_report(void);         /* `display`: state to the console / log */

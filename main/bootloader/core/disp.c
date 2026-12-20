@@ -16,7 +16,8 @@
  *  - the on-chip watchdog is NOT used (the probes arm it while they run; the bootloader owns it for
  *    `reset` only and nothing else in the image would feed it): pr_wdt_feed() is empty here;
  *  - disp_off() is called before every reset (plat_reset), before uploaded code starts (mon_run)
- *    and after a fault in the display step; it works from any intermediate state;
+ *    and after a fault in the display step; it works from any intermediate state. The one exception (0.7, owner decision
+ *    2026-12-20): a normal start of firmware-main hands the lit picture over (disp_keep_for_main) instead;
  *  - a frame that broke off mid-way (SUB_E_TX after the first byte, or a CPU fault inside a
  *    transmit) leaves a partial frame in the sub-CPU: nothing more is sent in this session, not the
  *    exit frames either (subcpu.h), and the log says that the radio must be power-cycled. */
@@ -182,10 +183,11 @@ static int tx_backlight(int level)
 /* Backlight 0, sub-CPU back to standby, LCD off, every pin an input again - the exit of the
  * display_lcd probe. Safe in any state, also half-way through disp_on(). Bounded: two frames
  * (16 ms each at most) + 10 ms + 60 ms of LCD power-down order. */
+static uint8_t st_kept;                     /* the picture was handed to firmware-main (disp_keep_for_main): nothing of it is ours any more */
 void disp_off(const char *why)
 {
     menu_touch_off();                               /* the touch controller is fed from the LCD rail: its pins go first */
-    if (!st_power && !st_link && !lcd_running()) return;
+    if (st_kept || (!st_power && !st_link && !lcd_running())) return;
     log_printf("display: off (%s)", why);
     st_on = 0;
     if (st_link) {
@@ -199,6 +201,32 @@ void disp_off(const char *why)
     lcd_stop();
     lcd_power(0);
     st_power = 0;
+}
+
+/* Bootloader 0.7 (owner decision 2026-12-20: the screen stays lit from the bootloader into firmware-main, no dark gap). Called by
+ * fwm_boot() just before a NORMAL start of firmware-main, with the payload's RAM range. When the picture is fully up (LCD running,
+ * link to the sub-CPU healthy, no frame broke off) and the payload does not cover LCD_FB_MAIN: the picture is copied to LCD_FB_MAIN
+ * (the product firmware's front buffer), layer 2 scans it from the next frame on, the touch pins are released, the SCIF3 link is
+ * closed WITHOUT the exit frames (the sub-CPU stays in mode 2 with the backlight on) and LCD power, LCD_ON, the pixel pins and VDC5
+ * stay as they are; firmware-main takes them over (lcd_adopt, main/firmware/rtcore/hmi.c). -> 1 = kept; 0 = not kept: the caller's
+ * plat_quiesce() switches everything off as before. Every other exit (reset, uploaded code, `display off`) is unchanged, and the
+ * bootloader's next start re-initialises the display from whatever state it finds (disp_on: disp_off("restart") + the full start). */
+int disp_keep_for_main(uint32_t load, uint32_t len)
+{
+    menu_touch_off();
+    if (!st_on || !st_link || st_broken || st_in_tx || sub_link_dead() || !lcd_running()) return 0;
+    if (load < LCD_FB_MAIN + sizeof disp_fb && load + len > LCD_FB_MAIN) {
+        log_printf("display: off for firmware-main (its payload covers 0x%08x)", LCD_FB_MAIN);
+        return 0;
+    }
+    memcpy((void *)LCD_FB_MAIN, disp_fb, sizeof disp_fb);   /* the picture as it is (the boot screen, or the menu when started from it) */
+    lcd_scan_from(LCD_FB_MAIN);
+    boot_screen("starting ...");                    /* the start screen into disp_fb, out of sight now; then over in one copy: */
+    memcpy((void *)LCD_FB_MAIN, disp_fb, sizeof disp_fb);   /* (from a normal start the same pixels: nothing changes on the panel) */
+    sub_close();                                  /* (no frame: backlight level + mode 2 stay in the sub-CPU) */
+    st_link = 0; st_on = 0; st_power = 0; st_kept = 1;
+    log_printf("display: stays on for firmware-main (picture at 0x%08x, backlight %u, sub-CPU mode 2)", LCD_FB_MAIN, st_level);
+    return 1;
 }
 
 /* last resort after a fault inside disp_off(): plain port writes only (LCD_ON low, LCD_PWS off) */

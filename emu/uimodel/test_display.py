@@ -403,8 +403,8 @@ def _sdlog(m): return (sd_read(m.card.img, "OPEN705/LOG.TXT") or b"").decode(err
 
 
 def t_exits():
-    """POWER 6 s in the menu, idle timeout, `reboot` in CMD.TXT, hand-over to firmware-main: backlight off,
-    sub-CPU standby, LCD off, touch pins released - then the reset / the jump"""
+    """POWER 6 s in the menu, idle timeout, `reboot` in CMD.TXT: backlight off, sub-CPU standby, LCD off, touch pins released - then
+    the reset. Hand-over to firmware-main (0.7): the picture stays lit for it (layer on 0x20900000), touch pins released"""
     res, out = {}, []
     # the off state of this rig: the same chain with the step disabled by \OPEN705\NODISPLAY
     m0, _, _ = _chain({"OPEN705/NODISPLAY": b""})
@@ -433,9 +433,18 @@ def t_exits():
         return False
     m.stop_at["handover"] = True
     r = m.run(until=watch0, max_seconds=300, chunk=20000)
-    judge("handover", m, "handover" if m.handover else r, bool(seen), "handover")
-    res["handover"]["touch_pins_inputs"] = (m.ui.gpio.get("PM", 3) & 0x0430) == 0x0430
-    res["handover"]["ok"] = res["handover"]["ok"] and res["handover"]["touch_pins_inputs"]
+    # bootloader 0.7 (owner decision 2026-12-20): a normal start leaves the picture lit for firmware-main - copied to 0x20900000, layer 2
+    # scanning it, LCD power / LCD_ON / pixel pins on, the sub-CPU in mode 2 with the backlight on, no exit frame; the touch pins released
+    # and the SCIF3 link closed (emu/splash/test_handover.py follows it into the firmware)
+    b = m.ui; fr = frames_hex(b.sub.frames); fbm = 0x20900000
+    res["handover"] = dict(run="handover" if m.handover else r, on_before=bool(seen), lit=b.picture_visible() and b.sub.backlight == LEVEL, frames=fr,
+                           layer="%08x" % b.vdc5.geometry()["fb"], picture_copied=m.mem(fbm, 480 * 272 * 2) == m.mem(m.syms["disp_fb"], 480 * 272 * 2),
+                           touch_pins_inputs=(b.gpio.get("PM", 3) & 0x0430) == 0x0430, scif3_pins_inputs=(b.gpio.get("PM", 5) & 0x001C) == 0x001C,
+                           safety=safety(b, m), logged="display: stays on for firmware-main" in _sdlog(m))
+    h = res["handover"]
+    h["ok"] = (h["run"] == "handover" and h["on_before"] and h["lit"] and fr == ["fba4a4fe", "fc0000%02xfe" % LEVEL] and h["layer"] == "%08x" % fbm
+               and h["picture_copied"] and h["touch_pins_inputs"] and h["scif3_pins_inputs"] and not h["safety"] and h["logged"])
+    out.append("--- handover ---\n%s\nevents: %s" % (json.dumps(h, default=str), b.events))
     m, fl, r = _chain({"OPEN705/CMD.TXT": b"idle 1\n"}, ccnt_step=svcemu.CPU_HZ // 2000)
     on = m.ui.picture_visible() and m.ui.sub.backlight == LEVEL
     t1 = m.t()
@@ -638,13 +647,17 @@ def t_touch():
     tch_conv = len(tch.conversions)
     m.stop_at["handover"] = True
     r = tap(*btn_centre(0), after=3.0)                             # 1 Start firmware
-    res["start_by_touch"] = dict(run=r, handover=bool(m.handover), off=display_off_state(b), touch_pins_inputs=(b.gpio.get("PM", 3) & 0x0430) == 0x0430,
+    # (0.7: the hand-over leaves the panel lit with the start screen - not the menu - on the firmware's front buffer 0x20900000)
+    res["start_by_touch"] = dict(run=r, handover=bool(m.handover), lit=b.picture_visible() and b.sub.backlight == LEVEL, layer="%08x" % b.vdc5.geometry()["fb"],
+                                 start_screen=splashlib.check_region(b.framebuffer(m.mem)[2], "panel at the jump"),
+                                 touch_pins_inputs=(b.gpio.get("PM", 3) & 0x0430) == 0x0430,
                                  touch_inputs_closed=(b.gpio.get("PIBC", 3) & 0x1840) == 0, conversions=tch_conv)
+    sbt = res["start_by_touch"]
     saf = safety(b, m)
     ok = (not res["menu_screen"] and res["outside_buttons_nothing"] and res["wandering_finger_nothing"] and res["info_by_touch"] and not res["result_page"]
           and not res["back_to_menu"] and not res["confirm_dialog"] and res["held_finger_does_not_answer"] and res["no_cancels"] and res["yes_runs_the_action"]
-          and res["nothing_written"] and res["start_by_touch"]["handover"] and not res["start_by_touch"]["off"] and res["start_by_touch"]["touch_pins_inputs"]
-          and res["start_by_touch"]["touch_inputs_closed"] and not saf)
+          and res["nothing_written"] and sbt["handover"] and sbt["lit"] and sbt["layer"] == "20900000" and not sbt["start_screen"] and sbt["touch_pins_inputs"]
+          and sbt["touch_inputs_closed"] and not saf)
     ev("touch menu", [json.dumps(res, indent=1, default=str), "log:", "\n".join(l for l in _sdlog(m).splitlines() if "menu" in l or "action" in l)[-3000:]])
     return dict(passed=bool(ok), safety=saf[:3], **res)
 

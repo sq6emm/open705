@@ -28,19 +28,29 @@ static int b02_send(uint8_t v)
 int hmi_rx_led(int on) { return b02_send((uint8_t)((b02 & 0x04u) | (on ? 0x01u : 0x00u))); }
 int hmi_temp_pws(int on) { return b02_send((uint8_t)((b02 & 0x01u) | (on ? 0x04u : 0x00u))); }
 
+/* 20261220v74 (owner decision 2026-12-20: the screen stays lit from the bootloader into this image): bootloader 0.7 hands the display
+ * over running - its start screen (the same as app_splash's top, main/common/splash.h) already in the front buffer LCD_FB_ADDR, VDC5
+ * scanning it, LCD power / LCD_ON / pixel pins on, the sub-CPU in mode 2 with the backlight on. lcd_adopt() takes that over (no
+ * lcd_start, no black fill: no dark frame); anything else (an older bootloader, its display step skipped, a cold start) = the full
+ * start as before. The sub-CPU side is always done again: wake (harmless in mode 2) + this image's backlight level. */
+int hmi_adopted;
 int hmi_init(void)
 {
     int r;
-    lcd_power(1);
-    delay_ms(20);
-    r = lcd_start();
-    if (r) { log_printf("hmi: LCD start failed at step %d (VDC5 acknowledge timeout)", r); lcd_power(0); return -1; }
+    if (lcd_adopt()) hmi_adopted = 1;
+    else {
+        lcd_power(1);
+        delay_ms(20);
+        r = lcd_start();
+        if (r) { log_printf("hmi: LCD start failed at step %d (VDC5 acknowledge timeout)", r); lcd_power(0); return -1; }
+        lcd_fill(C_BLACK);
+    }
     hmi_lcd_ok = 1;
-    lcd_fill(C_BLACK);
     sub_open();
     r = sub_wake();
     if (r == SUB_OK) r = sub_backlight(BL_LEVEL);
     hmi_sub_ok = r == SUB_OK;
-    log_printf("hmi: LCD running, sub-CPU mode 2 + backlight %d: %s", BL_LEVEL, sub_err(r));
+    log_printf("hmi: LCD running (%s), sub-CPU mode 2 + backlight %d: %s", hmi_adopted ? "taken over from the bootloader, picture kept" : "started",
+               BL_LEVEL, sub_err(r));
     return 0;
 }

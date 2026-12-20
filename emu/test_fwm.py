@@ -37,7 +37,7 @@ def t_install_and_boot():
     pins = dict(usb_clock_stopped=bool(io.get(0xFCFE0430, 0xFF) & 2), usb3r3v_off=not io.get(0xFCFE301C, 0) & 0x2000,
                 sd_clock_stopped=io.get(0xFCFE0444, 0xFF) == 0xFF, sd_rail_off=bool(io.get(0xFCFE332C, 0xFFFF) & 8),
                 sd_pins_released=io.get(0xFCFE342C, 0) & 0x0FF0 == 0,
-                lcd_pws_off=not io.get(0xFCFE3020, 0) & 0x8000, lcd_on_off=not io.get(0xFCFE3018, 0) & 0x80,
+                lcd_pws_on=bool(io.get(0xFCFE3020, 0) & 0x8000), lcd_on_on=bool(io.get(0xFCFE3018, 0) & 0x80),     # bootloader 0.7: the lit picture is handed over (docs/BOOTLOADER.md)
                 pwrs_never_on=not io.get(0xFCFE301C, 0) & 0x8000, led_on=h.get("led"), spibsc_xip=h.get("manual") is False)
     res = dict(run=r, state=s, pins=pins, service_block_ok=svc_ok, files=files, attempts=attempts(f), violations=m.violations,
                image_in_flash=f[0x100000:0x100000 + len(img)] == img, rest_of_main_untouched_or_erased=True,

@@ -3838,13 +3838,16 @@ other agent's; this goes into the next image).
   (compile-time checks), bootloader fonts = the firmware's F_LABEL / F_BIG (big wght 750 -> 700; the 48 px title font dropped).
 - Firmware: the splash no longer follows the theme (shared palette); held until the receiver runs as before; startup unmuted as
   before. app/ may include `splash.h` (Makefile boundary, fw-api boundary).
-- Bootloader 0.7 (screen only, version stays 0.7, release.conf / prebuilt unchanged): image 141,140 B. The hand-over still turns
-  the backlight off before firmware-main (a short dark gap between the two identical pictures remains).
+- Bootloader 0.7 (version stays 0.7, release.conf / prebuilt unchanged): image 141,596 B. Owner decision 2026-12-20, no dark gap: a normal
+  start hands the lit start screen over (copied to 0x20900000, VDC5 layer 2 on it, sub-CPU left in mode 2 with the backlight on);
+  rtcore/hmi.c lcd_adopt() takes the running display over (else the full start as before). docs/BOOTLOADER.md "State at the hand-over".
+  NEW emu/splash/test_handover.py (fw-splash handover): every frame from the first lit bootloader frame to firmware main loop + 1 s
+  lit, backlight never 0, rows 0..149 unchanged; plus the rescue path (reset after the jump: the bootloader starts its display again).
 - Tests: NEW display/splash, fw-boot/splash (goldens emu/splash/golden/), NEW suite fw-splash (emu/splash/test_splash.py: rows
   0..149 of both emulator screenshots pixel-identical, bl/fw label + big glyphs identical, out/splash/compare.png); fw-boot
   splash_sig / is_splash now require the region to equal splash_art.h; fw-api title row 110 -> 80.
 - fw group: 31 of 33 suites green (fw-dvdsp / fw-dvsim need build/dvdsp, not built in this tree). fw-power chg_temp now waits for
-  the manager cycle (settle) before it reads the inhibit bit. OPEN: fw-tx breakin_sweep offset 37 ms un-keys 72 ms after the last
-  element instead of 300 ms with this image. main's home.c passes, and so does this home.c with an extra busy loop in app_splash,
+  the manager cycle (settle) before it reads the inhibit bit. OPEN: fw-tx breakin_sweep offset 37 ms un-keyed 72 ms after the last
+  element instead of 300 ms with the first image of this branch (source c940582977d5); main's home.c passed, and so does this home.c with an extra busy loop in app_splash,
   so it is the main loop's timing phase and not the splash: a latent break-in timing dependence (rtcore/tx.c cw_pump / bk_due) to fix
-  separately.
+  separately. With the final image (hand-over kept lit, source 4bd8a1acfbe3) it passes again - still phase-dependent.
