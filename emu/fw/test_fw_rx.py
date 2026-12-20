@@ -216,6 +216,41 @@ def t_modes_controls():
 
 
 @test
+def t_pre_lockout():
+    """20261220 (owner: P.AMP must not be usable at the lowest frequencies; o705api.h O705_PRE_MIN_HZ = 100 kHz, docs/SMETER_CAL.md
+    "P.AMP lockout"): SET_PREAMP 1 / 2 below 100 kHz -> EDENIED, nothing sent, the RF frame without HPREONS; 0 is taken. An active P.AMP2
+    at 7.1 MHz goes off when the dial goes to 90 kHz (another RF row) - EV_STATE without PRE1 / PRE2, the RF frame's byte 0 without
+    HPREONS / HPRE1S / HPRE2S; P.AMP1 at 150 kHz -> 99.999 kHz (the same RF row: the frame is sent again without the pre-amplifier);
+    back at 7.1 MHz it stays off (not restored by itself); 100.000 kHz exactly takes P.AMP1"""
+    s = rxrig.session(); bad = []; p = Port(s); b = s.board
+    def rf0(): return [f[2] for f in b.rfbus.frames if f[1] == "rf"][-1][0]
+    def pre_flags(): s.run_for(0.3); return rxrig.app_state(s)["flags"] & 0x06
+    step(s, p, F.SET_FREQ, F.freq(7100000), None, bad, "freq 7.1")
+    step(s, p, F.SET_PREAMP, F.u8(2), None, bad, "PRE 2 at 7.1 MHz")
+    ok(pre_flags() == 0x04 and rf0() & 0xE0 == 0xA0, "PRE 2: flags %02x RF byte 0 %02x" % (pre_flags(), rf0()), bad)
+    step(s, p, F.SET_FREQ, F.freq(90000), None, bad, "freq 90 kHz")
+    ok(pre_flags() == 0 and rf0() & 0xE0 == 0, "90 kHz: P.AMP2 not switched off: flags %02x RF byte 0 %02x" % (pre_flags(), rf0()), bad)
+    for v in (1, 2):
+        step(s, p, F.SET_PREAMP, F.u8(v), [], bad, "PRE %d at 90 kHz" % v, status=F.EDENIED)
+        ok(pre_flags() == 0 and rf0() & 0xE0 == 0, "PRE %d at 90 kHz: flags %02x RF byte 0 %02x" % (v, pre_flags(), rf0()), bad)
+    step(s, p, F.SET_PREAMP, F.u8(0), None, bad, "PRE 0 at 90 kHz")
+    step(s, p, F.SET_FREQ, F.freq(150000), None, bad, "freq 150 kHz")
+    step(s, p, F.SET_PREAMP, F.u8(1), None, bad, "PRE 1 at 150 kHz")
+    ok(pre_flags() == 0x02 and rf0() & 0xE0 == 0xC0, "PRE 1 at 150 kHz: flags %02x RF byte 0 %02x" % (pre_flags(), rf0()), bad)
+    n = len(b.rfbus.frames)
+    step(s, p, F.SET_FREQ, F.freq(99999), None, bad, "freq 99.999 kHz")
+    ok(pre_flags() == 0 and rf0() & 0xE0 == 0 and len(b.rfbus.frames) > n, "99.999 kHz (same RF row): flags %02x RF byte 0 %02x" % (pre_flags(), rf0()), bad)
+    step(s, p, F.SET_FREQ, F.freq(7100000), None, bad, "back to 7.1")
+    ok(pre_flags() == 0 and rf0() & 0xE0 == 0, "7.1 MHz again: P.AMP came back: flags %02x" % pre_flags(), bad)
+    step(s, p, F.SET_FREQ, F.freq(100000), None, bad, "freq 100.000 kHz")
+    step(s, p, F.SET_PREAMP, F.u8(1), None, bad, "PRE 1 at 100.000 kHz")
+    ok(pre_flags() == 0x02 and rf0() & 0xE0 == 0xC0, "PRE 1 at 100 kHz: flags %02x RF byte 0 %02x" % (pre_flags(), rf0()), bad)
+    step(s, p, F.SET_PREAMP, F.u8(0), None, bad, "PRE 0")
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
 def t_usbd_profile():
     """20261218 USB-D (owner: a USB-DATA mode whose settings suit the digital modes): SET_MODE USB-D (API mode 11) = USB demodulation
     with the receive DATA profile - AGC FAST, NB and NR off - while the operator's USB settings are kept aside: USB SLOW + NB + NR ->
@@ -344,32 +379,35 @@ def t_hold():
     return dict(passed=not bad, bad=bad)
 
 
-SMCAL = [  # docs/SMETER_CAL.md: (use-for upper edge Hz, OFF dBm with PRE off, PRE dB, ATT dB (None = no attenuator))
-    (100e3, -103.82, -2.7, -19.1), (300e3, -110.45, 6.6, -19.7), (1e6, -112.10, 10.8, -19.7), (2.5e6, -112.40, 10.8, -19.7),
-    (5e6, -112.25, 10.8, -20.1), (8.5e6, -111.02, 11.2, -20.1), (12e6, -112.09, 10.6, -19.7), (17e6, -111.36, 10.4, -19.9),
-    (24e6, -110.84, 10.8, -20.3), (30e6, -109.03, 12.2, -20.1), (60e6, -109.66, 11.8, -20.1), (100e6, -101.52, 10.4, -19.5),
-    (300e6, -123.90, 13.1, None), (5e9, -119.06, 15.5, None)]
+def smcal_rows():
+    """20261220: the S-meter table as rtcore/rx.c has it (tools/smeter_fit.py read_table: hi, off, pre, pre2, att in dB x 10, src)"""
+    sys.path.insert(0, os.path.join(ROOT, "tools")); import smeter_fit as SF
+    return SF.read_table()
 
 @test
 def t_smeter():
-    """the calibrated S-meter = docs/SMETER_CAL.md: dBm = raw / 5.175 + OFF(f) - PRE(f) + ATT(f) on every row (within the
-    table's 0.1 dB rounding), raw below 30 = the floor (reading of raw 30, flagged); EV_METER carries exactly that for the raw of
-    the reply; PRE on lowers the reading at the same raw by the row's PRE dB; the application's text follows IARU R1"""
+    """the calibrated S-meter = docs/SMETER_CAL.md: dBm = raw / 5.175 + OFF(row) - PRE(row) (PRE2 with P.AMP2) + ATT(row) on every
+    row of the table (20261220: the generated one, read from the source; its absolute levels: t_smeter_rows), raw below 30 = the
+    floor (reading of raw 30, flagged); EV_METER carries exactly that for the raw of the reply"""
     s = rxrig.session(); bad = []; p = Port(s); res = []
-    for hi, off, pre, att in SMCAL:
-        hz = int(hi * 0.9) if hi < 4e9 else 433000000
+    tab = smcal_rows(); lo = 30000
+    for hi, off, pre, pre2, att, src in tab:
+        if lo == 200000000: lo = 400000000                           # (the 200-400 MHz receive gap: the row above it starts at 400 MHz;
+        top = min(hi, 470000000); hz = (lo + top) // 2                  #  20261220: was a fixed 450 MHz, another row with the 61-row table)
+        lo = hi
         for raw in (30, 196, 400):
-            for pr, at in ((0, 0), (1, 0), (0, 1)):
-                if at and att is None: continue
-                want = raw / 5.175 + off - (pre if pr else 0) - (att if at else 0)
+            for pr, at in ((0, 0), (1, 0), (2, 0), (0, 1)):
+                if at and not att: continue
+                want = (raw * 10000 // 5175 + off - (pre if pr == 1 else pre2 if pr == 2 else 0) + (att if at else 0)) / 10.0
                 got = s.m.call("rx_smeter_dbm10", hz, raw, pr, at)
                 got = (got - (1 << 32) if got & 0x80000000 else got) / 10.0
                 res.append((hz, raw, pr, at, round(want, 2), got))
-                ok(abs(got - want) <= 0.15, "%d Hz raw %d pre %d att %d: %.1f, want %.2f" % (hz, raw, pr, at, got, want), bad)
+                ok(abs(got - want) <= 0.05, "%d Hz raw %d pre %d att %d: %.1f, want %.2f" % (hz, raw, pr, at, got, want), bad)
     f1 = s.m.call("rx_smeter_dbm10", 7074000, 12, 0, 0); f2 = s.m.call("rx_smeter_dbm10", 7074000, 30, 0, 0)
     ok(f1 == f2, "floor: raw 12 %d != raw 30 %d" % (f1, f2), bad)
     s.run_for(0.5); a = rxrig.app_state(s)
-    want = (a["raw"] * 10000 // 5175) - 1110
+    r7 = next(r for r in tab if 7074000 < r[0])
+    want = (a["raw"] * 10000 // 5175) + r7[1]
     ok(a["have_meter"] and a["dbm10"] == want, "EV_METER: raw %d dbm10 %d, want %d" % (a["raw"], a["dbm10"], want), bad)
     sane(s, bad)
     return dict(passed=not bad, bad=bad, points=len(res))
@@ -558,12 +596,59 @@ def t_if_centre():
         ok(want in t and "NOT the plan" not in t, "%s: status %r (want %r)" % (sub, [l for l in t.splitlines() if l.startswith("if:")], want), bad)
         sane(s, bad)
     return dict(passed=not bad, bad=bad, tunes=res)
+@test
+def t_smeter_rows():
+    """20261220 (docs/SMETER_CAL.md "Method"): the S-meter table of rtcore/rx.c and app/meter.c is what tools/smeter_fit.py makes from
+    the HP 8642B sweeps (emu/fw/fixtures/smcal: PRE off / P.AMP1 / P.AMP2 / ATT) - the same rows in both files; every measured point of
+    each frequency's linear region (every 2nd), replayed through the FIRMWARE's rx_smeter_dbm10 with its P.AMP level and ATT, reads within
+    1 dB of the generator level where the row's OFF is from this sweep (SMC_MEAS); rows kept at the 2026-12-09 values are only listed"""
+    sys.path.insert(0, os.path.join(ROOT, "tools")); import smeter_fit as SF
+    fx = [os.path.join(ROOT, "emu", "fw", "fixtures", "smcal", n) for n in ("smcal_v66_off.txt.gz", "smcal_v69_preatt.txt.gz", "smcal_prelf.txt.gz")]
+    bad = []; res = {}
+    want = SF.c_rows(SF.table(SF.fit_all(fx)))
+    for path in SF.TARGETS:
+        src = open(path).read(); have = src[src.index(SF.MARK_A) + len(SF.MARK_A):src.index(SF.MARK_B)].strip()
+        ok(have == want.strip(), "%s: the table is not what tools/smeter_fit.py makes from the fixtures" % os.path.relpath(path, ROOT), bad)
+    tab = SF.read_table()
+    hdr = open(os.path.join(ROOT, "main", "firmware", "api", "o705api.h")).read()
+    ok("#define O705_PRE_MIN_HZ   %du" % SF.PRE_MIN_HZ in hdr, "tools/smeter_fit.py PRE_MIN_HZ != o705api.h O705_PRE_MIN_HZ", bad)
+    s = rxrig.session()
+    pts, _ = SF.parse(fx)
+    worst = {}
+    for (f, conf), data in sorted(pts.items()):
+        r = SF.fit_one(data)
+        if not r or (conf in ("pre", "pre2") and f < SF.PRE_MIN_HZ): continue   # (the P.AMP lockout below 100 kHz: never read with P.AMP there)
+        lv = dict(off=0, pre=1, pre2=2, att=0)[conf]; att = 1 if conf == "att" else 0
+        row = 0
+        while f >= tab[row][0] and row < len(tab) - 1: row += 1
+        for k, (dbm, raw) in enumerate(sorted(data)):
+            if k % 2 or not (SF.RAW_LO <= raw <= SF.RAW_HI and r["lo"] <= dbm <= r["hi"]): continue
+            v = s.m.call("rx_smeter_dbm10", f, raw, lv, att)
+            v = (v - (1 << 32) if v & 0x80000000 else v) / 10.0
+            e = abs(v - dbm); key = "%d %s" % (f, conf)
+            if e > worst.get(key, (0, ""))[0]: worst[key] = (round(e, 2), tab[row][5])
+    over = {k: v for k, v in worst.items() if v[1] == "MEAS" and v[0] > 1.0}
+    ok(not over, "measured rows over 1 dB: %s" % over, bad)
+    res["max_meas"] = max((v[0] for v in worst.values() if v[1] == "MEAS"), default=None)
+    res["c1209"] = {k: v[0] for k, v in worst.items() if v[1] == "C1209" and k.endswith(" off")}
+    res["rows"] = len(tab)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
 # ---------------------------------------------------------------- v13: the S-meter below the raw floor from PAVG (debug word E0000010)
 import math
 import test_m_radio as tr
 PAVG_FLOOR = -121.0                             # the model's PAVG noise floor, as a calibrated level (radio 7 MHz: about -121 dBm)
-def cal_of(dbm): return (253 + 5.08 * (dbm + 73)) / 5.175 - 111.0      # rig station dBm -> the firmware's calibrated level (7 MHz row)
-def ant_of(cal): return ((cal + 111.0) * 5.175 - 253) / 5.08 - 73     # (inverse)
+def off_at(hz):                                 # 20261220: the table's OFF (dB) of the row of hz (the generated table, rtcore/rx.c)
+    return next(r for r in smcal_rows() if hz < r[0])[1] / 10.0
+OFF7 = None
+def _off7():
+    global OFF7
+    if OFF7 is None: OFF7 = off_at(7074000)
+    return OFF7
+def cal_of(dbm): return (253 + 5.08 * (dbm + 73)) / 5.175 + _off7()   # rig station dBm -> the firmware's calibrated level (7 MHz row; was -111.0 fixed)
+def ant_of(cal): return ((cal - _off7()) * 5.175 - 253) / 5.08 - 73    # (inverse)
 def pavg_model(s, bias=0.0):
     """our program's answer to E0000010: IEEE float PAVG = 10 ^ ((0.97 x L - 3.7 + bias) / 10), L = the calibrated level of the stations
     in the pass band power-summed with the PAVG floor (radio fit, out/radio2/pavg_cal.txt); queued as the first word of the next block"""
@@ -632,7 +717,7 @@ def t_smeter_pavg():
     ok(s_text(s, int(d * 10)) == "S2" and s.m.call("rad_s_low") == 0, "weak station in the app: %r low %d" % (s_text(s, int(d * 10)), s.m.call("rad_s_low")), bad)
     b.rxm.stations = [(7075000, ant_of(-90.0))]; s.run_for(1.0)
     raw, ext, le, d = meter(s)
-    ok(raw >= 40 and not ext and abs(d - (raw * 10000 // 5175 - 1110) / 10.0) < 0.05, "overlap station: raw %d ext %d %.1f dBm (the raw calibration)" % (raw, bool(ext), d), bad)
+    ok(raw >= 40 and not ext and abs(d - (raw * 10000 // 5175 + round(_off7() * 10)) / 10.0) < 0.05, "overlap station: raw %d ext %d %.1f dBm (the raw calibration)" % (raw, bool(ext), d), bad)
     s.pv["bias"] = 5.0
     b.rxm.stations = [(7075000, ant_of(-114.0))]; s.run_for(1.0)
     off_err = meter(s)[3] - s.pv_level()
@@ -649,8 +734,9 @@ def t_smeter_pavg():
 @test
 def t_smeter_pavg_vhf():
     """M3 (owner report: S6 with no signal on 144 / 432 MHz): the PAVG offset starts per smcal row at the 7 MHz calibration moved by the
-    row's gain difference of the raw table (smcal off): with the same PAVG floor (no signal), 144.174 MHz reads 12.9 dB and 432.1 MHz
-    8.1 dB below the 7 MHz floor reading (within 1 dB); 7.074 MHz is the v13 value; 14.074 MHz (smcal row 12-17 MHz, -0.4 dB) within 0.5 dB"""
+    row's gain difference of the raw table (smcal off): with the same PAVG floor (no signal), 144.174 / 432.1 / 14.074 MHz read the rows'
+    OFF difference to 7.074 MHz below / above the 7 MHz floor reading (within 1 / 1 / 0.5 dB; 20261220 from the generated table - was
+    -12.9 / -8.1 / -0.4 dB with the 12-09 table); 7.074 MHz is the v13 value"""
     bad = []; res = {}
     s = rxrig.session(stations=()); p = Port(s)
     s.board.rxm.floor_dbm = -150.0                 # (the raw detector below its floor on every row: the reading is PAVG's, the same PAVG on every row)
@@ -659,7 +745,8 @@ def t_smeter_pavg_vhf():
     raw, ext, le, d7 = meter(s); res["7.074"] = d7
     thr = (0.97 * PAVG_FLOOR - 3.7 + 3.0) / 0.97 + 3.7 / 0.97
     ok(ext and le and abs(d7 - thr) <= 0.6, "7.074 MHz floor: ext %d le %d %.1f dBm, want %.1f (unchanged)" % (bool(ext), bool(le), d7, thr), bad)
-    for hz, delta, tol in ((14074000, -0.4, 0.5), (144174000, -12.9, 1.0), (432100000, -8.1, 1.0), (7074000, 0.0, 0.3)):
+    for hz, tol in ((14074000, 0.5), (144174000, 1.0), (432100000, 1.0), (7074000, 0.3)):
+        delta = round(off_at(hz) - off_at(7074000), 1)   # (20261220: the rows' OFF difference of the generated table; v13: -0.4 / -12.9 / -8.1)
         st = p.call(F.SET_FREQ, F.freq(hz), t=0.5)[0]; s.run_for(1.5)
         raw, ext, le, d = meter(s); res["%.3f" % (hz / 1e6)] = d
         ok(st == F.OK and ext and abs(d - (d7 + delta)) <= tol, "%.3f MHz no signal: %s ext %d %.1f dBm, want %.1f (7 MHz floor %+.1f dB)" % (hz / 1e6, st, bool(ext), d, d7 + delta, delta), bad)

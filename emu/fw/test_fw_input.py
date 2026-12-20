@@ -645,6 +645,30 @@ def t_rx_gap():
     return dict(passed=not bad, bad=bad)
 
 
+@test
+def t_pamp_lockout():
+    """20261220 (owner: no P.AMP at the lowest frequencies, o705api.h O705_PRE_MIN_HZ = 100 kHz): FUNCTION > P.AMP tile at 7.074 MHz =
+    P.AMP1 on; the dial to 90 kHz switches it off (the application's P.AMP follows EV_STATE, the tile reads OFF); the P.AMP tile at
+    90 kHz says "P.AMP off below 100 kHz" and stays off (no SET_PREAMP); at 7.074 MHz again it is still off; the tile there = on"""
+    s = U.session(settle=1.0); bad = []
+    def pre(): s.run_for(0.4); return s.m.call("rfp_preamp"), rxrig.app_state(s)["flags"] & 0x06
+    U.key(s, U.K_FUNCTION)
+    ok(U.screen(s) == "FUNC", "FUNCTION: %s" % U.screen(s), bad)
+    U.tap(s, *FN_TILE[0])
+    ok(pre() == (1, 0x02), "P.AMP tile at 7.074 MHz: (app, flags) %s" % (pre(),), bad)
+    s.m.call("rad_set_freq", 90000); s.run_for(0.8)
+    ok(hz(s) == 90000 and pre() == (0, 0), "90 kHz: P.AMP not off: %d %s" % (hz(s), pre()), bad)
+    U.tap(s, *FN_TILE[0])
+    ok(pre() == (0, 0) and "P.AMP off below 100 kHz" in U.msg(s), "P.AMP tile at 90 kHz: %s msg %r" % (pre(), U.msg(s)), bad)
+    s.m.call("rad_set_freq", 7074000); s.run_for(0.8)
+    ok(pre() == (0, 0), "7.074 MHz again: P.AMP came back: %s" % (pre(),), bad)
+    U.tap(s, *FN_TILE[0])
+    ok(pre() == (1, 0x02), "P.AMP tile at 7.074 MHz again: %s" % (pre(),), bad)
+    U.tap(s, *FN_TILE[0]); U.key(s, U.K_FUNCTION)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 # ---------------------------------------------------------------- 20261218: the PMR446 screen (app/pmr.c, ui/PMR.LAY, docs/PMR.md)
 def pmr_hz(ch): return 446006250 + (ch - 1) * 12500
 def w7e0b(s): return [x for x in s.board.dspfpga.words if x >> 16 == 0x7E0B]

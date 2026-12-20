@@ -330,7 +330,11 @@ void rad_set_mute(int on)
     u8cmd(O705_MSG_SET_MUTE, on != 0);      /* MUTE = AF 0 and the AF gate closed; the S-meter goes on */
     rad_muted = on != 0;
 }
-void rad_pre_toggle(void) { pre_on = !pre_on; u8cmd(O705_MSG_SET_PREAMP, pre_on); }
+void rad_pre_toggle(void)
+{
+    if (!pre_on && rad_hz < O705_PRE_MIN_HZ) { rad_say("P.AMP off below %u kHz", O705_PRE_MIN_HZ / 1000u); return; }   /* 20261220: the lockout (o705api.h) */
+    pre_on = !pre_on; u8cmd(O705_MSG_SET_PREAMP, pre_on);
+}
 void rad_att_toggle(void)
 {
     if (rad_hz >= 74800000u && !att_on) { rad_say("ATT: none on the V/UHF path"); return; }
@@ -863,7 +867,7 @@ static void wanted(void)                    /* what the operator has, before RX_
     if (rad_sql) u8cmd(O705_MSG_SET_SQL, rad_sql); else lv_sent[2] = 0;
     if (rad_nb) u8cmd(O705_MSG_SET_NB, 5);
     if (rad_nr) u8cmd(O705_MSG_SET_NR, 8);
-    if (pre_on) u8cmd(O705_MSG_SET_PREAMP, 1);
+    if (pre_on && rad_hz >= O705_PRE_MIN_HZ) u8cmd(O705_MSG_SET_PREAMP, 1); else pre_on = 0;   /* (20261220: the P.AMP lockout) */
     if (att_on) u8cmd(O705_MSG_SET_ATT, 1);
     /* the start's audio (20261215v06, owner: start unmuted): in the RT-core before RX_START, so the start block has it already */
     if (rad_bootmute) { u8cmd(O705_MSG_SET_AF, 0); u8cmd(O705_MSG_SET_MUTE, 1); }

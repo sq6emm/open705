@@ -60,3 +60,60 @@ The OFF values are left unchanged until the radio run (radio test plan, docs/STA
 row frequencies and on the whole MHz next to them (144.000, 432.000 ...), -73 / -93 dBm, `radio status` raw with the
 centred plan vs the v07 readings (ICOM plan); at x.500 MHz both plans put the IF at 38.85 MHz, so there the two must agree. A difference above 0.5 dB goes into the row's OFF.
 The emulator's receiver model (emu/diag/test_m_ifdsp.RxModel) has a flat IF: it shows no difference by construction.
+
+## Method (20261220: the reproducible pipeline, tools/smeter_fit.py)
+
+Data: HP 8642B sweeps with the bench script (tools/bench/smcal.py), one log line per point:
+`<f> USB <conf> ant <dBm> dBm (HP <set>): fw <dBm> dBm raw <raw> [PRE n ATT n]`, conf = off | pre | pre2 | att, plus
+`<f> USB <conf> ant off: ... raw <raw> (floor)` (the noise floor). 2026-12-20: out/smcal_v66_off.txt (PRE off, 33 frequencies) and
+out/smcal_v69_preatt.txt (P.AMP1 / P.AMP2 / ATT, 33 frequencies) and out/smcal_prelf.txt (off / P.AMP1 / P.AMP2 at 30, 40, ..., 300 kHz;
+fit out/smcal_prelf_fit.txt); copies for the test in emu/fw/fixtures/smcal/ (gzip). The table has 61 rows (rtcore/rx.c SM_ROWS_MAX and
+app/menu.c MENU_CAL_ROWS = 64).
+
+1. **Fit** (`python3 tools/smeter_fit.py fit <logs>`, in the tools container): per frequency and configuration the points with raw
+   30..480; a straight line raw = slope x dBm + b; the top point dropped while it lies more than 1 dB below the line (compression),
+   the bottom point while it lies more than 1 dB above it (the noise floor lifts it - more with P.AMP); OFF = the mean of
+   dBm - raw / 5.175 over the kept points (the firmware's fixed slope; the fitted slopes are 5.13..5.20 /dB).
+2. **Deltas**: PRE = OFF(off) - OFF(pre), PRE2 = OFF(off) - OFF(pre2), ATT = OFF(att) - OFF(off). They need no absolute level, so they
+   are valid wherever the generator path is in doubt.
+3. **Rows** (`... table <logs> [--write]`): the RF front end's own row edges (rtcore/rfpath.c rows[].lo: BPF / LPF / path changes,
+   + 470 MHz; the 200..400 MHz receive gap gets no row); a front-end row with several measured frequencies is split at the geometric
+   mean of neighbours (row 0, 30 kHz..1.6 MHz, has the LF roll-off); a row takes its measured frequency's values (src MEAS), else
+   log-f interpolation between the nearest measured rows of the same path class - HF < 60, 4 m 60..74.8, 74.8..108, 108..137,
+   137..470 MHz (src INTERP); ATT = 0 from 74.8 MHz (no attenuator on V/UHF); neighbours equal in every column are merged.
+   **OFF of rows whose measured frequencies are >= 150 MHz keeps the 2026-12-09 direct calibration (src C1209)**: in the
+   2026-12-20 session the HP -> pad path read UHF low (432 MHz 17 dB below the 12-09 direct value, the same on every firmware / sub
+   version); `--uhf-new` takes the new values once a direct UHF sweep exists. PRE / PRE2 there are this session's (deltas).
+   The table goes into rtcore/rx.c (the RT-core's dBm) and app/meter.c (the MENU's view, "P1 / P2 / ATT") between the
+   SMCAL-BEGIN / SMCAL-END markers; struct { hi, off, pre, pre2, att (dB x 10), src }; P.AMP2 uses its own column.
+4. **Check** (`... check <logs>`): every point of each linear region through the table as the firmware computes (integer
+   raw x 10000 / 5175 + OFF - PRE(level) + ATT): max error per row, its worst frequency / configuration, and the "shape" error (the
+   level offset taken out). fw-rx smeter_rows does the same through the FIRMWARE's rx_smeter_dbm10 on the emulator and checks that
+   both tables are exactly what the generator makes from the fixtures. Target <= 1 dB on MEAS rows (2026-12-20 with the LF sweep:
+   max 1.0 dB, 144 MHz P.AMP1). P.AMP points below O705_PRE_MIN_HZ are fitted (their columns are in the table) but not checked: the
+   firmware never reads with P.AMP there (the lockout below).
+
+To recalibrate: put the new logs into emu/fw/fixtures/smcal/ (gzip), `tools/smeter_fit.py table <fixtures> --write`, build, fw-rx.
+
+## P.AMP lockout below 100 kHz (20261220, owner: "PRE must not be usable at the lowest frequencies")
+
+The LF sweep (out/smcal_prelf_fit.txt, HP 8642B, USB) shows both pre-amplifiers LOSING signal at the bottom of the range; OFF itself
+rolls off steeply too (OFF -90.6 dBm @30 kHz, -98.9 @50k, -103.8 @70k, -107.4 @100k, -110.1 @150k, about -111.5 from 200 kHz):
+
+| f kHz | 40 | 50 | 60 | 70 | 80 | 90 | 100 | 110 | 130 | 150 | 200 | 300 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| P.AMP1 gain dB | -11.7 | -8.5 | -5.1 | -3.3 | -2.0 | +0.5 | +1.9 | +3.9 | +6.1 | +7.4 | +8.2 | +10.3 |
+| P.AMP2 gain dB | -10.3 | -7.6 | -4.1 | -2.0 | -0.4 | +2.8 | +4.5 | +6.5 | +8.8 | +10.1 | +11.3 | +13.5 |
+
+One constant, `O705_PRE_MIN_HZ` = 100000 (main/firmware/api/o705api.h; tools/smeter_fit.py `PRE_MIN_HZ` must equal it - fw-rx
+smeter_rows checks), on the DIAL frequency (what the display shows):
+
+- the RT-core refuses SET_PREAMP 1 / 2 below it with O705_EDENIED (0 is always taken) - so the API and CI-V `16 02 01` / `16 02 02`
+  (answer FA) cannot switch it on;
+- an active P.AMP1 / P.AMP2 goes off when the dial goes below it (SET_FREQ, also stored while the receiver is stopped, RX_START, the
+  RIT / split retune): W.pre = 0, EV_STATE without PRE1 / PRE2, the RF frame without HPREONS (sent again even inside the same RF row).
+  It does **not** come back by itself above 100 kHz;
+- the application's P.AMP key / FUNCTION tile / MENU item below it shows "P.AMP off below 100 kHz" and sends nothing; at start-up a
+  remembered P.AMP is not sent below it.
+
+Tests: fw-rx pre_lockout (API), fw-civ pre_lockout (CI-V), fw-input pamp_lockout (the key and the message).

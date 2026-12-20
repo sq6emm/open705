@@ -371,7 +371,7 @@ void    meter_labels(int meter, int x0, int w, char *row, int cols);   /* the sc
  * Tenths of a dB throughout (integer). */
 #define SM_FLOOR_RAW 30
 int  smeter_cal_rows(void);
-int  smeter_cal_get(int i, uint32_t *hi, int *off, int *pre, int *att);   /* row i: upper edge Hz, OFF / PRE / ATT x 10 */
+int  smeter_cal_get(int i, uint32_t *hi, int *off, int *pre, int *pre2, int *att);   /* row i: upper edge Hz, OFF / PRE / ATT x 10 */
 int  smeter_row(uint32_t hz);                                   /* the calibration row of a frequency (tests) */
 int  smeter_dbm10(uint32_t hz, unsigned raw, int pre, int att, int *floor);   /* calibrated dBm x 10; *floor = 1: at / below the floor */
 void smeter_text(uint32_t hz, int dbm10, char *o, int cap);    /* "S7", "S9", "S9+20" (IARU R1) */
