@@ -505,7 +505,70 @@ def t_robust():
     return dict(passed=bool(ok1 and ok2 and ok3 and ok4 and not m.violations), parts=[ok1, ok2, ok3, ok4], violations=m.violations + mb.violations)
 
 
-TESTS = dict(enum=t_enum, console=t_console, xfer=t_xfer, go=t_go, monfault=t_monfault, rsp=t_rsp, gdb=t_gdb, tool=t_tool, robust=t_robust)
+P7, PM7, STBCR7 = 0xFCFE301C, 0xFCFE331C, 0xFCFE0430
+
+
+def _watch_boot(m):
+    """boot the image, sampling the bus side every chunk: when D+ / the hub rail went off and on again"""
+    u = m.usb
+    tr = dict(pull=[], hub=[])
+    last = dict(pull=u.pullup(), hub=u.hub_powered())
+    tr["pull"].append((0.0, last["pull"])); tr["hub"].append((0.0, last["hub"]))
+    a = m.syms["main_loop_running"]
+    def until():
+        for k, f in (("pull", u.pullup), ("hub", u.hub_powered)):
+            v = f()
+            if v != last[k]: last[k] = v; tr[k].append((round(m.t(), 4), v))
+        return struct.unpack("<I", m.mem(a, 4))[0] == 1
+    r = m.run(until=until, chunk=4000, max_seconds=300)
+    if r != "until": raise RuntimeError("image did not reach its main loop: %s %s" % (r, m.violations))
+    return tr
+
+
+def _span_off(edges):
+    """(time it went off, time it came on again) of the first off phase in a list of (t, level) edges"""
+    off = next((t for t, v in edges if not v), None)
+    on = next((t for t, v in edges if v and off is not None and t > off), None)
+    return off, on
+
+
+def t_dirty():
+    """bootloader 0.7 (usb0.c usb_known_state): entered with the controller as firmware-main leaves it (module clocked, SYSCFG0
+    USBE|UPLLE|DPRPU, SUSPM, events enabled, pipe 1 BUF, device configured at address 7, USB3R3V on) it first releases D+ with the
+    hub powered (>= 350 ms: the PC drops the old device), then switches USB3R3V off (>= 250 ms), resets the controller and comes
+    up as a NEW device: enumeration, CDC, console. Clean entry (after a reset): D+ never on before the rail was off >= 250 ms
+    since the start, no violation in either case"""
+    m = machine()
+    u = m.usb
+    m.io[STBCR7] = 0xFD
+    m.io[P7] = m._get(P7) | 0x2000
+    m.io[PM7] = 0xFFFF & ~0x2000
+    u.r[0x00] = 0x0013; u.upll_t = -1.0; u.r[0x102] = 0x4000; u.r[0x30] = 0x9900; u.r[0x36] = 0x0002
+    u.pipecfg[1] = dict(cfg=0x4001, buf=8, maxp=64, peri=0); u.pipectr[1] = 1
+    u.vbsts = 1; u.dvsq = 3; u.addr = 7
+    dirty0 = (u.pullup(), u.hub_powered())
+    tr = _watch_boot(m)
+    first_sys = next((v for t, off, size, v in u.trace if off == 0x00), None)
+    p_off, p_on = _span_off(tr["pull"]); h_off, h_on = _span_off(tr["hub"])
+    h = Host(m); dev = h.enumerate(); h.open(); ver = h.cmd("") + h.cmd("ver")
+    log = ram_log(m)
+    entry = [l for l in log.splitlines() if "usb: entry state" in l]
+    ok1 = (dirty0 == (True, True) and first_sys is not None and not first_sys & 0x10 and p_off is not None and h_off is not None
+           and h_off - p_off >= 0.35 and h_on is not None and h_on - h_off >= 0.25 and p_on is not None and p_on > h_on
+           and "SYSCFG0 0013" in "".join(entry) and "USB3R3V ON" in "".join(entry))
+    ok2 = dev["vid"] == 0x1209 and dev["pid"] == 0x0705 and "bootloader 0." in ver and not m.violations
+    # clean entry: the reset state (rail off since the reset) - rail kept off until >= 250 ms after the start, D+ only after it
+    mc = machine(); tc = _watch_boot(mc)
+    hc_on = next((t for t, v in tc["hub"] if v), None); pc_on = next((t for t, v in tc["pull"] if v), None)
+    hc = Host(mc); hc.enumerate(); hc.open(); vc = hc.cmd("ver")
+    ok3 = hc_on is not None and hc_on >= 0.25 and (pc_on is None or pc_on > hc_on) and "bootloader 0." in vc and not mc.violations
+    ev("dirty entry: edges (t, level) of D+ pull-up / hub rail; entry log", ["pull-up %s" % tr["pull"], "hub %s" % tr["hub"]] + entry
+       + ["clean entry: pull-up %s hub %s" % (tc["pull"], tc["hub"])] + [l for l in ram_log(mc).splitlines() if "usb: entry state" in l])
+    return dict(passed=bool(ok1 and ok2 and ok3), parts=[ok1, ok2, ok3], pull=tr["pull"], hub=tr["hub"], first_syscfg0=first_sys,
+                clean=dict(pull=tc["pull"], hub=tc["hub"]), entry=entry, violations=m.violations + mc.violations)
+
+
+TESTS = dict(enum=t_enum, console=t_console, xfer=t_xfer, go=t_go, monfault=t_monfault, rsp=t_rsp, gdb=t_gdb, tool=t_tool, robust=t_robust, dirty=t_dirty)
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)

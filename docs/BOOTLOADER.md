@@ -231,6 +231,28 @@ programmer. In the emulated run that window is every one of the 300 flash comman
 5. Good: VBAR = `0x20005000`, D-cache cleaned, MMU/caches/branch prediction off, jump with
    `r0 = 0x4F373035`, `r1 = 0x18000400` (ICOM passes `r0 = 0x20005000`; that is the only difference).
 
+## Bootloader 0.7: what changed against 0.6 (2026-12-19: USB console missing after `bootmenu`)
+
+Only the start of the USB console (`main/bootloader/core/usb/usb0.c`, `usb_known_state()` before `con_init()`'s stock sequence).
+Twice on 2026-12-19 the PC did not see the bootloader's console after the firmware's `bootmenu` (a watchdog reset with the
+device attached) until the cable was replugged. 0.7 no longer relies on the state the previous stage left:
+
+- module clock on, every USB event off, EP0 and every pipe NAK, status cleared, D+ pull-up off, controller off (USBE, UPLLE,
+  SUSPM) - whatever firmware-main, a debugger or our own reset left in the registers;
+- still attached at entry (DPRPU set with USB3R3V driven on): D+ off for 400 ms with the hub powered (the hub reports the
+  disconnect, the PC drops the old device);
+- then UPWS (P7_13) driven low: USB3R3V off until 300 ms after the start of the bootloader (the rail has been off since the
+  reset), at least 10 ms, the full 300 ms when the rail was on at entry. The hub and the codec start from a power-on reset; the
+  PC sees a new hub and then a new device.
+
+Cost: a normal start reaches the console ~0.1 s later (the console step comes ~0.2 s after the start). The log has one new line,
+`usb: entry state SYSCFG0 .. SUSPMODE .. INTENB0 .. STBCR7 .., USB3R3V on|off -> D+ pull-up off N ms, USB3R3V off N ms`.
+The firmware side of the same fix (fw 20261219v16, `rtcore/usbcdc.c con_detach()`, called by every `plat_reset`) detaches before
+the reset by itself, so the bootloader 0.6 on the radios is enough for `bootmenu` / `reboot`; 0.7 also covers the resets that
+do not pass `plat_reset` (the hang detector's watchdog, a debugger, the bootloader's own resets). Tests: `emu/usbmodel/test_usbmon.py
+dirty` (entry with firmware-main's controller state: D+ off with the hub powered >= 350 ms, rail off >= 250 ms, new enumeration;
+clean entry: rail off until >= 250 ms after the start).
+
 ## Bootloader 0.5: what changed against 0.4 (owner request 2026-12-18: nicer fonts, less information)
 
 Only the screen. Every function stays as it was: the six menu items and their commands, the POWER-key gestures

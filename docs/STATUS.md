@@ -1,5 +1,24 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# USB console missing after `bootmenu` (2026-12-19, fw 20261219v16, bootloader 0.7)
+
+- **Symptom (radio, v54 / v55, bootloader 0.6):** twice after `bootmenu` the bootloader's console (`O705BL`) did not appear on
+  the PC until the cable was replugged; the radio showed the bootloader screen.
+- **Cause (most likely, not measured on the radio):** every reset of the firmware (`plat_reset`: `bootmenu`, `reboot`, faults)
+  happened with the device attached: D+ pull-up on, the TUSB2046 hub powered and configured. What the PC then saw depended on
+  how fast USB3R3V decays after the reset (UPWS becomes an input, R1199 pulls it down) until bootloader 0.6 drives it high
+  again ~0.2 s later, and on whether the hub reported the port change in time - a partly discharged rail can reset the hub's
+  logic without removing its upstream pull-up, so the PC keeps a stale hub / device. No USB or reset code changed between v52
+  and v57; only timing.
+- **Firmware (20261219v16, `rtcore/usbcdc.c con_detach`, from `plat_reset`):** events off, pipes NAK, D+ off for 400 ms with
+  the hub powered (the PC drops the firmware's device), controller off, module clock off, UPWS low for 300 ms, then the reset.
+  Enough on its own with bootloader 0.6 for every reset that passes `plat_reset`.
+- **Bootloader 0.7 (`usb0.c usb_known_state`):** the controller reset to a known state at every entry, D+ off, USB3R3V off
+  until 300 ms after the start (docs/BOOTLOADER.md "Bootloader 0.7"). Covers the resets outside `plat_reset` too. Not pinned
+  yet (release.conf / prebuilt keep 0.6); update path: `blupdate` - checked in the emulator from the pinned 0.6 image.
+- **Tests:** fw-console `bootmenu_usb_detach` (new), usbmon `dirty` (new); `tools/svcfile.py` keeps a split prompt start
+  (boot-menu `console_menu` saw `vc> info` with the new timing).
+
 # FreeDV digital voice: 700D, 700E, 1600 (2026-12-18, fw 20261218v36)
 
 - **New:** FreeDV on the main CPU (`docs/FREEDV.md`). codec2 1.3.0 ported (`main/codec2/`, LGPL-2.1, provenance in
@@ -3435,3 +3454,17 @@ other agent's; this goes into the next image).
 - Resident 78 % (1 626 288 B), BSS 90 %; .fwm 2141305 B.
 - Suites on 20261218v58: fw-rx 18/18, fw-tx 54/54, fw-ui 14/14, fw-input 12/12, fw-settings 11/11, fw-civ 16/16, fw-boot 11/11,
   fw-state 7/7, fw-noicom 5/5, fw-api 8/8, fw-aprs 10/10, fw-time 10/10.
+
+## 2026-12-20: fw 20261218v59 - USB detach before every reset (bootmenu console), bootloader 0.7 sources
+
+- Merge of 39cc819: the firmware detaches USB (usbcdc.c con_detach) before every plat_reset, so the bootloader's USB port appears
+  after 3-4 s without a replug (radio-checked by the coordinator on fw 20261219v16: bootmenu 5/5, reboot OK); tools/svcfile.py
+  Link.command prompt-split fix; tests fw-console bootmenu_usb_detach, boot-usbmon dirty. Bootloader 0.7 sources (usb0.c
+  usb_known_state, version bump) on main; release.conf / prebuilt untouched (the pinned bootloader stays 0.6).
+- rel-check: b_parts_compressed compares the newest out/release (v0.4, bootloader 0.6) with the freshly built out/ bootloader 0.7 - an
+  artefact of the local out/ tree, not of the change; a current release cannot be built to compare against (package B is over ICOM's
+  0x110000: the known size rule).
+- Resident 78 % (1 626 824 B); IMG link headroom 459 KB (IMG end 0x2028d2c8); .fwm 2141305 B.
+- Suites: fw-console 6/6, fw-boot 11/11, fw-wlan 22/22, fw-api 8/8, boot-core 16/16, boot-bootloader 6/6, boot-integration 3/3,
+  boot-fwm 9/9, boot-menu 6/6, boot-blupdate 4/4, boot-usbmon 10/10, boot-ui 14/14, rel-policy (inst-policy 517 checks), rel-check
+  22/23 (above), boot-restore 7/7.

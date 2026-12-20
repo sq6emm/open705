@@ -43,7 +43,9 @@ class Link:
 
     def command(self, text):
         """send a console command; return the lines up to and including the OK/ERR/READY/DATA line"""
-        self.buf = b""
+        # (20261219) stale input is dropped - except the start of the prompt that followed the last answer: when a USB packet ends
+        # after "OK\r\ns", dropping the "s" made the next echo read "vc> <command>", which was then taken for an answer line
+        self.buf = self.buf if self.buf and b"svc> ".startswith(self.buf) else b""
         self.p.write(text.encode() + b"\r")
         out = []
         while True:

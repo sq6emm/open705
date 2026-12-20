@@ -9,8 +9,8 @@
 #include "plat.h"
 #include "con.h"
 
-#define BL_VERSION     0x00000600u
-#define BL_VERSION_STR "bootloader 0.6"
+#define BL_VERSION     0x00000700u
+#define BL_VERSION_STR "bootloader 0.7"
 #ifndef BL_BUILD_FULL
 #define BL_BUILD_FULL  "unknown"         /* full build id (main/bootloader/core/Makefile, scripts/build.sh) */
 #endif
