@@ -100,3 +100,23 @@ const uint8_t *cal_get(void) { if (!cal_read) load(); return C; }
 int cal_from_eeprom(void) { if (!cal_read) load(); return cal_eeprom; }
 const uint16_t *cal_touch(void) { if (!cal_read) load(); return touch_tab; }
 int cal_touch_from_eeprom(void) { if (!cal_read) load(); return touch_eeprom; }
+/* 20261220v68: 1 = cal group g's drive bytes (+0xCD.. HF, +0xEB.. 50 MHz, +0xF4..0xF6 70 MHz, +0xF7.. 144, +0x100.. 430) still hold ICOM's
+ * ROM default = that group's "Drive" / "TX Total Gain" alignment never ran on this radio (the factory skips every 70M item on a version
+ * without 4 m, SM p.23 / p.27). Only group 2 (one point, no frequency interpolation) is asked by tx.c; the others are reported by `tx cal`. */
+int cal_drive_default(int g)
+{
+    static const uint16_t first[5] = { 0xCD, 0xEB, 0xF4, 0xF7, 0x100 };    /* (tx.c values(): 3 bytes per sub-band / frequency point) */
+    static const uint8_t n[5] = { 30, 9, 3, 9, 12 };
+    const uint8_t *c = cal_get();
+    if (g < 0 || g > 4) return 0;
+    for (unsigned k = 0; k < n[g]; k++) if (c[first[g] + k] != cal_default[first[g] + k]) return 0;
+    return 1;
+}
+/* 20261220v68: 1 = cal group g's PA bias (FIDV +0x124 + g, DIDV +0x129 + g: "FINAL IDV" / "DRIVER IDV", SM p.23) still holds ICOM's ROM
+ * default (0 / 0: no gate bias) = the idling-current alignment never ran for that group */
+int cal_bias_default(int g)
+{
+    const uint8_t *c = cal_get();
+    return g >= 0 && g <= 4 && c[0x124 + g] == cal_default[0x124 + g] && c[0x129 + g] == cal_default[0x129 + g];
+}
+const uint8_t *cal_rom(void) { return cal_default; }

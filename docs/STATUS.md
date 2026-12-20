@@ -3709,3 +3709,24 @@ other agent's; this goes into the next image).
   m_gps, m_ifdsp, m_power, m_shot, m_wlan, m_ntp, m_audio, m_lftime, m_rxtx 22/22, m_txmod 9/9, m_tx 25/25.
 - OPEN (diag image vs the unified images, not from this change): diag-m_boot fpga_dcdc + own18_allow and diag-m_radio rx_own18t fail
   (OWN18 / OWN18T paths of the diagnostics image after the unified merge; to look at with the diag owner).
+
+## 2026-12-20: fw 20261220v68 - 4 m TX: PA bias of group 1 while group 2 was never aligned; `tx cal`, `tx bias4m`, `tx drv4m`
+
+- Radio (v66, TUNE `tx power 10`, Siglent / 50 dB): 70.2 MHz 0.02 W against 0.73 W at 50.1 MHz (-16 dB). Cause (docs/TX_OWN.md 5.5):
+  ICOM's factory skips every 70M alignment item on a version without 4 m ("Touch [v] to skip", SM p.23 / p.27), so cal group 2
+  (band row 24, 60..74.8 MHz) holds ICOM's ROM default: FIDV = DIDV = 0 = no gate bias on the PA final Q945 / driver Q931 (SM p.76),
+  class C, the APC (coupler after the low pass, SM p.77 / p.92) DRIV-limited; worst at low power (-12 dB at 25 %, -16 dB at 10 %).
+  Ruled out with the SM and the emulator: L7 / B8 / exciter filters cover 70 MHz (p.92 / p.91 / p.76), the LO filter is the 113.85 MHz
+  low pass for rows 21..24 (IC221 / IC271 decode, p.90; ladder model flat to 125 MHz), the centred IF plan (same roll-off with ICOM's
+  LO on 2026-12-07), POCV / TRAPV / frames = ICOM's trace.
+- tx.c: row 24 takes group 1's FIDV / DIDV when group 2's are the ROM default and group 1's are not (cal.c cal_bias_default; RAM
+  switch `tx bias4m on|off`, on at power-on); `tx drv4m <0..100>` adds DRIV counts in row 24 (default 0); `tx cal` prints every
+  group's Po points, power curve, drive bytes, FIDV / DIDV, ICCV, each marked ROM default / aligned (EEPROM read only); the key-up
+  log names the 4 m bias. No other band changes.
+- New fw-tx/4m_drive (EUR-like block in the emulator EEPROM: groups 0/1/3/4 biased, group 2 ROM default): v66 sends FIDV / DIDV 0 / 0 at
+  70.2 MHz (fails), v68 group 1's; LO filter / LO / TRAPV / POCV equal on 50.1 and 70.2 MHz; `tx bias4m off` = v66; `tx drv4m 20` only
+  on row 24; `tx cal`.
+- To measure on the radio: `tx cal` (g2 FIDV / DIDV 0 / 0 expected), 70.2 MHz TUNE 10 % `tx bias4m off` vs `on`, then 25 / 50 / 100 %
+  and 60 / 65 / 70.2 / 74 MHz; if still short, `tx drv4m 10 / 20 / 30`.
+- Radio image out/fw/OPEN705_20261220v68.FWM md5 8bb5aa104c5e8581b64c395befcef327 (2540817 B, source id f0b306b3310e). Suites on 20261220v68:
+  fw-tx 58/58 (with 4m_drive; txatt / console / 4m_drive re-run on the final build).

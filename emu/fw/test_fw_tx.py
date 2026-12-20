@@ -152,9 +152,11 @@ def setup_tx(s):
     b.ext[(5, 1)] = lambda: 1 if (b.send_sw or b.gpio.driven(5, 0) == 1) else 0
 
 
-def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None):
+def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None, cal=None):
     inner = rxrig.setup_rx(stations=stations)
-    def setup(s): inner(s); setup_tx(s)
+    def setup(s):
+        inner(s); setup_tx(s)
+        if cal: put_cal(s, cal)                     # 20261220v68: a calibration block at EEPROM 0x3FD00 before the start (t_4m_drive)
     setup.__module__ = "dsprig"
     s = tb.session(extra=setup, txboot=txboot)
     rxrig.wait_rx(s)
@@ -2405,6 +2407,91 @@ def fd15_args(b):
     f = [x for x in b.sub.fd_frames if x[1] == 0x15][-1]
     return bytes(unesc(f[2:-1]))
 
+
+
+# 20261220v68: 4 m. The calibration block of a EUR radio: ICOM's factory alignment ran for every group but 70M ("Touch [v] to skip",
+# SM p.23 / p.27), so group 2 keeps ICOM's ROM default - FIDV / DIDV 0 / 0 (no PA gate bias) - while groups 0 / 1 / 3 / 4 carry their
+# idling-current values. Distinct values per group show which group row 24 uses.
+CAL_BIAS = {0: (0x50, 0xEA), 1: (0x5A, 0xE8), 3: (0x64, 0xE6), 4: (0x6E, 0xE4)}   # g: (FIDV +0x124+g, DIDV +0x129+g)
+def rom_cal():
+    """ICOM's ROM default calibration block = main/firmware/rtcore/cal.c cal_default (0x194 bytes)"""
+    import re
+    src = open(os.path.join(ROOT, "main", "firmware", "rtcore", "cal.c")).read()
+    body = src[src.index("cal_default[CAL_SIZE] = {"):]; body = body[:body.index("};")]
+    body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+    v = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", body.split("{", 1)[1]))
+    assert len(v) == 0x194, len(v)
+    return v
+def eur_cal():
+    c = bytearray(rom_cal())
+    for g, (f, d) in CAL_BIAS.items(): c[0x124 + g] = f; c[0x129 + g] = d
+    return bytes(c)
+def put_cal(s, cal):
+    """the block at EEPROM logical 0x3FD00 of the rig's four 64 KiB halves (stock FUN_2005c32c mapping, rtcore/cal.c eep_rd)"""
+    for o, v in enumerate(cal):
+        l = 0x3FD00 + o; ph = (l & 0x3F) + ((l & 0x7F) >> 6) * 0x20000 + (l >> 7) * 0x40
+        s.board.eeproms[ph >> 16].mem[ph & 0xFFFF] = v
+
+
+@test
+def t_4m_drive():
+    """20261220v68 (radio 2026-12-20, v66, TUNE `tx power 10`, Siglent: 50.1 MHz 0.73 W, 70.2 MHz 0.02 W = -16 dB). The words on 50.1 and
+    70.2 MHz side by side with a EUR radio's calibration block (eur_cal: group 2 never aligned). The same for both: no LO filter select
+    (LOF1S..3S low = IC221 / IC271 port P3, the "fc=113.85MHz" low pass, SM p.90 / p.76), the centred LO f + 38.85 MHz, TRAPV 163, POCV 60.
+    The PA bias: 50.1 MHz group 1's FIDV / DIDV; 70.2 MHz (group 2 = ROM default 0 / 0, no gate bias) ALSO group 1's (bias4m), the log
+    names it; `tx bias4m off` = v66 (0 / 0), `on` back. DRIV: the stock 93 / 72; `tx drv4m 20` = 72 + 20 on 70.2 MHz only; `tx drv4m 101`
+    refused. `tx cal` prints every group's bias / drive bytes and names group 2's as ICOM's ROM default"""
+    import test_fw_console as C
+    s, p = session(cal=eur_cal()); bad = []; b = s.board
+    t_end = s.m.t() + 60.0                          # (wait_rx can return before the application state is up: wait for the running receiver)
+    s.m.run(until=lambda: "rx: on " in s.ram_log() or s.m.t() > t_end, chunk=20000, max_seconds=1200); s.run_for(1.0)
+    ok("rx: on " in s.ram_log(), "receiver not running: %s" % s.ram_log()[-400:], bad)
+    C.connect(s)
+    res = {}
+    def key(hz, tag):
+        p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.3)
+        n0 = len(b.rfbus.rf_frames); l0 = len(s.ram_log())
+        keyed(s, p, bad, hz=hz, lo=hz - 100000, hi=hz + 100000); s.run_for(0.3)
+        f, l, w = b.sub.lo_word()
+        txf = [fr for fr, resl in b.rfbus.rf_frames[n0:] if "TXIFS" in tt.names(fr, tt.RF_BITS).split()]
+        dp = b.rfbus.dac["DPSTB"]
+        r = dict(f=f, lo=l, word=w, rf=tt.names(txf[-1], tt.RF_BITS) if txf else "", pocv=dm(s, 1), driv=dm(s, 2), fidv=dp.get(1), didv=dp.get(2),
+                 trapv=dp.get(5), log=[x for x in s.ram_log()[l0:].splitlines() if "tx: 4 m" in x or "Hz band row" in x])
+        ptt(p, 0); p.call(F.TX_ABORT); s.run_for(0.6)
+        res[tag] = r
+        return r
+    t = C.cmd(s, "tx cal")
+    ok("this radio's" in t, "tx cal: the block in the EEPROM not taken: %r" % t[:300], bad)
+    r50 = key(50100000, "50.1")
+    r70 = key(70200000, "70.2")
+    for tag, r, hz in (("50.1", r50, 50100000), ("70.2", r70, 70200000)):
+        lof = [n for n in r["rf"].split() if n.startswith("LOF")]
+        ok(r["rf"] and not lof, "%s: LO filter selects %s in the TX frame %r (want none = the 113.85 MHz low pass)" % (tag, lof, r["rf"]), bad)
+        ok(r["f"] == hz and r["lo"] == ti.ifplan.lo(hz, 1) and abs(r["lo"] - hz - ti.ifplan.IF_CENTRE) <= 100000, "%s: TX %s LO %s" % (tag, r["f"], r["lo"]), bad)
+        ok(r["trapv"] == 163 and r["pocv"] == 60, "%s: TRAPV %s POCV %s (want 163 / 60)" % (tag, r["trapv"], r["pocv"]), bad)
+        ok((r["fidv"], r["didv"]) == CAL_BIAS[1], "%s: FIDV / DIDV %s / %s (want group 1's %s)" % (tag, r["fidv"], r["didv"], CAL_BIAS[1]), bad)
+    ok(r50["driv"] == 93 and r70["driv"] == 72, "DRIV 50.1 %s / 70.2 %s (want the stock 93 / 72)" % (r50["driv"], r70["driv"]), bad)
+    ok(any("tx: 4 m: bias of group 1" in x and "FIDV %d DIDV %d" % CAL_BIAS[1] in x for x in r70["log"]), "70.2 MHz log: %r" % r70["log"], bad)
+    ok(not any("tx: 4 m" in x for x in r50["log"]), "50.1 MHz log: %r" % r50["log"], bad)
+    t = C.cmd(s, "tx bias4m off"); ok("bias4m off" in t and "0 / 0" in t, "tx bias4m off: %r" % t[-300:], bad)
+    r = key(70200000, "70.2 bias4m off"); ok((r["fidv"], r["didv"]) == (0, 0), "bias4m off: FIDV / DIDV %s / %s (want group 2's 0 / 0)" % (r["fidv"], r["didv"]), bad)
+    t = C.cmd(s, "tx bias4m on"); ok("bias4m on" in t and "%d / %d = group 1's" % CAL_BIAS[1] in t, "tx bias4m on: %r" % t[-300:], bad)
+    t = C.cmd(s, "tx drv4m 20"); ok("drv4m +20" in t, "tx drv4m 20: %r" % t[-300:], bad)
+    r = key(70200000, "70.2 drv4m 20"); ok(r["driv"] == 92 and (r["fidv"], r["didv"]) == CAL_BIAS[1], "drv4m 20: DRIV %s FIDV / DIDV %s / %s" % (r["driv"], r["fidv"], r["didv"]), bad)
+    ok(any("drive +20 (DRIV 92)" in x for x in r["log"]), "drv4m 20 log: %r" % r["log"], bad)
+    r = key(50100000, "50.1 drv4m 20"); ok(r["driv"] == 93, "drv4m 20 on 50.1 MHz: DRIV %s (want 93: row 23 untouched)" % r["driv"], bad)
+    t = C.cmd(s, "tx drv4m 101"); ok("usage" in t, "tx drv4m 101 accepted: %r" % t[-160:], bad)
+    t = C.cmd(s, "tx drv4m 0"); ok("drv4m +0" in t, "tx drv4m 0: %r" % t[-160:], bad)
+    t = C.cmd(s, "tx cal")
+    g2 = [x for x in t.splitlines() if "g2 70M" in x]
+    ok(g2 and "drive 37 61 99 (ROM default: never aligned)" in g2[0] and "FIDV / DIDV 0 / 0 (ROM default: never aligned)" in g2[0], "tx cal g2: %r" % t[-900:], bad)
+    ok(any("g1 50M" in x and "FIDV / DIDV %d / %d (aligned)" % CAL_BIAS[1] in x for x in t.splitlines()), "tx cal g1: %r" % t[-900:], bad)
+    ok("4 m (60..74.8 MHz) uses FIDV / DIDV %d / %d (group 1's" % CAL_BIAS[1] in t, "tx cal 4 m line: %r" % t[-300:], bad)
+    ok(all(not e.writes for e in b.eeproms), "EEPROM written", bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    print("t_4m_drive: %s" % {k: {x: v[x] for x in ("lo", "word", "rf", "pocv", "driv", "fidv", "didv", "trapv")} for k, v in res.items()})
+    print("t_4m_drive: tx cal: %s" % t)
+    return bad
 
 if __name__ == "__main__":
     import json, time

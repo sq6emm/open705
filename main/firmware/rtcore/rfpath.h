@@ -26,6 +26,9 @@ void rfp_decode(char *o, int size);     /* the selection, one line (log) */
 #define CAL_SIZE 0x194u
 const uint8_t *cal_get(void);
 int cal_from_eeprom(void);              /* 1 = this radio's block is used */
+int cal_drive_default(int g);           /* 20261220v68: 1 = cal group g's drive bytes = ICOM's ROM default (never aligned) */
+int cal_bias_default(int g);            /* 20261220v68: 1 = cal group g's PA bias FIDV / DIDV = ICOM's ROM default (never aligned) */
+const uint8_t *cal_rom(void);          /* 20261220v68: ICOM's ROM default block (`tx cal`) */
 const uint16_t *cal_touch(void);        /* the touch table t[8] (main/probes/panel/touch.c touch_to_screen_cal): this radio's or the stock one */
 int cal_touch_from_eeprom(void);        /* 1 = this radio's touch table is used */
 #endif
