@@ -335,7 +335,7 @@ def t_v24_keys():
     U.tap(s, *FN_TILE[3]); U.tap(s, *FN_TILE[2])                    # (both off again)
     U.key(s, U.K_FUNCTION)
     ok(U.screen(s) == "MAIN", "FUNCTION again: %s" % U.screen(s), bad)
-    # QUICK (set_grp G_QUICK = G_N: 16 since 20261218v35, the 16th group MENU > APRS; 15 with MENU > Spots)
+    # QUICK (set_grp G_QUICK = G_N: 16 since 20261219 - the 16th group MENU > APRS; PMR / FM tones went into existing groups, no 17th; 15 with MENU > Spots)
     U.key(s, U.K_QUICK)
     ok(U.screen(s) == "GROUP" and s.u32("set_grp") == 16 and U.row(s, 0).startswith("MENU > QUICK (1/3)") and U.row(s, 1).startswith("RF power"),
        "QUICK: %s grp %d rows %r %r" % (U.screen(s), s.u32("set_grp"), U.row(s, 0), U.row(s, 1)), bad)
@@ -614,6 +614,68 @@ def t_rx_gap():
     return dict(passed=not bad, bad=bad)
 
 
+# ---------------------------------------------------------------- 20261218: the PMR446 screen (app/pmr.c, ui/PMR.LAY, docs/PMR.md)
+def pmr_hz(ch): return 446006250 + (ch - 1) * 12500
+def w7e0b(s): return [x for x in s.board.dspfpga.words if x >> 16 == 0x7E0B]
+def tone_sent(s, want):                     # (20261219: with 25U, no tone module, nothing may be sent at all - rxrig.TONE_DSP)
+    return bool(w7e0b(s)) and w7e0b(s)[-1] == want if rxrig.TONE_DSP else not w7e0b(s)
+def setting_of(s, p, key):
+    p.events.clear(); p.call(F.SETTINGS_GET, F.setting(key)); p.drain()
+    e = [x[2].split(b"\0")[0].decode() for x in p.events if x[0] == 0x8027]
+    return e[-1] if e else None
+
+
+@test
+def t_pmr_screen():
+    """the MODE sheet's PMR tile (tile 11) = the PMR screen: FM narrow (FIL2), channel 1 = 446.00625 MHz ("PMR CH 1 446.00625 MHz"), the
+    main dial and MULTI step the channel (CH 2 = 446.01875, no free tuning: the frequency is always a channel's), TONE+ = CTCSS 1 (67.0 Hz),
+    sent both ways (rxtone -> 7E 0B 10 00, ICOM index 0), held = the next group (DCS 023N: 7E 0B 20 13), the channel's tone stored (pmrtones);
+    (the refused TX key: fw-tx pmr_app); SCAN (the
+    SCAN key) stops on the busy channel 5 (a station at -60 dBm, squelch 90): "SCAN stopped: CH 5 busy"; SQL = the next squelch preset;
+    EXIT = back home with the frequency / mode / filter of before, the receive tone off (7E 0B 00 00), pmrch stored (5)"""
+    s = U.session(stations=((7075000, -73.0), (pmr_hz(5), -60.0)), settle=1.0); bad = []
+    p = Port(s); p.call(F.HELLO, F.hello(0x0004))
+    rm = s.board.rxm; rm.passband = lambda: (-6000, 6000); rm.tuned = lambda: rm.dial()   # (model: its FM pass band decode is wider than a 12.5 kHz channel, and it matches the FPGA word only on a 100 Hz grid - 446.05625 is not)
+    hz0, mode0, fil0 = hz(s), s.u32("rad_mode"), s.u32("rad_fil")
+    U.tap(s, *U.MAIN_MODE)
+    ok(U.screen(s) == "MODE", "the mode chip: %s" % U.screen(s), bad)
+    U.tap(s, *U.MODE_TILE[12], after=0.8)
+    ok(U.screen(s) == "PMR" and s.u32("rad_mode") == 7 and s.u32("rad_fil") == 2 and hz(s) == pmr_hz(1), "PMR tile: %s mode %d FIL%d %d Hz" % (U.screen(s), s.u32("rad_mode"), s.u32("rad_fil"), hz(s)), bad)
+    ok(U.row(s, 0) == "PMR CH 1 446.00625 MHz" and U.row(s, 1) == "no tone", "rows %r %r" % (U.row(s, 0), U.row(s, 1)), bad)
+    U.dial(s, 1, after=0.5)
+    ok(hz(s) == pmr_hz(2) and U.row(s, 0) == "PMR CH 2 446.01875 MHz", "dial +1: %d %r" % (hz(s), U.row(s, 0)), bad)
+    U.multi(s, 1, after=0.5)
+    ok(hz(s) == pmr_hz(3), "MULTI +1: %d (want CH 3)" % hz(s), bad)
+    U.dial(s, -1, after=0.5)
+    ok(hz(s) == pmr_hz(2), "dial -1: %d (want CH 2)" % hz(s), bad)
+    U.tap(s, *U.PMR_KEY[4], after=0.6)
+    ok(U.row(s, 1) == "CTCSS 1 (67.0 Hz)" and tone_sent(s, 0x7E0B1000), "TONE+: %r 7E 0B %s" % (U.row(s, 1), ["%08x" % x for x in w7e0b(s)[-2:]]), bad)
+    U.long_tap(s, *U.PMR_KEY[4], after=0.6)
+    ok(U.row(s, 1) == "DCS 023N" and tone_sent(s, 0x7E0B2013), "TONE+ held: %r 7E 0B %s" % (U.row(s, 1), ["%08x" % x for x in w7e0b(s)[-2:]]), bad)
+    v = setting_of(s, p, "pmrtones")
+    ok(v and v.startswith("pmrtones=0,d023n,0,"), "pmrtones stored: %r" % v, bad)
+    U.tap(s, *U.PMR_KEY[3], after=0.4); U.long_tap(s, *U.PMR_KEY[3], after=0.6)    # TONE- = CTCSS 1, held = OFF
+    ok(U.row(s, 1) == "no tone" and tone_sent(s, 0x7E0B0000), "TONE- / held: %r %s" % (U.row(s, 1), ["%08x" % x for x in w7e0b(s)[-2:]]), bad)
+    U.tap(s, *U.PMR_KEY[6], after=0.4)
+    ok(s.u32("pmr_sql") == 40 and s.u32("rad_sql") == 40, "SQL: preset %d sql %d (want 40)" % (s.u32("pmr_sql"), s.u32("rad_sql")), bad)
+    U.tap(s, *U.PMR_KEY[6], after=0.4); U.tap(s, *U.PMR_KEY[6], after=0.4); U.tap(s, *U.PMR_KEY[6], after=0.4); U.tap(s, *U.PMR_KEY[6], after=0.4)   # 60 90 0 10
+    U.tap(s, *U.PMR_KEY[6], after=0.4)
+    ok(s.u32("rad_sql") == 20, "SQL presets round: %d (want 20)" % s.u32("rad_sql"), bad)
+    for _ in range(3): U.tap(s, *U.PMR_KEY[6], after=0.4)           # 40 60 90: above the model's noise floor (-118 dBm reads about S5)
+    U.key(s, U.K_SCAN, after=0.2)
+    t0 = s.m.t()
+    s.m.run(until=lambda: (s.u32("pmr_scan") == 0) or s.m.t() - t0 > 15.0, chunk=20000, max_seconds=900)
+    s.run_for(0.3)
+    ok(s.u32("pmr_scan") == 0 and hz(s) == pmr_hz(5) and U.msg(s) == "SCAN stopped: CH 5 busy", "SCAN: scanning %d %d Hz msg %r after %.1f s" % (s.u32("pmr_scan"), hz(s), U.msg(s), s.m.t() - t0), bad)
+    U.key(s, U.K_EXIT, after=0.8)
+    ok(U.screen(s) == "MAIN" and hz(s) == hz0 and s.u32("rad_mode") == mode0 and s.u32("rad_fil") == fil0, "EXIT: %s %d Hz mode %d FIL%d (want MAIN %d %d %d)" % (U.screen(s), hz(s), s.u32("rad_mode"), s.u32("rad_fil"), hz0, mode0, fil0), bad)
+    ok(tone_sent(s, 0x7E0B0000), "EXIT: rxtone off", bad)
+    v = setting_of(s, p, "pmrch")
+    ok(v == "pmrch=5", "pmrch stored: %r" % v, bad)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 @test
 def t_xvtr_band():
     """20261218v30 (owner: transverters are extra BANDS): profile 1 = 10G (IF 144000 kHz, RF 10368000 kHz, TX delay 300 ms), profiles
@@ -678,6 +740,8 @@ def t_xvtr_band():
     U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
     U.sane(s, bad)
     return dict(passed=not bad, bad=bad, **res)
+
+
 
 
 if __name__ == "__main__":

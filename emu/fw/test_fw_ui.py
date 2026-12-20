@@ -723,6 +723,24 @@ def t_wfall_perf():
     return dict(passed=not bad, bad=bad, res=res)
 
 
+@test
+def t_pmr():
+    """20261218: the PMR446 screen (PMR.LAY, app/pmr.c, docs/PMR.md) from the MODE sheet's PMR tile: channel 3 with CTCSS 11 (97.4 Hz), the
+    RX / TSQL state, the S-meter, the receive-only note (golden pmr; the message line masked: it changes with the time)"""
+    s = U.session(settle=4.0); bad = []; res = {}; t0 = s.m.t()
+    U.tap(s, *U.MAIN_MODE); U.tap(s, *U.MODE_TILE[12], after=0.8)
+    ok(U.screen(s) == "PMR", "PMR tile: %s" % U.screen(s), bad)
+    U.dial(s, 2, after=0.5)
+    for _ in range(11): U.tap(s, *U.PMR_KEY[4], after=0.15)
+    s.run_for(MSG_GONE)
+    ok(U.row(s, 0) == "PMR CH 3 446.03125 MHz" and U.row(s, 1) == "CTCSS 11 (97.4 Hz)", "PMR rows %r %r" % (U.row(s, 0), U.row(s, 1)), bad)
+    golden(s, "pmr", bad, res, mask=((8, 178, 464, 18),))
+    U.key(s, U.K_EXIT)
+    ok(U.screen(s) == "MAIN", "EXIT: %s" % U.screen(s), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)
     res = {}

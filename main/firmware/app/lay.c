@@ -9,7 +9,7 @@
 #include "map.h"                                   /* 20261218: the APRS screens (aprsview.c) */
 
 struct uiscr ui_scr[SC_N];
-const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "FDV", "APRS", "MAP" };
+const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "FDV", "APRS", "MAP", "PMR" };
 int ui_cur = SC_MAIN, ui_home = SC_MAIN, rad_theme, rad_uiset = 1;
 uint16_t ui_pal[K_N];
 char ui_err[160];
@@ -30,7 +30,7 @@ static const char *const act_name[A_N] = { "none", "menu", "screen", "back", "mo
     "entry.digit", "entry.dot", "entry.del", "entry.clr", "entry.unit", "entry.enter", "menu.prev", "menu.next", "xvtr.prev", "xvtr.next",
     "theme.next", "home.next", "na", "freq.entry", "group.open", "edit.dec", "edit.inc", "edit.ok", "edit.cancel", "edit.left", "edit.right",
     "cfg.save", "xvtr.edit", "scope.speed", "tune", "function", "quick", "fn.go", "multi", "dg.mode", "dg.band", "dg.clr", "dg.time",
-    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set", "dg.sub", "dg.page", "fdv", "aprs" };
+    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set", "dg.sub", "dg.page", "fdv", "aprs", "pmr" };
 static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", "filter", "filter.sub", "agc", "pamp", "flags", "vin", "utc",
     "rx", "vfo", "vfo.sub", "step", "rit", "band", "info", "meter.value", "meter.name", "freq.main", "freq.sub", "scope.lo", "scope.hdr",
     "scope.hi", "page", "entry", "entry.tune", "xvtr.name", "xvtr.rf", "xvtr.if", "xvtr.lo", "xvtr.err", "xvtr.tx", "xvtr.pwr", "xvtr.n",
@@ -38,7 +38,7 @@ static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", 
     "menu.tile", "menu.path", "edit.name", "edit.value", "edit.help", "saved", "dsp.own", "vd", "iin", "knob", "pop.name", "pop.value", "pop.level", "tx",
     "fn.tile", "mpop.title", "mpop.name", "mpop.value", "dg.mode", "dg.freq", "dg.info", "dg.utc",
     "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show",
-    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "fdv", "aprs" };
+    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "fdv", "aprs", "pmr" };
 const char *ui_action_name(int a) { return a >= 0 && a < A_N ? act_name[a] : "?"; }
 
 uint16_t ui_col(int32_t c) { return c & UI_RGB ? (uint16_t)c : c >= 0 && c < K_N ? ui_pal[c] : ui_pal[K_BG]; }
@@ -272,8 +272,9 @@ void ui_go(int s)
     }
     if (from_dg != s) dgv_screen(from_dg, s);                       /* M3: the decoder starts / stops with the DIGI screen (dgview.c) */
     if (from_dg != s) fdvw_screen(from_dg, s);                      /* 20261218: FreeDV starts / stops with the FDV screen (fdview.c) */
+    if (from_dg != s) pmr_screen(from_dg, s);                       /* 20261218: the PMR446 screen (pmr.c) */
     rad_view = s == SC_SCOPE;
-    rad_overlay = s == SC_BAND ? 1 : s == SC_MENU ? 2 : s == SC_FREQ ? 3 : s == SC_XVTR ? 4 : s == SC_GROUP ? 5 : s == SC_EDIT ? 6 : s == SC_CHOICE ? 7 : s == SC_FUNC ? 8 : s == SC_KBD ? 9 : s == SC_MODE ? 10 : s == SC_FIL ? 11 : s == SC_DGMODE || s == SC_DGSUB ? 12 : 0;   /* (v24: FUNCTION 8: the dial does not tune there; v04: the keyboard 9) */
+    rad_overlay = s == SC_BAND ? 1 : s == SC_MENU ? 2 : s == SC_FREQ ? 3 : s == SC_XVTR ? 4 : s == SC_GROUP ? 5 : s == SC_EDIT ? 6 : s == SC_CHOICE ? 7 : s == SC_FUNC ? 8 : s == SC_KBD ? 9 : s == SC_MODE ? 10 : s == SC_FIL ? 11 : s == SC_DGMODE || s == SC_DGSUB ? 12 : s == SC_PMR ? 13 : 0;   /* (v24: FUNCTION 8: the dial does not tune there; v04: the keyboard 9) */
     if (s == SC_FUNC) rad_sel = 0;
     if (s == SC_BAND) { int c = xvtr_band_cur(); rad_sel = c >= 0 ? c : 0; }   /* (20261218v30: an active TRV band = its tile) */
     if (s == SC_MODE) { rad_sel = 0; for (int i = 0; i < MIF_NMODES; i++) if (sheet_mode[i] == rad_mode) rad_sel = i; }
@@ -493,6 +494,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
     case B_FDV: return fdvw_bind(b, arg, o, cap);                   /* 20261218: FreeDV (fdview.c) */
     case B_APRS: return aprsv_bind(b, arg, o, cap);                 /* 20261218 (aprsview.c) */
     case B_KBD_KEY: case B_KBD_TEXT: case B_KBD_COUNT: case B_KBD_SHIFT: case B_KBD_PAGE: case B_KBD_SHOW: return kbd_bind(b, arg, o, cap);   /* v04 (menu.c) */
+    case B_PMR: return pmr_bind(arg, o, cap);                       /* 20261218: the PMR446 screen (pmr.c) */
     case B_FILW: width_text(rad_fil_hz(), o, cap); return 0;                   /* 20261218: the filter chip "2.4k" (always, as the mode chip) */                      /* 20261218: the filter chip "2.4k" */
     case B_TXPWR: snprintf_(o, cap, "RF %d%%", rad_tx_pct); return 0;                       /* the RF power setting (MENU > RF power, %) */
     case B_BATT: {                                                                            /* text "87%" / "DC" / "USB"; state: the level 0..100, -1 none */
@@ -503,6 +505,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         return pk == 1 ? 0 : pct < 0 ? -2 : pct; }   /* (-2: a pack, level not known: no glyph) */
     case B_SCOPE_TICK: tick_text(arg, o, cap); return 0;
     case B_MODETILE:                                                                          /* "CW|600 Hz pitch"; state 1 in use, 2 selected */
+        if (arg == MIF_NMODES) { snprintf_(o, cap, "PMR|446 MHz, 16 ch"); return arg == rad_sel ? 2 : 0; }   /* 20261218: the PMR446 screen (pmr.c) */
         if (arg < 0 || arg >= MIF_NMODES) return 0;
         {
             int m = sheet_mode[arg];
@@ -685,8 +688,10 @@ int ui_action(int a, int arg, int is_long)
         if (ui_cur == arg) { ui_action(A_BACK, 0, 0); break; }
         if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0);
         ui_go(arg); break;
-    case A_MODE_SET: if (arg >= 0 && arg < MIF_NMODES) { rad_mode_set(sheet_mode[arg]); rad_sel = arg; } if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0); break;
+    case A_MODE_SET: if (arg == MIF_NMODES) { pmr_action(0, 0); break; }   /* 20261218: tile 11 = PMR (MULTI push on it) */
+                     if (arg >= 0 && arg < MIF_NMODES) { rad_mode_set(sheet_mode[arg]); rad_sel = arg; } if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0); break;
     case A_FIL_SET: for (int k = 0; k < 3 && (rad_fil != arg || rad_width); k++) rad_fil_next(); if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0); break;
+    case A_PMR: pmr_action(arg, is_long); break;                    /* 20261218: the PMR446 screen (pmr.c) */
     case A_BAND_NEXT: rad_band_go(1); break;
     case A_BAND_PREV: rad_band_go(-1); break;
     case A_ENTRY_UNIT: case A_ENTRY_ENTER: {

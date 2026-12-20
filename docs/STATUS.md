@@ -3400,3 +3400,38 @@ other agent's; this goes into the next image).
 - Resident 77 % (1 612 752 B), BSS 90 %; .fwm 2124921 B.
 - Suites on 20261218v57: fw-ui 13/13, fw-input 11/11, fw-rx 18/18, fw-digi 35/35, fw-state 6/6, fw-boot 11/11, fw-tx 50/50,
   fw-settings 11/11, fw-api 8/8, diag-m_lftime 33/33.
+## 2026-12-18: fw 20261218v39 (branch work) - PMR446 screen, FM tones, receive tone squelch (docs/PMR.md)
+
+- PMR446 screen (MODE sheet > PMR): 16 channels, FM-N, channel by the main dial and MULTI, CTCSS 1-38 / DCS 83 codes N / I per
+  channel, scan with a busy-stop, squelch presets, S-meter, RX / BUSY / TX, EXIT back with the state of before. Stored keys
+  pmrch (lazy), pmrtones, pmrsql.
+- Legal rule (coordinator): PMR446 is RECEIVE ONLY. The RT-core refuses every TX source on 446.000 .. 446.200 MHz (O705_TXR_BAND,
+  "TX blocked: PMR446 - MENU > Receiver > PMR446 TX to unlock (not legal with this radio in the EU)"). MENU > Receiver > PMR446 TX
+  (pmrtx -> RT-core txpmr) unlocks it at 5 % (0.5 W) with a warning at every key-up.
+- FM TONE / TSQL / DTCS for repeaters (MENU > FM tones), sent as the RT-core keys txtone / rxtone (word 61 + word 00 bits 20 / 19 at
+  the FM key-up; IF-DSP 7E 0B for the receive tone squelch). EV_STATE O705_ST_TSQL / O705_ST_TONE from the class-A word.
+- Tests (RED first): fw-tx pmr_block / pmr_unlock / pmr_app / pmr_rxtone, fw-input pmr_screen, fw-state pmr_keys, fw-ui pmr (golden),
+  fw-rx guard (7E 0B). Not on the radio.
+- IF-DSP 25Y (product, dsp_trxconv; 130928 bytes, crc32 13d561be) / 25Z (dsp_trx) = 25U / 25V + the receive tone squelch 7E 0B
+  (dsp/src/tone.inc): CTCSS opens in 170..335 ms, closes in 340..525 ms, rejects the neighbour tones; DCS opens in about 430 ms,
+  closes in about 450 ms, N / I; about +20 instructions a frame on average, about 200 in the worst frame. 25U stays as delivered.
+
+## 2026-12-20: fw 20261218v58 - PMR446 (receive, scan, FM tones; TX gate) merged; tone squelch held back with 25U
+
+- Merge of a341ef6 via int-pmr: the PMR446 screen (MODE sheet tile "PMR", SC_PMR 24), channels 1..16, SCAN, squelch presets, the TX gate
+  (rtcore/tx.c pmr_gate: txpmr=0 = PMR446 is freq-colour class 2, blocked; txpmr=1 = 0.5 W cap), rstate pmr=<0|ch>, FM TONE / TSQL / DTCS.
+- IF-DSP 25Y (25U + the receive tone squelch 7E 0B) HELD BACK for the unified image: the TX pair stays OWN18T + 25U (tx.c DSP_T_CRC
+  1f87abe6, rxrig, fw-noicom, fw-rx images line). rx.c RX_TONE_DSP 0: rxtone refused (ENOTIMPL, logged once), nothing sent, the app
+  says "Tone squelch not available yet (needs the new IF-DSP): carrier squelch". The tone tests follow rxrig.TONE_DSP (False now):
+  fw-tx pmr_rxtone, fw-input pmr_screen, fw-state check the refusal instead of the 7E 0B words (legitimate interaction: the DSP side is
+  absent; the original checks run again with TONE_DSP True).
+- MENU (coordinator): no 17th group - the FM tone rows in Receiver, "PMR446 TX" next to "Airband TX"; MENU.LAY / uirig MENU_TILE stay
+  the 4 x 4 grid (the branch's 5 x 4 grid not taken); fw-input v24_keys QUICK = group 16.
+- app command queue NQ 96 -> 112: the 8 new stored keys made set_request_all drop the last 5 commands, the operating state among them
+  (fw-state restore, "application commands dropped").
+- Merge repairs: test_fw_tx t_send_in / t_send_menu had lost their last lines (no return: they passed vacuously) and t_pmr_rxtone its
+  @test; test_fw_input t_rx_gap its last lines. All test functions checked for a return / @test.
+- Goldens on purpose (looked at): pmr, sheet_mode (+ PMR tile), aprs_msgs (now masks the age "Ns" and the message line: timing).
+- Resident 78 % (1 626 288 B), BSS 90 %; .fwm 2141305 B.
+- Suites on 20261218v58: fw-rx 18/18, fw-tx 54/54, fw-ui 14/14, fw-input 12/12, fw-settings 11/11, fw-civ 16/16, fw-boot 11/11,
+  fw-state 7/7, fw-noicom 5/5, fw-api 8/8, fw-aprs 10/10, fw-time 10/10.

@@ -8,7 +8,7 @@ struct app_model app_m = { .rx_status = -1 };
 int app_home_shown;
 
 /* ---- the command queue: a pass may want more commands than the ring has slots (16; the menu's commit alone is 35) */
-#define NQ 96                               /* (M4: + 14 WLAN / Bluetooth keys asked for at start) */
+#define NQ 112                              /* (M4: + 14 WLAN / Bluetooth keys asked for at start; 20261219 v58: + 8 PMR / FM tone keys - 96 dropped the last 5, the operating state among them) */
 static struct { uint16_t type, n; uint32_t *seq_out; uint8_t p[O705_PAYLOAD_MAX]; } q[NQ];
 static int q_head, q_n;
 uint32_t app_cmd_drops, app_cmd_sent;
@@ -222,7 +222,7 @@ void app_poll(void)
     events();
     if (!rad_state_wait() && rx_want) { rx_want = 0; if (!app_m.rx_seq) start_rx(); }   /* 20261218v25: on the restored state (radio.c) */
     if (!app_home_shown) splash_poll();
-    if (app_home_shown) { rad_ui_poll(ms_now()); set_poll(ms_now()); fdvw_poll(); }   /* (20261218: fdvw_poll - FreeDV's TX state, fdview.c) */
+    if (app_home_shown) { rad_ui_poll(ms_now()); set_poll(ms_now()); fdvw_poll(); pmr_poll(ms_now()); }   /* (20261218: + the PMR scan)   /* (20261218: fdvw_poll - FreeDV's TX state, fdview.c) */
     aprs_poll(ms_now());                                            /* 20261218: APRS / D-PRS (aprs.c) */
     app_cmd_flush();
     gfx_flush();

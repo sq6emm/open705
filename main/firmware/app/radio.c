@@ -184,6 +184,7 @@ static int set_mode(int mode, int fil)
     return 0;
 }
 void rad_mode_set(int mode) { if (mode != rad_mode) set_mode(mode, 0); }      /* M3: the DIGI screen (20261218: USB-D for the decoders) */
+void rad_mode_fil(int mode, int fil) { if (mode != rad_mode || fil != rad_fil) set_mode(mode, fil); }   /* 20261218: the PMR screen (FM FIL2) and its EXIT */
 /* v23: the service console's `freq [<Hz> [mode]]` (overnight bench work without anyone at the front panel). It tunes exactly as the UI does:
  * set_mode (the mode words, the filter kept) and rad_set_freq (O705_MSG_SET_FREQ: the RT-core switches the band, its filters and the
  * settings path; the band stack in RAM; the display is marked for redraw). Any frequency the receiver covers (MIF_F_MIN..MIF_F_MAX) is
@@ -325,11 +326,13 @@ int rad_tx_air;                             /* 20261218v29: txair (menu.c loads 
 int rad_tx_class(uint32_t hz) { return o705_tx_freq_class(hz, rad_tx_air); }   /* 20261218v29: 0 amateur band, 1 outside (warning), 2 TX not possible */
 int rad_freq_tx_class(void)                 /* 20261219: the radio's own TX frequency (split / dTX included); a TRV band: its profile's power limit */
 {
+    if (rad_tx_hz >= 446000000u && rad_tx_hz <= 446200000u && !rad_txpmr) return O705_TXC_NONE;   /* 20261219: PMR446 blocked (txpmr=0, rtcore/tx.c pmr_gate) */
     if (xvtr_act >= 0) return xvtr_tx_refusal() ? O705_TXC_NONE : O705_TXC_HAM;
     return rad_tx_class(rad_tx_hz);
 }
 const char *rad_tx_warn_text(void)          /* v19: the warning while transmitting outside the standard bands ("" = none) */
 {
+    if (rad_tx_st == 2 && (rad_tx_flags & O705_TXF_PMR)) return "PMR446 0.5 W: not legal in the EU";   /* 20261218 (txpmr=1) */
     if (rad_tx_st != 2 || !(rad_tx_flags & O705_TXF_OUTBAND)) return "";
     return rad_tx_flags & O705_TXF_NOLPF ? "TX POZA PASMEM - brak filtra LPF" : "TX POZA PASMEM";
 }
@@ -341,6 +344,7 @@ const char *rad_tx_reason_text(int r)
     static const char *const t[] = { "-", "not enabled (MENU > Receiver > TX enable)", "blocked here: aviation band 108-137 MHz (MENU > Receiver > Airband TX), no TX filter (200-390 MHz) or the transverter power limit 0", "PLL unlocked", "PA supply low",
                                      "PA temperature", "SWR too high", "PA current", "time-out", "sub-CPU", "lease lost (no heartbeat)", "fault",
                                      "IF-DSP (no TX / TXERR)", "not ready (receiver / mode)", "aborted" };
+    if (r == O705_TXR_BAND && rad_tx_hz >= 446000000u && rad_tx_hz <= 446200000u) return "PMR446 (MENU > Receiver)";   /* 20261218: the RT-core's PMR block */
     return r >= 0 && r < (int)(sizeof t / sizeof t[0]) ? t[r] : "?";
 }
 static int tx_mode_ok(int m) { return m == MIF_LSB || MIF_SSB_USB(m) || m == MIF_CW || m == MIF_CWR || m == MIF_AM || m == MIF_FM; }
@@ -453,6 +457,13 @@ void rad_tx_enable(int on)
     setting_put("txenable=%d", on != 0);
     rad_tx_en = on != 0;                    /* (EV_TX_STATE.ban confirms it) */
     rad_say(on ? "TX enabled (until power-off)" : "TX disabled");
+}
+int rad_sq_open = 1, rad_tsql, rad_tone_ok, rad_txpmr;
+uint32_t rad_meter_n;
+void rad_txpmr_set(int on)                  /* 20261218: MENU > Receiver > PMR446 TX - the RT-core's txpmr (RAM; stored here as pmrtx) */
+{
+    rad_txpmr = on != 0; setting_put("txpmr=%d", rad_txpmr);
+    if (rad_txpmr) rad_say("PMR446 TX ON: 0.5 W - not legal in EU");
 }
 void rad_tx_timeout(int s) { rad_tx_tmo = s; setting_put("txtimeout=%d", s); }
 int rad_mic_gain = 25;                      /* v19: 25 % (word 58 byte 0 = 0x40); 50 % until v18 (the RT-core's MICGAIN_DEF too) */
@@ -631,6 +642,8 @@ static void say_split(void)
     else rad_say("SPLIT off");
 }
 static uint8_t split_note;
+extern int app_home_shown;
+static int pmr_pend;                        /* 20261219: the restored PMR screen's channel, entered once the receiver runs (radio_poll) */
 static int xv_pend = -1; static uint32_t xv_pend_t;   /* v37: the restored TRV band waiting for its profile (set_load_key xvtrN) */                  /* v31 (a tester: SPLIT left on by WSJT-X, FM on 145.5 sent nothing): restored ON = said once the receiver runs */
 void rad_split_set(int on)
 {
@@ -883,7 +896,8 @@ static void rs_compose(int k, char *o, int cap)
         if (n < cap) n += rs_vfo_text(o + n, cap - n, b);
         if (n < cap) snprintf_(o + n, cap - n, ";sel=%c;split=%d;step=%d;af=%d;fv=%u;fd=%u", rad_vfo ? 'b' : 'a', rad_split != 0, rad_step,
                                rad_on && !rad_bootmute ? rad_af : start_af(), fil_voice, fil_data);
-        if (n < cap && xvtr_active() >= 0) { int m = (int)strlen(o); snprintf_(o + m, cap - m, ";x=%d", xvtr_active() + 1); }   /* (v37: the TRV band) */   /* (af: the level now; before the receiver runs, or
+        if (n < cap && xvtr_active() >= 0) { int m = (int)strlen(o); snprintf_(o + m, cap - m, ";x=%d", xvtr_active() + 1); }
+        if (n < cap && pmr_on) { int m = (int)strlen(o); snprintf_(o + m, cap - m, ";pmr=%d", pmr_ch); }   /* (20261219: the PMR screen, docs/PMR.md) */   /* (v37: the TRV band) */   /* (af: the level now; before the receiver runs, or
                                                                                                       * with bootmute=1 (AF 0 at every start), the one it starts with) */
     }
 }
@@ -955,7 +969,7 @@ static int rs_stk_parse(const char *p, int *pos, struct rad_vfo r[RAD_NSTACK])
     for (int i = 0; i < RAD_NSTACK; i++) if (!rs_lit(&p, ";") || !rs_vfo_parse(&p, &r[i])) return 0;
     return !*p;
 }
-struct rs_state { struct rad_vfo a, b; uint32_t sel, split, step, af, fv, fd, x; };   /* (v37: x = TRV profile + 1, 0 = none) */
+struct rs_state { struct rad_vfo a, b; uint32_t sel, split, step, af, fv, fd, x, pmr; };   /* (20261219: pmr = the PMR screen's channel, 0 = not on it; docs/PMR.md) */   /* (v37: x = TRV profile + 1, 0 = none) */
 static const char *rs_parse(const char *p, struct rs_state *s)     /* 0 = good, else why not */
 {
     if (p[0] != 'v' || p[1] != '1' || p[2] != ';') return "another version";
@@ -971,7 +985,9 @@ static const char *rs_parse(const char *p, struct rs_state *s)     /* 0 = good, 
     if (!rs_lit(&p, ";fv=") || !rs_num(&p, 0, 3, &s->fv)) return "fv";
     if (!rs_lit(&p, ";fd=") || !rs_num(&p, 1, 3, &s->fd)) return "fd";
     s->x = 0;
-    if (*p == ';') { if (!rs_lit(&p, ";x=") || !rs_num(&p, 0, 4, &s->x)) return "x"; }   /* (v37, optional: a TRV band; older texts have none) */
+    if (*p == ';' && p[1] == 'x') { if (!rs_lit(&p, ";x=") || !rs_num(&p, 0, 4, &s->x)) return "x"; }   /* (v37, optional: a TRV band; older texts have none) */
+    s->pmr = 0;
+    if (*p == ';') { if (!rs_lit(&p, ";pmr=") || !rs_num(&p, 0, 16, &s->pmr)) return "pmr"; }   /* (20261219, optional: back on the PMR screen) */
     return *p ? "text after fd" : 0;
 }
 static void rs_other(const struct rad_vfo *v)       /* the RT-core's unselected VFO (SET_FREQ vfo 1, SET_MODE rsv[0] 1) */
@@ -1004,6 +1020,7 @@ static void rs_apply(const char *no_answer)
         rad_step = (int)s.step; rad_cfg_af = (int)s.af; fil_voice = (uint8_t)s.fv; fil_data = (uint8_t)s.fd;
         rad_band = rad_band_of(rad_hz); tx_hz_guess(); span_check();
         if (s.split) split_note = 1;
+        if (s.pmr) pmr_pend = (int)s.pmr;                          /* 20261219: back on the PMR screen (radio_poll) */
         if (s.x) { xv_pend = (int)s.x - 1; xv_pend_t = ms_now(); }  /* v37: the TRV band, once its profile has loaded (radio_poll) */                                /* v31: restored SPLIT ON is shown at start (owner: kept, but visible) */
         log_printf("state: restored %u.%06u %s FIL%d (VFO %c)", rad_hz / 1000000u, rad_hz % 1000000u, rad_mname[rad_mode % MIF_NMODES], rad_fil, rad_vfo ? 'B' : 'A');
     } else
@@ -1071,6 +1088,7 @@ void radio_state_event(const struct o705_state *s)
     pre_on = (s->flags & (O705_ST_PRE1 | O705_ST_PRE2)) != 0; att_on = (s->flags & O705_ST_ATT) != 0;
     rad_nb = (s->flags & O705_ST_NB) != 0; rad_nr = (s->flags & O705_ST_NR) != 0;
     rad_muted = (s->flags & O705_ST_MUTED) != 0;
+    rad_sq_open = (s->flags & O705_ST_SQL_OPEN) != 0; rad_tsql = (s->flags & O705_ST_TSQL) != 0; rad_tone_ok = (s->flags & O705_ST_TONE) != 0;   /* 20261218 */
     if (on) rad_agc = (s->flags & O705_ST_AGC_MASK) >> 8;     /* (before RX runs the operator's value is the one: sent with RX_START) */
     if (s->rx == O705_RX_FAILED) { static const char *const w[] = { "", "image CRC", "PWRS refused", "FPGA", "IF-DSP", "IF-DSP link", "RF path", "sub-CPU" };
                                    rad_say("RX FAILED: %s", s->why < 8 ? w[s->why] : "?"); }
@@ -1089,6 +1107,7 @@ void radio_meter_event(const struct o705_meter *m)
         if (rad_tx_st != 2) return;                                /* v05: (not ON: no TX meter, no S reading) */
         rad_mval[MT_PO] = m->po_x10w; rad_mval[MT_SWR] = (m->swr_x100 + 5) / 10; rad_mval[MT_ALC] = alc * 100 / 1023; rad_mval[MT_ID] = m->id_ma;
     } else if (rad_tx_st != 2) {
+        rad_meter_n++;                                              /* 20261218: fresh receive readings (the PMR scan waits for two after a channel change) */
         rad_meter.raw = m->s_raw & O705_SM_RAW_MASK; s_ext = (m->s_raw & O705_SM_EXT) != 0; s_le = (m->s_raw & O705_SM_LE) != 0;   /* v13 */
         rad_meter.polls++; dbm10_last = m->dbm_x10; rad_meter_r = MIF_OK;
     }
@@ -1154,6 +1173,8 @@ void radio_poll(uint32_t t)
         if (xvtr_active() != xv_pend) log_printf("state: TRV band %d not resumed (profile not configured)", xv_pend + 1);
         xv_pend = -1;
     }
+    if (pmr_pend && rad_on && tuned && app_home_shown) {   /* (extern: home.c) */
+        pmr_ch = pmr_pend; pmr_pend = 0; ui_go(SC_PMR); }   /* 20261219: the restored PMR screen */
     if (split_note && rad_on && tuned) { split_note = 0; if (rad_split) say_split(); }   /* v31: the restored SPLIT, once the receiver runs */
     if (vfo_reask && t - t_vfo_own >= VFO_OWN_MS) { vfo_reask = 0; vfo_ask(); }   /* 20261218: the VFO pair once our own changes settled */
     if (rad_on && !tuned && t - t_retune >= 2000u) { t_retune = t; freq_cmd(rad_hz); }    /* (deaf without its tuning word: once more) */

@@ -20,7 +20,7 @@ SVC   := ../bootloader/core/util.c ../bootloader/core/sdhi.c ../bootloader/core/
 PRB   := ../probes/common/lcd.c ../probes/common/rails.c ../probes/panel/touch.c
 # M3 (docs/M3_PLAN.md WP0): IQ stream, UTC, MMU (soft-float rtcore); main/firmware/dg glue + main/digi/ library built softfp + NEON (rules at the end)
 RT    += rtcore/iq.c rtcore/utc.c rtcore/mmu.c
-APP   += app/dgview.c app/timesync.c app/xvtr.c app/cwview.c   # (20261219: cwview.c the CW skimmer rows)
+APP   += app/dgview.c app/timesync.c app/xvtr.c app/cwview.c app/pmr.c   # (20261219: pmr.c the PMR446 screen, FM tones) (20261219: cwview.c the CW skimmer rows)
 # M4 (docs/M4_PLAN.md, rtcore/ext.h): external API sessions + lease + TX ownership, CI-V engine (the USB composite: usbcon.c / usbcdc.c)
 RT    += rtcore/extport.c rtcore/civ.c rtcore/usbcdc.c
 # API 0.9 (20261218): split, RIT / dTX, XFC - the VFO pair beside the receiver (docs/API.md 19)
@@ -32,7 +32,7 @@ RT    += rtcore/bt_inc.c rtcore/btsvc.c rtcore/btcfg.c
 # 20261218: UTC sources - the GPS receiver (gps_inc.c includes main/diag/m_gps_nmea.c), the NTP client over the WLAN station (ntp.c); rtcore/utc.c is the selector
 RT    += rtcore/gps_inc.c rtcore/ntp.c
 # 20261218: the spot reporter - the radio's own decodes to PSKReporter (UDP) and WSPRnet (HTTP) over the WLAN station
-RT    += rtcore/spot.c rtcore/rbn.c          # (20261219: rbn.c the RBN telnet port of the CW skimmer, docs/RBN.md)
+RT    += rtcore/spot.c rtcore/rbn.c rtcore/tone.c          # (20261219: rbn.c the RBN telnet port of the CW skimmer, docs/RBN.md)
 # 20261218: the pictures of the image decoders (SSTV, WEFAX) to the SD card (O705_MSG_IMG_SAVE)
 RT    += rtcore/imgsave.c
 # 20261219: the module manager (docs/MODULES.md): loadable modules from the module directory in the flash (main/modules)

@@ -117,7 +117,7 @@ static const uint16_t thml_level[5] = { 0, 371, 531, 598, 1023 };
 uint8_t tx_mon_keyed;                       /* v05: 0 = no monitor batch while keyed (default; global: the tests turn it on) */
 static uint32_t dsp_ms = DSP_MS;            /* v05: the word-00 refresh period (50 .. 600 ms; < DSP_DEAD) */
 #define FPGA_T_CRC 0x1B367EA5u
-#define DSP_T_CRC  0x1F87ABE6u              /* 20261218v17: IF-DSP 25U (25S + the 0x18 codec board variant); 20261218v13: IF-DSP 25S (FM atan2 + 300 Hz high-pass; c07758f4 20261217v09) (25Q e6370b05 until 20261217v03, 25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
+#define DSP_T_CRC  0x1F87ABE6u              /* (20261219 merge: 25U kept - 25Y, 25U + the receive tone squelch, held back for the unified IF-DSP image) 20261218v17: IF-DSP 25U (25S + the 0x18 codec board variant); 20261218v13: IF-DSP 25S (FM atan2 + 300 Hz high-pass; c07758f4 20261217v09) (25Q e6370b05 until 20261217v03, 25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
 #define W_RX  0x00400902u
 #define W_TX2 0x00800902u
 #define W_TX3 0x00800912u
@@ -181,9 +181,35 @@ enum { KB_PTT = 0, KB_MIC = 1, KB_BKIN = 2, KB_EXT = 3, KB_BT = 4, KB_SEND = 5 }
  * unless the stored key txair=1 (MENU > Receiver > Airband TX). */
 #define hamb o705_hamb                       /* 20261218v29: the table moved to api/o705api.h (one table for the gate and the application's colours) */
 static int ham_of(uint32_t hz) { return o705_ham_of(hz); }
-static unsigned txflags(uint32_t hz) { return (ham_of(hz) < 0 ? O705_TXF_OUTBAND : 0u) | (hz < TXLPF_HZ_MIN ? O705_TXF_NOLPF : 0u); }
+/* 20261218 (PMR446, docs/PMR.md; the coordinator's legal rule): PMR446 (16 channels 446.00625 .. 446.19375 MHz, 12.5 kHz) is licence-free
+ * in the EU only for type-approved handhelds with an integral antenna and <= 0.5 W ERP - this radio is neither. So 446.000 .. 446.200 MHz
+ * is the ONE frequency range the RT-core refuses (O705_TXR_BAND, every source: ARM and every key-up through ready() - PTT of the screen /
+ * mic / headset / CI-V, TUNE, CW break-in, the console - at the TX frequency of split / dTX), unless the operator unlocked it (txpmr=1,
+ * RAM; the application stores it: MENU > Receiver > PMR446 TX). Unlocked: the power capped at PMR_PCT (0.5 W of 10 W) and EV_TX_STATE
+ * flags O705_TXF_PMR at every key-up (the application warns). Kept apart in these few lines (pmr_*), like the airband block of the
+ * SEND-jack work (txair), so that both merge as two separate checks. */
+#define PMR_LO_HZ 446000000u
+#define PMR_HI_HZ 446200000u
+#define PMR_PCT   5u
+static uint8_t tx_pmr;                      /* txpmr: 0 = blocked (default, every power-on), 1 = unlocked by the operator */
+static int pmr_hz(uint32_t hz) { return hz >= PMR_LO_HZ && hz <= PMR_HI_HZ; }
+static int pmr_gate(uint32_t hz, char *why, int cap)    /* 0 = may key; O705_TXR_BAND = PMR446 blocked (why = the reason) */
+{
+    if (!pmr_hz(hz) || tx_pmr) return 0;
+    snprintf_(why, cap, "TX blocked: PMR446 - MENU > Receiver > PMR446 TX to unlock (not legal with this radio in the EU)");
+    return O705_TXR_BAND;
+}
+static unsigned pmr_pct(uint32_t hz, unsigned pct) { return pmr_hz(hz) && pct > PMR_PCT ? PMR_PCT : pct; }
+/* 20261218: the tone of an FM key-up (txtone, tone.c tokens; RAM; the application sends it: the PMR screen, MENU > FM tones): CTCSS =
+ * word 61 bits 23..16 the table index + word 00 bit 20, DCS = word 61 bits 8..0 the code (bit 9 inverted) + word 00 bit 19 - the
+ * IF-DSP's own encoders (dsp/src/tx.inc tx_recalc / tx_dtcs). Other modes: no tone */
+static int8_t txt_kind; static int16_t txt_val;
+static uint32_t txt_w61(void) { return 0x61000000u | (txt_kind == 1 ? (uint32_t)txt_val << 16 : txt_kind >= 2 ? (uint32_t)txt_val | (txt_kind == 3 ? 0x200u : 0u) : 0u); }
+static uint32_t txt_w00(void) { return txt_kind == 1 ? 0x00100000u : txt_kind >= 2 ? 0x00080000u : 0u; }
+static unsigned txflags(uint32_t hz) { return (pmr_hz(hz) ? O705_TXF_PMR : 0u) | (ham_of(hz) < 0 ? O705_TXF_OUTBAND : 0u) | (hz < TXLPF_HZ_MIN ? O705_TXF_NOLPF : 0u); }
 static const char *txwarn(unsigned f)   /* the warning text of txflags() ("" inside a standard band) */
-{ return !(f & O705_TXF_OUTBAND) ? ((f & O705_TXF_NOLPF) ? "below 1.8 MHz: no LPF (brak filtra LPF), 2nd harmonic about -9 dBc (630 m, measured): dummy load or an external LPF only" : "") : (f & O705_TXF_NOLPF) ? "OUTSIDE the standard bands (TX POZA PASMEM), below 1.8 MHz: no LPF (brak filtra LPF), 2nd harmonic about -9 dBc: dummy load or an external LPF only" : "OUTSIDE the standard bands (TX POZA PASMEM)"; }
+{ if (f & O705_TXF_PMR) return "PMR446 (txpmr=1): power capped at 0.5 W - NOT legal with this radio in the EU";
+  return !(f & O705_TXF_OUTBAND) ? ((f & O705_TXF_NOLPF) ? "below 1.8 MHz: no LPF (brak filtra LPF), 2nd harmonic about -9 dBc (630 m, measured): dummy load or an external LPF only" : "") : (f & O705_TXF_NOLPF) ? "OUTSIDE the standard bands (TX POZA PASMEM), below 1.8 MHz: no LPF (brak filtra LPF), 2nd harmonic about -9 dBc: dummy load or an external LPF only" : "OUTSIDE the standard bands (TX POZA PASMEM)"; }
 
 enum { HW_IDLE = 0, HW_SETUP, HW_KEYED, HW_DROPPED };
 static struct {
@@ -379,6 +405,7 @@ static void values(uint32_t hz, unsigned pct, unsigned vd, unsigned cap, int tx,
     const uint8_t *c = C, *d = c + 0x5E + 8 * g;
     unsigned f16 = hz >> 16, p, lim, corr, cs[3], d6 = d[6] ? d[6] : 1u;
     uint16_t ys[7], xs[2], y2[2];
+    pct = pmr_pct(hz, pct);                 /* 20261218: PMR446 unlocked = at most 0.5 W */
     for (k = 0; k < 7; k++) ys[k] = d[k];
     p = itp(pct * 255u / 100u, ax_power, ys, 7, 1, 1);
     if (cap && p > cap) p = cap;
@@ -871,6 +898,7 @@ static int ready(char *why, int cap)        /* the checks before arming and befo
     }
     if (S.capblk) { snprintf_(why, cap, "TX blocked: transverter profile power limit 0"); return O705_TXR_BAND; }   /* 20261219: txcapx=block, every source */
     if (!rx_running() || !ifd_alive()) { snprintf_(why, cap, "the receiver is not running"); return O705_TXR_STATE; }
+    { int pg = pmr_gate(vfo_tx_hz(), why, cap); if (pg) return pg; }          /* 20261218: PMR446 blocked unless txpmr=1 (pmr_gate above) */
     if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN18T + 25U", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
     if (!hmi_sub_ok || sub_link_dead() || sub_fw_open != 1 || rx_sub_version() < SUB_OPEN_V2) {     /* 20261218v13: cached (rx.c) */ snprintf_(why, cap, "the sub-CPU is not the open firmware 2.00 or later"); return O705_TXR_SUBCPU; }
     caps = rx_caps_bits();
@@ -895,7 +923,7 @@ static int key_up_a(void)
     static const uint8_t pa_hold = 0;
     int i, hf, htx, r, caps; uint32_t t, w[8];
     uint8_t rf[5], ptx, f[13], pll[4] = { 0xFC, 0x0D, 0, 0xFE };
-    struct vals v; char why[80];
+    struct vals v; char why[160];
     int tone_req = X.tone_req;                                     /* v17: one key-up only (`tx key <s> tone`) */
     X.tone_req = 0;
     (void)pa_hold;
@@ -956,7 +984,9 @@ static int key_up_a(void)
         X.w_rx = X.saved[0];
         X.w_tx2 = 0x00800000u | keep | (X.data ? W00_MUTE_MIC : X.voice ? W00_MUTE_USB : (W00_MUTE_MIC | W00_MUTE_USB));   /* M4: data = USB MOD only */
         if (X.bt_key && X.voice && !X.data) X.w_tx2 |= W00_BTMOD | W00_MUTE_MIC;   /* 20261216v05: the headset mic (BT MOD) replaces MIC1 (bit 5), MIC1 muted (bit 2) */
+        if ((X.code == 0x0Bu || X.code == 0x0Cu) && txt_kind) X.w_tx2 |= txt_w00();   /* 20261218: CTCSS (bit 20) / DCS (bit 19) encoder with the FM key (txtone) */
         X.w_tx3 = X.w_tx2 | W00_MOD;
+        if ((X.code == 0x0Bu || X.code == 0x0Cu) && txt_kind && put(txt_w61())) return key_fail(O705_TXR_DSP, "word 61 (CTCSS / DCS) was not taken by the IF-DSP link");
         X.w58 = 0x58000000u | (X.data ? (uint32_t)X.usbmod << 16 : X.voice ? mic_byte(X.micg) : 0u);     /* v15: byte 0 from MENU > Mic gain; byte 2 (USB MOD) 0,
                                                                      * bit 1 mutes it; M4 data modes: byte 2 = txusbmod (level / 100), byte 0 = 0 */
         if (X.voice && tone_req) {                           /* v17: `tx key <s> tone`: the test tone is the source from the start */
@@ -1065,7 +1095,7 @@ static int key_fin_a(void)                  /* 20261218v29: (from key_up, or onc
     if (X.flags & O705_TXF_OUTBAND) { X.oob_keys++; X.oob_hz = X.hz; }
     if (X.flags) log_printf("tx: WARNING %u Hz: %s - transmitting (no block)", X.hz, txwarn(X.flags));
     log_printf("tx: ON %u Hz band row %d %s power %u %% POCV %u DRIV %u ICCV %u%s, time-out %u s, words %08x / %08x / %08x", X.hz, i, X.mode == TXMODE_TUNE ? "TUNE" : X.cw ? "CW" : "voice",
-               X.pct, X.dac[DM][CH_POCV], X.dac[DM][CH_DRIV], X.dac[DM][CH_ICCV],
+               pmr_pct(X.hz, X.pct), X.dac[DM][CH_POCV], X.dac[DM][CH_DRIV], X.dac[DM][CH_ICCV],
                X.voice ? (X.tone ? " MICBS 255 + 7E020300 (TEST TONE)" : " MICBS 255 + 7E020000") : "", X.timeout_s, X.w_tx2, X.w_tx3, X.w58);
     return 0;
 }
@@ -1464,7 +1494,7 @@ static void send_cancel(const char *why)
 /* ------------------------------------------------------------------ API */
 int tx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
 {
-    char why[80]; int r;
+    char why[160]; int r;
     (void)n;
     switch (type) {
     case O705_MSG_TX_ARM: {
@@ -1621,6 +1651,22 @@ int tx_setting(const char *kv, int put_, char *out, int cap)
         if (!X.enable && X.st) { if (X.st == 2) unkey(O705_TXR_BAN, "TX disabled"); else set_st(0, O705_TXR_BAN, "TX disabled"); }
         X.dirty = 1;
         log_printf("tx: TX enable %s (RAM only: off again at every power-on)", X.enable ? "ON" : "off");
+        return 1;
+    }
+    if (!strncmp(kv, "txpmr", 5) && (kv[5] == '=' || !kv[5])) {    /* 20261218: PMR446 unlocked (1) / blocked (0, default); RAM, the application stores it */
+        if (!put_) { snprintf_(out, cap, "txpmr=%u", tx_pmr); return 1; }
+        if ((kv[6] != '0' && kv[6] != '1') || kv[7]) return -O705_EINVAL;
+        tx_pmr = (uint8_t)(kv[6] == '1');
+        if (!tx_pmr && X.st && pmr_hz(X.st == 2 ? X.hz : vfo_tx_hz())) { if (X.st == 2) unkey(O705_TXR_BAND, "PMR446 locked again"); else set_st(0, O705_TXR_BAND, "PMR446 locked again"); }
+        X.dirty = 1;
+        log_printf("tx: PMR446 TX %s (RAM)", tx_pmr ? "UNLOCKED by the operator: 0.5 W at most - not legal with this radio in the EU" : "blocked");
+        return 1;
+    }
+    if (!strncmp(kv, "txtone", 6) && (kv[6] == '=' || !kv[6])) {   /* 20261218: the FM transmit tone (tone.c tokens), RAM: used from the next key-up */
+        int k, v;
+        if (!put_) { int n = snprintf_(out, cap, "txtone="); tone_text(out + n, cap - n, txt_kind, txt_val); return 1; }
+        if (kv[6] != '=' || tone_parse(kv + 7, &k, &v)) return -O705_ERANGE;
+        txt_kind = (int8_t)k; txt_val = (int16_t)v;
         return 1;
     }
     if (!strncmp(kv, "txtimeout", 9) && (kv[9] == '=' || !kv[9])) {
@@ -2009,7 +2055,7 @@ static struct { uint8_t keyed, mode, pct, cwdown; uint32_t t_end, t_hb, last_st,
 static const char *const rsn[] = { "-", "TX not enabled", "outside the armed / a ham band", "PLL unlock", "PA supply", "PA temperature / thermistor",
                                    "reflected power (SWR)", "PA current", "time-out", "sub-CPU", "lease lost (heartbeat)", "fault", "IF-DSP (no TX / TXERR / silent)",
                                    "state (not armed / receiver / mode)", "abort" };
-static const char *rname(int r) { return r >= 0 && r < 15 ? rsn[r] : "?"; }
+static const char *rname(int r) { if (r == O705_TXR_BAND && pmr_hz(vfo_tx_hz()) && !tx_pmr) return "TX blocked: PMR446 - MENU > Receiver > PMR446 TX to unlock (not legal with this radio in the EU)"; return r >= 0 && r < 15 ? rsn[r] : "?"; }
 static int con_arm(uint8_t mode)
 {
     struct o705_tx_arm a; int d = 0, b = ham_of(vfo_tx_hz()), st;

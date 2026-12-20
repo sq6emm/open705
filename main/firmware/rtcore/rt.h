@@ -113,6 +113,11 @@ uint32_t rx_tuned_hz(void);                 /* where the receiver listens: dial 
 void rx_state_mark(void);                   /* EV_STATE due */
 int  rx_vfo_retune(void);                       /* the dial again with vfo.c's offset now (ESTATE while the transmitter holds the IF-DSP) */
 uint32_t vfo_tx_hz(void);                   /* where the transmitter keys: the selected VFO, split: the unselected one; + the shift with dTX */
+/* 20261218 (PMR446, FM tones; tone.c): the tone tokens of txtone / rxtone - "0", "c<Hz x 10>" (the IF-DSP's 51 CTCSS tones), "d<ooo>n|i" (DCS) */
+#define TONE_NCTCSS 51
+int  tone_parse(const char *s, int *kind, int *val);    /* 0 ok: kind 0 off, 1 CTCSS (val = table index), 2 DCS normal, 3 DCS inverted (val = 9-bit code) */
+int  tone_text(char *o, int cap, int kind, int val);
+int  tone_ctcss_dhz(int idx);               /* the table: Hz x 10 of index idx (0 = none) */
 int32_t vfo_rx_offset(uint32_t dial);       /* the receiver at dial + this (RIT, XFC) */
 uint8_t vfo_state_bits(void);               /* EV_STATE.vfo (O705_SV_*) */
 void vfo_get(struct o705_vfo *o);           /* EV_VFO payload (civ.c reads it) */

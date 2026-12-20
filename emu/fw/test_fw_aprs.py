@@ -510,7 +510,7 @@ def t_screen():
     U.tap(s, 100, 23 + 8); s.run_for(0.6)                              # the first row: its details
     UI.golden(s, "aprs_details", bad, res)
     U.tap(s, 310, 254); s.run_for(0.6)                                  # MSGS: the messages
-    UI.golden(s, "aprs_msgs", bad, res)
+    UI.golden(s, "aprs_msgs", bad, res, mask=((8, 24, 36, 16), (0, 198, 480, 24)))   # (20261219: the age "Ns" and the message line change with the emulated timing)
     ok(U.screen(s) == "APRS", "still APRS: %s" % U.screen(s), bad)
     return bad
 
