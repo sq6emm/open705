@@ -3726,3 +3726,14 @@ other agent's; this goes into the next image).
   (fw-boot 11/11, api 8/8, rx 19/19, noicom 5/5, settings 13/13, console 6/6, ui 14/14, input 13/13, state 7/7, tx 57/57, civ 17/17,
   wlan 22/22, bt 22/22, apath 4/4, datv 8/8, rds 2/2, platform 3/3, time 10/10, iq 10/10, iqw 14/14, digi 35/35, dec 13/13, dvdsp,
   dvsim, fdv 13/13, mod 9/9, dec3 6/6, jtty 3/3, aprs 10/10, aprs-host).
+
+## 2026-12-20: fw 20261220v68 - the first console command after opening the port no longer lost; DIAG08Y
+
+- Bench (tools/bench/radio.py sometimes lost its first command): a Linux tty echoes what the device sends until the program has set
+  raw mode; the banner + prompt sent at DTR-up came back as typed input, so the first command ran as "open705 ... fw> ver" (unknown).
+  console.c: a line that is the echoed banner is dropped, echoed prompts are taken off the front of a command (con_echo_drops); the
+  USB CDC receive path itself loses nothing (checked: reopen + command at once answers every time). tools/bench/radio.py (local, not in git) sends an
+  empty line first (also for the diagnostics image's console). New fw-console reopen_echo (the host echoes the banner like a tty).
+- Diagnostics radio image from v67 (the OWN18T 618af177 fix): out/radio/DIAG08Y.FWM md5 34adc4e2d5b98b0c5dcab5ea152836bd (799 844 B,
+  source id 4a2c96cc202b, no ICOM code).
+- .fwm 2540817 B. Suites: fw-console 7/7, fw-boot 11/11, fw-api 8/8, fw-civ 17/17, fw-wlan 22/22, fw-usb2 4/4, fw-ext 8/8.

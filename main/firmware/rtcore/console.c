@@ -426,6 +426,8 @@ void console_init(void)
     dvdsp_pump = con_pump;
     log_printf("console: USB CDC service console %s", con_up ? "up (ver, status, log, screenshot, bootmenu, reboot)" : "NOT up (USB0 controller)");
 }
+static int has(const char *s, const char *w) { for (; *s; s++) { int i = 0; while (w[i] && s[i] == w[i]) i++; if (!w[i]) return 1; } return 0; }
+uint32_t con_echo_drops;                    /* (tests) echoed banner lines dropped / echoed prompts taken off a command (tty echo) */
 static void usb_poll(void)
 {
     char c[64]; int n;
@@ -433,10 +435,20 @@ static void usb_poll(void)
     if (!con_up) return;
     con_poll();
     if (usbcon_fallback) return;                                   /* M4: `civ on` - the port is the CI-V / API engine's (usbcon.c) */
-    if (con_connected() != was) { was = con_connected(); if (was) { say("open705 %s service console (help)", rt_version()); prompt(); } }
+    if (con_connected() != was) { was = con_connected(); if (was) { say("open705 %s service console (help)", rt_version()); prompt(); ln = 0; } }
     n = con_read(c, sizeof c);
+    /* 20261220 (bench: the first command after opening the port was sometimes lost): a Linux tty echoes what arrives until the
+     * program has switched it to raw mode - the banner and the prompt came back as typed input, so the first real command became
+     * "open705 ... fw> ver" = unknown. A line that is the echoed banner is dropped, an echoed prompt in front of a command is
+     * taken off (counted); a session starts with an empty line. */
     for (int i = 0; i < n; i++) {
-        if (c[i] == '\r' || c[i] == '\n') { out("\r\n", 2); line[ln] = 0; ln = 0; run(line); }
+        if (c[i] == '\r' || c[i] == '\n') {
+            char *l = line;
+            out("\r\n", 2); line[ln] = 0; ln = 0;
+            if (!strncmp(l, "open705 ", 8) && has(l, "service console")) { con_echo_drops++; continue; }
+            while (!strncmp(l, "fw> ", 4)) { l += 4; con_echo_drops++; }
+            run(l);
+        }
         else if (c[i] == 0x7F || c[i] == 0x08) { if (ln) { ln--; out("\b \b", 3); } }
         else if (c[i] >= 0x20 && c[i] < 0x7F && ln < (int)sizeof line - 1) { line[ln++] = c[i]; out(&c[i], 1); }
     }

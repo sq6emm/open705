@@ -71,6 +71,29 @@ def t_commands():
 
 
 @test
+def t_reopen_echo():
+    """20261220 (bench: tools/bench/radio.py sometimes lost its first command): a Linux tty echoes what the device sends until the
+    program has set raw mode, so the banner + prompt came back as input and the first command ran as "open705 ... fw> ver". The
+    host here does that: close, open, the banner echoed back within 20 ms, then (0.2 s later, as radio.py) `ver` - it must answer
+    every time; the echoed banner line is dropped and the echoed prompt taken off the command (con_echo_drops)"""
+    s = rxrig.session(); bad = []; res = []
+    connect(s)
+    for k in range(3):
+        s.h.close(); s.run_for(0.4 + 0.2 * k); s.h.rxbuf[:] = b""
+        s.h.open(); s.run_for(0.01)
+        while s.h.poll_in(): pass
+        echo = bytes(s.h.rxbuf); s.h.write(echo)                 # the tty's echo of the banner / prompt
+        s.run_for(0.2); s.h.rxbuf[:] = b""
+        s.h.write(b"ver\r"); s.run_for(1.0)
+        while s.h.poll_in(): pass
+        t = bytes(s.h.rxbuf).decode(errors="replace"); res.append(t[-120:])
+        ok(echo.startswith(b"open705") and "open705 fw" in t and "=DONE" in t and "unknown" not in t, "reopen %d: echo %r answer %r" % (k, echo[:40], t[-200:]), bad)
+    ok(s.u32("con_echo_drops") > 0, "no echo dropped", bad)
+    clean(s, bad)
+    return dict(passed=not bad, bad=bad, answers=res, drops=s.u32("con_echo_drops"))
+
+
+@test
 def t_span_ref():
     """v24: `span` (no argument: the span, REF and the list of spans, the wide ones included - no widespan setting any more), `span 5`
     = 250 kHz (rad_span; the scope word 6C to the IF-DSP carries span 5), `span 9` refused, `ref -10` / `ref` / `ref 31` refused; help
