@@ -1,0 +1,243 @@
+# Regions: open705 on a Japanese (J) IC-705
+
+Analysis of 2026-12-19. Question: can open705 be installed on a radio that runs ICOM's `705J141.dat` (the
+Japanese firmware), and do our packages "pretend" to be the European firmware?
+
+Marks: **[V]** verified here (bytes compared / code disassembled / run on a private emulator instance),
+**[D]** taken from an existing project document or RE note (source named), **[I]** inferred, not verified.
+Nothing was run on a radio and nothing on the live emulator.
+
+## Short answers
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Does package A present itself as ICOM's E firmware? | **Yes.** It carries 90 bytes of format fields of `705E140.dat`: the container header (version texts `4.52-E00`, `1.20-E00`, ...), the trailer and the 32-byte ID block (model key `JEBA88IP1BQAY3AV` + `SX4075 V4.52-E00`). The key is the key of the **E firmware family**, so it is region-specific: the J family has another one. |
+| 2 | Will a J radio accept today's package A? | **No.** ICOM's updater compares the key with the running firmware's own key; J is `Q70RBTXTFUZ0LTF2`. The file is refused in the header check, before any write. |
+| 3 | Can a J-keyed package A be built? | **Yes, technically** (header fields and ID block from a J file; the updater code is the same). **Not releasable yet**: the way back to stock does not work on a J radio (row 5) and nothing of open705 was ever tested on J hardware. |
+| 4 | Does the region matter once our bootloader is installed? | For package B: only as a key comparison between the package and the bootloader in flash (a J-keyed bootloader needs a J-keyed package B). The bootloader's own firmware-main install checks no key. The product firmware reads no region at all. |
+| 5 | Does Restore ICOM accept `705J141.dat`? | Today's (E-keyed) bootloader: **no**, refused as "another radio model". A J-keyed bootloader: **yes** for the main flash, **but the radio does not return to stock**: J files carry no sub-CPU image and ICOM's J firmware never re-flashes the sub-CPU, so our sub-CPU firmware would stay. |
+
+## Files used
+
+| File | md5 | Where |
+|---|---|---|
+| `705E140.dat` | `2c9c1d7f3fc80ef173e01d841cd1248a` | `inputs/` |
+| `705E141.dat` | `642ea98f39d280e3c921c85694407039` | local RE workspace (not in the repository) |
+| `705J140.dat` | `b605171288db4a74e0992a8f2afcb1c3` | local RE workspace |
+| `705J141.dat` | `ed3093d8ac3239e442031782efe4ca7b` | local RE workspace |
+
+All four were already on disk; nothing was downloaded. Decoded with `tools/icom_rza1_decode.py` in the tools
+container; code disassembled with capstone from the decoded main images (load address 0x20005000).
+
+## 1. What package A carries of ICOM's file
+
+Built by `tools/mkrelease.py make_container()` from the constants in `tools/icom_format.py` (90 bytes, read once
+from `705E140.dat`; no ICOM code, no ICOM body data):
+
+| Bytes | Content | Why |
+|---|---|---|
+| file 0x00-0x03 | magic `44 00 77 55` | container check |
+| file 0x04-0x0B | main version text `4.52-E00` | its byte sum is the start value of the container cipher |
+| file 0x0C-0x13 | `1.00-000` | skipped by the updater |
+| file 0x14-0x1B | sub-CPU version text `1.20-E00` | compared with the radio's sub-CPU: equal = no sub-CPU step |
+| file 0x1C-0x2B | component texts `1.41` `3.06` `3.00` `3.00` | compared with the radio: equal = no DSP/FPGA/WLAN step |
+| file 0x2C-0x37 | 12-byte block `02000000 02020007 03110004` | compared with the radio: equal = no step |
+| file 0x38-0x43 | layout words main_len / aux_off / aux_len | **ours** (0x210000 / 0x100000 / 0x110000) |
+| file 0x44-0x63 | group lengths | **ours**, all 0 |
+| last 2 bytes | trailer `40 75` | container check |
+| bootloader body +0x40 | model key `JEBA88IP1BQAY3AV` | the updater's model check (below) |
+| bootloader body +0x50 | `SX4075 V4.52-E00` | version text, compared with the minimum `3.33-000` in one case |
+
+So to ICOM's updater the package looks like "IC-705 E firmware 1.40, main CPU part only". That is the whole
+"pretending"; everything after 0x64 is our bootloader and installer.
+
+The model key **[V]**:
+
+- It is the 16 bytes at +0x40 of ICOM's main image. Every E file from 1.10 to 1.41 has `JEBA88IP1BQAY3AV`
+  (12 versions checked); `705J140` and `705J141` have `Q70RBTXTFUZ0LTF2`. So it identifies the firmware family
+  (E = all export destinations, J = Japan), not the firmware version and not the single destination (USA / EUR are
+  told apart by the diode matrix, section 3).
+- It is an opaque text; no structure was found in it. The project's earlier name "model key" is kept, but it is in
+  fact a "model + firmware family" key.
+- A third key, `7UY80CILDA8G3JO2`, is a constant in the compare function of both families (below).
+
+## 2. What ICOM's updater checks, and what a J radio does with our file
+
+Header check, E 1.40 `0x2006c708` (decompile `FUN_2006c708` region, call at `0x2006cc28`), J 1.41 `0x2006c7c8`
+(call at `0x2006cce8`). The two functions are instruction for instruction the same after normalising branch and
+literal addresses (396 instructions, the only differences are two literal-pool words) **[V]**. Steps:
+
+1. Magic and trailer.
+2. Sub-CPU text: the radio's reported sub-CPU version text is tested by `FUN_2006b1dc` (E `0x2006b1dc`, J
+   `0x2006b29c`, identical **[V]**): if its 6th character is `J` (and the text does not end in `JSP`), the file's
+   field is **skipped** and the sub-CPU flag stays 0. Otherwise the file's text is compared with the radio's.
+3. Four component texts and the 12-byte block against the radio (flags). These 28 bytes are **identical** in
+   `705E140`, `705E141`, `705J140`, `705J141` **[V]**.
+4. Model check `FUN_2002f2f0` (E `0x2002f2f0`, J `0x2002f3e0`, identical code **[V]**): the first 0x80 bytes of
+   the file's main image are LZSS-decoded and bytes 0x40-0x4F are compared with
+   - the constant `7UY80CILDA8G3JO2` (E `0x2002f3d4`, J `0x2002f4c4`) -> result bit 4,
+   - the running firmware's own key at `0x20005040` (pointer literal at E `0x2002f3e8`, J `0x2002f4d8`) -> bit 1,
+   - (bit 2: the firmware's own key equals the constant).
+
+   Result 0 = neither matches -> error -0x13, nothing written (E `0x2006cc34`, J `0x2006ccf4`).
+5. Only when the key is the radio's own (bits 2 and 4 clear) **and** a region test is true (E: `FUN_20098494`,
+   plan index 4; J: the function at `0x20098538`), the version text at +0x58 must be >= `3.33-000`
+   (`FUN_20078004`, same text in J at `0x202e29e0`) **[V]**.
+
+Nothing in this check reads the EEPROM destination bytes or the diode matrix for the model decision: the
+comparison is **file key against the key compiled into the running firmware**.
+
+Consequences:
+
+- **Today's package A on a J radio: refused.** Step 4 returns 0 (`JEBA88IP1BQAY3AV` is neither J's own key nor the
+  constant). No flash write happens before this check. **[V] by code; [I] for the message shown** (a damaged file
+  gave "Illegal Data." on the emulator, `docs/RELEASE_PACKAGES.md` T6; the wrong-key path returns the same error
+  code family but was never run).
+- The opposite also holds: ICOM's E firmware refuses J files, J firmware refuses E files.
+- A file whose key is `7UY80CILDA8G3JO2` passes step 4 on **both** families and skips step 5 **[V] by code, never
+  run**. That would allow one package A for E and J, but see section 3 for why that alone is not enough.
+
+Byte-for-byte comparison `705E141.dat` / `705J141.dat` **[V]**:
+
+| Item | E 1.41 | J 1.41 |
+|---|---|---|
+| file size | 12,279,020 | 12,259,086 |
+| 0x04 main version | `4.61-E00` | `4.61-J00` |
+| 0x14 sub-CPU version | `1.20-E00` | eight 00 bytes |
+| 0x1C-0x37 components, 12-byte block | same | same |
+| 0x38-0x43 main_len / aux_off / aux_len | 0x9C0000 / 0xC00000 / 0x3C0000 | same |
+| 0x44-0x53 sub-CPU group lengths | 0x3AB, 0x380, 0x4A33, 0x10000 | **all 0** (no sub-CPU stub, no sub-CPU image) |
+| 0x54-0x63 component group lengths | same | same |
+| cipher start value | 0x9B | 0xA0 (sum of the version text) |
+| boot stage, body 0x000000-0x00FFFF | identical | identical (tag `SX4075 V0.10-000` at 0x4F00) |
+| ID block, main image +0x40 | `JEBA88IP1BQAY3AV` `SX4075 V4.61-E00` | `Q70RBTXTFUZ0LTF2` `SX4075 V4.61-J00` |
+| main image | 0x3651A0 bytes | 0x364E60 bytes, different build |
+| body 0x262000 (sub-CPU table inside the slot) | lengths + sub-CPU stub and image | **16 zero bytes, then FF** |
+| fonts / images, body 0x600000-0x9BFFFF | identical | identical |
+| DSP/FPGA and WLAN groups (their MD5) | identical | identical |
+| trailer | `40 75` | `40 75` |
+
+Header bytes that differ: 0x09, 0x14-0x1B, 0x44-0x4D, 0x52. `705J140` relates to `705E140` in the same way.
+
+## 3. A J-keyed package A, and what else differs on a J radio
+
+### Building it
+
+Possible with small changes **[I]**: `tools/icom_format.py` gets a second constant set (J header: `4.52-J00`,
+zero sub-CPU text; ID block `Q70RBTXTFUZ0LTF2` + `SX4075 V4.52-J00`), the bootloader is built with that ID block
+(`build/icom_hdr.bin`), and `mkrelease.py` takes the reference by family. The model key then flows by itself into
+the bundle header (`mkrelease.py cmd_bundle`: `model_key = body[0x40:0x50]`), the installer check and Restore ICOM.
+
+What supports it:
+
+- The J updater's header check is the same code (section 2), and the writer `FUN_2006dab0` (J `0x2006db70`) is
+  identical after normalising addresses (492 instructions, 0 differences) **[V]**. The untagged path our package
+  uses is therefore present in J.
+- On a J radio the sub-CPU field is skipped (step 2), the component fields are the same bytes: no sub-CPU step, no
+  DSP/FPGA step, as on E **[V] by code**, provided the J sub-CPU really reports a text with `J` at position 6.
+
+Not verified: ICOM's J firmware never ran in our emulator with a package A; the flash layout of a J radio
+(slots, marker) is assumed equal because the boot stage is byte-identical.
+
+### What a J radio is, as far as we know
+
+| Item | Finding | Mark |
+|---|---|---|
+| Main firmware | separate build; region selector differs (E `FUN_200984c0` returns 0..3, J `0x2009852c` returns 2..3 only) | [D] `705/notes_qemu/J_TX_CORRECTED.md` |
+| Sub-CPU firmware | ICOM's J main compares the sub-CPU version with **`1.20-J00`** (J `0x2006c344`; E compares with `1.20-E00` at `0x2006c284`). The E sub-CPU image contains the literal `1.20-E00`. So the J sub-CPU application is a **different binary**, at least in that text. We have no dump of it. | [V] the compare texts; [I] the rest |
+| Sub-CPU image in the update file | E: in the file and copied into the flash slot (table at flash 0x262000). J: **absent in every respect** (no group, zero table). | [V] |
+| Sub-CPU self re-flash | `FUN_2006c1f4` (J `0x2006c2b4`) returns at once when the slot's table word is 0. In J it is always 0: **ICOM's J firmware never programs the sub-CPU.** | [V] |
+| Destination coding | 3 x 8 diode matrix on the MAIN unit (service manual PDF p. 86: nets IMS0-7, IMR0-2, D921-D944), read by the sub-CPU, sent to the main CPU; ICOM keeps a copy in EEPROM logical 0x3FC81-0x3FC84 and in RAM 0x203804C2. Band plan index = bits 1-4 of byte 0. | SM page [V]; decoding [D] `705/notes_qemu/REGIONS_PLANS_TABLE.md`, `docs/EEPROM_PRODUCT_SETTINGS.md` line 99 |
+| J diode pattern | unknown: the service manual lists only versions #12 USA and #13 EUR (PDF p. 2, parts lists p. 38-52). | [V] that it is missing |
+| Hardware differences | unknown. The manual has separate order numbers per version for every unit (FRONT, MAIN, RF, FILTER, PA-A, CONNECT, DISPLAY), and does not cover the Japanese version at all. | [V] |
+| TX limits of stock J | measured earlier on a J radio: 0 W above 146.0 MHz and above 440 MHz while the main CPU sends the same bias and the same sub-CPU command on both sides of the edge. The gate is not in the main firmware; candidates are the J sub-CPU firmware or hardware. | [D] `J_TX_CORRECTED.md` (hardware result 2026-11-16) |
+| Calibration block | E and J builds keep their globals (0x20380000 and up) at the same RAM addresses (`J_TX_CORRECTED.md`); the EEPROM calibration format is assumed equal, not compared. | [D] + [I] |
+| Power class | not examined. | - |
+
+### What open705 does with the region
+
+- **Product firmware (`main/firmware`): reads no region.** No use of the diode matrix, of EEPROM 0x3FC81 or of any
+  destination value; the only reader of the matrix is the diagnostics test `main/diag/t_sub.c` (prints 3 bytes)
+  and our sub-CPU firmware, which scans it and reports it (`sub/subfw/board.c matrix_scan`). **[V]** (grep).
+- TX: transmits at every frequency; the single table `o705_hamb` (IARU Region 1 + Poland) only produces the
+  out-of-band warning (`docs/TX_OWN.md` 7.4). On a Japanese radio that table is wrong in both directions (for
+  example 4 m and 60 m count as "in band" and 52-54 MHz as outside **[I]**); a J release needs a JA table chosen
+  by a setting or by the matrix. Exact JA edges were not researched here.
+- Calibration: `main/firmware/rtcore/cal.c` reads ICOM's block at EEPROM 0x3FD00 read-only, checks plausibility and
+  falls back to defaults taken from the E firmware. On a J radio the block should be the radio's own; if its layout
+  differed, the plausibility check is the only guard **[I]**.
+- Sub-CPU: the installer **replaces the sub-CPU application** with ours (`main/installer/main.c do_sub()`), without
+  comparing the boot block with a reference (`boot_ref` = 0) and **without a backup**. On an E radio that is safe
+  because ICOM's E firmware puts its image back. On a J radio the original J application would be lost for good
+  (section 5). The boot block of a J sub-CPU (which our programmer relies on) was never seen; on E its CRC-32 is
+  `0f92c1c0`.
+
+## 4. A J radio that already runs open705 (package B)
+
+- Bootloader, firmware-main install (`recovery.dat`, menu item 2, `main/bootloader/core/fwm.c`): header CRC,
+  payload CRC-32 and SHA-256 only. **No model key, no region.** **[V]** (the key is used only in `icom.c` and
+  `blupd.c`).
+- Installer inside package B (`main/installer/main.c` lines 508-518): the key in the package header must equal
+  the key in the ID block of the bootloader now in flash, otherwise "package is for another radio model", nothing
+  written. So a radio that received a J-keyed bootloader needs J-keyed packages; an E-keyed package B is refused
+  there, and the other way round. This is a comparison of two of **our** fields, not a hardware check.
+- `blupdate` (`blupd.c` line 70): the new bootloader image must carry the same key as the running one.
+- Product firmware: region-blind (section 3).
+
+So once our bootloader is on the radio the region matters only through the key that was built into that
+bootloader, and that key matters for one more thing: Restore ICOM.
+
+## 5. Back to ICOM on a J radio
+
+`main/bootloader/core/icom.c verify()` (lines 126-190) checks: layout words 0x9C0000 / 0xC00000 / 0x3C0000,
+container MD5, boot-stage tag at 0x4F00, plausible main image header, and **model key of the file = `icom_id` of
+this bootloader** (line 179). The whole-file MD5 list (`official_md5.h`, only `705E140.dat`) is informational.
+
+Private emulator runs (machine model `emu/svcemu.py`, bootloader 0.6 `2a2864e62388`, `restoreicom ... dryrun`,
+2026-12-19) **[V]**:
+
+| Bootloader ID block | File | Result |
+|---|---|---|
+| E (as released) | `705J141.dat` | container MD5 valid, then `ERR ... is for another radio model (model key differs from the one of this radio) - nothing written` |
+| J (same build, ID block replaced by J's, image re-packed with `tools/mkbl.py`) | `705J141.dat` | `main image 'SX4075 V4.61-J00' ... model key matches this radio`; `OK dryrun: 241 of 256 blocks would be written, NOTHING written` |
+| J | `705E141.dat` | refused, "another radio model" |
+
+So a J-keyed bootloader would write the J main flash. **The restore rule would still be broken:**
+
+- our sub-CPU firmware stays in the sub-CPU, because `705J141.dat` has no sub-CPU image and ICOM's J firmware never
+  re-flashes it (section 3);
+- ICOM's J main firmware would then talk to our sub-CPU firmware. Result unknown, certainly not "stock".
+
+What is needed before any J install:
+
+1. A **backup of the J sub-CPU flash** taken by the installer before it writes (our RAM stub has the read-back
+   command 09, `main/drivers/subprog.c readback()`; `subflash dump` is still a TODO in `docs/SUB_BOOTLOADER.md`),
+   stored on the card, and a bootloader / installer step that writes it back as part of Restore ICOM.
+2. A check that the J sub-CPU boot block equals the one our programmer was verified against (CRC `0f92c1c0`), with
+   a refusal otherwise.
+3. `705J140.dat` / `705J141.dat` on the bootloader's list of known files.
+
+## What to test
+
+On the emulator (private instances only):
+
+1. ICOM J 1.41 as the running firmware, today's package A in its SD updater: expect the refusal of section 2 and an
+   unchanged flash.
+2. The same with a J-keyed package A: expect the untagged path, 33 blocks, our bootloader starting.
+3. A package A with key `7UY80CILDA8G3JO2` on ICOM E 1.41 and J 1.41: accepted by both? (code says yes).
+4. Restore ICOM with `705J141.dat` on a J-keyed bootloader, real run: flash equals the J end state; start ICOM J
+   with (a) our sub-CPU firmware, (b) ICOM's E sub-CPU image, and record what it does.
+
+With the owner of a J radio (read-only first, no install):
+
+1. Version screen: main and sub-CPU version texts (expected `1.41` and a sub-CPU text containing `J`).
+2. The three diode-matrix bytes (CI-V 1A D5 on stock, or a photo of D921-D944).
+3. If possible an SWD dump of the sub-CPU flash (64 KiB): answers the boot-block question and gives the image a
+   restore needs.
+4. A full dump of the main flash and of the EEPROM before anything is written.
+
+## Limits of this analysis
+
+- All statements about the J updater come from static comparison with the E code; the J firmware was not run.
+- The J sub-CPU binary and the J hardware are unknown to us; the service manual at hand covers USA and EUR only.
+- Licensing / type-approval questions of running other firmware on a Japanese radio were not examined.
