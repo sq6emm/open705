@@ -69,6 +69,7 @@ static void cmd_help(void)
     dprintf("  cw on|off|status|text|adc|save|load | mode|wpm|weight|ratio|reverse|mem|debounce|pitch|level|echo|boot ...   KEY jack keyer, PRACTICE side tone only (type cw; docs/CW_KEYER.md)");
     dprintf("  touch log on|off   raw touch at 25 Hz: pen, x y, raw X Y, z1 z2 if the controller answers (else \"no Z\")");
     dprintf("  ui list | reload | check <file> | export | screen <NAME> | theme <NAME>   RADIO's screens from layout files (docs/UI_LAYOUT_FORMAT.md)");
+    dprintf("  ref [duty 0..511 | off | stock]   the TCXO trim REFV (P8_14 PWM1G): set up as stock whenever PWRS rises, from the calibration block (RAM only)");
     dprintf("  page [inputs|audio|radio|<n>] | log | logv on|off | ver | reboot (watchdog reset -> bootloader)");
 }
 
@@ -108,6 +109,7 @@ static void exec_line(char *line)
     }
     else if (rfp_cmd(line, arg)) { }
     else if (streq(line, "watch")) watch_cmd(arg);
+    else if (streq(line, "ref")) { void m_ref_cmd(char *a); m_ref_cmd(arg); }    /* 20261220v77: the TCXO trim REFV (m_ref.c) */
     else if (streq(line, "tx")) m_tx_cmd(arg);
     else if (streq(line, "tx-arm")) {
         if (streq(arg, TX_PHRASE)) { tx_armed = 1; rprintf("TX ARMED from the console: group tx may run (transmitter on a dummy load or emulator, as typed)"); }

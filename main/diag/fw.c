@@ -61,6 +61,7 @@ int rails_get(void)
         pwrs_refs = 1;
         log_printf("rails: PWRS on (stock idle pin set, watchdog guard running)");
         wait_ms(60);                         /* regulators settle; nothing documented asks for more */
+        { void diag_ref_rails_on(void); diag_ref_rails_on(); }   /* 20261220v77: REFV trim as stock (m_ref.c; released by rails_pwrs_off) */
         return 1;
     }
     pwrs_refs++;

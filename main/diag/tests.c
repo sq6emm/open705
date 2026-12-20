@@ -76,7 +76,7 @@ const char *const unknown_list[] = {
     "SCEN P1_7 real function",
     "MD_BOOT2 P7_0 strap",
     "USB_INT P5_10 of the charger detector (never read by stock)",
-    "reference trim REFV P8_14 (left at its reset state: a test would detune the reference)",
+    "reference trim REFV P8_14: set up as stock whenever PWRS rises (m_ref.c, cal +0x118); its effect needs a frequency counter (`ref`)",
     "USB audio codec PCM2901 (host-side function, analogue only; no main-CPU access)",
 };
 const int n_unknown = sizeof unknown_list / sizeof unknown_list[0];

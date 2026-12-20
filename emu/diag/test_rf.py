@@ -107,6 +107,29 @@ def t_rfbus():
 
 
 @test
+def t_refv():
+    """20261220v77: the reference trim REFV as the product sets it (m_ref.c, main/drivers/refosc.c = stock FUN_2011b394): a PWRS test
+    (rfbus) sets P8_14 = PWM1G up once PWRS is on - the stock register order, PWCYR_1 0x1FF, duty 255 (the rig's EEPROM holds no
+    plausible calibration block: ICOM's ROM default) - and releases it (pin an input, counter stopped) before PWRS drops; `ref`
+    reports it, `ref duty 300` is kept for the next PWRS (RAM); the board's REFV policy (PWM1G only, only with PWRS) holds"""
+    s = new(); bad = []; b = s.board; w = b.pwm
+    r = s.run_test("rfbus")
+    ok(r[0] == "PASS", "rfbus: %s" % (r,), bad)
+    offs = [(o, v) for t, o, sz, v in w.log]
+    ok(offs[:6] == [(w.PWPR_1, 0), (w.PWCR_1, 0), (w.PWCYR_1, 0x1FF), (w.PWBFR_1G, 255), (w.R06, 0xF7), (w.PWCR_1, 0x08)], "set-up %s" % offs[:8], bad)
+    ok(offs[-1:] == [(w.PWCR_1, 0)] and b.gpio.driven(8, 14) is None and not b.pwrs_on, "release: %s pin %s" % (offs[-2:], b.gpio.driven(8, 14)), bad)
+    t = s.cmd("ref")
+    ok("off (PWRS off" in t and "duty 255/512" in t and "ROM default" in t, "ref: %r" % t[-400:], bad)
+    t = s.cmd("ref duty 300")
+    ok("bench" in t and "off (PWRS off" in t, "ref duty 300: %r" % t[-300:], bad)
+    r = s.run_test("rfbus")
+    ok(r[0] == "PASS" and (w.PWBFR_1G, 300) in [(o, v) for t_, o, sz, v in w.log[len(offs):]], "second rfbus with the bench duty: %s %s" % (r, w.log[len(offs):]), bad)
+    ok("ref: usage" in s.cmd("ref duty 600"), "ref duty 600 accepted", bad)
+    bad += s.problems()
+    return dict(passed=not bad, bad=bad, pwm=offs[:8])
+
+
+@test
 def t_rfbus_broken():
     """a bus line that does not follow its latch -> FAIL naming the line; SCTXS not low -> PWRS refused; no hang, bus left idle"""
     bad = []; res = {}

@@ -338,6 +338,14 @@ static void c_touch(void)
     for (uint32_t i = input_kh_n > 8 ? input_kh_n - 8 : 0; i < input_kh_n; i++)
         say("key: code %02x %s at %u ms", input_kh_code[i & 7u], input_kh_act[i & 7u] == 0 ? "PRESS" : input_kh_act[i & 7u] == 1 ? "HOLD" : "RELEASE", input_kh_ms[i & 7u]);
 }
+/* ---- 20261220v77: `ref duty|ppm|off|stock|trim` / `refosc` - the reference trim REFV (rtcore/ref.c) */
+static void ref_say(const char *a)
+{
+    static char d[900]; char *s0 = d;
+    extern int ref_console(const char *a, char *o, int cap);
+    ref_console(a, d, sizeof d);
+    for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; }
+}
 static void prompt(void) { out("fw> ", 4); }
 static void run(char *l)
 {
@@ -379,7 +387,8 @@ static void run(char *l)
     }
     else if (streq(l, "freq")) { char d[200]; rad_console_freq(a, d, sizeof d); say("%s", d); }   /* v23: tune as the UI does */
     else if (streq(l, "span")) { char d[240]; rad_console_span(a, d, sizeof d); say("%s", d); }   /* v24: the scope span as the SPAN key */
-    else if (streq(l, "ref")) { char d[120]; rad_console_ref(a, d, sizeof d); say("%s", d); }     /* v24: the scope REF offset */
+    else if ((streq(l, "ref") && *a >= 'a' && *a <= 'z') || streq(l, "refosc")) ref_say(a);  /* 20261220v77: the TCXO trim: ref duty|ppm|off|stock|trim */
+    else if (streq(l, "ref")) { char d[120]; rad_console_ref(a, d, sizeof d); say("%s", d); if (!*a) ref_say(""); }   /* v24: the scope REF offset; bare `ref`: + the TCXO trim */
     else if (streq(l, "vfo")) { char d[300]; vfo_describe(d, sizeof d); say("%s", d); }           /* 0.9: split / RIT / dTX / XFC (vfo.c) */
     else if (streq(l, "digi") || streq(l, "iq") || streq(l, "iqw") || streq(l, "datv") || streq(l, "utc")) {          /* M3: main/firmware/dg dg_console, rtcore/iq.c, rtcore/utc.c */
         static char d[2048]; char *s0 = d;
@@ -410,7 +419,7 @@ static void run(char *l)
     else if (streq(l, "dvdsp")) { static char d[2400]; char *s0 = d; dvdsp_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261219v02: the DV-DSP coprocessor (dvdsp.c) */
     else if (streq(l, "bt")) { char d[1600]; char *s0 = d; btsvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 BT: `bt status|on|off|discoverable` (RAM only, never the PIN) */
     else if (streq(l, "app") && (streq(a, "pause") || streq(a, "run"))) { app_paused = streq(a, "pause"); say("app: %s", app_paused ? "PAUSED (no events taken, nothing drawn)" : "running"); }
-    else if (streq(l, "help") || streq(l, "?")) { say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | vfo | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop] | spot [stat|send]   (service console)"); say("commands: state [save]   (20261218v25: the operating state kept over power-off)"); say("commands: dvdsp on [Mbit/s]|off|status|ping|bench [bytes] [n]|busy <ms>|sleep|wake|clock 98|196|rate N   (20261219v02: the DV-DSP coprocessor, phase 1)"); }
+    else if (streq(l, "help") || streq(l, "?")) { say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | vfo | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop] | spot [stat|send]   (service console)"); say("commands: state [save]   (20261218v25: the operating state kept over power-off)"); say("commands: ref duty 0..511|ppm <x>|off|stock|trim <n> (alias refosc; bare ref shows it too)   (20261220v77: the TCXO reference trim REFV, RAM only except trim)"); say("commands: dvdsp on [Mbit/s]|off|status|ping|bench [bytes] [n]|busy <ms>|sleep|wake|clock 98|196|rate N   (20261219v02: the DV-DSP coprocessor, phase 1)"); }
     else say("unknown command '%s' (help)", l);
     out("=DONE\r\n\r\n", 9);
     prompt();

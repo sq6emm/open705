@@ -122,10 +122,11 @@ Emulation: `emu/diag/test_subdiag.py` (main firmware against the real boot block
 EEPROM writes, charger writes, flash program/erase of any flash (except the sub-CPU application by `subflash`), SCTXS/TRAS high or DMSTB/DPSTB driven
 LOW outside group tx (0.6: both are held HIGH = inactive while the receive path has RESL high), ESTA low, RESL high outside
 group tx and the receive path, a DAC word outside group tx, sub-CPU frames outside the allow-list
-(`main/drivers/subcpu.c`), HIZS / SCRES (except inside `subflash`) / MD_BOOT2 / REFV / WLAN-flash pins. The harness flags each as a violation.
+(`main/drivers/subcpu.c`), HIZS / SCRES (except inside `subflash`) / MD_BOOT2 / WLAN-flash pins, REFV other than as PWM1G while PWRS is on (20261220v77: `m_ref.c` sets the
+stock reference trim whenever PWRS rises, `ref` on the console). The harness flags each as a violation.
 
 ### UNKNOWN - not tested (listed after every `run all`)
-fan/thermal actuator, fuel gauge (BAT_TX/RX), HIZS, PSVS, SCEN, MD_BOOT2, USB_INT, REFV trim, PCM2901.
+fan/thermal actuator, fuel gauge (BAT_TX/RX), HIZS, PSVS, SCEN, MD_BOOT2, USB_INT, REFV trim (set, its effect not measured), PCM2901.
 (Closed 2026-12-08, `sub/PARITY.md`: sub-CPU report bytes 0x0F-0x1E are always zero in ICOM's application
 (0x0800328C); command bytes 0x16-0x19 do not exist - its command struct is 22 bytes and a higher offset drops the frame.)
 

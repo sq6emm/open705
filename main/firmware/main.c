@@ -77,6 +77,7 @@ void fw_entry(uint32_t r0)
     { extern void spot_cfg_load(void); spot_cfg_load(); } /* 20261218: MENU > Spots (mycall / mygrid / pskrep / wsprnet) */
     tx_send_load();                                     /* 20261218v29: MENU > Receiver SEND output / input / TX delay (rtcore/tx.c) */
     tx_mic_load();                                      /* 20261219v15: the MIC gain slots per mode and source (rtcore/tx.c) */
+    { extern void ref_cfg_load(void); ref_cfg_load(); } /* 20261220v77: the user trim of the reference (reftrim, rtcore/ref.c) */
     app_splash(eepcfg_active() ? "settings: EEPROM block" : "settings: built-in defaults");
     rtcore_boot_event();
     rtcore_poll();
