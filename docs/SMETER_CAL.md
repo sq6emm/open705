@@ -60,3 +60,33 @@ The OFF values are left unchanged until the radio run (radio test plan, docs/STA
 row frequencies and on the whole MHz next to them (144.000, 432.000 ...), -73 / -93 dBm, `radio status` raw with the
 centred plan vs the v07 readings (ICOM plan); at x.500 MHz both plans put the IF at 38.85 MHz, so there the two must agree. A difference above 0.5 dB goes into the row's OFF.
 The emulator's receiver model (emu/diag/test_m_ifdsp.RxModel) has a flat IF: it shows no difference by construction.
+
+## Method (20261220: the reproducible pipeline, tools/smeter_fit.py)
+
+Data: HP 8642B sweeps with the bench script (tools/bench/smcal.py), one log line per point:
+`<f> USB <conf> ant <dBm> dBm (HP <set>): fw <dBm> dBm raw <raw> [PRE n ATT n]`, conf = off | pre | pre2 | att, plus
+`<f> USB <conf> ant off: ... raw <raw> (floor)` (the noise floor). 2026-12-20: out/smcal_v66_off.txt (PRE off, 33 frequencies) and
+out/smcal_v69_preatt.txt (P.AMP1 / P.AMP2 / ATT); copies for the test in emu/fw/fixtures/smcal/.
+
+1. **Fit** (`python3 tools/smeter_fit.py fit <logs>`, in the tools container): per frequency and configuration the points with raw
+   30..480; a straight line raw = slope x dBm + b; the top point dropped while it lies more than 1 dB below the line (compression),
+   the bottom point while it lies more than 1 dB above it (the noise floor lifts it - more with P.AMP); OFF = the mean of
+   dBm - raw / 5.175 over the kept points (the firmware's fixed slope; the fitted slopes are 5.13..5.20 /dB).
+2. **Deltas**: PRE = OFF(off) - OFF(pre), PRE2 = OFF(off) - OFF(pre2), ATT = OFF(att) - OFF(off). They need no absolute level, so they
+   are valid wherever the generator path is in doubt.
+3. **Rows** (`... table <logs> [--write]`): the RF front end's own row edges (rtcore/rfpath.c rows[].lo: BPF / LPF / path changes,
+   + 470 MHz; the 200..400 MHz receive gap gets no row); a front-end row with several measured frequencies is split at the geometric
+   mean of neighbours (row 0, 30 kHz..1.6 MHz, has the LF roll-off); a row takes its measured frequency's values (src MEAS), else
+   log-f interpolation between the nearest measured rows of the same path class - HF < 60, 4 m 60..74.8, 74.8..108, 108..137,
+   137..470 MHz (src INTERP); ATT = 0 from 74.8 MHz (no attenuator on V/UHF); neighbours equal in every column are merged.
+   **OFF of rows whose measured frequencies are >= 150 MHz keeps the 2026-12-09 direct calibration (src C1209)**: in the
+   2026-12-20 session the HP -> pad path read UHF low (432 MHz 17 dB below the 12-09 direct value, the same on every firmware / sub
+   version); `--uhf-new` takes the new values once a direct UHF sweep exists. PRE / PRE2 there are this session's (deltas).
+   The table goes into rtcore/rx.c (the RT-core's dBm) and app/meter.c (the MENU's view, "P1 / P2 / ATT") between the
+   SMCAL-BEGIN / SMCAL-END markers; struct { hi, off, pre, pre2, att (dB x 10), src }; P.AMP2 uses its own column.
+4. **Check** (`... check <logs>`): every point of each linear region through the table as the firmware computes (integer
+   raw x 10000 / 5175 + OFF - PRE(level) + ATT): max error per row, its worst frequency / configuration, and the "shape" error (the
+   level offset taken out). fw-rx smeter_rows does the same through the FIRMWARE's rx_smeter_dbm10 on the emulator and checks that
+   both tables are exactly what the generator makes from the fixtures. Target <= 1 dB on MEAS rows (2026-12-20: max 0.7 dB).
+
+To recalibrate: put the new logs into emu/fw/fixtures/smcal/ (gzip), `tools/smeter_fit.py table <fixtures> --write`, build, fw-rx.

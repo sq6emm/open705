@@ -50,7 +50,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BANDSEL, I_FINP, I_STACK,                                  /* I_STACK + band: read-only */
        I_XPROF = I_STACK + RAD_NBAND, I_XNAME, I_XIF, I_XRF, I_XLO, I_XERR, I_XTXD, I_XPWR, I_XTX, I_XSCREEN,   /* (20261218v30: IF + RF, no RF range; TX delay) */
        I_CALSRC, I_CAL,                                             /* I_CAL + row: read-only */
-       I_TIMEH = I_CAL + 16, I_TIMEM, I_FW, I_DSPRUN, I_DSPIMG, I_FPGAIMG, I_SAVE,
+       I_TIMEH = I_CAL + 48, I_TIMEM, I_FW, I_DSPRUN, I_DSPIMG, I_FPGAIMG, I_SAVE,
        I_DIAGPG, I_TLOG, I_UIRELOAD, I_UIEXPORT, I_UIERR,
        I_CWPRAC, I_CWMODE, I_CWWPM, I_CWWT, I_CWRATIO, I_CWREV, I_CWPITCH, I_CWLVL, I_CWTONE, I_BOOTMENU, I_RESTORE, I_APIV, I_WIDESPAN, I_3DROWS, I_3DDEPTH, I_3DAMP,
        I_TXEN, I_TXPWR, I_TXTMO, I_CWBKIN, I_MICG, I_TXBW,
@@ -68,7 +68,7 @@ struct item { uint8_t g, kind; uint16_t id; const char *name, *key; };
 static struct item it[I_NITEMS]; static int n_it;
 static void add(int g, int kind, int id, const char *name, const char *key) { if (n_it < I_NITEMS) { it[n_it].g = (uint8_t)g; it[n_it].kind = (uint8_t)kind; it[n_it].id = (uint16_t)id; it[n_it].name = name; it[n_it].key = key; n_it++; } }
 static const char *const band_label[RAD_NBAND] = { "630m", "160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "4m", "2m", "70cm" };
-static char cal_name[16][12];
+static char cal_name[48][12];   /* (20261220: up to 48 S-meter rows) */
 static void build(void)
 {
     if (n_it) return;
@@ -112,9 +112,9 @@ static void build(void)
     add(G_XVTR, K_NUM, I_XTXD, "TX delay (ms)", "xvtr"); add(G_XVTR, K_NUM, I_XPWR, "Power limit (mW)", "xvtr"); add(G_XVTR, K_RO, I_XTX, "Transmit", 0);
     add(G_XVTR, K_ACT, I_XSCREEN, "Profile screen", 0);
     add(G_CAL, K_RO, I_CALSRC, "S-meter table", 0);
-    for (int r = 0; r < smeter_cal_rows() && r < 16; r++) {
-        uint32_t hi; int off, pre, att;
-        smeter_cal_get(r, &hi, &off, &pre, &att);
+    for (int r = 0; r < smeter_cal_rows() && r < 48; r++) {
+        uint32_t hi; int off, pre, pre2, att;
+        smeter_cal_get(r, &hi, &off, &pre, &pre2, &att);
         if (hi == 0xFFFFFFFFu) snprintf_(cal_name[r], sizeof cal_name[r], "above");
         else if (hi < 1000000u) snprintf_(cal_name[r], sizeof cal_name[r], "<= %u kHz", hi / 1000u);
         else if (hi % 1000000u) snprintf_(cal_name[r], sizeof cal_name[r], "<= %u.%u MHz", hi / 1000000u, hi / 100000u % 10u);
@@ -833,11 +833,12 @@ static void ro_text(int id, char *o, int cap)
         }
         return;
     }
-    if (id >= I_CAL && id < I_CAL + 16) {
-        uint32_t hi; int off, pre, att;
-        if (smeter_cal_get(id - I_CAL, &hi, &off, &pre, &att)) { o[0] = 0; return; }
-        snprintf_(o, cap, "%s%d.%d PRE %s%d.%d ATT %d.%d dB", off < 0 ? "-" : "", (off < 0 ? -off : off) / 10, (off < 0 ? -off : off) % 10,
-                  pre < 0 ? "-" : "+", (pre < 0 ? -pre : pre) / 10, (pre < 0 ? -pre : pre) % 10, att / 10, att % 10);
+    if (id >= I_CAL && id < I_CAL + 48) {
+        uint32_t hi; int off, pre, pre2, att;
+        if (smeter_cal_get(id - I_CAL, &hi, &off, &pre, &pre2, &att)) { o[0] = 0; return; }
+        snprintf_(o, cap, "%s%d.%d P1 %s%d.%d P2 %s%d.%d ATT %d.%d", off < 0 ? "-" : "", (off < 0 ? -off : off) / 10, (off < 0 ? -off : off) % 10,
+                  pre < 0 ? "-" : "+", (pre < 0 ? -pre : pre) / 10, (pre < 0 ? -pre : pre) % 10,
+                  pre2 < 0 ? "-" : "+", (pre2 < 0 ? -pre2 : pre2) / 10, (pre2 < 0 ? -pre2 : pre2) % 10, att / 10, att % 10);
         return;
     }
     switch (id) {

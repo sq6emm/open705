@@ -72,27 +72,56 @@ int32_t meter_pos(int meter, int32_t v)
 /* ---- S-meter calibration (docs/SMETER_CAL.md): rows by upper frequency edge; OFF dBm (PRE off), PRE dB (the reading rises by
  * it with the pre-amplifier on), ATT dB (the reading falls by it with the attenuator on; 0 = no attenuator on V/UHF), x 10.
  * 18 / 24.9 MHz were not measured: the 17-24 / 24-30 MHz rows (neighbours) apply. */
-static const struct { uint32_t hi; int16_t off, pre, att; } smcal[] = {
-    {    100000u, -1038,  -27, 191 },          /* 70 kHz */
-    {    300000u, -1105,   66, 197 },          /* 137.5 kHz */
-    {   1000000u, -1121,  108, 197 },          /* 475 kHz */
-    {   2500000u, -1124,  108, 197 },          /* 1.84 MHz */
-    {   5000000u, -1123,  108, 201 },          /* 3.6 MHz (-112.25) */
-    {   8500000u, -1110,  112, 201 },          /* 7.074 MHz */
-    {  12000000u, -1121,  106, 197 },          /* 10.136 MHz */
-    {  17000000u, -1114,  104, 199 },          /* 14.074 MHz (-111.36) */
-    {  24000000u, -1108,  108, 203 },          /* 21.074 MHz */
-    {  30000000u, -1090,  122, 201 },          /* 28.074 MHz */
-    {  60000000u, -1097,  118, 201 },          /* 50.313 MHz */
-    { 100000000u, -1015,  104, 195 },          /* 70.154 MHz */
-    { 300000000u, -1239,  131,   0 },          /* 144.174 MHz */
-    { 0xFFFFFFFFu, -1191, 155,   0 },          /* 432.174 MHz */
+enum { SMC_MEAS, SMC_INTERP, SMC_C1209 };
+static const struct { uint32_t hi; int16_t off, pre, pre2, att; uint8_t src; } smcal[] = {   /* (20261220: the RT-core's table, rtcore/rx.c, the same generator) */
+    /* SMCAL-BEGIN (tools/smeter_fit.py table) */
+    {      98107u, -1035,  -31,  -20,  191, SMC_MEAS },   /* 0.03-0.09811 MHz: 0.07 MHz */
+    {     165831u, -1097,   65,   93,  194, SMC_MEAS },   /* 0.09811-0.1658 MHz: 0.1375 MHz */
+    {     308220u, -1111,   89,  119,  194, SMC_MEAS },   /* 0.1658-0.3082 MHz: 0.2 MHz */
+    {     689202u, -1111,  110,  152,  194, SMC_MEAS },   /* 0.3082-0.6892 MHz: 0.475 MHz */
+    {    1600000u, -1112,  110,  156,  204, SMC_MEAS },   /* 0.6892-1.6 MHz: 1 MHz */
+    {    2000000u, -1114,  109,  155,  195, SMC_MEAS },   /* 1.6-2 MHz: 1.84 MHz */
+    {    3400000u, -1113,  110,  156,  198, SMC_INTERP },   /* 2-3.4 MHz: no point (OFF interp) */
+    {    4700000u, -1112,  110,  157,  200, SMC_MEAS },   /* 3.4-4.7 MHz: 3.6 MHz */
+    {    6000000u, -1119,  109,  153,  202, SMC_MEAS },   /* 4.7-6 MHz: 5.357 MHz */
+    {    6900000u, -1107,  111,  155,  200, SMC_INTERP },   /* 6-6.9 MHz: no point (OFF interp) */
+    {    7300001u, -1101,  112,  156,  199, SMC_MEAS },   /* 6.9-7.3 MHz: 7.074 MHz */
+    {    8000000u, -1103,  111,  154,  199, SMC_INTERP },   /* 7.3-8 MHz: no point (OFF interp) */
+    {   11000000u, -1112,  106,  150,  199, SMC_MEAS },   /* 8-11 MHz: 10.136 MHz */
+    {   13900000u, -1108,  106,  151,  197, SMC_INTERP },   /* 11-13.9 MHz: no point (OFF interp) */
+    {   14350001u, -1105,  105,  151,  196, SMC_MEAS },   /* 13.9-14.35 MHz: 14.074 MHz */
+    {   15000000u, -1106,  106,  152,  197, SMC_INTERP },   /* 14.35-15 MHz: no point (OFF interp) */
+    {   20000000u, -1113,  110,  157,  201, SMC_MEAS },   /* 15-20 MHz: 18.1 MHz */
+    {   20900000u, -1102,  109,  154,  201, SMC_INTERP },   /* 20-20.9 MHz: no point (OFF interp) */
+    {   21450001u, -1099,  109,  153,  201, SMC_MEAS },   /* 20.9-21.45 MHz: 21.074 MHz */
+    {   22000000u, -1099,  109,  153,  201, SMC_INTERP },   /* 21.45-22 MHz: no point (OFF interp) */
+    {   25000000u, -1099,  110,  155,  201, SMC_MEAS },   /* 22-25 MHz: 24.915 MHz */
+    {   26000000u, -1088,  117,  162,  201, SMC_INTERP },   /* 25-26 MHz: no point (OFF interp) */
+    {   27017105u, -1079,  123,  168,  200, SMC_MEAS },   /* 26-27.02 MHz: 26 MHz */
+    {   30000000u, -1080,  122,  167,  201, SMC_MEAS },   /* 27.02-30 MHz: 28.074 MHz */
+    {   33000000u, -1081,  121,  166,  201, SMC_INTERP },   /* 30-33 MHz: no point (OFF interp) */
+    {   40000000u, -1083,  120,  165,  201, SMC_INTERP },   /* 33-40 MHz: no point (OFF interp) */
+    {   45000000u, -1084,  119,  164,  201, SMC_INTERP },   /* 40-45 MHz: no point (OFF interp) */
+    {   50000000u, -1085,  118,  163,  201, SMC_INTERP },   /* 45-50 MHz: no point (OFF interp) */
+    {   52123910u, -1086,  118,  162,  200, SMC_MEAS },   /* 50-52.12 MHz: 50.313 MHz */
+    {   60000000u, -1085,  116,  163,  201, SMC_MEAS },   /* 52.12-60 MHz: 54 MHz */
+    {   64878655u, -1053,  103,  151,  198, SMC_MEAS },   /* 60-64.88 MHz: 60 MHz */
+    {   72051342u, -1005,  104,  152,  195, SMC_MEAS },   /* 64.88-72.05 MHz: 70.154 MHz */
+    {   74800000u,  -982,  135,  182,  213, SMC_MEAS },   /* 72.05-74.8 MHz: 74 MHz */
+    {   93808315u, -1229,  133,  133,    0, SMC_MEAS },   /* 74.8-93.81 MHz: 88 MHz */
+    {  108000000u, -1239,  127,  127,    0, SMC_MEAS },   /* 93.81-108 MHz: 100 MHz */
+    {  137000000u, -1220,  133,  127,    0, SMC_MEAS },   /* 108-137 MHz: 118 MHz */
+    {  140541232u, -1230,  133,  127,    0, SMC_MEAS },   /* 137-140.5 MHz: 137 MHz */
+    {  149489029u, -1229,  133,  127,    0, SMC_MEAS },   /* 140.5-149.5 MHz: 144.174 MHz */
+    {  200000000u, -1239,  133,  127,    0, SMC_C1209 },   /* 149.5-200 MHz: 155 MHz, 174 MHz, 199 MHz (OFF 1209) */
+    { 0xFFFFFFFFu, -1191,  133,  127,    0, SMC_C1209 },   /* 400-470 MHz: 400 MHz, 432.174 MHz, 440 MHz, 469 MHz (OFF 1209) */
+    /* SMCAL-END */
 };
 int smeter_cal_rows(void) { return (int)(sizeof smcal / sizeof smcal[0]); }
-int smeter_cal_get(int i, uint32_t *hi, int *off, int *pre, int *att)  /* the menu's read-only view */
+int smeter_cal_get(int i, uint32_t *hi, int *off, int *pre, int *pre2, int *att)  /* the menu's read-only view */
 {
     if (i < 0 || i >= smeter_cal_rows()) return -1;
-    *hi = smcal[i].hi; *off = smcal[i].off; *pre = smcal[i].pre; *att = smcal[i].att;
+    *hi = smcal[i].hi; *off = smcal[i].off; *pre = smcal[i].pre; *pre2 = smcal[i].pre2; *att = smcal[i].att;
     return 0;
 }
 int smeter_row(uint32_t hz)
@@ -105,7 +134,7 @@ int smeter_dbm10(uint32_t hz, unsigned raw, int pre, int att, int *floor)
 {
     int r = smeter_row(hz), fl = raw < SM_FLOOR_RAW;
     int d = (int)((fl ? SM_FLOOR_RAW : raw) * 10000u / 5175u) + smcal[r].off;    /* raw / 5.175 dB, in tenths */
-    if (pre) d -= smcal[r].pre;
+    if (pre) d -= pre == 2 ? smcal[r].pre2 : smcal[r].pre;
     if (att) d += smcal[r].att;
     if (floor) *floor = fl;
     return d;

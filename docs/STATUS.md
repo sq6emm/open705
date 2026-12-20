@@ -3806,3 +3806,19 @@ other agent's; this goes into the next image).
   still toggles off / P.AMP1 (P.AMP2 from CI-V 16 02 02 or the API).
 - fw-civ rxctl: + the application follows 14 01 / 02 / 03 (rad_af 77, rad_rf 128, rad_sql 10, then 0) and rfp_preamp() follows 16 02.
 - .fwm 2544913 B. Suites on 20261220v71: the whole fw group green (32 suites: civ 18/18, rx 19/19, input 13/13, state 7/7, api 8/8, ui 14/14, ext 8/8, boot 11/11, console 7/7, settings 13/13, tx 58/58, wlan 22/22, bt 22/22, usb2 4/4, noicom 5/5, digi 35/35, fdv 13/13, time 10/10, aprs 10/10, mod 9/9, datv 8/8, iqw 14/14, apath 4/4, rds 2/2, iq 10/10, dec 13/13, dec3 6/6, jtty 3/3, dvdsp, dvsim, platform 3/3, aprs-host).
+
+## 2026-12-20: fw 20261220v72 (BRANCH int-smcal, not on main): the S-meter calibration pipeline (tools/smeter_fit.py)
+
+- docs/SMETER_CAL.md "Method": fits per frequency / configuration (raw 30..480, the compressed top and the floor-lifted bottom
+  dropped, OFF at the fixed slope 5.175), PRE / PRE2 / ATT as differences, rows from rfpath.c's front-end edges split at the measured
+  frequencies, log-f interpolation within a path class, OFF >= 150 MHz kept at the 2026-12-09 values (C1209; the HP->pad path read UHF
+  low in this session), the table written into rtcore/rx.c + app/meter.c (struct { hi, off, pre, pre2, att, src }), the replay check.
+- Firmware: P.AMP2 has its own column (rx_smeter_dbm10 takes the P.AMP level); 40 rows (PAVG offsets and the MENU sized for 48).
+  MENU > Calibration shows "OFF P1 P2 ATT" per row.
+- Data so far: out/smcal_v66_off.txt (complete), out/smcal_v69_preatt.txt (P.AMP / ATT, V/UHF still running) - fixtures in
+  emu/fw/fixtures/smcal/. Replay through the firmware: max 0.7 dB on the measured rows. 7.074 MHz reads 0.9 dB higher than the 12-09
+  table (S9+11 -> S9+12 in fw-ui; goldens main / main_night / popup_af / analog / dual / main_10ghz / main_999ghz / mpop_main /
+  scope_2d / scope_3d / scope_3d_multi regenerated - the S-meter text / needle only).
+- Tests: fw-rx 20/20 (smeter from the generated table, smeter_pavg / smeter_pavg_vhf with the table's OFF, NEW smeter_rows), fw-ui 14/14,
+  fw-input 13/13, fw-civ 18/18, fw-state 7/7, fw-api 8/8, fw-boot 11/11, fw-settings 13/13, fw-ext 8/8.
+- Waiting for the final data from the coordinator: then `tools/smeter_fit.py table <fixtures> --write`, rebuild, fw-rx / fw-ui, merge.
