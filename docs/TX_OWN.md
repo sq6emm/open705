@@ -378,6 +378,46 @@ SM: **the 4 m band-table row is correct; nothing changed.** The sub-CPU selects 
 2. **4 m: no table change.** Expect ~0.1-0.5 W; before treating 4 m as a usable band, dump the group-2 calibration bytes
    (5.3) and, if they are defaults, align group 2 (drive / power points) on the Siglent - a separate, owner-approved task.
 
+### 5.5 4 m: the cause - group 2's PA bias was never aligned (20261220v68)
+
+Radio 2026-12-20, fw v66, TUNE `tx power 10`, Siglent via 50 dB: 0.475 MHz 0.93 W, 7.074 0.77, 50.1 0.73, **70.2 0.02 W (-16 dB)**,
+144.0 0.56, 432 0.65 W.
+
+Ruled out (fw-tx/4m_drive prints the words of 50.1 and 70.2 MHz side by side):
+- Band table / filters: row 24 equals ICOM's trace at 70.2 MHz (test_m_tx STOCK_TRACE). PA low pass L7 "50M/70M(33~75MHz)" [SM p.92];
+  receive / transmit band pass B8 "60.00~74.79M" (a high pass with IF traps) [SM p.91]; exciter "LPF fc=75MHz (25~75MHz TX)" [SM p.76].
+- LO filter: rows 21..24 leave LOF1S..3S low. IC221 (CTL3 = LOF3S, CTL2 = LOF2S, CTL1 grounded) and IC271 (CTL1 = LOF1S, CTL2 = LOF3S,
+  CTL3 = LOF2S), both NJG1667, mirror each other's ports [SM p.90]: with one truth table (CTL1,2,3) 010 -> P4, 001 -> P2 the 25..40 MHz
+  state (LOF2S) reaches L261 82 nH / L262 100 nH at both switches and the 75..225 MHz state (LOF3S) L241 18 nH / L242 27 nH at both;
+  000 -> P3 is L251 56 nH / L252 68 nH at both, the "fc=113.85MHz" low pass [SM p.76]. A ladder model of the
+  L251 filter passes 0.0..-0.3 dB from 60 to 125 MHz: the 109.05 MHz LO of 70.2 MHz (centred plan; ICOM's 109.35) is well inside.
+  IC221 CTL1 is grounded; UNLK goes to the LO amplifier IC211 ON/OFF, not to the switch.
+- IF plan: the 2026-12-07 run (ICOM's sub-CPU, ICOM's LO plan) had the same roll-off (60 / 65 / 70.2 MHz -3.7 / -5.4 / -10.3 dB on
+  the analyzer against 50..54 MHz, same words over the row).
+- POCV, TRAPV, the IF-DSP words: equal on both frequencies.
+
+The cause: ICOM's factory alignment offers "Touch [v] to skip the adjustment" for every 70M item and only for those - 70M FINAL ID SET,
+FINAL IDV, DRIVER IDV [SM p.23]; 70M TX POWER SET, TX Total Gain, Power MIN..TUNE, AM Ratio, ALC, Drive [SM p.27]. On a version without
+4 m (this radio: EUR plan, 4 m TX opened by txcode 1, 705-qemu region_diodes.md) they are skipped, so cal group 2 keeps ICOM's ROM
+default. For the bias that is **FIDV = DIDV = 0** (cal +0x126 / +0x12B; ROM block `cal_default` +0x124..0x12D all 0): the PA final Q945
+and the driver Q931 (bias IC916, FIDV / DIDV from IC131 [SM p.76]) get no gate bias at 60..74.8 MHz, where every aligned group has its
+idling current (DRIVER IDV "EA", FINAL IDV reference + 60 mA [SM p.23]). Two class-C stages give little gain at a low drive, so the APC
+(POCV vs the forward coupler L781 after the low pass [SM p.77 IC1051, p.92]) never reaches its target: DRIV-limited. That fits the
+measurements: the deficit is largest at the lowest power (70.2 MHz: -12 dB at 25 % on 2026-12-13, -16 dB at 10 % now). The emulator
+shows the words: with a EUR-like block (groups 0/1/3/4 biased, group 2 ROM default) v66 sends FIDV / DIDV 90 / 232 at 50.1 MHz and
+**0 / 0 at 70.2 MHz**. Group 2's drive bytes (37 61 99), Po points and power curve are also the ROM default.
+
+v68: with group 2's FIDV / DIDV at the ROM default and group 1's aligned, band row 24 uses group 1's bias (`bias4m`, default on; the
+same two transistors, the idling current this radio was aligned for at 50 MHz). Nothing else changes, no other band changes. Console
+(RAM only): `tx cal` (the block's transmit bytes per group, read only, each marked ROM default / aligned), `tx bias4m on|off` (A / B),
+`tx drv4m <0..100>` (DRIV counts added in row 24 if the drive is still short; default 0). Not done: a frequency-dependent drive table
+- the 2026-12-07 roll-off over 60..70 MHz was measured with no bias and says nothing about the biased PA.
+
+To measure: `tx cal` first (expect g2 FIDV / DIDV 0 / 0 "ROM default: never aligned"; if group 2 is aligned, v68 changes nothing and
+the cause is elsewhere). Then 70.2 MHz TUNE `tx power 10`: `tx bias4m off` (= v66, ~0.02 W) against `tx bias4m on`; Id idle in TX
+(the log's `tx status`) should rise to about the 50 MHz value. Then 25 / 50 / 100 % and 60.0 / 65.0 / 70.2 / 74.0 MHz; if the power is
+still short, `tx drv4m 10 / 20 / 30` and report the numbers for a fixed table.
+
 ## 6. v17: tone key and mic monitor split (2026-12-13)
 
 - `tx key <s> tone`: 7E 02 03 00 (23O's internal 1 kHz test tone) is sent in place of 7E 02 00 00 before the mode words, so
