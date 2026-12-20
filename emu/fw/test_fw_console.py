@@ -113,6 +113,38 @@ def t_span_ref():
 
 
 @test
+def t_refosc():
+    """20261220v78, the reference trim REFV on the console (rtcore/ref.c): bare `ref` = the scope REF line + the TCXO trim (duty 255 =
+    ICOM's ROM default here: the rig's EEPROM pattern is no plausible calibration block); `ref duty 300` -> PWBFR_1G 300 at once (RAM);
+    `ref ppm 1.0` = stock duty + 56 steps (18 ppb/step, measured 2026-12-20); `ref off` releases REFV (P8_14 an input), `ref stock` sets it up again with
+    255; `ref trim 5` stores reftrim=5 in block S and drives 260; `ref duty 512` / `ref ppm x` refused; `ref 31` is still the scope's"""
+    s = rxrig.session(); bad = []; res = {}; w = s.board.pwm; g = s.board.gpio
+    connect(s)
+    def c(line): res[line] = cmd(s, line); return res[line]
+    c("ref")
+    ok("ref: 0 dB" in res["ref"] or "ref: +0 dB" in res["ref"] or "REF offset" in res["ref"], "scope line %r" % res["ref"][-600:], bad)
+    ok("refosc: REFV (P8_14 PWM1G -> TCXO VCONT) DRIVEN, duty 255/512" in res["ref"] and "source ROM default" in res["ref"] and w.duty() == 255, "ref %r duty %d" % (res["ref"][-600:], w.duty()), bad)
+    c("ref duty 300")
+    ok(w.duty() == 300 and w.running() and "duty 300/512" in res["ref duty 300"] and "bench" in res["ref duty 300"], "ref duty 300: %r PWBFR %d" % (res["ref duty 300"][-400:], w.duty()), bad)
+    c("ref ppm 1.0")
+    ok(w.duty() == 311, "ref ppm 1.0: PWBFR %d %r" % (w.duty(), res["ref ppm 1.0"][-300:]), bad)
+    c("ref off")
+    ok(g.driven(8, 14) is None and not w.running() and "off (bench" in res["ref off"], "ref off: pin %s %r" % (g.driven(8, 14), res["ref off"][-300:]), bad)
+    c("ref stock")
+    ok(g.driven(8, 14) == "alt" and g.fn(8, 14) == 6 and w.running() and w.duty() == 255 and "source ROM default" in res["ref stock"], "ref stock: pin %s PWBFR %d" % (g.driven(8, 14), w.duty()), bad)
+    c("ref trim 5")
+    ok(w.duty() == 260 and "reftrim=5" in res["ref trim 5"] and "reftrim=+5" in res["ref trim 5"], "ref trim 5: PWBFR %d %r" % (w.duty(), res["ref trim 5"][-500:]), bad)
+    for bad_line in ("ref duty 512", "ref ppm x", "ref trim 101", "ref frob"): c(bad_line)
+    ok(all("refosc: usage" in res[x] for x in ("ref duty 512", "ref ppm x", "ref trim 101", "ref frob")) and w.duty() == 260, "refusals %r" % [res[x][-120:] for x in ("ref duty 512", "ref ppm x", "ref trim 101", "ref frob")], bad)
+    c("ref 31"); c("refosc")
+    ok("ref: usage" in res["ref 31"] and "refosc: REFV" in res["refosc"], "ref 31 %r refosc %r" % (res["ref 31"][-200:], res["refosc"][-200:]), bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    tb.eeprom_ok(s, bad)
+    ok(not s.board.sub.txs and not s.board.tx_seen, "transmit seen", bad)
+    return dict(passed=not bad, bad=bad, ref=res["ref"].splitlines()[-6:])
+
+
+@test
 def t_screenshot():
     """`screenshot usb` = diag's m_shot protocol: tools/screenshot705.py decodes it (length + CRC-32 checked), a 480 x 272 BMP whose
     pixels are the front buffer's (RGB565 -> 24 bit as m_shot); `screenshot info` names the plane; `shot` is an alias"""

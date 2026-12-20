@@ -245,7 +245,9 @@ def t_a_nack():
     b.kx.present = False
     for n in I2C:
         res[n] = s.run_test(n); ok(res[n][0] == "FAIL" and "no ACK" in res[n][1], "%s: %s" % (n, res[n]), bad)
-    ok(b.riic[0].trace.count("NACK") == 4 and "NACK" in b.riic[1].trace, "NACKs seen by the model: %s" % b.riic[0].trace, bad)
+    # 4 = the eeprom test's four chips; + 1 (20261220v78): the calibration block read (READ ONLY, m_ref.c via mtx_cal_get) when the
+    # accel test raises PWRS - the reference trim REFV is set up from its +0x118 word (not readable here: ICOM's ROM default)
+    ok(b.riic[0].trace.count("NACK") == 5 and "NACK" in b.riic[1].trace, "NACKs seen by the model: %s" % b.riic[0].trace, bad)
     for ch in (0, 1): b.riic[ch].ee_busy_until = 0.0
     b.kx.present = True
     values(run(s, I2C, bad), bad)

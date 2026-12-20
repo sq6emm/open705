@@ -212,3 +212,41 @@ class Mtu2:
                     self.regs[off] = v & (0x7F if off == c[0] and n in (1, 2) else 0xFF)
                     return
             self.regs[off:off + size] = (v & ((1 << 8 * size) - 1)).to_bytes(size, 'little')
+
+
+class Pwm:
+    """PWM timer of the RZ/A1H as far as the stock reference trim uses it (RE notes: docs/STATUS.md "REFV reference trim", docs/HW_INVENTORY.md): main FUN_2011b394 (705 1.41)
+    programs channel 1 for REFV = P8_14 alternative function 6 = PWM1G -> R411 18k -> VCONT of the 64.512 MHz TCXO X411 (SM p.82).
+    Register image 0xFCFF5000..0xFCFF50FF, 16-bit registers little endian. Offsets stock writes: +0xE0 PWCR_1 (byte; bit 3 =
+    counter start), +0xE4 PWPR_1 (byte, 0), +0xE6 PWCYR_1 (u16, period = PWCYR + 1 = 512 counts), +0xEE PWBFR_1G (u16, the duty),
+    +0x06 (byte, 0xF7; not identified in our notes). Module stop: STBCR3 (0xFCFE0420) bit 0, cleared by stock before the first
+    access; an access while the module is stopped is a violation (on the chip the write is lost). `log` = (t, offset, size, value)."""
+    BASE, SIZE = 0xFCFF5000, 0x100
+    PWCR_1, PWPR_1, PWCYR_1, PWBFR_1G, R06 = 0xE0, 0xE4, 0xE6, 0xEE, 0x06
+
+    def __init__(self, board):
+        self.b = board
+        self.regs = bytearray(self.SIZE)
+        self.log = []
+
+    def _stopped(self, what):
+        if self.b.cpg_stopped(0xFCFE0420, 0):
+            self.b.violation("PWM timer %s while its module is stopped (STBCR3 bit 0 set)" % what)
+            return True
+        return False
+
+    def read(self, a, size):
+        off = a - self.BASE
+        if self._stopped("read %03x" % off): return 0
+        return int.from_bytes(self.regs[off:off + size], 'little')
+
+    def write(self, a, size, v):
+        off = a - self.BASE
+        if self._stopped("write %03x = %x" % (off, v)): return
+        self.regs[off:off + size] = (v & ((1 << 8 * size) - 1)).to_bytes(size, 'little')
+        self.log.append((self.b.t(), off, size, v))
+
+    def u16(self, off): return self.regs[off] | self.regs[off + 1] << 8
+    def running(self): return bool(self.regs[self.PWCR_1] & 0x08)
+    def duty(self): return self.u16(self.PWBFR_1G)
+    def period(self): return self.u16(self.PWCYR_1) + 1

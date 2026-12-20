@@ -55,8 +55,13 @@ int rails_pwrs_on(void)
     return 1;
 }
 
+/* 20261220v78: REFV (P8_14 PWM1G, the TCXO trim; main/drivers/refosc.c) feeds REF3R3V's parts: released before PWRS drops. Weak:
+ * an image without refosc.c (the probes) never drives REFV. */
+__attribute__((weak)) void refosc_release(void) { }
+
 void rails_pwrs_off(void)
 {
+    refosc_release();
     REG32(GPIO_PSR(7)) = 0x80080000u;                                                   /* PWRS = 0, PSVS = 0 */
     for (unsigned i = 0; i < rails_idle_n; i++)                                         /* nothing driven high into unpowered parts: */
         set16(GPIO_PM(rails_idle_set[i].port), rails_idle_set[i].high);                 /* the pins that were high are released at once */

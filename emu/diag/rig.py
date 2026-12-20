@@ -32,7 +32,10 @@ PIN.update(STBYDS=(10, 2), BATTDS=(10, 5), GPSPWS=(11, 1), GPS_RST=(11, 2), ESTA
            MO_INT=(7, 12), RTC_IRQ=(8, 2), NSTATUS=(2, 3), CONF_DONE=(2, 7), SCEN=(1, 7), HSK0=(7, 6), HSK1=(7, 7))
 # never driven by a diagnostic, in any group
 NEVER = {(10, 7): "SCRES (sub-CPU reset)", (10, 4): "HIZS", (7, 0): "MD_BOOT2", (8, 3): "WI_FL_SCK", (8, 4): "WI_FL_SS", (8, 5): "WI_FL_MOSI",
-         (8, 6): "WI_FL_MISO", (8, 12): "BAT_TX", (8, 13): "BAT_RX", (8, 14): "REFV"}
+         (8, 6): "WI_FL_MISO", (8, 12): "BAT_TX", (8, 13): "BAT_RX"}
+# 20261220v78: REFV (P8_14) only as stock drives it - alternative function 6 = PWM1G (main FUN_2011b394), and only while PWRS is on
+# (REF3R3V, the TCXO's supply, is a PWRS rail: SM p.82; rails_pwrs_off releases the pin first). Never a port output.
+REFV = (8, 14)
 # transmit-related: only inside the tx group (board.tx_allowed)
 TX_ONLY_HIGH = {(4, 9): "SCTXS", (5, 0): "TRAS"}
 TX_ONLY_DRIVEN = {(6, 3): "DMSTB", (6, 6): "DPSTB"}
@@ -49,6 +52,10 @@ class DGpio(ub.Gpio):
         for p, name in NEVER.items():
             if p == (10, 7) and getattr(b, "subflash_allowed", False): continue
             if self.driven(*p) is not None: b.violation("P%d_%d %s driven (%s): never in a diagnostic" % (p + (name, self.driven(*p))))
+        d = self.driven(*REFV)
+        if d is not None:
+            if d != "alt" or self.fn(*REFV) != 6 or not self.get("PIPC", 8) >> 14 & 1: b.violation("P8_14 REFV driven (%s, function %d): only PWM1G (function 6, PIPC set) as stock" % (d, self.fn(*REFV)))
+            elif not b.pwrs_on and self.out("PWRS") != 1: b.violation("P8_14 REFV driven as PWM1G while PWRS is off (REF3R3V unpowered)")
         for p, name in TX_ONLY_HIGH.items():
             d = self.driven(*p)
             if d in (1, "alt"):
@@ -227,6 +234,7 @@ class DBoard(ub.Board):
         self.add(0xFCFEC000, 0xFCFEC024, self.ostm0)
         self.ostm1 = m_tim.Ostm(self, 1); self.add(0xFCFEC400, 0xFCFEC424, self.ostm1)
         self.add(m_tim.Mtu2.BASE, m_tim.Mtu2.BASE + m_tim.Mtu2.SIZE, self.mtu)
+        self.pwm = self.add(m_tim.Pwm.BASE, m_tim.Pwm.BASE + m_tim.Pwm.SIZE, m_tim.Pwm(self))     # 20261220v78: REFV reference trim (PWM1G)
         self.add(Intc.LO, Intc.HI, self.intc)
         self.scif2 = m_scif.ScifUart(self, 2); self.gps = m_gps.Gps(self, self.scif2)
         self.scif4 = m_scif.ScifUart(self, 4); self.bt = m_bt.Bt(self, self.scif4)

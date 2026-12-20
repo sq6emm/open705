@@ -107,6 +107,90 @@ def t_start_bootmute():
     return dict(passed=not bad, bad=bad, app=a)
 
 
+def rom_cal():
+    """ICOM's ROM default calibration block = main/firmware/rtcore/cal.c cal_default (0x194 bytes; as test_fw_tx.rom_cal)"""
+    src = open(os.path.join(ROOT, "main", "firmware", "rtcore", "cal.c")).read()
+    body = src[src.index("cal_default[CAL_SIZE] = {"):]; body = body[:body.index("};")]
+    body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+    v = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", body.split("{", 1)[1]))
+    assert len(v) == 0x194, len(v)
+    return v
+
+def put_cal(s, cal):
+    """the block at EEPROM logical 0x3FD00 of the rig's four 64 KiB halves (stock FUN_2005c32c mapping, rtcore/cal.c eep_rd)"""
+    for o, v in enumerate(cal):
+        l = 0x3FD00 + o; ph = (l & 0x3F) + ((l & 0x7F) >> 6) * 0x20000 + (l >> 7) * 0x40
+        s.board.eeproms[ph >> 16].mem[ph & 0xFFFF] = v
+
+def get_cal(s):
+    out = bytearray()
+    for o in range(0x194):
+        l = 0x3FD00 + o; ph = (l & 0x3F) + ((l & 0x7F) >> 6) * 0x20000 + (l >> 7) * 0x40
+        out.append(s.board.eeproms[ph >> 16].mem[ph & 0xFFFF])
+    return bytes(out)
+
+def ref_cal(duty):
+    """a plausible calibration block (the ROM default) whose REF OSC word +0x118 (u16, little endian) = duty"""
+    c = bytearray(rom_cal()); c[0x118:0x11A] = struct.pack("<H", duty); return bytes(c)
+
+def refv_state(s):
+    """REFV (P8_14) and the PWM timer as the board sees them"""
+    b = s.board; g = b.gpio; w = b.pwm
+    return dict(driven=g.driven(8, 14), fn=g.fn(8, 14), pipc=g.get("PIPC", 8) >> 14 & 1, stbcr3_b0=int(b.cpg.stopped(0xFCFE0420, 0)),
+                pwcr=w.regs[w.PWCR_1], pwpr=w.regs[w.PWPR_1], cyr=w.u16(w.PWCYR_1), duty=w.duty(), r06=w.regs[w.R06], writes=len(w.log))
+
+def refv_stock(s, duty, bad, what):
+    """the set-up of the stock FUN_2011b394: module on, P8_14 = PWM1G (PFC / PFCAE / PIPC / PMC bit 14, PFCE clear), PWPR_1 0, PWCR_1 0,
+    PWCYR_1 0x1FF, PWBFR_1G = duty, +0x06 = 0xF7, then PWCR_1 bit 3 (counter start) as the LAST write"""
+    r = refv_state(s); w = s.board.pwm
+    ok(r["driven"] == "alt" and r["fn"] == 6 and r["pipc"] == 1 and r["stbcr3_b0"] == 0, "%s: REFV pin %s" % (what, r), bad)
+    ok(r["pwcr"] == 0x08 and r["pwpr"] == 0 and r["cyr"] == 0x1FF and r["duty"] == duty and r["r06"] == 0xF7, "%s: PWM %s, duty want %d" % (what, r, duty), bad)
+    first = [e[1] for e in w.log[:6]]
+    ok(first[:6] == [w.PWPR_1, w.PWCR_1, w.PWCYR_1, w.PWBFR_1G, w.R06, w.PWCR_1], "%s: stock order of the first set-up: %s" % (what, ["%02x" % o for o in first]), bad)
+    return r
+
+@test
+def t_refosc_cal():
+    """20261220v78, the reference trim as stock (main FUN_2011b394, RE): once PWRS is on, REFV = P8_14 PWM1G with the PWM timer channel
+    1 at 512 counts and the duty = this radio's REF OSC calibration word (adjust block +0x118, EEPROM 0x3FE18, READ ONLY; fixture 0x0123
+    = 291); the log line names the source; no EEPROM write of the calibration block"""
+    s = rxrig.session(after=lambda s: put_cal(s, ref_cal(0x0123))); bad = []
+    a = rxrig.app_state(s); log = s.ram_log()
+    ok(a["rx"] == F.RX_RUNNING, "app: %s" % a, bad)
+    r = refv_stock(s, 0x0123, bad, "cal 0x0123")
+    ok("ref: REFV duty 291/512" in log and "cal +0x118 = 0x0123" in log, "log: %s" % [l for l in log.splitlines() if "ref:" in l], bad)
+    ok(get_cal(s) == ref_cal(0x0123), "calibration block changed", bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, refv=r)
+
+@test
+def t_refosc_default():
+    """20261220v78: a calibration block that is not plausible (the rig's pattern) = ICOM's ROM default block, REF OSC +0x118 = 0x00FF
+    -> duty 255 (stock falls back to the same default block)"""
+    s = rxrig.session(); bad = []
+    r = refv_stock(s, 255, bad, "ROM default")
+    log = s.ram_log()
+    ok("ref: REFV duty 255/512" in log and "ROM default" in log, "log: %s" % [l for l in log.splitlines() if "ref:" in l], bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, refv=r)
+
+@test
+def t_refosc_stop():
+    """20261220v78: RX_STOP drops PWRS - REFV is released first (P8_14 an input again: nothing drives the unpowered TCXO, the rig's
+    pin policy); RX_START sets it up again with the same duty"""
+    s = rxrig.session(after=lambda s: put_cal(s, ref_cal(0x01F0))); bad = []; p = Port(s)
+    refv_stock(s, 0x01F0, bad, "start")
+    st, d, ans = p.call(F.RX_STOP, t=0.3); s.run_for(0.5)
+    r = refv_state(s)
+    ok(st == F.OK and r["driven"] is None and not s.board.pwrs_on, "after RX_STOP: %s PWRS %s" % (r, s.board.pwrs_on), bad)
+    sane(s, bad, rx_on=False)
+    st, d, ans = p.call(F.RX_START, t=0.5, limit=120); s.run_for(0.5)
+    r = refv_state(s)
+    ok(st == F.OK and r["driven"] == "alt" and r["fn"] == 6 and r["duty"] == 0x01F0 and r["pwcr"] == 0x08, "after RX_START: %s" % r, bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, refv=r)
+
+
 def splash_said(s):
     """home.c's static splash_said (the progress line on the splash): a local symbol, from <build>/fw.sym"""
     for l in open(os.path.join(tb.rig.BUILD, "fw.sym")):

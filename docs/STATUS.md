@@ -3869,3 +3869,44 @@ other agent's; this goes into the next image).
 - fw-power chg_temp now waits for the manager cycle (settle) before it reads the inhibit bit. The branch's open point (fw-tx
   breakin_sweep 37 ms with its first image) was a watchdog-feed race, not the splash and not tx.c: fixed in v76 (rtcore/plat.c
   wdt_feed, entry above).
+
+## 2026-12-20: fw 20261220v78 (branch commit d9e9ddb, named v77 there): the reference trim REFV (TCXO X411) set as stock - RE of FUN_2011b394
+
+- **Finding:** neither the product nor the diag ever drove REFV (main P8_14) - X411's VCONT sat at the divider's 1.055 V (R412 100k /
+  R413 47k, REFV open) instead of the factory trim: this radio ran about -4.2 ppm (TX 432 MHz -1.6..-1.9 kHz, RX tone +637 Hz at 144 MHz,
+  out/radio2/freq_offset_06Y.txt); at UHF the pass band was shifted (likely part of the apparent UHF "loss" of the S-meter sweeps).
+- **Stock algorithm (RE of main 1.41, base 0x20005000; no ICOM code used):**
+  - FUN_2011b394(duty), called once by operate-init FUN_2007b168 near its end (after the LCD / power ramp / PLL-DDS bring-up and the
+    settings restore): STBCR3 bit 0 cleared (PWM module on); P8_14 = alternative function 6 = PWM1G (PFC8 / PFCAE8 bit 14 set, PFCE8
+    cleared, PIPC8 set, PMC8 set last); PWM timer channel 1: PWPR_1 0xFCFF50E4 = 0, PWCR_1 0xFCFF50E0 = 0 (clock select 0), PWCYR_1
+    0xFCFF50E6 = 0x1FF (512 counts), PWBFR_1G 0xFCFF50EE = duty, byte 0xFCFF5006 = 0xF7 (not identified), PWCR_1 bit 3 set (start).
+  - The duty argument = the set-mode value "REF Adjust" (table 0x202ee7b8 entry 105: u16 at 0x203eaab9, 0..511, formatter sets a
+    "save?" flag - string 'The new "REF Adjust" setting will be saved.'). On a FULL reset the applier FUN_2009f6d8 special-cases id 0x69:
+    REF Adjust := the adjust block's REF OSC word **+0x118** (u16 LE; EEPROM logical 0x3FE18, working copy 0x203ebd97+0x118); a partial
+    reset keeps it. ADJUST MODE item "REF OSC" (SM: TX on 435 MHz, set to +-30 Hz) stores +0x118. ICOM's ROM default block has 0x00FF.
+  - FUN_2011b458 (from the hardware-refresh batch FUN_2011b538) only rewrites PWBFR_1G when its live value changes (menu editing).
+    No other writer of PWM channel 1 in the image (channel 2 = backlight); **no temperature or GPS compensation**.
+- **Firmware:** main/drivers/refosc.c (the stock set-up / duty-only update / release), rtcore/ref.c: applied every time PWRS rises
+  (drvglue.c rails_get; REF3R3V = IC411 is a PWRS rail, SM p.82) with duty = cal +0x118 (this radio's block when plausible, else 255) +
+  `reftrim` (block S, own key, default 0, -100..100); rails.c rails_pwrs_off releases REFV (input) before PWRS drops. Console: bare
+  `ref` adds the trim lines to the scope REF line; `ref duty 0..511`, `ref ppm <x>` (18 ppb/step, measured; was an estimate of 46), `ref off` (reset state, A/B
+  measurements), `ref stock`, `ref trim <n>` (stored); alias `refosc`. The calibration block is never written. GPS-disciplined check:
+  not possible - no 1PPS line from the GPS receiver to a CPU pin is known (main/diag/M_GPS.md).
+- **Diag:** m_ref.c does the same at every PWRS rise (no m_* test needs REFV at its reset state), `ref [duty n|off|stock]`.
+- **Emulator:** models/timers.py Pwm (0xFCFF5000, STBCR3 bit 0 gate); rig policy: REFV only as PWM1G (function 6, PIPC) and only with
+  PWRS (was: never driven).
+- **Tests:** NEW fw-rx refosc_cal (fixture +0x118 = 0x0123 -> 291, stock register order, block unchanged), refosc_default (255),
+  refosc_stop (released at RX_STOP, again at RX_START); fw-console refosc; diag-rf refv; diag-i2c a_nack: + the calibration-block read.
+- **On the radio (no generator, antenna, RX only):** `ref` (duty / source); compare a known carrier with `ref off` vs `ref stock`:
+  expected shift about +4 ppm (= +0.6 kHz at 145 MHz, +1.8 kHz at 435 MHz, +40 Hz at 10 MHz); absolute check on a standard-frequency
+  carrier (RWM 9996 / 14996 kHz, BPM, a GPS-locked beacon) in USB with the DIGI / IQ spectrum. The measured shift calibrates the
+  46 ppb/step estimate.
+- **Measured on the radio (HP-referenced, out/refab_432.txt + out/edges_refstock.txt, merge v78):** `ref off` -> `ref stock` moves the
+  432 MHz passband +1.8 kHz (= +4.2 ppm, as predicted). With the stock duty 252 the USB passband centres are 1500 / 1450 / 1375 Hz
+  at 14 / 144 / 432 MHz: a residual of about -0.3 ppm. `ref ppm 0.3` (+7 steps) moved the 432 MHz centre only +50 Hz (~0.12 ppm,
+  50 Hz resolution), so REFOSC_PPB_STEP is now 18 ppb/step (was 46, ~2.5x too big; +-30 %, refine with a TX carrier on the
+  Siglent). The stock default stays duty = cal +0x118. fw-console refosc: `ref ppm 1.0` = +56 steps (duty 311).
+- Suites (20261220v78, emulator): fw-rx 24/24, fw-tx 58/58, fw-boot 11/11, fw-console 8/8, fw-ui 14/14, fw-civ 19/19, fw-time 10/10,
+  fw-settings 13/13, fw-noicom 5/5; diag: diag-rf 26/26, i2c 12/12, m_ifdsp 16/16, m_radio 52/52, m_tx 25/25, m_rxtx 22/22, m_txmod 9/9,
+  m_audio 16/16, m_boot 29/29, m_dvdsp 12/12, dsp, diag. Radio image out/fw/OPEN705_20261220v78.FWM (2553105 B, md5
+  68a8b3b54b88c5f4046d316b40abfab3, source id 1da377edf60a); not on the radio yet.

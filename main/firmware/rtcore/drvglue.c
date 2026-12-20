@@ -34,6 +34,7 @@ int rails_get(void)
         pwrs_refs = 1;
         log_printf("rails: PWRS on (stock idle pin set)");
         delay_ms(60);                           /* regulators settle (as diag) */
+        { extern void ref_rails_on(void); ref_rails_on(); }   /* 20261220v78: REFV trim as stock (ref.c; released by rails_pwrs_off) */
         return 1;
     }
     pwrs_refs++;
