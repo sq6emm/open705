@@ -19,6 +19,8 @@
  *   15 02            S-meter 0000..0241 (S9 = 0120, S9+60 = 0241; IARU R1: S9 -73 dBm HF, -93 dBm from 30 MHz, 6 dB per S unit)
  *   15 11 / 12 / 15  PO (0213 = 100 % of 10 W) / SWR (0000 1.0, 0048 1.5, 0080 2.0, 0120 3.0) / Vd (0013 = 10 V, 0241 = 16 V)
  *   14 0A            RF power 0000..0255 (RAM, clamped, default 0026 = 10 %); while keyed by this session it is sent at once
+ *   14 0B            MIC gain 0000..0255 of the current slot (20261219v15, rtcore/tx.c: the mode and the source - the radio's mic or the
+ *                    headset; = word 58 byte 0; set = round(v x 100 / 255) %, stored like MENU > Mic gain); out of range FA
  *   19 00            ID: A4
  *   0F               split: read 00 / 01; set 00 (off) / 01 (on): receive on the selected VFO, transmit on the unselected one (rtcore/vfo.c)
  *   07               07 alone (VFO mode) FB; 07 00 / 01 select VFO A / B, 07 B0 exchange A and B, 07 A0 equalize (the unselected = the
@@ -37,6 +39,7 @@
 #define CIV_PTT_HB   500u
 #define CIV_SILENT   15000u
 extern uint8_t tx_dbg_state;
+int tx_micgain_civ(int set, unsigned v);      /* 20261219v15 (tx.h): 14 0B */
 static uint32_t civ_seq = 0x40000000u;
 
 /* ---- helpers */
@@ -272,6 +275,15 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
         else break;
         reply(s, from, r, 4); return;
     case 0x14:                                                                       /* RF power */
+        if (dn >= 1 && d[0] == 0x0B) {                                               /* 20261219v15: MIC gain of the current slot */
+            if (dn == 1 && tx_micgain_civ(0, 0) >= 0) { r[0] = 0x14; r[1] = 0x0B; bcd4(r + 2, (unsigned)tx_micgain_civ(0, 0)); reply(s, from, r, 4); return; }
+            if (dn == 3) {
+                int v = unbcd4(d + 1);
+                if (v < 0 || v > 255 || !ctrl(s) || tx_micgain_civ(1, (unsigned)v)) break;
+                ok_(s, from); return;
+            }
+            break;
+        }
         if (dn < 1 || d[0] != 0x0A) break;
         if (dn == 1) { r[0] = 0x14; r[1] = 0x0A; bcd4(r + 2, s->civ.rfpwr); reply(s, from, r, 4); return; }
         if (dn == 3) {

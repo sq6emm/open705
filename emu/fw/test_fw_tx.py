@@ -345,7 +345,7 @@ def t_modes():
     state 2, the receive word 00, words 58 / 01 / 22 of the receiver back; never a word 00 with bit 23 outside the transmission"""
     s, p = session(); bad = []; b = s.board; res = {}
     enable(p)
-    p.call(F.SETTINGS_PUT, F.setting("txmicgain=50"))     # (v19: the default is 25 % = 0x40; the stock words below are at ICOM's 50 % = 0x80)
+    for k in ("micssb", "micam", "micfm"): p.call(F.SETTINGS_PUT, F.setting("%s=50" % k))   # (v19: the default is 25 % = 0x40; the stock words below are at ICOM's 50 % = 0x80; 20261219v15: per mode)
     for name, hz, lo, hi, fil in (("USB", HZ, 14000000, 14350000, 2), ("LSB", 7100000, 7000000, 7200000, 2), ("AM", 29000000, 28000000, 29700000, 2),
                                   ("FM", 29600000, 28000000, 29700000, 1), ("CW", HZ, 14000000, 14350000, 2)):
         m = API_MODE[name]; voice = name != "CW"
@@ -608,6 +608,97 @@ def t_micgain():
     ok(len(mon) == 4 and "DSP voice det." in mon[-1] and "on 1x" in mon[-1] and "RF ramp seen" in mon[-1], "mic monitor log lines: %r" % mon[-2:], bad)
     t = C.cmd(s, "tx micgain 101"); ok("usage" in t, "tx micgain 101: %r" % t[-100:], bad)
     t = C.cmd(s, "tx micgain 50"); ok("mic gain 50 % (word 58 byte 0 = 128)" in t, "tx micgain 50: %r" % t[-100:], bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+def w58_at_key(s, p, mode, lo=14000000, hi=14350000):
+    """arm + PTT (the API's, rsv 0 = the radio's mic path) in `mode`, the word 58 the key-up sent (the IF-DSP's), un-key"""
+    st, d, _ = arm(p, lo, hi, 20, mode)
+    if st != F.OK: return "ARM %s %s" % (st, d)
+    m = len(s.wlog)
+    st, d, _ = ptt(p, 1)
+    if st != F.OK or not sctxs(s): return "PTT %s %s" % (st, d)
+    s.run_for(0.05)
+    sent58 = [w for _, w in s.wlog[m:] if w >> 24 == 0x58]
+    p.call(F.TX_HEARTBEAT); ptt(p, 0); s.run_for(1.0)
+    return sent58[0] if sent58 else "no word 58 sent at the key-up"
+
+
+@test
+def t_micgain_modes():
+    """20261219v15: MIC gain per mode - micssb / micam / micfm (the radio's mic) chosen at the key-up by the mode: USB and LSB = the SSB
+    slot, AM the AM slot, FM the FM slot; the word 58 SENT at the key-up carries the slot's byte 0 (40 % = 0x66, 60 % = 0x99, 80 % =
+    0xCC); a mode change moves the current slot (txmicslot, txmicgain, the application's rad_mic_gain and the MENU label "Mic AM");
+    txmicgain while in FM changes micfm only; USB-D keeps byte 0 = 0 (USB MOD, no mic)"""
+    s, p = session(); bad = []
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(0.3)
+    enable(p)
+    for kv in ("micssb=40", "micam=60", "micfm=80", "micbtssb=10", "micbtam=10", "micbtfm=10"):
+        st = p.call(F.SETTINGS_PUT, F.setting(kv))[0]; ok(st == F.OK, "PUT %s: %s" % (kv, st), bad)
+    def slot():
+        st, d, ans = p.call(F.SETTINGS_GET, F.setting("txmicslot"))
+        return ans[0][2].split(b"\0")[0].decode() if st == F.OK and ans else None
+    for name, want, byte in (("USB", "mic,ssb,40", 0x66), ("AM", "mic,am,60", 0x99), ("FM", "mic,fm,80", 0xCC), ("LSB", "mic,ssb,40", 0x66)):
+        p.call(F.SET_MODE, F.mode(API_MODE[name], 2)); s.run_for(0.4)
+        ok(slot() == "txmicslot=" + want, "%s: %s (want %s)" % (name, slot(), want), bad)
+        ok(s.u32("rad_mic_gain") == int(want.split(",")[2]), "%s: the application's rad_mic_gain %d" % (name, s.u32("rad_mic_gain")), bad)
+        lab = uicstr(s, "rad_mic_label", 16)
+        ok(lab == "Mic " + want.split(",")[1].upper(), "%s: the MENU label %r" % (name, lab), bad)
+        w = w58_at_key(s, p, API_MODE[name])
+        ok(w == 0x58000000 | byte, "%s: word 58 at the key-up %s (want %08x)" % (name, hx([w]) if isinstance(w, int) else w, 0x58000000 | byte), bad)
+    p.call(F.SET_MODE, F.mode(API_MODE["FM"], 2)); s.run_for(0.4)
+    ok(p.call(F.SETTINGS_PUT, F.setting("txmicgain=20"))[0] == F.OK, "txmicgain=20 in FM", bad)
+    vals = []
+    for k in ("micssb", "micam", "micfm"):
+        st, d, ans = p.call(F.SETTINGS_GET, F.setting(k)); vals.append(ans[0][2].split(b"\0")[0].decode() if ans else None)
+    ok(vals == ["micssb=40", "micam=60", "micfm=20"], "txmicgain in FM: %s" % vals, bad)
+    w = w58_at_key(s, p, API_MODE["FM"])
+    ok(w == 0x58000033, "FM after txmicgain=20: word 58 %s (want 58000033)" % (hx([w]) if isinstance(w, int) else w), bad)
+    p.call(F.SET_MODE, F.mode(11, 1)); s.run_for(0.4)                 # USB-D
+    st, d, _ = arm(p, 14000000, 14350000, 20, 11)
+    if st == F.OK:
+        m = len(s.wlog); ptt(p, 1); s.run_for(0.05)
+        ws = [w for _, w in s.wlog[m:] if w >> 24 == 0x58]
+        ok(ws and ws[0] & 0xFF == 0, "USB-D: word 58 %s (byte 0 must stay 0)" % hx(ws[:2]), bad)
+        p.call(F.TX_HEARTBEAT); ptt(p, 0); s.run_for(1.0)
+    else: bad.append("USB-D ARM %s %s" % (st, d))
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_micgain_bt():
+    """20261219v15: MIC gain per source - with a Bluetooth headset connected the current slot is the headset's (txmicslot bt,ssb,..;
+    the application's rad_mic_gain and the label "Mic BT SSB"); a key by the headset PTT sends word 58 with the BT slot's byte 0 (micbtssb
+    60 % = 0x99), a key by the radio's own PTT path while the headset is connected the mic slot's (micssb 40 % = 0x66: the audio is MIC1);
+    txmicgain with the headset connected changes micbtssb; the headset gone: the mic slot again"""
+    import test_fw_bt as BT
+    bad = []
+    s, k = BT.hs_tx_session(dict(bthsptt=2)); m = s.bt; p = s.p
+    ok(k and enable(p)[0] == F.OK, "freq / txenable", bad)
+    p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(0.3)
+    for kv in ("micssb=40", "micbtssb=60"): ok(BT.put(s, *kv.split("=")) == F.OK, "PUT %s" % kv, bad)
+    ok(BT.get(s, "txmicslot") == "txmicslot=mic,ssb,40", "before the headset: %s" % BT.get(s, "txmicslot"), bad)
+    BT.hs_connect_auto(s, bad)
+    ok(BT.get(s, "txmicslot") == "txmicslot=bt,ssb,60", "headset connected: %s" % BT.get(s, "txmicslot"), bad)
+    s.run_for(0.3)
+    ok(s.u32("rad_mic_gain") == 60 and uicstr(s, "rad_mic_label", 16) == "Mic BT SSB", "application: %d %r" % (s.u32("rad_mic_gain"), uicstr(s, "rad_mic_label", 16)), bad)
+    m.ptt = True; t0 = len(s.wlog)
+    ok(BT.run_until(s, lambda: BT.keyed_by_bt(s), 2.0), "BT PTT held: not keyed", bad)
+    s.run_for(0.3)
+    w = [x for _, x in s.wlog[t0:] if x >> 24 == 0x58]
+    ok(w and w[0] == 0x58000099, "keyed by the headset: word 58 %s (want 58000099)" % hx(w[:2]), bad)
+    m.ptt = False
+    ok(BT.run_until(s, lambda: not sctxs(s), 1.0), "released: still keyed", bad)
+    s.run_for(1.5)
+    w = w58_at_key(s, p, API_MODE["USB"])
+    ok(w == 0x58000066, "keyed by the radio's PTT with the headset on: word 58 %s (want 58000066)" % (hx([w]) if isinstance(w, int) else w), bad)
+    ok(BT.put(s, "txmicgain", "50") == F.OK and BT.get(s, "micbtssb") == "micbtssb=50" and BT.get(s, "micssb") == "micssb=40",
+       "txmicgain with the headset: %s %s" % (BT.get(s, "micbtssb"), BT.get(s, "micssb")), bad)
+    ok(BT.put(s, "bthsdisc", "1") == F.OK, "bthsdisc", bad)
+    ok(BT.run_until(s, lambda: BT.get(s, "txmicslot") == "txmicslot=mic,ssb,40" and s.u32("rad_mic_gain") == 40, 4.0), "headset gone: %s" % BT.get(s, "txmicslot"), bad)
+    ok(s.u32("rad_mic_gain") == 40 and uicstr(s, "rad_mic_label", 16) == "Mic SSB", "application after: %d %r" % (s.u32("rad_mic_gain"), uicstr(s, "rad_mic_label", 16)), bad)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     return bad
 

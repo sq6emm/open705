@@ -76,6 +76,7 @@ void rtcore_poll(void);                     /* every main-loop pass: watchdog, P
 int  rtcore_boot_event(void);               /* EV_BOOT: once the card and the settings are known, again when confirm() returned */
 void rt_fault_take(void);                   /* previous start's fault record -> EV_FAULT, record cleared */
 int  rt_event(uint16_t type, const void *payload, uint16_t n);     /* to the application's event ring; 0 = ring full (counted) */
+int  rt_app_event(uint16_t type, const void *payload, uint16_t n); /* 20261219v15: to the application only (not to the external sessions) */
 const char *rt_version(void);               /* "fw <YYYYMMDDvNN> <id>" */
 extern uint32_t rt_cmds, rt_bad, rt_acks, rt_ev_drops;
 

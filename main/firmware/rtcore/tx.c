@@ -315,6 +315,96 @@ static void tras_set(int on)
 static int send_asks(void) { return S.in && send_ok && send_st; }
 /* v15: blanking window end, raw edges seen (diagnostics) */
 static unsigned mic_byte(unsigned pct) { return pct >= 100u ? 255u : (pct * 255u + 50u) / 100u; }   /* 50 % -> 0x80 */
+/* 20261219v15 (owner): MIC gain per mode and per source. Six slots, source 0 = the radio's mic (MIC1: the hand mic / the built-in one),
+ * 1 = the Bluetooth headset (BT MOD - summed before the same word 58 byte 0 gain, docs/BT_HEADSET_PLAN.md 3), x mode SSB (USB / LSB),
+ * AM, FM. Stored keys (block S, checked by tx_mic_check, loaded by tx_mic_load): micssb micam micfm micbtssb micbtam micbtfm = 0..100 %.
+ * Migration: a slot not stored takes the old single value (the application's stored key "micgain", v15..20261219v14), else 25 %.
+ * The key-up takes the slot of the mode it keys (X.code) and of the audio source it really uses (keyed by the headset PTT = BT MOD,
+ * any other key = MIC1, also with a headset connected). The CURRENT slot (txmicgain, CI-V 14 0B, MENU / chip): keyed = the keyed one,
+ * else the receiver's mode (AM / AM-D = AM, FM / FM-D = FM, every other mode = SSB) and the headset (connected = BT). txmicslot (read
+ * only) = "src,mode,value" (mic|bt, ssb|am|fm); a change of it goes to the application as an EV_SETTING by itself (mic_poll_slot). */
+enum { MS_SSB = 0, MS_AM, MS_FM, MS_N };
+static const char *const mic_keys[2][MS_N] = { { "micssb", "micam", "micfm" }, { "micbtssb", "micbtam", "micbtfm" } };
+static const char *const mic_mname[MS_N] = { "ssb", "am", "fm" };
+static uint8_t micg_t[2][MS_N] = { { MICGAIN_DEF, MICGAIN_DEF, MICGAIN_DEF }, { MICGAIN_DEF, MICGAIN_DEF, MICGAIN_DEF } };
+static uint8_t mic_sent[3] = { 0xFFu, 0xFFu, 0xFFu };     /* the txmicslot last given to the application (src, mode, value) */
+static int mic_grp_code(unsigned code) { return code == 0x0Au ? MS_AM : code == 0x0Bu || code == 0x0Cu ? MS_FM : MS_SSB; }
+static int mic_grp_mode(unsigned m) { return m == O705_MODE_AM || m == O705_MODE_AMD ? MS_AM : m == O705_MODE_FM || m == O705_MODE_FMD ? MS_FM : MS_SSB; }
+static void mic_cur(int *src, int *m)
+{
+    if (X.hw == HW_KEYED) { *src = X.keyed_by == KB_BT; *m = mic_grp_code(X.code); }
+    else { *src = tx_bt_link != 0; *m = mic_grp_mode(X.rx_mode); }
+}
+static int mic_val(const char *v)           /* "0".."100" -> the value, -1 = not valid */
+{
+    int x = 0, n = 0;
+    for (; *v; v++, n++) { if (*v < '0' || *v > '9' || n > 2) return -1; x = x * 10 + (*v - '0'); }
+    return n && x <= 100 ? x : -1;
+}
+static int mic_key(const char *kv, const char **v, int *src)    /* the mode of slot key kv (src set), -1 = none */
+{
+    for (int s = 0; s < 2; s++) for (int m = 0; m < MS_N; m++) {
+        int n = (int)strlen(mic_keys[s][m]);
+        if (!strncmp(kv, mic_keys[s][m], (size_t)n) && (kv[n] == '=' || !kv[n])) { *v = kv[n] ? kv + n + 1 : kv + n; *src = s; return m; }
+    }
+    return -1;
+}
+int tx_mic_check(const char *kv)
+{
+    const char *v; int s, m = mic_key(kv, &v, &s);
+    if (m < 0) return 0;
+    return mic_val(v) >= 0 ? 1 : -O705_ERANGE;
+}
+static int mic_stored(const char *k)        /* the stored value of key k (0..100), -1 = none / not valid */
+{
+    struct o705_setting q; int n = (int)strlen(k);
+    memset(&q, 0, sizeof q); memcpy(q.kv, k, (size_t)n);
+    return eepcfg_get(&q) == O705_OK && q.kv[n] == '=' ? mic_val(q.kv + n + 1) : -1;
+}
+static void mic_apply_cur(void)             /* X.micg = the current slot's value (not while keyed: the key-up chose it) */
+{
+    int s, m;
+    if (X.hw == HW_KEYED) return;
+    mic_cur(&s, &m); X.micg = micg_t[s][m];
+}
+void tx_mic_load(void)
+{
+    int old = mic_stored("micgain"), migrated = 0;
+    for (int s = 0; s < 2; s++) for (int m = 0; m < MS_N; m++) {
+        int x = mic_stored(mic_keys[s][m]);
+        if (x < 0) { x = old >= 0 ? old : (int)MICGAIN_DEF; migrated += old >= 0; }
+        micg_t[s][m] = (uint8_t)x;
+    }
+    mic_apply_cur();
+    log_printf("tx: MIC gain mic SSB %u AM %u FM %u, headset SSB %u AM %u FM %u %%%s", micg_t[0][0], micg_t[0][1], micg_t[0][2], micg_t[1][0], micg_t[1][1], micg_t[1][2],
+               migrated ? " (slots not stored: the old single value micgain)" : "");
+}
+static void mic_set_cur(unsigned pct)       /* txmicgain / CI-V 14 0B: the current slot = pct, stored */
+{
+    char kv[24]; int s, m, d = 0;
+    mic_cur(&s, &m);
+    micg_t[s][m] = (uint8_t)pct; X.micg = (uint8_t)pct;
+    snprintf_(kv, sizeof kv, "%s=%u", mic_keys[s][m], pct);
+    (void)eepcfg_put(kv, &d);               /* (EBUSY / no store: kept in RAM, as every stored key) */
+}
+static void mic_poll_slot(void)             /* the current slot changed (mode, headset, value): tell the application */
+{
+    int s, m;
+    mic_apply_cur();
+    mic_cur(&s, &m);
+    if (mic_sent[0] == s && mic_sent[1] == m && mic_sent[2] == X.micg) return;
+    struct o705_setting q;
+    memset(&q, 0, sizeof q);
+    snprintf_(q.kv, sizeof q.kv, "txmicslot=%s,%s,%u", s ? "bt" : "mic", mic_mname[m], X.micg);
+    if (rt_app_event(O705_EV_SETTING, &q, sizeof q)) { mic_sent[0] = (uint8_t)s; mic_sent[1] = (uint8_t)m; mic_sent[2] = X.micg; }
+}
+int tx_micgain_civ(int set, unsigned v)     /* CI-V 14 0B: read = the current slot as 0..255 (= word 58 byte 0); set 0..255 -> % */
+{
+    if (!set) return (int)mic_byte(X.micg);
+    char kv[16];
+    snprintf_(kv, sizeof kv, "txmicgain=%u", (v * 100u + 127u) / 255u);
+    return tx_setting(kv, 1, kv, sizeof kv) > 0 ? 0 : -1;
+}
 static uint32_t w7e06(void)                 /* v20: 7E 06 mm bb of the settings (blank 0..200 ms in 10 ms steps, low pass 2100 / 2400 Hz) */
 { return W7E_BW | (uint32_t)((X.blank_auto ? W7E_BW_AUTO : 0u) | X.blank_ms / 10u) << 8 | (X.txbw == 2100u ? 0x15u : 0x18u); }
 static uint32_t w7e07(void)                 /* v21: 7E 07 tt ff: gate threshold, gate on (bit 0), mic-release mute (bit 1) */
@@ -957,7 +1047,8 @@ static int key_up_a(void)
         X.w_tx2 = 0x00800000u | keep | (X.data ? W00_MUTE_MIC : X.voice ? W00_MUTE_USB : (W00_MUTE_MIC | W00_MUTE_USB));   /* M4: data = USB MOD only */
         if (X.bt_key && X.voice && !X.data) X.w_tx2 |= W00_BTMOD | W00_MUTE_MIC;   /* 20261216v05: the headset mic (BT MOD) replaces MIC1 (bit 5), MIC1 muted (bit 2) */
         X.w_tx3 = X.w_tx2 | W00_MOD;
-        X.w58 = 0x58000000u | (X.data ? (uint32_t)X.usbmod << 16 : X.voice ? mic_byte(X.micg) : 0u);     /* v15: byte 0 from MENU > Mic gain; byte 2 (USB MOD) 0,
+        if (X.voice && !X.data) X.micg = micg_t[X.bt_key ? 1 : 0][mic_grp_code(X.code)];   /* 20261219v15: the slot of this key's mode and audio source */
+        X.w58 =0x58000000u | (X.data ? (uint32_t)X.usbmod << 16 : X.voice ? mic_byte(X.micg) : 0u);     /* v15: byte 0 from MENU > Mic gain; byte 2 (USB MOD) 0,
                                                                      * bit 1 mutes it; M4 data modes: byte 2 = txusbmod (level / 100), byte 0 = 0 */
         if (X.voice && tone_req) {                           /* v17: `tx key <s> tone`: the test tone is the source from the start */
             X.tone_arm = 1;
@@ -1640,13 +1731,28 @@ int tx_setting(const char *kv, int put_, char *out, int cap)
         X.usbmod = (uint8_t)v;                                      /* (used at the next key: no word 58 while keyed) */
         return 1;
     }
-    if (!strncmp(kv, "txmicgain", 9) && (kv[9] == '=' || !kv[9])) {   /* v15: MENU > Mic gain (0..100 %, RAM; the application stores "micgain") */
+    {   /* 20261219v15: the MIC gain slots - stored keys read here (live values), written through tx_mic_check / the store */
+        const char *v; int src, m = mic_key(kv, &v, &src);
+        if (m >= 0) {
+            if (put_) return 0;
+            snprintf_(out, cap, "%s=%u", mic_keys[src][m], micg_t[src][m]);
+            return 1;
+        }
+        if (!strncmp(kv, "txmicslot", 9) && (kv[9] == '=' || !kv[9])) {
+            int s_, m_;
+            if (put_) return -O705_EDENIED;
+            mic_apply_cur(); mic_cur(&s_, &m_);
+            snprintf_(out, cap, "txmicslot=%s,%s,%u", s_ ? "bt" : "mic", mic_mname[m_], X.micg);
+            return 1;
+        }
+    }
+    if (!strncmp(kv, "txmicgain", 9) && (kv[9] == '=' || !kv[9])) {   /* v15: MENU > Mic gain (0..100 %); 20261219v15: = the CURRENT slot, stored (mic_set_cur) */
         uint32_t v = 0; const char *s = kv + 10;
-        if (!put_) { snprintf_(out, cap, "txmicgain=%u", X.micg); return 1; }
+        if (!put_) { mic_apply_cur(); snprintf_(out, cap, "txmicgain=%u", X.micg); return 1; }
         if (!*s) return -O705_ERANGE;
         while (*s >= '0' && *s <= '9' && v < 1000u) v = v * 10u + (uint32_t)(*s++ - '0');
         if (*s || v > 100u) return -O705_ERANGE;
-        X.micg = (uint8_t)v;
+        mic_set_cur(v);
         if (X.hw == HW_KEYED && X.voice && !X.data && !X.unkeying) {   /* while transmitting in a voice mode: the new word 58 now (M4: never in a data mode) */
             uint32_t w = 0x58000000u | mic_byte(X.micg);
             if (w != X.w58 && !put(w)) X.w58 = w;
@@ -1915,6 +2021,7 @@ void tx_poll(void)
     relmute_poll();                         /* v21: before mic_poll (the un-key follows only after the 50 ms release debounce) */
     mic_poll();
     bt_poll();                              /* 20261216v05: the Bluetooth headset PTT */
+    mic_poll_slot();                        /* 20261219v15: the current MIC gain slot to the application (txmicslot) */
     send_poll();                            /* 20261218v29: the SEND jack input */
     send_pend_poll();                       /* 20261218v29: a key-up waiting for its TX delay */
     micbs_poll();                          /* v22: MICBS held while TX is enabled in a voice mode */
@@ -2290,6 +2397,9 @@ int tx_setting(const char *kv, int put_, char *out, int cap) { (void)put_; (void
 int tx_frame_ok(const uint8_t *f, int n) { (void)f; (void)n; return 0; }
 int tx_send_check(const char *kv) { (void)kv; return 0; }         /* 20261218v29: no transmitter, no SEND jack */
 void tx_send_load(void) { }
+int tx_mic_check(const char *kv) { (void)kv; return 0; }          /* 20261219v15: no transmitter, no MIC gain slots */
+void tx_mic_load(void) { }
+int tx_micgain_civ(int set, unsigned v) { (void)set; (void)v; return -1; }
 int tx_sub_txbit(void) { return 0; }
 int tx_describe(char *o, int cap) { return snprintf_(o, cap, "tx: not in this build (TX_BUILD=0)"); }
 int tx_console(const char *arg, char *o, int cap) { (void)arg; return snprintf_(o, cap, "tx: not in this build (TX_BUILD=0)"); }
