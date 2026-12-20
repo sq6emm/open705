@@ -12,6 +12,13 @@
  * un-keys. tx.c calls txa_key(1) after the key words (state 3) and txa_key(0) first thing in the un-key; the IQ stream's SSIF3 (which
  * takes its clocks from the SSIF0 pins) is paused by iq.c while the transmitter holds the IF-DSP - iq_poll() is called here first so
  * that the pause has happened before SSIF0 is reconfigured; iq.c sets the pins up again when it resumes after the un-key.
+ *
+ * 20261219v12, RECEIVE PLAYBACK (rtcore/apath.c apath_rx_play; IF-DSP 27A word 7E 0D, dsp/CONTRACT.md 7.2): SSIF0 transmit also in
+ * receive, PSETF frames (50 ms) a register set filled by apath_rx_fill (L = sample << 16, R = 0). The IQ stream may run meanwhile
+ * (FreeDV's receiver reads it): its SSIF3 takes BCLK / FRM from the SSIF0 pins and needs the SSIF0 module clock, so while iq.c's
+ * DMA runs the playback starts and stops ONLY SSIF0's own registers, P2_10 / P2_11 and DMA channels 3 / 4 (no SCUX reset, no
+ * SSIPMD write, P2_8 / P2_9 and the clock left as iq.c set them); iq.c in turn leaves them on while the playback runs
+ * (txa_play_running). A key-up stops the playback first (txa_key(1)): the transmitter's stream owns SSIF0 while keyed.
  * Integer only (this is soft-float RT-core code). */
 #include "rt.h"
 #include "api.h"
@@ -157,6 +164,7 @@ void txa_key(int on)
 {
     struct o705_txaring *r = ring();
     if (on) {
+        if (txa_play_running()) txa_play_stop();       /* (20261219v12) the receive playback gives SSIF0 to the transmitter first */
         if (!T.open || T.on) return;
         iq_poll();                                  /* (tx_rx_busy() is 1 now: the IQ stream's SSIF3 / DMA are paused first) */
         T.ph = 0; T.s0 = T.s1 = 0; T.sub = 0; T.done = 0; T.dmark = 0; T.sets = 0; T.keys++;
@@ -164,6 +172,7 @@ void txa_key(int on)
         T.on = 1; r->keyed = 1;
         log_printf("txa: streaming to the IF-DSP (%s, %u S/s, %u samples waiting)", T.fmt == O705_TXA_FMT_AUDIO ? "audio" : "FM frequency", T.rate, r->head - r->tail);
     } else {
+        apath_key_end();                            /* (20261219v12) every un-key: the microphone tap's word is cleared after it */
         if (!T.on) return;
         T.on = 0; r->keyed = 0;
         hw_stop();
@@ -171,14 +180,96 @@ void txa_key(int on)
         log_printf("txa: stream stopped: %u samples played, %u underruns, %u sets, %u restarts", r->played, r->underruns, T.sets, T.restarts);
     }
 }
+/* ---- 20261219v12: receive playback (head of this file) ---------------------------------------------------------------------- */
+#define PSETF 2400u                                 /* frames a register set in receive playback: 50 ms */
+int iq_hw_running(void);                            /* iq.c: its SSIF3 DMA runs (it owns P2_8 / P2_9, the SSIF0 clock, SCUX) */
+static struct { uint8_t on, light, last_rx, last_tx; uint32_t t_alive, sets, starts, restarts, fails; } PL;
+#define SSIF0_CR    REG32(0xE820B000u)
+#define SSIF0_SR    REG32(0xE820B004u)
+#define SSIF0_FCR   REG32(0xE820B010u)
+#define SSIF0_TDR   0xE820B018u
+#define P2_D0       0x0C00u                         /* P2_10 SSIRxD0 (DCX_REC), P2_11 SSITxD0 (DCR_PLAY): 4th alternative */
+static void prmw16(uint32_t a, uint16_t clr, uint16_t set) { REG16(a) = (uint16_t)((REG16(a) & ~clr) | set); }
+static int frm_wait(int level)                      /* P2_9 = FRM (the IF-DSP's frame clock); bounded 2 ms */
+{
+    uint32_t t0 = rt_us_now();
+    while (((REG16(GPIO_PPR(2)) >> 9) & 1u) != (unsigned)level) if (rt_us_now() - t0 > 2000u) return -1;
+    return 0;
+}
+static void pfill(int h) { apath_rx_fill(txb[h], PSETF); }
+static void play_hw_stop(void)
+{
+    aud_dma_stop(CH_TX); aud_dma_stop(CH_RX);
+    if (!iq_hw_running()) { aud_ssif_stop(AUD_SRC_REC, 1); return; }   /* (the IQ stream running now - started before or after us - keeps its pins / clocks) */
+    SSIF0_FCR = 0xC0u; SSIF0_CR = 0x022B0030u;      /* SSIF0 alone off (stock FUN_200ff430's values); the clock pins stay iq.c's */
+    prmw16(GPIO_PM(2), 0, 0x0800u);                 /* P2_11 an input first, then both data pins back to port mode */
+    prmw16(GPIO_PMC(2), P2_D0, 0); prmw16(GPIO_PIPC(2), P2_D0, 0);
+}
+static int play_hw_start(void)
+{
+    pfill(0); pfill(1);
+    aud_dma_rx_arm(AUD_SRC_REC, (uint32_t)rxb[0], PSETF * 8u);   /* (DCX_REC: SSIF0 receives with the transmitter; dropped) */
+    aud_dma_tx_arm((uint32_t)txb[0], PSETF * 8u);
+    REG32(DMAC_CH(CH_RX) + DM_N1DA) = (uint32_t)rxb[1];
+    REG32(DMAC_CH(CH_RX) + DM_CHCFG) = 0x61122263u;
+    REG32(DMAC_CH(CH_TX) + DM_N1SA) = (uint32_t)txb[1];
+    REG32(DMAC_CH(CH_TX) + DM_CHCFG) = 0x6122226Cu;
+    PL.light = (uint8_t)(iq_hw_running() != 0);
+    if (!PL.light) { if (aud_ssif_start(AUD_SRC_REC, 1)) { play_hw_stop(); return -1; } }
+    else {                                          /* the IQ stream runs: SSIF0's own registers and data pins only */
+        prmw16(GPIO_PBDC(2), P2_D0, 0); prmw16(GPIO_PFC(2), 0, P2_D0); prmw16(GPIO_PFCE(2), 0, P2_D0); prmw16(GPIO_PFCAE(2), P2_D0, 0);
+        prmw16(GPIO_PIPC(2), 0, 0x0400u); prmw16(GPIO_PMC(2), 0, P2_D0); prmw16(GPIO_PM(2), 0x0800u, 0);
+        SSIF0_CR = 0x002B0030u; SSIF0_FCR = 0xC3u; SSIF0_SR = 0;
+        SSIF0_FCR = 0xCCu; SSIF0_CR = 0x3C2B0033u; REG32(SSIF0_TDR) = 0;
+        for (int i = 0; i < 5; i++) if (frm_wait(0) || frm_wait(1)) { play_hw_stop(); return -1; }
+        REG32(DMAC_CH(CH_RX) + DM_CHCTRL) = 0x01u;  /* SETEN, the order of aud_ssif_start */
+        REG32(DMAC_CH(CH_TX) + DM_CHCTRL) = 0x01u;
+    }
+    PL.t_alive = ms_now();
+    return 0;
+}
+int txa_play_running(void) { return PL.on; }
+int txa_play_start(void)
+{
+    if (PL.on) return 0;
+    if (T.on || tx_rx_busy()) return -1;            /* (the transmitter owns SSIF0) */
+    if (play_hw_start()) { PL.fails++; return -1; }
+    PL.on = 1; PL.sets = 0; PL.starts++;
+    log_printf("txa: receive playback on DCR_PLAY (%s)", PL.light ? "beside the IQ stream: SSIF0 alone" : "SSIF0 with its pins");
+    return 0;
+}
+void txa_play_stop(void)
+{
+    if (!PL.on) return;
+    PL.on = 0;
+    play_hw_stop();
+    log_printf("txa: receive playback stopped (%u sets, %u restarts)", PL.sets, PL.restarts);
+}
+static void play_pump(void)
+{
+    int h, lost = 0;
+    if ((h = pump1(CH_RX, &PL.last_rx)) >= 0) PL.t_alive = ms_now();
+    else if (h == -2 || ms_now() - PL.t_alive > 300u) lost = 1;
+    if (!lost) {
+        h = pump1(CH_TX, &PL.last_tx);
+        if (h >= 0) { pfill(h); PL.sets++; }
+        else if (h == -2) lost = 1;
+    }
+    if (lost) {
+        play_hw_stop(); PL.restarts++;
+        if (PL.restarts < 1000u && !play_hw_start()) return;
+        PL.on = 0;
+        log_printf("txa: receive playback: DCR_PLAY stopped and could not be restarted");
+    }
+}
 int txa_done(void) { if (T.done && !T.dmark) { T.dmark = 1; T.d0 = T.sets; } return T.on && T.dmark && T.sets >= T.d0 + 2u; }   /* the end reached the wire: the two sets after it played */
 #include "apath.h"
 /* apath.h (FreeDV) is called by code merged later and by the emulator tests: kept by the linker (--gc-sections) through this table */
-void *volatile const txa_apath_entries[] = { (void *)apath_tx_write, (void *)apath_tx_space, (void *)apath_mic_read, (void *)apath_rx_play, (void *)apath_rx_mute };
+void *volatile const txa_apath_entries[] = { (void *)apath_tx_write, (void *)apath_tx_space, (void *)apath_mic_read, (void *)apath_rx_play, (void *)apath_rx_mute, (void *)apath_mic_ok, (void *)apath_cap_reset };
 void txa_pump(void)
 {
     int h, lost = 0;
-    if (!T.on) { (void)txa_apath_entries[0]; return; }
+    if (!T.on) { (void)txa_apath_entries[0]; if (PL.on) play_pump(); return; }   /* (20261219v12) the receive playback between transmissions */
     if ((h = pump1(CH_RX, &T.last_rx)) >= 0) { T.t_alive = ms_now(); apath_mic_set(rxb[h], SETF); }
     else if (h == -2 || ms_now() - T.t_alive > 300u) lost = 1;
     if (!lost) {

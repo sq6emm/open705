@@ -705,9 +705,13 @@ class Machine:
             if self._stop: return "stop"
 
     def call(self, fn, *args, max_seconds=60):
-        """call a C function of the image from its idle main loop; returns r0"""
+        """call a C function of the image from its idle main loop; returns r0. Every register the callee may change is kept: the core
+        registers AND the VFP / NEON registers d0-d31 + FPSCR - the main loop is stopped at any instruction, possibly inside float code
+        (softfp: live values in d0-d31), and a callee that uses VFP would otherwise clobber them (seen 2026-12-19 with the DVB-S
+        receiver: it ran on NaNs and never locked again; test_fw_datv.py had its own wrapper for it until 20261219v07; the rigs' own call, emu/diag/rig.py, does the same)"""
         uc = self.uc
-        regs = [UC_ARM_REG_R0 + i for i in range(13)] + [UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_CPSR]
+        regs = [UC_ARM_REG_R0 + i for i in range(13)] + [UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_CPSR] + \
+            [UC_ARM_REG_D0 + i for i in range(32)] + [UC_ARM_REG_FPSCR]      # (save[13] = SP, save[15] = CPSR below)
         save = [uc.reg_read(r) for r in regs]; pc = self.pc
         ret = 0x209E0000
         uc.mem_write(ret, struct.pack("<I", 0xEAFFFFFE))          # b .

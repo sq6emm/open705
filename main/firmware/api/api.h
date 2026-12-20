@@ -46,4 +46,11 @@ extern volatile struct api_utc_base api_utc_base;
 int api_file_read(const char *path, uint32_t off, void *buf, uint32_t n);
 int api_file_size(const char *path);
 extern int (*api_file_hook)(const char *path, uint32_t off, void *buf, uint32_t n, uint32_t *size);   /* set by the RT-core */
+
+/* 20261219 (docs/DATV_VIDEO.md): DATV receive with pictures - direct calls into rtcore/datv.c + rtcore/vplay.c (main loop only) */
+int  api_datv_start(uint32_t symrate, unsigned rate);   /* rate 0..4 = 1/2..7/8, 5 = search; receiver + video player: an O705_* status */
+void api_datv_stop(void);
+void api_datv_get(struct o705_datv *d);
+/* the last picture into the rectangle x, y, w, h of fb (stride in pixels), letterboxed; 1 = drawn, 0 = no picture (fb untouched) */
+int  api_datv_draw(uint16_t *fb, int stride, int x, int y, int w, int h);
 #endif

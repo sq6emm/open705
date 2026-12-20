@@ -414,6 +414,7 @@
 .word 0x00, 0x01, 0x02, 0x02, 0x03, 0x23, 7, 7, 7, 7, 0x04, 0x15, 0x05, 0x45, 7, 7, 0x06
 
 tx_init:                        # interrupts off, once
+    CALL ap_init                # (27A) the CPU audio paths off (src/apath.inc), every variant
     R0 = 0xFFFFFFFF             # (25I) no word 00 seen yet: the first one takes the full path
     DM(TXW00L) = R0
     DM(TXW00K) = R13
@@ -625,6 +626,12 @@ tc_ext:                         # 7E 02 mm xx: transmit data source (CONTRACT.md
     R5 = 0x0A
     COMP(R4, R5)
     IF EQ JUMP tc_btg           # (25Q) 7E 0A 00 gg: the BT MOD gain
+    R5 = 0x0C
+    COMP(R4, R5)
+    IF EQ JUMP ap_cmd           # (27A) 7E 0C 00 0m: the microphone to DCX_REC (src/apath.inc)
+    R5 = 0x0D
+    COMP(R4, R5)
+    IF EQ JUMP ap_cmd           # (27A) 7E 0D 00 vv: DCR_PLAY to the speaker / the receiver muted
     R5 = 8
     COMP(R4, R5)
     IF NE JUMP tce_n8
@@ -1535,6 +1542,7 @@ tx_begin:                       # bit 23 seen while receiving (the word handler 
     IF NE JUMP tb_f
     CALL tx_raise
 tb_f:
+    CALL ap_key                 # (27A) a key-up clears the playback of 7E 0D (src/apath.inc)
     I4 = TXD + 0x40             # filter states, rings, ramps: all cleared (two words per pass: TXD + 0x40 .. 0xBF)
     LCNTR = 64, DO tb_z UNTIL LCE
     DM(I4, M1) = R13
@@ -1804,6 +1812,9 @@ tr_nocw:
     CALL bq3
 tr_neq:
     F1 = DM(GM)                 # ((25O) with BT MOD in the mix GM = word 58 byte 0 x 4 / 128 without the bit-2 zero: tx_recalc, bt_calc)
+    R4 = DM(AP_MR)              # (27A) the microphone tap (7E 0C): with a source other than the mic mix, the mic mix's own gain (src/apath.inc)
+    COMP(R4, R13)
+    IF NE CALL ap_gmc
     F0 = F0 * F1
     R4 = DM(BLKN)               # (23U) start-of-key blank: the microphone term 0 for BLKZ frames, then a 10 ms linear rise
     R6 = DM(BLKE)               # (0 with mm = 0: no blank and no rise at all, exactly 23S)
@@ -1829,6 +1840,9 @@ tr_nbl:
     CALL tx_pstep               # (25D) the PTT-step detector on the raw codec sample (before the line: its 30 ms are the lookahead)
     CALL tx_mdly                # (25C) the mic delay line (25D: 30 ms), then the mic-release mute on its output
     CALL tx_mmute
+    R4 = DM(AP_MR)              # (27A) the microphone term -> DCX_REC (7E 0C); 0 for the modulator unless the source is the mic mix
+    COMP(R4, R13)
+    IF NE CALL ap_tap
     F2 = DM(IN_USB)
     F3 = DM(GU)
     F2 = F2 * F3

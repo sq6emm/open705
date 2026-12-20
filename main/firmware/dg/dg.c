@@ -243,6 +243,7 @@ int dg_start(int mode, int sub)
     if (mode == DG_PSK31 && (sub < 0 || sub > 2)) return -1;   /* 0 PSK31, 1 PSK63, 2 PSK125 */
     if (mode == DG_SSTV && (sub & ~DGX_SSTV_LSB)) return -1;
     if (mode == DG_WEFAX && (sub & ~(DGX_WEFAX_LSB | 1))) return -1;   /* 0 IOC 576, 1 IOC 288; | LSB */
+    if (vplay_arena_busy()) { log_printf("digi: %s refused: the DATV picture player has the arena", dg_mode_name(mode)); return -3; }   /* (20261219, rtcore/vplay.c) */
     dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
     { void fdv_stop(void); fdv_stop(); }                 /* (20261218: so does FreeDV, main/firmware/fdv) */
     aprs_rx_stop();                                      /* (20261218: so does the APRS / D-PRS receiver) */
@@ -286,6 +287,7 @@ void dg_fault(void)                     /* no library call: its state is undefin
     dg_g.faults++;
     dg_lf_fault();                                       /* (20261218) */
     aprs_rx_fault();
+    dg_rds_fault();                                      /* (20261218v33) */
     dg_g.inited = 0; dg_g.pd = 0; dg_g.cw = 0; dg_g.x = 0; dg_g.nn = 0; dg_in_poll = 0; dg_dec_stop(); dg_skim_off();
     dg_mod_wait = 0;
     if (dg_nnx) { mod_put("CWNN"); dg_nnx = 0; }       /* 20261219: (a fault inside the module itself: the manager drops it, this put is then void) */
@@ -480,6 +482,7 @@ static void step(void)
 void dg_poll(void)
 {
     uint32_t t0;
+    dg_in_poll = 1; dg_rds_poll(); dg_in_poll = 0;           /* (20261218v33: RDS in WFM, dg_rds.c: first, so that it pauses before another decoder uses the arena it shares) */
     if (dg_g.mode == DG_OFF) { dg_in_poll = 1; dg_lf_poll(); aprs_rx_poll(); dg_in_poll = 0; return; }   /* (20261218: the long-wave sync, when one runs; fault-guarded as the rest) */
     if (dg_g.state == DG_ST_FAULT || !dg_g.inited) {
         int rc;

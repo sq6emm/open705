@@ -105,4 +105,5 @@ uint32_t dg_dec_cpu_permille(void);
 extern uint32_t dg_dec_us, dg_dec_samples, dg_dec_lines, dg_dec_call_us_max;
 /* the RT-core's log (rtcore/log.c; declared here: main/firmware/dg includes no rtcore header) */
 int  log_printf(const char *fmt, ...);
+int  vplay_arena_busy(void);                /* (20261219, rtcore/vplay.c: the DATV picture player holds the arena: dg_start / dg_lf_start refuse) */
 #endif

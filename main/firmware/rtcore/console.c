@@ -380,14 +380,18 @@ static void run(char *l)
     else if (streq(l, "span")) { char d[240]; rad_console_span(a, d, sizeof d); say("%s", d); }   /* v24: the scope span as the SPAN key */
     else if (streq(l, "ref")) { char d[120]; rad_console_ref(a, d, sizeof d); say("%s", d); }     /* v24: the scope REF offset */
     else if (streq(l, "vfo")) { char d[300]; vfo_describe(d, sizeof d); say("%s", d); }           /* 0.9: split / RIT / dTX / XFC (vfo.c) */
-    else if (streq(l, "digi") || streq(l, "iq") || streq(l, "utc")) {          /* M3: main/firmware/dg dg_console, rtcore/iq.c, rtcore/utc.c */
+    else if (streq(l, "digi") || streq(l, "iq") || streq(l, "iqw") || streq(l, "datv") || streq(l, "utc")) {          /* M3: main/firmware/dg dg_console, rtcore/iq.c, rtcore/utc.c */
         static char d[2048]; char *s0 = d;
         if (streq(l, "digi") && streq(a, "selftest")) dg_selftest(d, sizeof d);      /* (M3-LEAD: NEON FFT check) */
-        else if (streq(l, "digi")) dg_console(a, d, sizeof d); else if (streq(l, "iq")) iq_console(a, d, sizeof d); else utc_console(a, d, sizeof d);
+        else if (streq(l, "digi")) dg_console(a, d, sizeof d); else if (streq(l, "iq")) iq_console(a, d, sizeof d);
+        else if (streq(l, "iqw")) iqw_console(a, d, sizeof d); else if (streq(l, "datv")) datv_console(a, d, sizeof d);   /* wide IQ (rtcore/iqw.c), DVB-S (rtcore/datv.c) */
+        else utc_console(a, d, sizeof d);
         for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; }
     }
     else if (streq(l, "mod")) { static char d[1600]; char *s0 = d; extern int mod_console(const char *a, char *o, int cap); mod_console(a, d, sizeof d);   /* 20261219: loadable modules (rtcore/mod.c) */
         for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; } }
+    else if (streq(l, "apath")) { static char d[700]; char *s0 = d; apath_describe(d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261219v12: the CPU audio paths (rtcore/apath.c, txa.c) */
+    else if (streq(l, "rds")) { static char d[900]; char *s0 = d; dg_rds_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261218v33: RDS in WFM (main/firmware/dg/dg_rds.c) */
     else if (streq(l, "fdv")) { static char d[1200]; extern int fdv_console(const char *a, char *o, int cap); fdv_console(a, d, sizeof d); say("%s", d); }   /* 20261218: FreeDV (main/firmware/fdv) */
     else if (streq(l, "time")) {                                  /* 20261218: the UTC sources (rtcore/utc.c) + `time lf dcf77|eczas|stop|status` (app/timesync.c) */
         static char d[2400]; char *s0 = d; int n;
@@ -402,17 +406,23 @@ static void run(char *l)
     else if (streq(l, "wlan")) { char d[1200]; char *s0 = d; wlansvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 WP-C: `wlan status` (never a secret) */
     else if (streq(l, "rbn")) { char d[300]; rbn_console(a, d, sizeof d); say("%s", d); }   /* 20261219: the CW skimmer telnet server (rbn.c) */
     else if (streq(l, "spot")) { char d[1000]; char *s0 = d; extern int spot_console(const char *a, char *o, int cap); spot_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261218: the spot reporter (spot.c) */
+    else if (streq(l, "dvdsp")) { static char d[2400]; char *s0 = d; dvdsp_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261219v02: the DV-DSP coprocessor (dvdsp.c) */
     else if (streq(l, "bt")) { char d[1600]; char *s0 = d; btsvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 BT: `bt status|on|off|discoverable` (RAM only, never the PIN) */
     else if (streq(l, "app") && (streq(a, "pause") || streq(a, "run"))) { app_paused = streq(a, "pause"); say("app: %s", app_paused ? "PAUSED (no events taken, nothing drawn)" : "running"); }
-    else if (streq(l, "help") || streq(l, "?")) { say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | vfo | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop] | spot [stat|send]   (service console)"); say("commands: state [save]   (20261218v25: the operating state kept over power-off)"); }
+    else if (streq(l, "help") || streq(l, "?")) { say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | vfo | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop] | spot [stat|send]   (service console)"); say("commands: state [save]   (20261218v25: the operating state kept over power-off)"); say("commands: dvdsp on [Mbit/s]|off|status|ping|bench [bytes] [n]|busy <ms>|sleep|wake|clock 98|196|rate N   (20261219v02: the DV-DSP coprocessor, phase 1)"); }
     else say("unknown command '%s' (help)", l);
     out("=DONE\r\n\r\n", 9);
     prompt();
 }
 
+/* 20261219v08: `dvdsp on` runs for seconds (thousands of RSPI3 words, the DSP boot): it calls this to keep the USB CDC and the WLAN
+ * console link served meanwhile (radio run 3: its answer never reached the console capture) */
+extern void (*dvdsp_pump)(void);
+static void con_pump(void) { if (con_up) con_poll(); if (wlancon_connected()) wlancon_pump(); }
 void console_init(void)
 {
     con_up = con_init() == 0;
+    dvdsp_pump = con_pump;
     log_printf("console: USB CDC service console %s", con_up ? "up (ver, status, log, screenshot, bootmenu, reboot)" : "NOT up (USB0 controller)");
 }
 static void usb_poll(void)

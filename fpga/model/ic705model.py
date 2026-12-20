@@ -35,6 +35,10 @@ RX = dict(R=168, G=37, NT=256, D=8, SH=11, OW=24)
 SC = dict(R=21, G=22, N2=10, DMAX=320, W2=102, PRE=5, OW=24, NBURST=2048, PERIOD=1600)
 WF = dict(R=42, G=27, NT=128, D=4, SH=19, OW=16)
 WA = dict(NT=256, D=8, SH=11, OW=24)       # WFM audio FIR 384 kS/s -> 48 kS/s
+# 20261218 (OWN19): the RDS subcarrier. The discriminator output (MPX, 384 kS/s) x exp(-j 2 pi 57/384 n) (57 / 384 = 19 / 128:
+# a 128-entry cos / sin table stepped by 19), FIR 256 taps /8 (2.5 kHz pass, 8 kHz stop) x 2^(17 - SH) -> 48 kS/s complex,
+# sent on DFR_RXIF instead of the receiver IQ while the demodulator byte (opcode 22 byte 2) is WFM 0x0F
+RD = dict(NT=256, D=8, SH=9, OW=24, STEP=19, N=128, AMP=131071, MSH=17, MODE=0x0F)
 DISC_K = 1311                              # audio18 = rnd(dphase24 * 1311, 16)
 CORDIC_IT = 18
 TX = dict(IN_SH=6, R=168, NT=256, L=8, FIR_SH=16, CIC_W=50, CIC_SH=30, DAC_W=12, DAC_SH=21)   # DAC_SH 21 (2026-12-15): +12.04 dB DAC level vs 23, 630 m drive (radio: SH4 equivalent = ICOM level)
@@ -317,6 +321,29 @@ def wfm_rx(x, inc, h_wf, h_wa):
     return a24, mu, level8(mu)
 
 
+def rds_lut():
+    """cos table (rds_lut.hex); the sine is the same table 32 entries back (wfm_rx.v reads both from one ROM)."""
+    k = np.arange(RD['N'])
+    c = np.round(RD['AMP'] * np.cos(2 * np.pi * k / RD['N'])).astype(np.int64)
+    return c, c[(k - RD['N'] // 4) % RD['N']]
+
+
+def rds_mix(a):
+    """MPX (18 bit, 384 kS/s) x exp(-j 2 pi 19 n / 128) -> (i, q) 18 bit; n = 0 at the first discriminator output."""
+    a = np.asarray(a, dtype=np.int64)
+    c, sn = rds_lut()
+    k = (RD['STEP'] * np.arange(len(a))) % RD['N']
+    return rnd(a * c[k], RD['MSH']), rnd(-a * sn[k], RD['MSH'])
+
+
+def wfm_rds(x, inc, h_wf, h_rd):
+    """ADC -> WFM DDC -> discriminator -> RDS mixer -> FIR /8 -> (i24, q24) at 48 kS/s: the RDS baseband (57 kHz at 0 Hz)."""
+    wi, wq = ddc(x, inc, WF, h_wf)
+    a, _ = fm_disc(wi, wq)
+    i, q = rds_mix(a)
+    return fir_dec(i, h_rd, RD['D'], RD['SH'], RD['OW']), fir_dec(q, h_rd, RD['D'], RD['SH'], RD['OW'])
+
+
 # ------------------------------------------------------------------ RXIF status nibbles
 def status_bytes(word24, n=7):
     """The low byte of DFR_RXIF L over one 7-frame cycle: index 0..5 = nibbles MSB first, 0xF0."""
@@ -334,3 +361,103 @@ def status_assemble(bytes_):
             sh = 20 - 4 * idx
             w = (w & ~(15 << sh)) | (nib << sh)
     return pub
+
+
+# ------------------------------------------------------------------ wide IQ (docs/BANDWIDTH.md)
+# Receive: the scope DDC at d = 16 / 8 / 4 (192 / 384 / 768 kS/s), then a compensating FIR /2
+# (coef_wb.hex) -> 96 / 192 / 384 kS/s; gain 2^g, rounded and saturated to 16 or 8 bits; 2 / 4 / 8
+# samples per 48 kHz frame on DFR_SCIF (line A) and, for modes 2 / 3, DFR_WFM (line B).
+WB = dict(NT=96, D=2, SH=11, OW=24, IN_SH=5, PRE=32)
+WB_MODES = {1: dict(d=16, n=2, bits=16, lines=1, fs=96_000),
+            2: dict(d=8, n=4, bits=16, lines=2, fs=192_000),
+            3: dict(d=4, n=8, bits=8, lines=2, fs=384_000)}
+WB_MARK = 0x705AA500           # marker word L = WB_MARK | mode << 4 | line, R = ~L (after PRE zero frames)
+# Transmit: 4 samples of 8 + 8 bits per frame on DFX_TXIF (192 kS/s), x gain / 128, FIR x4
+# (coef_wt.hex) -> 768 kS/s, CIC5 x84, mixer.
+WT = dict(NT=192, L=4, FIR_SH=16, R=84, CIC_SH=26, IN_SH=3, fs=192_000)
+
+
+def wide_gain(y24, gain, bits):
+    """24-bit FIR output -> 16- or 8-bit sample: sat(rnd(y * 2^gain, 24 - bits))."""
+    v = np.asarray(y24, dtype=np.int64) << gain
+    return sat(rnd(v, 24 - bits), bits)
+
+
+def wide_fir(si24, sq24, h, gain, bits):
+    """scope DDC output (24-bit) -> 18-bit -> FIR /2 -> gain -> (i, q) samples."""
+    xi = sat(rnd(np.asarray(si24, dtype=np.int64), WB['IN_SH']), DW)
+    xq = sat(rnd(np.asarray(sq24, dtype=np.int64), WB['IN_SH']), DW)
+    yi = fir_dec(xi, h, WB['D'], WB['SH'], WB['OW'])
+    yq = fir_dec(xq, h, WB['D'], WB['SH'], WB['OW'])
+    return wide_gain(yi, gain, bits), wide_gain(yq, gain, bits)
+
+
+def wide_rx(x, inc, mode, gain, h):
+    """ADC samples -> the wide IQ sample stream of `mode` (integers, I and Q)."""
+    c = WB_MODES[mode]
+    si, sq = scope_ddc(x, inc, c['d'])
+    return wide_fir(si, sq, h, gain, c['bits'])
+
+
+def wide_word16(i, q):
+    return ((int(q) & 0xFFFF) << 16) | (int(i) & 0xFFFF)
+
+
+def wide_word8(i0, q0, i1, q1):
+    return ((int(q1) & 0xFF) << 24) | ((int(i1) & 0xFF) << 16) | ((int(q0) & 0xFF) << 8) | (int(i0) & 0xFF)
+
+
+def wide_pack(i, q, mode):
+    """Samples -> list of frames [AL, AR(, BL, BR)]. 16 bit: one word {Q, I} per sample; 8 bit: one word
+    {Q1, I1, Q0, I0} per two samples, so the little-endian memory image of a line's words is I, Q, I, Q ..."""
+    c = WB_MODES[mode]
+    n, out = c['n'], []
+    for f in range(len(i) // n):
+        k = f * n
+        if c['bits'] == 16:
+            out.append([wide_word16(i[k + j], q[k + j]) for j in range(n)])
+        else:
+            out.append([wide_word8(i[k + j], q[k + j], i[k + j + 1], q[k + j + 1]) for j in range(0, n, 2)])
+    return out
+
+
+def wide_unpack(frames, mode):
+    """Inverse of wide_pack: frames of words (AL, AR, BL, BR; only the first 2 x lines are used) -> (i, q)."""
+    c = WB_MODES[mode]
+    i, q = [], []
+
+    def sx(v, b):
+        return v - (1 << b) if v & (1 << (b - 1)) else v
+    for fr in frames:
+        for w in fr[:2 * c['lines']]:
+            w = int(w)
+            if c['bits'] == 16:
+                i.append(sx(w & 0xFFFF, 16))
+                q.append(sx(w >> 16, 16))
+            else:
+                i += [sx(w & 0xFF, 8), sx((w >> 16) & 0xFF, 8)]
+                q += [sx((w >> 8) & 0xFF, 8), sx(w >> 24, 8)]
+    return np.array(i, dtype=np.int64), np.array(q, dtype=np.int64)
+
+
+def wide_mark(mode, line):
+    w = WB_MARK | (mode << 4) | line
+    return w, w ^ 0xFFFFFFFF
+
+
+def wide_tx_words(i8, q8):
+    """192 kS/s 8-bit samples -> DFX_TXIF frames (L, R): the packing of an 8-bit receive line."""
+    return [(wide_word8(i8[k], q8[k], i8[k + 1], q8[k + 1]), wide_word8(i8[k + 2], q8[k + 2], i8[k + 3], q8[k + 3]))
+            for k in range(0, len(i8) - 3, 4)]
+
+
+def duc_wide(i8, q8, gain, inc, h):
+    """192 kS/s 8-bit IQ -> 12-bit DAC words: x18 = sat18(s8 * gain * 2^IN_SH), FIR x4, CIC5 x84, mixer."""
+    i = sat((np.asarray(i8, dtype=np.int64) * gain) << WT['IN_SH'], DW)
+    q = sat((np.asarray(q8, dtype=np.int64) * gain) << WT['IN_SH'], DW)
+    i = fir_int(i, h, WT['L'], WT['FIR_SH'], DW)
+    q = fir_int(q, h, WT['L'], WT['FIR_SH'], DW)
+    i = cic_int(i, WT['R'], TX['CIC_W'], WT['CIC_SH'])
+    q = cic_int(q, WT['R'], TX['CIC_W'], WT['CIC_SH'])
+    c, s = nco(inc, len(i))
+    return sat(rnd(i * c - q * s, TX['DAC_SH']), TX['DAC_W'])

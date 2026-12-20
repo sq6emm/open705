@@ -740,3 +740,18 @@ as SSB for the current slot, AM-D / FM-D as AM / FM).
 | `txmicslot` (GET, read only: PUT EDENIED) | `mic\|bt,ssb\|am\|fm,<0..100>`, the current slot. The RT-core also sends it to the application as an EV_SETTING by itself on every change (mode, headset connected / gone, a value set from anywhere); never to the external sessions |
 | CI-V `14 0B` | read `0000..0255` = the current slot as word 58 byte 0 (25 % = `0064`); set `14 0B hh ll` 0000..0255 -> round(v x 100 / 255) % into the current slot (stored), FB; over 0255, bad BCD, another length, no control lease -> FA |
 | UI | the MENU > Receiver / QUICK / pop-up row is named after the slot it sets: `Mic SSB`, `Mic AM`, `Mic FM`, `Mic BT SSB`, `Mic BT AM`, `Mic BT FM` (was `Mic gain`); its value `NN %`. MENU > Bluetooth > Headset > Mic gain (dB) (`bthsmic`, the IF-DSP's BT MOD pre-gain 7E 0A) is unchanged and separate |
+
+## 29. Product 20261219v12 (merged in 20261220) (API version unchanged 0.9, additions): the transmit sample stream and the CPU audio paths (main/firmware/rtcore/txa.c, apath.c, apath.h, tx.c, rx.c, iq.c; IF-DSP 27A, dsp/CONTRACT.md 7.2; tests emu/fw/test_fw_apath.py suite fw-apath, dsp/tools/apathcheck.py)
+
+The transmit sample stream of the APRS branch (15f22c8, its docs/API.md 22.1: `O705_STREAM_TX_AUDIO`, `O705_RING_TXA`, `struct o705_txaring`
+at `O705_TXA_AREA`, formats AUDIO / FMFREQ, `7E 02 01 00` / `7E 02 02 00`) is merged as it was; `O705_RING_RXA` / `O705_RXA_AREA` stay reserved
+(STREAM_OPEN RX_AUDIO is not implemented: the RT-core's own callers use rtcore/apath.h). The four FreeDV calls of `rtcore/apath.h` are all real:
+
+| Call | Implementation |
+|---|---|
+| capability | the IF-DSP's debug word `E000007C` bit 31 (27A; no `7E 00` bit is free), read once per IF-DSP image in receive after the first apath call (FreeDV calls `apath_rx_mute` first; a transmission that starts before it gets no microphone) - nothing is asked while apath is not used (`apath` console line) |
+| `apath_tx_write`, `apath_tx_space` | the transmit stream, format AUDIO at the rate (8 / 12 / 16 / 24 / 48 kS/s), x 2 saturating, at most 2048 samples queued; keys nothing: a voice transmission already keyed joins (`7E 02 01 00` mid-over), nothing is opened outside a transmission |
+| `apath_mic_read`, `apath_mic_ok` | the first call of a keyed voice transmission joins it as above and sends `7E 0C 00 01`: the IF-DSP puts its microphone term (after the mic gain, low-passed at 3 kHz) on DCX_REC; SSIF0 receives it with the stream, every (48000 / rate)-th frame is taken (R slot >> 16). `7E 0C 00 00` after the un-key. Without the capability: silence, `apath_mic_ok()` = 0. Latency 30 ms (the DSP's delay line) + the 100 ms DMA sets |
+| `apath_rx_play` | receive: a ring of at most 2048 samples (the return value = taken); the playback starts once 100 ms wait (or 100 ms after the first sample): SSIF0 transmit in receive (50 ms register sets, linear interpolation to 48 kS/s, underrun = 0) and `7E 0D 00 01` (+ bit 1 when muted); 400 ms without samples: `7E 0D 00 0x` without bit 0, then SSIF0 off. With the IQ stream running, only SSIF0's own registers, P2_10 / P2_11 and DMA channels 3 / 4 are touched (no SCUX reset); iq.c keeps the shared clock pins / SSIF0 clock while the playback runs. While transmitting or without the capability: taken and dropped (`apath_rx_dropped`). A key-up stops the playback (the IF-DSP clears its bit itself) |
+| `apath_rx_mute` | `7E 0D` bit 1: the receiver's own audio muted on the speaker / phones / BT headset (USB AF stays); kept over transmissions and receiver restarts (sent again) |
+| console | `apath`: capability, counters, the 7E 0D word in effect |

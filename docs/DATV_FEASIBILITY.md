@@ -1,5 +1,9 @@
 # DATV (DVB-S2) on the IC-705 with open705: feasibility study
 
+Update 2026-12-18: part of this was built and measured in simulation since - the wide IQ path (96 / 192 / 384 kS/s), a DVB-S
+receiver to the transport stream and the FPGA / DSP side of a 192 kS/s transmit path. Limits, numbers and the verdict:
+`docs/BANDWIDTH.md`. The estimates below stand where that document does not replace them.
+
 Date: 2026-12-17. Status: **desk study only**. No code was changed, nothing ran on the radio or the
 emulator, nothing was measured for this document.
 

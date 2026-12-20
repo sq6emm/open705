@@ -7,9 +7,10 @@
 #include "ui.h"
 #include "ui_builtin.h"
 #include "map.h"                                   /* 20261218: the APRS screens (aprsview.c) */
+#include "dg.h"                                    /* (20261218v33: B_RDS, dg_rds_line) */
 
 struct uiscr ui_scr[SC_N];
-const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "FDV", "APRS", "MAP", "PMR" };
+const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "FDV", "APRS", "MAP", "PMR", "DATV" };
 int ui_cur = SC_MAIN, ui_home = SC_MAIN, rad_theme, rad_uiset = 1;
 uint16_t ui_pal[K_N];
 char ui_err[160];
@@ -30,7 +31,7 @@ static const char *const act_name[A_N] = { "none", "menu", "screen", "back", "mo
     "entry.digit", "entry.dot", "entry.del", "entry.clr", "entry.unit", "entry.enter", "menu.prev", "menu.next", "xvtr.prev", "xvtr.next",
     "theme.next", "home.next", "na", "freq.entry", "group.open", "edit.dec", "edit.inc", "edit.ok", "edit.cancel", "edit.left", "edit.right",
     "cfg.save", "xvtr.edit", "scope.speed", "tune", "function", "quick", "fn.go", "multi", "dg.mode", "dg.band", "dg.clr", "dg.time",
-    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set", "dg.sub", "dg.page", "fdv", "aprs", "pmr" };
+    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set", "dg.sub", "dg.page", "fdv", "aprs", "pmr", "datv.sr", "datv.fec", "datv.info" };
 static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", "filter", "filter.sub", "agc", "pamp", "flags", "vin", "utc",
     "rx", "vfo", "vfo.sub", "step", "rit", "band", "info", "meter.value", "meter.name", "freq.main", "freq.sub", "scope.lo", "scope.hdr",
     "scope.hi", "page", "entry", "entry.tune", "xvtr.name", "xvtr.rf", "xvtr.if", "xvtr.lo", "xvtr.err", "xvtr.tx", "xvtr.pwr", "xvtr.n",
@@ -38,7 +39,7 @@ static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", 
     "menu.tile", "menu.path", "edit.name", "edit.value", "edit.help", "saved", "dsp.own", "vd", "iin", "knob", "pop.name", "pop.value", "pop.level", "tx",
     "fn.tile", "mpop.title", "mpop.name", "mpop.value", "dg.mode", "dg.freq", "dg.info", "dg.utc",
     "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show",
-    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "fdv", "aprs", "pmr" };
+    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "fdv", "aprs", "pmr", "datv.freq", "datv.svc", "datv.lock", "datv.sr", "datv.fec", "datv.info", "datv.stat", "rds" };
 const char *ui_action_name(int a) { return a >= 0 && a < A_N ? act_name[a] : "?"; }
 
 uint16_t ui_col(int32_t c) { return c & UI_RGB ? (uint16_t)c : c >= 0 && c < K_N ? ui_pal[c] : ui_pal[K_BG]; }
@@ -156,7 +157,7 @@ static int parse_layout(const char *t, struct uiscr *s, char *err, int cap)
                 if ((x = find((const char *const[]){ "l", "c", "r" }, 3, val)) < 0) { snprintf_(err, cap, "line %d: align l|c|r", no); return -1; }
                 w->align = (uint8_t)x;
             } else if (streq(tok[k], "rows") || streq(tok[k], "spec")) {
-                if (num(val, &x) || x < 1 || x > 300) { snprintf_(err, cap, "line %d: bad %s", no, tok[k]); return -1; }
+                if (num(val, &x) || x < 1 || x > 301) { snprintf_(err, cap, "line %d: bad %s", no, tok[k]); return -1; }   /* (deco rows=300: the SSTV / WEFAX picture; 20261219 rows=301: the DATV picture) */
                 w->rows = (int16_t)x;
             } else if (streq(tok[k], "style")) {
                 if (streq(val, "ctx")) w->flags |= UIF_CTX; else if (streq(val, "chip")) w->flags |= UIF_CHIP; else if (streq(val, "groups")) w->flags |= UIF_GROUPS;
@@ -271,6 +272,7 @@ void ui_go(int s)
         }
     }
     if (from_dg != s) dgv_screen(from_dg, s);                       /* M3: the decoder starts / stops with the DIGI screen (dgview.c) */
+    if (from_dg != s) datv_screen(from_dg, s);                      /* 20261219: the DATV receiver starts / stops with its screen (datvview.c) */
     if (from_dg != s) fdvw_screen(from_dg, s);                      /* 20261218: FreeDV starts / stops with the FDV screen (fdview.c) */
     if (from_dg != s) pmr_screen(from_dg, s);                       /* 20261218: the PMR446 screen (pmr.c) */
     rad_view = s == SC_SCOPE;
@@ -491,6 +493,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
     case B_SAVED: snprintf_(o, cap, "%s", set_dirty ? "changed - SAVE or leave the menu" : "saved"); return set_dirty;
     case B_HOME: snprintf_(o, cap, "%s", ui_scr_name[ui_home]); return 0;
     case B_DG_MODE: case B_DG_FREQ: case B_DG_INFO: case B_DG_UTC: case B_DGTILE: case B_DGSUB: case B_DGPAGE: return dgv_bind(b, arg, o, cap);  /* M3 (dgview.c) */
+    case B_DATV_FREQ: case B_DATV_SVC: case B_DATV_LOCK: case B_DATV_SR: case B_DATV_FEC: case B_DATV_INFO: case B_DATV_STAT: return datv_bind(b, arg, o, cap);   /* 20261219 (datvview.c) */
     case B_FDV: return fdvw_bind(b, arg, o, cap);                   /* 20261218: FreeDV (fdview.c) */
     case B_APRS: return aprsv_bind(b, arg, o, cap);                 /* 20261218 (aprsview.c) */
     case B_KBD_KEY: case B_KBD_TEXT: case B_KBD_COUNT: case B_KBD_SHIFT: case B_KBD_PAGE: case B_KBD_SHOW: return kbd_bind(b, arg, o, cap);   /* v04 (menu.c) */
@@ -530,6 +533,12 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         if (rad_xfc) n += snprintf_(o + n, cap - n, "%sXFC", n ? "  " : "");
         if (xvtr_act >= 0) n += snprintf_(o + n, cap - n, "%sTRV %s", n ? "  " : "", ui_xv[xvtr_act].name);   /* 20261218v30: the TRV band in use */
         return 0;
+    }
+    case B_RDS: {   /* 20261218v33 (home screen B): RDS in WFM on the rows of vfo.ind (rds:0) and msg (rds:1); their own text comes first */
+        int st = ui_bind_text(arg ? B_MSG : B_VFOIND, 0, o, cap);
+        if (o[0] || rad_mode != MIF_WFM || !rad_on) return st;
+        dg_rds_line(arg, o, cap);
+        return st;
     }
     case B_BANDSHEET:                                                                         /* "40m|7.074 USB"; state 1 in use, 2 selected */
         if (arg >= 0 && arg < RAD_NBAND) {
@@ -628,6 +637,7 @@ int ui_action(int a, int arg, int is_long)
     case A_MPOP: rad_mpop_push(); return 1;                         /* v24: the MULTI push */
     case A_FN_GO: rad_fn_go(arg); return 1;                         /* v24: a FUNCTION tile */
     case A_DG_MODE: case A_DG_BAND: case A_DG_CLR: case A_DG_TIME: case A_DG_SET: case A_DG_SUB: case A_DG_PAGE: return dgv_action(a, arg);     /* M3: the DIGI screen (dgview.c) */
+    case A_DATV_SR: case A_DATV_FEC: case A_DATV_INFO: return datv_action(a, arg);    /* 20261219: the DATV screen (datvview.c) */
     case A_FDV: return fdvw_action(a, arg);                         /* 20261218: FreeDV (fdview.c) */
     case A_APRS: return aprsv_action(a, arg);                        /* 20261218: the APRS / MAP screens (aprsview.c) */
     case A_KBD_KEY: case A_KBD_SHIFT: case A_KBD_DEL: case A_KBD_PAGE: case A_KBD_SPACE: case A_KBD_SHOW: return kbd_action(a, arg);   /* v04 (menu.c) */
