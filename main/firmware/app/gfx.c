@@ -5,7 +5,7 @@
  * state ever reaches the panel (no flicker); a rectangle that does not fit the command ring now is sent in the next pass. */
 #include "ui.h"
 
-static uint16_t canvas[LCD_W * LCD_H] __attribute__((aligned(32))) FASTBSS;   /* (20261219v14: cached - link.ld .fastbss) */
+static uint16_t canvas[LCD_W * LCD_H] __attribute__((aligned(32))) FASTFB;    /* (cached - link.ld .fastfb) */
 uint16_t *gfx_fb = canvas;
 uint16_t gfx_ovl[LCD_W * LCD_H] __attribute__((aligned(32)));
 uint32_t gfx_presents, gfx_present_px, gfx_flips, gfx_flip_px;
