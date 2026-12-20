@@ -25,6 +25,8 @@
 int  apath_tx_write(const int16_t *s, int n, int rate);
 int  apath_tx_space(int rate);
 int  apath_mic_read(int16_t *s, int max, int rate);
+int  apath_mic_inject(const int16_t *s, int n);   /* 20261220 (tests / bench): speech into the microphone queue instead of DCX_REC */
+int  apath_mic_room(void);
 int  apath_mic_ok(void);
 int  apath_rx_play(const int16_t *s, int n, int rate);
 void apath_rx_mute(int on);

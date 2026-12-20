@@ -80,12 +80,10 @@ class Stub:
             if 0 < n < 100000: self.rx += struct.unpack("<%dh" % n, bytes(uc.mem_read(p, 2 * n)))
         def rx_mute(uc, addr, size, ud): self.mute = 1 if uc.reg_read(UC_ARM_REG_R0) else 0
         def tx_write(uc, addr, size, ud): self.txcalls += 1
-        def mic_read(uc, addr, size, ud):
-            p, mx = uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1)
-            n = min(mx, len(self.mic)) if mx < 100000 else 0
-            if n: uc.mem_write(p, struct.pack("<%dh" % n, *self.mic[:n])); del self.mic[:n]
-            uc.reg_write(UC_ARM_REG_R0, n); uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
-        at("apath_rx_play", rx_play); at("apath_rx_mute", rx_mute); at("apath_tx_write", tx_write); at("apath_mic_read", mic_read)
+        at("apath_rx_play", rx_play); at("apath_rx_mute", rx_mute); at("apath_tx_write", tx_write)
+        s.m.call("apath_mic_inject", 0x205B0000, 0)                   # (the queue is the test's from now on: no DCX_REC samples, as the old hook's empty answer)
+        # (20261220: the microphone through the firmware's apath_mic_inject - the code hook that faked apath_mic_read's return was not
+        #  honoured inside every translation block: on v69 the real body ran with s = 0, a data abort, tx_1600 sent nothing)
     def poll(self):
         s = self.s; a = 0x20580000                                  # O705_TXA_AREA: magic, fmt, rate, n, head, eos, tail, ...
         magic, fmt, rate, n, head = struct.unpack("<5I", s.m.mem(a, 20))
@@ -95,8 +93,15 @@ class Stub:
             i = self.idx % n; k = min(head - self.idx, n - i)
             self.tx += list(struct.unpack("<%dh" % k, s.m.mem(a + 64 + 2 * i, 2 * k)))
             self.idx += k
-    def mic_room(self): return 1 << 20
-    def mic_put(self, pcm): self.mic += list(pcm)
+    def mic_room(self): return self.s.m.call("apath_mic_room")
+    def mic_put(self, pcm):
+        pcm = list(pcm)
+        while pcm:
+            k = min(len(pcm), 2048)
+            self.s.m.uc.mem_write(0x205B0000, struct.pack("<%dh" % k, *pcm[:k]))       # (O705_RXA_AREA, reserved: the call's buffer)
+            n = self.s.m.call("apath_mic_inject", 0x205B0000, k)
+            if not n: break
+            pcm = pcm[n:]
     def u(self, off): return {A_MUTE: self.mute, A_TXCALLS: self.txcalls}[off]
 
 

@@ -117,10 +117,12 @@ int apath_tx_write(const int16_t *s, int n, int rate)
     return k;
 }
 /* txa.c: one finished DCX_REC set (n frames of L, R 32-bit words at 48 kS/s): every div-th frame's R slot (the DSP low-passed it) */
+static uint8_t mic_injected;                /* 20261220: apath_mic_inject took over the queue (tests / bench): the DMA's samples are not queued */
 void apath_mic_set(const uint32_t *f, uint32_t n)
 {
     uint32_t div = P.mic_rate && ok_rate((int)P.mic_rate) ? 48000u / P.mic_rate : 6u;
     P.mic_frames += n;
+    if (mic_injected) return;
     for (uint32_t k = 0; k < n; k++) {
         if (P.mic_ph++ % div) continue;
         if (P.mic_h - P.mic_t >= MICQ) P.mic_t++;               /* (nobody reads: the oldest go) */
@@ -137,6 +139,17 @@ int apath_mic_read(int16_t *s, int max, int rate)
     return n;
 }
 int apath_mic_ok(void) { return P.tap_on; }
+/* 20261220 (tests, fw-fdv; a bench aid): speech into the microphone queue at the reader's rate instead of the IF-DSP's DCX_REC samples
+ * (from the first call on, until the next restart) - the emulator suites fed apath_mic_read through a code hook that faked its
+ * return, which Unicorn does not honour inside every translation block (fw-fdv tx_1600: the real body ran with s = 0) */
+__attribute__((section(".text.keep.apath_mic_inject"))) int apath_mic_inject(const int16_t *s, int n)
+{
+    int k = 0;
+    if (!mic_injected) { mic_injected = 1; P.mic_t = P.mic_h; }   /* (the first call: what DCX_REC queued before goes) */
+    while (k < n && P.mic_h - P.mic_t < MICQ) P.mic[P.mic_h++ % MICQ] = s[k++];
+    return k;
+}
+__attribute__((section(".text.keep.apath_mic_room"))) int apath_mic_room(void) { return (int)(MICQ - (P.mic_h - P.mic_t)); }
 
 /* ---- receive playback ----------------------------------------------------------------------------------------------------- */
 static void sync0d(void)                                        /* the 7E 0D word the IF-DSP should have, sent when it differs */

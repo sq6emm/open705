@@ -3737,3 +3737,32 @@ other agent's; this goes into the next image).
 - Diagnostics radio image from v67 (the OWN18T 618af177 fix): out/radio/DIAG08Y.FWM md5 34adc4e2d5b98b0c5dcab5ea152836bd (799 844 B,
   source id 4a2c96cc202b, no ICOM code).
 - .fwm 2540817 B. Suites: fw-console 7/7, fw-boot 11/11, fw-api 8/8, fw-civ 17/17, fw-wlan 22/22, fw-usb2 4/4, fw-ext 8/8.
+## 2026-12-20: fw 20261220v69 - CI-V receiver controls for automated RX measurements (preamp, ATT, AGC, NB, NR, AF / RF / SQL)
+
+- rtcore/civ.c (the existing lease rule: every set takes the session's lease via ctrl(), FA when another session holds it; reads
+  always answer): 16 02 preamp 00 / 01 / 02 (SET_PREAMP), 11 attenuator 00 / 20 (SET_ATT; FA above 74.8 MHz, the RT-core's ERANGE),
+  16 12 AGC 01 FAST / 02 MID / 03 SLOW and 00 = AGC OFF (open705 extension; SET_AGC), 16 22 NB / 16 40 NR 00 / 01 (on = the UI key's
+  levels NB 5, NR 8), 14 01 / 02 / 03 AF / RF gain / SQL 0000..0255 (SET_AF / SET_RF / SET_SQL). 11 / 16 reads come from the cached
+  EV_STATE; 14 01..03 reads from the RT-core's operator values (new read helper rx_level(), rtcore/rx.c).
+- The application follows PRE / ATT / AGC / NB / NR through EV_STATE (radio.c); the `status` line shows "AGC n, PRE n ATT n".
+  Not followed by the application: AF / RF / SQL (EV_STATE carries no field for them; the next knob turn sends the app's own value).
+- 15 02 unchanged: 0000..0241, S9 = 0120, S9+60 = 0241 (IARU R1: S9 -73 dBm HF / -93 dBm from 30 MHz, 6 dB per S unit, linear in dB).
+- New fw-civ rxctl (sets, read back, EV_STATE flags, the application's rad_agc / rad_nb / rad_nr, `status` line, bad values FA,
+  FA while another session holds the lease with the reads still answering).
+
+## 2026-12-20: fw 20261220v69 - CI-V receiver controls merged (df32661); two emulator-side test fixes, one firmware guard
+
+- Merge of df32661 (CI-V 16 02 preamp 0/1/2, 11 ATT, 16 12 AGC incl. 16 12 00 = off, 16 22 NB, 16 40 NR, 14 01..03 AF / RF / SQL;
+  rx_level(); fw-civ rxctl). Follow-up (v71): AF / RF / SQL in EV_STATE so the application follows, P.AMP2 shown.
+- fw-fdv tx_1600 (deterministic on this build, by code layout): the suite fed apath_mic_read through a code hook that faked its return
+  (PC := LR) - Unicorn did not honour that inside the translation block here, the real body ran with s = 0 (data abort, FreeDV
+  dropped, 0 modem samples). The firmware has apath_mic_inject / apath_mic_room (tests and the bench: speech into the microphone
+  queue instead of DCX_REC; linked through the new KEEP(.text.keep*) in link.ld) and the suite uses them - no hook.
+- fw-iqw datv_rx: the emulator's console call () ran while the main loop was paused inside datv_poll's loop; the loop then
+  called module DVBS through the cleared pointer (data abort). datv_poll checks D.on / X every round (cheap; on the radio the console
+  runs in the main loop, but the guard costs nothing).
+- .fwm 2540817 B.
+- Suites on 20261220v69: the fw group (fw-boot 11/11, api 8/8, rx 19/19, noicom 5/5, settings 13/13, console 7/7, ui 14/14, input 13/13,
+  state 7/7, tx 57/57, civ 18/18, wlan 22/22, bt 22/22, apath 4/4, datv 8/8, rds 2/2, platform 3/3, time 10/10, iq 10/10, iqw 14/14,
+  digi 35/35, dec 13/13, dvdsp, dvsim, fdv 13/13, mod 9/9, dec3 6/6, jtty 3/3, aprs 10/10, aprs-host, ext 8/8, usb2 4/4) - fw-fdv /
+  fw-apath on the final build, fw-tx / fw-civ / fw-iqw / fw-aprs / fw-datv on the build with the datv guard, the rest before it.

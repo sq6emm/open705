@@ -204,6 +204,68 @@ def t_micgain():
 
 
 @test
+def t_rxctl():
+    """20261220v69 (receiver calibration automation): 16 02 preamp 00 / 01 / 02, 11 ATT 00 / 20, 16 12 AGC 01 / 02 / 03 + 00 (off),
+    16 22 NB, 16 40 NR, 14 01 / 02 / 03 AF / RF / SQL: each set FB, the read back, the RT-core's EV_STATE flags + the application's copy
+    (rad_agc / rad_nb / rad_nr), the console `status` line "AGC n, PRE n ATT n"; bad values -> FA; 15 02 stays on the 0000..0241 scale;
+    another session holding the lease -> the sets FA, the reads still answer"""
+    s, p, a1 = session(); bad = []
+    import test_fw_console as TC, test_fw_ext as TE
+    def flags(): s.run_for(0.3); return rxrig.app_state(s)["flags"]
+    gold_reads = [(civ(0x16, 0x02), ans(0x16, 0x02, 0x00)), (civ(0x11), ans(0x11, 0x00)), (civ(0x16, 0x12), ans(0x16, 0x12, 0x02)),
+                  (civ(0x16, 0x22), ans(0x16, 0x22, 0x00)), (civ(0x16, 0x40), ans(0x16, 0x40, 0x00)), (civ(0x14, 0x02), ans(0x14, 0x02, 0x02, 0x55)),
+                  (civ(0x14, 0x03), ans(0x14, 0x03, 0x00, 0x00))]
+    for f, want in gold_reads:
+        got = q(s, a1, f); ok(got == want, "start %s -> %s want %s" % (f.hex(), got.hex(), want.hex()), bad)
+    for v, bit in ((1, 0x02), (2, 0x04), (0, 0)):
+        ok(q(s, a1, civ(0x16, 0x02, v)) == FB, "16 02 %02x" % v, bad)
+        fl = flags(); ok(fl & 0x06 == bit, "PRE %d: EV_STATE flags %04x" % (v, fl), bad)
+        ok(q(s, a1, civ(0x16, 0x02)) == ans(0x16, 0x02, v), "16 02 read back %d" % v, bad)
+    ok(q(s, a1, civ(0x16, 0x02, 0x01)) == FB, "16 02 01 again", bad)
+    ok(q(s, a1, civ(0x11, 0x20)) == FB, "11 20", bad)
+    fl = flags(); ok(fl & 0x08 and fl & 0x06 == 0x02, "ATT on: flags %04x" % fl, bad)
+    ok(q(s, a1, civ(0x11)) == ans(0x11, 0x20), "11 read back 20", bad)
+    for v in (1, 3, 0, 2):
+        ok(q(s, a1, civ(0x16, 0x12, v)) == FB, "16 12 %02x" % v, bad)
+        fl = flags(); ok((fl >> 8) & 3 == v and s.u32("rad_agc") == v, "AGC %d: flags %04x rad_agc %d" % (v, fl, s.u32("rad_agc")), bad)
+        ok(q(s, a1, civ(0x16, 0x12)) == ans(0x16, 0x12, v), "16 12 read back %d" % v, bad)
+    ok(q(s, a1, civ(0x16, 0x12, 0x03)) == FB, "16 12 03 (SLOW for the status line)", bad)
+    ok(q(s, a1, civ(0x16, 0x22, 0x01)) == FB and q(s, a1, civ(0x16, 0x40, 0x01)) == FB, "16 22 01 / 16 40 01", bad)
+    fl = flags(); ok(fl & 0xC0 == 0xC0 and s.u32("rad_nb") == 1 and s.u32("rad_nr") == 1, "NB + NR on: flags %04x", bad)
+    ok(q(s, a1, civ(0x16, 0x22)) == ans(0x16, 0x22, 0x01) and q(s, a1, civ(0x16, 0x40)) == ans(0x16, 0x40, 0x01), "NB / NR read back", bad)
+    ok(q(s, a1, civ(0x16, 0x22, 0x00)) == FB and q(s, a1, civ(0x16, 0x40, 0x00)) == FB, "NB / NR off", bad)
+    fl = flags(); ok(not fl & 0xC0, "NB + NR off: flags %04x" % fl, bad)
+    for sub, val in ((0x01, (0x00, 0x77)), (0x02, (0x01, 0x28)), (0x03, (0x00, 0x10))):
+        ok(q(s, a1, civ(0x14, sub, *val)) == FB, "14 %02x set" % sub, bad)
+        ok(q(s, a1, civ(0x14, sub)) == ans(0x14, sub, *val), "14 %02x read back" % sub, bad)
+    ok(q(s, a1, civ(0x14, 0x03, 0x00, 0x00)) == FB, "14 03 0000 (squelch open again)", bad)
+    for f in (civ(0x16, 0x02, 0x03), civ(0x11, 0x10), civ(0x16, 0x12, 0x04), civ(0x16, 0x22, 0x02), civ(0x16, 0x40, 0x05), civ(0x16, 0x99),
+              civ(0x14, 0x01, 0x02, 0x56), civ(0x14, 0x02, 0x01, 0xAA), civ(0x14, 0x03, 0x01), civ(0x16, 0x02, 0x01, 0x00)):
+        ok(q(s, a1, f) == FA, "%s FA" % f.hex(), bad)
+    sm = q(s, a1, civ(0x15, 0x02)); v = int(sm[6:8].hex()) if len(sm) == 9 and sm[4:6] == b"\x15\x02" else -1
+    ok(0 <= v <= 241, "15 02 with PRE1 ATT: %s" % sm.hex(), bad)
+    s.h.open(); s._until("fw> ", 400_000_000, 2000)
+    st = TC.cmd(s, "status")
+    ok("AGC 3, PRE 1 ATT 1" in st, "status line: %r" % st[-600:], bad)
+    # another session takes the lease (the console fallback, framed API) once the CI-V session ended: sets FA, reads answer
+    TC.cmd(s, "civ on")
+    class A0:
+        def __init__(self, h): self.h, self.rxbuf = h, h.rxbuf
+        def write(self, b): self.h.write(b)
+        def poll_in(self): return self.h.poll_in()
+    c0 = C.Client(TE.EmuT(s, A0(s.h))); c0.call(C.HELLO, C.hello())
+    a1.close(); s.run_for(0.2); a1.open()
+    r = c0.call(C.LEASE, C.lease(1, 5000)); ok(r[0] == 0, "fallback LEASE: %s" % (r[:2],), bad)
+    for f in (civ(0x16, 0x02, 0x00), civ(0x11, 0x00), civ(0x16, 0x12, 0x01), civ(0x16, 0x22, 0x01), civ(0x14, 0x02, 0x00, 0x50)):
+        ok(q(s, a1, f) == FA, "%s while another holds the lease: FA" % f.hex(), bad)
+    ok(q(s, a1, civ(0x16, 0x02)) == ans(0x16, 0x02, 0x01) and q(s, a1, civ(0x11)) == ans(0x11, 0x20) and q(s, a1, civ(0x16, 0x12)) == ans(0x16, 0x12, 0x03),
+       "reads while another holds the lease", bad)
+    ok(q(s, a1, civ(0x14, 0x02)) == ans(0x14, 0x02, 0x01, 0x28), "14 02 read while another holds the lease", bad)
+    clean(s, bad)
+    return bad
+
+
+@test
 def t_no_dtr():
     """v27 (a tester's WSJT-X got no CI-V answer): the CI-V port answers with DTR held LOW (WSJT-X "Force Control Lines",
     DTR / RTS used for PTT) - stock ICOM does; a read frequency (03) and a set (05) answer; the port closed (DTR high -> low after

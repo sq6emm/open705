@@ -24,6 +24,7 @@ SECTIONS
 {
   .text : {
     KEEP(*(.head))
+    KEEP(*(.text.keep*))                          /* (20261220: test / bench entry points nothing in the image calls, e.g. apath_mic_inject) */
     *(.text*) *(.rodata*) *(.glue_7*) *(.vfp11_veneer) *(.v4_bx)
     . = ALIGN(4);
   } > IMG

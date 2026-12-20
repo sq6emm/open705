@@ -139,7 +139,10 @@ void datv_poll(void)
     if (!iqw_is_open()) { D.on = 0; mod_down(); log_printf("datv: the wide IQ stream closed: receive stopped"); return; }
     t0 = ms_now();
     do {
-        unsigned n = iqw_read(buf, DATV_FRAMES), wpf = D.mode == 1 ? 2u : 4u;
+        unsigned n, wpf = D.mode == 1 ? 2u : 4u;
+        if (!D.on || !X) break;                     /* (20261220: a stop in between - e.g. a console command run while this loop was paused, as
+                                                     *  the emulator's calls do - has put the module: never call it through a cleared pointer) */
+        n = iqw_read(buf, DATV_FRAMES);
         if (!n) break;
         if (D.mode == 3) X->rx_s8(&RXD, (const int8_t *)buf, n * 8u);
         else X->rx_s16(&RXD, (const int16_t *)buf, n * wpf);
