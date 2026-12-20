@@ -5,13 +5,31 @@ This guide is for a radio that already runs open705 with the open705 bootloader 
 to ICOM firmware 1.41 (Part 1), then installs an open705 release package with ICOM's own updater (Part 2).
 In the file names below, `<version>` is the release version (scheme `YYYYMMDDvNN`).
 
+## Which files: E or J radio
+
+ICOM builds the IC-705 firmware in two families, and every release of open705 has packages for both
+(`docs/REGIONS.md`). Look at the radio's version screen (ICOM: MENU > SET > Others > Information > Version):
+
+| Version text of the main CPU | Family | Package A (ICOM's updater) | Package B (`recovery.dat`) | ICOM file for the way back |
+|---|---|---|---|---|
+| ends in `-E00` (all export versions: Europe, USA, ...) | **EU** | `OPEN705_<version>_EU.dat` | `OPEN705_<version>_UPD.dat` = `sdcard/recovery.dat` | `705E140.dat` / `705E141.dat` |
+| ends in `-J00` (Japan) | **JA** | `OPEN705_<version>_JA.dat` | `OPEN705_<version>_JA_UPD.dat` = `sdcard_JA/recovery.dat` | `705J140.dat` / `705J141.dat` |
+
+A file of the other family does no harm: ICOM's updater answers "Illegal Data" before it writes anything, and the
+open705 installer and bootloader refuse it ("another radio model"). **Japanese radios: read "Japanese radios (JA)"
+at the end first** - nothing of open705 has run on a J radio yet, and a J install needs a dump of the radio's
+sub-CPU flash.
+
+Keep the names of package A as they are, or shorter: ICOM's updater does not list files with long names (found on
+the emulator with ICOM J 1.40: names longer than 23 characters before `.dat` are not shown, `docs/RELEASE_PACKAGES.md` "File names").
+
 ## Files
 
 | File | Where from | md5 |
 |---|---|---|
-| ICOM 1.41 | the official ICOM firmware file `705E141.dat` | `642ea98f39d280e3c921c85694407039` |
-| open705, package for ICOM's updater (package A) | `OPEN705_<version>.dat` from the release | see the release's md5 list |
-| open705, repair file (package B, `OPEN705_<version>_UPD.dat`) | `sdcard/recovery.dat` from the release | see the release's md5 list |
+| ICOM 1.41 | the official ICOM firmware file `705E141.dat` (J radios: `705J141.dat`, md5 `ed3093d8ac3239e442031782efe4ca7b`) | `642ea98f39d280e3c921c85694407039` |
+| open705, package for ICOM's updater (package A) | `OPEN705_<version>_EU.dat` (J: `..._JA.dat`) from the release | see the release's md5 list |
+| open705, repair file (package B, `OPEN705_<version>_UPD.dat`, J: `..._JA_UPD.dat`) | `sdcard/recovery.dat` (J: `sdcard_JA/recovery.dat`) from the release | see the release's md5 list |
 
 Power the whole time: **a charged battery and the DC supply connected**.
 
@@ -50,7 +68,7 @@ Notes:
 ## Part 2: install open705 with ICOM's updater (about 3 minutes)
 
 ### 2.1 The card, in the computer
-1. Copy `OPEN705_<version>.dat` into the **`IC-705`** folder on the card. That is where ICOM's updater looks; a card formatted by the radio has this folder.
+1. Copy `OPEN705_<version>_EU.dat` (J radio: `..._JA.dat`) into the **`IC-705`** folder on the card. That is where ICOM's updater looks; a card formatted by the radio has this folder.
 2. **Replace** `recovery.dat` in the card root with the release's `sdcard/recovery.dat`.
    - Important: at this point the ICOM file is there. The open705 repair file is needed in case the installation is interrupted.
 3. Eject the card and put it into the radio.
@@ -59,7 +77,7 @@ Notes:
 1. MENU > SET > SD Card > **Firmware Update**.
 2. Two warning pages: scroll and choose **YES**.
 3. "Make a backup on the SD Card first?": either answer, usually **NO**.
-4. In the file list choose **`OPEN705_<version>`**.
+4. In the file list choose **`OPEN705_<version>_EU`** (J: `..._JA`).
 5. At "Do you want to start updating?" **HOLD YES**. A short tap does nothing.
 6. ICOM's updater shows "Updating MAIN CPU firmware". **These few seconds are the only really risky part:** a power loss now needs an SPI programmer. Do not touch the radio or the cables.
 
@@ -76,3 +94,61 @@ Notes:
 - **Checks** (open705 console):
   - `ver` and the installer log `\OPEN705\INSTALL.TXT`;
   - the first battery charge (`charger`: CHARGING LED, about 192 mA, VBAT rising to 8.32 V).
+
+---
+
+## Japanese radios (JA)
+
+Status: built and run on the emulator only (ICOM's J firmware 1.40 on a private QEMU instance with a sub-CPU that
+reports `1.20-J00`, `docs/REGIONS.md` section 6). **No J radio has run any part of open705.** Hardware, sub-CPU
+firmware and band plan of the Japanese version are unknown to the project; the transmit-band warning table of open705
+is the IARU Region 1 one and is wrong for Japan.
+
+### Why a J radio needs more
+
+ICOM's E firmware puts its own sub-CPU firmware back by itself after Restore ICOM (every E `.dat` carries it). ICOM's
+**J files carry no sub-CPU firmware and ICOM's J firmware never re-programs the sub-CPU**. Once open705 replaced it,
+only a copy of the radio's own sub-CPU flash can bring it back - and the main CPU can not read it: ICOM's sub-CPU boot
+block erases the whole application before any program of ours runs on the sub-CPU.
+
+So the open705 installer replaces the sub-CPU firmware of a J radio (and of any radio whose sub-CPU runs something else
+than ICOM's E 1.20 or open705) **only when the card holds a verified copy of it**:
+
+    \OPEN705\BACKUP\SUB_<identity>_<CRC-32>.BIN
+
+- content: the **64 KiB dump of the sub-CPU flash** (STM32L051, 0x08000000-0x0800FFFF, read over SWD; the 57344-byte
+  application 0x08002000-0x0800FFFF alone is accepted too, but then the radio's boot block must be one the project knows,
+  which a J boot block is not yet);
+- `<identity>`: the 12 characters the sub-CPU reports (the installer log names it, e.g. `120J00101J00`);
+- `<CRC-32>`: the CRC-32 of the file, 8 hex digits (e.g. `crc32` on Linux, `Get-FileHash` does not do CRC-32).
+
+The installer checks the CRC against the name, that the boot block would start the image, that the identity's version
+text (`1.20-J00`) is inside it, and that it is not erased or an open705 image. It writes the name into
+`\OPEN705\BACKUP\SUB_ACTIVE.TXT` before it touches the sub-CPU. **Keep a second copy of the backup off the card.**
+
+Without the backup the install stops at step 4, before anything but the identity request reached the sub-CPU:
+"sub-CPU runs firmware that Restore ICOM cannot put back and the card holds no backup of it - sub-CPU not touched".
+The radio then has the open705 bootloader and the installer, and ICOM's untouched sub-CPU firmware: Restore ICOM with
+`705J141.dat` (Part 1, with the J file) returns it to stock completely. Such a run is also the safe way to learn the
+radio's sub-CPU identity (in `\OPEN705\INSTALL.TXT`).
+
+The sub-CPU boot block must also be a known one: ICOM's E boot block (CRC-32 `0f92c1c0`) or the one inside the radio's
+own 64 KiB backup. Another boot block: nothing is programmed, the original application is written back at once from
+the backup, and the install stops.
+
+### Back to stock on a J radio: two steps
+
+1. **The sub-CPU first.** Card: the release's `OPEN705_<version>_JA_UPD.dat` as `\recovery.dat`, the backup
+   and `SUB_ACTIVE.TXT` in `\OPEN705\BACKUP\` (as the install left them), and a file `\OPEN705\RESTORE_SUB.TXT`
+   containing the single line `RESTORE-SUB-CPU`. Bootloader menu -> **2 Install open705** (and 1 Start firmware if the
+   menu stays). The installer's restore mode writes the backup back into the sub-CPU (every block read back and
+   compared), checks that the sub-CPU now reports the backup's identity, deletes `RESTORE_SUB.TXT`, renames
+   `recovery.dat` to `recovery.done`, **erases firmware-main's first block** (so that nothing of open705 but the
+   bootloader starts any more) and restarts into the bootloader menu ("firmware missing").
+2. **Then ICOM's main firmware:** `705J141.dat` (or `705J140.dat`) as `\recovery.dat`, menu -> **3 Restore ICOM**, YES.
+   The J-keyed open705 bootloader accepts only J files.
+
+**Do not use 3 Restore ICOM on a J radio that still runs the open705 sub-CPU firmware** (bootloader 0.6 cannot check
+this). If it happened: ICOM's J firmware then runs with the open705 sub-CPU firmware (behaviour unknown). The way out
+is the J package A again through ICOM's updater (Part 2 with `..._JA.dat`): the installer sees the open705
+sub-CPU, installs, and then step 1 + 2 above work as described, as long as the backup is still on the card.

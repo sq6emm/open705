@@ -16,7 +16,7 @@ ICOM_TEXT = (b"Contains no ICOM code. It uses RE-derived data tables and the hea
              b"(docs/RELEASE_PACKAGES.md).")
 OLD_TEXTS = (b"56-byte register-poll", b"contains NO ICOM code")      # v14 / v15 statements
 VER = os.path.basename(REL.rstrip("/"))
-A = open(os.path.join(REL, "OPEN705_%s_ICOM_EU_TO_OPEN.dat" % VER), "rb").read()
+A = open(os.path.join(REL, "OPEN705_%s_EU.dat" % VER), "rb").read()
 B = open(os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), "rb").read()
 REF = os.path.join(ROOT, "inputs", "705E140.dat")
 DUMP = os.path.join(ROOT, "inputs", "dump1.bin")
@@ -40,7 +40,7 @@ def bundle_of(pb):
 
 
 def check_all():                           # every build rule, incl. the ICOM-data scan and the modelled ICOM write over dump1.bin
-    r = M.cmd_check(os.path.join(REL, "OPEN705_%s_ICOM_EU_TO_OPEN.dat" % VER), os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF)
+    r = M.cmd_check(os.path.join(REL, "OPEN705_%s_EU.dat" % VER), os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF)
     assert r["A"]["model_untagged_over_dump1"]["blocks_written"] == 33
 
 
@@ -87,7 +87,7 @@ def bundle_flags_bl_update_off():          # normal release: the package does NO
 
 
 def scan_covers_decompressed_body():       # review 7: the bootloader body is LZSS-compressed in the region; scan it decompressed too
-    r = M.cmd_check(os.path.join(REL, "OPEN705_%s_ICOM_EU_TO_OPEN.dat" % VER), os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF)
+    r = M.cmd_check(os.path.join(REL, "OPEN705_%s_EU.dat" % VER), os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF)
     names = {s["blob"]: s for s in r["icom_match_scan"]}
     s = names.get("bootloader body (decompressed)")
     assert s is not None, "no scan of the decompressed bootloader body: %s" % sorted(names)
@@ -105,7 +105,7 @@ def manifest_bootloader_check():           # the read-only pre-install check: co
 
 
 def bootloader_no_icom_bytes():            # bootloader 0.3: the release scan finds nothing in the region nor in the decompressed body
-    r = M.cmd_check(os.path.join(REL, "OPEN705_%s_ICOM_EU_TO_OPEN.dat" % VER), os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF)
+    r = M.cmd_check(os.path.join(REL, "OPEN705_%s_EU.dat" % VER), os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF)
     s = {x["blob"]: x for x in r["icom_match_scan"]}
     assert s["bootloader"]["bytes_equal_to_icom"] == 0 and s["bootloader"]["limit"] == 0, s["bootloader"]
     assert s["bootloader body (decompressed)"]["bytes_equal_to_icom"] == 0 and s["installer code"]["bytes_equal_to_icom"] == 0

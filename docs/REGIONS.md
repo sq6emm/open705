@@ -7,6 +7,10 @@ Marks: **[V]** verified here (bytes compared / code disassembled / run on a priv
 **[D]** taken from an existing project document or RE note (source named), **[I]** inferred, not verified.
 Nothing was run on a radio and nothing on the live emulator.
 
+**Update 2026-12-20:** the J packages, the J-keyed bootloader variant and the sub-CPU safety are built and were run on a
+private QEMU instance with ICOM's J firmware - section 6. Sections 1-5 are the analysis as it was (one correction in
+section 5: the installer cannot read the sub-CPU application back).
+
 ## Short answers
 
 | # | Question | Answer |
@@ -208,14 +212,63 @@ So a J-keyed bootloader would write the J main flash. **The restore rule would s
   re-flashes it (section 3);
 - ICOM's J main firmware would then talk to our sub-CPU firmware. Result unknown, certainly not "stock".
 
-What is needed before any J install:
+What is needed before any J install (the analysis of 2026-12-19; what was built: section 6):
 
 1. A **backup of the J sub-CPU flash** taken by the installer before it writes (our RAM stub has the read-back
    command 09, `main/drivers/subprog.c readback()`; `subflash dump` is still a TODO in `docs/SUB_BOOTLOADER.md`),
    stored on the card, and a bootloader / installer step that writes it back as part of Restore ICOM.
+   **Correction (2026-12-20): the installer can not take this backup.** ICOM's boot block erases the whole application
+   0x2000-0xFFFF when it receives a stub, before the stub runs (`docs/SUB_BOOTLOADER.md` section 1 step 7); our open
+   stub's read-back command 09 therefore only ever sees an erased application. Shown with the real ICOM boot block in
+   the STM32 model: `sub/emu/test_subprog.py BootListAndBackup.test_unknown_boot_block_nothing_programmed_and_application_already_erased`.
+   The backup has to come from outside (an SWD dump of the radio's 64 KiB sub-CPU flash, section 6).
 2. A check that the J sub-CPU boot block equals the one our programmer was verified against (CRC `0f92c1c0`), with
    a refusal otherwise.
 3. `705J140.dat` / `705J141.dat` on the bootloader's list of known files.
+
+## 6. What was built (2026-12-20) and what it was run on
+
+Owner request 2026-12-20: the release builder makes a package A for each family. Built (details: `docs/RELEASE_PACKAGES.md`
+"Families and file names", "Sub-CPU safety"; the user's guide: `docs/INSTALL_FROM_ICOM.md` "Japanese radios"):
+
+| Item | Where |
+|---|---|
+| J format fields (header 0x00-0x37 of `705J140.dat`, ID block `Q70RBTXTFUZ0LTF2` + `SX4075 V4.52-J00`, trailer) as RE data; known-file list with size / CRC-32 / MD5 of 705E140/141 and 705J140/141 | `tools/icom_format.py` FAMILY, KNOWN_ICOM_FILES; `main/bootloader/core/official_md5.h` (next bootloader build) |
+| J-keyed bootloader = the pinned build with the J ID block | `tools/blrekey.py` |
+| both families from one build: `OPEN705_<ver>_EU.dat`, `OPEN705_<ver>_JA.dat`, `..._UPD.dat`, `..._JA_UPD.dat` (+ variants) | `tools/build_release.sh` `REGIONS="EU JA"`, `tools/relpack.py --region`, `ci/build.sh`, `release.conf` |
+| sub-CPU safety: no sub-CPU write over an application Restore ICOM cannot put back unless the card holds a verified backup; boot-block allow-list; restore mode | `main/installer/main.c`, `policy.c`, `main/drivers/subprog.c` (`boot_crcs`, `SUBPROG_E_BOOTUNKNOWN`) |
+
+Section 5 item 1 changed: the installer cannot read the application (the boot block erases it first), so the backup is an
+SWD dump supplied by the owner (`\OPEN705\BACKUP\SUB_<identity>_<CRC-32>.BIN`).
+
+Runs (no radio, never the live :8099):
+
+| Test | Result |
+|---|---|
+| `emu/test_regions.py` (rel-regions): constants = `705E140` / `705J140` bytes, family fields of `705J141`, rekey round trip, model of the header check (section 2) on the official files and on the packages, names <= 23 characters | 13/13 |
+| `emu/inst/test_policy.c` (rel-policy): classes, backup names and checks, decision table, boot list, restore token | all pass (ASan / UBSan) |
+| `sub/emu/test_subprog.py BootListAndBackup` (real ICOM boot block in the STM32 model): known boot block programmed; unknown -> nothing programmed, application already erased; backup written back over open705 and after a boot refusal | 4/4 |
+| **private QEMU instance, ICOM J 1.40 running** (`live_view.py` profile 705J: `flash_705J.bin`, sub-CPU image reporting `1.20-J00` / identity `120J00101J00`), ICOM's own SD Firmware Update: | |
+| - EU package A | "不正なデータです" (Illegal Data) at selection; flash unchanged (md5 = the J image) |
+| - JA package A, no backup on the card | accepted; ICOM wrote bootloader 0.6 (J-keyed) + installer; installer: identity `120J00101J00`, decision -1, "sub-CPU not touched", bootloader menu; sub-CPU flash unchanged |
+| - backup `SUB_120J00101J00_E4B4435C.BIN` (the emulator's 64 KiB sub-CPU image) put on the card, menu 2 + 1 | verified, `SUB_ACTIVE.TXT` written, boot block `0f92c1c0` accepted, open705 sub-CPU 2.12 written (69 blocks, 224 verified), product firmware runs |
+| - restore mode (`RESTORE_SUB.TXT`, JA package B as `recovery.dat`) | backup back (48 blocks, 224 verified), identity `120J00101J00` again, firmware-main invalidated, menu "firmware missing" |
+| - Restore ICOM with `705J141.dat` (J-keyed bootloader) | ICOM J 1.41 runs; **flash = end state of `705J141.dat` (0 of 256 blocks differ), sub-CPU flash byte-identical to the original (md5 `f55d9dec...`)** |
+| - file list of ICOM's updater | names with <= 23 characters before `.dat` listed, 24 and more not (the first JA name, 35 characters, was invisible): package A names shortened to `OPEN705_<ver>_EU` / `_JA` |
+
+Limits: the emulator's J sub-CPU image is ICOM's E sub-CPU dump with its version text changed (no J dump exists), so the
+boot block, the identity format and the behaviour of a real J sub-CPU are assumptions; the J main firmware ran on the QEMU
+machine model, not on J hardware.
+
+### What a J owner would have to supply before a real install
+
+1. The version screen (main CPU `...-J00`, sub-CPU text).
+2. An SWD dump of the sub-CPU flash (64 KiB; PA13/PA14 have no pad in the service manual - the place used for the E dump is
+   an open question in `docs/SUB_BOOTLOADER.md`). Without it the J install stops before the sub-CPU (safe, Restore ICOM with
+   `705J141.dat` returns to stock). A JA package A run without the dump is also the safe way to read the sub-CPU identity
+   (installer log), at the cost of ICOM's updater and Restore ICOM writing the main flash once each.
+3. The three diode-matrix bytes and full dumps of the main flash and the EEPROM before anything is written.
+4. The Japanese amateur band plan for the TX warning table (open705's table is IARU Region 1).
 
 ## What to test
 

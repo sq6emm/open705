@@ -17,7 +17,7 @@ INP = os.path.join(ROOT, "inputs")
 def _newest_rel():                            # default: the newest out/release/<ver> that has both families
     d = os.path.join(ROOT, "out", "release")
     vs = sorted(v for v in (os.listdir(d) if os.path.isdir(d) else []) if len(v) == 11 and v[8] == "v"
-                and os.path.exists(os.path.join(d, v, "OPEN705_%s_ICOM_JA_TO_OPEN.dat" % v)))
+                and os.path.exists(os.path.join(d, v, "OPEN705_%s_JA.dat" % v)))
     return os.path.join(d, vs[-1]) if vs else None
 
 
@@ -122,7 +122,7 @@ def model_on_official_files():                # the model accepts each family's 
 def pkg(region):
     if not REL: raise Skip("no release dir given")
     ver = os.path.basename(REL.rstrip("/"))
-    return open(os.path.join(REL, "OPEN705_%s_ICOM_%s_TO_OPEN.dat" % (ver, region)), "rb").read()
+    return open(os.path.join(REL, "OPEN705_%s_%s.dat" % (ver, region)), "rb").read()
 
 
 def e_updater_eu_yes_ja_no():                 # stock E radio: EU accepted (no sub / component step), JA refused before any write
@@ -149,6 +149,16 @@ def packages_carry_family_fields():           # header, trailer and the ID block
         assert struct.unpack_from("<8I", a, 0x44) == (0,) * 8
 
 
+def package_a_names_listed_by_icom():         # ICOM's updater lists only names of <= 23 characters before .dat (J 1.40 on QEMU, 2026-12-20)
+    if not REL: raise Skip("no release dir given")
+    ver = os.path.basename(REL.rstrip("/"))
+    for region in ("EU", "JA"):
+        n = "OPEN705_%s_%s" % (ver, region)
+        assert os.path.exists(os.path.join(REL, n + ".dat")) and len(n) <= 23, n
+    long_names = [f for f in os.listdir(REL) if f.endswith(".dat") and "_UPD" not in f and len(f) - 4 > 23]
+    assert not long_names, "package A files ICOM's updater would not list: %s" % long_names
+
+
 def ja_package_b_keyed_j():                   # package B JA: bundle key = J, bootloader = the J variant of the same build
     ver = os.path.basename(REL.rstrip("/")) if REL else None
     if not ver: raise Skip("no release dir given")
@@ -169,7 +179,7 @@ def ja_package_b_keyed_j():                   # package B JA: bundle key = J, bo
 
 for t in (families_defined, known_files_list, known_files_match_refs, e_constants_equal_e140, j_constants_equal_j140,
           j_constants_family_of_j141, rekey_bootloader_j, model_on_official_files, e_updater_eu_yes_ja_no, j_updater_ja_yes_eu_no,
-          packages_carry_family_fields, ja_package_b_keyed_j):
+          packages_carry_family_fields, package_a_names_listed_by_icom, ja_package_b_keyed_j):
     test(t)
 n = sum(1 for r in res if r[1] == "PASS"); s = sum(1 for r in res if r[1] == "SKIP")
 print("TOTAL regions: %d/%d passed, %d skipped" % (n, len(res) - s, s))

@@ -17,8 +17,8 @@
 #   inputs/705E140.dat  OPTIONAL: the official ICOM file; when present the EU packages are also checked against it and
 #                       scanned for ICOM bytes (tools/mkrelease.py check). The format bytes come from tools/icom_format.py.
 # Outputs in out/release/<ver>/:
-#   OPEN705_<ver>_ICOM_EU_TO_OPEN.dat   package A for a STOCK radio with ICOM's E firmware (version screen ...-E00), ICOM's own SD update
-#   OPEN705_<ver>_ICOM_JA_TO_OPEN.dat   package A for a STOCK radio with ICOM's J firmware (version screen ...-J00)
+#   OPEN705_<ver>_EU.dat   package A for a STOCK radio with ICOM's E firmware (version screen ...-E00), ICOM's own SD update
+#   OPEN705_<ver>_JA.dat   package A for a STOCK radio with ICOM's J firmware (version screen ...-J00)
 #   OPEN705_<ver>_UPD.dat               package B for a radio running open705 with the E-keyed bootloader (card root, recovery.dat)
 #   OPEN705_<ver>_JA_UPD.dat            package B for a radio running open705 with the J-keyed bootloader
 #   sdcard/recovery.dat, sdcard_JA/recovery.dat   = the package B of each family under the name the bootloader looks for
@@ -67,7 +67,9 @@ region() {
     if [ "$R" = EU ] && [ "$REF" != - ]; then PK="tools/mkrelease.py pack $VER $RB/inst.bin $RB/bundle.bin $REF $RB/out"
     else PK="tools/relpack.py $VER $RB/inst.bin $RB/bundle.bin $RB/out --region $R"; fi
     scripts/dk.sh rel-pack python3 -I $PK $BLA > "$RB/pack.log" 2>&1 || { cat "$RB/pack.log"; exit 1; }
-    cp "$RB/out/OPEN705_$VER.dat" "$OUT/OPEN705_${VER}_ICOM_${R}_TO_OPEN.dat"
+    AN="OPEN705_${VER}_${R}"                                         # ICOM's updater lists only names of <= 23 characters (+ .dat):
+    [ ${#AN} -le 23 ] || { echo "package A name $AN is longer than the 23 characters ICOM's file list shows"; exit 2; }   # (docs/RELEASE_PACKAGES.md "File names")
+    cp "$RB/out/OPEN705_$VER.dat" "$OUT/$AN.dat"
     cp "$RB/out/OPEN705_${VER}_UPD.dat" "$OUT/OPEN705_${VER}${SFX}_UPD.dat"
     mkdir -p "$OUT/sdcard$SFX"; cp "$RB/out/OPEN705_${VER}_UPD.dat" "$OUT/sdcard$SFX/recovery.dat"
     cp "$RB/out/manifest.json" "$OUT/manifest$SFX.json"; cp "$RB/out/NOTICE.txt" "$OUT/NOTICE.txt"
@@ -108,13 +110,13 @@ EOF
 for R in $REGIONS; do
     if [ "$R" = EU ]; then SFX=""; FAM="EU (ICOM E family, version screen -E00)"; else SFX="_$R"; FAM="JA (ICOM J family, version screen -J00)"; fi
     BLF="OPEN705_BOOTLOADER_${BLXY}_${BLID}$SFX.bin"
-    A="OPEN705_${VER}_ICOM_${R}_TO_OPEN.dat"; BB="OPEN705_${VER}${SFX}_UPD.dat"
+    A="OPEN705_${VER}_${R}.dat"; BB="OPEN705_${VER}${SFX}_UPD.dat"
     cat <<EOF
 
 ==================== family $FAM ====================
 $A      md5 $(md5of "$OUT/$A")
    For a radio of this family that still runs ICOM's firmware 1.40 or 1.41. Install it exactly like an official ICOM update
-   (card folder IC-705, MENU > SET > SD Card > Firmware Update, choose OPEN705_..._ICOM_${R}_TO_OPEN, HOLD the YES button).
+   (card folder IC-705, MENU > SET > SD Card > Firmware Update, choose OPEN705_..._${R}, HOLD the YES button).
    ICOM's updater writes the bootloader $BLXY itself; then the radio restarts into the
    open705 installer, which puts in the sub-CPU firmware and the product firmware by itself (about 1-2 minutes,
    LED blinking fast: do not switch off) and restarts into open705.

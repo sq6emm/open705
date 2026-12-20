@@ -358,6 +358,80 @@ refused). What it covers:
 | sub-CPU application 0x2000-0xFFFF | open firmware 2.11 | ICOM's firmware at its first start (`FUN_2006c1f4` -> `FUN_2006c2bc` -> `FUN_2006b78c` when the sub is not `1.20-E00`; shown on :8099 2026-12-13, T5a / T6); its boot block was never written |
 | IC553 (FPGA / DSP flash), EEPROM, other chips | nothing (the product loads FPGA / IF-DSP from its own image into RAM; EEP_WRITE_ENABLE=0) | - |
 
+**J family (since 20261220, "Sub-CPU safety" below):** ICOM's J files carry no sub-CPU image and ICOM's J firmware never
+programs the sub-CPU, so the second row does not hold there. On a J radio the installer replaces the sub-CPU application only
+with a verified backup of it on the card, and the way back is two steps: the installer's restore mode (backup back into the
+sub-CPU, firmware-main invalidated), then Restore ICOM with `705J140.dat` / `705J141.dat` through the J-keyed bootloader. Run
+on a private QEMU instance with ICOM J 1.40 (docs/REGIONS.md section 6): afterwards the 16 MiB flash equals the end state of
+`705J141.dat` (0 of 256 blocks differ) and the sub-CPU flash is byte-identical to the original.
+
+## Families and file names (since 20261220)
+
+`tools/build_release.sh` builds every package for both ICOM firmware families (`REGIONS="EU JA"`, docs/REGIONS.md):
+
+| File | For |
+|---|---|
+| `OPEN705_<ver>_EU.dat` | package A, a stock radio with ICOM's E firmware (version screen `...-E00`: Europe, USA, every export version) |
+| `OPEN705_<ver>_JA.dat` | package A, a stock radio with ICOM's J firmware (`...-J00`, Japan) |
+| `OPEN705_<ver>_UPD.dat` = `sdcard/recovery.dat` | package B for the E-keyed bootloader (unchanged name) |
+| `OPEN705_<ver>_JA_UPD.dat` = `sdcard_JA/recovery.dat` | package B for the J-keyed bootloader |
+| `OPEN705_<ver>_UPD_WITH_BLxx.dat`, `OPEN705_<ver>_JA_UPD_WITH_BLxx.dat` | package B with "bootloader update allowed" |
+| `OPEN705_BOOTLOADER_<x.y>_<id>.bin`, `..._JA.bin` | the bootloader region images (blupdate) |
+| `manifest.json` (EU), `manifest_JA.json` | the checks of each family |
+
+The two families have the same parts; only the bootloader's 32-byte ICOM ID block (model key + version text,
+`tools/blrekey.py`: the pinned image re-keyed, start code and build id unchanged; J -> E gives the pinned image back byte for
+byte) and package A's header fields (`tools/icom_format.py` FAMILY) differ. A radio of the other family refuses the file before
+anything is written: ICOM's updater ("Illegal Data", shown on QEMU with ICOM J 1.40 for the EU package), the installer and
+the bootloader compare the model key. The EU packages are checked against `705E140.dat` and scanned for ICOM bytes when that
+file is present; the JA packages are packed with `tools/relpack.py --region JA` (same parts, so the EU scan covers them).
+
+**File names:** ICOM's updater lists only files whose name before `.dat` has **at most 23 characters** (QEMU, ICOM J 1.40:
+names of 19-23 characters listed, 24-35 not; E assumed the same - its list showed the 19-character names of earlier releases).
+Package A names are therefore `OPEN705_<ver>_EU` / `_JA` (22 characters); `build_release.sh` refuses a longer one,
+`emu/test_regions.py package_a_names_listed_by_icom` checks the release. Package B names are not read by ICOM's updater.
+
+Up to v0.4 package A was called `OPEN705_<ver>.dat` (E only); release.conf keeps v0.4's sums, its JA sums are empty.
+
+## Sub-CPU safety (since 20261220)
+
+The sub-CPU application (STM32L051, 0x2000-0xFFFF) is the one part Restore ICOM puts back only on the E family. Facts the design
+rests on:
+
+- ICOM's sub-CPU boot block **erases the whole application when it receives a stub, before the stub runs**
+  (docs/SUB_BOOTLOADER.md section 1 step 7). The open stub's read-back (command 09) therefore never sees the old application:
+  **the installer cannot take a backup of it.** Shown with the real boot block in the STM32 model (`sub/emu/test_subprog.py
+  BootListAndBackup`: after a refusal on the boot block the application region reads all zero).
+- No flash area of the main CPU survives Restore ICOM (it writes all 16 MiB; 0xFF0000 is the bootloader's self-test scratch),
+  so a backup can live only on the SD card (and wherever the owner keeps a copy).
+
+What the installer does in step 4 (`main/installer/policy.c sub_classify / sub_decide`, host-tested in `emu/inst/test_policy.c`):
+
+| Sub-CPU reports | Radio family (package key = bootloader key) | Decision |
+|---|---|---|
+| open705, the package's CRC | any | not written |
+| open705, another CRC | any | written |
+| ICOM E 1.20 (`120E00101E00`) or no identity | E | written (ICOM's E firmware restores its own image) |
+| anything else (J, another version, unknown), or E / no identity on a J radio | any | written **only with a verified backup** on the card; otherwise the install stops before anything but the identity request reached the sub-CPU |
+
+The backup: `\OPEN705\BACKUP\SUB_<identity>_<CRC-32>.BIN`, 65536 bytes (whole sub-CPU flash, SWD dump) or 57344 (application).
+Checked: CRC-32 = name, the boot block's hand-over markers (`subprog_check_image`), the identity's version text (`120J00...` ->
+`1.20-J00`) inside the application, not erased, not an open705 image; exactly one file per identity. Its name goes into
+`\OPEN705\BACKUP\SUB_ACTIVE.TXT` (read back) before the first sub-CPU write; a later run without an identity (application erased
+by an interrupted write) uses that file.
+
+Boot blocks: `subprog_job.boot_crcs` (new): the open stub reads the boot block (after the application is erased) and refuses
+with `SUBPROG_E_BOOTUNKNOWN` before the first block is programmed unless its CRC-32 is ICOM's E one (`0f92c1c0`) or that of the
+radio's own 64 KiB backup. With a backup the original application is then written back at once (also after any other failure
+past the handshake). On an E radio without a backup an unknown boot block leaves the application erased; Restore ICOM with the
+E file puts ICOM's boot block and application back (ICOM's E firmware rewrites a differing boot block).
+
+Restore mode (`\OPEN705\RESTORE_SUB.TXT` = `RESTORE-SUB-CPU`, any package B of the radio's family): steps 1-2 as usual, then
+the recorded backup goes back into the sub-CPU (every block read back and compared, identity checked afterwards), the token is
+deleted, `\recovery.dat` (the installer itself) renamed to `recovery.done`, firmware-main's header block erased, restart into the
+bootloader menu for Restore ICOM. Bootloader 0.6 cannot refuse "3 Restore ICOM" on a J radio whose sub-CPU still runs open705
+(docs/INSTALL_FROM_ICOM.md says how to get out of that state).
+
 ## Integrity and version rules (summary)
 
 - Package B: bootloader-level header CRC + payload CRC-32 + SHA-256 (the bootloader refuses a damaged file before

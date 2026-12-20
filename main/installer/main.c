@@ -17,7 +17,12 @@
  *     difference refuses the whole install here, before anything is written;
  *   3 puts a copy of itself on the card as \recovery.dat (so that a power cut in step 6 heals itself);
  *   4 sub-CPU: installs the open sub-CPU firmware through the stock updater path (main/drivers/subprog.c, open stub) unless
- *     the same image already runs;
+ *     the same image already runs. Sub-CPU safety (policy.c sub_decide, docs/REGIONS.md): an application that Restore ICOM
+ *     cannot put back (anything but ours and ICOM's E 1.20 on an E radio - e.g. every J radio) is replaced only when the card
+ *     holds a verified copy of it (\OPEN705\BACKUP\SUB_<identity>_<CRC-32>.BIN, recorded in SUB_ACTIVE.TXT first); the boot
+ *     block must be a known one (E, or the backup's own), else nothing is programmed and the backup goes back at once;
+ *   R restore mode instead of 3-7 (\OPEN705\RESTORE_SUB.TXT = RESTORE-SUB-CPU): the recorded backup back into the sub-CPU,
+ *     firmware-main invalidated, bootloader menu for Restore ICOM (the J way back to stock, docs/INSTALL_FROM_ICOM.md);
  *   5 bootloader (only when step 2 allowed it): keeps a RAM copy of the old region, rewrites 0x000000-0x0FFFFF (body
  *     first, block 0 last, as `blupdate`), ALLOW_BL.TXT deleted afterwards;
  *   6 firmware-main: writes the product .fwm over this installer (header block erased first, written last);
