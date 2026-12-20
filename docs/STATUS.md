@@ -3758,7 +3758,7 @@ other agent's; this goes into the next image).
   (PC := LR) - Unicorn did not honour that inside the translation block here, the real body ran with s = 0 (data abort, FreeDV
   dropped, 0 modem samples). The firmware has apath_mic_inject / apath_mic_room (tests and the bench: speech into the microphone
   queue instead of DCX_REC; linked through the new KEEP(.text.keep*) in link.ld) and the suite uses them - no hook.
-- fw-iqw datv_rx: the emulator's console call () ran while the main loop was paused inside datv_poll's loop; the loop then
+- fw-iqw datv_rx: the emulator's console call (datv stop) ran while the main loop was paused inside datv_poll's loop; the loop then
   called module DVBS through the cleared pointer (data abort). datv_poll checks D.on / X every round (cheap; on the radio the console
   runs in the main loop, but the guard costs nothing).
 - .fwm 2540817 B.
