@@ -4064,3 +4064,31 @@ other agent's; this goes into the next image).
   - to be confirmed in its data sheet) >= 33,000 hours of tuning-with-pauses per page (4 h a day: > 20 years).
   Tests: fw-state lazy (rewritten: tuning -> none; 30 s at rest -> none; 60 s -> one commit; unchanged -> none) and NEW lazy_cut (a change,
   66 s, DC cut -> kept; a change, 30 s, cut -> the older value).
+
+## 2026-12-20: Japanese (J) IC-705: EU + JA packages, J-keyed bootloader variant, sub-CPU safety (emulator only)
+
+- Owner request: package A for ICOM's E updater AND for the Japanese one. `tools/build_release.sh` (REGIONS="EU JA", CI too):
+  `OPEN705_<ver>_EU.dat`, `OPEN705_<ver>_JA.dat`, `OPEN705_<ver>_UPD.dat`, `OPEN705_<ver>_JA_UPD.dat` (+ `_WITH_BLxx`,
+  `sdcard_JA/`, `manifest_JA.json`, `OPEN705_BOOTLOADER_..._JA.bin`). J format fields as RE data (`tools/icom_format.py` FAMILY,
+  checked against 705J140/141 when present), J ID block in the pinned bootloader (`tools/blrekey.py`, round trip exact).
+- Package A names: ICOM's updater lists only names of <= 23 characters before `.dat` (QEMU, ICOM J 1.40) - the first
+  `..._ICOM_JA_TO_OPEN.dat` was invisible; now 22 characters, the builder refuses longer ones.
+- Sub-CPU safety (installer step 4, policy.c): ICOM's boot block erases the sub-CPU application before any stub runs, so it
+  cannot be read back; an application Restore ICOM cannot put back (J, unknown) is replaced only with a verified backup on
+  the card (`\OPEN705\BACKUP\SUB_<identity>_<CRC-32>.BIN`, SWD dump), boot-block allow-list (E 0f92c1c0 + the backup's),
+  restore mode (`\OPEN705\RESTORE_SUB.TXT`). docs/RELEASE_PACKAGES.md "Sub-CPU safety", docs/INSTALL_FROM_ICOM.md
+  "Japanese radios", docs/REGIONS.md section 6.
+- Private QEMU (ICOM J 1.40, J-reporting sub-CPU): EU refused ("Illegal Data"); JA accepted; without backup the installer
+  stops before the sub-CPU; with backup open705 installs and runs; restore mode + Restore ICOM 705J141 -> flash = J141 end
+  state, sub-CPU flash byte-identical.
+- Installer link fix: `__fastbss_*` / `__fastfb_*` (start.S since fw 20261219v14) - the installer did not link on main.
+- Package B size: unchanged rule, the same for both families (they differ only in 32 bytes of the bootloader body). With
+  today's firmware (fw 20261220v67, the newest .fwm built on this host, 2540817 B) package B is 1998944 B, 884832 B over ICOM's
+  0x110000: the builder refuses both (REGIONS=JA alone: the same 1998944 B, 884832 B over);
+  test builds used fw 20261218v24 (v0.4's firmware): package B 1001584 B, margin 112528 B.
+- Suites: rel-regions 13/13, rel-check 23/23, rel-policy 582 checks, sub test_subprog 19/19 (incl. BootListAndBackup 4; harness
+  fix in sub/emu/rza1.py: a slice that stopped in Thumb code resumed as ARM), test_update_cycle 16/16, test_subbl 52/52; boot group all pass
+  (core 16, bootloader 6, integration 3, fwm 9, menu 6, restore 7, blupdate 4, usbmon 10, hwcheck 17, ui 14, display 10, dspfpga 20,
+  audio 10, xipcache 8, icomscan CLEAN) with the bootloader built from source. Packages (fw 20261218v24 test build, installer
+  c466f9444f9b): A EU f9d41c1b..., A JA 69e46415..., B 2e708b51..., B JA 7161a5c4...; both A listed + EU refused + JA installed and
+  restored on the private QEMU J.

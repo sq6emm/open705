@@ -6,6 +6,6 @@ set -e
 O=${TMPDIR:-/tmp}/o705_inst_policy
 mkdir -p "$O"
 gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -Iemu/inst/hoststub -Imain/installer -o "$O/test_policy" emu/inst/test_policy.c main/installer/policy.c emu/inst/hoststub/sha256_host.c -lz
-BUNDLE=$(ls -d build/release/*/bundle.bin 2>/dev/null | sort | tail -1)
+    -Iemu/inst/hoststub -Imain/installer -Imain/drivers -o "$O/test_policy" emu/inst/test_policy.c main/installer/policy.c main/drivers/subprog.c emu/inst/hoststub/sha256_host.c -lz
+BUNDLE=$(ls -d build/release/*/bundle.bin build/release/*/JA/bundle.bin 2>/dev/null | sort | tail -1)     # (since the J family: build/release/<ver>/<EU|JA>/)
 exec "$O/test_policy" $BUNDLE

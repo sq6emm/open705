@@ -161,3 +161,126 @@ int bl_write_loop(const struct bl_loop *l)
         if (l->wait(l->ctx, round) == 1 && !l->write_old(l->ctx)) return 1;    /* a failed put-back: the new one again */
     }
 }
+
+/* ------------------------------------------------------------------ sub-CPU safety (policy.h, docs/REGIONS.md) */
+#include "subprog.h"
+
+static int is_alnum(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+
+int sub_classify(int answered, const char *ident)
+{
+    if (!answered || !ident) return SUBC_NONE;
+    for (int i = 0; i < SUB_IDENT_LEN; i++) if (!ident[i]) return SUBC_OTHER;
+    if (!memcmp(ident, "O705", 4)) return SUBC_OPEN;
+    if (!memcmp(ident, SUB_IDENT_E120, SUB_IDENT_LEN)) return SUBC_ICOM_E;
+    return SUBC_OTHER;
+}
+
+int sub_backup_name(const char *ident, uint32_t crc, char out[40])
+{
+    static const char hx[] = "0123456789ABCDEF";
+    int k;
+    for (int i = 0; i < SUB_IDENT_LEN; i++) if (!is_alnum(ident[i])) return -1;
+    memcpy(out, "SUB_", 4); k = 4;
+    memcpy(out + k, ident, SUB_IDENT_LEN); k += SUB_IDENT_LEN;
+    out[k++] = '_';
+    for (int s = 28; s >= 0; s -= 4) out[k++] = hx[(crc >> s) & 15u];
+    memcpy(out + k, ".BIN", 5); k += 4;
+    return k;
+}
+
+static int up(char c) { return (c >= 'a' && c <= 'z') ? c - 32 : c; }
+int sub_backup_parse_name(const char *name, char ident[SUB_IDENT_LEN + 1], uint32_t *crc)
+{
+    uint32_t v = 0;
+    if (!name) return -1;
+    for (int i = 0; i < 29; i++) if (!name[i]) return -1;        /* exactly 29 characters */
+    if (name[29]) return -1;
+    if (up(name[0]) != 'S' || up(name[1]) != 'U' || up(name[2]) != 'B' || name[3] != '_' || name[16] != '_' || name[25] != '.' ||
+        up(name[26]) != 'B' || up(name[27]) != 'I' || up(name[28]) != 'N') return -1;
+    for (int i = 0; i < SUB_IDENT_LEN; i++) { if (!is_alnum(name[4 + i])) return -1; ident[i] = name[4 + i]; }
+    ident[SUB_IDENT_LEN] = 0;
+    for (int i = 17; i < 25; i++) {
+        int c = up(name[i]);
+        if (c >= '0' && c <= '9') v = v << 4 | (uint32_t)(c - '0');
+        else if (c >= 'A' && c <= 'F') v = v << 4 | (uint32_t)(c - 'A' + 10);
+        else return -1;
+    }
+    *crc = v;
+    return 0;
+}
+
+static int contains_bytes(const uint8_t *p, uint32_t n, const char *t, uint32_t tn)
+{
+    for (uint32_t i = 0; i + tn <= n; i++) if (!memcmp(p + i, t, tn)) return 1;
+    return 0;
+}
+
+const char *sub_backup_check(const uint8_t *img, uint32_t len, const char *ident, uint32_t name_crc, uint32_t *boot_crc)
+{
+    const uint8_t *app;
+    char vt[8];
+    uint32_t nz = 0;
+    *boot_crc = 0;
+    if (!img || !ident) return "no image";
+    if (len != 0x10000u && len != 0xE000u) return "size is neither 65536 (whole sub-CPU flash) nor 57344 (application) bytes";
+    if (crc32_upd(0, img, len) != name_crc) return "CRC-32 of the file differs from the one in its name";
+    app = len == 0x10000u ? img + 0x2000 : img;
+    for (uint32_t i = 0; i < 0xE000u; i++) if (app[i] != 0 && app[i] != 0xFF) nz++;
+    if (nz < 0x100u) return "application region erased";
+    {   struct subprog_job j = { app, 0x2000u, 0xE000u, 0, 0, SUBPROG_STUB_OPEN, 0, 0, 0, 0, 0 };
+        if (subprog_check_image(&j) != SUBPROG_OK) return "no boot block hand-over marker (the boot block would not start it)"; }
+    /* identity "120J00..." <-> version text "1.20-J00" inside the application */
+    if (!(ident[0] >= '0' && ident[0] <= '9' && ident[1] >= '0' && ident[1] <= '9' && ident[2] >= '0' && ident[2] <= '9' &&
+          ident[3] >= 'A' && ident[3] <= 'Z' && ident[4] >= '0' && ident[4] <= '9' && ident[5] >= '0' && ident[5] <= '9'))
+        return "identity not of the form <3 digits><letter><2 digits>...: cannot be tied to the image";
+    vt[0] = ident[0]; vt[1] = '.'; vt[2] = ident[1]; vt[3] = ident[2]; vt[4] = '-'; vt[5] = ident[3]; vt[6] = ident[4]; vt[7] = ident[5];
+    if (!contains_bytes(app, 0xE000u, vt, 8)) return "the identity's version text is not in the image (another firmware)";
+    if (contains_bytes(app, 0xE000u, "O705D", 5)) return "an open705 sub-CPU image, not ICOM's";
+    if (len == 0x10000u) *boot_crc = crc32_upd(0, img, 0x2000u);
+    return 0;
+}
+
+int sub_decide(const struct sub_facts *f)
+{
+    if (f->cls == SUBC_OPEN) return f->same_crc ? SUBD_SKIP : SUBD_WRITE;
+    if (f->key_e && (f->cls == SUBC_ICOM_E || f->cls == SUBC_NONE)) return SUBD_WRITE;   /* ICOM's E firmware restores it */
+    if (f->cls != SUBC_ICOM_E && f->cls != SUBC_NONE && f->cls != SUBC_OTHER) return SUBD_E_NOBACKUP;
+    switch (f->backup) {
+    case SUBB_OK:   return SUBD_WRITE_BACKED;
+    case SUBB_BAD:  return SUBD_E_BADBACKUP;
+    case SUBB_MANY: return SUBD_E_MANY;
+    default:        return SUBD_E_NOBACKUP;
+    }
+}
+
+const char *sub_decide_text(int d)
+{
+    switch (d) {
+    case SUBD_SKIP:         return "open705 sub-CPU firmware of this package already installed: not written";
+    case SUBD_WRITE:        return "sub-CPU firmware to be written (open705, or ICOM's E application: ICOM's E firmware restores its own)";
+    case SUBD_WRITE_BACKED: return "sub-CPU firmware to be written; the radio's original application is on the card (verified backup)";
+    case SUBD_E_NOBACKUP:   return "sub-CPU runs firmware that Restore ICOM cannot put back and the card holds no backup of it - sub-CPU not touched";
+    case SUBD_E_BADBACKUP:  return "the sub-CPU backup on the card is not valid for this radio - sub-CPU not touched";
+    case SUBD_E_MANY:       return "several sub-CPU backups for this identity on the card - leave exactly one; sub-CPU not touched";
+    default:                return "?";
+    }
+}
+
+int sub_boot_list(uint32_t backup_boot_crc, uint32_t out[4])
+{
+    int n = 0;
+    out[n++] = SUB_BOOT_CRC_E;
+    if (backup_boot_crc && backup_boot_crc != SUB_BOOT_CRC_E) out[n++] = backup_boot_crc;
+    return n;
+}
+
+int restore_token_ok(const char *s, int n)
+{
+    static const char t[] = "RESTORE-SUB-CPU";
+    int a = 0, b = n;
+    if (!s || n <= 0) return 0;
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) a++;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) b--;
+    return b - a == (int)sizeof t - 1 && !memcmp(s + a, t, sizeof t - 1);
+}

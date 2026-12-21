@@ -62,6 +62,7 @@ enum {
     SUBPROG_E_VERIFY = -21,     /* read-back differs from the image */
     SUBPROG_E_CHECKSUM = -22,   /* 64 KiB checksum refused */
     SUBPROG_E_BOOTCHANGED = -23,/* boot block read-back differs before/after (must never happen) */
+    SUBPROG_E_BOOTUNKNOWN = -24,/* boot block not on the job's list: nothing programmed (application region erased) */
     SUBPROG_E_TX = -30,         /* a byte could not be sent (handshake) */
 };
 
@@ -89,6 +90,10 @@ struct subprog_job {
     uint8_t flags;              /* SUBPROG_F_* */
     const uint8_t *boot_ref;    /* optional 0x2000 bytes: expected boot block (aux2[0..0x1FFF] of the
                                    user's .dat). Needed for the checksum with the ICOM stub. */
+    const uint32_t *boot_crcs;  /* optional (open stub): CRC-32s of the boot blocks this job may program over;
+                                   another boot block read back -> SUBPROG_E_BOOTUNKNOWN before the first block
+                                   is programmed (the boot block has erased the application by then) */
+    uint32_t n_boot_crcs;       /* 0 = no list (any boot block) */
 };
 
 struct subprog_result {

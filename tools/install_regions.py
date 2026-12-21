@@ -74,6 +74,46 @@ def model_untagged(dat, flash):
     return bytes(f), rep
 
 
+MASTER_KEY = b"7UY80CILDA8G3JO2"        # the constant the model check also accepts (docs/REGIONS.md section 2, step 4)
+
+
+def header_check(dat, radio):
+    """ICOM's SD updater header check BEFORE any write (E 1.40 0x2006c708 / J 1.41 0x2006c7c8, instruction-identical, and the
+    model check FUN_2002f2f0; docs/REGIONS.md section 2 steps 1-5), as a MODEL written from that analysis - not ICOM's code.
+
+      radio = dict(key=<16-byte key compiled into the RUNNING ICOM firmware>, sub_text=<the sub-CPU's version text,
+                   e.g. b"1.20-E00" / b"1.20-J00">, comps=<the 28 bytes the radio reports for header 0x1C-0x37>)
+    -> dict(accepted, error, sub_flag, comp_flags, key_bits, key, version). error -0x13 = "model key", the code of the
+    refusal path (nothing written); -1 = magic / trailer; -2 = container MD5 (the verify pass, also before any write)."""
+    import struct
+    raw = open(dat, "rb").read() if isinstance(dat, str) else bytes(dat)
+    r = dict(accepted=False, error=None, sub_flag=0, comp_flags=0, key_bits=None, key=None, version=None)
+    if raw[:4] != bytes([0x44, 0x00, 0x77, 0x55]) or raw[-2:] != b"\x40\x75":     # step 1
+        r["error"] = -1; return r
+    st = bytes(radio["sub_text"])                                              # step 2: FUN_2006b1dc
+    if len(st) >= 6 and st[5:6] == b"J" and not st.endswith(b"JSP"): r["sub_flag"] = 0     # J sub-CPU: the file's field is skipped
+    else: r["sub_flag"] = int(raw[0x14:0x1C] != st.ljust(8, b"\0")[:8])
+    c = bytes(radio["comps"])                                                  # step 3: four texts + the 12-byte block
+    r["comp_flags"] = sum(int(raw[0x1C + 4 * i:0x20 + 4 * i] != c[4 * i:4 * i + 4]) << i for i in range(4)) | \
+        (int(raw[0x2C:0x38] != c[16:28]) << 4)
+    key, _ = derive_key(raw); start, iv, _ = find_start(raw, key)              # step 4: FUN_2002f2f0
+    da = _find_md5_region(raw, start)
+    if da is None or hashlib.md5(raw[start:da]).digest() != raw[da:da + 16]:
+        r["error"] = -2; return r
+    from icom_rza1_decode import lzss_decompress
+    body, _ = autokey_decode(raw[start:start + 0x20000], start, key, iv)
+    head = lzss_decompress(body[0x10008:], 0x80)[0]
+    k = bytes(head[0x40:0x50]); own = bytes(radio["key"][:16])
+    r["key"], r["version"] = k, bytes(head[0x58:0x60])
+    bits = (int(k == MASTER_KEY) << 4) | (int(k == own) << 1) | (int(own == MASTER_KEY) << 2)
+    r["key_bits"] = bits
+    if bits == 0: r["error"] = -0x13; return r
+    if not bits & 0x14 and bytes(head[0x58:0x60]) < b"3.33-000":              # step 5 (region test assumed true)
+        r["error"] = -0x13; return r
+    r["accepted"] = True
+    return r
+
+
 AB_BOOT_MD5 = "6194af1bd0dd5d554b6526cf36b2088d"
 
 

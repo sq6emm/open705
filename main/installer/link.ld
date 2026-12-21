@@ -27,6 +27,10 @@ SECTIONS
   .bss (NOLOAD) : { __bss_start = .; *(.bss*) *(COMMON) . = ALIGN(4); __bss_end = .; } > BSS
   __arena_bss_start = __bss_end;    /* main/firmware/start.S (M3) clears the digi arena's .bss: none in the installer (empty range) */
   __arena_bss_end = __bss_end;
+  __fastbss_start = __bss_end;      /* start.S (fw 20261219v14 / 20261220v17) also clears .fastbss / .fastfb: none here (empty ranges) */
+  __fastbss_end = __bss_end;
+  __fastfb_start = __bss_end;
+  __fastfb_end = __bss_end;
   __stack_svc = 0x209FB000;
   __stack_sys = 0x209FC000;
   __stack_abt = 0x209FD000;
