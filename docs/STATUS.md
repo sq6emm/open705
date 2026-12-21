@@ -3986,3 +3986,28 @@ other agent's; this goes into the next image).
   1.99 A. Hence in v82: the cap is 50 % at 68 MHz, held to 69.99 MHz (the 4 m band 70.0..70.3 uncapped, guarded), and the 50.1 MHz Po
   factor is 1.310 (raw 6.1 / 6.2 / 5.6 W for 7.98 W; the 0.925 of 12-20 was an outlier). The row 24 Po factors were measured without
   tbl4m: to be re-measured on v82. fw-tx 4m_cap / po_corr expectations follow.
+
+## 2026-12-21 field readiness on battery (fw 20261221v83, emulator only)
+
+- **Low battery (new, rtcore/power.c lowbat_step):** stock FUN_2000c9b4 / FUN_2000d448 / FUN_2000ca3c (RE, main/diag/M_POWER.md 3):
+  on the pack alone (no DC jack, no USB VBUS) with BTVIN below count 0x2AB (6.14 V) = LOW BATTERY: EV_POWER flags bit 0 (API: the
+  former rsv bytes, `flags` / `lowbat_s`), "LOW BATTERY 6.10V OFF IN 25s" on the message line every 4 s, the log. 30 s of it = power-off
+  (power_off: operating state saved first). The clock restarts while transmitting (stock clears its counter in the TX states). Released
+  above count 0x30A (6.99 V) or when a supply appears. A reading below count 0x216 (no pack) is never judged. Console
+  `charger lowbat on|off|<s>` (RAM). Before this the product firmware had no low-battery handling at all: the pack would run down until
+  the hardware dropped out (no state saved).
+- **HI VOLTAGE (new):** DC jack above ICOM's window, 8-bit VIN count > 0xD2 (15.86 V at 18.876 mV / 10-bit count; stock FUN_2000c6cc,
+  the upper end of the DC-valid window; the manual's DC input 13.8 V +-15 % ends at 15.87 V). EV_POWER flags bit 1, "HI VOLTAGE 16.6V DC"
+  every 4 s on the message line, the log. No shutdown (ICOM's limit only stops the charge: hold `vin`). The exact screen logic of ICOM's
+  "HI Voltage" string (0x20363b20, no direct xref) was not traced. Open: ICOM 1.41 showed it at a nominal 13.8 V on this radio; our
+  firmware read 14.1..14.9 V on the radio's VIN (out/radio* logs, supply voltage not recorded) - either the supply was higher than
+  13.8 V, or the VIN path reads ~8 % high, or ICOM's main firmware misreads the analog report of our sub firmware. Measure the supply
+  with a meter against `charger` vin_mv.
+- **5 W on the battery:** already in place - ICOM's limit is the supply rule FUN_200625a8 (VDL 6.1..10.6 V -> the 5 W level,
+  6.1..4.9 V ramp to 2.5 W, <= 4.9 V no TX), ported in rtcore/tx.c values() since M2. New regression test fw-tx/batt_limit.
+- MENU > System > Charger on the pack alone now reads "battery 7.62V" (was "idle: no supply").
+- Review (no change): accelerometer only while MOTION is open; GPS only with gpson=1 or the GPS screen (default off; auto time source
+  uses GPS first, no NTP wait); DV-DSP never started by itself; WLAN / BT off by default (station mode with no network retries 10/30/60 s
+  and keeps the CC3120 powered - switch WLAN off in the field); no auto power-off, no backlight timer (fixed 60 %, MENU > Display);
+  POWER held 2 s saves the state then deep standby; the main loop never sleeps (no WFI), so a lower waterfall rate saves little power
+  until an idle WFI is added - not changed the night before the field use.

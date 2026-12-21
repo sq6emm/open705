@@ -10,7 +10,7 @@ sub/subfw/PROTOCOL.md 7: gates only with the hold and SCTXS high, closed 250 ms 
 (the OSTM0 1 kHz interrupt). Commands through the image's second ring pair (fwrig.Port).
 "Main loop stalled": app_poll() is replaced by a loop that only feeds the watchdog (stall()); the interrupt still runs.
 Expectations: the IF-DSP words of the stock adjust-mode carrier (test_m_tx.DSP_RX_SET / DSP_KEY / DSP_UNKEY, DIAG08S)."""
-import os, struct, sys
+import os, re, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import rxrig, test_fw_boot as tb
@@ -2796,6 +2796,42 @@ def t_idle_bias():
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     return bad
 
+
+
+@test
+def t_batt_limit():
+    """20261221 (field use on the BP-272): ICOM's 5 W on the battery pack is the supply limit of FUN_200625a8 (main/diag/M_TX.md: VDL
+    561..323 = 10.6..6.1 V -> the 5 W level d[5]; 323..259 a ramp to the 2.5 W level; at or below 259 = 4.9 V no transmit), ported in
+    rtcore/tx.c values(). TUNE on 14.1 MHz: at VDL 700 (13.2 V, DC) 100 % gives more than 50 %; at VDL 392 (7.4 V, a charged pack) and
+    VDL 330 (6.2 V, nearly empty) 100 % gives the 5 W level = POCV between 50 % and 51 % on DC; VDL 290 (5.5 V) less than that; VDL 250
+    refused (PA supply too low)"""
+    s, p = session(); bad = []; b = s.board; res = {}
+    p.call(F.SET_FREQ, F.freq(HZ)); ok(enable(p)[0] == F.OK, "txenable", bad); s.run_for(0.4)
+    def pocv(vdl, pct):
+        b.sub.vdl = vdl; s.run_for(0.1)
+        st, d, _ = arm(p, pct=pct); ok(st == F.OK, "TX_ARM %d %%: %s %s" % (pct, st, d), bad)
+        ons = lambda: [l for l in s.ram_log().splitlines() if "tx: ON %d Hz" % HZ in l]
+        n = ons()[-1:]
+        st, d, _ = ptt(p, 1); s.run_for(0.3)
+        on = ons()[-1:]
+        on = on if on != n else []
+        ptt(p, 0); s.run_for(0.4)
+        m = re.search(r"POCV (\d+)", on[-1]) if on else None
+        return int(m.group(1)) if m else None
+    for k, (vdl, pct) in dict(dc100=(700, 100), dc50=(700, 50), dc51=(700, 51), bat100=(392, 100), low100=(330, 100), ramp100=(290, 100)).items():
+        res[k] = pocv(vdl, pct)
+    ok(all(v is not None for v in res.values()), "not keyed: %s %s" % (res, tx_lines(s)[-6:]), bad)
+    if all(v is not None for v in res.values()):
+        ok(res["dc100"] > res["dc51"] >= res["dc50"], "DC: 100 %% POCV %d, 51 %% %d, 50 %% %d" % (res["dc100"], res["dc51"], res["dc50"]), bad)
+        ok(res["dc50"] <= res["bat100"] <= res["dc51"] and res["low100"] == res["bat100"], "battery 7.4 V / 6.2 V at 100 %%: POCV %d / %d, want the 5 W level (DC 50 %% %d .. 51 %% %d)" % (res["bat100"], res["low100"], res["dc50"], res["dc51"]), bad)
+        ok(res["ramp100"] < res["bat100"], "5.5 V: POCV %d not below the 5 W level %d" % (res["ramp100"], res["bat100"]), bad)
+    b.sub.vdl = 250; s.run_for(0.1); arm(p, pct=100)
+    st, d, _ = ptt(p, 1); s.run_for(0.3)
+    ok(not sctxs(s) and "PA supply too low" in s.ram_log(), "VDL 250 keyed: %s %s %s" % (st, d, tx_lines(s)[-3:]), bad)
+    ptt(p, 0); s.run_for(0.3)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    print("batt_limit", res)
+    return bad
 
 if __name__ == "__main__":
     import json, time

@@ -1186,10 +1186,41 @@ int rad_charger_text(char *o, int cap)
                          pwr.temp_state < 4 ? tn[pwr.temp_state] : "temp ?");
     case O705_CHG_FULL: return snprintf_(o, cap, "FULL, %u.%02uV", mv / 1000u, mv % 1000u / 10u);
     case O705_CHG_WAIT: return snprintf_(o, cap, "wait: %s", h[0] ? h : "?");
-    case O705_CHG_IDLE: return snprintf_(o, cap, "idle%s%s", h[0] ? ": " : "", h);
+    case O705_CHG_IDLE:
+        if (pwr.source == 0 && pwr.pack == 2 && pwr.pack_mv != O705_NA16)     /* 20261221: on the pack alone - its voltage and estimate */
+            return snprintf_(o, cap, "battery %u.%02uV%s", pwr.pack_mv / 1000u, pwr.pack_mv % 1000u / 10u, pwr.flags & O705_PWF_LOWBAT ? " LOW" : "");
+        return snprintf_(o, cap, "idle%s%s", h[0] ? ": " : "", h);
     case O705_CHG_TIMEOUT: return snprintf_(o, cap, "stopped: time limit");
     case O705_CHG_FAULT: return snprintf_(o, cap, "fault: charger");
     default: return snprintf_(o, cap, "off");
+    }
+}
+/* 20261221 (field use on battery): the RT-core's supply warnings (EV_POWER flags, rtcore/power.c with ICOM's limits) on the message line,
+ * again every 4 s while they hold (the line shows a message for 5 s; a tune clears it), into the log once at each change.
+ * "LOW BATTERY 6.10V OFF IN 25s" (the RT-core powers off after 30 s of it, the state saved first) / "HI VOLTAGE 16.2V DC" */
+uint32_t rad_pw_warns;                      /* (tests) messages put on the line */
+static void power_warn(uint32_t t)
+{
+    static uint8_t prev; static uint32_t t_said;
+    unsigned f = pwr_have ? pwr.flags : 0u, mv;
+    char m[sizeof rad_msg];
+    m[0] = 0;
+    if (f & O705_PWF_LOWBAT) {
+        mv = pwr.pack_mv != O705_NA16 ? pwr.pack_mv : 0u;
+        if (pwr.lowbat_s != 0xFF) snprintf_(m, sizeof m, "LOW BATTERY %u.%02uV OFF IN %us", mv / 1000u, mv % 1000u / 10u, pwr.lowbat_s);
+        else snprintf_(m, sizeof m, "LOW BATTERY %u.%02uV", mv / 1000u, mv % 1000u / 10u);
+    } else if (f & O705_PWF_HIVOLT) {
+        mv = pw.vin_mv;
+        snprintf_(m, sizeof m, "HI VOLTAGE %u.%uV DC", mv / 1000u, mv % 1000u / 100u);
+    }
+    if (f != prev) {
+        if (m[0]) log_printf("radio: %s", m);
+        else log_printf("radio: supply warning over");
+        prev = (uint8_t)f; t_said = t - 4000u;
+    }
+    if (m[0] && t - t_said >= 4000u) {
+        t_said = t; rad_pw_warns++;
+        memcpy(rad_msg, m, sizeof rad_msg); rad_msg_t = ms_now(); rad_ui_mark();
     }
 }
 void radio_caps_event(const struct o705_caps *c)
@@ -1214,6 +1245,7 @@ void radio_poll(uint32_t t)
 {
     static uint32_t t_retune;
     if (!rad_stack[0][0].hz) stack_init();
+    power_warn(t);                                                  /* 20261221: LOW BATTERY / HI VOLTAGE */
     rs_poll(t);                                                     /* 20261218v25: the operating state into the store (2 s after a change) */
     tx_poll(t);                                                     /* v12: heartbeat, CW break-in arming */
     if (xv_pend >= 0 && (xvtr_resume(xv_pend) == 0 || t - xv_pend_t > 10000u)) {   /* v37: the restored TRV band (profiles load at start) */
