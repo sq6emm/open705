@@ -5,7 +5,8 @@ What it is
 ----------
 open705 is an independent, open firmware for the IC-705 (GPL-3, no ICOM code). It replaces ICOM's main firmware,
 the sub-CPU firmware and the FPGA / IF-DSP programs with its own. It is EXPERIMENTAL: a test release for people who
-want to try it and report what they see. You can go back to ICOM's original firmware at any time (see "Going back").
+want to try it and report what they see. You can go back to ICOM's original firmware at any time (see "Going back") -
+EXCEPT on Japanese radios (version ...-J00): read "Japanese radios" below before anything else.
 
 THE RISK - read before you start
 --------------------------------
@@ -42,7 +43,7 @@ Installing (about 4 minutes) - two files, one ICOM update
    - the bootloader installs recovery.dat;
    - the installer screen with steps 1-7 writes the open sub-CPU firmware (about 30 s) and the open705 firmware,
      then restarts into open705.
-   If it stops in the bootloader menu with "package B not found", recovery.dat was missing: copy it as in 1 and
+   If it stops with "package B (recovery.dat) not on the card", recovery.dat was missing: copy it as in 1 and
    choose  2 Install open705 , then  1 Start firmware  (or simply switch the radio off and on).
    The installers' log is on the card:  \OPEN705\INSTALL.TXT .
 Tested on the emulator with ICOM 1.41's real updater (E: install, way back to ICOM, install without recovery.dat; J 1.40: install).
@@ -102,6 +103,23 @@ After the installation - good to know
 * Battery charging (so far tested on the emulator only): while the radio is switched ON;
   MENU > System > Charger shows the state. It does not charge while the radio is off.
 
+Japanese radios (version screen ...-J00, packages ..._JA)
+---------------------------------------------------------
+* EXPERIMENTAL: open705 has never run on real Japanese hardware, only on an emulator.
+* THERE IS NO WAY BACK TO STOCK. The original sub-CPU firmware is erased; it cannot be backed up (the radio cannot be
+  read) and ICOM's J update files do not contain it. "Restore ICOM" brings back ICOM's main firmware only. "Going back"
+  below is for the EU family.
+* The install can stop with an EMPTY sub-CPU (dark screen, unusable radio) if the Japanese sub-CPU boot block differs
+  from the European one. Nobody has seen one, and it can only be checked after the erase.
+* The transmit warning table is IARU Region 1, not Japan.
+* So the installer refuses at step 4 and shows the "Sub-CPU identity". Up to here Restore ICOM with 705J141.dat still
+  returns the radio to stock. To go on, write the text file \OPEN705\BACKUP\NO_BACKUP.TXT with exactly two lines, the
+  second one as shown on YOUR screen, then bootloader menu 1 Start firmware:
+     I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST FOREVER
+     120J00101J00
+* If the screen says "THE SUB-CPU IS EMPTY NOW": do NOT use Restore ICOM, keep the card and send us
+  \OPEN705\BACKUP\SUB_BOOT_*.BIN and \OPEN705\INSTALL.TXT.
+
 What to test and how to report
 ------------------------------
 Receive on your bands (S-meter, audio, filters, scope), the digital decoders, transmit into a dummy load (power,
@@ -109,8 +127,8 @@ SWR, modulation), WLAN / USB CI-V with your software, the touch screen, charging
 you expected and what happened, with the card file \OPEN705\INSTALL.TXT and the output of the console command
 `log` (first USB serial port).
 
-Going back to ICOM's firmware
------------------------------
+Going back to ICOM's firmware (EU family)
+-----------------------------------------
 1. Copy ICOM's 705E141.dat to the card ROOT and rename it to  recovery.dat .
 2. Switch the radio on while holding POWER for 3 s (the LED changes from solid to fast) = the open705 bootloader menu.
 3. Menu item 3 "Restore ICOM", confirm YES. The bootloader writes ICOM's complete firmware back (about 2 minutes);

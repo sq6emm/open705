@@ -17,8 +17,8 @@ ICOM builds the IC-705 firmware in two families, and every release of open705 ha
 
 A file of the other family does no harm: ICOM's updater answers "Illegal Data" before it writes anything, and the
 open705 installer and bootloader refuse it ("another radio model"). **Japanese radios: read "Japanese radios (JA)"
-at the end first** - nothing of open705 has run on a J radio yet, and a J install needs a dump of the radio's
-sub-CPU flash.
+at the end first** - nothing of open705 has run on a J radio yet, and a J install destroys the radio's original sub-CPU
+firmware for good, because it cannot be backed up.
 
 Keep the names of package A as they are, or shorter: ICOM's updater does not list files with long names (found on
 the emulator with ICOM J 1.40: names longer than 23 characters before `.dat` are not shown, `docs/RELEASE_PACKAGES.md` "File names").
@@ -95,7 +95,7 @@ and run ICOM's update once.
 2. The bootloader then installs `recovery.dat` by itself, and the **installer screen with steps 1-7** appears. It
    writes the sub-CPU firmware and the open705 firmware of the release, then starts open705. ICOM's updater has
    already written the bootloader.
-3. If the step-1 installer reports "package B not found", or the radio shows the bootloader menu, copy `recovery.dat`
+3. If the step-1 installer reports "package B (recovery.dat) not on the card", or the radio shows the bootloader menu, copy `recovery.dat`
    as described in 2.1, choose **"2 Install open705"**, and after its result page **"1 Start firmware"**. Switching the radio off and on instead also works. Nothing has
    been written beyond ICOM's update at that point.
 
@@ -139,7 +139,7 @@ The installer checks the CRC against the name, that the boot block would start t
 text (`1.20-J00`) is inside it, and that it is not erased or an open705 image. It writes the name into
 `\OPEN705\BACKUP\SUB_ACTIVE.TXT` before it touches the sub-CPU. **Keep a second copy of the backup off the card.**
 
-Without the backup the install stops at step 4, before anything but the identity request reached the sub-CPU:
+Without the backup (and without the consent below) the install stops at step 4, before anything but the identity request reached the sub-CPU:
 "sub-CPU runs firmware that Restore ICOM cannot put back and the card holds no backup of it - sub-CPU not touched".
 The radio then has the open705 bootloader and the installer, and ICOM's untouched sub-CPU firmware: Restore ICOM with
 `705J141.dat` (Part 1, with the J file) returns it to stock completely. Such a run is also the safe way to learn the
@@ -149,7 +149,50 @@ The sub-CPU boot block must also be a known one: ICOM's E boot block (CRC-32 `0f
 own 64 KiB backup. Another boot block: nothing is programmed, the original application is written back at once from
 the backup, and the install stops.
 
-### Back to stock on a J radio: two steps
+### Installing without a backup: you give the original sub-CPU firmware up for good
+
+A J radio could not be read over SWD (reported 2026-12-21), so the backup above cannot be made today. If you want open705 anyway, you must
+say so on the card. **Read this first:**
+
+- **JA is experimental. No part of open705 has ever run on real Japanese hardware.**
+- **The original sub-CPU firmware is erased and nobody can bring it back**: not open705, not ICOM's update files. The radio never returns
+  to stock. "3 Restore ICOM" brings back ICOM's main firmware only; on the emulator ICOM's J firmware then shows "sub-CPU firmware
+  version differs, redo the update" at every start and works after that is closed (HF receive and keys checked, nothing else).
+- **The install can leave the sub-CPU empty.** Whether open705 may be written is decided by the sub-CPU's boot block, and that can only
+  be read after the old firmware has been erased. Nobody has seen a Japanese boot block. If it is not the known one, the installer stops
+  with an empty sub-CPU: dark screen, radio unusable until the project has examined the boot block (below).
+- The transmit warning table of open705 is IARU Region 1, not Japan: it does not tell you where you may transmit.
+
+The steps:
+
+1. Run the install once without the file. It stops with "Sub-CPU identity: ..." on the screen (also in `\OPEN705\INSTALL.TXT`). Nothing
+   has been written to the sub-CPU; Restore ICOM with `705J141.dat` still returns the radio to stock. **This is the last point of return.**
+2. On the computer write the text file `\OPEN705\BACKUP\NO_BACKUP.TXT` with exactly two lines, the second one from **your** screen:
+
+       I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST FOREVER
+       120J00101J00
+
+   (plain text, capital letters; if the screen says `NONE`, write `NONE`.)
+3. Card into the radio, bootloader menu -> **1 Start firmware** (it starts the installer again). It logs your consent, writes the
+   sub-CPU firmware and open705, and renames the file to `NO_BACKUP.OLD`. Charged battery and DC supply, do not switch off. After a power
+   cut just switch on again with the same card.
+
+An empty or wrong file is refused as if it were not there. If a valid backup is on the card, it is used and this file is ignored. On
+radios of the EU family the file has no effect.
+
+### If the sub-CPU was left empty
+
+The screen said "THE SUB-CPU IS EMPTY NOW".
+
+- **Do not use "3 Restore ICOM"**: ICOM's J firmware cannot program the sub-CPU, and the open705 bootloader, the only way to repair it,
+  would be gone.
+- Keep the card. `\OPEN705\BACKUP\SUB_BOOT_<number>.BIN` is your radio's boot block: send it and `INSTALL.TXT` to the project. A package B that
+  knows this boot block finishes the install (as `recovery.dat`, menu 2, then 1).
+- The screen can stay dark, because the sub-CPU drives the backlight. The bootloader still works: POWER short = next item, POWER held =
+  select (the LED shows the item), or the USB console.
+- If the screen says "sub-CPU update failed" and "may be EMPTY now" instead, start the installer again first (menu 1, same card).
+
+### Back to stock on a J radio: two steps (only with a backup)
 
 1. **The sub-CPU first.** Card: the release's `OPEN705_<version>_JA_UPD.dat` as `\recovery.dat`, the backup
    and `SUB_ACTIVE.TXT` in `\OPEN705\BACKUP\` (as the install left them), and a file `\OPEN705\RESTORE_SUB.TXT`

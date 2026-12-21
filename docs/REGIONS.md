@@ -11,6 +11,11 @@ Nothing was run on a radio and nothing on the live emulator.
 private QEMU instance with ICOM's J firmware - section 6. Sections 1-5 are the analysis as it was (one correction in
 section 5: the installer cannot read the sub-CPU application back).
 
+**Update 2026-12-21:** a J radio cannot be read over SWD (owner's report), so the backup of section 6 does not exist in practice.
+Section 7: install without it by explicit consent, and the boot-block risk that remains. Section 8: what can be restored afterwards.
+**JA is experimental: it has never run on real Japanese hardware, the original sub-CPU firmware cannot be backed up or restored, and
+the TX warning table is IARU Region 1, not Japan.**
+
 ## Short answers
 
 | # | Question | Answer |
@@ -210,7 +215,7 @@ So a J-keyed bootloader would write the J main flash. **The restore rule would s
 
 - our sub-CPU firmware stays in the sub-CPU, because `705J141.dat` has no sub-CPU image and ICOM's J firmware never
   re-flashes it (section 3);
-- ICOM's J main firmware would then talk to our sub-CPU firmware. Result unknown, certainly not "stock".
+- ICOM's J main firmware would then talk to our sub-CPU firmware: not "stock" (emulator result: section 8).
 
 What is needed before any J install (the analysis of 2026-12-19; what was built: section 6):
 
@@ -268,11 +273,102 @@ machine model, not on J hardware.
 
 1. The version screen (main CPU `...-J00`, sub-CPU text).
 2. An SWD dump of the sub-CPU flash (64 KiB; PA13/PA14 have no pad in the service manual - the place used for the E dump is
-   an open question in `docs/SUB_BOOTLOADER.md`). Without it the J install stops before the sub-CPU (safe, Restore ICOM with
+   an open question in `docs/SUB_BOOTLOADER.md`). **Reported impossible on a J radio (2026-12-21): section 7.** Without it the J install stops before the sub-CPU (safe, Restore ICOM with
    `705J141.dat` returns to stock). A JA package A run without the dump is also the safe way to read the sub-CPU identity
    (installer log), at the cost of ICOM's updater and Restore ICOM writing the main flash once each.
 3. The three diode-matrix bytes and full dumps of the main flash and the EEPROM before anything is written.
 4. The Japanese amateur band plan for the TX warning table (open705's table is IARU Region 1).
+
+## 7. Installing without a sub-CPU backup (2026-12-21)
+
+The backup of section 6 was to come from an SWD dump. The owner reports that a J radio **cannot be read over SWD**, so nobody
+can supply it, and the installer cannot take it (section 5, item 1). Owner decision 2026-12-21: a J owner may give the original
+sub-CPU firmware up **for good**, explicitly. The default stays: refuse.
+
+**The consent file** `\OPEN705\BACKUP\NO_BACKUP.TXT` (never part of a release folder), two lines:
+
+    I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST FOREVER
+    120J00101J00
+
+- Line 2 is the **sub-CPU identity the refusal screen shows** (`NONE` when the sub-CPU reports none). Upper case, nothing else in
+  the file; blanks and line ends around the two texts do not matter. Anything else - empty, partial, another identity - is refused.
+- Why the identity: the file cannot be written before the radio has refused once, so consent is a deliberate second step. It is the
+  identity of the firmware *version*, not a serial number: two J radios with the same sub-CPU firmware show the same one. So the
+  file is also **used up**: after the install it is renamed to `NO_BACKUP.OLD`, and the card does not carry consent to the next radio.
+- `\OPEN705\BACKUP\SUB_LOST.TXT` records the identity given up, before the first sub-CPU write. After a power cut in the middle of
+  the write the sub-CPU reports nothing; consent file + record let the next start finish the job.
+
+**What it replaces:** only the missing backup (`policy.c sub_decide`: `SUBB_NONE` -> `SUBD_WRITE_CONSENT`). A valid backup is used
+and the file ignored; a damaged or ambiguous backup still refuses; the boot-block list stays; on an E radio the file is not even read.
+
+### The boot-block risk - it REMAINS
+
+ICOM's boot block erases the application when it receives our stub, and only then can the stub read the boot block and compare it
+with the list (`0f92c1c0`, the one read from an E radio). **Nobody has seen the boot block of a J radio.**
+
+| J boot block | What happens with consent |
+|---|---|
+| equal to E's `0f92c1c0` | open705 is programmed, every block read back |
+| speaks another protocol (no answer, key or version refused) | the run stops before the erase; the original application is untouched |
+| same protocol, any other byte different | **the application is erased, nothing is programmed, there is no backup: the sub-CPU is empty** |
+
+No check before the erase was found: up to there the protocol answers only to the magic text, the sync bytes, the key, the version
+text and the stub length, and none of them identifies the boot block. Those answers are checked anyway (row 2).
+
+In the third case the radio is not dead, but it is unusable until the sub-CPU gets an application again. On the emulator (J profile,
+one unused boot-block byte changed): the bootloader menu runs, touch and POWER key work, but **the backlight is off** after
+the restart. How a real radio with an empty sub-CPU behaves (power-on, charging) is not known. What exists then:
+
+1. The installer saves the boot block as `\OPEN705\BACKUP\SUB_BOOT_<CRC-32>.BIN` (it only passes through the main CPU for the check).
+   With that file the project can examine it and add its CRC to the list; the next package B then finishes the install
+   (consent file and record are still on the card).
+2. The open diagnostics firmware (`main/diag`, installed from the bootloader like any `.fwm`; not in the release folders) has no
+   boot-block list: console `subflash diag REPLACE-SUB-FIRMWARE` writes our application through the same updater. Emulator: 69 blocks
+   programmed, 224 verified, application runs, backlight back. Whether an unknown real boot block starts it depends on two texts
+   (`Icom Inc` at 0x0F4C, `0.00-000` at 0x0EF8) being at the same addresses: look at the file of item 1 first.
+3. `subflash icom <705E140.dat> REPLACE-SUB-FIRMWARE openstub` (diagnostics) writes ICOM's **E** application from the user's own
+   file; same condition. Not run for this case.
+4. **Not** Restore ICOM: ICOM's J firmware cannot program the sub-CPU, and the open705 bootloader - the only way to 1-3 - is gone.
+
+### Runs (private QEMU, J profile, fw 20261221v86 test packages, through ICOM J 1.40's own updater; 2026-12-21)
+
+| Case | Result |
+|---|---|
+| no file | refused, identity shown, sub-CPU flash unchanged (md5) |
+| partial sentence / other identity / empty file | refused, sub-CPU flash unchanged |
+| exact text | open705 sub-CPU 2.12 written (69 blocks, 224 verified), product firmware starts, file renamed |
+| erased application + consent + record (= power cut in the write) | no identity -> consent accepted for the recorded identity -> installed |
+| boot block with another CRC | refused after the erase, boot block saved, recovered with item 2 |
+| E radio (stock 1.40 -> package A -> B) with a consent file | installed as always, the file neither read nor renamed |
+| restore mode on the consented radio | refused: "Installed WITHOUT a backup ... NOT stock" |
+
+The emulator's J sub-CPU is ICOM's E one with changed version texts, boot block included: none of this shows what a real J boot block is.
+
+## 8. After a consented install: what can be restored?
+
+Not stock: the original J sub-CPU firmware is gone. Checked on the private emulator with ICOM J 1.41 (`705J141.dat`), 2026-12-21:
+
+| Main flash | Sub-CPU | ICOM J 1.41 does |
+|---|---|---|
+| (a) `705J141.dat` (also through the real Restore ICOM) | open705 2.12 | at every start the error window "sub-CPU firmware version differs, please redo the firmware update"; after "close" the radio runs: S9 carrier shown on 14.1 MHz, keys work. The sub-CPU is not written |
+| (b) `705J141.dat` | ICOM E 1.20-E00 | exactly the same: J compares with `1.20-J00` and complains about `1.20-E00` too; receives, keys work |
+| (c) `705J141.dat` + ICOM E's sub-CPU table and image at flash 0x262000 | open705 2.12 | "Updating SUB CPU firmware": ICOM's J firmware writes the E image itself, boots, then shows the same error window |
+| (c) second start | ICOM E 1.20-E00 | **writes the sub-CPU again, at every start**, because `1.20-E00` never becomes `1.20-J00` |
+| (c) | reporting `1.20-J00` | no update, no window |
+
+Only HF receive and the front keys were looked at; transmit, VHF/UHF, charging and power-off with a foreign sub-CPU were not. One of five
+instances of (c) starting from open705 never powered up (three attempts in the same state); not explained.
+
+**Option (NOT implemented, owner decision): could Restore ICOM put the E image into flash 0x262000?** Technically yes - 0x4DEE
+bytes from the user's own `705E140.dat`, inside one 64 KiB block that is otherwise written from the J file. It is not advisable as it is:
+the sub-CPU would be erased and rewritten at **every power-on** (a power cut then leaves it empty for that start, and its flash wears
+out), the window stays, the flash is no longer the official image, and it needs a new bootloader that reads two ICOM files.
+
+**Smaller alternative (NOT implemented):** the installer's restore mode writes ICOM's E application once, from the user's
+`705E140.dat`, with the open stub and read-back, before Restore ICOM. That is state (b): ICOM's own sub-CPU code under ICOM's J firmware,
+no rewriting, but still the window at each start. The window goes away only if the two version texts in the image are changed to `-J00`,
+i.e. a modified ICOM image that pretends to be J; what a J sub-CPU does differently (section 3: TX limits) would still be missing.
+On the evidence so far (b) has no visible advantage over (a), which needs nothing.
 
 ## What to test
 
@@ -282,8 +378,7 @@ On the emulator (private instances only):
    unchanged flash.
 2. The same with a J-keyed package A: expect the untagged path, 33 blocks, our bootloader starting.
 3. A package A with key `7UY80CILDA8G3JO2` on ICOM E 1.41 and J 1.41: accepted by both? (code says yes).
-4. Restore ICOM with `705J141.dat` on a J-keyed bootloader, real run: flash equals the J end state; start ICOM J
-   with (a) our sub-CPU firmware, (b) ICOM's E sub-CPU image, and record what it does.
+4. Done 2026-12-21, section 8 (Restore ICOM `705J141.dat`; ICOM J with our and with ICOM's E sub-CPU firmware).
 
 With the owner of a J radio (read-only first, no install):
 
@@ -295,6 +390,6 @@ With the owner of a J radio (read-only first, no install):
 
 ## Limits of this analysis
 
-- All statements about the J updater come from static comparison with the E code; the J firmware was not run.
+- Sections 1-5: statements about the J updater come from static comparison with the E code. Sections 6-8 ran ICOM's J firmware on the emulator only.
 - The J sub-CPU binary and the J hardware are unknown to us; the service manual at hand covers USA and EUR only.
 - Licensing / type-approval questions of running other firmware on a Japanese radio were not examined.

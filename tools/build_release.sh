@@ -137,7 +137,10 @@ EOF
    firmware and J update files carry none, so the installer replaces the sub-CPU firmware ONLY when the card holds a
    verified copy of this radio's own sub-CPU flash (\\OPEN705\\BACKUP\\SUB_<identity>_<crc32>.BIN, 64 KiB SWD dump).
    Without it the install stops BEFORE the sub-CPU is touched; Restore ICOM with 705J141.dat then returns the radio to
-   stock. Nothing of open705 has run on a J radio yet.
+   stock. JA IS EXPERIMENTAL: nothing of open705 has run on a J radio yet, and no such copy could be made so far (a J radio
+   cannot be read over SWD). Going on without it needs your written consent on the card (same document) and destroys the
+   original sub-CPU firmware FOR GOOD; the radio then never returns to stock, and it can end with an empty sub-CPU.
+   The transmit warning table is IARU Region 1, not Japan.
 EOF
     fi
     cat <<EOF
@@ -181,7 +184,8 @@ cat <<EOF
 THE WAY BACK TO STOCK
    EU: bootloader menu -> 3 Restore ICOM with the official 705E140.dat / 705E141.dat as \\recovery.dat; ICOM's E firmware
        then puts its own sub-CPU firmware back by itself.
-   JA: TWO steps (ICOM's J firmware does not restore the sub-CPU): (1) the JA package B with \\OPEN705\\RESTORE_SUB.TXT =
+   JA: only with a sub-CPU backup (installed without one: Restore ICOM brings back the main firmware only, NOT stock).
+       TWO steps (ICOM's J firmware does not restore the sub-CPU): (1) the JA package B with \\OPEN705\\RESTORE_SUB.TXT =
        RESTORE-SUB-CPU on the card writes the saved sub-CPU backup back and leaves the radio in the bootloader menu;
        (2) menu -> 3 Restore ICOM with 705J140.dat / 705J141.dat as \\recovery.dat. docs/INSTALL_FROM_ICOM.md.
 Read docs/RELEASE_PACKAGES.md (risks, power-cut windows, the first-install plan) before the first use.

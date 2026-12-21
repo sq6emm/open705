@@ -53,6 +53,11 @@ def sdcard_copy_identical():               # the card of the two-step install: r
     assert sorted(os.listdir(os.path.join(REL, "sdcard"))) == ["IC-705", "recovery.dat"], os.listdir(os.path.join(REL, "sdcard"))
 
 
+def consent_never_shipped():               # the J owner's consent file (policy.h SUB_CONSENT_FILE) is documented only, never in a release folder
+    names = [f.upper() for d, _, fs in os.walk(REL) for f in fs]
+    assert names and not any("NO_BACKUP" in f or "SUB_LOST" in f for f in names), names
+
+
 def two_step_layout():                     # package A = bootloader + step-1 installer (BOOTLDR + NOTICE, PKG_F_STAGE1); package B = the full installer
     f = fwmpack.check(S)
     assert f["version"] == "OPEN705 %s step 1" % VER and f["load"] == f["entry"] == 0x20100000 and f["length"] <= 0x80000, f
@@ -333,7 +338,7 @@ def b_parts_compressed():                  # BOOTLDR + FWMAIN + SUBAPP stored de
     assert damaged == 1, "no deflated FWMAIN part to damage"
 
 
-for t in (check_all, sdcard_copy_identical, two_step_layout, stage2_rule_refuses_big_b, readme_two_step, b_is_fwm_for_bootloader, b_parts, installer_text_accurate, bundle_flags_bl_update_off,
+for t in (check_all, consent_never_shipped, sdcard_copy_identical, two_step_layout, stage2_rule_refuses_big_b, readme_two_step, b_is_fwm_for_bootloader, b_parts, installer_text_accurate, bundle_flags_bl_update_off,
           scan_covers_decompressed_body, manifest_bootloader_check, bootloader_no_icom_bytes, bl_variant_package,
           readme_order_blupdate_first, crafted_bundles_python, negative_corrupt_part_b,
           negative_corrupt_b_outer, negative_corrupt_a, negative_wrong_model, a_header_matches_141, a_untagged_model_ranges,

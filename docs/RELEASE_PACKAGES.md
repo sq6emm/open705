@@ -59,8 +59,8 @@ Nothing else: the rest runs by itself (about 2 minutes after ICOM's updater; LED
    open705. Both installers write to `\OPEN705\INSTALL.TXT`.
 
 **Without package B on the card** (or with an unusable one) the step-1 installer writes nothing: it logs what it found
-(`package B: <name>: <reason>`), shows "package B not found - copy OPEN705_<ver>_UPD.dat to the card root as recovery.dat,
-then menu 2" and hands over to the bootloader menu. The step-1 installer stays in flash. Then either copy the file and
+(`package B: <name>: <reason>`), shows the reason and "copy this file: OPEN705_<ver>_UPD.dat to the card root as
+recovery.dat, then menu 2 Install, then 1 Start firmware" and hands over to the bootloader menu. The step-1 installer stays in flash. Then either copy the file and
 choose **2 Install open705** and then **1 Start firmware** (item 2 only writes package B into firmware-main and shows its result page), or switch off and on (the bootloader starts the step-1 installer again, which finds the file).
 The way back to stock from there is Restore ICOM as always.
 
@@ -352,7 +352,8 @@ rule" below). From then on ICOM's own updater works again and accepts any offici
 7. **Finish** - `confirm()` of this start (not after a bootloader change), `recovery.dat` retired to `recovery.done`,
    log closed, watchdog reset: the bootloader starts the product.
 
-On a failure before a write the reason is on the screen and in `\OPEN705\INSTALL.TXT`, and after 20 s the radio
+On a failure before a write the reason is on the screen (a fresh page since 2026-12-21: reason, what to do, log file; it used to
+scroll away) and in `\OPEN705\INSTALL.TXT`, and after 20 s the radio
 goes to the bootloader menu (the installer writes `\OPEN705\CMD.TXT` with a line the bootloader does not know, as the
 product's `bootmenu`). A CPU fault restarts the installer (unconfirmed start); after 3 unconfirmed starts the
 bootloader stays in its menu (LED code 5). A failed **bootloader** write never ends in a reset while the region is
@@ -478,6 +479,7 @@ What the installer does in step 4 (`main/installer/policy.c sub_classify / sub_d
 | open705, another CRC | any | written |
 | ICOM E 1.20 (`120E00101E00`) or no identity | E | written (ICOM's E firmware restores its own image) |
 | anything else (J, another version, unknown), or E / no identity on a J radio | any | written **only with a verified backup** on the card; otherwise the install stops before anything but the identity request reached the sub-CPU |
+| the same, no backup, but the consent file | J only | written; the original is lost for good (below) |
 
 The backup: `\OPEN705\BACKUP\SUB_<identity>_<CRC-32>.BIN`, 65536 bytes (whole sub-CPU flash, SWD dump) or 57344 (application).
 Checked: CRC-32 = name, the boot block's hand-over markers (`subprog_check_image`), the identity's version text (`120J00...` ->
@@ -490,6 +492,16 @@ with `SUBPROG_E_BOOTUNKNOWN` before the first block is programmed unless its CRC
 radio's own 64 KiB backup. With a backup the original application is then written back at once (also after any other failure
 past the handshake). On an E radio without a backup an unknown boot block leaves the application erased; Restore ICOM with the
 E file puts ICOM's boot block and application back (ICOM's E firmware rewrites a differing boot block).
+
+**Without a backup, J radios only (since 2026-12-21, `docs/REGIONS.md` section 7).** A J radio cannot be read over SWD, so its owner may
+give the original sub-CPU firmware up: `\OPEN705\BACKUP\NO_BACKUP.TXT` with two lines, the sentence
+`I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST FOREVER` and the sub-CPU identity of the refusal screen. `policy.c sub_consent_check` accepts exactly that. It
+stands in for a missing backup and for nothing else; it is never shipped (a release folder must not contain it), and it is renamed to
+`NO_BACKUP.OLD` after use. `INSTALL.TXT` logs the consent with the old identity; `SUB_LOST.TXT` records it before the first write.
+**The remaining risk:** the boot-block check comes after ICOM's boot block has erased the application. If a J boot block is not
+`0f92c1c0`, the consented install ends with an EMPTY sub-CPU (screen dark, no original to put back). The installer then saves the boot block
+as `SUB_BOOT_<CRC-32>.BIN` and says so; the ways out are in `docs/REGIONS.md` section 7. Do not use Restore ICOM in that state.
+Restore ICOM on a consented radio brings back ICOM's J main firmware only, never the J sub-CPU firmware: **not stock** (section 8).
 
 Restore mode (`\OPEN705\RESTORE_SUB.TXT` = `RESTORE-SUB-CPU`, any package B of the radio's family): steps 1-2 as usual, then
 the recorded backup goes back into the sub-CPU (every block read back and compared, identity checked afterwards), the token is

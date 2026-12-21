@@ -284,6 +284,33 @@ const char *sub_backup_check(const uint8_t *img, uint32_t len, const char *ident
     return 0;
 }
 
+int sub_consent_check(const char *s, int n, const char *ident)
+{
+    static const char t[] = SUB_CONSENT_TEXT;
+    const int tn = (int)sizeof t - 1;
+    int a = 0, b = n, in = ident ? SUB_IDENT_LEN : (int)sizeof SUB_CONSENT_NOID - 1;
+    if (n < 0) return SUBK_NONE;
+    if (!s) return SUBK_BAD;
+    if (ident) { for (int i = 0; i < SUB_IDENT_LEN; i++) if (!is_alnum(ident[i])) return SUBK_BAD; }     /* (also a short one: its NUL) */
+    else ident = SUB_CONSENT_NOID;
+    while (a < b && blank(s[a])) a++;
+    while (b > a && blank(s[b - 1])) b--;
+    if (b - a < tn + 1 + in || memcmp(s + a, t, (uint32_t)tn) || !blank(s[a + tn])) return SUBK_BAD;
+    for (a += tn; a < b && blank(s[a]); a++) { }
+    return b - a == in && !memcmp(s + a, ident, (uint32_t)in) ? SUBK_OK : SUBK_BAD;
+}
+
+int sub_boot_from_trace(const uint8_t *t, uint32_t n, uint32_t crc, uint8_t out[SUB_BOOT_LEN])
+{
+    if (!t || n < SUB_BOOT_TRACE) return -1;
+    t += n - SUB_BOOT_TRACE;
+    for (uint32_t k = 0; k < SUB_BOOT_LEN / 256u; k++, t += 257) {
+        if (t[0] != 0xFB) return -1;
+        memcpy(out + k * 256u, t + 1, 256);
+    }
+    return crc32_upd(0, out, SUB_BOOT_LEN) == crc ? 0 : -1;
+}
+
 int sub_decide(const struct sub_facts *f)
 {
     if (f->cls == SUBC_OPEN) return f->same_crc ? SUBD_SKIP : SUBD_WRITE;
@@ -293,8 +320,10 @@ int sub_decide(const struct sub_facts *f)
     case SUBB_OK:   return SUBD_WRITE_BACKED;
     case SUBB_BAD:  return SUBD_E_BADBACKUP;
     case SUBB_MANY: return SUBD_E_MANY;
-    default:        return SUBD_E_NOBACKUP;
+    default:        break;
     }
+    if (f->key_e || f->consent == SUBK_NONE) return SUBD_E_NOBACKUP;      /* E radio: the consent file has no effect */
+    return f->consent == SUBK_OK ? SUBD_WRITE_CONSENT : SUBD_E_CONSENT;
 }
 
 const char *sub_decide_text(int d)
@@ -303,6 +332,8 @@ const char *sub_decide_text(int d)
     case SUBD_SKIP:         return "open705 sub-CPU firmware of this package already installed: not written";
     case SUBD_WRITE:        return "sub-CPU firmware to be written (open705, or ICOM's E application: ICOM's E firmware restores its own)";
     case SUBD_WRITE_BACKED: return "sub-CPU firmware to be written; the radio's original application is on the card (verified backup)";
+    case SUBD_WRITE_CONSENT: return "sub-CPU firmware to be written WITHOUT a backup: the owner accepts (NO_BACKUP.TXT) that the original is lost for good";
+    case SUBD_E_CONSENT:    return "no sub-CPU backup, and NO_BACKUP.TXT is not exactly the consent sentence + this sub-CPU identity - sub-CPU not touched";
     case SUBD_E_NOBACKUP:   return "sub-CPU runs firmware that Restore ICOM cannot put back and the card holds no backup of it - sub-CPU not touched";
     case SUBD_E_BADBACKUP:  return "the sub-CPU backup on the card is not valid for this radio - sub-CPU not touched";
     case SUBD_E_MANY:       return "several sub-CPU backups for this identity on the card - leave exactly one; sub-CPU not touched";

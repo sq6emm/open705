@@ -97,18 +97,37 @@ int sub_backup_parse_name(const char *name, char ident[SUB_IDENT_LEN + 1], uint3
  * application, not erased, not an open705 image. *boot_crc = CRC-32 of its boot block (0 for an application-only image).
  * NULL = good, else the reason. */
 const char *sub_backup_check(const uint8_t *img, uint32_t len, const char *ident, uint32_t name_crc, uint32_t *boot_crc);
+/* ---- installing WITHOUT a backup (owner decision 2026-12-21; docs/REGIONS.md section 7). A J radio's application could not be read
+ * over SWD, so its owner may give it up for good: SUB_CONSENT_FILE on the card holds SUB_CONSENT_TEXT and the sub-CPU identity
+ * the refusal screen shows (SUB_CONSENT_NOID when the sub-CPU reports none). It replaces the missing backup and nothing else:
+ * not a damaged / ambiguous backup, not the boot-block list; it is never looked at on an E radio or when a valid backup is there. */
+#define SUB_CONSENT_FILE "/OPEN705/BACKUP/NO_BACKUP.TXT"
+#define SUB_CONSENT_USED "/OPEN705/BACKUP/NO_BACKUP.OLD"    /* renamed after the install: one consent = one radio */
+#define SUB_LOST_FILE    "/OPEN705/BACKUP/SUB_LOST.TXT"     /* identity of the application given up, written before the first sub write */
+#define SUB_CONSENT_TEXT "I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST FOREVER"
+#define SUB_CONSENT_NOID "NONE"
+enum { SUBK_NONE = 0, SUBK_OK = 1, SUBK_BAD = 2 };
+/* the file's content s[0 .. n), n < 0 = no such file; ident = the identity it must name, NULL = none reported. Exactly the
+ * sentence, blanks / line ends, the identity; blanks around are allowed, anything else is SUBK_BAD. */
+int sub_consent_check(const char *s, int n, const char *ident);
 enum { SUBB_NONE = 0, SUBB_OK = 1, SUBB_BAD = 2, SUBB_MANY = 3 };
 struct sub_facts {
     int cls;                    /* SUBC_* */
     int key_e;                  /* the package (= the bootloader in flash) carries ICOM's E key */
     int same_crc;               /* open705 sub-CPU firmware with the package's CRC already installed */
     int backup;                 /* SUBB_*: the backup for this radio on the card */
+    int consent;                /* SUBK_*: the consent file; only read when no backup is there on a radio that is not E */
 };
-enum { SUBD_SKIP = 0, SUBD_WRITE = 1, SUBD_WRITE_BACKED = 2,
-       SUBD_E_NOBACKUP = -1, SUBD_E_BADBACKUP = -2, SUBD_E_MANY = -3 };
+enum { SUBD_SKIP = 0, SUBD_WRITE = 1, SUBD_WRITE_BACKED = 2, SUBD_WRITE_CONSENT = 3,
+       SUBD_E_NOBACKUP = -1, SUBD_E_BADBACKUP = -2, SUBD_E_MANY = -3, SUBD_E_CONSENT = -4 };
 int sub_decide(const struct sub_facts *f);
 const char *sub_decide_text(int d);
 int sub_boot_list(uint32_t backup_boot_crc, uint32_t out[4]);  /* boot blocks accepted before programming: E + the backup's */
 int restore_token_ok(const char *s, int n);                     /* RESTORE_SUB_FILE content = "RESTORE-SUB-CPU" (blanks / CR LF around) */
+/* the boot block as the open stub sent it: t[0 .. n) = the last bytes received from the sub-CPU before SUBPROG_E_BOOTUNKNOWN, which
+ * end with 32 answers FB + 256 bytes. 0 = out[] holds it and its CRC-32 is crc, -1 = not. */
+#define SUB_BOOT_LEN   0x2000u
+#define SUB_BOOT_TRACE (32u * 257u)
+int sub_boot_from_trace(const uint8_t *t, uint32_t n, uint32_t crc, uint8_t out[SUB_BOOT_LEN]);
 
 #endif

@@ -22,7 +22,8 @@
  *   4 sub-CPU: installs the open sub-CPU firmware through the stock updater path (main/drivers/subprog.c, open stub) unless
  *     the same image already runs. Sub-CPU safety (policy.c sub_decide, docs/REGIONS.md): an application that Restore ICOM
  *     cannot put back (anything but ours and ICOM's E 1.20 on an E radio - e.g. every J radio) is replaced only when the card
- *     holds a verified copy of it (\OPEN705\BACKUP\SUB_<identity>_<CRC-32>.BIN, recorded in SUB_ACTIVE.TXT first); the boot
+ *     holds a verified copy of it (\OPEN705\BACKUP\SUB_<identity>_<CRC-32>.BIN, recorded in SUB_ACTIVE.TXT first), or - J only -
+ *     the owner's written consent to lose it for good (NO_BACKUP.TXT, policy.h sub_consent_check; docs/REGIONS.md section 7); the boot
  *     block must be a known one (E, or the backup's own), else nothing is programmed and the backup goes back at once;
  *   R restore mode instead of 3-7 (\OPEN705\RESTORE_SUB.TXT = RESTORE-SUB-CPU): the recorded backup back into the sub-CPU,
  *     firmware-main invalidated, bootloader menu for Restore ICOM (the J way back to stock, docs/INSTALL_FROM_ICOM.md);
@@ -116,7 +117,7 @@ void dprintf(const char *fmt, ...) { char b[180]; va_list ap; va_start(ap, fmt);
 static int row = 3;
 static void scr(uint16_t col, const char *fmt, ...)
 {
-    char b[120]; va_list ap;
+    char b[200]; va_list ap;
     va_start(ap, fmt); vsnprintf_(b, (int)sizeof b, fmt, ap); va_end(ap);
     log_printf("screen: %s", b);
     if (!lcd_ok) return;
@@ -292,13 +293,25 @@ static int ram_reader(void *ctx, uint32_t off, uint8_t *buf, uint32_t n) { memcp
 
 /* ------------------------------------------------------------------ the way out on a failure */
 static void to_menu(const char *why) __attribute__((noreturn));
+/* what the user can do about it: printed under the reason (which used to scroll away behind such lines), <= 40 characters each */
+static char hints[5][LCD_COLS + 1];
+static int n_hints;
+static void hint(const char *fmt, ...)
+{
+    va_list ap;
+    if (n_hints >= (int)(sizeof hints / sizeof hints[0])) return;
+    va_start(ap, fmt); vsnprintf_(hints[n_hints++], (int)sizeof hints[0], fmt, ap); va_end(ap);
+}
 static void to_menu(const char *why)
 {
     static FIL f; UINT bw;
     static const char txt[] = "installer-failed-see-INSTALL.TXT\r\n";   /* unknown line: the bootloader stays in its menu */
     busy_led = 0;
     log_printf("RESULT: FAILED: %s - nothing more written; going to the bootloader menu", why);
+    if (lcd_ok) lcd_rect(0, 3 * 16, LCD_W, (LCD_ROWS - 4) * 16, C_BLACK);     /* a fresh page: reason + hints + 2 lines fit without a wrap */
+    row = 3;
     scr(C_RED, "FAILED: %s", why);
+    for (int i = 0; i < n_hints; i++) scr(C_YELLOW, "%s", hints[i]);
     scr(C_WHITE, "details: \\OPEN705\\INSTALL.TXT");
     scr(C_WHITE, "-> bootloader menu in 20 s");
     scr_status(C_RED, "FAILED - see the card");
@@ -705,17 +718,61 @@ static int backup_find(const char *id)
     if (n > 1) return SUBB_MANY;
     return backup_load(nm);
 }
-static int active_write(const char *name)    /* SUB_ACTIVE.TXT = name, read back; 0 = ok */
+static int record_write(const char *path, const char *text)    /* SUB_ACTIVE.TXT / SUB_LOST.TXT = text, read back; 0 = ok */
 {
-    static FIL f; UINT bw; uint32_t len; static char t[48];
+    static FIL f; UINT bw; uint32_t len, n = (uint32_t)strlen(text); static char t[48];
     f_mkdir(SUB_BACKUP_DIR);
-    if (f_open(&f, SUB_ACTIVE_FILE, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return -1;
-    if (f_write(&f, name, 29, &bw) != FR_OK || bw != 29) { f_close(&f); return -1; }
+    if (n > sizeof t || f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return -1;
+    if (f_write(&f, text, n, &bw) != FR_OK || bw != n) { f_close(&f); return -1; }
     if (f_close(&f) != FR_OK) return -1;
-    return read_file(SUB_ACTIVE_FILE, (uint8_t *)t, sizeof t - 1, &len) || len != 29 || memcmp(t, name, 29) ? -1 : 0;
+    return read_file(path, (uint8_t *)t, sizeof t, &len) || len != n || memcmp(t, text, n) ? -1 : 0;
 }
-static int sub_job(const uint8_t *img, const uint32_t *boots, int nboots, const char *what)   /* -> SUBPROG_*; 2 attempts */
+/* ---- installing without a backup (policy.h "installing WITHOUT a backup", docs/REGIONS.md section 7) */
+static char lost_ident[SUB_IDENT_LEN + 1];   /* SUB_LOST.TXT: the application an earlier run gave up with the owner's consent */
+static int lost_read(void)                   /* 1 = there is such a record */
 {
+    static char t[SUB_IDENT_LEN + 4]; uint32_t len;
+    lost_ident[0] = 0;
+    if (!sd_mounted || read_file(SUB_LOST_FILE, (uint8_t *)t, sizeof t, &len) || !len || len > SUB_IDENT_LEN) return 0;
+    memcpy(lost_ident, t, len); lost_ident[len] = 0;
+    return 1;
+}
+static int consent_read(const char *id)      /* SUBK_*; id = the reported identity, NULL = none */
+{
+    static char t[256]; uint32_t len; int k = SUBK_BAD;
+    if (!sd_mounted || f_stat(SUB_CONSENT_FILE, 0) != FR_OK) { log_printf("sub-CPU consent: no %s", SUB_CONSENT_FILE); return SUBK_NONE; }
+    if (!read_file(SUB_CONSENT_FILE, (uint8_t *)t, sizeof t, &len)) {       /* (else unreadable, or longer than any valid text) */
+        k = sub_consent_check(t, (int)len, id);
+        /* no identity because an earlier run with this very consent was interrupted after the erase */
+        if (!id && k != SUBK_OK && lost_read()) { id = lost_ident; k = sub_consent_check(t, (int)len, id); }
+    }
+    log_printf("sub-CPU consent: %s %s (for identity %s)", SUB_CONSENT_FILE, k == SUBK_OK ? "holds the exact consent" : "is NOT the exact consent sentence + identity",
+               id ? id : SUB_CONSENT_NOID);
+    return k;
+}
+/* the last bytes received over the link: an unknown boot block (the stub sends it for the CRC check) is put on the card */
+#define LKTR ((uint8_t *)0x20890000u)        /* ring of SUB_BOOT_TRACE bytes, its linear copy, the boot block (behind SUBBK, inside BLBODY) */
+static const struct subprog_hal *lk_hal;
+static uint32_t lk_n;
+static int lk_rx(uint8_t *b) { int r = lk_hal->rx_byte(b); if (!r) LKTR[lk_n++ % SUB_BOOT_TRACE] = *b; return r; }
+static int boot_save(uint32_t crc)           /* -> \OPEN705\BACKUP\SUB_BOOT_<crc>.BIN; 0 = ok */
+{
+    static FIL f; UINT bw; char path[64];
+    uint8_t *lin = LKTR + 0x4000, *boot = LKTR + 0x8000;
+    if (lk_n < SUB_BOOT_TRACE) return -1;
+    for (uint32_t i = 0; i < SUB_BOOT_TRACE; i++) lin[i] = LKTR[(lk_n + i) % SUB_BOOT_TRACE];
+    if (sub_boot_from_trace(lin, SUB_BOOT_TRACE, crc, boot)) return -1;
+    snprintf_(path, (int)sizeof path, SUB_BACKUP_DIR "/SUB_BOOT_%08x.BIN", crc);
+    if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return -1;
+    if (f_write(&f, boot, SUB_BOOT_LEN, &bw) != FR_OK || bw != SUB_BOOT_LEN) { f_close(&f); return -1; }
+    if (f_close(&f) != FR_OK || !file_matches(path, boot, SUB_BOOT_LEN)) return -1;
+    log_printf("sub-CPU: the unknown boot block is on the card: %s (8192 bytes)", path);
+    return 0;
+}
+static uint32_t job_boot_crc;                /* the boot block the last sub_job() read */
+static int sub_job(const uint8_t *img, const uint32_t *boots, int nboots, const char *what, int trace)   /* -> SUBPROG_*; 2 attempts */
+{
+    struct subprog_hal hal = *subprog_rza1_hal();
     struct subprog_job j = { img, 0x2000u, 0xE000u, subprog_stub_blob, (uint16_t)sizeof subprog_stub_blob, SUBPROG_STUB_OPEN, 0, 0, 0,
                              boots, (uint32_t)nboots };
     struct subprog_result res;
@@ -723,7 +780,9 @@ static int sub_job(const uint8_t *img, const uint32_t *boots, int nboots, const 
     for (int attempt = 1; attempt <= 2 && e != SUBPROG_OK && e != SUBPROG_E_BOOTUNKNOWN; attempt++) {
         memset(&res, 0, sizeof res);
         subprog_rza1_open();
-        e = subprog_run(subprog_rza1_hal(), &j, &res);
+        if (trace) { lk_hal = subprog_rza1_hal(); lk_n = 0; hal.rx_byte = lk_rx; }
+        e = subprog_run(&hal, &j, &res);
+        job_boot_crc = res.boot_crc_before;
         log_printf("sub-CPU: %s, attempt %d: %s: %u blocks programmed, %u verified, boot block crc %08x -> %08x", what, attempt, subprog_strerror(e),
                    res.blocks_programmed, res.blocks_verified, res.boot_crc_before, res.boot_crc_after);
     }
@@ -739,7 +798,7 @@ static void sub_put_back(void)
     int e;
     log_printf("sub-CPU: writing the radio's original application back from %s/%s", SUB_BACKUP_DIR, bk_name);
     scr(C_YELLOW, "  putting the original sub-CPU firmware back");
-    e = sub_job(bk_app(), 0, 0, "original application back");
+    e = sub_job(bk_app(), 0, 0, "original application back", 0);
     if (relink(3000)) log_printf("sub-CPU: after the write-back: identity '%s'", ident);
     log_printf("sub-CPU: original application %s", e == SUBPROG_OK ? "back, every block read back and compared" : "NOT back - run the installer again (the backup stays on the card)");
 }
@@ -755,30 +814,66 @@ static void do_sub(void)
     answered = relink(1500);
     sf.cls = sub_classify(answered, ident);
     if (sf.cls == SUBC_OPEN) c = sub_crc_now();
-    sf.key_e = !memcmp(P->model_key, ICOM_KEY_E, 16); sf.same_crc = sf.cls == SUBC_OPEN && c == q->arg1; sf.backup = SUBB_NONE;
+    sf.key_e = !memcmp(P->model_key, ICOM_KEY_E, 16); sf.same_crc = sf.cls == SUBC_OPEN && c == q->arg1; sf.backup = SUBB_NONE; sf.consent = SUBK_NONE;
     if (answered) log_printf("sub-CPU: identity '%s' (%s), installed crc %08x, package crc %08x", ident,
                              sf.cls == SUBC_OPEN ? "open705" : sf.cls == SUBC_ICOM_E ? "ICOM E 1.20" : "other firmware", c, q->arg1);
     else log_printf("sub-CPU: no identity (no application running, or no answer)");
     log_printf("sub-CPU: radio family %s (model key of the package and of the bootloader in flash)", sf.key_e ? "E" : "not E (J)");
     if (sf.cls != SUBC_OPEN && !(sf.key_e && (sf.cls == SUBC_ICOM_E || sf.cls == SUBC_NONE))) sf.backup = backup_find(answered ? ident : 0);
+    if (!sf.key_e && sf.cls != SUBC_OPEN) {
+        if (sf.backup == SUBB_NONE) sf.consent = consent_read(answered ? ident : 0);
+        else if (sd_mounted && f_stat(SUB_CONSENT_FILE, 0) == FR_OK) log_printf("sub-CPU consent: %s ignored (it only stands in for a missing backup)", SUB_CONSENT_FILE);
+    }
     d = sub_decide(&sf);
     log_printf("sub-CPU: decision %d: %s", d, sub_decide_text(d));
     if (d < 0) {
-        log_printf("sub-CPU: nothing was sent to the sub-CPU but the identity request. Restore ICOM with the official file returns the radio to stock;"
-                   " to install open705 put the 64 KiB dump of THIS radio's sub-CPU flash on the card as %s/SUB_<identity>_<CRC-32>.BIN (docs/INSTALL_FROM_ICOM.md)", SUB_BACKUP_DIR);
+        if (answered || sf.key_e) log_printf("sub-CPU: nothing was sent to the sub-CPU but the identity request. Restore ICOM with the official file returns the radio to stock");
+        else log_printf("sub-CPU: nothing was sent to the sub-CPU but the identity request. If its application is gone, Restore ICOM can NOT bring it back (docs/INSTALL_FROM_ICOM.md)");
+        log_printf("sub-CPU: to install open705 put the 64 KiB dump of THIS radio's sub-CPU flash on the card as %s/SUB_<identity>_<CRC-32>.BIN (docs/INSTALL_FROM_ICOM.md)", SUB_BACKUP_DIR);
+        if (!sf.key_e) {
+            const char *id = answered ? ident : SUB_CONSENT_NOID;
+            if (d == SUBD_E_NOBACKUP || d == SUBD_E_CONSENT) {
+                log_printf("sub-CPU: or give the original sub-CPU firmware up FOR GOOD (first read docs/INSTALL_FROM_ICOM.md \"Japanese radios\"): the file %s with two lines:", SUB_CONSENT_FILE);
+                log_printf("sub-CPU:   %s", SUB_CONSENT_TEXT);
+                log_printf("sub-CPU:   %s", id);
+            }
+            hint("Sub-CPU identity: %s", id);
+            if (d == SUBD_E_NOBACKUP || d == SUBD_E_CONSENT) {
+                hint("Missing: its dump in \\OPEN705\\BACKUP or");
+                hint("%s", d == SUBD_E_CONSENT ? "the EXACT consent in NO_BACKUP.TXT. See" : "your consent in NO_BACKUP.TXT. See");
+            }
+            hint("INSTALL_FROM_ICOM.md \"Japanese radios\"");
+        }
         to_menu(sub_decide_text(d));
     }
     if (d == SUBD_SKIP) { scr(C_GREEN, "  already installed (%s)", ident); return; }
     if (d == SUBD_WRITE_BACKED) {
-        if (active_write(bk_name)) to_menu("cannot record the sub-CPU backup name on the card - sub-CPU not touched");
+        if (record_write(SUB_ACTIVE_FILE, bk_name)) to_menu("cannot record the sub-CPU backup name on the card - sub-CPU not touched");
         log_printf("sub-CPU: %s = %s (the way back: docs/INSTALL_FROM_ICOM.md, restore mode)", SUB_ACTIVE_FILE, bk_name);
         scr(C_GREEN, "  original sub-CPU firmware on the card: %s", bk_ident);
     }
+    if (d == SUBD_WRITE_CONSENT) {
+        const char *id = answered ? ident : lost_read() ? lost_ident : SUB_CONSENT_NOID;
+        if (record_write(SUB_LOST_FILE, id)) to_menu("cannot record the consent on the card - sub-CPU not touched");
+        log_printf("sub-CPU: CONSENT: the owner accepts that the original sub-CPU firmware '%s' is lost for good; no backup exists (recorded in %s)", id, SUB_LOST_FILE);
+        log_printf("sub-CPU: Restore ICOM will bring back ICOM's main firmware only, never this sub-CPU firmware: the radio can not return to stock");
+        scr(C_RED, "  NO BACKUP: original sub-CPU firmware");
+        scr(C_RED, "  %s will be lost (consent)", id);
+    }
     nb = sub_boot_list(d == SUBD_WRITE_BACKED ? bk_boot_crc : 0, boots);
     scr(C_YELLOW, "  installing, about 30 s - keep power on");
-    e = sub_job(sub_data, boots, nb, "open705 firmware");
+    e = sub_job(sub_data, boots, nb, "open705 firmware", d == SUBD_WRITE_CONSENT);
     if (e != SUBPROG_OK) {
         if (d == SUBD_WRITE_BACKED && sub_erased(e)) sub_put_back();
+        if (d == SUBD_WRITE_CONSENT && sub_erased(e)) {      /* no backup: the sub-CPU has no (complete) application now */
+            log_printf("sub-CPU: it has NO working application now and there is no backup. Do NOT use Restore ICOM in this state: ICOM's J firmware can not");
+            log_printf("sub-CPU: program the sub-CPU and the open705 bootloader would be gone. docs/INSTALL_FROM_ICOM.md \"If the sub-CPU was left empty\"");
+            if (e == SUBPROG_E_BOOTUNKNOWN && boot_save(job_boot_crc)) log_printf("sub-CPU: the unknown boot block %08x could not be saved on the card", job_boot_crc);
+            hint("%s", e == SUBPROG_E_BOOTUNKNOWN ? "THE SUB-CPU IS EMPTY NOW." : "The sub-CPU may be EMPTY now: try again.");
+            hint("Do NOT use menu 3 Restore ICOM. See");
+            hint("INSTALL_FROM_ICOM.md: \"If the sub-CPU");
+            hint("was left empty\"");
+        }
         sub_open();
         to_menu(e == SUBPROG_E_BOOTUNKNOWN ? "sub-CPU boot block is not a known one - open705 firmware NOT programmed"
                                            : "sub-CPU update failed (installer retries at the next start)");
@@ -790,6 +885,10 @@ static void do_sub(void)
     backlight();
     log_printf("sub-CPU: open705 firmware running, identity '%s', crc %08x", ident, c);
     scr(C_GREEN, "  installed (%s)", ident);
+    if (d == SUBD_WRITE_CONSENT) {                            /* one consent = one radio: the card does not carry it to the next one */
+        f_unlink(SUB_CONSENT_USED);
+        log_printf("sub-CPU consent: used; %s %s", SUB_CONSENT_FILE, f_rename(SUB_CONSENT_FILE, SUB_CONSENT_USED) == FR_OK ? "renamed to NO_BACKUP.OLD" : "could NOT be renamed - delete it");
+    }
 }
 
 /* ------------------------------------------------------------------ step 5: bootloader */
@@ -861,14 +960,24 @@ static void do_restore_sub(void)
     step = "restore sub-CPU";
     log_printf("restore: %s = RESTORE-SUB-CPU: writing the radio's original sub-CPU application back, then firmware-main invalidated", RESTORE_SUB_FILE);
     scr(C_YELLOW, "R RESTORE MODE: original sub-CPU firmware back");
-    if (backup_find(0) != SUBB_OK) to_menu("restore: no valid sub-CPU backup recorded (\\OPEN705\\BACKUP\\SUB_ACTIVE.TXT) - nothing written");
+    if (backup_find(0) != SUBB_OK) {
+        if (lost_read()) {
+            log_printf("restore: %s: the original sub-CPU firmware '%s' was given up without a backup, it can not be restored", SUB_LOST_FILE, lost_ident);
+            log_printf("restore: Restore ICOM (menu 3) brings back ICOM's main firmware only: the radio does NOT return to stock (docs/INSTALL_FROM_ICOM.md)");
+            hint("Installed WITHOUT a backup: the original");
+            hint("sub-CPU firmware is lost. Restore ICOM =");
+            hint("main firmware only, NOT stock. See");
+            hint("INSTALL_FROM_ICOM.md \"Japanese radios\"");
+        }
+        to_menu("restore: no valid sub-CPU backup recorded (\\OPEN705\\BACKUP\\SUB_ACTIVE.TXT) - nothing written");
+    }
     if (relink(1500)) log_printf("restore: sub-CPU identity now '%s'", ident);
     if (sub_classify(1, ident) != SUBC_OPEN && !memcmp(ident, bk_ident, SUB_IDENT_LEN)) {
         log_printf("restore: the sub-CPU already reports the backup's identity %s: not written again", bk_ident);
     } else {
         nb = sub_boot_list(bk_boot_crc, boots);
         scr(C_YELLOW, "  writing %s, about 30 s - keep power on", bk_ident);
-        e = sub_job(bk_app(), boots, nb, "original application back");
+        e = sub_job(bk_app(), boots, nb, "original application back", 0);
         if (e != SUBPROG_OK) { sub_open(); to_menu("restore: the original sub-CPU application could not be written (run again; the backup stays on the card)"); }
         if (relink(3000)) log_printf("restore: sub-CPU identity after the write-back '%s'%s", ident,
                                      memcmp(ident, bk_ident, SUB_IDENT_LEN) ? " - NOT the backup's (the write itself was verified block by block)" : " = the backup's");
@@ -970,8 +1079,10 @@ static void stage1(void)
     if (found < 0) {
         log_printf("package B: none usable on the card. NEXT: copy %s from the release to the card ROOT as recovery.dat, then bootloader menu -> 2 Install open705"
                    " (or switch off and on: this step-1 installer looks again)", rel);
-        scr(C_YELLOW, "  package B not found - copy %s", rel);
-        scr(C_YELLOW, "  to the card root as recovery.dat, then menu 2");
+        hint("Copy this file from the release:");
+        hint("  %s", rel);
+        hint("to the card root as recovery.dat, then");
+        hint("menu 2 Install, then 1 Start firmware");
         to_menu(bad ? "package B on the card is not usable (see INSTALL.TXT)" : "package B (recovery.dat) not on the card");
     }
     si.version[31] = 0;

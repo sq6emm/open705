@@ -4217,3 +4217,17 @@ other agent's; this goes into the next image).
   "interrupt's later" OSTM1 count only 7 counts ahead of the Python-side read and relied on the clock standing still inside
   the call's chunk; the ~15 counts wdt_feed's own instructions take before its OSTM1 read now pass, so the lead is 100 counts
   (3 us, still far below the 1 ms the test is about). sub-* need the stock sub-CPU dump (SUB_STOCK_BIN) and do not use svcemu.
+
+## 2026-12-21: J radios - install without a sub-CPU backup by explicit consent (emulator only)
+
+- Owner: a J radio cannot be read over SWD, so the backup the installer asks for cannot be made. New: `\OPEN705\BACKUP\NO_BACKUP.TXT` =
+  the consent sentence + the sub-CPU identity of the refusal screen (`main/installer/policy.c sub_consent_check`, `SUBD_WRITE_CONSENT`).
+  Replaces only the missing backup, J only, renamed after use. docs/REGIONS.md section 7, INSTALL_FROM_ICOM.md "Japanese radios".
+- **Risk that remains:** the boot-block check comes after ICOM's boot block erased the application; an unknown J boot block leaves the
+  sub-CPU empty. The installer saves it (`SUB_BOOT_<crc>.BIN`); recovery with a package that knows it, or the diagnostics' `subflash diag`.
+- Failure page of both installers: cleared first, so the reason stays visible; step-1 hint says "menu 2 Install, then 1 Start firmware".
+- After consent there is no way back to stock: ICOM J 1.41 with our or ICOM's E sub-CPU firmware shows a version error at each start, then
+  receives (REGIONS.md section 8, with the option of ICOM's E image at flash 0x262000: works, but rewrites the sub-CPU at every start).
+- Suites: rel-policy 647/647 (RED first: missing functions), rel-regions 13/13, rel-twostep 22/22, sub test_subprog 19/19, rel-check 23/26
+  (the known ICOM-data limit, 1548 B against 1280 B, only with inputs/705E140.dat). Installer sources changed: a rebuild of v0.5 does not
+  reproduce the sums recorded in release.conf.
