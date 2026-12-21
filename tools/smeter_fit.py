@@ -13,7 +13,7 @@ Log lines (tools/bench/smcal.py):
 Model (as the firmware): dBm = raw / 5.175 + OFF(row) - PRE(row) [- PRE2(row) with P.AMP2 instead] + ATT(row), tenths of a dB.
 Per frequency and configuration the linear region is raw 30..480, the compressed top dropped (a point whose residual to the
 straight-line fit is below -1 dB is dropped from the top, one above +1 dB from the bottom - the noise floor lifts it, more with P.AMP -
-until none is); OFF = the mean of dBm - raw / 5.175 over the kept
+until none is; then the same bottom rule against the fixed-slope line); OFF = the mean of dBm - raw / 5.175 over the kept
 points (the firmware's fixed slope), the fitted slope is reported. PRE = OFF(off) - OFF(pre), PRE2 = OFF(off) - OFF(pre2),
 ATT = OFF(att) - OFF(off) - the deltas need no absolute level (valid wherever the HP path is suspect).
 Rows: the RF front end's own row edges (main/firmware/rtcore/rfpath.c rows[].lo, + the 200-400 MHz receive gap); a row takes the
@@ -31,20 +31,30 @@ SRC = {"meas": 0, "interp": 1, "1209": 2}
 # 2026-12-09 direct calibration (docs/SMETER_CAL.md table, HP straight into the socket): OFF dBm for the rows >= 150 MHz
 OFF_1209 = [(137000000, 200000000, -123.90), (400000000, 470000001, -119.06)]
 UHF_KEEP_HZ = 150000000                     # rows from here up keep OFF_1209 (coordinator 2026-12-20: the later HP->pad path is suspect there)
+UHF_TAG = "vuhf"                            # 20261220v81: a log whose name has this (smcal_v72_vuhf_tone) is THE source of every point >= UHF_KEEP_HZ:
+                                            # the >= 150 MHz points of the other logs are dropped (their tone sat at the USB filter edge: TCXO
+                                            # -4.2 ppm, REFV never driven before v78) and those rows take its OFF (as --uhf-new)
 PRE_MIN_HZ = 100000                         # = main/firmware/api/o705api.h O705_PRE_MIN_HZ: no P.AMP below it, its points are fitted but not checked
+
+
+def uhf_source(paths):
+    return any(UHF_TAG in os.path.basename(p) for p in paths)
 
 
 def parse(paths):
     pts, floors = {}, {}
     import gzip
+    only_tag = uhf_source(paths)
     for p in paths:
+        drop_uhf = only_tag and UHF_TAG not in os.path.basename(p)
         for l in (gzip.open(p, "rt") if p.endswith(".gz") else open(p)):
             m = LINE.match(l.strip())
             if m:
                 f, conf, dbm, raw = int(m[1]), m[2], float(m[3]), int(m[5])
+                if drop_uhf and f >= UHF_KEEP_HZ: continue
                 pts.setdefault((f, conf), []).append((dbm, raw)); continue
             m = FLOOR.match(l.strip())
-            if m: floors[(int(m[1]), m[2])] = (float(m[3]), int(m[4]))
+            if m and not (drop_uhf and int(m[1]) >= UHF_KEEP_HZ): floors[(int(m[1]), m[2])] = (float(m[3]), int(m[4]))
     return pts, floors
 
 
@@ -69,6 +79,13 @@ def fit_one(data):
         if (bot[1] - (a * bot[0] + b)) / a > 1.0: lin.pop(0); dropped += 1; continue          # the bottom lifted by the noise floor
         break
     if len(lin) < 4: return None
+    # 20261220v81: the same floor rule against the FIRMWARE's line (fixed slope): a bottom point more than 1 dB below it is lifted by
+    # the noise floor too (400 MHz P.AMP: raw 41 / 57 read -1.1 / -1.2 dB at slope 5.175, inside 1 dB of the fitted 5.135)
+    while len(lin) >= 4:
+        off = sum(d - r / SLOPE for d, r in lin) / len(lin)
+        if lin[0][0] - (lin[0][1] / SLOPE + off) < -1.0: lin.pop(0); dropped += 1; continue
+        break
+    if len(lin) < 4: return None
     a, b = linfit(lin)
     off = sum(d - r / SLOPE for d, r in lin) / len(lin)
     err = max(abs(d - (r / SLOPE + off)) for d, r in lin)
@@ -88,6 +105,7 @@ def fit_all(paths):
             if o and conf in d: d[key + "_db"] = round(sign * (o["off"] - d[conf]["off"]), 2)
         fl = floors.get((f, "off"))
         if fl: d["floor_dbm"], d["floor_raw"] = fl
+        if f >= UHF_KEEP_HZ and uhf_source(paths): d["uhf_new"] = True
     return out
 
 
@@ -114,7 +132,8 @@ def interp(f, pts):
             return v0 + t * (v1 - v0)
 
 
-def table(fits, uhf_new=False):
+def table(fits, uhf_new=None):
+    if uhf_new is None: uhf_new = any(d.get("uhf_new") for d in fits.values())   # (a UHF_TAG log given: its OFF for the rows >= 150 MHz)
     rows = []
     spans = []
     for lo, hi in rf_rows():
@@ -229,7 +248,7 @@ if __name__ == "__main__":
         for fl in flags:
             if fl.startswith("--json="): json.dump(fits, open(fl[7:], "w"), indent=1, sort_keys=True)
     elif cmd == "table":
-        rows = table(fit_all(files), uhf_new="--uhf-new" in flags)
+        rows = table(fit_all(files), uhf_new=True if "--uhf-new" in flags else None)
         print(c_rows(rows))
         if "--write" in flags: write(rows); print("written: %s" % ", ".join(os.path.relpath(p, ROOT) for p in TARGETS))
     elif cmd == "check":

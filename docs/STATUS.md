@@ -3967,3 +3967,15 @@ other agent's; this goes into the next image).
   window between decoder steps; that window moves with the code layout, and failed on the v80 image. The console is now connected
   before dg_start, as the test's own comment intended. (v76's note blamed the first wdt_feed version's interrupt masking alone;
   that was only part of it.) Suites v80: fw group 38/38.
+
+## 2026-12-21: fw 20261221v81: S-meter V/UHF rows from the tone-in-passband sweep (smcal_v72_vuhf_tone)
+
+- The V/UHF "loss" was a measurement artefact: the TCXO at -4.2 ppm (REFV never driven before v78) put the +1 kHz tone at the USB
+  filter edge. New sweep out/smcal_v72_vuhf_tone.txt (155 / 174 / 199 / 400 / 432.174 / 440 / 469 MHz, off / P.AMP1 / P.AMP2).
+- tools/smeter_fit.py: a log named `*vuhf*` is the only source of points >= 150 MHz (the old v66 / v69 points there are dropped)
+  and those rows take its OFF (MEAS, no longer the 12-09 values). The fit also drops bottom points more than 1 dB below the
+  fixed-slope line (noise-floor lift; 400 MHz P.AMP). Table: 155 MHz OFF -122.0, 174 -120.0, 199 -110.8, 400 -119.4, 432 -118.1,
+  440 -117.4, 469 -105.6 dBm; PRE about +11..16 dB, PRE2 = PRE1. Every measured row replays within 1 dB.
+- docs/SMETER_CAL.md: sweeps place the tone at f + 1500 Hz - ppm x f until the TCXO trim is confirmed (smcal.py SMTONE / SMPPM).
+- Tests: fw-rx smeter_rows with the new fixture; fw-ui pmr golden regenerated (one S-meter bar segment at 446 MHz, the new row).
+  fw group 38/38.

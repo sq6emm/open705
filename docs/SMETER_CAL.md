@@ -117,3 +117,19 @@ smeter_rows checks), on the DIAL frequency (what the display shows):
   remembered P.AMP is not sent below it.
 
 Tests: fw-rx pre_lockout (API), fw-civ pre_lockout (CI-V), fw-input pamp_lockout (the key and the message).
+
+## V/UHF rows from the tone-in-passband sweep (20261220v81)
+
+The V/UHF "loss" of the 2026-12-20 sweeps (UHF read up to 17 dB low against 12-09) was a measurement artefact. The TCXO ran -4.2 ppm
+(REFV was never driven before v78), which put the +1 kHz test tone at the USB filter edge at 400+ MHz. The new sweep places the tone
+inside the passband: out/smcal_v72_vuhf_tone.txt (off / P.AMP1 / P.AMP2 at 155, 174, 199, 400, 432.174, 440 and 469 MHz; fit
+out/smcal_v72_vuhf_tone_fit.txt: OFF -122.06 / -120.04 / -111.03 / -119.40 / -118.00 / -117.43 / -105.57 dBm, PRE about +11..16 dB,
+PRE2 = PRE1 on V/UHF). The fixture is emu/fw/fixtures/smcal/smcal_v72_vuhf_tone.txt.gz.
+
+tools/smeter_fit.py: a log whose name contains `vuhf` is the only source of points >= 150 MHz. The >= 150 MHz points of the other
+logs are dropped, and those rows take its OFF (src MEAS, as `--uhf-new`); OFF_1209 is no longer used when such a log is given. The fit
+also applies the floor rule against the fixed-slope line (a bottom point more than 1 dB below it is dropped; 400 MHz P.AMP raw 41 / 57).
+Replay: every measured row within 1 dB.
+
+**Sweeps until the TCXO trim is confirmed on every radio:** place the tone at f + 1500 Hz - ppm x f, so that it sits in the middle of
+the USB passband whatever the reference error (tools/bench/smcal.py SMTONE / SMPPM).

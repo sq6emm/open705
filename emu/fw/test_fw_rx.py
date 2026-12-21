@@ -687,7 +687,7 @@ def t_smeter_rows():
     each frequency's linear region (every 2nd), replayed through the FIRMWARE's rx_smeter_dbm10 with its P.AMP level and ATT, reads within
     1 dB of the generator level where the row's OFF is from this sweep (SMC_MEAS); rows kept at the 2026-12-09 values are only listed"""
     sys.path.insert(0, os.path.join(ROOT, "tools")); import smeter_fit as SF
-    fx = [os.path.join(ROOT, "emu", "fw", "fixtures", "smcal", n) for n in ("smcal_v66_off.txt.gz", "smcal_v69_preatt.txt.gz", "smcal_prelf.txt.gz")]
+    fx = [os.path.join(ROOT, "emu", "fw", "fixtures", "smcal", n) for n in ("smcal_v66_off.txt.gz", "smcal_v69_preatt.txt.gz", "smcal_prelf.txt.gz", "smcal_v72_vuhf_tone.txt.gz")]
     bad = []; res = {}
     want = SF.c_rows(SF.table(SF.fit_all(fx)))
     for path in SF.TARGETS:
