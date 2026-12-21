@@ -551,7 +551,7 @@ static void t_sub(void)
     CHECK(sub_backup_check(0, 0x10000, "120J00101J00", 0, &bcrc) != 0, "NULL");
     /* the decision before anything is sent to the sub-CPU beyond the identity request */
     { struct sub_facts s;
-#define SD(c, k, same, b) (s.cls = (c), s.key_e = (k), s.same_crc = (same), s.backup = (b), sub_decide(&s))
+#define SD(c, k, same, b) (s.cls = (c), s.key_e = (k), s.same_crc = (same), s.backup = (b), s.consent = SUBK_NONE, sub_decide(&s))
       CHECK(SD(SUBC_OPEN, 1, 1, SUBB_NONE) == SUBD_SKIP && SD(SUBC_OPEN, 0, 1, SUBB_NONE) == SUBD_SKIP, "same open705 image: skip");
       CHECK(SD(SUBC_OPEN, 1, 0, SUBB_NONE) == SUBD_WRITE && SD(SUBC_OPEN, 0, 0, SUBB_NONE) == SUBD_WRITE, "other open705 image: write");
       CHECK(SD(SUBC_ICOM_E, 1, 0, SUBB_NONE) == SUBD_WRITE, "ICOM E on an E radio: write (ICOM's E firmware restores it)");
@@ -577,6 +577,75 @@ static void t_sub(void)
           && !restore_token_ok(0, 5), "not the token");
 }
 
+
+/* ------------------------------------------------------------------ the owner's consent to lose the original sub-CPU firmware
+ * (owner decision 2026-12-21, docs/REGIONS.md section 7): \OPEN705\BACKUP\NO_BACKUP.TXT */
+static int cons(const char *s, const char *id) { return sub_consent_check(s, (int)strlen(s), id); }
+static void t_consent(void)
+{
+#define CT "I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST FOREVER"
+    static const char J[] = "120J00101J00";
+    char b[256];
+    CHECK(!strcmp(SUB_CONSENT_TEXT, CT), "the documented sentence");
+    /* accepted: sentence + the identity the refusal screen shows, blanks / line ends around them */
+    CHECK(cons(CT "\r\n120J00101J00\r\n", J) == SUBK_OK, "two lines, CR LF");
+    CHECK(cons(CT "\n120J00101J00", J) == SUBK_OK, "two lines, LF, no line end at the end");
+    CHECK(cons("\n " CT " \n\n 120J00101J00 \n", J) == SUBK_OK, "blanks around");
+    /* no file */
+    CHECK(sub_consent_check(0, -1, J) == SUBK_NONE && sub_consent_check("", -1, J) == SUBK_NONE, "no file");
+    /* refused */
+    CHECK(cons("", J) == SUBK_BAD && cons("\r\n", J) == SUBK_BAD && sub_consent_check(0, 5, J) == SUBK_BAD, "empty file");
+    CHECK(cons(CT, J) == SUBK_BAD && cons(CT "\r\n", J) == SUBK_BAD, "sentence without the identity");
+    CHECK(cons("120J00101J00", J) == SUBK_BAD, "identity without the sentence");
+    CHECK(cons(CT "120J00101J00", J) == SUBK_BAD, "no separation");
+    CHECK(cons(CT "\n121J00101J00", J) == SUBK_BAD, "identity of another radio");
+    CHECK(cons(CT "\n120J00101J0", J) == SUBK_BAD && cons(CT "\n120J00101J000", J) == SUBK_BAD, "identity cut / longer");
+    CHECK(cons(CT "\n120J00101J00\nx", J) == SUBK_BAD && cons("x " CT "\n120J00101J00", J) == SUBK_BAD, "other text around");
+    CHECK(cons("I accept that the original sub-CPU firmware is lost forever\n120J00101J00", J) == SUBK_BAD, "lower case");
+    CHECK(cons("I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST\n120J00101J00", J) == SUBK_BAD, "partial sentence");
+    CHECK(cons(CT "\nNONE", J) == SUBK_BAD, "NONE while the sub-CPU reports an identity");
+    CHECK(sub_consent_check(CT "\n120J00101J00\0", (int)sizeof CT + 13, J) == SUBK_BAD, "NUL behind the text");
+    /* every single changed, missing or cut character refuses */
+    { int n = snprintf(b, sizeof b, "%s\n%s", CT, J), bad = 0;
+      CHECK(sub_consent_check(b, n, J) == SUBK_OK, "reference");
+      for (int i = 0; i < n; i++) { char c = b[i]; b[i] = c == 'Z' ? 'Y' : 'Z'; if (sub_consent_check(b, n, J) != SUBK_BAD) bad++; b[i] = c;
+                                    if (sub_consent_check(b, i, J) != SUBK_BAD) bad++; }
+      CHECK(bad == 0, "%d changed / cut texts accepted", bad); }
+    /* no identity on the screen: the word NONE; an identity that is not 12 letters / digits can not be consented to */
+    CHECK(cons(CT "\nNONE", 0) == SUBK_OK && cons(CT "\n120J00101J00", 0) == SUBK_BAD, "no identity: NONE");
+    CHECK(cons(CT "\n????????????", "????????????") == SUBK_BAD && cons(CT "\n120J", "120J") == SUBK_BAD && cons(CT "\n", "") == SUBK_BAD, "unusable identity");
+    /* the decision: consent stands in for the missing backup only, and only on a radio that is not of the E family */
+    { struct sub_facts s;
+#define SC(c, k, b, g) (s.cls = (c), s.key_e = (k), s.same_crc = 0, s.backup = (b), s.consent = (g), sub_decide(&s))
+      CHECK(SC(SUBC_OTHER, 0, SUBB_NONE, SUBK_OK) == SUBD_WRITE_CONSENT, "J + consent: write");
+      CHECK(SC(SUBC_NONE, 0, SUBB_NONE, SUBK_OK) == SUBD_WRITE_CONSENT, "J, application erased by an interrupted write + consent: write");
+      CHECK(SC(SUBC_ICOM_E, 0, SUBB_NONE, SUBK_OK) == SUBD_WRITE_CONSENT, "E application on a J radio + consent: write");
+      CHECK(SC(SUBC_OTHER, 0, SUBB_NONE, SUBK_NONE) == SUBD_E_NOBACKUP, "J without consent: refused as before");
+      CHECK(SC(SUBC_OTHER, 0, SUBB_NONE, SUBK_BAD) == SUBD_E_CONSENT, "J, wrong consent text: refused");
+      CHECK(SC(SUBC_OTHER, 0, SUBB_NONE, 77) == SUBD_E_CONSENT, "unknown consent value: refused");
+      for (int g = SUBK_NONE; g <= SUBK_BAD; g++) {
+          CHECK(SC(SUBC_OTHER, 0, SUBB_OK, g) == SUBD_WRITE_BACKED, "valid backup: used, consent %d ignored", g);
+          CHECK(SC(SUBC_OTHER, 0, SUBB_BAD, g) == SUBD_E_BADBACKUP && SC(SUBC_OTHER, 0, SUBB_MANY, g) == SUBD_E_MANY, "damaged / several backups: refused, consent %d", g);
+          CHECK(SC(SUBC_OTHER, 1, SUBB_NONE, g) == SUBD_E_NOBACKUP, "E radio, unknown firmware: refused, consent %d has no effect", g);
+          CHECK(SC(SUBC_ICOM_E, 1, SUBB_NONE, g) == SUBD_WRITE && SC(SUBC_NONE, 1, SUBB_NONE, g) == SUBD_WRITE, "E radio: consent %d has no effect", g);
+          CHECK(SC(SUBC_OPEN, 0, SUBB_NONE, g) == SUBD_WRITE && SC(7, 0, SUBB_NONE, g) == SUBD_E_NOBACKUP, "open705 / unknown class, consent %d", g);
+      }
+#undef SC
+    }
+    for (int d = -4; d <= 3; d++) CHECK(sub_decide_text(d)[0] != '?', "text for %d", d);
+    /* the boot block out of the link trace (32 x [FB + 256 bytes], the last bytes received before SUBPROG_E_BOOTUNKNOWN) */
+    { static uint8_t t[100 + 32 * 257], o[0x2000], w[0x2000]; uint32_t crc;
+      for (uint32_t i = 0; i < 0x2000; i++) w[i] = (uint8_t)rnd();
+      crc = crc32_upd(0, w, 0x2000);
+      memset(t, 0xFB, 100);
+      for (uint32_t k = 0; k < 32; k++) { t[100 + k * 257] = 0xFB; memcpy(t + 100 + k * 257 + 1, w + k * 256, 256); }
+      CHECK(sub_boot_from_trace(t, sizeof t, crc, o) == 0 && !memcmp(o, w, sizeof w), "boot block from the trace");
+      CHECK(sub_boot_from_trace(t + 100, 32 * 257, crc, o) == 0, "exact length");
+      CHECK(sub_boot_from_trace(t + 101, 32 * 257 - 1, crc, o) < 0, "trace too short");
+      CHECK(sub_boot_from_trace(t, sizeof t, crc ^ 1, o) < 0, "CRC differs");
+      t[100 + 5 * 257] = 0xFA; CHECK(sub_boot_from_trace(t, sizeof t, crc, o) < 0, "answer byte"); }
+#undef CT
+}
 
 /* ------------------------------------------------------------------ two-step install (docs/RELEASE_PACKAGES.md "Two-step install"):
  * the step-1 bundle (PKG_F_STAGE1: bootloader + notice only) and stage2_check(), the step-1 installer's test of the full package B
@@ -695,6 +764,7 @@ int main(int argc, char **argv)
 {
     uint32_t slen; uint8_t *syn = make_bundle(&slen);
     t_sub();
+    t_consent();
     t_build_id();
     t_decide();
     t_loop();
