@@ -18,6 +18,7 @@ reads them before it starts the receiver.
   lazy_cut       a change, 62 s, DC cut (no flush): kept; a change, 30 s, cut: the older value
   bad            a corrupted / truncated / unknown-version / absent rstate or rstk: today's defaults, no crash, the reason logged
   flush_cap      the power-off flush after the 32 normal commits of this power-up are used up
+  mute           v86: MUTE kept over power-off (muted -> muted, unmuted -> unmuted); a v85 text without mute= still restores
 
 Every case ends with the EEPROM rule of fw-settings (nothing outside block S, whole aligned pages of S only)."""
 import json, os, re, struct, sys, time
@@ -364,6 +365,49 @@ def t_bad():
         ok(any(want in l for l in lines), "%s: log %s" % (name, lines), bad)
         end(s, bad)
     return dict(passed=not bad, bad=bad, log=res)
+
+
+@test
+def t_mute():
+    """20261221v86 (owner: "dodaj pamiec mute"): MUTE is part of the operating state (rstate ";mute=0|1", optional when read).
+    AF 26 and muted, POWER held 2.6 s, a new start: muted (application and the RT-core's receiver line) with AF 26; unmuted, POWER,
+    a new start: not muted; a v85 text without mute= is still restored"""
+    bad = []
+    def session_with_key(halves=None, card=None):
+        press = []
+        s = rx_session(halves=halves, card=card, pwrk=lambda t: 0 if any(a <= t < z for a, z in press) else 1)
+        s.press = press
+        return s
+    def power_off(s, what):
+        s.press.append((s.m.t() + 0.1, s.m.t() + 2.7))
+        ok(to_standby(s, 8), "%s: POWER held 2.6 s: no deep standby" % what, bad)
+        return current_copy(s.pair) or ""
+    s = session_with_key()
+    ok(rxrig.app_state(s)["rx"] == F.RX_RUNNING, "RX not running: %s" % rxrig.app_state(s), bad)
+    s.m.call("rad_set_af", 26); s.m.call("rad_set_mute", 1); s.run_for(3.0)
+    ok(i32(s, "rad_muted") == 1, "not muted before the power-off", bad)
+    txt = power_off(s, "muted")
+    ok(";af=26;" in txt and ";mute=1" in txt, "stored text (muted): %r" % txt[-300:], bad)
+    end(s, bad)
+    s2 = session_with_key(halves=s.pair.halves_mem, card=s.card)
+    rl2 = rx_line(s2)
+    ok(i32(s2, "rad_muted") == 1 and "MUTED" in rl2 and "AF 26" in rl2, "after the restart: muted %d, receiver line %s" % (i32(s2, "rad_muted"), rl2), bad)
+    s2.m.call("rad_set_mute", 0); s2.run_for(3.0)
+    txt2 = power_off(s2, "unmuted")
+    ok(";mute=0" in txt2, "stored text (unmuted): %r" % txt2[-300:], bad)
+    end(s2, bad)
+    s3 = rx_session(halves=s2.pair.halves_mem, card=s2.card)
+    rl3 = rx_line(s3)
+    ok(i32(s3, "rad_muted") == 0 and "MUTED" not in rl3 and "AF 26" in rl3, "after the second restart: muted %d, %s" % (i32(s3, "rad_muted"), rl3), bad)
+    end(s3, bad)
+    halves = E.default_image()
+    halves[1][0xF400:0xF800] = ts.old_copy("cfgver=1\neeporig=1234abcd\nrstate=v1;a=7030000,cw,2;b=14074000,usb,2;sel=a;split=0;step=100;af=40;fv=0;fd=1\n")
+    s4 = eep_session(halves=halves)
+    r = ready(s4); a = state(s4)
+    ok(r and a["hz"] == 7030000 and a["mode"] == CW and app_lines(s4, "state: restored 7.030000"),
+       "v85 text (no mute=): hz %d mode %d, log %s" % (a["hz"], a["mode"], app_lines(s4, "state:")), bad)
+    end(s4, bad)
+    return dict(passed=not bad, bad=bad, rx=[rl2, rl3])
 
 
 @test

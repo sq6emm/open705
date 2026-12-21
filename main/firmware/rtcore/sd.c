@@ -21,6 +21,8 @@ int sd_mount(void)
     if (f_mount(&fs, "", 1) != FR_OK) { log_printf("sd: FAT mount failed (FAT32 only)"); return -100; }
     sd_mounted = 1;
     sd_cfg_present = f_stat("/OPEN705/RADIO.CFG", &fi) == FR_OK;
+    if (f_stat("/OPEN705/MAPS", &fi) != FR_OK) { f_mkdir("/OPEN705"); f_mkdir("/OPEN705/MAPS"); }   /* v86: the APRS map's folder (\OPEN705\MAPS\MAP.PAK, app/map.c), so a
+                                                                                                   * pack can be copied there (the bootloader's `sd put` makes no folders) */
     /* (M4: no WLAN.TXT / BT.TXT any more - owner decision D1: WLAN and Bluetooth are set in the MENU, settings store) */
     log_printf("sd: mounted; \\OPEN705\\RADIO.CFG %s", sd_cfg_present ? "present (optional import, not read in M0)" : "absent");
     {   extern int (*api_file_hook)(const char *, uint32_t, void *, uint32_t, uint32_t *);

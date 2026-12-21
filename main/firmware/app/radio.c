@@ -27,7 +27,7 @@ int  rad_dbm, rad_scopeauto = 1, rad_bootmute = 0, rad_stone_cap, rad_txboot = 1
 /* (bootmute: 0 since 20261215v06, owner 2026-12-15 "start unmuted"; 1 = the night rule) */
 static int cap_scope, rx_pending;
 static int dbm10_last, held, pre_on, att_on, tuned;
-int rad_cfg_af = RAD_START_AF; static int cfg_mute; /* start values without a live variable (af= / mute=, used with bootmute=0) */
+int rad_cfg_af = RAD_START_AF; static int cfg_mute; static int st_mute = -1;   /* st_mute: MUTE of the restored operating state (20261221v86, owner: "dodaj pamiec mute"), -1 = none stored */ /* start values without a live variable (af= / mute=, used with bootmute=0) */
 struct app_pw pw;
 static int vd_mv = -1;
 int ui_lcd_ok = 1, ui_hold, touch_log_on;
@@ -861,6 +861,7 @@ void rad_rate_next(void) { rad_scope_rate = rad_scope_rate % 3 + 1; if (rad_scop
 
 /* ------------------------------------------------------------------ on / off */
 static int start_af(void) { return rad_cfg_af < 0 ? 0 : rad_cfg_af > rad_aflimit ? rad_aflimit : rad_cfg_af; }
+static int start_mute(void) { return st_mute >= 0 ? st_mute : cfg_mute != 0; }   /* v86: the stored MUTE, else the menu's "Muted at start" */
 static void wanted(void)                    /* what the operator has, before RX_START (the RT-core keeps it for the start) */
 {
     freq_cmd(rad_hz); mode_cmd(rad_mode, rad_fil);
@@ -873,7 +874,7 @@ static void wanted(void)                    /* what the operator has, before RX_
     if (att_on) u8cmd(O705_MSG_SET_ATT, 1);
     /* the start's audio (20261215v06, owner: start unmuted): in the RT-core before RX_START, so the start block has it already */
     if (rad_bootmute) { u8cmd(O705_MSG_SET_AF, 0); u8cmd(O705_MSG_SET_MUTE, 1); }
-    else { u8cmd(O705_MSG_SET_AF, start_af()); u8cmd(O705_MSG_SET_MUTE, cfg_mute); }
+    else { u8cmd(O705_MSG_SET_AF, start_af()); u8cmd(O705_MSG_SET_MUTE, start_mute()); }
 }
 void rad_ui_start(void)
 {
@@ -888,7 +889,7 @@ void radio_rx_started(void)                 /* RX_START answered OK */
 {
     rad_t_start = ms_now(); rad_meter_r = MIF_E_OFF;
     if (streq(rad_msg, "receiver starting ...")) rad_msg[0] = 0;  /* (any other message said during the start stays) */
-    if (!rad_bootmute) { rad_af = start_af(); rad_muted = cfg_mute != 0; log_printf("radio: power-on: AF %d%s (bootmute=0)", rad_af, cfg_mute ? " and MUTE (mute=1)" : ""); }   /* (sent before RX_START: wanted) */
+    if (!rad_bootmute) { rad_af = start_af(); rad_muted = start_mute(); log_printf("radio: power-on: AF %d%s (bootmute=0)", rad_af, rad_muted ? " and MUTE (mute=1)" : ""); }   /* (sent before RX_START: wanted) */
     else { rad_af = 0; rad_muted = 1; log_printf("radio: power-on: AF 0 and MUTE (bootmute=1, the night rule)"); }
     if (rad_width || rad_shift) rad_pbt(rad_width, rad_shift);
     {   /* 20261216v03 (owner 2026-12-16: switch off 'tx disabled'): TX enabled at every power-on, once; MENU > TX enable still turns it off */
@@ -941,8 +942,8 @@ static void rs_compose(int k, char *o, int cap)
         if (n < cap) n += rs_vfo_text(o + n, cap - n, a);
         if (n < cap) n += snprintf_(o + n, cap - n, ";b=");
         if (n < cap) n += rs_vfo_text(o + n, cap - n, b);
-        if (n < cap) snprintf_(o + n, cap - n, ";sel=%c;split=%d;step=%d;af=%d;fv=%u;fd=%u", rad_vfo ? 'b' : 'a', rad_split != 0, rad_step,
-                               rad_on && !rad_bootmute ? rad_af : start_af(), fil_voice, fil_data);
+        if (n < cap) snprintf_(o + n, cap - n, ";sel=%c;split=%d;step=%d;af=%d;fv=%u;fd=%u;mute=%d", rad_vfo ? 'b' : 'a', rad_split != 0, rad_step,
+                               rad_on && !rad_bootmute ? rad_af : start_af(), fil_voice, fil_data, rad_on && !rad_bootmute ? rad_muted != 0 : start_mute());
         if (n < cap && xvtr_active() >= 0) { int m = (int)strlen(o); snprintf_(o + m, cap - m, ";x=%d", xvtr_active() + 1); }
         if (n < cap && pmr_on) { int m = (int)strlen(o); snprintf_(o + m, cap - m, ";pmr=%d", pmr_ch); }   /* (20261219: the PMR screen, docs/PMR.md) */   /* (v37: the TRV band) */   /* (af: the level now; before the receiver runs, or
                                                                                                       * with bootmute=1 (AF 0 at every start), the one it starts with) */
@@ -1016,7 +1017,7 @@ static int rs_stk_parse(const char *p, int *pos, struct rad_vfo r[RAD_NSTACK])
     for (int i = 0; i < RAD_NSTACK; i++) if (!rs_lit(&p, ";") || !rs_vfo_parse(&p, &r[i])) return 0;
     return !*p;
 }
-struct rs_state { struct rad_vfo a, b; uint32_t sel, split, step, af, fv, fd, x, pmr; };   /* (20261219: pmr = the PMR screen's channel, 0 = not on it; docs/PMR.md) */   /* (v37: x = TRV profile + 1, 0 = none) */
+struct rs_state { struct rad_vfo a, b; uint32_t sel, split, step, af, fv, fd, mute, x, pmr; };   /* (v86: mute, optional; 2 = none stored) */   /* (20261219: pmr = the PMR screen's channel, 0 = not on it; docs/PMR.md) */   /* (v37: x = TRV profile + 1, 0 = none) */
 static const char *rs_parse(const char *p, struct rs_state *s)     /* 0 = good, else why not */
 {
     if (p[0] != 'v' || p[1] != '1' || p[2] != ';') return "another version";
@@ -1031,6 +1032,8 @@ static const char *rs_parse(const char *p, struct rs_state *s)     /* 0 = good, 
     if (!rs_lit(&p, ";af=") || !rs_num(&p, 0, 255, &s->af)) return "af";
     if (!rs_lit(&p, ";fv=") || !rs_num(&p, 0, 3, &s->fv)) return "fv";
     if (!rs_lit(&p, ";fd=") || !rs_num(&p, 1, 3, &s->fd)) return "fd";
+    s->mute = 2;
+    if (*p == ';' && p[1] == 'm') { if (!rs_lit(&p, ";mute=") || !rs_num(&p, 0, 1, &s->mute)) return "mute"; }   /* (v86, optional: older texts have none) */
     s->x = 0;
     if (*p == ';' && p[1] == 'x') { if (!rs_lit(&p, ";x=") || !rs_num(&p, 0, 4, &s->x)) return "x"; }   /* (v37, optional: a TRV band; older texts have none) */
     s->pmr = 0;
@@ -1064,7 +1067,7 @@ static void rs_apply(const char *no_answer)
         if (s.sel) vfo_op(O705_VOP_SELECT, 1, 0);
         if (s.split) vfo_op(O705_VOP_SPLIT, 1, 0);
         rad_hz = cur->hz; rad_mode = cur->mode; rad_fil = cur->fil; rad_other = *oth; rad_vfo = (int)s.sel; rad_split = (int)s.split;
-        rad_step = (int)s.step; rad_cfg_af = (int)s.af; fil_voice = (uint8_t)s.fv; fil_data = (uint8_t)s.fd;
+        rad_step = (int)s.step; rad_cfg_af = (int)s.af; if (s.mute < 2) st_mute = (int)s.mute; fil_voice = (uint8_t)s.fv; fil_data = (uint8_t)s.fd;
         rad_band = rad_band_of(rad_hz); tx_hz_guess(); span_check();
         if (s.split) split_note = 1;
         if (s.pmr) pmr_pend = (int)s.pmr;                          /* 20261219: back on the PMR screen (radio_poll) */
