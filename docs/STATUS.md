@@ -4153,3 +4153,26 @@ other agent's; this goes into the next image).
   pins it (SUB_IMAGE) with recorded package sums and tag v0.5 does not exist yet. Until the coordinator tags v0.5 and then runs
   tools/sync_sub_image.sh --update (+ scripts/build_diag.sh), sub-image-sync reports "differ" for the image (11/12) - expected.
   New sub image sub/out/open705_sub_diag.bin md5 8ea6ed957c6bb442309140ec178e4600. Not on :8099, not on the radio.
+
+## 2026-12-21: emulator timing - one time base (instructions counted as executed)
+
+- **Cause of the layout-dependent results** (fw-ui wfall_perf, fw-boot handover DCLK, fw-dec3 js8_slow, fw-jtty windows: red on
+  v84, green on v85 with no change of theirs): the rigs (emu/diag/rig.py, emu/uimodel/uirig.py) charged instruction time as
+  `chunk x CYC_PER_INSN` at every until-check of svcemu.Machine.run. Inside a chunk the clock stood still except for the ccnt
+  hook's 50 us per counter read, so what the firmware measured between two reads depended on how many chunk boundaries fell in
+  between (= on the code layout, up to one chunk = 42 us at chunk 2000), and a chunk stopped early (the ccnt hook's held-back
+  IRQ, an XIP eviction, an exception) was charged a whole chunk anyway.
+- **Now (emu/svcemu.py "virtual time"):** self.cycles moves by (1) instructions Unicorn actually executed x m.cyc_per_insn
+  (its own emu_counter, located once per process by a self-check; no fallback), folded in whenever the time is read - a counter
+  read or a model inside a chunk sees the instructions run so far, an early stop costs only what ran; (2) ccnt_step per counter
+  read; (3) the models' explicit waits. The rigs set cyc_per_insn (diag/fw rig 8, or the suites' own CYC_PER_INSN = 2; uirig 8
+  while a probe runs, via m.insn_gate) and no longer add time. bootrig's passive-serial clock (firmware-timed waits only) uses
+  m.insn_cycles instead of m.chunk_cycles. The budget of run(max_insns=) counts instructions executed.
+- **Test:** fw-rigtime (emu/fw/test_fw_rigtime.py, new in scripts/test_all.sh): the same loop entered 0..1999 nops early, stopped
+  once mid-loop by a hook, and doubled. Before the fix: layout 67200 / 83200 cycles by entry offset, early stop 67200 / 83200;
+  after: 67344 everywhere (6018 instructions x 8 + one read 19200), doubled loop exactly +64000.
+- **Suites (boot + diag + fw on v85, before / after, same environment):** every result the same; fw-ui wfall_perf figures move by
+  < 0.5 % (e.g. longest pass 12433 -> 12366 us, 3D surface 10216 -> 10223 us). One threshold changed: fw-tx wdt_feed_race wrote an
+  "interrupt's later" OSTM1 count only 7 counts ahead of the Python-side read and relied on the clock standing still inside
+  the call's chunk; the ~15 counts wdt_feed's own instructions take before its OSTM1 read now pass, so the lead is 100 counts
+  (3 us, still far below the 1 ms the test is about). sub-* need the stock sub-CPU dump (SUB_STOCK_BIN) and do not use svcemu.

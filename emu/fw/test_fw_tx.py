@@ -583,8 +583,10 @@ def t_wdt_feed_race():
         h = feed(k); res[k] = h
         ok(h == 0, "interrupt feed %d OSTM1 counts after the main loop's read: wdt_feed refused (held %d)" % (k, h), bad)
     # the other interleaving: the main loop saw a NEW ms (wf_tick older), an interrupt fed before its store (a later count in wf_cnt):
-    # the store takes the new ms and keeps the later count (wf_cnt never moves backwards)
-    for k in (7, 1000, 31999):
+    # the store takes the new ms and keeps the later count (wf_cnt never moves backwards). (20261221 rig time base: the lead is at least
+    # 100 counts = 3 us - the call's own instructions before wdt_feed reads OSTM1 take ~15 counts now that time moves inside a chunk;
+    # the 7 of before relied on the rig's clock standing still until the chunk ended)
+    for k in (100, 1000, 31999):
         tk = s.u32("tick_ms"); now = o1.cnt(); later = (now + k) & 0xFFFFFFFF
         uc.mem_write(sy["wf_tick"], struct.pack("<I", (tk - 1) & 0xFFFFFFFF)); uc.mem_write(sy["wf_cnt"], struct.pack("<I", later))
         uc.mem_write(sy["wf_armed"], b"\1")
