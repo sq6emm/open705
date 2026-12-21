@@ -188,7 +188,13 @@ def t_pattern_m1():
     p = Port(s)
     st = p.call(F.STREAM_OPEN, iq_open())[0]
     ok(st == F.ESTATE, "STREAM_OPEN IQ (12 kS/s) while the wide stream is open: %s, want ESTATE" % st, bad)
-    con(s, "close"); s.run_for(0.1)
+    # (20261221v89) con() is s.m.call: it runs iqw_console from wherever the rig stopped the main loop - when that was inside iqw_poll
+    # after its "state != CLOSED" test, the resumed iqw_poll resynced the just-closed stream (state RUN again, epoch 2; seen when the SD
+    # driver's boot timing moved the stop point). On the radio the console runs between main-loop steps, never inside one. So: closed
+    # again if the first close was undone that way.
+    for _ in range(3):
+        con(s, "close"); s.run_for(0.1)
+        if not s.m.call("iqw_is_open"): break
     st = p.call(F.STREAM_OPEN, iq_open())[0]
     ok(st == F.OK, "STREAM_OPEN IQ after `iqw close`: %s" % st, bad)
     t = con(s, "open 3")
