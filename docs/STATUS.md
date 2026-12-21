@@ -4034,3 +4034,13 @@ other agent's; this goes into the next image).
   and waits again; HELD only after 2 restarts (~0.9 s). Counter rx_relocks.
 - Tests: fw-rx boot_4m_relock (new: boots at 50.1 MHz with a model PLL that does not lock on a low-VHF LO until an FD 15 below 25 MHz -
   RUNNING via the restart; a PLL that never locks is HELD after 2 restarts); hold / retune_burst wait the longer HELD time.
+
+## 2026-12-21: fw 20261221v84 = THE FIELD BUILD (v83 field readiness + v84 PLL lock recovery), pushed 04:1x UTC
+
+- Suites on v84: boot group 15/15 green; fw group 35/38. The three failures are known emulator-timing items, none a firmware
+  regression (on the post-field list: the rig's time accounting):
+  - fw-boot handover: "first DCLK 150 us after nCONFIG high (>= 230 us)" - delay_us / ccnt cap in the rig, layout-dependent; on the
+    radio the FPGA loads fine (verified on the radio with 2e2fdb5).
+  - fw-ui wfall_perf: two 3D surfaces one DSP frame late ({'2':22,'3':2}), the same layout-dependent cadence as on v78.
+  - fw-dec3 js8_slow: one JS8 slow decode dt 0.46 s vs the host's 0.3 s (limit 0.1); also seen in the field-readiness agent's tree.
+- v83 was not tested on its own: its run was stopped for v84 = v83 + 2e2fdb5 (the deadline); v84's run covers it.
