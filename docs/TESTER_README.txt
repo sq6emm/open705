@@ -43,9 +43,9 @@ Installing (about 4 minutes) - two files, one ICOM update
    - the installer screen with steps 1-7 writes the open sub-CPU firmware (about 30 s) and the open705 firmware,
      then restarts into open705.
    If it stops in the bootloader menu with "package B not found", recovery.dat was missing: copy it as in 1 and
-   choose  2 Install open705  (or switch the radio off and on).
+   choose  2 Install open705 , then  1 Start firmware  (or simply switch the radio off and on).
    The installers' log is on the card:  \OPEN705\INSTALL.TXT .
-Tested on the emulator with ICOM 1.41's real updater (install, way back to ICOM, install again, update).
+Tested on the emulator with ICOM 1.41's real updater (E: install, way back to ICOM, install without recovery.dat; J 1.40: install).
 
 New in 20261221v85 (v0.5)
 -------------------------

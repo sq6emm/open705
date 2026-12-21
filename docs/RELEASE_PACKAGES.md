@@ -61,7 +61,7 @@ Nothing else: the rest runs by itself (about 2 minutes after ICOM's updater; LED
 **Without package B on the card** (or with an unusable one) the step-1 installer writes nothing: it logs what it found
 (`package B: <name>: <reason>`), shows "package B not found - copy OPEN705_<ver>_UPD.dat to the card root as recovery.dat,
 then menu 2" and hands over to the bootloader menu. The step-1 installer stays in flash. Then either copy the file and
-choose **2 Install open705**, or switch off and on (the bootloader starts the step-1 installer again, which finds the file).
+choose **2 Install open705** and then **1 Start firmware** (item 2 only writes package B into firmware-main and shows its result page), or switch off and on (the bootloader starts the step-1 installer again, which finds the file).
 The way back to stock from there is Restore ICOM as always.
 
 **Power cuts:** step 1 = ICOM's updater (the known window in range 1, below). Step-1 installer before the erase: nothing

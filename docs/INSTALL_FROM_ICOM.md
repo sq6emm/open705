@@ -96,7 +96,7 @@ and run ICOM's update once.
    writes the sub-CPU firmware and the open705 firmware of the release, then starts open705. ICOM's updater has
    already written the bootloader.
 3. If the step-1 installer reports "package B not found", or the radio shows the bootloader menu, copy `recovery.dat`
-   as described in 2.1 and choose **"2 Install open705"**. Switching the radio off and on also works. Nothing has
+   as described in 2.1, choose **"2 Install open705"**, and after its result page **"1 Start firmware"**. Switching the radio off and on instead also works. Nothing has
    been written beyond ICOM's update at that point.
 
 ### 2.4 After open705 starts

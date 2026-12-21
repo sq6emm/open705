@@ -130,7 +130,7 @@ $A      md5 $(md5of "$OUT/$A")
    recovery.dat (package B) completely and hands over to the bootloader, which installs it by itself; package B's installer
    then puts in the sub-CPU firmware and the product firmware (about 1-2 minutes, LED blinking fast: do not switch off)
    and restarts into open705. Package A alone (no recovery.dat) is safe: the step-1 installer stops in the bootloader menu;
-   copy recovery.dat then and choose 2 Install open705.
+   copy recovery.dat then, choose 2 Install open705 and then 1 Start firmware (or switch off and on).
 EOF
     if [ "$R" = JA ]; then cat <<EOF
    J FAMILY - READ docs/INSTALL_FROM_ICOM.md "Japanese radios" FIRST. ICOM's J firmware never re-installs the sub-CPU

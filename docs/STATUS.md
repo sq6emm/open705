@@ -4092,3 +4092,29 @@ other agent's; this goes into the next image).
   audio 10, xipcache 8, icomscan CLEAN) with the bootloader built from source. Packages (fw 20261218v24 test build, installer
   c466f9444f9b): A EU f9d41c1b..., A JA 69e46415..., B 2e708b51..., B JA 7161a5c4...; both A listed + EU refused + JA installed and
   restored on the private QEMU J.
+
+## 2026-12-21: two-step install; EU/JA packages merged; release v0.5 prepared (fw 20261221v85 + bootloader 0.7 cacc77cd0dfa)
+
+- Merged the EU/JA package work (a5a2067, incl. cbeac71 docs/REGIONS.md): `OPEN705_<ver>_EU.dat` / `_JA.dat`, J format fields,
+  tools/blrekey.py, J sub-CPU safety. Conflict only in this file.
+- Bootloader 0.7 cacc77cd0dfa pinned (`prebuilt/bootloader/`, md5 1e09c72a3c4de87b63ccd63cc2a9fe39) = the bootloader sources of
+  fw v85 (847f521). Note: main's bootloader sources now build 7bbb9451bce4 (the merge extended official_md5.h with
+  705E141 / 705J140 / 705J141); the pinned 0.7 does not carry that list.
+- Package B (2029616 B) is 915504 B over ICOM's range 2: the install is now two steps (docs/RELEASE_PACKAGES.md "Two-step
+  install"). Package A = bootloader + step-1 installer (144864 B, `main/installer STAGE1=1`, bundle BOOTLDR + NOTICE,
+  PKG_F_STAGE1); it checks package B on the card (policy.c stage2_check), erases its own header and the bootloader installs
+  \recovery.dat by itself. Release sdcard/ = recovery.dat + IC-705/OPEN705_<ver>_EU.dat: two files, one ICOM update.
+- release.conf: v0.5 (EXPECT_SHA256_* recorded; ci/build.sh release built twice: identical), v0.4 kept as a comment;
+  NIGHTLY_BL_IMAGE = 0.7. Packages carry fw `20261221v85 9867dc455b33` (v85 + the merge's subprog.c; the radio's v85 is f4f965645f9c).
+- Suites: rel-policy 609/609, rel-regions 13/13, rel-check 23/26, NEW rel-twostep 22/22 (QEMU: ICOM's write modelled, full /
+  no file / file added + power cycle; product fw in flash 42.6 s guest after the start), boot core 16, bootloader 6,
+  integration 3, fwm 9, menu 6, restore 7, blupdate 4, icomscan CLEAN (source build 7bbb9451bce4). rel-check's 3 failures:
+  the ICOM-data scan (only with inputs/705E140.dat present) finds 1548 B in firmware-main against the reviewed 1280 B -
+  cal_default, tx_band, ctcss_dhz, icom_dcs, pmr_ct, q65_perm (RE / public standard tables); a firmware content question,
+  not the packaging: the limit needs the owner's review. Without the ICOM file (CI) the build passes.
+- Private QEMU rehearsal through ICOM's own updater (out/rehearsal_v05/): EU 1.41 -> package A -> step 1 -> step 2 -> fw v85,
+  ~101 s from YES; Restore ICOM 705E141: 0 of 256 blocks differ from the 705E141 end state, sub-CPU back to 1.20-E00; without
+  recovery.dat the step-1 installer stops in the menu, nothing written; then menu 2 (writes package B, waits on its result page)
+  + menu 1 -> fw v85; J 1.40 (705J profile): EU refused "Illegal Data", JA with the sub-CPU backup -> fw v85.
+- Open: the step-1 failure reason is not visible on the screen (scrolled away; only INSTALL.TXT); the bootloader's
+  official-md5 log line never matches; menu header text runs together with a step-1 firmware-main.

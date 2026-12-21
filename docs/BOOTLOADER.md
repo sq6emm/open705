@@ -499,8 +499,8 @@ The user's steps, exactly:
    the full installer (steps 1-7); open705.
 
 If `recovery.dat` is missing or unusable, the step-1 installer writes nothing and the radio stops in this bootloader
-menu (status line: the reason; details in `\OPEN705\INSTALL.TXT`). Copy `OPEN705_<ver>_UPD.dat` to the card root as
-`recovery.dat`, then choose **2 Install open705** - or switch the radio off and on, which starts the step-1 installer
+menu ("The last operation failed"; the reason is only in `\OPEN705\INSTALL.TXT`, not on the screen). Copy `OPEN705_<ver>_UPD.dat` to the card root as
+`recovery.dat`, then choose **2 Install open705** and, after its result page, **1 Start firmware** - or switch the radio off and on, which starts the step-1 installer
 again. The step-1 installer also accepts the release file under its own name (`OPEN705_<ver>_UPD.dat`, J:
 `OPEN705_<ver>_JA_UPD.dat`) in the card root or in `IC-705`, and renames it to `recovery.dat` itself.
 
