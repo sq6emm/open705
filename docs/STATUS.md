@@ -4011,3 +4011,8 @@ other agent's; this goes into the next image).
   and keeps the CC3120 powered - switch WLAN off in the field); no auto power-off, no backlight timer (fixed 60 %, MENU > Display);
   POWER held 2 s saves the state then deep standby; the main loop never sleeps (no WFI), so a lower waterfall rate saves little power
   until an idle WFI is added - not changed the night before the field use.
+- v83 also: the row 24 Po factors re-measured on the v82 candidate (tbl4m + caps, 100 %, Siglent): 60 MHz 1.38, 62 1.42, 64 1.24, 66 1.33,
+  68 1.39, 70.0-70.3 MHz 0.95 (raw 1.6 / 1.3 / 1.4 / 0.7 / 0.7 / 1.0 W for 2.20 / 1.85 / 1.74 / 0.93 / 0.97 / 0.93 W). With tbl4m and the
+  caps, 4 m is safe: Id <= 1.68 A everywhere 60-70.2 MHz, no guard trip (60 MHz 30 % 2.20 W 1.29 A; 64 MHz 25 % 1.74 W 1.68 A; 68 MHz
+  50 % 0.97 W 1.52 A; 70.2 MHz 100 % 0.89 W 1.43 A); 50.1 MHz 8.00 W (Po 7.9), 57 MHz 8.07 W (Po 7.8). The cap table is unchanged.
+  Note: the firmware reads vin 13.515 V with the owner's supply set to 13.0 V (~+4 %) - relevant for the 15.86 V HI VOLTAGE threshold.

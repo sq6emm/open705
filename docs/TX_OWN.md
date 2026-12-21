@@ -747,7 +747,7 @@ tuned network; the PA's output match is the 50 MHz one, and the load the PA sees
 Factor = Siglent / (radio Po + 0.05 W) (the meter cuts to 0.1 W), linear between the points of a row, the end points held to the row's
 edges; display only (EV_METER Po, `tx status` "Po x W (raw y W x k)"); the APC and SWR use the raw FORL; the calibration block is not
 touched. Row 18 (26-30 MHz): 28.0 / 29.6 MHz 1.304. Row 19 (30-33): 32 MHz 1.288. Row 20 (33-37 usable): 36 MHz 1.189. Row 23 (50-60):
-50.1 MHz 1.310 (v82: 0.925 of 12-20 was an outlier; 2026-12-21 raw 6.1 / 6.2 / 5.6 W for 7.98 W), 54 MHz 1.316, 57 MHz 1.368. Row 24 (60-74.8): 60 0.791, 62 0.808, 64 1.025, 66 0.940, 68 1.410, 70 MHz 1.200. Other rows:
+50.1 MHz 1.310 (v82: 0.925 of 12-20 was an outlier; 2026-12-21 raw 6.1 / 6.2 / 5.6 W for 7.98 W), 54 MHz 1.316, 57 MHz 1.368. Row 24 (60-74.8; v83, measured on v82 with tbl4m and the caps): 60 1.38, 62 1.42, 64 1.24, 66 1.33, 68 1.39, 70.0-70.3 MHz 0.95. Other rows:
 1.000. Measured at ~8 W (100 %); at low power the detector's error may differ. Test fw-tx/po_corr.
 
 ### 11.4 Bias by hand: `tx bias`, `tx idle` (RAM only)
