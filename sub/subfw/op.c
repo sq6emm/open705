@@ -139,8 +139,43 @@ static void lo_registers(uint32_t lo, uint16_t r[6])            /* stock 0x08002
     r[5] = (uint16_t)((e->den >> 16 & 0xFFu) << 8 | (num >> 16 & 0xFFu));
 }
 
+/* the LO registers that differ from the shadow, then R0 with FCAL_EN (VCO calibration: the lock detector, UNLK, main CPU, follows) */
+static void lo_apply(uint32_t lo)
+{
+    uint16_t r[6];
+    lo_registers(lo, r);
+    for (unsigned i = 0; i < 6; i++)
+        if (!op.sh_valid || r[i] != op.sh[i]) { pll_write(sh_reg[i], r[i]); op.sh[i] = r[i]; }
+    op.sh_valid = 1;
+    op.r0 = 0x0043;
+    pll_write(0, 0x0043);
+    op.lo = lo;
+}
+
+/* First FD 15 from 25 MHz up after the chip enable (2026-12-21, radio: out/radio2/pll_reboot_2026-12-21.txt, 15 of 15 boots at
+ * 50.1 / 60 / 70.2 MHz): the first start - RESET R0 2000 (shadow 0: POWERDOWN 0, F1 selected, R0[5:1] 0), the start-up set, the LO
+ * registers, R0 0043 - did not lock on the low-VHF LO (88.95 .. 109 MHz), with the CE wait of 200 us or 2 ms alike; main's relock,
+ * FD 15 7.074 MHz (R23 0304, R0 1042 = powered down) and FD 15 f again (RESET R0 3042: the reset with POWERDOWN 1 and F2, the same
+ * set and LO words, R0 0043 leaving power-down WITH the calibration), locked every time. On the emulator the two starts differ
+ * only in the RESET word (emu/test_operate.py PowerUpSequence). ICOM's own sub never starts that way: at boot ICOM's main sends
+ * FC 0D 03 without a frequency (RESET 2000, the set, powered down), and every later start resets from that power word.
+ * So the first start here is that radio sequence, word for word, without the 300 ms timeout: the 2.12 start, PLL_PRIME_US for
+ * the calibration to end, powered down, then the restart below. Not a cure proven in the chip: the v84 relock in main stays. */
+uint16_t pll_primes;                                            /* first starts primed since reset (console `o`) */
+static void pll_prime(uint32_t hz)
+{
+    op.want_hz = hz;
+    pll_start();
+    op.pending = 0;
+    lo_apply(ifp_lo(hz, op.plan));
+    delay_us(PLL_PRIME_US);
+    pll_power(0);
+    op.lo = 0;
+    pll_primes++;
+}
+
 /* PLL and tuning word for hz. flags: bit 0 PLL on afterwards, bit 1 PLL started here, bit 2 PLL power
- * state or registers changed here. -> number of PLL words written */
+ * state or registers changed here, bit 3 the first start was primed (pll_prime). -> number of PLL words written */
 static unsigned tune(uint32_t hz, uint8_t *flags, int offset);
 unsigned op_tune(uint32_t hz, unsigned plan, uint8_t *flags)
 {
@@ -154,7 +189,8 @@ static unsigned tune(uint32_t hz, uint8_t *flags, int offset)
         /* FD 15 from 25 MHz up with the PLL down or never started: a full restart (RESET, start-up set - powered up -,
          * then the LO registers and FCAL below), the sequence ICOM's application runs on the radio for every tune
          * (main: FC 0D 03 + frequency). 2.10 powered up with R23 0344 + R0 0042 from R0 1042 instead: never locked
-         * on the radio (2026-12-08, UNLK low at 28 / 50 / 144 / 432 MHz). */
+         * on the radio (2026-12-08, UNLK low at 28 / 50 / 144 / 432 MHz). Never started since the chip enable: primed first. */
+        if (!op.started) { pll_prime(hz); f |= 8; }
         op.want_hz = hz;
         pll_start();
         op.pending = 0;
@@ -168,17 +204,7 @@ static unsigned tune(uint32_t hz, uint8_t *flags, int offset)
     } else {
         uint32_t lo = ifp_lo(hz, op.plan);
         if (!op.on) { pll_power(1); f |= 4; }
-        if (lo != op.lo || !op.sh_valid) {
-            uint16_t r[6];
-            lo_registers(lo, r);
-            for (unsigned i = 0; i < 6; i++)
-                if (!op.sh_valid || r[i] != op.sh[i]) { pll_write(sh_reg[i], r[i]); op.sh[i] = r[i]; }
-            op.sh_valid = 1;
-            op.r0 = 0x0043;
-            pll_write(0, 0x0043);                               /* VCO calibration: the lock detector (UNLK, main CPU) follows */
-            op.lo = lo;
-            f |= 4;
-        }
+        if (lo != op.lo || !op.sh_valid) { lo_apply(lo); f |= 4; }
         op.word = hz + IFP_FS - lo;                             /* = FS - IF (stock plan: f mod 1 MHz + 25.162 MHz) */
     }
     if (op.on) f |= 1;
@@ -283,8 +309,8 @@ unsigned op_status(uint8_t *o)
 
 void op_console(void)
 {
-    con_printf("op %u Hz tx %u band %u lo %u word %u pll %s%s plan %s\n", op.hz, op.tx, op_band(op.hz), op.lo, op.word,
-               op.on ? "on" : "off", op.started ? "" : " (not started)", op.plan ? "centred" : "stock");
+    con_printf("op %u Hz tx %u band %u lo %u word %u pll %s%s plan %s primed %u\n", op.hz, op.tx, op_band(op.hz), op.lo, op.word,
+               op.on ? "on" : "off", op.started ? "" : " (not started)", op.plan ? "centred" : "stock", pll_primes);
 }
 
 uint32_t op_lo(void) { return op.lo; }

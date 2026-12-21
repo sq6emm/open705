@@ -37,6 +37,13 @@ sends on the radio for every tune (main: `FC 0D 03` + frequency; `test_operate.T
 `R0 = 1042` with `R23 = 0344`, `R0 = 0042`, LO registers, `R0 = 0043`: on the radio (2026-12-08, DIAG06W) the LMX2571
 never locked (UNLK low) at 28 / 50 / 144 / 432 MHz. A retune while it is up stays incremental (as ICOM's).
 
+2.12 rebuilt (2026-12-21, version unchanged): the FIRST FD 15 from 25 MHz up after the chip enable (never started since the
+run mode began) is PRIMED: the start 2.12 sent (RESET `R0 = 2000`, start-up set, LO registers, `R0 = 0043`), 5 ms, powered
+down (`R23 = 0304`, `R0 = 1042`), then the restart (RESET `R0 = 3042`, start-up set, LO registers, `R0 = 0043`) - word for word
+what main's v84 relock (FD 15 7.074 MHz, FD 15 f) sends, the sequence that locked on the radio after every boot on 50..70 MHz
+where the plain first start did not. FD 15 flags bit 3 = primed; console `o` counts them. FD 15 below 25 MHz first is not
+primed (it already leaves the PLL powered down, so the next start is the restart). Stock frames: unchanged (ICOM's words).
+
 A main CPU tells the open firmware by identity bytes 0..3 = `O705`, and what it can do by the `FD 01` version:
 below 2.00 only the commands 01..07, 10..14, 20..22 exist and no stock frame tunes anything. ICOM's
 application reports `120E00` `101E00`; ICOM's main firmware replaces any sub image that reports something
@@ -151,7 +158,7 @@ within 10 ms (self-test: up to 0.5 s).
 | 12 | PLL_OFF | - (chip enable and serial lines low) | all | 1.00 |
 | 13 | FPGA_WORD b3 b2 b1 b0 | the word sent (30 bits) | 0, 2 | 1.00 |
 | 14 | FPGA_FREQ f3 f2 f1 f0 (Hz) | the word sent (f, or f mod 1 MHz + 25 162 000 from 25 MHz). No PLL | 0, 2 | 1.00 |
-| 15 | TUNE f3 f2 f1 f0 (Hz, 30 000..470 000 000) [plan: 0 ICOM's, 1 centred IF (2.12)] | tuning word (4), LO in Hz (4, 0 = PLL down), flags (bit 0 PLL on, bit 1 PLL started by this command, bit 2 PLL power state or registers changed), PLL words written | 0, 2 | 2.00 |
+| 15 | TUNE f3 f2 f1 f0 (Hz, 30 000..470 000 000) [plan: 0 ICOM's, 1 centred IF (2.12)] | tuning word (4), LO in Hz (4, 0 = PLL down), flags (bit 0 PLL on, bit 1 PLL started by this command, bit 2 PLL power state or registers changed, bit 3 the first start after the chip enable was primed - 2.12 rebuilt 2026-12-21, section 1), PLL words written | 0, 2 | 2.00 |
 | 20 | TX_ARM `54 58 4F 4E` | - (arms one TX_KEY within 5 s) | all | 1.00 |
 | 21 | TX_KEY band (0..2) duration (1..100, x 10 ms) | `00`; refused: 1 not armed, 2 SCTXS low, 3 a gate is in use | 0 | 1.00 |
 | 22 | TX_OFF | gate bits before, ms left (2) | all | 1.00 |

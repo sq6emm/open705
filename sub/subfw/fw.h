@@ -65,6 +65,7 @@ void matrix_scan(void);
 #define PLL_RESET_US        200u     /* RESET word -> start-up set (no wait required; kept from 2.12) */
 #define PLL_SET_US          200u     /* start-up set -> LO registers / R0 (kept from 2.12) */
 #define PLL_PD_EXIT_US      200u     /* POWERDOWN 0 -> R0 with FCAL_EN: 2 x the 100 us (2.12: only the changed LO words) */
+#define PLL_PRIME_US       5000u     /* first FD 15 after CE: priming start (FCAL) -> power-down -> the restart (op.c tune) */
 void pll_enable(void);
 void pll_write(uint8_t reg, uint16_t val);
 unsigned pll_load_table(void);

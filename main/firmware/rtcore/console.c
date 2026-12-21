@@ -86,6 +86,7 @@ static void c_status(void)
     rx_describe(d, sizeof d);
     say("rx: %s", d);
     { extern int rx_if_describe(char *o, int cap); char f[160]; rx_if_describe(f, sizeof f); say("if: %s", f); }   /* 20261220: the IF plan (sub 2.12) */
+    { extern int rx_pll_describe(char *o, int cap); char f[200]; rx_pll_describe(f, sizeof f); say("pll: %s", f); }   /* 20261221: lock waits / relocks since boot */
     { char sc[240]; rx_scope_describe(sc, sizeof sc); say("scope: %s", sc); }
     say("panel: knobs %s (dialdiv %d), key requests %u, events keys %u knobs %u touch %u", input_knobs_open ? "open" : "closed (PWRS off)", input_dialdiv, input_key_reqs, input_ev_keys, input_ev_knobs, input_ev_touch);
     say("caps: rx %u..%u Hz, rx %s, tx no (ban), eeprom store %s", RX_HZ_MIN, RX_HZ_MAX, "yes", eepcfg_active() ? "active" : "off");

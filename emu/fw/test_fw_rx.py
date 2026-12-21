@@ -459,6 +459,26 @@ def vhf_boot_unlock(s, lo_min=85000000, lo_max=110000000):
 
 
 @test
+def t_boot_4m_first_lock():
+    """20261221 (sub 2.12 rebuilt: the first FD 15 after boot primes the LMX2571): the radio must be able to show that the v84 relock is
+    no longer needed - booted at 50.1 MHz with a PLL that locks on the first tune, the log has ONE line for the first lock since boot
+    with the counters (relocks 0), the console `status` line "pll:" says the same, and a retune adds no further lock line"""
+    s = rxrig.session(stations=((50101000, -97.0),), run=False); bad = []
+    for n in ("rad_hz", "rad_rx_hz", "rad_tx_hz"): s.m.uc.mem_write(s.syms[n], struct.pack("<I", 50100000))
+    a = rxrig.wait_rx(s); s.run_for(1.5); a = rxrig.app_state(s); log = s.ram_log()
+    lines = [l for l in log.splitlines() if "rx: PLL locked at" in l]
+    ok(a["hz"] == 50100000 and a["rx"] == F.RX_RUNNING and s.u32("rx_relocks") == 0, "boot at 50.1 MHz: %s relocks %d" % (a, s.u32("rx_relocks")), bad)
+    ok(len(lines) == 1 and "rx: PLL locked at 50100000 Hz" in lines[0] and "relocks 0," in lines[0] and "HELD 0" in lines[0], "first lock line: %s" % lines, bad)
+    ok("PLL restart through" not in log, "no relock: %s" % [l for l in log.splitlines() if "PLL" in l][-4:], bad)
+    ok(s.u32("rx_first_lock_hz") == 50100000, "rx_first_lock_hz %d" % s.u32("rx_first_lock_hz"), bad)
+    p = Port(s)
+    st, d, ans = p.call(F.SET_FREQ, F.freq(50300000), t=0.5); s.run_for(0.5)
+    ok(len([l for l in s.ram_log().splitlines() if "rx: PLL locked at" in l]) == 1, "a retune logs no lock line", bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
 def t_boot_4m_relock():
     """20261221v84 (radio bug): booted with the dial at 50.1 MHz, the PLL does not lock (model: vhf_boot_unlock) - the lock wait's
     300 ms timeout restarts the PLL as the HF visit does (FD 15 on 7.074 MHz, FD 15 on 50.1 MHz again), the PLL locks, the receiver
@@ -469,6 +489,7 @@ def t_boot_4m_relock():
     ok(a["hz"] == 50100000 and a["rx"] == F.RX_RUNNING and not b.ifdsp.p.get(0x01, 0) & 1, "boot at 50.1 MHz: %s word 01 %08x" % (a, b.ifdsp.p.get(0x01, 0)), bad)
     ok(s.u32("rx_relocks") >= 1 and s.u32("rx_lock_timeouts") == 0, "relocks %d timeouts %d" % (s.u32("rx_relocks"), s.u32("rx_lock_timeouts")), bad)
     ok("PLL restart through 7074000 Hz" in log and "HELD: PLL not locked" not in log, "log: %s" % [l for l in log.splitlines() if "PLL" in l][-4:], bad)
+    ok(any("rx: PLL locked at 50100000 Hz" in l and "1 restart(s)" in l and "relocks 1," in l for l in log.splitlines()), "locked after the restart: %s" % [l for l in log.splitlines() if "PLL" in l][-4:], bad)
     ok(b.sub.fp_words[-2:] == [7074000, tuning_word(50100000)], "FD 15 words: %s" % b.sub.fp_words[-4:], bad)
     p = Port(s)
     b.ext[(0, 4)] = lambda: 0                                           # never locks: 2 restarts, then HELD

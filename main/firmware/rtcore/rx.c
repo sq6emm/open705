@@ -310,11 +310,29 @@ uint32_t rx_lock_waits, rx_lock_timeouts;  /* (tests) */
 uint32_t rx_relocks;                        /* (tests) */
 static int tune(uint32_t hz);
 static void tune_say(void);
+/* 20261221 (sub 2.12 rebuilt: the first FD 15 after boot primes the LMX2571, sub/subfw/op.c pll_prime): the radio has to show that
+ * the relock above is no longer needed. The first lock since boot is logged with the counters, and so is every lock that needed a
+ * restart; console `status` line "pll:" (rx_pll_describe). Pass on the radio: "relocks 0" after a boot on 50..70 MHz. */
+uint32_t rx_first_lock_hz, rx_first_lock_ms;     /* (tests, console) the first lock since boot: frequency, ms from the tune */
+static void lock_say(uint32_t hz, uint32_t dt)
+{
+    if (rx_first_lock_hz && !R.relock) return;
+    if (!rx_first_lock_hz) { rx_first_lock_hz = hz; rx_first_lock_ms = dt; }
+    log_printf("rx: PLL locked at %u Hz %u ms after the last tune (%d restart(s) in this wait; since boot: lock waits %u, relocks %u, HELD %u)",
+               hz, dt, R.relock, rx_lock_waits, rx_relocks, rx_lock_timeouts);
+}
+int rx_pll_describe(char *o, int cap)
+{
+    if (!rx_first_lock_hz) return snprintf_(o, cap, "no lock yet since boot; lock waits %u, relocks %u, HELD %u", rx_lock_waits, rx_relocks, rx_lock_timeouts);
+    return snprintf_(o, cap, "first lock at %u Hz after %u ms; lock waits %u, relocks %u (PLL restarts through %u Hz), HELD %u", rx_first_lock_hz,
+                     rx_first_lock_ms, rx_lock_waits, rx_relocks, RX_RELOCK_HZ, rx_lock_timeouts);
+}
 static void lock_begin(uint32_t hz)
 {
     ifd_lock_reset();
     R.lock_pend = 0;
-    if (hz < IFD_F_LOCK || ifd_pll_locked()) { R.held = 0; return; }
+    if (hz < IFD_F_LOCK) { R.held = 0; return; }
+    if (ifd_pll_locked()) { R.relock = 0; lock_say(hz, 0); R.held = 0; return; }
     R.relock = 0;
     R.held = 1; R.lock_pend = 1; R.lock_t0 = ms_now(); rx_lock_waits++;
 }
@@ -328,7 +346,7 @@ static int release(void)
 static void lock_watch(void)
 {
     if (R.lock_pend) {                                                  /* 20261219: the lock wait of the last tune */
-        if (ifd_pll_locked()) { R.lock_pend = 0; R.held = 0; if (gate(G_BASE) == IFD_OK) (void)gate(gate_word()); set_rx(O705_RX_RUNNING); return; }
+        if (ifd_pll_locked()) { lock_say(S.hz, ms_now() - R.lock_t0); R.lock_pend = 0; R.held = 0; if (gate(G_BASE) == IFD_OK) (void)gate(gate_word()); set_rx(O705_RX_RUNNING); return; }
         if (ms_now() - R.lock_t0 < RX_LOCK_MS) return;
         if (R.relock < RX_RELOCK_N && S.hz >= IFD_F_LOCK) {            /* 20261221v84: the HF visit, then wait again */
             R.relock++; rx_relocks++;

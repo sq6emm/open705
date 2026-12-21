@@ -301,8 +301,10 @@ class TuneLock(unittest.TestCase):
     def test_first_tune_is_icoms_restart(self):
         r = Op(IMAGE, code=0xA4)
         w = self.fd15(r, 28072500)
-        self.assertEqual(w[1:], icom_restart_words(28072500, 28072500)[1:])   # (RESET word: R0 shadow of before)
-        self.assertNotIn(0x001042, w)
+        ref = icom_restart_words(28072500, 28072500)
+        k = w.index(0x003042)                                                 # primed first (PowerUpSequence)
+        self.assertEqual(w[k + 1:], ref[1:])                                  # then ICOM's restart from powered down
+        self.assertEqual((w[0], w[1:k - 2], w[k - 2:k]), (0x002000, ref[1:], [0x170304, 0x001042]))
 
     def test_retune_while_up_is_incremental_as_icom(self):
         r = Op(IMAGE, code=0xA4)
@@ -336,7 +338,16 @@ class PowerUpSequence(unittest.TestCase):
     the LMX2571 start follows TI SNAS654A 7.5.1 (p.15) with margin - CE HIGH, >= 100 us for the internal LDOs (here
     PLL_CE_SETTLE_US 2000 us; 2.12 had 200), R0 with RESET=1, R60 .. R1 in descending order, R0 with FCAL_EN = 1 LAST; and
     7.6.31 (p.34): >= 100 us between leaving power-down and the R0 with FCAL_EN. Times measured in emulator cycles (one per
-    instruction: the chip runs the same delay loop about 1.7 x slower, so the radio's waits are longer)."""
+    instruction: the chip runs the same delay loop about 1.7 x slower, so the radio's waits are longer).
+
+    2026-12-21 later (radio, sub 2.12 rebuilt with the timing above, out/radio2/pll_reboot_2026-12-21.txt): 15 of 15 warm
+    boots at 50.1 / 60 / 70.2 MHz still did not lock at the first FD 15 and locked at once after main's relock (FD 15 7.074 MHz,
+    FD 15 f). On the emulator the two sequences differ in ONE word: the RESET word, R0 2000 (first start: shadow 0) against
+    R0 3042 (after the power-down R23 0304 / R0 1042 of the HF visit). ICOM's own sub never starts that way either (at boot
+    FC 0D 03 without a frequency: RESET 2000, the set, R23 0304 / R0 1042 = powered down; StockParity). Fix: the first FD 15
+    from 25 MHz up after the chip enable PRIMES the PLL - it sends the boot words 2.12 sent, waits PLL_PRIME_US, powers down
+    (R23 0304, R0 1042) and then sends the restart words of the HF visit (RESET 3042 ...): word for word the sequence that
+    locked 15 of 15 times on the radio, without main's 300 ms timeout (2.12 rebuilt again: version unchanged)."""
 
     def first_tune(self, hz, plan=None):
         r = Rig()
@@ -346,36 +357,91 @@ class PowerUpSequence(unittest.TestCase):
         st, d = r.diag(0x15, *args)
         self.assertEqual(st, 0)
         r.l.us(5000)
-        return r, t
+        return r, t, d
 
-    def check_sequence(self, t, hz):
+    def restart_after_hf(self, hz, plan=None):
+        """the words of the radio's relock: boot, FD 15 7.074 MHz, then FD 15 hz (the restart from powered down)"""
+        r = Rig()
+        r.run(0xA4)
+        t = PllTap(r.sub)
+        self.assertEqual(r.diag(0x15, *struct.pack('>I', 7074000))[0], 0)
+        r.l.us(5000)
+        del t.words[:]
+        args = struct.pack('>I', hz) + (bytes([plan]) if plan is not None else b'')
+        self.assertEqual(r.diag(0x15, *args)[0], 0)
+        r.l.us(5000)
+        return [x for c, x in t.words]
+
+    def check_start(self, w, hz, reset_word):
+        """one start: R0 RESET first, R60 .. R1 descending, only the LO registers, R0 0043 (FCAL_EN) last"""
+        regs = [x >> 16 for c, x in w]
+        self.assertEqual((regs[0], w[0][1]), (0, reset_word), hz)
+        tab = regs[1:45]
+        self.assertEqual(tab, sorted(tab, reverse=True), hz)
+        self.assertEqual((tab[0], tab[-1], len(set(tab))), (60, 1, 44), hz)
+        self.assertNotIn(0, regs[1:-1], hz)
+        self.assertEqual(w[-1][1], 0x000043, hz)
+        self.assertTrue(all(17 <= x <= 22 for x in regs[45:-1]), regs)
+        self.assertGreaterEqual((w[1][0] - w[0][0]) / US, 150, hz)                # RESET -> start-up set (PLL_RESET_US)
+        self.assertGreaterEqual((w[-1][0] - w[44][0]) / US, 150, hz)              # start-up set -> FCAL (PLL_SET_US)
+
+    def check_sequence(self, t, hz, plan=None):
         self.assertEqual([lv for c, lv in t.ce], [1], hz)                         # chip enable once, never dropped
         ce = t.ce[0][0]
         w = t.words
-        regs = [x >> 16 for c, x in w]
-        self.assertEqual(regs[0], 0, hz)
-        self.assertTrue(w[0][1] & 0x2000, hex(w[0][1]))                           # R0 RESET=1 first
-        tab = regs[1:45]
-        self.assertEqual(tab, sorted(tab, reverse=True), hz)                      # R60 .. R1, descending
-        self.assertEqual((tab[0], tab[-1], len(set(tab))), (60, 1, 44), hz)
-        self.assertNotIn(0, regs[1:-1], hz)                                       # no R0 between the reset and the end
-        self.assertEqual(w[-1][1], 0x000043, hz)                                  # R0 with FCAL_EN = 1, last
-        self.assertTrue(all(17 <= x <= 22 for x in regs[45:-1]), regs)           # only the LO registers after the set
+        resets = [i for i, (c, x) in enumerate(w) if x >> 16 == 0 and x & 0x2000]
+        self.assertEqual(len(resets), 2, (hz, [hex(x) for c, x in w]))           # the priming start, then the restart
+        k = resets[1]
+        prime, down, start = w[:k - 2], w[k - 2:k], w[k:]
+        self.check_start(prime, hz, 0x002000)                                     # the boot words of 2.12 (shadow 0)
+        self.assertEqual([x for c, x in down], [0x170304, 0x001042], hz)          # powered down as the HF visit does
+        self.assertGreaterEqual((down[0][0] - prime[-1][0]) / US, 1000, hz)       # FCAL -> power-down (PLL_PRIME_US)
+        self.check_start(start, hz, 0x003042)                                     # the restart of the HF visit
+        self.assertEqual([x for c, x in start], self.restart_after_hf(hz, plan), hz)   # word for word
+        self.assertEqual([x for c, x in prime][1:], [x for c, x in start][1:], hz)     # the same set and LO words both times
         # times are taken at the latch strobe that ends a word; a word takes < 30 us to clock out, so CE -> start of
         # the RESET word >= its strobe - CE - 30 us
         gap_us = (w[0][0] - ce) / US - 30
         self.assertGreaterEqual(gap_us, 1500, 'CE -> RESET %.0f us' % gap_us)    # >= 15 x the data sheet's 100 us
-        self.assertGreaterEqual((w[-1][0] - ce) / US, 1700, hz)                   # CE -> FCAL
-        self.assertGreaterEqual((w[1][0] - w[0][0]) / US, 150, hz)                # RESET -> start-up set (PLL_RESET_US)
-        self.assertGreaterEqual((w[-1][0] - w[44][0]) / US, 150, hz)              # start-up set -> FCAL (PLL_SET_US)
 
     def test_first_tune_after_boot_follows_the_data_sheet(self):
         for hz, plan in ((50100000, 1), (60000000, 1), (70200000, 1), (145000000, None), (28072500, None)):
-            r, t = self.first_tune(hz, plan)
-            self.check_sequence(t, hz)
+            r, t, d = self.first_tune(hz, plan)
+            self.check_sequence(t, hz, plan)
+            self.assertEqual((d[8] & 0x0F, d[9]), (0x0F, len(t.words)), hz)       # flags: on, started, changed, PRIMED (bit 3)
+
+    def test_first_tune_below_25_mhz_is_not_primed(self):
+        """FD 15 on HF first: ICOM's start, left powered down (R23 0304, R0 1042); the next FD 15 from 25 MHz up is the
+        restart of the HF visit (RESET 3042) - no priming: it is already the sequence that locks"""
+        r, t, d = self.first_tune(7074000)
+        w = [x for c, x in t.words]
+        self.assertEqual((w[0], w[-2:], len(w), d[8] & 8), (0x002000, [0x170304, 0x001042], 47, 0))
+        del t.words[:]
+        st, d = r.diag(0x15, *struct.pack('>I', 50100000), 1)
+        r.l.us(5000)
+        w = [x for c, x in t.words]
+        self.assertEqual((st, w[0], [x for x in w if x >> 16 == 0 and x & 0x2000], d[8] & 8), (0, 0x003042, [0x003042], 0))
+
+    def test_retune_and_relock_are_not_primed_again(self):
+        """only the first start after the chip enable: a retune stays incremental, main's relock (7.074 MHz, f) is the plain
+        restart; a stop of the run mode (chip disabled) primes again at the next first FD 15"""
+        r, t, d = self.first_tune(70200000, 1)
+        del t.words[:]
+        r.diag(0x15, *struct.pack('>I', 50100000), 1); r.l.us(5000)
+        self.assertEqual([x >> 16 for c, x in t.words][-1], 0)
+        self.assertNotIn(True, [bool(x >> 16 == 0 and x & 0x2000) for c, x in t.words])
+        del t.words[:]
+        r.diag(0x15, *struct.pack('>I', 7074000), 1); r.l.us(5000)
+        r.diag(0x15, *struct.pack('>I', 70200000), 1); r.l.us(5000)
+        self.assertEqual([x for c, x in t.words if x >> 16 == 0 and x & 0x2000], [0x003042])
+        r.mode(0xA3); r.l.us(8000)
+        r.run(0xA4)
+        del t.words[:], t.ce[:]
+        st, d = r.diag(0x15, *struct.pack('>I', 70200000), 1); r.l.us(5000)
+        self.assertEqual(([x for c, x in t.words if x >> 16 == 0 and x & 0x2000], d[8] & 8), ([0x002000, 0x003042], 8))
 
     def test_restart_after_hf_has_the_same_order_and_ce_stays_up(self):
-        r, t = self.first_tune(7074000)
+        r, t, d = self.first_tune(7074000)
         self.assertEqual(r.sub.wire('C', 12), 1)                                  # (the PLL is started, then powered down)
         del t.words[:], t.ce[:]
         st, d = r.diag(0x15, *struct.pack('>I', 50100000), 1)
@@ -476,10 +542,11 @@ class Tune(unittest.TestCase):
         r = Op(code=0xA4)
         st, d = r.diag(0x15, *struct.pack('>I', 145000000))
         word, lo, flags, n = struct.unpack('>IIBB', d)
-        self.assertEqual((st, word, lo, flags, n), (0, 25162000, 184350000, 0x07, 49))
+        self.assertEqual((st, word, lo, flags, n), (0, 25162000, 184350000, 0x0F, 49 + 2 + 49))   # bit 3: primed
         w = take(r.words)
-        self.assertEqual(len(w), 49)                                            # 2.11: restart, stays up (TuneLock)
-        self.assertEqual(w[45:], [0x168A68, 0x143022, 0x124968, 0x000043])
+        self.assertEqual(len(w), 100)                                           # primed (PowerUpSequence), then the restart
+        self.assertEqual(w[45:51], [0x168A68, 0x143022, 0x124968, 0x000043, 0x170304, 0x001042])
+        self.assertEqual(w[96:], [0x168A68, 0x143022, 0x124968, 0x000043])     # 2.11: restart, stays up (TuneLock)
         self.assertEqual(fp_words(r.sub), [25162000])
         st, d = r.diag(0x15, *struct.pack('>I', 145012500))                     # inside the same MHz: only the tuning word
         self.assertEqual((st, struct.unpack('>IIBB', d)), (0, (25174500, 184350000, 0x01, 0)))

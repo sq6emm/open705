@@ -4154,6 +4154,47 @@ other agent's; this goes into the next image).
   tools/sync_sub_image.sh --update (+ scripts/build_diag.sh), sub-image-sync reports "differ" for the image (11/12) - expected.
   New sub image sub/out/open705_sub_diag.bin md5 8ea6ed957c6bb442309140ec178e4600. Not on :8099, not on the radio.
 
+## 2026-12-21: sub-CPU 2.12 rebuilt again: the first FD 15 after boot PRIMES the LMX2571 (emulator only, RADIO TEST PENDING)
+
+- Radio (v86 + sub 2.12 with the CE / power-down waits above, out/radio2/pll_reboot_2026-12-21.txt): 15 of 15 warm reboots at 50.1 /
+  60 / 70.2 MHz logged one "PLL not locked within 300 ms ... PLL restart through 7074000 Hz (1 of 2)" and then RUNNING. So the CE timing
+  was not the cause. Boot log (out/radio2/pll_boot_log_v86.txt): PWRS on 2538 ms, REFV 2598 ms, SHARC 6774 ms, FD 15 6838 ms, timeout
+  7138 ms - the TCXO X411 (VCC REF3R3V from IC411 LP5907 with EN = PWRS, VCONT from REFV through R411, buffer Q411 / Q412 on 5VA,
+  SM p.82; OSCin of IC201 from J201 through R201 18 ohm, SM p.90) had been powered 4.3 s and trimmed 4.2 s before the
+  first calibration, so a missing / settling reference is unlikely.
+- How "locked" is read: UNLK = IC201 MUXout pin 10 through R205 (SM p.90) to main P0_4, read directly (ifdsp.c pll_locked) - not through
+  the sub-CPU, nothing sticky; the start-up set writes R39 = 11FB (SDO_LD_SEL 1 = lock detect, LD_EN 1; SNAS654A 7.6.9). The wait starts
+  after the FD 15 answer, i.e. after the sub has written every word (FD 15 runs in the sub's main loop and answers after op_tune).
+- Emulator (sub/emu, the real sub image): boot + FD 15 70.2 MHz vs boot + 70.2 + 7.074 + 70.2 MHz. The restart words differ in ONE word:
+  the RESET word, R0 2000 at the first start (R0 shadow 0) against R0 3042 after the HF visit (shadow 1042). Same 44 set words, same LO
+  words 8d68 / 3021 / cb88, same R0 0043 last. SNAS654A 7.6.31: R0 2000 = RESET with POWERDOWN 0, F1F2_SEL 0 (F1 registers, which the
+  set then zeroes: R1..R4 = 0) and R0[5:1] = 0 ("Program 1h"); R0 3042 = RESET with POWERDOWN 1, F2 and R0[5:1] = 1. If the chip keeps
+  the non-RESET bits of that word, it is powered down through the whole set after the HF visit and leaves power-down WITH the
+  calibration (R0 0043), while at the first start it runs through the set on F1 with zero N/DEN and calibrates F2 from that state.
+  ICOM's own sub never starts like our first FD 15: at boot ICOM's main sends FC 0D 03 without a frequency (RESET 2000, the set,
+  R23 0304 / R0 1042 = powered down; emulator, stock image), every later start resets from that power word. Best hypothesis (not
+  provable without the chip): the first calibration after a RESET 2000 that leaves the chip running is what fails on the low-VHF LO.
+- Fix (sub/subfw/op.c pll_prime, fw.h PLL_PRIME_US 5000): the first FD 15 from 25 MHz up since the chip enable sends the 2.12 start,
+  waits 5 ms, powers down (R23 0304, R0 1042) and then sends the restart of the HF visit - word for word the radio's relock sequence
+  (proven 15 of 15), without main's 300 ms timeout. Retunes, main's relock, FD 15 below 25 MHz first, stock frames: unchanged. FD 15
+  flags bit 3 = primed; sub console `o` "primed N". About 51 more PLL words and 5 ms (~7.5 ms on the chip) once per run mode.
+- Main (rtcore/rx.c lock_say / rx_pll_describe, console.c): the first lock since boot and every lock that needed a restart are logged
+  "rx: PLL locked at <f> Hz <n> ms after the last tune (<r> restart(s) in this wait; since boot: lock waits W, relocks R, HELD H)";
+  console `status` line "pll:". The v84 relock (lock_watch) stays as the fallback.
+- Tests: sub test_operate PowerUpSequence rewritten (first tune = prime + restart, the restart word-for-word the post-HF restart, R0
+  2000 then 3042; HF-first not primed; retune / relock / not primed again, primed again after a run-mode stop), TuneLock and Tune
+  updated; fw-rx NEW boot_4m_first_lock (one lock line, relocks 0, console counters), boot_4m_relock checks the lock line after the restart.
+- RADIO TEST (needs the new sub image installed, then any main fw with this rx.c): warm and cold boots at 50.1 / 60 / 70.2 MHz (5 each).
+  Pass = the boot log has "rx: PLL locked at <f> Hz ... relocks 0, HELD 0" and no "PLL restart through 7074000 Hz"; `status` "pll:"
+  relocks 0; sub console `o` "primed 1". If it still relocks: the prime did not change the chip state - next suspects the 300 ms of
+  running before the HF visit (raise PLL_PRIME_US) or the R0[5:1] = 0 / F1 of the RESET word (try a first RESET word 3042).
+- Suites (emulator): sub boot 10, stub 9, diagfw 44, operate 50 (PowerUpSequence 5), stock_compare 1, subprog 19, update_cycle 16,
+  tools 2, safety 12, subbl 52 - all OK; fw-rx 26/26 (boot_4m_first_lock RED on 586d01f: no rx_first_lock_hz / no lock line; GREEN
+  after); fw-console 7/8 (bootmenu: out/open705_bootloader.bin not built in this worktree - environment, not this change).
+- New sub image sub/out/open705_sub_diag.bin md5 7ee555ed5253fe60c7f9906dc41479f4. NOT embedded (main/diag/sub_diag_image.bin
+  stays pinned by release.conf v0.5, as for the previous 2.12 rebuild): install it with the sub update path the owner used for
+  bf61185 (out/radio2/subflash_2026-12-21_pll.txt). Not on :8099, not on the radio.
+
 ## 2026-12-21: emulator timing - one time base (instructions counted as executed)
 
 - **Cause of the layout-dependent results** (fw-ui wfall_perf, fw-boot handover DCLK, fw-dec3 js8_slow, fw-jtty windows: red on
