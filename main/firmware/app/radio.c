@@ -366,7 +366,7 @@ static struct { uint32_t arm_seq, ptt_seq, t_hb, t_arm, t_stop; int arm_mode, ar
 #define TX_HB_EVERY 150u
 const char *rad_tx_reason_text(int r)
 {
-    static const char *const t[] = { "-", "not enabled (MENU > Receiver > TX enable)", "blocked here: aviation band 108-137 MHz (MENU > Receiver > Airband TX), no TX filter (200-390 MHz) or the transverter power limit 0", "PLL unlocked", "PA supply low",
+    static const char *const t[] = { "-", "not enabled (MENU > Receiver > TX enable)", "blocked here: aviation band 108-137 MHz (MENU > Receiver > Airband TX), no TX filter (37-50, 200-390 MHz) or the transverter power limit 0", "PLL unlocked", "PA supply low",
                                      "PA temperature", "SWR too high", "PA current", "time-out", "sub-CPU", "lease lost (no heartbeat)", "fault",
                                      "IF-DSP (no TX / TXERR)", "not ready (receiver / mode)", "aborted" };
     if (r == O705_TXR_BAND && rad_tx_hz >= 446000000u && rad_tx_hz <= 446200000u) return "PMR446 (MENU > Receiver)";   /* 20261218: the RT-core's PMR block */
@@ -542,7 +542,7 @@ static void tx_meters_end(void)
 }
 void radio_tx_event(const struct o705_tx_state *s)
 {
-    int prev = rad_tx_st;
+    int prev = rad_tx_st, prev_flags = rad_tx_flags;
     rad_tx_st = s->state; rad_tx_reason = s->reason; rad_tx_en = !s->ban; rad_tx_flags = s->flags;
     if (s->state == 2 && prev != 2 && rad_split) {                /* v31: every key-up in SPLIT says where it transmits (the TX VFO's frequency and mode) */
         char f[16];
@@ -566,6 +566,8 @@ void radio_tx_event(const struct o705_tx_state *s)
         if (s->reason && s->reason != O705_TXR_ABORT) rad_say("TX disabled: %s", rad_tx_reason_text(s->reason));
     }
     if (s->state == 0) { TX.armed_ok = 0; if (!s->reason || s->reason == O705_TXR_BAN) TX.arm_mode = -1; }
+    if (s->state == 2 && (s->flags & O705_TXF_PAPROT) && (prev != 2 || !(prev_flags & O705_TXF_PAPROT)))   /* 20261221: the RT-core's PA protection */
+        rad_say("TX power limited: PA protection");
     rad_ui_mark();
 }
 static int tx_ack(uint32_t seq, int status, int detail)    /* 1 = the ACK of a TX_ARM / PTT of ours */

@@ -299,6 +299,8 @@ struct o705_tx_state   { uint8_t state; uint8_t reason; uint8_t ban; uint8_t fla
 #define O705_TXF_NOLPF   0x02u      /* below 1.8 MHz: the radio has no transmit low-pass there (SM p.95) */
 #define O705_TXF_PMR     0x04u      /* 20261218: a PMR446 channel (446.000 .. 446.200 MHz), keyed only with txpmr=1 (O705_TXR_BAND otherwise: the ONE refusal by
                                      * frequency, docs/PMR.md - licence-free PMR446 is for type-approved handhelds only), the power capped at 5 % */
+#define O705_TXF_PAPROT  0x08u      /* 20261221: the power is below the operator's setting to protect the PA (4 m cap 60..68 MHz, or the drain current
+                                     * guard: Id > 2.6 A for 200 ms reduced the power) - set while ON only */
 /* 0.9: split / RIT / dTX / XFC (rtcore/vfo.c, docs/API.md 19). The RIT and dTX share ONE shift (as stock), -9999..+9999 Hz. */
 struct o705_vfo_op     { uint8_t op; uint8_t v; uint8_t rsv[2]; int32_t val; } __attribute__((packed));
 enum o705_vfo_opcode {
@@ -506,9 +508,19 @@ _Static_assert(sizeof(struct o705_time) == 8, "o705_time");
  * V/UHF exciter "TXf:74.8~200MHz" (L413..L415) and "TXf=390~470MHz" (FI421 / FI422 TA1808A, switched by IC402 / IC431); block diagram
  * p.76 ("TX:HF/50MHz", "TX:144/430MHz Band"); FILTER UNIT p.95 - the HF PA low-pass bank 0.03~2, 2~4.7, 4.7~7.3, 7.3~14.35,
  * 14.35~21.45, 21.45~33 MHz; PA-A UNIT (1/3) p.92 "50M/70M(33~75MHz)". So: 0.03 .. 200 MHz and 390 .. 470 MHz have a path (below
- * 1.8 MHz the 0.03~2 MHz low-pass passes the 2nd harmonic: O705_TXF_NOLPF stays a warning, owner 2026-12-14); 200 .. 390 MHz has none. */
+ * 1.8 MHz the 0.03~2 MHz low-pass passes the 2nd harmonic: O705_TXF_NOLPF stays a warning, owner 2026-12-14); 200 .. 390 MHz has none.
+ * 20261221 (radio 2026-12-20, fw v80, 100 %, Siglent via 50 dB pad: 32 MHz 8.18 W, 36 MHz 3.15 W, 40 MHz 0.00 W, 45 MHz 0.01 W, 50.1 MHz
+ * 7.91 W): 37 .. 50 MHz has no USABLE drive filter either. SM p.91 component values: "TXf:25~49.99MHz" (TXF1S) = C444 120p / L445 0.27u /
+ * C439 120p, then C445 100p, L441 0.15u || C446 100p (a series trap at 41.1 MHz), C447 220p, L442 0.22u || C448 39p (54.3 MHz), C449 120p:
+ * an elliptic low pass, -3 dB at 33 MHz, -20 dB at 37, -40 dB at 40..50 MHz (ladder model, 50 ohm); "TXf:50~470MHz" (TXF2S) = C451 82p,
+ * L443 0.27u + C452 56p to ground (41.0 MHz), C453 39p, L444 0.18u + C454 180p (28.0 MHz), C455 47p: a high pass, -11 dB at 45, -3 dB
+ * at 47 MHz. Both put a zero on the IF (38.85 MHz) - the IF leak of the TX mixer is notched, and with it every carrier near it. ICOM's own
+ * band table (tx_tab.c rows 20..22, 33..50 MHz) selects TXF1S there; ICOM's stock radio does not transmit there. So 37 .. 50 MHz is
+ * O705_TXC_NONE like 200 .. 390 MHz (36 MHz still gave 3.15 W: allowed). */
 #define O705_NOTXF_LO_HZ 200000000u        /* above this .. */
 #define O705_NOTXF_HI_HZ 390000000u        /* .. and below this: no transmit filter path (SM p.91) */
+#define O705_NOTXF_IF_LO_HZ 37000000u      /* 20261221: from this .. */
+#define O705_NOTXF_IF_HI_HZ 50000000u      /* .. to below this: the drive filters' IF notch (SM p.91, measured 2026-12-20) */
 #define O705_AIR_LO_HZ 108000000u
 #define O705_AIR_HI_HZ 137000000u
 #define O705_TXC_HAM     0          /* TX allowed, inside a standard amateur band */
@@ -522,7 +534,9 @@ static const struct { uint32_t lo, hi; const char *name; } o705_hamb[] = {
 static inline int o705_ham_of(uint32_t hz)  /* index in o705_hamb, -1 = outside every standard band */
 { for (unsigned i = 0; i < sizeof o705_hamb / sizeof o705_hamb[0]; i++) if (hz >= o705_hamb[i].lo && hz <= o705_hamb[i].hi) return (int)i; return -1; }
 static inline int o705_air_of(uint32_t hz) { return hz >= O705_AIR_LO_HZ && hz <= O705_AIR_HI_HZ; }
-static inline int o705_notxf_of(uint32_t hz) { return hz > O705_NOTXF_LO_HZ && hz < O705_NOTXF_HI_HZ; }   /* 20261219: no transmit filter path */
+static inline int o705_notxf_of(uint32_t hz)   /* 20261219: no transmit filter path; 20261221: also the IF notch 37 .. 50 MHz */
+{ return (hz > O705_NOTXF_LO_HZ && hz < O705_NOTXF_HI_HZ) || (hz >= O705_NOTXF_IF_LO_HZ && hz < O705_NOTXF_IF_HI_HZ); }
+static inline int o705_notxf_if_of(uint32_t hz) { return hz >= O705_NOTXF_IF_LO_HZ && hz < O705_NOTXF_IF_HI_HZ; }
 /* 20261219 (owner bug: tuned into 200-400 MHz on the radio, the PLL never locked, every 100 kHz step stalled the UI): the frequencies the
  * radio RECEIVES, as stock (0.030-199.999 MHz and 400-470 MHz) - ONE table for the RT-core (SET_FREQ / CI-V refuse the rest with ERANGE /
  * FA, the RIT / dTX / split clamps) and the application (the dial / MULTI jump the gap, a typed frequency in it is refused). Verified in

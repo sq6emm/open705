@@ -506,6 +506,77 @@ static int row24(uint32_t hz) { return hz >= tx_band[24].lo && hz < tx_band[25].
 static unsigned drv4m_add(uint32_t hz) { return row24(hz) ? drv4m_fix : 0u; }
 static int bias4m_on(void) { return bias4m && cal_bias_default(2) && !cal_bias_default(1); }    /* group 1's bias used for group 2 */
 static unsigned bias4m_val(unsigned base) { return cal_get()[base + (bias4m_on() ? 1u : 2u)]; } /* FIDV (+0x124) / DIDV (+0x129) of row 24 */
+/* 20261221: PA protection. Radio 2026-12-20, fw v80, 13.0 V, TUNE 100 %, Siglent via 50 dB pad (out/txtable_v80_100.txt): the PA drain
+ * current Id (FORL / IDL of the 1 kHz interrupt) is 1783 mA at 50.1 MHz for 7.91 W, but in band row 24 (60..74.8 MHz) it rises while the
+ * output falls - 60 MHz >= 3003 mA (the 3 A cut, IDL 2343) for 7.55 W, 62 MHz >= 3003 mA for 4.97 W, 64 MHz 2605 mA for 3.33 W, 66 MHz
+ * 2473 mA for 2.21 W, 68 MHz 1765 mA for 1.48 W, 70 MHz 1388 mA for 0.90 W: the PA works into the 4 m low pass L7 "50M/70M (33~75MHz)"
+ * (PA-A UNIT p.92) off its design point (reactive load). (1) A power cap per frequency in row 24 so that Id stays at about the 50 MHz value
+ * (~1.9 A): Id ~ 310 mA (idle, 40 MHz) + k(f) * sqrt(P) fitted to the 100 % point, P(1.9 A) = 2.6 W at 60 MHz, 1.7 W at 62, 1.6 W at 64, 1.2 W
+ * at 66; with the power per % at 60 / 65 MHz (out/tx4m_v80_a.txt: 25 % = 1.82 / 1.27 W, 50 % = 3.80 / 1.94 W) that is 30 % at 60 MHz, 25 %
+ * at 62..66 MHz, none from 68 MHz (Id 1765 mA at 100 %); linear between the points. The 4 m band itself (70.0..70.3 MHz) is not capped.
+ * (2) The drain current guard, every band: Id >= 2.6 A (IDL 2028) for 200 ms without a break (100 samples of the interrupt, 2 ms apart) -
+ * the main loop lowers the power to 3/4 (not below 10 %) and logs it, EV_TX_STATE flag O705_TXF_PAPROT; at 10 % already: un-keyed with
+ * reason O705_TXR_ID. The fold stays for the next transmissions until the TX frequency moves by more than 1 MHz. The 3 A cut (IDL_CUT,
+ * three samples 6 ms) stays as it was. */
+#define IDW_CUT   2028u                     /* 2.6 A (IDL x 1000 / 780 = mA) */
+#define IDW_N     100u                      /* x 2 ms = 200 ms */
+#define FOLD_MIN  10u                       /* % */
+#define FOLD_HZ   1000000u
+static struct { volatile uint16_t n_idw; volatile uint8_t idw_req; volatile uint16_t idw_idl; uint8_t fold, cap_note; uint32_t fold_hz, folds, fold_offs;
+                volatile uint8_t idle, n_idle; volatile uint32_t idle_sum, idle_n; volatile uint16_t idle_min, idle_max; } P;
+/* 20261221 (owner): the PA / driver bias by hand, for the idling-current alignment of SM p.23 (5-3 IDLING ADJUSTMENT). RAM only - the
+ * calibration block is never written. `tx bias <group> <fidv> <didv>` replaces FIDV (final gate bias, IC916 -> Q945) / DIDV (driver,
+ * Q931) of cal group 0 HF / 1 50M / 2 70M / 3 VHF / 4 UHF for the next key-ups (and at once while keyed in that group); `tx bias <g> off`
+ * back to the block. `tx idle <1..10 s>`: a TUNE key-up with NO drive - DRIV 0, POCV 0 (APC target 0) and the IF-DSP's transmit output
+ * 60 dB down (7E 05) - so only the bias currents flow, as ICOM's "Automatically transmits" items; the drain current is averaged from
+ * 300 ms after the key (1 kHz interrupt) and logged at the un-key; Id >= 1.5 A in idle = un-keyed (reason PA current), the 3 A cut stays. */
+#define IDLE_CUT  1170u                     /* IDL: 1.5 A - an idling current never comes near it (ICOM: reference + 60 mA) */
+static struct { uint8_t on, fidv, didv; } bias_ovr[5];
+static void idle_end(void);
+static const struct { uint32_t hz; uint8_t pct; } cap4m[4] = { { 60000000u, 30 }, { 62000000u, 25 }, { 66000000u, 25 }, { 68000000u, 100 } };
+static unsigned cap4m_pct(uint32_t hz)      /* the 4 m cap at hz (100 = none): row 24 only */
+{
+    if (!row24(hz)) return 100u;
+    if (hz <= cap4m[0].hz) return cap4m[0].pct;
+    for (int k = 1; k < 4; k++)
+        if (hz < cap4m[k].hz) { uint32_t x0 = cap4m[k - 1].hz, dx = cap4m[k].hz - x0; int y0 = cap4m[k - 1].pct, dy = cap4m[k].pct - y0;
+                                return (unsigned)(y0 + (int)((int64_t)dy * (int32_t)(hz - x0) / (int32_t)dx)); }
+    return 100u;
+}
+static unsigned pa_pct(uint32_t hz, unsigned pct)   /* the power after the PA protection (4 m cap, current fold) */
+{
+    unsigned c = cap4m_pct(hz);
+    if (pct > c) pct = c;
+    if (P.fold && pct > P.fold) pct = P.fold;
+    return pct;
+}
+/* 20261221: the Po meter (radio Po vs the Siglent, out/txtable_v80_100.txt; pad path loss 50.1..50.8 dB, out/pad_path_hp_2026-12-20.txt).
+ * The radio's Po = po_mw(FORL) over the Po points of the calibration block (read only, untouched); on these rows of this radio it read
+ * 28.0 / 29.6 MHz 6.2 W for 8.15 W, 32 MHz 6.3 for 8.18, 36 MHz 2.6 for 3.15, 50.1 MHz 8.5 for 7.91, 54 MHz 6.0 for 7.96, 57 MHz 5.8 for
+ * 8.00, 60 MHz 9.5 for 7.55, 62 MHz 6.1 for 4.97, 64 MHz 3.2 for 3.33, 66 MHz 2.3 for 2.21, 68 MHz 1.0 for 1.48, 70 MHz 0.7 for 0.90 W
+ * (TUNE 100 %, 13.0 V). Factor = Siglent / (radio + 0.05 W: the meter cuts to 0.1 W), x 1000, linear in frequency between the points
+ * of a band row, the end points held to the row's edges. Measured 2026-12-20 on this radio with a 50 dB pad; display only (the APC and
+ * the SWR keep the raw FORL). Rows not measured: factor 1. */
+static const struct { uint8_t row, n; struct { uint32_t hz; uint16_t k; } p[6]; } pocorr[5] = {
+    { 18, 2, { { 28000000u, 1304 }, { 29600000u, 1304 } } },
+    { 19, 1, { { 32000000u, 1288 } } },
+    { 20, 1, { { 36000000u, 1189 } } },
+    { 23, 3, { { 50100000u, 925 }, { 54000000u, 1316 }, { 57000000u, 1368 } } },
+    { 24, 6, { { 60000000u, 791 }, { 62000000u, 808 }, { 64000000u, 1025 }, { 66000000u, 940 }, { 68000000u, 1410 }, { 70000000u, 1200 } } },
+};
+static unsigned po_k(uint32_t hz)           /* the Po correction x 1000 at hz */
+{
+    for (unsigned r = 0; r < sizeof pocorr / sizeof pocorr[0]; r++) {
+        int row = pocorr[r].row, n = pocorr[r].n;
+        if (hz < tx_band[row].lo || hz >= tx_band[row + 1].lo) continue;
+        if (hz <= pocorr[r].p[0].hz) return pocorr[r].p[0].k;
+        for (int k = 1; k < n; k++)
+            if (hz < pocorr[r].p[k].hz) { uint32_t x0 = pocorr[r].p[k - 1].hz, dx = pocorr[r].p[k].hz - x0; int y0 = pocorr[r].p[k - 1].k, dy = pocorr[r].p[k].k - y0;
+                                          return (unsigned)(y0 + (int)((int64_t)dy * (int32_t)(hz - x0) / (int32_t)dx)); }
+        return pocorr[r].p[n - 1].k;
+    }
+    return 1000u;
+}
 struct vals { uint8_t pocv, driv, iccv, fidv, didv, vut1, vut2, trapv, p; };
 static unsigned vd_thr(unsigned b) { return ((b - 4u) * 0x6ADu / 100u) * 0x3FFu / 0xCE4u; }
 static void values(uint32_t hz, unsigned pct, unsigned vd, unsigned cap, int tx, struct vals *o)
@@ -514,7 +585,7 @@ static void values(uint32_t hz, unsigned pct, unsigned vd, unsigned cap, int tx,
     const uint8_t *c = C, *d = c + 0x5E + 8 * g;
     unsigned f16 = hz >> 16, p, lim, corr, cs[3], d6 = d[6] ? d[6] : 1u;
     uint16_t ys[7], xs[2], y2[2];
-    pct = pmr_pct(hz, pct);                 /* 20261218: PMR446 unlocked = at most 0.5 W */
+    pct = pa_pct(hz, pmr_pct(hz, pct));     /* 20261218: PMR446 unlocked = at most 0.5 W; 20261221: PA protection (4 m cap, current fold) */
     for (k = 0; k < 7; k++) ys[k] = d[k];
     p = itp(pct * 255u / 100u, ax_power, ys, 7, 1, 1);
     if (cap && p > cap) p = cap;
@@ -543,6 +614,8 @@ static void values(uint32_t hz, unsigned pct, unsigned vd, unsigned cap, int tx,
     if (p) { unsigned a = drv4m_add(hz) + o->driv; o->driv = (uint8_t)(a > 255u ? 255u : a); }   /* 20261220v68: 4 m (row 24) only, power > 0 */
     o->iccv = c[0x12E + g]; o->fidv = c[0x124 + g]; o->didv = c[0x129 + g];
     if (g == 2 && bias4m_on()) { o->fidv = c[0x124 + 1]; o->didv = c[0x129 + 1]; }        /* 20261220v68: 4 m with group 2's bias never aligned */
+    if (g >= 0 && g < 5 && bias_ovr[g].on) { o->fidv = bias_ovr[g].fidv; o->didv = bias_ovr[g].didv; }   /* 20261221: `tx bias` (RAM) */
+    if (P.idle) { o->pocv = 0; o->driv = 0; }                                                  /* 20261221: `tx idle`: no drive, APC target 0 */
     o->vut1 = o->vut2 = 255;
     if (!tx && BT(i, 4) == 1) { o->vut1 = (uint8_t)itp8(f16, ax_vut_v, c, 0x17A, 2, 5); if (hz >= 0x066FF300u) o->vut2 = (uint8_t)itp8(f16, ax_vut_v + 2, c, 0x17F, 2, 3); }
     if (!tx && BT(i, 4) == 2) { o->vut1 = (uint8_t)itp8(f16, ax_vut_u, c, 0x184, 2, 3); o->vut2 = (uint8_t)itp8(f16, ax_vut_u, c, 0x185, 2, 3); }
@@ -559,6 +632,7 @@ static unsigned po_mw(unsigned forl, int g)
     for (int k = 1; k < 7; k++) xs[k] = (uint16_t)c16(C, 0x18 + 14 * g + 2 * k);
     return itp(forl, xs, mw, 7, 1, 0);
 }
+static unsigned po_disp_mw(unsigned forl, int g, uint32_t hz) { return po_mw(forl, g) * po_k(hz) / 1000u; }   /* 20261221: the meter's Po (po_k above) */
 static unsigned rho10(unsigned f, unsigned r, int g)
 {
     unsigned c0 = c16(C, 0xA5 + 8 * g), c1 = c16(C, 0xA7 + 8 * g), c2 = c16(C, 0xA9 + 8 * g), c3 = c16(C, 0xAB + 8 * g), thr, k256, v;
@@ -657,8 +731,14 @@ void tx_irq(uint32_t now)
             rho = rho10(X.forl, X.refl, BT(X.band, 5));
             X.n_refl = (rho >= RHO_CUT || X.refl >= REFL_CUT) ? (uint8_t)(X.n_refl + 1) : 0;
             X.n_idl = X.idl >= IDL_CUT ? (uint8_t)(X.n_idl + 1) : 0;
+            if (X.idl < IDW_CUT) P.n_idw = 0;                 /* 20261221: the drain current guard (the main loop acts on idw_req) */
+            else if (++P.n_idw >= IDW_N) { P.n_idw = 0; P.idw_req = 1; P.idw_idl = X.idl; }
+            if (P.idle) {                                     /* 20261221: `tx idle` - the idling current, its own cut */
+                P.n_idle = X.idl >= IDLE_CUT ? (uint8_t)(P.n_idle + 1) : 0;
+                if (now - X.t_on >= 300u) { P.idle_sum += X.idl; P.idle_n++; if (X.idl < P.idle_min) P.idle_min = X.idl; if (X.idl > P.idle_max) P.idle_max = X.idl; }
+            }
             if (X.n_refl >= CUT_N) why = O705_TXR_SWR;
-            else if (X.n_idl >= CUT_N) why = O705_TXR_ID;
+            else if (X.n_idl >= CUT_N || (P.idle && P.n_idle >= CUT_N)) why = O705_TXR_ID;
         }
     }
     if (why) drop_irq(why);
@@ -1004,7 +1084,8 @@ static int ready(char *why, int cap)        /* the checks before arming and befo
     if (o705_tx_freq_class(vfo_tx_hz(), S.air) == O705_TXC_NONE) {   /* 20261218v29 (owner): every source (ARM and every key-up) */
         uint32_t f = vfo_tx_hz();
         if (o705_air_of(f)) snprintf_(why, cap, "TX blocked: aviation band 108-137 MHz - MENU > Receiver > Airband TX to unlock");
-        else if (o705_notxf_of(f)) snprintf_(why, cap, "TX blocked: no TX filter for %u.%03u MHz (the radio transmits 0.03-200 and 390-470 MHz)", f / 1000000u, f / 1000u % 1000u);   /* 20261219 (owner) */
+        else if (o705_notxf_if_of(f)) snprintf_(why, cap, "TX blocked: no TX filter for %u.%03u MHz (37-50 MHz: the drive filters notch the 38.85 MHz IF, SM p.91; 0 W measured at 40 / 45 MHz)", f / 1000000u, f / 1000u % 1000u);   /* 20261221 */
+        else if (o705_notxf_of(f)) snprintf_(why, cap, "TX blocked: no TX filter for %u.%03u MHz (the radio transmits 0.03-37, 50-200 and 390-470 MHz)", f / 1000000u, f / 1000u % 1000u);   /* 20261219 (owner) */
         else snprintf_(why, cap, "TX blocked: %u Hz is outside the radio's range", f);
         return O705_TXR_BAND;
     }
@@ -1022,6 +1103,7 @@ static int key_fail(int reason, const char *why)
     snprintf_(X.why, sizeof X.why, "%s", why);
     log_printf("tx: key-up FAILED (%s): SCTXS low, given back", why);
     give_back(1);
+    idle_end();
     X.refused++;
     set_st(0, reason, 0);
     return reason;
@@ -1053,6 +1135,10 @@ static int key_up_a(void)
     X.mic_edges0 = mic_edges;                                     /* v15: raw mic PTT edges from here on (`tx status`, the OFF summary) */
     C = cal_get();
     X.hz = vfo_tx_hz(); i = band_of(X.hz); X.band = (uint8_t)i;  /* 0.9 (vfo.c): split = the other VFO, dTX = + the shift (= X.rx_hz in simplex) */
+    if (P.fold && (X.hz > P.fold_hz + FOLD_HZ || X.hz + FOLD_HZ < P.fold_hz)) {   /* 20261221: a current fold ends when the frequency moved > 1 MHz */
+        log_printf("tx: PA protection: the power fold to %u %% (Id at %u Hz) ended - %u Hz is more than 1 MHz away", P.fold, P.fold_hz, X.hz);
+        P.fold = 0; P.fold_offs++;
+    }
     hf = (BT(i, 9) & 0x10u) != 0; htx = (BT(i, 9) & 0x08u) != 0; (void)hf;
     X.vd_f = 0xFFFFu; X.vd_cut = (uint16_t)vd_thr(C[0x18E]);
     if (!ana_read(300)) return key_fail(O705_TXR_SUBCPU, "no analog report from the sub-CPU");
@@ -1133,6 +1219,7 @@ static int key_up_a(void)
     /* v25 (20261215v01): FPGA DAC level +12.04 dB (P_DAC_SH 21; 630 m drive = ICOM level, docs/STATUS.md 2026-12-15). 7E 05 00 LL keeps
      * every mode under the 12-bit DAC full scale: carrier / SSB PEP / tone / two-tone PEP 4.1 dB below it (LL 2), AM peaks 3.7 dB (LL 10) */
     att_last = (X.mode == O705_MODE_AM ? TX_ATT_AM_DB : TX_ATT_ALL_DB) + (X.hz >= TX_ATT_HF_HZ ? TX_ATT_HF_DB : 0u) + att_dbg;   /* v03: + `tx att` */
+    if (P.idle) att_last = 60u;                                    /* 20261221: `tx idle`: the transmit output 60 dB down as well */
     if (att_last > 60u) att_last = 60u;                            /* (the IF-DSP's LL range 0..60 dB) */
     if (put(W7E_ATT | att_last)) return key_fail(O705_TXR_DSP, "word 7E 05 (DAC headroom attenuation) was not taken by the IF-DSP link");
     /* RF / PA bus from receive: D/A set-up + zeros, receive values (main/diag/M_TX.md 14) */
@@ -1186,6 +1273,8 @@ static int key_fin_a(void)                  /* 20261218v29: (from key_up, or onc
     rx_pins(0);
     /* state 2: the interlocks take over from here */
     X.n_refl = X.n_idl = X.unlk_low = 0; X.txerr = 0;
+    P.n_idw = 0; P.idw_req = 0;                                    /* 20261221 */
+    P.idle_sum = P.idle_n = 0; P.idle_min = 0xFFFFu; P.idle_max = 0; P.n_idle = 0;
     X.mic_held = 0; X.mic_short = 0; X.mon_dbg = 0;                /* (v17: X.tone kept: set above by `tx key <s> tone`) */
     X.pk300_ok = 0; X.pk300 = X.pk300_t = X.pklate = X.pklate_t = X.pklate_n = X.late_polls = X.late_vox = 0; X.mon_peak = X.mon_sp3b = X.mon_mean = X.mon_ms = 0; X.mon_hpm = X.mon_mms = X.mon_agg = X.mon_aggmin = 0; X.mon_pkb = X.mon_bwz = X.mon_rmin = 0; X.mon_gg = X.mon_genv = X.mon_eqw = X.mon_gw = 0; X.mon_blu = X.mon_blpk = 0; X.mon_psw = 0; X.mon_dbg2 = 0; X.mon_vox =X.mon_ramp = X.mon_comp = X.mon_comp_max = 0; X.mon_cl0 = 0; X.mon_cl0_n = X.mon_cl2_n = X.mon_vox_n = X.mon_polls = 0; X.mon_step = 0xFFu; X.mon_late = X.mon_odd = 0; X.mon_slkm = 0;
     X.timeout_ms = X.timeout_s * 1000u;
@@ -1207,11 +1296,16 @@ static int key_fin_a(void)                  /* 20261218v29: (from key_up, or onc
     X.flags = (uint8_t)txflags(X.hz); X.dirty = 1;                 /* v19: the warning, never a refusal (EV_TX_STATE flags with the ON state) */
     if (X.flags & O705_TXF_OUTBAND) { X.oob_keys++; X.oob_hz = X.hz; }
     if (X.flags) log_printf("tx: WARNING %u Hz: %s - transmitting (no block)", X.hz, txwarn(X.flags));
-    if (row24(X.hz) && (bias4m_on() || drv4m_fix))                 /* 20261220v68 */
-        log_printf("tx: 4 m: bias %s (FIDV %u DIDV %u), drive +%u (DRIV %u)", bias4m_on() ? "of group 1 (group 2's = ICOM's ROM default, never aligned)" : "of group 2",
+    if (pa_pct(X.hz, pmr_pct(X.hz, X.pct)) < pmr_pct(X.hz, X.pct)) {  /* 20261221: the PA protection holds the power below the setting */
+        X.flags |= O705_TXF_PAPROT;
+        log_printf("tx: PA protection: power %u %% -> %u %% at %u Hz (%s)", pmr_pct(X.hz, X.pct), pa_pct(X.hz, pmr_pct(X.hz, X.pct)), X.hz,
+                   P.fold && P.fold < cap4m_pct(X.hz) ? "drain current fold" : "4 m cap 60..68 MHz: Id stays near the 50 MHz value");
+    }
+    if (row24(X.hz) && (bias4m_on() || drv4m_fix || bias_ovr[2].on))  /* 20261220v68 */
+        log_printf("tx: 4 m: bias %s (FIDV %u DIDV %u), drive +%u (DRIV %u)", bias_ovr[2].on ? "of `tx bias 2` (RAM)" : bias4m_on() ? "of group 1 (group 2's = ICOM's ROM default, never aligned)" : "of group 2",
                    X.dac[DP][CH_FIDV], X.dac[DP][CH_DIDV], drv4m_add(X.hz), X.dac[DM][CH_DRIV]);
     log_printf("tx: ON %u Hz band row %d %s power %u %% POCV %u DRIV %u ICCV %u%s, time-out %u s, words %08x / %08x / %08x", X.hz, i, X.mode == TXMODE_TUNE ? "TUNE" : X.cw ? "CW" : "voice",
-               pmr_pct(X.hz, X.pct), X.dac[DM][CH_POCV], X.dac[DM][CH_DRIV], X.dac[DM][CH_ICCV],
+               pa_pct(X.hz, pmr_pct(X.hz, X.pct)), X.dac[DM][CH_POCV], X.dac[DM][CH_DRIV], X.dac[DM][CH_ICCV],
                X.voice ? (X.tone ? " MICBS 255 + 7E020300 (TEST TONE)" : " MICBS 255 + 7E020000") : "", X.timeout_s, X.w_tx2, X.w_tx3, X.w58);
     return 0;
 }
@@ -1222,6 +1316,44 @@ static void retune_power(void)
     if (rfb_reopen() != RFB_OK) return;
     dac_set(DM, CH_POCV, v.pocv); dac_set(DM, CH_DRIV, v.driv);
     rfb_close();
+}
+static void retune_bias(void)               /* 20261221: `tx bias` while keyed in that group: FIDV / DIDV at once */
+{
+    struct vals v;
+    values(X.hz, X.pct, X.vd_f, X.level >= 2 ? C[0x5E + 8 * BT(X.band, 5) + 5] : 0u, 1, &v);
+    if (rfb_reopen() != RFB_OK) return;
+    dac_set(DP, CH_FIDV, v.fidv); dac_set(DP, CH_DIDV, v.didv);
+    rfb_close();
+}
+static unsigned idl_ma(unsigned idl) { return idl * 1000u / 780u; }
+static uint32_t idle_last_ma, idle_last_hz; static uint8_t idle_last_f, idle_last_d, idle_last_ok;
+static void idle_end(void)                  /* 20261221: `tx idle` over: the idling current in the log */
+{
+    struct vals v;
+    if (!P.idle) return;
+    values(X.hz, X.pct, X.vd_f, 0, 1, &v);                         /* (the give-back has zeroed IC131: the bias of the key from the formulas) */
+    P.idle = 0;
+    idle_last_hz = X.hz; idle_last_f = v.fidv; idle_last_d = v.didv; idle_last_ok = P.idle_n > 0;
+    idle_last_ma = P.idle_n ? idl_ma(P.idle_sum / P.idle_n) : 0;
+    if (P.idle_n) log_printf("tx: idle: Id %u mA mean (min %u max %u, %u samples) at %u Hz group %u, FIDV %u DIDV %u, no drive (DRIV 0 POCV 0, 7E 05 60 dB)",
+                             idle_last_ma, idl_ma(P.idle_min), idl_ma(P.idle_max), P.idle_n, X.hz, BT(X.band, 5), idle_last_f, idle_last_d);
+    else log_printf("tx: idle: no current samples (keyed < 300 ms)");
+}
+static void pa_fold(void)                   /* 20261221: the drain current guard tripped (Id >= 2.6 A for 200 ms) */
+{
+    unsigned set = pmr_pct(X.hz, X.pct), eff = pa_pct(X.hz, set), ma = idl_ma(P.idw_idl), nw;
+    char b[120];
+    if (eff <= FOLD_MIN) {
+        snprintf_(b, sizeof b, "PA current %u mA >= 2600 mA for 200 ms at %u %% (the lowest fold): un-keyed", ma, eff);
+        log_printf("tx: PA protection: %s", b);
+        unkey(O705_TXR_ID, b);
+        return;
+    }
+    nw = eff * 3u / 4u; if (nw < FOLD_MIN) nw = FOLD_MIN;
+    P.fold = (uint8_t)nw; P.fold_hz = X.hz; P.folds++;
+    retune_power();
+    X.flags |= O705_TXF_PAPROT; X.dirty = 1;
+    log_printf("tx: PA protection: Id %u mA >= 2600 mA for 200 ms at %u Hz - power %u %% -> %u %% (held until the TX frequency moves > 1 MHz)", ma, X.hz, eff, nw);
 }
 static void ka_service(void);
 static void ka_pre(void);
@@ -1546,6 +1678,7 @@ static void unkey(int reason, const char *why)
     give_back(fast);
     announce_off();                         /* (if give_back returned early) */
     mon_dump = X.voice ? 9u : 0u;
+    idle_end();
 }
 
 /* ------------------------------------------------------------------ 20261218v29: the key-up of a PTT, its TX delay (SEND jack) and the
@@ -2121,6 +2254,7 @@ void tx_poll(void)
     if (X.hw == HW_KEYED) {
         int win;
         ka_service();                       /* v25: the FD 31 keep-alive first, independent of the monitor and the scope */
+        if (P.idw_req && !X.unkeying) { P.idw_req = 0; pa_fold(); if (X.hw != HW_KEYED) return; }   /* 20261221: the drain current guard */
         txa_pump();
         if (txa_src && !X.unkeying && txa_done()) { unkey(0, 0); log_printf("tx: the transmit stream ended (eos): un-keyed"); return; }   /* 20261218: a burst ends by itself */
         if (X.btg_sent != 0xFFu && X.btg_sent != rx_bt_mic_db() && !X.unkeying && !put(W7E_BTG | rx_bt_mic_db())) X.btg_sent = (uint8_t)rx_bt_mic_db();   /* 20261216v07: MENU > Headset > Mic gain while keyed */
@@ -2177,7 +2311,7 @@ void tx_poll(void)
             struct o705_meter m; int g = BT(X.band, 5); unsigned rho = rho10(X.forl, X.refl, g);
             X.t_meter = now;
             memset(&m, 0, sizeof m);
-            m.po_x10w = (uint16_t)(po_mw(X.forl, g) / 100u); m.swr_x100 = (uint16_t)swr100(rho); m.alc = X.alc;
+            m.po_x10w = (uint16_t)(po_disp_mw(X.forl, g, X.hz) / 100u);   /* 20261221: corrected per band row (po_k) */ m.swr_x100 = (uint16_t)swr100(rho); m.alc = X.alc;
             m.id_ma = (uint16_t)(X.idl * 1000u / 780u); m.vd_mv = (uint16_t)(X.vdl * 1000u / 53u); m.vin_mv = O705_NA16; m.iin_ma = O705_NA16;
             m.thml_x10c = (int16_t)X.thml;
             rt_event(O705_EV_METER, &m, sizeof m);
@@ -2248,10 +2382,13 @@ static int con_status(char *o, int cap)
                   X.st == 2 ? "ON" : X.st == 1 ? "ARMED" : "off", X.hw, X.enable ? "ON" : "off", X.rx_hz, X.rx_mode,
                   K.mode == TXMODE_TUNE ? "tune" : K.mode == O705_MODE_USB ? "usb" : K.mode == O705_MODE_LSB ? "lsb" : K.mode == O705_MODE_CW ? "cw" : K.mode == O705_MODE_AM ? "am" : "fm",
                   K.pct, K.last[0] ? K.last : "-", X.reason, rname(X.reason), X.why[0] ? " - " : "", X.why);
-    if (n < cap) n += snprintf_(o + n, cap - n, "tx: Po %u.%u W, SWR %u.%02u, ALC %u, Id %u mA, Vd %u mV, THML %u (FORL %u REFL %u IDL %u)%s\n",
-                                po_mw(X.forl, g) / 1000u, po_mw(X.forl, g) / 100u % 10u, swr100(rho) / 100u, swr100(rho) % 100u, X.alc, X.idl * 1000u / 780u,
+    if (n < cap) n += snprintf_(o + n, cap - n, "tx: Po %u.%u W (raw %u.%u W x %u.%03u, 20261221 Siglent table), SWR %u.%02u, ALC %u, Id %u mA, Vd %u mV, THML %u (FORL %u REFL %u IDL %u)%s\n",
+                                po_disp_mw(X.forl, g, X.hz) / 1000u, po_disp_mw(X.forl, g, X.hz) / 100u % 10u, po_mw(X.forl, g) / 1000u, po_mw(X.forl, g) / 100u % 10u,
+                                po_k(X.hz) / 1000u, po_k(X.hz) % 1000u, swr100(rho) / 100u, swr100(rho) % 100u, X.alc, X.idl * 1000u / 780u,
                                 X.vdl * 1000u / 53u, X.thml, X.forl, X.refl, X.idl, X.st == 2 ? "" : " (last values)");
     if (n < cap) n += snprintf_(o + n, cap - n, "tx: debug attenuation (tx att) %u dB, 7E 05 00 LL of the last key %d dB\n", att_dbg, att_last == 0xFFFFFFFFu ? -1 : (int)att_last);   /* v03 */
+    if (n < cap) n += snprintf_(o + n, cap - n, "tx: PA protection: 4 m cap here %u %%, current fold %s%u %% (at %u Hz), folds %u%s\n", cap4m_pct(X.st == 2 ? X.hz : vfo_tx_hz()),
+                                P.fold ? "" : "none ", P.fold, P.fold_hz, P.folds, P.idle ? ", IDLE key (no drive)" : "");   /* 20261221 */
     if (n < cap) n += snprintf_(o + n, cap - n, "tx: word 00 log (newest last):");
     for (uint32_t i = w00_n > 16u ? w00_n - 16u : 0u; i < w00_n && n < cap; i++) n += snprintf_(o + n, cap - n, " %u:%08x", w00_t[i & 15u], w00_log[i & 15u]);
     if (n < cap) n += snprintf_(o + n, cap - n, "\n");
@@ -2286,7 +2423,7 @@ int tx_console(const char *arg, char *o, int cap)
         while (*q >= '0' && *q <= '9' && hz < 429496729u) hz = hz * 10u + (uint32_t)(*q++ - '0');
         if (q == p || *q) return snprintf_(o, cap, "tx: usage: tx class <Hz>");
         c = o705_tx_freq_class(hz, S.air);
-        return snprintf_(o, cap, "tx: class %d at %u Hz: %s%s%s", c, hz, c == O705_TXC_HAM ? "TX allowed (amateur band " : c == O705_TXC_OUTSIDE ? "TX allowed outside the amateur bands (warning)" : o705_air_of(hz) ? "TX blocked (aviation band, txair=0)" : o705_notxf_of(hz) ? "TX blocked (no TX filter path 200-390 MHz)" : "TX not possible (outside the radio's range)",
+        return snprintf_(o, cap, "tx: class %d at %u Hz: %s%s%s", c, hz, c == O705_TXC_HAM ? "TX allowed (amateur band " : c == O705_TXC_OUTSIDE ? "TX allowed outside the amateur bands (warning)" : o705_air_of(hz) ? "TX blocked (aviation band, txair=0)" : o705_notxf_if_of(hz) ? "TX blocked (no TX filter: the IF notch 37-50 MHz)" : o705_notxf_of(hz) ? "TX blocked (no TX filter path 200-390 MHz)" : "TX not possible (outside the radio's range)",
                          c == O705_TXC_HAM ? hamb[ham_of(hz)].name : "", c == O705_TXC_HAM ? ")" : "");
     }
     if (!strcmp(w, "enable")) {
@@ -2302,6 +2439,41 @@ int tx_console(const char *arg, char *o, int cap)
         return snprintf_(o, cap, "tx: power %u %%%s", K.pct, X.st == 2 ? " (applied now)" : "");
     }
     if (!strcmp(w, "tune")) { if (v == 0xFFFFFFFFu) return snprintf_(o, cap, "tx: usage: tx tune <1..10 s>"); return con_key(TXMODE_TUNE, v, o, cap); }
+    if (!strcmp(w, "idle")) {                                     /* 20261221: the idling current (SM p.23), no drive */
+        int n;
+        if (v == 0xFFFFFFFFu) {
+            if (!idle_last_ok) return snprintf_(o, cap, "tx: usage: tx idle <1..10 s> (TUNE with no drive: DRIV 0, POCV 0, 60 dB down; Id logged at the un-key) - no idle measurement yet");
+            return snprintf_(o, cap, "tx: idle: last Id %u mA at %u Hz, FIDV %u DIDV %u%s", idle_last_ma, idle_last_hz, idle_last_f, idle_last_d, P.idle ? " (keyed now)" : "");
+        }
+        if (X.st == 2) return snprintf_(o, cap, "tx: refused: already transmitting (tx off first)");
+        P.idle = 1;
+        n = con_key(TXMODE_TUNE, v, o, cap);
+        if (X.st != 2) P.idle = 0;
+        else if (n < cap) n += snprintf_(o + n, cap - n, " - IDLE: no drive (DRIV %u POCV %u), FIDV %u DIDV %u, Id now %u mA", X.dac[DM][CH_DRIV], X.dac[DM][CH_POCV],
+                                         X.dac[DP][CH_FIDV], X.dac[DP][CH_DIDV], idl_ma(X.idl));
+        return n;
+    }
+    if (!strcmp(w, "bias")) {                                     /* 20261221: FIDV / DIDV by hand (RAM only) */
+        unsigned a[3] = { 0, 0, 0 }; int k = 0, n = 0; const char *q = p;
+        if (!*p) {
+            for (int g = 0; g < 5 && n < cap; g++)
+                n += bias_ovr[g].on ? snprintf_(o + n, cap - n, "tx: bias group %d: FIDV / DIDV %u / %u (tx bias, RAM; block %u / %u)\n", g, bias_ovr[g].fidv, bias_ovr[g].didv, cal_get()[0x124 + g], cal_get()[0x129 + g])
+                                    : snprintf_(o + n, cap - n, "tx: bias group %d: FIDV / DIDV %u / %u (calibration block)\n", g, cal_get()[0x124 + g], cal_get()[0x129 + g]);
+            return n;
+        }
+        while (k < 3 && *q >= '0' && *q <= '9') { unsigned x = 0; while (*q >= '0' && *q <= '9' && x < 1000u) x = x * 10u + (unsigned)(*q++ - '0'); a[k++] = x; while (*q == ' ') q++; }
+        if (k == 1 && a[0] < 5u && !strcmp(q, "off")) {
+            bias_ovr[a[0]].on = 0;
+            if (X.hw == HW_KEYED && BT(X.band, 5) == (int)a[0]) retune_bias();
+            return snprintf_(o, cap, "tx: bias group %u: back to the calibration block (FIDV / DIDV %u / %u)", a[0], cal_get()[0x124 + a[0]], cal_get()[0x129 + a[0]]);
+        }
+        if (k != 3 || *q || a[0] > 4u || a[1] > 255u || a[2] > 255u)
+            return snprintf_(o, cap, "tx: usage: tx bias [<group 0..4> <fidv 0..255> <didv 0..255> | <group> off] (RAM only; groups 0 HF, 1 50M, 2 70M, 3 VHF, 4 UHF; ICOM's adjust value 00..FF, SM p.23)");
+        bias_ovr[a[0]].on = 1; bias_ovr[a[0]].fidv = (uint8_t)a[1]; bias_ovr[a[0]].didv = (uint8_t)a[2];
+        if (X.hw == HW_KEYED && BT(X.band, 5) == (int)a[0]) retune_bias();
+        return snprintf_(o, cap, "tx: bias group %u: FIDV %u DIDV %u (RAM only, not written to the calibration block%s)", a[0], a[1], a[2],
+                         X.hw == HW_KEYED && BT(X.band, 5) == (int)a[0] ? "; applied now" : "; from the next key-up");
+    }
     if (!strcmp(w, "key")) {
         const char *r = p; int tone = 0, n;
         while (*r >= '0' && *r <= '9') r++;
@@ -2459,6 +2631,8 @@ int tx_console(const char *arg, char *o, int cap)
                          "tx cal                    the calibration block's transmit bytes per group (EEPROM 0x3FD00, read only)\n"
                          "tx bias4m on|off          60..74.8 MHz: group 1's PA bias while group 2's was never aligned (RAM, on at power-on)\n"
                          "tx drv4m <0..100>         60..74.8 MHz: DRIV counts added (RAM, 0 at power-on)\n"
+                         "tx bias [<g> <fidv> <didv>|<g> off]  PA / driver bias of group g by hand (RAM)\n"
+                         "tx idle <1..10 s>         TUNE with no drive: the idling current Id (SM p.23)\n"
                          "tx scope on|off|nodraw    the transmit monitor on the scope (nodraw: read and dropped)\n"
                          "tx send                   the SEND jack: TRAS / SENI levels, sendout / sendin / TX delay, the last key-up (also `send`)\n"
                          "tx class <Hz>             the transmit class of a frequency: 0 amateur band, 1 outside (warning), 2 not possible (airband locked / no TX filter / out of range)\n"
