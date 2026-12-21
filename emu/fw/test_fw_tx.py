@@ -2556,7 +2556,7 @@ def t_4m_drive():
     ok(g2 and "drive 37 61 99 (ROM default: never aligned)" in g2[0] and "FIDV / DIDV 0 / 0 (ROM default: never aligned)" in g2[0], "tx cal g2: %r" % t[-900:], bad)
     ok(any("g1 50M" in x and "FIDV / DIDV %d / %d (aligned)" % CAL_BIAS[1] in x for x in t.splitlines()), "tx cal g1: %r" % t[-900:], bad)
     ok("4 m (60..74.8 MHz) uses FIDV / DIDV %d / %d (group 1's" % CAL_BIAS[1] in t, "tx cal 4 m line: %r" % t[-300:], bad)
-    ok(all(not e.writes for e in b.eeproms), "EEPROM written", bad)
+    ok(all(not e.writes for e in b.eeproms if e.addr not in (0x51, 0x53)), "EEPROM outside block S's chips written (v87: the operating state goes into S within ~2 s)", bad)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     print("t_4m_drive: %s" % {k: {x: v[x] for x in ("lo", "word", "rf", "pocv", "driv", "fidv", "didv", "trapv")} for k, v in res.items()})
     print("t_4m_drive: tx cal: %s" % t)
@@ -2619,7 +2619,7 @@ def t_4m_tables():
             ok(r70["driv"] != r50["driv"] and "drive bytes of group 2" in t and any("Po / power curve / drive bytes of group 2" in x for x in r70["log"]),
                "%s: 70.2 MHz DRIV %s (50.1: %s), tx tbl4m %r, log %r" % (tag, r70["driv"], r50["driv"], t[-300:], r70["log"]), bad)
         out[tag] = dict(r50={k: r50[k] for k in ("pocv", "driv")}, r70={k: r70[k] for k in ("pocv", "driv")})
-        ok(all(not e.writes for e in b.eeproms), "%s: EEPROM written" % tag, bad)
+        ok(all(not e.writes for e in b.eeproms if e.addr not in (0x51, 0x53)), "%s: EEPROM outside block S's chips written" % tag, bad)
         ok(not s.m.violations, "%s: violations %s" % (tag, s.m.violations[:3]), bad)
     print("t_4m_tables: %s" % out, flush=True)
     return bad
@@ -2794,7 +2794,7 @@ def t_idle_bias():
     t, on, log = con_tune(s, p, C, 70200000, pct=50)
     ok(dm(s, 1) > 0 and dm(s, 2) > 0 and b.pa.mw() > 0, "TUNE after idle: POCV %d DRIV %d mw %.0f" % (dm(s, 1), dm(s, 2), b.pa.mw()), bad)
     con_off_wait(s, C)
-    ok(all(not e.writes for e in b.eeproms), "EEPROM written", bad)
+    ok(all(not e.writes for e in b.eeproms if e.addr not in (0x51, 0x53)), "EEPROM outside block S's chips written (v87: the operating state goes into S within ~2 s)", bad)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     return bad
 

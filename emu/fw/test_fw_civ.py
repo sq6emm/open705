@@ -58,7 +58,7 @@ def q(s, a1, frame, t=0.5):
 
 def clean(s, bad):
     ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
-    ok(all(not e.writes for e in s.board.eeproms), "EEPROM written", bad)
+    ok(all(not e.writes for e in s.board.eeproms if e.addr not in (0x51, 0x53)), "EEPROM outside block S's chips written", bad)   # (v87: a changed operating state goes into block S within ~2 s, as fw-boot / fw-motion allow)
 
 
 @test
