@@ -171,16 +171,22 @@ def bbox_of(center, radius_km):
     lat, lon = center; d = radius_km / 111.32
     return (lat - d, lon - d / max(0.05, math.cos(math.radians(lat))), lat + d, lon + d / max(0.05, math.cos(math.radians(lat))))
 
+def pack_header(ntiles, zmin, zmax, idx_off=64):
+    """the 64-byte pack header (main/firmware/app/map.c): magic, tiles, index offset, zoom range, 256 px, flags 0, the RGB565 palette
+    (shared with tools/maps/pmpack.py)"""
+    hdr = bytearray(64); hdr[0:8] = b"O7MAP1\0\0"
+    struct.pack_into("<IIBBHI", hdr, 8, ntiles, idx_off, zmin, zmax, 256, 0)
+    for i, c in enumerate(RGB): struct.pack_into("<H", hdr, 32 + 2 * i, rgb565(c))
+    return hdr
+
 def write_pack(path, tiles, zmin, zmax):
     """tiles: {(z, x, y): packed 32768 bytes} -> the pack (main/firmware/app/map.c)"""
     keys = sorted(tiles, key=lambda k: ((k[0] << 24) | k[1], k[2]))
-    hdr = bytearray(64); hdr[0:8] = b"O7MAP1\0\0"
     blobs = []; off = 64 + 16 * len(keys); idx = bytearray()
     for k in keys:
         c = zlib.compressobj(9, zlib.DEFLATED, -15); b = c.compress(tiles[k]) + c.flush()
         idx += struct.pack("<IIII", (k[0] << 24) | k[1], k[2], off, len(b)); blobs.append(b); off += len(b)
-    struct.pack_into("<IIBBHI", hdr, 8, len(keys), 64, zmin, zmax, 256, 0)
-    for i, c in enumerate(RGB): struct.pack_into("<H", hdr, 32 + 2 * i, rgb565(c))
+    hdr = pack_header(len(keys), zmin, zmax)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "wb") as f:
         f.write(hdr); f.write(idx)

@@ -1,0 +1,20 @@
+{ "version": 8, "name": "o705-pm",
+  "sources": { "pm": { "type": "vector", "url": "pmtiles://{pm}" } },
+  "glyphs": "{fontstack}/{range}.pbf",
+  "layers": [
+  { "id": "bg", "type": "background", "paint": { "background-color": "rgb(232,228,218)" } },
+  { "id": "earth", "type": "fill", "source": "pm", "source-layer": "earth", "paint": { "fill-color": "rgb(232,228,218)", "fill-antialias": false } },
+  { "id": "green", "type": "fill", "source": "pm", "source-layer": "landuse", "filter": ["in", ["get","kind"], ["literal",["wood","forest","park","nature_reserve","grass","meadow","national_park","protected_area","cemetery","golf_course"]]], "paint": { "fill-color": "rgb(190,214,170)", "fill-antialias": false } },
+  { "id": "built", "type": "fill", "source": "pm", "source-layer": "landuse", "filter": ["in", ["get","kind"], ["literal",["residential","industrial","commercial","retail","urban_area","neighbourhood","military","railway","school","university","hospital"]]], "paint": { "fill-color": "rgb(214,206,196)", "fill-antialias": false } },
+  { "id": "water", "type": "fill", "source": "pm", "source-layer": "water", "filter": ["==", ["geometry-type"], "Polygon"], "paint": { "fill-color": "rgb(156,192,226)", "fill-antialias": false } },
+  { "id": "waterway", "type": "line", "source": "pm", "source-layer": "water", "filter": ["==", ["geometry-type"], "LineString"], "paint": { "line-color": "rgb(156,192,226)", "line-width": ["interpolate",["linear"],["zoom"],8,0.5,14,2] } },
+  { "id": "border", "type": "line", "source": "pm", "source-layer": "boundaries", "filter": ["<=", ["get","kind_detail"], 4], "paint": { "line-color": "rgb(190,150,190)", "line-width": 1.5, "line-dasharray": [3,2] } },
+  { "id": "rail", "type": "line", "source": "pm", "source-layer": "roads", "minzoom": 8, "filter": ["==", ["get","kind"], "rail"], "paint": { "line-color": "rgb(110,110,110)", "line-width": 1 } },
+  { "id": "minor", "type": "line", "source": "pm", "source-layer": "roads", "minzoom": 11, "filter": ["in", ["get","kind"], ["literal",["minor_road","other"]]], "paint": { "line-color": "rgb(255,255,255)", "line-width": ["interpolate",["linear"],["zoom"],12,1,14,2.5] } },
+  { "id": "major-case", "type": "line", "source": "pm", "source-layer": "roads", "filter": ["==", ["get","kind"], "major_road"], "paint": { "line-color": "rgb(176,140,90)", "line-width": ["interpolate",["linear"],["zoom"],8,1.5,14,5] } },
+  { "id": "major", "type": "line", "source": "pm", "source-layer": "roads", "filter": ["==", ["get","kind"], "major_road"], "paint": { "line-color": "rgb(250,214,140)", "line-width": ["interpolate",["linear"],["zoom"],8,0.8,14,3.5] } },
+  { "id": "motorway", "type": "line", "source": "pm", "source-layer": "roads", "filter": ["==", ["get","kind"], "highway"], "paint": { "line-color": "rgb(226,120,90)", "line-width": ["interpolate",["linear"],["zoom"],6,1,14,5] } },
+  { "id": "places", "type": "symbol", "source": "pm", "source-layer": "places", "filter": ["in", ["get","kind"], ["literal",["locality","neighbourhood"]]],
+    "layout": { "text-field": ["get","name"], "text-font": ["Noto Sans Regular"], "text-size": 11 },
+    "paint": { "text-color": "rgb(30,30,30)", "text-halo-color": "rgb(255,255,255)", "text-halo-width": 1.5 } }
+  ] }

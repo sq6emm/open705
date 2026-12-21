@@ -16,7 +16,8 @@ tx_beacon (the beacon on the wire = the expected AX.25 frame, the TX words, the 
 (a message to me -> the ack frame on the wire); tx_gates (APRS transmit off / TX not enabled / off frequency -> nothing keyed);
 dprs (a D-STAR stream with a header + D-PRS slow data -> D-PRS / D-STAR entries; the firmware's own D-PRS beacon looped back);
 map (a pack made by tools/maps/mkmap.py from tools/maps/test/tiny.osm on the card: the MAP screen against a golden, zoom / pan /
-tap change the view); maps_tool (the pack's format, tiles inflate to 32 KiB, the palette used)."""
+tap change the view); maps_tool (the pack's format, tiles inflate to 32 KiB, the palette used); map_pm (a pack of the fast pipeline's
+writer tools/maps/pmpack.py: 50k index entries, shared blobs, a missing tile, the zoom range held at the pack's)."""
 import json, math, os, random, struct, subprocess, sys, time, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
 sys.path.insert(0, HERE); sys.path.insert(0, EMU); sys.path.insert(0, os.path.join(EMU, "diag"))
@@ -481,6 +482,78 @@ def t_map():
     ok(s.m.call("aprsv_map_z") == z1 - 1, "MULTI -1: zoom %d" % s.m.call("aprsv_map_z"), bad)
     s.m.call("aprsv_action", 0, 8); s.run_for(0.6)
     print("INFO fw-aprs/map: zoom %d -> %d, decodes %d, misses %d, golden %s" % (z0, z1, s.u32("map_decodes"), s.u32("map_misses"), res))
+    return bad
+
+def make_pm_pack(tmp):
+    """a pack written by tools/maps/pmpack.py's PackWriter (the fast pipeline's writer, as tools/maps/mkmap-pm.sh uses it), synthetic
+    tiles: 5 x 5 tiles around my position at zoom 12..14 (water / built-up / green by (x + y) % 3, a dark top row), the centre tile of
+    zoom 13 left out (missing), one tile at zoom 6, and 49152 zoom-11 entries (a band of the sea far from here) sharing ONE blob - the
+    index is 50k entries deep (binary search 16 steps), dedup as in the Europe pack"""
+    import hashlib
+    sys.path.insert(0, os.path.join(ROOT, "tools", "maps"))
+    import mkmap, pmpack
+    out = os.path.join(tmp, "MAP.PAK"); pw = pmpack.PackWriter(out)
+    def put(z, x, y, c):
+        raw = bytes([0xAA]) * 128 + bytes([c << 4 | c]) * (32768 - 128)
+        pw.add(z, x, y, hashlib.sha1(raw).digest(), pmpack.deflate(raw))
+    for z in (12, 13, 14):
+        wx, wy = mkmap.world(float(MY_LAT), float(MY_LON), z); cx, cy = int(wx // 256), int(wy // 256)
+        for x in range(cx - 2, cx + 3):
+            for y in range(cy - 2, cy + 3):
+                if not (z == 13 and (x, y) == (cx, cy)): put(z, x, y, (mkmap.WATER, mkmap.BUILT, mkmap.GREEN)[(x + y) % 3])
+    wx, wy = mkmap.world(float(MY_LAT), float(MY_LON), 6); put(6, int(wx // 256), int(wy // 256), mkmap.GREEN)
+    for x in range(1024):
+        for y in range(1500, 1548): put(11, x, y, mkmap.WATER)
+    pw.close(6, 14)
+    return open(out, "rb").read()
+
+@test
+def t_map_pm():
+    """the MAP screen with a pack of the fast pipeline's writer (make_pm_pack: 50k index entries, shared blobs, a missing tile): it opens
+    inside the pack's zoom range, the knob zooms down to zmin and up to zmax and stops at both (no zoom past the pack), no error,
+    the palette colours of the tiles are on the screen, the missing zoom-13 tile is a miss (drawn as plain land + grid).
+    O705_MAP_PAK=<small pack> runs the same screen on a real pack instead (out/fw_test/aprs_map_pm.png)"""
+    import tempfile
+    sys.path.insert(0, os.path.join(ROOT, "tools", "maps"))
+    import mkmap
+    real = os.environ.get("O705_MAP_PAK")
+    pk = open(real, "rb").read() if real else make_pm_pack(tempfile.mkdtemp())
+    s, p = session(files={"OPEN705/MAPS/MAP.PAK": pk}); bad = []
+    aprs_setup(s)
+    U.key(s, U.K_MPAD, hold=1.0, after=1.0)
+    ok(U.screen(s) == "MAP", "MPAD held: screen %s" % U.screen(s), bad)
+    s.m.call("aprsv_action", 0, 8); s.run_for(0.6)
+    zmin, zmax = pk[16], pk[17]
+    z0 = s.m.call("aprsv_map_z")
+    ok(zmin <= z0 <= zmax, "the map opens at zoom %d, outside the pack's %d..%d" % (z0, zmin, zmax), bad)
+    d_prev = s.u32("map_decodes"); seen = {z0: d_prev}                 # decoded tiles a zoom
+    def step(d):
+        nonlocal d_prev
+        s.m.call("aprsv_knob", d & 0xFFFFFFFF); s.run_for(0.7)
+        z = s.m.call("aprsv_map_z"); n = s.u32("map_decodes")
+        seen[z] = seen.get(z, 0) + n - d_prev; d_prev = n
+        return z
+    for i in range(z0 - zmin + 1): step(-1)                              # down to zmin and one step past it
+    ok(s.m.call("aprsv_map_z") == zmin, "zoom below the pack: %d, want it held at %d" % (s.m.call("aprsv_map_z"), zmin), bad)
+    for i in range(zmax - zmin + 1):                                     # (the last step is past zmax: it must stay at zmax)
+        z = step(1)
+        if z == 14 and not real:
+            g = U.grab(s); cols = {px for row in g[2] for px in row}
+            for c in (mkmap.WATER, mkmap.BUILT, mkmap.GREEN):
+                want = mkmap.RGB[c]
+                ok(any(all(abs(a - b) <= 8 for a, b in zip(px, want)) for px in cols), "zoom 14: palette colour %d %s not on the screen" % (c, want), bad)
+    os.makedirs(OUT, exist_ok=True)
+    U.write_png(os.path.join(OUT, "aprs_map_pm.png"), *U.grab(s))
+    ok(s.m.call("aprsv_map_z") == zmax, "zoom past the pack: %d, want it held at %d" % (s.m.call("aprsv_map_z"), zmax), bad)
+    ok(s.u32("map_errors") == 0, "map errors %d" % s.u32("map_errors"), bad)
+    ok(s.u32("map_decodes") > 0, "no tile decoded", bad)
+    if not real:
+        ok(s.u32("map_misses") > 0, "the missing zoom-13 tile was not a miss", bad)
+        ok(all(seen.get(z, 0) > 0 for z in (6, 12, 13, 14)), "zooms without a decoded tile: %s" % seen, bad)
+    looks = s.u32("map_decodes") + s.u32("map_misses")
+    print("INFO fw-aprs/map_pm: %s, %d entries; decodes %d misses %d errors %d; index reads %d (%.1f a lookup); per zoom %s"
+          % (real or "synthetic", struct.unpack_from("<I", pk, 8)[0], s.u32("map_decodes"), s.u32("map_misses"), s.u32("map_errors"),
+             s.u32("map_reads"), s.u32("map_reads") / max(1, looks), seen))
     return bad
 
 @test

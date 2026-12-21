@@ -100,6 +100,11 @@ are recognised by the id) and acked (`:CALL     :ackNN`). My messages: `{NN}` id
 
 ## 5. Maps: making the pack for your area (one command)
 
+Two makers write the same pack format (5.3): `mkmap.sh` (5.1, pure Python, from a Geofabrik extract; a city and its surroundings) and
+`mkmap-pm.sh` (5.2, the fast pipeline: whole countries / continents in minutes).
+
+### 5.1 A small area from OSM data (mkmap.sh)
+
 1. Download ONE OpenStreetMap extract of your region from Geofabrik, e.g. https://download.geofabrik.de/europe/poland/dolnoslaskie-latest.osm.pbf
    (no tile server is ever used: the OSM Foundation's tile usage policy forbids bulk downloads of tile.openstreetmap.org; the tiles
    are rendered here from the OSM data).
@@ -122,9 +127,46 @@ major roads with a casing, motorways / trunks, railways (z9+), the coastline as 
 from z8, village z11, suburb / hamlet z13; letters folded to A-Z). Limits: multipolygon relations (big lakes, forests drawn as
 relations) and sea areas are not filled; labels may overlap.
 
+### 5.2 Big areas, fast (mkmap-pm.sh)
+
+```
+tools/maps/mkmap-pm.sh                                    # the default: Europe z6-11 + Poland z12-14 -> out/maps/MAP.PAK
+tools/maps/mkmap-pm.sh --region europe:-25,34,45,72:6-11 --region poland:14.07,49.0,24.15,54.84:12-14 [--out out/maps/MAP.PAK]
+```
+
+A region is `NAME:W,S,E,N:ZMIN-ZMAX` (degrees: west, south, east, north; a tile in two regions comes from the later one). Options:
+`--out` / `--work` (paths inside the repository; work default `out/maps/work`), `--renderers N` (default 4), `--pool N` (renderers
+in each, default 32), `--build YYYYMMDD` (a Protomaps build; default the latest), `--keep` (keep the extracts: a second run reuses
+them), `--no-check`. Every step runs in Docker:
+
+1. The latest Protomaps daily planet build (https://build-metadata.protomaps.dev/builds.json; vector tiles made from OSM) is cut per
+   region by `protomaps/go-pmtiles extract` over HTTP range requests: only the bbox and the vector zooms ZMIN-1..ZMAX-1 (tileserver-gl
+   draws a 256 px tile of zoom z from the vector tiles of zoom z - 1). Europe z6-11: 1.4 GB, Poland z12-14: 0.9 GB.
+2. `--renderers` containers of `maptiler/tileserver-gl` draw 256 px PNG tiles in the style `tools/maps/o705-pm.json` (open705's own
+   work, the palette of `mkmap.py`: land, water, built-up, green, minor roads from z12, major roads with a casing, motorways, railways
+   from z9, borders, place names in Noto Sans).
+3. `tools/maps/pmpack.py` (container `tools/maps/Dockerfile.pm`: Python + numpy + Pillow) fetches every tile, maps each pixel to the
+   4-bit palette through a 32768-entry RGB555 lookup table (the nearest palette colour), deflates it and writes the pack. Land-only
+   tiles are left out (as in 5.1); identical tiles (open sea, plain forest) are stored once, their index entries share the blob.
+   The sea is kept (one shared blob + 16 bytes of index a tile), so the coast looks right.
+4. `tools/maps/test/test_pmpack.py --pack` checks the pack with the reading rules of `map.c` (header, the binary search finds every
+   entry, every blob inflates to 32768 bytes, all offsets inside the file, under 4 GiB).
+
+The extracts and the renderer config are deleted at the end. The default run (473,583 tiles) takes about 7.5 minutes on a 32-core PC
+with 4 renderers (about 1,300 tiles a second); the result is about 1.1 GiB, 472,744 tiles of which 349,521 distinct (5.3: the
+radio side). `pmpack.py preview MAP.PAK --at LAT,LON --zoom Z --out x.png` draws 3 x 3 tiles of a pack as the radio shows them. Tests: `tools/maps/test/test_pmpack.py` (unit tests, packer container) and
+`emu/fw/test_fw_aprs.py map_pm` (the MAP screen on a pack of this writer; `O705_MAP_PAK=<small pack>` runs it on a real one).
+
+### 5.3 The pack on the radio
+
 Pack format (`main/firmware/app/map.c`): `"O7MAP1\0\0"`, u32 tiles, u32 index offset, u8 zmin, u8 zmax, u16 256, u32 flags, the 16
 RGB565 palette entries at 32; the index (16 bytes a tile: (z << 24) | x, y, offset, length; sorted); each tile = raw deflate of
-256 x 256 4-bit pixels (32768 bytes). The radio reads it through the RT-core's read-only file call (`api_file_read`, API 0.9 + 20261218),
+256 x 256 4-bit pixels (32768 bytes). Several index entries may point at the same blob (5.2 does that for identical tiles). The
+offsets are u32 and the card is FAT32: a pack must stay under 4 GiB.
+
+Zoom: the map zooms over the pack's zmin..zmax everywhere (6..14 for the default 5.2 pack), and no further. Where the pack has no
+tile at that zoom (outside Poland at z12-14, land-only tiles, outside every region) the tile is drawn as plain land with the tile
+grid; there is no fallback to a scaled-up lower zoom. The markers and the attribution are drawn the same. The radio reads it through the RT-core's read-only file call (`api_file_read`, API 0.9 + 20261218),
 binary-searches the index on the card, inflates with the installer's decoder (`main/installer/inflate.c`, shared) and caches 20
 decoded tiles in the application scratch RAM (`O705_APP_AREA`).
 
@@ -159,3 +201,7 @@ GMSK modem and the DV framing on the main CPU.
 - Map data: (C) OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright). The map screen shows the
   attribution; a pack you make is a Produced Work of the OSM database. The test extract `tools/maps/test/tiny.osm` is made up.
 - osmium-tool (BSL-1.0) runs in the maps container only.
+- The fast pipeline (5.2): the Protomaps basemap builds are vector tiles of OSM data (ODbL; the pack stays a Produced Work with the
+  same attribution on the screen). protomaps/go-pmtiles (BSD-3-Clause) and maptiler/tileserver-gl (BSD-2-Clause) run in their
+  official images only; the labels are drawn with Noto Sans (SIL OFL 1.1) shipped in the tileserver-gl image. The style
+  `tools/maps/o705-pm.json`, `pmpack.py` and `mkmap-pm.sh` are open705's own work (GPL-3).
