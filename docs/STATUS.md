@@ -4016,3 +4016,21 @@ other agent's; this goes into the next image).
   caps, 4 m is safe: Id <= 1.68 A everywhere 60-70.2 MHz, no guard trip (60 MHz 30 % 2.20 W 1.29 A; 64 MHz 25 % 1.74 W 1.68 A; 68 MHz
   50 % 0.97 W 1.52 A; 70.2 MHz 100 % 0.89 W 1.43 A); 50.1 MHz 8.00 W (Po 7.9), 57 MHz 8.07 W (Po 7.8). The cap table is unchanged.
   Note: the firmware reads vin 13.515 V with the owner's supply set to 13.0 V (~+4 %) - relevant for the 15.86 V HI VOLTAGE threshold.
+
+## 2026-12-21 fw 20261221v84: PLL lock recovery after a boot on 50..70 MHz (emulator only)
+
+- Radio bug (v61, v77, v83, sub 2.12): booted with the dial at 50..70 MHz (centred-plan LO 88.95..109 MHz) the receiver went "HELD: PLL
+  not locked within 300 ms" and stayed HELD, also after retunes inside 50..70 MHz; 144 / 432 MHz locked; one visit to HF (7.074 MHz)
+  and 50 / 70 MHz locked from then on.
+- What the HF visit does: FD 15 below 25 MHz powers the LMX2571 down (sub/subfw/op.c tune: R23 0304, R0 1042); the next FD 15 from
+  25 MHz up then runs the FULL restart (RESET R0|2000, the whole start-up set R60..R1, the LO registers, FCAL). A retune while the PLL is
+  up writes only the changed LO registers + R0 0043 (FCAL) - which did not help on the radio. The boot-time first FD 15 is also a full
+  restart (op.started = 0): its PLL words differ from the post-HF restart only in the RESET word (R0 2000 vs 3042) and in timing (the
+  chip enable PC12 rises 200 us before the RESET at the very first start). Root cause NOT proven (no radio access here); suspects:
+  the 200 us after CE / power-up too short for the first RESET + start-up set (registers outside R17..R22 never re-written until the
+  next full restart), or the RESET word. Sub-firmware change left for a radio test.
+- Fix (main firmware, rtcore/rx.c lock_watch): a lock wait that times out (300 ms) now does what the HF visit does - FD 15 on
+  7.074 MHz, FD 15 on the frequency again - logs "rx: PLL not locked within 300 ms at <f> Hz: PLL restart through 7074000 Hz (n of 2)"
+  and waits again; HELD only after 2 restarts (~0.9 s). Counter rx_relocks.
+- Tests: fw-rx boot_4m_relock (new: boots at 50.1 MHz with a model PLL that does not lock on a low-VHF LO until an FD 15 below 25 MHz -
+  RUNNING via the restart; a PLL that never locks is HELD after 2 restarts); hold / retune_burst wait the longer HELD time.

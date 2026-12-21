@@ -426,6 +426,7 @@ def t_retune_burst():
         p.send(F.SET_FREQ, F.freq(430050000 + 100000 * (i + 1))); s.run_for(0.02)
     s.run_for(0.6)
     s.m.uc.hook_del(h); s.m.uc.hook_del(h2)
+    s.run_for(0.6)                                                      # (20261221v84: HELD after the lock wait + 2 PLL restarts, ~0.9 s)
     gap = max(y - x for x, y in zip(ts, ts[1:])) if len(ts) > 1 else 9.9
     import bisect
     rt = max((ta[bisect.bisect_left(ta, x)] - x for x in ts[:-1] if bisect.bisect_left(ta, x) < len(ta)), default=9.9)
@@ -442,13 +443,52 @@ def t_retune_burst():
     return dict(passed=not bad, bad=bad, gap_ms=round(gap * 1000, 1), rt_ms=round(rt * 1000, 1))
 
 
+def vhf_boot_unlock(s, lo_min=85000000, lo_max=110000000):
+    """20261221v84 model of the radio bug (v61..v83, sub 2.12): after power-up the LMX2571 does not lock on a first LO of the low-VHF
+    range (50..70 MHz, LO ~89..109 MHz; 50.1 MHz: LO 88.95 MHz) until the sub-CPU has had one FD 15 below 25 MHz (the HF visit: PLL powered down, then the
+    full restart at the next FD 15 from 25 MHz up)"""
+    b = s.board; h0 = b.sub.handle; st = dict(fresh=True)
+    def handle(f, h0=h0):
+        r = h0(f)
+        if len(f) > 1 and f[0] == 0xFD and f[1] == 0x15 and b.sub.lo:
+            lo = b.sub.lo[-1]
+            if lo == 0: st["fresh"] = False
+            elif st["fresh"] and lo_min <= lo <= lo_max: b.sub.locked = 0
+        return r
+    b.sub.handle = handle
+
+
+@test
+def t_boot_4m_relock():
+    """20261221v84 (radio bug): booted with the dial at 50.1 MHz, the PLL does not lock (model: vhf_boot_unlock) - the lock wait's
+    300 ms timeout restarts the PLL as the HF visit does (FD 15 on 7.074 MHz, FD 15 on 50.1 MHz again), the PLL locks, the receiver
+    reaches RUNNING without HELD; the log names the restart; a PLL that never locks is HELD after the 2 restarts"""
+    s = rxrig.session(stations=((50101000, -97.0),), run=False, after=vhf_boot_unlock); bad = []; b = s.board
+    for n in ("rad_hz", "rad_rx_hz", "rad_tx_hz"): s.m.uc.mem_write(s.syms[n], struct.pack("<I", 50100000))
+    a = rxrig.wait_rx(s); s.run_for(1.5); a = rxrig.app_state(s); log = s.ram_log()
+    ok(a["hz"] == 50100000 and a["rx"] == F.RX_RUNNING and not b.ifdsp.p.get(0x01, 0) & 1, "boot at 50.1 MHz: %s word 01 %08x" % (a, b.ifdsp.p.get(0x01, 0)), bad)
+    ok(s.u32("rx_relocks") >= 1 and s.u32("rx_lock_timeouts") == 0, "relocks %d timeouts %d" % (s.u32("rx_relocks"), s.u32("rx_lock_timeouts")), bad)
+    ok("PLL restart through 7074000 Hz" in log and "HELD: PLL not locked" not in log, "log: %s" % [l for l in log.splitlines() if "PLL" in l][-4:], bad)
+    ok(b.sub.fp_words[-2:] == [7074000, tuning_word(50100000)], "FD 15 words: %s" % b.sub.fp_words[-4:], bad)
+    p = Port(s)
+    b.ext[(0, 4)] = lambda: 0                                           # never locks: 2 restarts, then HELD
+    n0 = s.u32("rx_relocks")
+    st, d, ans = p.call(F.SET_FREQ, F.freq(50300000), t=0.5); s.run_for(1.5); a = rxrig.app_state(s)
+    ok(st == F.OK and a["rx"] == F.RX_HELD and s.u32("rx_relocks") - n0 == 2 and s.u32("rx_lock_timeouts") == 1, "never locked: %s relocks %d timeouts %d" % (a, s.u32("rx_relocks") - n0, s.u32("rx_lock_timeouts")), bad)
+    b.ext[(0, 4)] = lambda: 1 if b.sub.locked else 0
+    s.run_for(0.5); a = rxrig.app_state(s)
+    ok(a["rx"] == F.RX_RUNNING, "lock back: %s" % a, bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, relocks=s.u32("rx_relocks"))
+
+
 @test
 def t_hold():
     """from 25 MHz up the hold (word 01 bit 0) stays while UNLK shows no lock: EV_STATE HELD, S-meter 0; the lock watch takes it
     back when the PLL locks; below 25 MHz UNLK is not looked at"""
     s = rxrig.session(stations=((145501000, -97.0),)); bad = []; p = Port(s); b = s.board
     b.ext[(0, 4)] = lambda: 0                                           # the LMX2571 does not lock
-    st, d, ans = p.call(F.SET_FREQ, F.freq(145500000), t=0.5); s.run_for(0.5)
+    st, d, ans = p.call(F.SET_FREQ, F.freq(145500000), t=0.5); s.run_for(1.2)   # (v84: + 2 PLL restarts)
     a = rxrig.app_state(s)
     ok(st == F.OK and a["rx"] == F.RX_HELD and b.ifdsp.p.get(0x01, 0) & 1 and a["raw"] == 0, "held: %s %s word 01 %08x" % (st, a, b.ifdsp.p.get(0x01, 0)), bad)
     b.ext[(0, 4)] = lambda: 1 if b.sub.locked else 0                    # locks now

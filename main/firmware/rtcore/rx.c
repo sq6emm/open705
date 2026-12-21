@@ -103,6 +103,7 @@ static struct rxset S;
 static struct {
     int on, sq_open, held, muted, tune_ok, caps, state_dirty;
     int lock_pend; uint32_t lock_t0;        /* 20261219: a lock wait in progress (rx_poll's lock_watch finishes it), its start */
+    int relock;                             /* 20261221v84: PLL restarts (HF visit) done in this lock wait */
     uint8_t rx, why, usb_af, sql, att;      /* rx: enum o705_rx */
     uint32_t tune_word, ident[6], boot_bytes, t_meter, starts;
     char err[96], tune_why[72];
@@ -299,11 +300,22 @@ static uint32_t gate_word(void) { return G_BASE | ((R.sq_open && !R.muted) ? G_O
  * state shown in the wait stays RUNNING: the same as the old wait that ended locked a few ms later. */
 #define RX_LOCK_MS 300u
 uint32_t rx_lock_waits, rx_lock_timeouts;  /* (tests) */
+/* 20261221v84 (radio, v61..v83, sub 2.12: booted with the dial at 50..70 MHz the LMX2571 never locked - HELD for minutes, also across
+ * retunes inside 50..70 MHz - until the dial visited HF once; from then on 50 / 70 MHz locked). The HF visit is FD 15 below 25 MHz (the
+ * sub firmware powers the PLL down) and the next FD 15 from 25 MHz up then runs the FULL restart (RESET, the whole start-up set, the LO
+ * registers, FCAL; sub/subfw/op.c tune) instead of only the LO registers + FCAL. Recovery here: a lock wait that times out does the same
+ * - FD 15 on RX_RELOCK_HZ, FD 15 on the frequency again - and waits once more, at most RX_RELOCK_N times, before HELD. */
+#define RX_RELOCK_N 2
+#define RX_RELOCK_HZ 7074000u
+uint32_t rx_relocks;                        /* (tests) */
+static int tune(uint32_t hz);
+static void tune_say(void);
 static void lock_begin(uint32_t hz)
 {
     ifd_lock_reset();
     R.lock_pend = 0;
     if (hz < IFD_F_LOCK || ifd_pll_locked()) { R.held = 0; return; }
+    R.relock = 0;
     R.held = 1; R.lock_pend = 1; R.lock_t0 = ms_now(); rx_lock_waits++;
 }
 static int release(void)
@@ -318,6 +330,14 @@ static void lock_watch(void)
     if (R.lock_pend) {                                                  /* 20261219: the lock wait of the last tune */
         if (ifd_pll_locked()) { R.lock_pend = 0; R.held = 0; if (gate(G_BASE) == IFD_OK) (void)gate(gate_word()); set_rx(O705_RX_RUNNING); return; }
         if (ms_now() - R.lock_t0 < RX_LOCK_MS) return;
+        if (R.relock < RX_RELOCK_N && S.hz >= IFD_F_LOCK) {            /* 20261221v84: the HF visit, then wait again */
+            R.relock++; rx_relocks++;
+            log_printf("rx: PLL not locked within %u ms at %u Hz: PLL restart through %u Hz (%d of %d)", RX_LOCK_MS, S.hz, RX_RELOCK_HZ, R.relock, RX_RELOCK_N);
+            tune(RX_RELOCK_HZ); tune(S.hz);
+            if (!R.tune_ok) tune_say();
+            ifd_lock_reset(); R.lock_t0 = ms_now();
+            return;
+        }
         R.lock_pend = 0; rx_lock_timeouts++; set_rx(O705_RX_HELD);
         log_printf("rx: HELD: PLL not locked within %u ms at %u Hz", RX_LOCK_MS, S.hz);
         return;
