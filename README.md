@@ -54,13 +54,17 @@ It also has digital-mode decoders on board, a touch UI, WLAN, USB and Bluetooth.
 
 Download a release (see [Releases](../../releases)): `open705_<tag>_<version>.zip`.
 
-- **From stock ICOM firmware 1.40 / 1.41:** use package A `OPEN705_<version>.dat` with ICOM's own
-  *SD Card > Firmware Update*. Step by step: [`docs/TESTER_README.txt`](docs/TESTER_README.txt).
+- **From stock ICOM firmware 1.40 / 1.41** (since v0.5 in two steps, with two files and one ICOM update): copy the
+  content of the release folder `sdcard/` to the card (J radio: `sdcard_JA/`). This puts `recovery.dat` (package B)
+  in the root and `IC-705/OPEN705_<version>_EU.dat` (package A). Then run ICOM's own *SD Card > Firmware Update* with
+  `OPEN705_<version>_EU`. Package A writes the bootloader and a small step-1 installer, and the bootloader then
+  installs `recovery.dat` by itself. Up to v0.4, package A was `OPEN705_<version>.dat`, in one step. Step by step:
+  [`docs/TESTER_README.txt`](docs/TESTER_README.txt), [`docs/INSTALL_FROM_ICOM.md`](docs/INSTALL_FROM_ICOM.md).
 - **A radio already running open705:** use package B `OPEN705_<version>_UPD.dat`. Copy it to the card root as
-  `recovery.dat`, then choose bootloader menu item 2. Package B installs only over the bootloader it carries (v0.4:
-  bootloader 0.6). Package B refuses an older bootloader before it writes anything. If the radio has an older
+  `recovery.dat`, then choose bootloader menu item 2. Package B installs only over the bootloader it carries (v0.5:
+  bootloader 0.7). Package B refuses an older bootloader before it writes anything. If the radio has an older
   bootloader, update it first with `blupdate` (see [`docs/BOOTLOADER.md`](docs/BOOTLOADER.md)), or use
-  `OPEN705_<version>_UPD_WITH_BL06.dat` with the token file. The release notes explain both.
+  `OPEN705_<version>_UPD_WITH_BL07.dat` with the token file. The release notes explain both.
 - **Back to ICOM:** put ICOM's official `705E141.dat` on the card as `recovery.dat` and choose bootloader menu item 3
   "Restore ICOM". Full walk-through, from open705 to ICOM 1.41 and back: [`docs/INSTALL_FROM_ICOM.md`](docs/INSTALL_FROM_ICOM.md).
 

@@ -1,5 +1,6 @@
 # open705 release installer (firmware-main role). Built by tools/build_release.sh (Docker, svc705-tools image):
-#   make -C main/installer B=../../build/inst BUNDLE=../../build/inst/bundle.bin INST_VERSION=<YYYYMMDDvNN> BUILD_ID=<id>
+#   make -C main/installer B=../../build/inst BUNDLE=../../build/inst/bundle.bin INST_VERSION=<YYYYMMDDvNN> BUILD_ID=<id> [STAGE1=1]
+# STAGE1=1: the step-1 installer of the two-step install (package A; bundle = BOOTLDR + NOTICE, PKG_F_STAGE1; main.c stage1())
 # Shared sources compiled unchanged: main/bootloader/core/{util,sdhi,diskio,sha256,flash}.c + main/bootloader/core/fatfs (the bootloader's own files),
 # main/drivers/{subcpu,subprog,subprog_hal_rza1}.c (sub-CPU link + updater), main/probes/common/lcd.c, main/firmware/start.S (TX_BUILD=0),
 # main/firmware/rtcore/prshim.c (probe runtime for lcd.c / subcpu.c).
@@ -15,7 +16,7 @@ VPATH := . ../bootloader/core ../bootloader/core/fatfs ../drivers ../probes/comm
 CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns \
           -ffunction-sections -fdata-sections -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
           -I. -I../drivers -I../bootloader/core/include -I../bootloader/core -I../bootloader/core/usb -I../probes/common -DTX_BUILD=0 \
-          -DINST_VERSION='"$(INST_VERSION)"' -DINST_BUILD_ID='"$(BUILD_ID)"'
+          -DINST_VERSION='"$(INST_VERSION)"' -DINST_BUILD_ID='"$(BUILD_ID)"' $(if $(filter 1,$(STAGE1)),-DINST_STAGE1)
 all: $(B)/inst.bin
 $(B)/%.o: %.c $(wildcard *.h ../drivers/*.h)
 	@mkdir -p $(B)

@@ -67,7 +67,8 @@ static int accepted_sane(const uint8_t *b, uint32_t blen)
 {
     const struct pkg_hdr *h = (const struct pkg_hdr *)b;
     int seen[5] = { 0 };
-    if (blen < PKG_HDR_LEN || h->nparts < 3 || h->nparts > PKG_MAXPART) return 0;
+    int st1 = (h->flags & PKG_F_STAGE1) != 0;                     /* step-1 bundle: 2..6 parts, BOOTLDR required */
+    if (blen < PKG_HDR_LEN || h->nparts < (st1 ? 2u : 3u) || h->nparts > PKG_MAXPART) return 0;
     if (!memchr(h->version, 0, sizeof h->version) || !memchr(h->model, 0, sizeof h->model)) return 0;
     for (uint32_t i = 0; i < h->nparts; i++) {
         const struct pkg_part *q = &h->part[i];
@@ -76,7 +77,7 @@ static int accepted_sane(const uint8_t *b, uint32_t blen)
         if ((q->type & PKG_T_COMP) && t != PKG_FWMAIN && t != PKG_SUBAPP && t != PKG_BOOTLOADER) return 0;   /* (BOOTLDR compressed since 20261217v01: package B within ICOM_AUX_LEN) */
         if (t >= 1 && t <= 4 && seen[t]++) return 0;
     }
-    return seen[1] && seen[2] && seen[3];
+    return seen[1] && (st1 || (seen[2] && seen[3]));
 }
 
 static void t_pkg_crafted(void)
@@ -576,6 +577,120 @@ static void t_sub(void)
           && !restore_token_ok(0, 5), "not the token");
 }
 
+
+/* ------------------------------------------------------------------ two-step install (docs/RELEASE_PACKAGES.md "Two-step install"):
+ * the step-1 bundle (PKG_F_STAGE1: bootloader + notice only) and stage2_check(), the step-1 installer's test of the full package B
+ * it finds on the card before it gives firmware-main up */
+static uint8_t *make_stage1_bundle(uint32_t *blen, int with_bl)
+{
+    uint32_t blen0; uint8_t *full = make_bundle(&blen0);          /* the BOOTLDR part of the full bundle, byte for byte */
+    const struct pkg_part *fb = &((const struct pkg_hdr *)full)->part[0];
+    uint32_t nlen = 16, total = PKG_HDR_LEN + ((fb->len + 15) & ~15u) + nlen;
+    uint8_t *b = calloc(1, total);
+    struct pkg_hdr *h = (struct pkg_hdr *)b;
+    memcpy(h->magic, PKG_MAGIC, 8); h->hdr_len = PKG_HDR_LEN; h->nparts = 2; h->flags = PKG_F_STAGE1;
+    strcpy(h->version, "20261221v85"); strcpy(h->model, "IC-705"); memcpy(h->model_key, "JEBA88IP1BQAY3AV", 16); h->bl_min = 0x200;
+    h->part[0] = *fb; h->part[0].off = PKG_HDR_LEN;
+    if (!with_bl) h->part[0].type = 9;
+    memcpy(b + PKG_HDR_LEN, full + fb->off, fb->len);
+    strcpy(h->part[1].name, "NOTICE"); h->part[1].type = PKG_NOTICE; h->part[1].off = PKG_HDR_LEN + ((fb->len + 15) & ~15u); h->part[1].len = nlen;
+    memset(b + h->part[1].off, 'n', nlen);
+    seal_part(b, total, 0); seal_part(b, total, 1); seal_hdr(b);
+    free(full);
+    *blen = total;
+    return b;
+}
+static void seal_fwm(uint8_t *f, uint32_t flen)               /* payload length, CRC-32, SHA-256 and header CRC of a .fwm (tools/fwmpack.py) */
+{
+    sha256_t c; uint32_t len = flen - 256;
+    put32(f + 56, len); put32(f + 60, crc32_upd(0, f + 256, len));
+    sha256_init(&c); sha256_update(&c, f + 256, len); sha256_final(&c, f + 64);
+    put32(f + 252, crc32_upd(0, f, 252));
+}
+/* a full package B: .fwm header, installer "code" (with a stray magic text, as the real installer has), the full bundle 16-aligned */
+static uint8_t *make_stage2(uint32_t *flen, const uint8_t *bundle, uint32_t bun_len, uint32_t *bundle_off)
+{
+    uint32_t code = 0x130, len = code + bun_len, total = 256 + len;
+    uint8_t *f = calloc(1, total);
+    memcpy(f, "O705FWM1", 8); put32(f + 8, 1); strcpy((char *)f + 16, "OPEN705 20261221v85 installer");
+    put32(f + 48, 0x20100000u); put32(f + 52, 0x20100000u);
+    for (uint32_t i = 0; i < code; i++) f[256 + i] = (uint8_t)(i * 13 + 1);
+    memcpy(f + 256 + 0x21, PKG_MAGIC, 8);                          /* not 16-aligned, no header: must be skipped */
+    memcpy(f + 256 + code, bundle, bun_len);
+    seal_fwm(f, total);
+    *flen = total; *bundle_off = code;
+    return f;
+}
+static void t_stage1(void)
+{
+    uint32_t blen, slen, flen, boff, n;
+    uint8_t *full = make_bundle(&blen), *s1 = make_stage1_bundle(&slen, 1), *b, *f, *v;
+    const struct pkg_part *mybl = &((const struct pkg_hdr *)s1)->part[0];
+    struct stage2_info si;
+    const char *r;
+    static const uint8_t key_e[16] = "JEBA88IP1BQAY3AV", key_j[16] = "Q70RBTXTFUZ0LTF2";
+    /* the step-1 bundle */
+    r = pkg_check(s1, slen); CHECK(r == 0, "valid step-1 bundle refused: %s", r ? r : "");
+    b = dup_exact(s1, slen); ((struct pkg_hdr *)b)->flags = 0; seal_hdr(b);
+    CHECK(pkg_check(b, slen) != 0, "a bundle without FWMAIN / SUBAPP accepted without the step-1 flag"); free(b);
+    v = make_stage1_bundle(&n, 0); CHECK(pkg_check(v, n) != 0, "step-1 bundle without BOOTLDR accepted"); free(v);
+    b = dup_exact(s1, slen); ((struct pkg_hdr *)b)->nparts = 1; seal_hdr(b);
+    CHECK(pkg_check(b, slen) != 0, "step-1 bundle with 1 part accepted"); free(b);
+    r = pkg_check(full, blen); CHECK(r == 0, "the full bundle refused: %s", r ? r : "");
+    b = dup_exact(full, blen); ((struct pkg_hdr *)b)->flags = PKG_F_STAGE1; seal_hdr(b);
+    CHECK(pkg_check(b, blen) == 0, "a step-1 flagged bundle with all parts refused (only BOOTLDR is required)"); free(b);
+    /* stage2_check: the full package B found on the card */
+    f = make_stage2(&flen, full, blen, &boff);
+    memset(&si, 0, sizeof si);
+    r = stage2_check(f, flen, key_e, mybl, &si);
+    CHECK(r == 0, "valid step-2 file refused: %s", r ? r : "");
+    CHECK(si.bundle_off == boff && si.payload_len == flen - 256 && !strcmp(si.version, "20261213v15") && !strcmp(si.fwm_version, "OPEN705 20261221v85 installer"),
+          "stage2 info: bundle at %x (want %x), payload %u, version '%s', fwm '%s'", si.bundle_off, boff, si.payload_len, si.version, si.fwm_version);
+    CHECK(stage2_check(f, flen, key_j, mybl, &si) != 0, "step-2 file of the other family (model key) accepted");
+#define S2(desc, edit, reseal) do { uint8_t *g = dup_exact(f, flen); uint32_t gl = flen; edit; if (reseal) seal_fwm(g, gl); \
+        r = stage2_check(g, gl, key_e, mybl, &si); CHECK(r != 0, "step-2 '%s' accepted", desc); free(g); } while (0)
+    S2("payload byte (not re-sealed)", g[256 + 5] ^= 1, 0);
+    S2("payload SHA-256", (g[64] ^= 1, put32(g + 252, crc32_upd(0, g, 252))), 0);
+    S2("header CRC", g[252] ^= 1, 0);
+    S2("magic", g[0] = 'X', 1);
+    S2("header version 2", put32(g + 8, 2), 1);
+    S2("flags", put32(g + 12, 1), 1);
+    S2("load address", put32(g + 48, 0x20200000u), 1);
+    S2("entry address", put32(g + 52, 0x20100004u), 1);
+    S2("file cut (length word)", gl = flen - 16, 0);
+    S2("file cut and re-sealed inside the bundle", gl = 256 + boff + 100, 1);
+    S2("no bundle (magic)", g[256 + boff] = 'X', 1);
+    S2("bundle damaged (part byte)", g[256 + boff + ((struct pkg_hdr *)full)->part[1].off] ^= 1, 1);
+    S2("bundle is a step-1 bundle", (((struct pkg_hdr *)(g + 256 + boff))->flags = PKG_F_STAGE1, seal_hdr(g + 256 + boff)), 1);
+    S2("another bootloader part", (g[256 + boff + ((struct pkg_hdr *)full)->part[0].off] ^= 1, seal_part(g + 256 + boff, blen, 0), seal_hdr(g + 256 + boff)), 1);
+    S2("another model key in the bundle", (((struct pkg_hdr *)(g + 256 + boff))->model_key[0] = 'Q', seal_hdr(g + 256 + boff)), 1);
+#undef S2
+    CHECK(stage2_check(f, 200, key_e, mybl, &si) != 0, "step-2 file shorter than a header accepted");
+    CHECK(stage2_check(f, STAGE2_MAX + 1, key_e, mybl, &si) != 0, "step-2 file over STAGE2_MAX accepted");
+    /* fuzz: mutated (and mostly re-sealed) step-2 files are refused, or accepted with the bundle inside the file */
+    {
+        int acc = 0, bad = 0;
+        for (int it = 0; it < 20000; it++) {
+            uint32_t gl = flen; uint8_t *g;
+            if ((rnd() & 7) == 0) gl = rnd() % (flen + 1);
+            g = malloc(gl ? gl : 1); memcpy(g, f, gl);
+            for (int k = 0, nm = 1 + (int)(rnd() % 6); k < nm && gl; k++) {
+                uint32_t pos = (rnd() & 1) ? rnd() % (gl < 256 ? gl : 256) : rnd() % gl;
+                g[pos] ^= (uint8_t)(1u << (rnd() % 8));
+            }
+            if (gl >= 256 && (rnd() % 3)) seal_fwm(g, gl);
+            if (!stage2_check(g, gl, key_e, mybl, &si)) {
+                acc++;
+                if (si.bundle_off % 16 || (uint64_t)256 + si.bundle_off + PKG_HDR_LEN > gl || si.payload_len != gl - 256) bad++;
+            }
+            free(g);
+        }
+        CHECK(bad == 0, "stage2 fuzz: %d accepted files with the bundle outside", bad);
+        printf("stage2 fuzz: 20000 iterations, %d accepted (all within bounds)\n", acc);
+    }
+    free(f); free(full); free(s1);
+}
+
 int main(int argc, char **argv)
 {
     uint32_t slen; uint8_t *syn = make_bundle(&slen);
@@ -584,6 +699,7 @@ int main(int argc, char **argv)
     t_decide();
     t_loop();
     t_pkg_crafted();
+    t_stage1();
     t_lzss();
     t_inflate();
     t_pkg_fuzz(syn, slen, 200000);

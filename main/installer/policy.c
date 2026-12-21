@@ -15,7 +15,8 @@ const char *pkg_check(const uint8_t *b, uint32_t blen)
     uint32_t t;
     if (!b || blen < PKG_HDR_LEN) return "bundle shorter than its header";
     memcpy(&h, b, sizeof h);
-    if (memcmp(h.magic, PKG_MAGIC, 8) || h.hdr_len != PKG_HDR_LEN || h.nparts < 3 || h.nparts > PKG_MAXPART) return "package header damaged";
+    int st1 = (h.flags & PKG_F_STAGE1) != 0;          /* step-1 bundle (two-step install): BOOTLDR (+ NOTICE) only */
+    if (memcmp(h.magic, PKG_MAGIC, 8) || h.hdr_len != PKG_HDR_LEN || h.nparts < (st1 ? 2u : 3u) || h.nparts > PKG_MAXPART) return "package header damaged";
     want = h.hcrc; h.hcrc = 0;
     if (crc32_upd(0, &h, sizeof h) != want) return "package header CRC";
     if (!has_nul(h.version, sizeof h.version) || !has_nul(h.model, sizeof h.model)) return "package header texts";
@@ -36,7 +37,7 @@ const char *pkg_check(const uint8_t *b, uint32_t blen)
         }
         if (t >= PKG_BOOTLOADER && t <= PKG_NOTICE && seen[t]++) return "part table: a part twice";
     }
-    if (!seen[PKG_BOOTLOADER] || !seen[PKG_FWMAIN] || !seen[PKG_SUBAPP]) return "package incomplete";
+    if (!seen[PKG_BOOTLOADER] || (!st1 && (!seen[PKG_FWMAIN] || !seen[PKG_SUBAPP]))) return "package incomplete";
     for (uint32_t i = 0; i < h.nparts; i++) {
         const struct pkg_part *q = &h.part[i];
         uint8_t d[32]; sha256_t c;
@@ -45,6 +46,48 @@ const char *pkg_check(const uint8_t *b, uint32_t blen)
         if (memcmp(d, q->sha, 32)) return "a part of the package is damaged";
     }
     return 0;
+}
+
+/* two-step install: the full package B the step-1 installer found on the card (policy.h) */
+static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+const char *stage2_check(const uint8_t *f, uint32_t flen, const uint8_t model_key[16], const struct pkg_part *bl, struct stage2_info *out)
+{
+    uint32_t len, k;
+    const uint8_t *pay;
+    uint8_t d[32]; sha256_t c;
+    if (!f || flen < 256u + PKG_HDR_LEN) return "file too short for a package B";
+    if (flen > STAGE2_MAX) return "file larger than the step-1 installer reads";
+    if (memcmp(f, "O705FWM1", 8)) return "not an open705 firmware-main package (O705FWM1)";
+    if (crc32_upd(0, f, 252) != rd32(f + 252) || rd32(f + 8) != 1u || rd32(f + 12) != 0u) return "package header CRC / version / flags";
+    if (!has_nul((const char *)f + 16, 32)) return "package header version text";
+    len = rd32(f + 56);
+    if (len != flen - 256u) return "payload length differs from the file length";
+    if (rd32(f + 48) != STAGE2_LOAD || rd32(f + 52) != STAGE2_LOAD) return "not an installer (load / entry address)";
+    pay = f + 256;
+    if (crc32_upd(0, pay, len) != rd32(f + 60)) return "payload CRC-32";
+    sha256_init(&c); sha256_update(&c, pay, len); sha256_final(&c, d);
+    if (memcmp(d, f + 64, 32)) return "payload SHA-256";
+    for (k = 0; len - k >= PKG_HDR_LEN; k += 16) {             /* the bundle: the first 16-aligned header that passes pkg_check */
+        struct pkg_hdr h;
+        if (memcmp(pay + k, PKG_MAGIC, 8) || pkg_check(pay + k, len - k)) continue;
+        memcpy(&h, pay + k, sizeof h);
+        if (h.flags & PKG_F_STAGE1) return "the file is a step-1 installer, not the full package B";
+        if (memcmp(h.model_key, model_key, 16)) return "package B is for another radio model (model key)";
+        for (uint32_t i = 0; i < h.nparts; i++) {
+            const struct pkg_part *q = &h.part[i];
+            if ((q->type & ~PKG_T_COMP) != PKG_BOOTLOADER) continue;
+            if (q->type != bl->type || q->len != bl->len || q->crc != bl->crc || memcmp(q->sha, bl->sha, 32) || q->arg0 != bl->arg0)
+                return "package B carries another bootloader than the one in flash";
+            if (out) {
+                out->payload_len = len; out->bundle_off = k;
+                memcpy(out->version, h.version, 32);
+                memcpy(out->fwm_version, f + 16, 32); out->fwm_version[32] = 0;
+            }
+            return 0;
+        }
+        return "package B has no bootloader part";                 /* (pkg_check requires one: not reached) */
+    }
+    return "no package bundle in the file";
 }
 
 uint32_t lzss_dec(uint8_t *dst, uint32_t osz, const uint8_t *src, uint32_t csz, uint32_t *used)

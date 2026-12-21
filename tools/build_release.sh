@@ -17,11 +17,11 @@
 #   inputs/705E140.dat  OPTIONAL: the official ICOM file; when present the EU packages are also checked against it and
 #                       scanned for ICOM bytes (tools/mkrelease.py check). The format bytes come from tools/icom_format.py.
 # Outputs in out/release/<ver>/:
-#   OPEN705_<ver>_EU.dat   package A for a STOCK radio with ICOM's E firmware (version screen ...-E00), ICOM's own SD update
-#   OPEN705_<ver>_JA.dat   package A for a STOCK radio with ICOM's J firmware (version screen ...-J00)
-#   OPEN705_<ver>_UPD.dat               package B for a radio running open705 with the E-keyed bootloader (card root, recovery.dat)
+#   OPEN705_<ver>_EU.dat   package A (step 1 of the two-step install: bootloader + step-1 installer) for a STOCK radio with ICOM's E firmware
+#   OPEN705_<ver>_JA.dat   package A (step 1) for a STOCK radio with ICOM's J firmware (version screen ...-J00)
+#   OPEN705_<ver>_UPD.dat               package B (the full installer): step 2 after package A, or alone on a radio running open705 (E bootloader)
 #   OPEN705_<ver>_JA_UPD.dat            package B for a radio running open705 with the J-keyed bootloader
-#   sdcard/recovery.dat, sdcard_JA/recovery.dat   = the package B of each family under the name the bootloader looks for
+#   sdcard/, sdcard_JA/    the card of each family: recovery.dat (= package B) + IC-705/<package A>; copy the content to the card
 #   OPEN705_BOOTLOADER_<x.y>_<id>.bin / ..._JA.bin   the bootloader region images (blupdate)
 #   MD5SUMS SHA256SUMS manifest.json (EU) manifest_JA.json NOTICE.txt LICENSE-GPL-3.txt README.txt
 set -e
@@ -53,25 +53,32 @@ BLVER=$(dd if="$BLI" bs=1 skip=1056 count=32 2>/dev/null | tr -d '\000')        
 BLID=${BLVER##* }; BLXY=$(echo "$BLVER" | cut -d' ' -f2)
 BLXX=$(echo "$BLXY" | tr -d .); [ ${#BLXX} -lt 2 ] && BLXX=0$BLXX
 
-# one family: bootloader (EU = the input image, JA = the same build re-keyed), bundle, installer, packages A + B (+ variant)
+# one family: bootloader (EU = the input image, JA = the same build re-keyed), bundles, installers, packages A + B (+ variant)
 #   $1 region; sets the file names below
+# Two-step install (since v0.5, docs/RELEASE_PACKAGES.md "Two-step install"): package A carries the bootloader + the STEP-1
+# installer (STAGE1=1, bundle1 = BOOTLDR + NOTICE); package B (the full installer) is step 2, from the card as \recovery.dat.
 region() {
-    R=$1; RB="$B/$R"; mkdir -p "$RB"
+    R=$1; RB="$B/$R"; mkdir -p "$RB" "$RB/s1"
     if [ "$R" = EU ]; then SFX=""; BLR="$BLI"
     else SFX="_$R"; BLR="$RB/bootloader.bin"
          scripts/dk.sh rel-rekey python3 -I tools/blrekey.py "$BLI" "$BLR" "$R" > "$RB/rekey.log" 2>&1 || { cat "$RB/rekey.log"; exit 1; }
     fi
     scripts/dk.sh rel-bundle python3 -I tools/mkrelease.py bundle "$VER" "$FWM" "$BLR" "$SUB" "$SUBV" "$RB/bundle.bin" $BLA
     scripts/dk.sh rel-inst sh -c "make -s -C main/installer B=../../$RB BUNDLE=../../$RB/bundle.bin INST_VERSION=$VER BUILD_ID=$ID" > "$RB/inst_build.log" 2>&1 || { cat "$RB/inst_build.log"; exit 1; }
+    scripts/dk.sh rel-bundle1 python3 -I tools/mkrelease.py bundle1 "$VER" "$BLR" "$RB/s1/bundle.bin"
+    scripts/dk.sh rel-inst1 sh -c "make -s -C main/installer B=../../$RB/s1 BUNDLE=../../$RB/s1/bundle.bin INST_VERSION=$VER BUILD_ID=$ID STAGE1=1" > "$RB/s1/inst_build.log" 2>&1 || { cat "$RB/s1/inst_build.log"; exit 1; }
     # pack: EU with ICOM's file mkrelease.py (format checked against it + ICOM match scan), otherwise tools/relpack.py (same bytes)
-    if [ "$R" = EU ] && [ "$REF" != - ]; then PK="tools/mkrelease.py pack $VER $RB/inst.bin $RB/bundle.bin $REF $RB/out"
-    else PK="tools/relpack.py $VER $RB/inst.bin $RB/bundle.bin $RB/out --region $R"; fi
+    if [ "$R" = EU ] && [ "$REF" != - ]; then PK="tools/mkrelease.py pack $VER $RB/inst.bin $RB/bundle.bin $RB/s1/inst.bin $RB/s1/bundle.bin $REF $RB/out"
+    else PK="tools/relpack.py $VER $RB/inst.bin $RB/bundle.bin $RB/s1/inst.bin $RB/s1/bundle.bin $RB/out --region $R"; fi
     scripts/dk.sh rel-pack python3 -I $PK $BLA > "$RB/pack.log" 2>&1 || { cat "$RB/pack.log"; exit 1; }
     AN="OPEN705_${VER}_${R}"                                         # ICOM's updater lists only names of <= 23 characters (+ .dat):
     [ ${#AN} -le 23 ] || { echo "package A name $AN is longer than the 23 characters ICOM's file list shows"; exit 2; }   # (docs/RELEASE_PACKAGES.md "File names")
     cp "$RB/out/OPEN705_$VER.dat" "$OUT/$AN.dat"
     cp "$RB/out/OPEN705_${VER}_UPD.dat" "$OUT/OPEN705_${VER}${SFX}_UPD.dat"
-    mkdir -p "$OUT/sdcard$SFX"; cp "$RB/out/OPEN705_${VER}_UPD.dat" "$OUT/sdcard$SFX/recovery.dat"
+    # the card as the two-step install wants it: copy the CONTENT of sdcard$SFX/ to the card, then ICOM's SD update once
+    mkdir -p "$OUT/sdcard$SFX/IC-705"
+    cp "$RB/out/OPEN705_${VER}_UPD.dat" "$OUT/sdcard$SFX/recovery.dat"
+    cp "$OUT/$AN.dat" "$OUT/sdcard$SFX/IC-705/$AN.dat"
     cp "$RB/out/manifest.json" "$OUT/manifest$SFX.json"; cp "$RB/out/NOTICE.txt" "$OUT/NOTICE.txt"
     cp "$BLR" "$OUT/OPEN705_BOOTLOADER_${BLXY}_${BLID}$SFX.bin"            # the image for `blupdate` (owner order: blupdate first)
     # second package B (BL_VARIANT=1): the same parts, flag "bootloader update allowed" ON - for the installer path with the token
@@ -79,8 +86,8 @@ region() {
         V="$RB/blvar"; mkdir -p "$V/out"
         scripts/dk.sh rel-vbundle python3 -I tools/mkrelease.py bundle "$VER" "$FWM" "$BLR" "$SUB" "$SUBV" "$V/bundle.bin" --allow-bl-update
         scripts/dk.sh rel-vinst sh -c "make -s -C main/installer B=../../$V BUNDLE=../../$V/bundle.bin INST_VERSION=$VER BUILD_ID=$ID" > "$V/inst_build.log" 2>&1 || { cat "$V/inst_build.log"; exit 1; }
-        if [ "$R" = EU ] && [ "$REF" != - ]; then PK="tools/mkrelease.py pack $VER $V/inst.bin $V/bundle.bin $REF $V/out"
-        else PK="tools/relpack.py $VER $V/inst.bin $V/bundle.bin $V/out --region $R"; fi
+        if [ "$R" = EU ] && [ "$REF" != - ]; then PK="tools/mkrelease.py pack $VER $V/inst.bin $V/bundle.bin $RB/s1/inst.bin $RB/s1/bundle.bin $REF $V/out"
+        else PK="tools/relpack.py $VER $V/inst.bin $V/bundle.bin $RB/s1/inst.bin $RB/s1/bundle.bin $V/out --region $R"; fi
         scripts/dk.sh rel-vpack python3 -I $PK --allow-bl-update > "$V/pack.log" 2>&1 || { cat "$V/pack.log"; exit 1; }
         cp "$V/out/OPEN705_${VER}_UPD.dat" "$OUT/OPEN705_${VER}${SFX}_UPD_WITH_BL${BLXX}.dat"
     fi
@@ -115,11 +122,15 @@ for R in $REGIONS; do
 
 ==================== family $FAM ====================
 $A      md5 $(md5of "$OUT/$A")
-   For a radio of this family that still runs ICOM's firmware 1.40 or 1.41. Install it exactly like an official ICOM update
-   (card folder IC-705, MENU > SET > SD Card > Firmware Update, choose OPEN705_..._${R}, HOLD the YES button).
-   ICOM's updater writes the bootloader $BLXY itself; then the radio restarts into the
-   open705 installer, which puts in the sub-CPU firmware and the product firmware by itself (about 1-2 minutes,
-   LED blinking fast: do not switch off) and restarts into open705.
+   For a radio of this family that still runs ICOM's firmware 1.40 or 1.41. TWO FILES, ONE ICOM UPDATE:
+   (1) copy the CONTENT of the folder sdcard$SFX/ to the card (FAT32): it puts  recovery.dat  (= $BB, package B)
+       into the card root and  IC-705/$A  (this package A) into the folder IC-705;
+   (2) MENU > SET > SD Card > Firmware Update, choose OPEN705_${VER}_${R}, HOLD the YES button.
+   ICOM's updater writes the bootloader $BLXY and the small step-1 installer; the radio restarts into it. It checks
+   recovery.dat (package B) completely and hands over to the bootloader, which installs it by itself; package B's installer
+   then puts in the sub-CPU firmware and the product firmware (about 1-2 minutes, LED blinking fast: do not switch off)
+   and restarts into open705. Package A alone (no recovery.dat) is safe: the step-1 installer stops in the bootloader menu;
+   copy recovery.dat then and choose 2 Install open705.
 EOF
     if [ "$R" = JA ]; then cat <<EOF
    J FAMILY - READ docs/INSTALL_FROM_ICOM.md "Japanese radios" FIRST. ICOM's J firmware never re-installs the sub-CPU

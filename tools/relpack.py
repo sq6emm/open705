@@ -1,33 +1,28 @@
 #!/usr/bin/env python3
 """`mkrelease.py pack` WITHOUT ICOM's file (CI, owner 2026-12-17): the container's format bytes come from tools/icom_format.py.
 Same packages as `mkrelease.py pack` byte for byte; it only cannot run the ICOM match scan (that needs ICOM's file:
-run `mkrelease.py check A.dat B.dat 705E140.dat` where it exists). mkrelease.py itself stays unchanged: it is one of
-the sources hashed into the installer's build id (tools/build_release.sh), so editing it would change every package.
+run `mkrelease.py check A.dat B.dat 705E140.dat` where it exists).
+
+Two-step install (since v0.5, docs/RELEASE_PACKAGES.md "Two-step install"): package A = bootloader + the step-1 installer
+(<inst1.bin>, bundle <bundle1.bin> with PKG_F_STAGE1); package B = the full installer (<inst.bin>, <bundle.bin>), from the card.
 
 --region JA (docs/REGIONS.md): package A for ICOM's Japanese firmware family - the J header fields of tools/icom_format.py
-(version text 'J', no sub-CPU text). The bundle must already carry the J-keyed bootloader (tools/blrekey.py): its ID block
+(version text 'J', no sub-CPU text). The bundles must already carry the J-keyed bootloader (tools/blrekey.py): its ID block
 must be the family's, which is checked here. Default --region EU.
 
-    python3 tools/relpack.py <ver> <inst.bin> <bundle.bin> <outdir> [--allow-bl-update] [--region EU|JA]
+    python3 tools/relpack.py <ver> <inst.bin> <bundle.bin> <inst1.bin> <bundle1.bin> <outdir> [--allow-bl-update] [--region EU|JA]
 """
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import mkrelease as M, fwmpack, icom_format as F
+import mkrelease as M, icom_format as F
 
 
-def pack(ver, inst_path, bundle_path, outdir, allow_bl_update=False, region="EU"):
+def pack(ver, inst_path, bundle_path, inst1_path, bundle1_path, outdir, allow_bl_update=False, region="EU"):
     fam = F.FAMILY[region]
-    inst, bundle = open(inst_path, "rb").read(), open(bundle_path, "rb").read()
-    b = M.parse_bundle(bundle); M.bundle_rules(b, allow_bl_update)
-    if b["version"] != ver: raise SystemExit("bundle version %s != %s" % (b["version"], ver))
-    if inst.find(bundle) < 0: raise SystemExit("the installer image does not carry this bundle")
+    rd = lambda p: open(p, "rb").read()
+    b, body, pkg_b, pkg_s = M.build_ab(ver, rd(inst_path), rd(bundle_path), rd(inst1_path), rd(bundle1_path), allow_bl_update)
     if b["model_key"] != fam["id_hdr"][:16]:
         raise SystemExit("bundle model key %r is not the %s family's %r (tools/blrekey.py)" % (b["model_key"], region, fam["id_hdr"][:16]))
-    pkg_b = fwmpack.pack(inst, "OPEN705 %s installer" % ver)
-    fwmpack.check(pkg_b)
-    M.size_rule(len(pkg_b))
-    region_img = b["parts"][M.T_BOOTLOADER]["data"].ljust(M.REGION, b"\xff")
-    body = (region_img + pkg_b).ljust(M.ICOM_MAIN_LEN, b"\xff")
     M.icom_ref_format = lambda ref: (fam["dat_head"], fam["trailer"])      # the RE-derived format bytes instead of ICOM's file
     pkg_a = M.make_container(None, body)
     os.makedirs(outdir, exist_ok=True)
@@ -59,5 +54,5 @@ if __name__ == "__main__":
         i = argv.index("--region"); region = argv[i + 1] if i + 1 < len(argv) else ""; del argv[i:i + 2]
     if region not in F.FAMILY: raise SystemExit(__doc__)
     a = [x for x in argv if x != "--allow-bl-update"]
-    if len(a) != 4: raise SystemExit(__doc__)
+    if len(a) != 6: raise SystemExit(__doc__)
     pack(*a, allow_bl_update="--allow-bl-update" in argv, region=region)

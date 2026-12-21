@@ -5,10 +5,21 @@
 #include <stdint.h>
 #include "pkg.h"
 
-/* the bundle: magic, header length + CRC, 3..6 parts, version / model NUL-terminated, every part 16-aligned with
- * 512 <= off and off + len <= blen (no 32-bit wrap), len 1..4 MiB, BOOTLDR / FWMAIN / SUBAPP present once each,
+/* the bundle: magic, header length + CRC, 3..6 parts (2..6 with PKG_F_STAGE1), version / model NUL-terminated, every part 16-aligned with
+ * 512 <= off and off + len <= blen (no 32-bit wrap), len 1..4 MiB, BOOTLDR / FWMAIN / SUBAPP present once each (PKG_F_STAGE1: BOOTLDR),
  * PKG_T_LZSS ("LZS1") or PKG_T_DEFL ("DFL1"), never both, only on BOOTLDR / FWMAIN / SUBAPP, with 1 <= osz <= 4 MiB, CRC-32 + SHA-256 of every part. Reads nothing outside b[0 .. blen). NULL = good, else the reason. */
 const char *pkg_check(const uint8_t *b, uint32_t blen);
+
+/* ---- two-step install (docs/RELEASE_PACKAGES.md "Two-step install"): the step-1 installer (package A, ICOM's SD update) finds the
+ * full package B on the card. stage2_check: is f[0 .. flen) a full package B for this radio? An O705FWM1 firmware-main package
+ * (header CRC, version 1, flags 0, payload length = file length - 256, load = entry = STAGE2_LOAD, payload CRC-32 + SHA-256) whose
+ * payload carries a full bundle (16-aligned, pkg_check, not PKG_F_STAGE1) of the same model key whose BOOTLDR part is byte for byte
+ * the given one (the bootloader ICOM's updater has just written; the full installer would refuse any other). flen <= STAGE2_MAX.
+ * Reads nothing outside f[0 .. flen). NULL = good (*out filled), else the reason. */
+#define STAGE2_LOAD 0x20100000u
+#define STAGE2_MAX  0x00480000u        /* the step-1 installer's RAM buffer for the file (main.c S2BUF .. 0x20600000) */
+struct stage2_info { uint32_t payload_len, bundle_off; char version[32], fwm_version[33]; };
+const char *stage2_check(const uint8_t *f, uint32_t flen, const uint8_t model_key[16], const struct pkg_part *bl, struct stage2_info *out);
 
 /* LZSS of the bootloader body format (main/bootloader/core/blupd.c lzss(): Okumura, 4 KiB window, r = 0xFEE): decodes at most osz bytes
  * from src[0 .. csz), never reads outside it; returns the bytes written, *used (if not NULL) = stream bytes consumed. */

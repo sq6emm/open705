@@ -5,6 +5,9 @@
  *   package A  OPEN705_<ver>.dat      ICOM's own SD firmware update on a stock radio writes our bootloader
  *                                     (0x000000-0x0FFFFF) and this installer (0x100000..) - tools/mkrelease.py
  *   package B  OPEN705_<ver>_UPD.dat  the open bootloader installs it (\recovery.dat, menu item 2, `fwinstall`)
+ * Since v0.5 package A carries the STEP-1 installer (this program built with STAGE1=1, bundle = bootloader part + notice): the full
+ * installer outgrew ICOM's range 2. It runs steps 1-2 below, then stage1(): package B from the card, checked, handed to the
+ * bootloader (docs/RELEASE_PACKAGES.md "Two-step install"). Package B is this program as below (steps 1-7).
  * Then it does, in this order (docs/RELEASE_PACKAGES.md "What the installer does"):
  *   1 checks the bundle (main/installer/policy.c pkg_check: header CRC, every part inside the bundle, CRC-32 + SHA-256 of every
  *     part; firmware-main / sub-CPU parts stored compressed (PKG_T_LZSS, or deflate PKG_T_DEFL since 20261218) are decoded into the free RAM after
@@ -50,6 +53,11 @@
 
 #ifndef INST_VERSION
 #define INST_VERSION "unversioned"
+#endif
+#ifdef INST_STAGE1                  /* the step-1 installer (two-step install) uses only the bootloader part of the bundle */
+#define FULL_ONLY __attribute__((unused))
+#else
+#define FULL_ONLY
 #endif
 #ifndef INST_BUILD_ID
 #define INST_BUILD_ID "unknown"
@@ -262,8 +270,8 @@ static const uint8_t *part_data(int i) { return __bundle_start + P->part[i].off;
 #define FREE_END ((uint8_t *)0x20600000u)
 static void to_menu(const char *why) __attribute__((noreturn));
 static const uint8_t *fw_data, *sub_data;
-static uint32_t fw_len, sub_len;
-static void part_get(int i, const uint8_t **data, uint32_t *len, uint8_t **free_at, const char *what)
+static uint32_t fw_len, sub_len FULL_ONLY;
+static FULL_ONLY void part_get(int i, const uint8_t **data, uint32_t *len, uint8_t **free_at, const char *what)
 {
     const struct pkg_part *q = &P->part[i];
     const char *bad = pkg_part_get(__bundle_start, q, *free_at, *free_at < FREE_END ? (uint32_t)(FREE_END - *free_at) : 0, data, len);
@@ -275,7 +283,7 @@ static void part_get(int i, const uint8_t **data, uint32_t *len, uint8_t **free_
 }
 static void sha_hex(const uint8_t *d, char *out) { bin2hex(d, 8, out); }     /* first 8 bytes for the log (out: 17 bytes) */
 static uint32_t lzss(uint8_t *dst, const uint8_t *src, uint32_t csz, uint32_t osz) { return lzss_dec(dst, osz, src, csz, 0); }   /* policy.c */
-static int contains(const char *s, const char *t)
+static FULL_ONLY int contains(const char *s, const char *t)
 {
     for (; *s; s++) { const char *a = s, *b = t; while (*b && *a == *b) { a++; b++; } if (!*b) return 1; }
     return 0;
@@ -384,7 +392,7 @@ static void bl_rescue(const char *why)      /* a fault during the write: finish 
 }
 
 /* ------------------------------------------------------------------ step 1: the bundle */
-static const char *fwm_bad(const uint8_t *f, uint32_t flen)
+static FULL_ONLY const char *fwm_bad(const uint8_t *f, uint32_t flen)
 {
     const struct fwm_hdr *h = (const struct fwm_hdr *)f;
     uint8_t d[32]; sha256_t c;
@@ -448,7 +456,10 @@ static void check_bundle(void)
         log_printf("part %s type %u: %u bytes crc32 %08x sha256 %s..: ok", nm, q->type, q->len, q->crc, s);
     }
     i_bl = part_find(PKG_BOOTLOADER); i_fw = part_find(PKG_FWMAIN); i_sub = part_find(PKG_SUBAPP);
-    if (i_bl < 0 || i_fw < 0 || i_sub < 0) to_menu("package incomplete");
+#ifdef INST_STAGE1                                          /* step 1 of the two-step install: BOOTLDR (+ NOTICE) only */
+    if (i_bl < 0 || !(p->flags & PKG_F_STAGE1)) to_menu("package incomplete (not a step-1 bundle)");
+#else
+    if (i_bl < 0 || i_fw < 0 || i_sub < 0 || (p->flags & PKG_F_STAGE1)) to_menu("package incomplete");
     /* firmware-main and sub-CPU: decompressed into RAM when stored compressed (PKG_T_LZSS / PKG_T_DEFL) */
     {
         uint8_t *free_at = (uint8_t *)(((uint32_t)__image_end + 15u) & ~15u);
@@ -463,6 +474,7 @@ static void check_bundle(void)
         log_printf("firmware-main in the package: '%s', %u bytes", v, fh->len);
         if (!contains(v, p->version)) to_menu("firmware-main version differs from the package version");
     }
+#endif
     /* bootloader: full 1 MiB image in RAM (part = image without its trailing FF) */
     {
         const struct pkg_part *q = &P->part[i_bl];
@@ -478,6 +490,7 @@ static void check_bundle(void)
         char v[33]; memcpy(v, ((const struct blhdr *)(BLIMG + 0x400))->version, 32); v[32] = 0;
         log_printf("bootloader in the package: '%s'", v);
     }
+#ifndef INST_STAGE1
     /* sub-CPU application */
     {
         const struct pkg_part *q = &P->part[i_sub];
@@ -489,6 +502,7 @@ static void check_bundle(void)
         if (w != q->arg1 || subprog_crc32(0, sub_data, sub_len - 0x10) != w) to_menu("sub-CPU part: CRC word");
         log_printf("sub-CPU firmware in the package: %u.%02x, crc %08x", q->ver >> 8, q->ver & 0xFF, w);
     }
+#endif
     scr(C_GREEN, "  package ok (%u parts)", p->nparts);
 }
 
@@ -898,6 +912,99 @@ static void sd_up(void)
     log_printf("sd: card mounted, log \\OPEN705\\INSTALL.TXT %s", log_sd ? "open" : "NOT writable");
 }
 
+#ifdef INST_STAGE1
+/* ------------------------------------------------------------------ two-step install, step 1 (docs/RELEASE_PACKAGES.md "Two-step install")
+ * Package A (ICOM's SD update; range 2 holds at most 0x110000 bytes) carries only the bootloader and this small installer. ICOM's
+ * updater writes both, the bootloader starts it. It looks for the full package B on the card - \recovery.dat, else the release file
+ * under its own name (OPEN705_<ver>_UPD.dat, J family OPEN705_<ver>_JA_UPD.dat) in the card root or in \IC-705 -, checks it
+ * completely (policy.c stage2_check: .fwm header, CRC-32 + SHA-256, bundle, model key, the very bootloader that is in flash), puts it
+ * in place as \recovery.dat, erases its own header block (firmware-main "missing") and restarts. The bootloader then installs
+ * \recovery.dat by itself (docs/BOOTLOADER.md "Boot flow") and package B's installer does the rest (sub-CPU, product firmware).
+ * Nothing is erased before the file passed every check. Without a usable file this installer stays in flash and hands over to the
+ * bootloader menu: "2 Install open705" (or the next power-on, which starts this installer again) continues once the file is there. */
+#define S2BUF ((uint8_t *)0x20180000u)      /* the step-2 file, STAGE2_MAX bytes (up to BLOLD 0x20600000, unused in step 1) */
+static void vsn(char *o, int n, const char *fmt, ...) { va_list ap; va_start(ap, fmt); vsnprintf_(o, n, fmt, ap); va_end(ap); }
+static int s2_load(const char *path, uint32_t *len)    /* 0 = read, -1 = no such file, -2 = too large, -3 = read error */
+{
+    static FIL f; UINT br;
+    uint32_t n;
+    *len = 0;
+    if (f_open(&f, path, FA_READ) != FR_OK) return -1;
+    n = (uint32_t)f_size(&f);
+    if (f_size(&f) > STAGE2_MAX) { f_close(&f); *len = n; return -2; }
+    for (uint32_t o = 0; o < n; o += 0x8000u) {
+        uint32_t k = n - o > 0x8000u ? 0x8000u : n - o;
+        if (f_read(&f, S2BUF + o, k, &br) != FR_OK || br != k) { f_close(&f); return -3; }
+        bg_poll();
+    }
+    f_close(&f);
+    *len = n;
+    return 0;
+}
+static void stage1(void) __attribute__((noreturn));
+static void stage1(void)
+{
+    static char names[3][64];
+    char rel[40];
+    struct stage2_info si;
+    const char *bad = 0;
+    uint32_t len = 0, nw = 0, ns = 0;
+    int found = -1, r = -1, ja = memcmp(P->model_key, ICOM_KEY_E, 16) != 0;
+    step = "package B";
+    if ((uint32_t)__image_end > (uint32_t)S2BUF) to_menu("step-1 installer image overlaps its file buffer (build error)");
+    vsn(rel, sizeof rel, "OPEN705_%s%s_UPD.dat", P->version, ja ? "_JA" : "");
+    vsn(names[0], sizeof names[0], "/recovery.dat");
+    vsn(names[1], sizeof names[1], "/%s", rel);
+    vsn(names[2], sizeof names[2], "/IC-705/%s", rel);
+    scr(C_WHITE, "3 looking for package B (step 2) on the card ...");
+    log_printf("step 1 of 2: this is the step-1 installer of release %s; package B wanted: \\recovery.dat or %s (card root or \\IC-705)", P->version, rel);
+    if (!sd_mounted) to_menu("no SD card: copy package B to the card as \\recovery.dat");
+    for (int i = 0; i < 3 && found < 0; i++) {
+        int e = s2_load(names[i], &len);
+        if (e == -1) { log_printf("package B: %s: not on the card", names[i]); continue; }
+        if (e == -2) { log_printf("package B: %s: %u bytes, larger than %u: not a package B", names[i], len, STAGE2_MAX); continue; }
+        if (e) { log_printf("package B: %s: read error", names[i]); continue; }
+        if ((bad = stage2_check(S2BUF, len, P->model_key, &P->part[i_bl], &si))) { log_printf("package B: %s: %u bytes: %s", names[i], len, bad); continue; }
+        found = i;
+    }
+    if (found < 0) {
+        log_printf("package B: none usable on the card. NEXT: copy %s from the release to the card ROOT as recovery.dat, then bootloader menu -> 2 Install open705"
+                   " (or switch off and on: this step-1 installer looks again)", rel);
+        scr(C_YELLOW, "  package B not found - copy %s", rel);
+        scr(C_YELLOW, "  to the card root as recovery.dat, then menu 2");
+        to_menu(bad ? "package B on the card is not usable (see INSTALL.TXT)" : "package B (recovery.dat) not on the card");
+    }
+    si.version[31] = 0;
+    log_printf("package B: %s: %u bytes, '%s', release %s, bundle at +%x: verified (CRC-32, SHA-256, every part, model key, bootloader = flash)",
+               names[found], len, si.fwm_version, si.version, si.bundle_off);
+    scr(C_GREEN, "  found: release %s", si.version);
+    if (found != 0) {                                           /* the release file under its own name: it becomes \recovery.dat */
+        if (f_stat("/recovery.dat", 0) == FR_OK) {
+            f_unlink("/recovery.sav");
+            if (f_rename("/recovery.dat", "/recovery.sav") != FR_OK) to_menu("\\recovery.dat cannot be moved aside - nothing changed");
+            log_printf("card: the existing \\recovery.dat (not a package B for this radio) moved to \\recovery.sav");
+        }
+        if (f_rename(names[found], "/recovery.dat") != FR_OK) to_menu("package B cannot be renamed to \\recovery.dat - nothing changed");
+        log_printf("card: %s renamed to \\recovery.dat", names[found]);
+    }
+    if (!file_matches("/recovery.dat", S2BUF, len)) to_menu("\\recovery.dat does not read back as the checked package B - nothing changed");
+    step = "hand-over";
+    scr(C_WHITE, "4 handing over to the bootloader ...");
+    confirm_now();
+    for (int t = 0; t < 3 && r; t++) r = fl_write(FWM_OFF, 0x10000, fl_ff_reader, 0, 0, &nw, &ns);
+    if (r) { log_printf("step 1: firmware-main header block NOT erased: %s", fl_err); to_menu("step-1 installer could not hand over - bootloader menu -> 2 Install open705"); }
+    log_printf("step 1: firmware-main header block 0x%06x erased: the bootloader installs \\recovery.dat (package B) by itself at the restart", FWM_OFF);
+    busy_led = 0; led_set(1);
+    log_printf("RESULT: OK: step 1 of 2 done (bootloader + step-1 installer of release %s) - restarting: the bootloader installs package B %s", P->version, si.version);
+    scr(C_GREEN, "  step 1 of 2 done - restarting in 3 s");
+    scr(C_WHITE, "  the bootloader now installs package B (step 2)");
+    scr_status(C_GREEN, "STEP 1 DONE - restarting");
+    if (log_sd) { f_close(&logf); log_sd = 0; }
+    delay_ms(3000);
+    plat_reset();
+}
+#endif
+
 void fw_entry(uint32_t r0)
 {
     (void)r0;
@@ -910,6 +1017,9 @@ void fw_entry(uint32_t r0)
     sd_up();
     check_bundle();
     check_radio();
+#ifdef INST_STAGE1
+    stage1();
+#endif
     if (restore_requested()) do_restore_sub();
     safety_copy();
     do_sub();

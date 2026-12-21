@@ -173,8 +173,13 @@ def ja_package_b_keyed_j():                   # package B JA: bundle key = J, bo
         assert b["model_key"] == F.FAMILY[region]["id_hdr"][:16], (name, b["model_key"])
         bl = b["parts"][M.T_BOOTLOADER]["data"].ljust(0x100000, b"\xff")
         assert mkbl.body_of(bl)[0x40:0x60] == F.FAMILY[region]["id_hdr"], name
-        a = pkg(region)
-        assert M.decode_container(a)[0][0x100000:0x100000 + len(pb)] == pb, "package A %s does not carry package B %s" % (region, name)
+        a = pkg(region)                       # two-step install (since v0.5): range 2 = the step-1 installer of the same family
+        body = M.decode_container(a)[0]
+        ps = body[0x100000:0x100000 + 256 + struct.unpack_from("<I", body, 0x100000 + 56)[0]]
+        ks, s = M.find_bundle(ps[256:])
+        assert s is not None and s["stage1"] and s["model_key"] == b["model_key"], "package A %s: no step-1 installer of the family" % region
+        assert s["parts"][M.T_BOOTLOADER]["stored"] == b["parts"][M.T_BOOTLOADER]["stored"], "package A %s: step-1 bootloader part != package B %s" % (region, name)
+        assert open(os.path.join(REL, "sdcard" + ("" if region == "EU" else "_" + region), "recovery.dat"), "rb").read() == pb, "sdcard: recovery.dat"
 
 
 for t in (families_defined, known_files_list, known_files_match_refs, e_constants_equal_e140, j_constants_equal_j140,

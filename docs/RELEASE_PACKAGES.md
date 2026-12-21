@@ -16,6 +16,68 @@ what the scan finds"). v15 said "Contains no ICOM firmware, DSP or FPGA code; bo
 56-byte register-poll sequence matching ICOM's loader (to be replaced)"; v14 said "contains NO ICOM code" (not true
 for 0.2: `pwrk_poll` 56 bytes + ARM's `cache_setway` 172 bytes byte-identical to ICOM's loader).
 
+## Two-step install (since release v0.5, 2026-12-21)
+
+**Why.** ICOM's updater writes package A's range 2 (flash `0x100000..`) with the one layout it was verified with:
+aux_len `0x110000` = 1114112 bytes (size rule below). Up to v0.4 range 2 held package B itself (installer + bootloader +
+sub-CPU + product firmware). The product firmware outgrew it in December (fw 20261221v85: package B 2029616 bytes,
+915504 over). A bigger range 2 would be a layout ICOM's updater never ran with, so instead the install takes two steps.
+
+**The packages** (`tools/build_release.sh`, `tools/mkrelease.py pack` / `tools/relpack.py`, per family EU / JA):
+
+| File | Content | On the card |
+|---|---|---|
+| `OPEN705_<ver>_EU.dat` (JA: `_JA.dat`) = **package A, step 1** | ICOM SD-update container, body = [bootloader region 1 MiB][**step-1 installer** as a firmware-main package, `OPEN705 <ver> step 1`][FF to 0x210000] - the verified layout, 33 blocks | `IC-705/` |
+| `OPEN705_<ver>_UPD.dat` (JA: `_JA_UPD.dat`) = **package B, step 2** | the full installer (unchanged: bundle with bootloader, product firmware, sub-CPU firmware, notice), at most `STAGE2_MAX` = 0x480000 bytes | card root as `recovery.dat` |
+| `sdcard/` (JA: `sdcard_JA/`) | exactly the card: `recovery.dat` (= package B) + `IC-705/OPEN705_<ver>_EU.dat` (= package A) | copy its CONTENT to the card |
+
+The step-1 installer is `main/installer` built with `STAGE1=1` (`-DINST_STAGE1`, `main.c stage1()`); its bundle
+(`mkrelease.py bundle1`, flag `PKG_F_STAGE1` = 2) carries only the BOOTLDR part (stored byte for byte as in package B's
+bundle) and a NOTICE. 20261221v85: step-1 package 144864 bytes (969248 below aux_len), package B 2029616 bytes.
+
+**What the user does - two files, one ICOM update:**
+1. Copy the content of the release's `sdcard/` folder (J radio: `sdcard_JA/`) to the FAT32 card: `recovery.dat` lands in
+   the root, `OPEN705_<ver>_EU.dat` in the folder `IC-705`.
+2. ICOM: MENU > SET > SD Card > Firmware Update, choose `OPEN705_<ver>_EU` (J: `_JA`), HOLD YES.
+Nothing else: the rest runs by itself (about 2 minutes after ICOM's updater; LED blinking fast = do not switch off).
+
+**What happens:**
+1. ICOM's updater writes our bootloader (range 1) and the step-1 installer (range 2), restarts.
+2. The bootloader starts the step-1 installer (firmware-main valid). It checks its own bundle and the radio exactly as the
+   full installer's steps 1-2 do (model key of the bootloader in flash = the package's, bootloader region = the package's),
+   then looks for package B: `\recovery.dat`, else the release file under its own name `OPEN705_<ver>_UPD.dat`
+   (J: `OPEN705_<ver>_JA_UPD.dat`) in the card root or in `\IC-705` (renamed to `\recovery.dat`; an unusable
+   `\recovery.dat` is kept as `\recovery.sav`). `policy.c stage2_check()` reads the whole file into RAM and requires: an
+   O705FWM1 header (CRC, version 1, flags 0, load = entry = 0x20100000), payload CRC-32 and SHA-256, a full bundle that
+   passes `pkg_check` (not a step-1 bundle) with the radio's model key and a BOOTLDR part identical to the step-1 installer's
+   own (= the bootloader in flash: the full installer would refuse any other). `\recovery.dat` is read back and compared.
+3. Only then it erases its own header block (`0x100000`, firmware-main "missing"), logs `RESULT: OK: step 1 of 2` and
+   restarts. The bootloader finds firmware-main missing and installs `\recovery.dat` automatically (docs/BOOTLOADER.md
+   "Boot flow"; it is a firmware-main package) and starts it.
+4. Package B's installer runs as before (steps 1-7, docs "What the installer does"): its safety copy finds `\recovery.dat`
+   already = itself; sub-CPU firmware, product firmware, `confirm()`, `\recovery.dat` -> `\recovery.done`, restart ->
+   open705. Both installers write to `\OPEN705\INSTALL.TXT`.
+
+**Without package B on the card** (or with an unusable one) the step-1 installer writes nothing: it logs what it found
+(`package B: <name>: <reason>`), shows "package B not found - copy OPEN705_<ver>_UPD.dat to the card root as recovery.dat,
+then menu 2" and hands over to the bootloader menu. The step-1 installer stays in flash. Then either copy the file and
+choose **2 Install open705**, or switch off and on (the bootloader starts the step-1 installer again, which finds the file).
+The way back to stock from there is Restore ICOM as always.
+
+**Power cuts:** step 1 = ICOM's updater (the known window in range 1, below). Step-1 installer before the erase: nothing
+written. Between the erase and the bootloader's install, or during it: firmware-main missing -> the bootloader installs
+`\recovery.dat` at the next start. During package B: as before ("Power-cut windows").
+
+**Updates of a radio that already runs open705** do not change: package B as `\recovery.dat`, menu item 2.
+
+**Tests:** `emu/inst/test_policy.c` (rel-policy: the step-1 bundle in `pkg_check`, `stage2_check` with 15 crafted cases
+and 20000 fuzzed files under ASan / UBSan), `emu/test_release.py` (rel-check: `two_step_layout`, `stage2_rule_refuses_big_b`,
+`readme_two_step`, the card of `sdcard/`, size rule on the step-1 package), `emu/test_regions.py` (rel-regions: the JA step-1
+installer), `emu/qemu/test_twostep.py` via `scripts/run_qemu_twostep.sh` (rel-twostep, QEMU IC-705 machine with the real
+bootloader, sub-CPU firmware model and both installers: ICOM's untagged write of package A over the stock flash, then
+full / no file / file added and power-cycled), and the rehearsal through ICOM's own updater on the emulator (docs/STATUS.md
+2026-12-21).
+
 ## Release 20261217v01: the first TEST release for other IC-705 owners (built 2026-12-17 00:00)
 
 The owner (2026-12-16 evening): a firmware he can give to someone whose radio runs ICOM 1.41, which lets them test.
@@ -90,6 +152,9 @@ CPU yet**. Before v06 goes to the radio: on :8099 at least T1 (package B over th
 ICOM 1.41's SD update), as for v17.
 
 ## Size rule (since 20261215v06)
+
+Since v0.5 range 2 holds the step-1 installer instead of package B ("Two-step install" above): the rule below applies to it
+(`size_rule` on the step-1 package); package B itself is bounded only by `STAGE2_MAX` (0x480000, `stage2_rule`).
 
 ICOM's updater was run (emulator T5b, v14 / v15 / v17) only with main_len 0x210000 / aux_off 0x100000 / aux_len 0x110000:
 range 1 = flash 0x000000-0x0FFFFF (bootloader region), range 2 = 0x100000-0x20FFFF (package B + FF), 33 blocks. So:

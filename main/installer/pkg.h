@@ -30,6 +30,11 @@
  * with BL_UPDATE_ALLOWED=1). Even with it set the installer writes the bootloader only when the card holds
  * \OPEN705\ALLOW_BL.TXT whose text is exactly the package's bootloader build id and the build ids differ. */
 #define PKG_F_BL_UPDATE 0x00000001u
+/* flags: PKG_F_STAGE1 = the bundle of the STEP-1 installer of the two-step install (docs/RELEASE_PACKAGES.md "Two-step install",
+ * since release v0.5): BOOTLDR (+ NOTICE) only. Package A (ICOM's SD update, range 2 = at most 0x110000 bytes) carries this small
+ * installer; it takes the full package B (installer + every part) from the card, checks it (policy.c stage2_check) and leaves
+ * firmware-main to the bootloader, which installs \recovery.dat by itself. */
+#define PKG_F_STAGE1    0x00000002u
 
 /* part type bit PKG_T_LZSS: the part is stored compressed (since 20261215v06: firmware-main and sub-CPU only, so that
  * package B stays within the 0x110000 bytes ICOM's updater writes for package A - docs/RELEASE_PACKAGES.md "Size rule").

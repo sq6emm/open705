@@ -1,4 +1,4 @@
-# open705 bootloader (version 0.5)
+# open705 bootloader (version 0.7)
 
 Status: **emulation + live QEMU :8099, never on a radio.** 0.3 (build 2236e436080f, image md5 f2d66d1c...) passed the
 bootloader suites (`scripts/test_all.sh boot`, 15 suites incl. `boot-xipcache` and `boot-icomscan`) and on :8099 (2026-12-13):
@@ -481,6 +481,28 @@ flash `0x100000..` <- the installer, MD5 compared; the sub-CPU group and both co
 bootloader then starts the installer like any firmware-main; it puts in the open sub-CPU firmware and the product
 firmware-main and restarts. Run through ICOM 1.41's real updater on :8099 (docs/RELEASE_PACKAGES.md "Tests");
 never on a radio.
+
+**Since release v0.5: two steps** (docs/RELEASE_PACKAGES.md "Two-step install"). The full installer no longer fits ICOM's
+range 2 (0x110000 bytes), so package A carries the bootloader and a small **step-1 installer**; the full installer
+(package B) comes from the card. The bootloader itself is unchanged (0.7 cacc77cd0dfa): step 2 uses its existing rule
+"firmware-main missing -> install `\recovery.dat` automatically, once" (Boot flow, step 3).
+
+The user's steps, exactly:
+1. Copy the CONTENT of the release folder `sdcard/` (Japanese radio: `sdcard_JA/`) to the card (FAT32). That puts two
+   files there: `recovery.dat` in the card root (= `OPEN705_<ver>_UPD.dat`, package B) and
+   `IC-705/OPEN705_<ver>_EU.dat` (J: `IC-705/OPEN705_<ver>_JA.dat`, package A).
+2. On the radio (stock ICOM 1.40 / 1.41): MENU > SET > SD Card > Firmware Update, two warning pages YES, backup as you
+   like, choose `OPEN705_<ver>_EU` (J: `_JA`) in the file list, HOLD YES.
+3. Wait (about 2 minutes, LED blinking fast = do not switch off). The screen shows, in order: ICOM's "Updating MAIN CPU
+   firmware"; our boot screen; the step-1 installer ("1 checking the package", "2 checking the radio", "3 looking for
+   package B", "found: release <ver>", "STEP 1 DONE - restarting"); our boot screen ("installing recovery.dat ...");
+   the full installer (steps 1-7); open705.
+
+If `recovery.dat` is missing or unusable, the step-1 installer writes nothing and the radio stops in this bootloader
+menu (status line: the reason; details in `\OPEN705\INSTALL.TXT`). Copy `OPEN705_<ver>_UPD.dat` to the card root as
+`recovery.dat`, then choose **2 Install open705** - or switch the radio off and on, which starts the step-1 installer
+again. The step-1 installer also accepts the release file under its own name (`OPEN705_<ver>_UPD.dat`, J:
+`OPEN705_<ver>_JA_UPD.dat`) in the card root or in `IC-705`, and renames it to `recovery.dat` itself.
 
 **Obsolete:** `out/open705_install.dat` (`tools/mkbl.py`): the official `705E140.dat` with block 0 and the main
 image replaced and everything from body `0x262000` on left as ICOM's bytes (aux table, graphics, fonts at

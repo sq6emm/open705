@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
-"""Build the two open705 release packages (docs/RELEASE_PACKAGES.md). Run by tools/build_release.sh inside the tools container.
+"""Build the open705 release packages (docs/RELEASE_PACKAGES.md). Run by tools/build_release.sh inside the tools container.
 
-    mkrelease.py bundle <ver> <fw.fwm> <bootloader.bin> <sub.bin> <sub_ver_hex> <out_bundle.bin> [--allow-bl-update]
-    mkrelease.py pack   <ver> <inst.bin> <bundle.bin> <icom_ref.dat> <outdir> [--allow-bl-update]
-    mkrelease.py check  <outdir>/<A.dat> <outdir>/<B.dat> [<icom_ref.dat>] [--allow-bl-update]
+    mkrelease.py bundle  <ver> <fw.fwm> <bootloader.bin> <sub.bin> <sub_ver_hex> <out_bundle.bin> [--allow-bl-update]
+    mkrelease.py bundle1 <ver> <bootloader.bin> <out_bundle1.bin>
+    mkrelease.py pack    <ver> <inst.bin> <bundle.bin> <inst1.bin> <bundle1.bin> <icom_ref.dat> <outdir> [--allow-bl-update]
+    mkrelease.py check   <outdir>/<A.dat> <outdir>/<B.dat> [<icom_ref.dat>] [--allow-bl-update]
 
 bundle  the parts the installer carries (main/installer/pkg.h): bootloader region image (trailing FF trimmed), product firmware-main
-        (.fwm as built), open sub-CPU application (0x2000..0xFFFF), GPL-3 notice. Firmware-main and sub-CPU are stored
+        (.fwm as built), open sub-CPU application (0x2000..0xFFFF), GPL-3 notice. Bootloader, firmware-main and sub-CPU are stored
         deflate-compressed (PKG_T_DEFL, "DFL1" + osz + raw deflate stream, since 20261218; before: PKG_T_LZSS; the installer decodes them
-        into RAM) so that package B fits the verified package A layout (size rule below).
+        into RAM).
         --allow-bl-update sets PKG_F_BL_UPDATE ("bootloader update allowed"); never in a normal release - even then the
         installer writes the bootloader only with \\OPEN705\\ALLOW_BL.TXT = the package's bootloader build id on the card.
         pack / check refuse a package with the flag unless they are given --allow-bl-update too.
-pack    package B = the installer as a firmware-main package (O705FWM1, tools/fwmpack.py): OPEN705_<ver>_UPD.dat
+bundle1 the bundle of the STEP-1 installer (two-step install since v0.5, main/installer STAGE1=1): the same BOOTLDR part, byte for
+        byte, + a NOTICE; flag PKG_F_STAGE1.
+pack    TWO-STEP INSTALL (docs/RELEASE_PACKAGES.md "Two-step install"; the full installer outgrew ICOM's range 2 in 20261218):
+        package B = the full installer as a firmware-main package (O705FWM1, tools/fwmpack.py): OPEN705_<ver>_UPD.dat, on the card
+        as \\recovery.dat (at most STAGE2_MAX bytes: what the step-1 installer reads);
         package A = an ICOM SD-update container (format of ICOM's 705Exxx.dat, built from scratch) whose body is
-        [our bootloader region 0x000000-0x0FFFFF][package B]. ICOM's updater takes its untagged path (no "SX4075 V0.10-000"
-        at body 0x4F00, tools/install_regions.py model_untagged()): flash 0x000000.. <- body[0:0x100000],
-        flash aux_off = 0x100000.. <- package B. No sub-CPU group, no component groups (lengths 0): ICOM's updater
-        touches nothing else as long as the radio's component versions equal the header's (copied from the reference
-        file; see the doc "Package A - what ICOM's updater does").
+        [our bootloader region 0x000000-0x0FFFFF][the step-1 installer as a firmware-main package]. ICOM's updater takes its
+        untagged path (no "SX4075 V0.10-000" at body 0x4F00, tools/install_regions.py model_untagged()): flash 0x000000.. <-
+        body[0:0x100000], flash aux_off = 0x100000.. <- the step-1 installer. No sub-CPU group, no component groups (lengths 0):
+        ICOM's updater touches nothing else as long as the radio's component versions equal the header's (copied from the
+        reference file; see the doc "Package A - what ICOM's updater does"). The step-1 installer checks package B on the card and
+        leaves firmware-main to the bootloader, which installs \\recovery.dat by itself.
         SIZE RULE: package A has ALWAYS main_len 0x210000 / aux_off 0x100000 / aux_len 0x110000 (the layout ICOM's
-        updater ran with on the emulator, 33 blocks; package B padded with FF). A package B larger than 0x110000 bytes is
+        updater ran with on the emulator, 33 blocks; range 2 padded with FF). A range-2 package larger than 0x110000 bytes is
         a hard error (docs/RELEASE_PACKAGES.md "Size rule") - never a bigger layout.
         The reference .dat (the user's official 705E140.dat) is read for its header FORMAT fields (version texts,
         layout words) and its 2-byte trailer only; none of its body, aux, sub-CPU or component bytes is copied.
@@ -39,7 +45,11 @@ PKG_MAGIC, PKG_HDR_LEN = b"O705PKG1", 512
 T_BOOTLOADER, T_FWMAIN, T_SUBAPP, T_NOTICE = 1, 2, 3, 4
 BL_MIN = 0x200
 PKG_F_BL_UPDATE = 0x1                                         # main/installer/pkg.h: "bootloader update allowed" - off in a normal release
-PKG_FLAGS_KNOWN = PKG_F_BL_UPDATE
+PKG_F_STAGE1 = 0x2                                            # main/installer/pkg.h: the step-1 installer's bundle (two-step install, BOOTLDR + NOTICE)
+PKG_FLAGS_KNOWN = PKG_F_BL_UPDATE | PKG_F_STAGE1
+# two-step install (since v0.5, docs/RELEASE_PACKAGES.md "Two-step install"): package A = bootloader + the small step-1 installer
+# (main/installer STAGE1=1); package B (the full installer) comes from the card and is read whole by the step-1 installer into RAM:
+STAGE2_MAX = 0x480000                                         # main/installer/policy.h STAGE2_MAX: the largest package B it reads
 PKG_T_LZSS, PKG_LZ_MAGIC, PKG_PART_MAX = 0x8000, b"LZS1", 0x400000   # main/installer/pkg.h: part stored LZSS-compressed
 PKG_T_DEFL, PKG_DF_MAGIC = 0x4000, b"DFL1"                   # main/installer/pkg.h: part stored as raw deflate (since 20261218)
 PKG_T_COMP = PKG_T_LZSS | PKG_T_DEFL
@@ -146,8 +156,9 @@ def parse_bundle(b):
     """-> dict; raises ValueError (the installer's step-1 rules, main/installer/policy.c pkg_check)"""
     if len(b) < PKG_HDR_LEN or b[:8] != PKG_MAGIC: raise ValueError("bundle magic / length")
     hl, n = struct.unpack_from("<II", b, 8)
+    st1 = bool(struct.unpack_from("<I", b, 84)[0] & PKG_F_STAGE1)   # the step-1 bundle: 2..6 parts, BOOTLDR required
     h = bytearray(b[:PKG_HDR_LEN]); want = struct.unpack_from("<I", h, 88)[0]; struct.pack_into("<I", h, 88, 0)
-    if hl != PKG_HDR_LEN or not 3 <= n <= 6 or crc(h) != want: raise ValueError("bundle header")
+    if hl != PKG_HDR_LEN or not (2 if st1 else 3) <= n <= 6 or crc(h) != want: raise ValueError("bundle header")
     if 0 not in b[16:48] or 0 not in b[48:64]: raise ValueError("bundle header texts without NUL")
     d = dict(version=b[16:48].split(b"\0")[0].decode(), model=b[48:64].split(b"\0")[0].decode(), model_key=b[64:80],
              bl_min=struct.unpack_from("<I", b, 80)[0], flags=struct.unpack_from("<I", b, 84)[0], parts={})
@@ -165,7 +176,8 @@ def parse_bundle(b):
         if crc(stored) != c or hashlib.sha256(stored).digest() != b[o + 24:o + 56]: raise ValueError("part %s damaged" % name)
         data = part_decode(stored, comp)
         d["parts"][typ] = dict(name=name, data=data, stored=stored, comp=comp, ver=ver, args=struct.unpack_from("<II", b, o + 56))
-    if any(t not in d["parts"] for t in (T_BOOTLOADER, T_FWMAIN, T_SUBAPP)): raise ValueError("package incomplete")
+    if any(t not in d["parts"] for t in ((T_BOOTLOADER,) if st1 else (T_BOOTLOADER, T_FWMAIN, T_SUBAPP))): raise ValueError("package incomplete")
+    d["stage1"] = st1
     return d
 
 
@@ -211,6 +223,31 @@ def cmd_bundle(ver, fwm_path, bl_path, sub_path, sub_ver, out, allow_bl_update=F
     print("bundle %s: %d bytes, model key %r, bootloader %r, fw %r, sub %x.%02x" % (out, len(out_b), model_key, h["version"], f["version"], sub_ver >> 8, sub_ver & 0xFF))
 
 
+def cmd_bundle1(ver, bl_path, out):
+    """the step-1 installer's bundle (two-step install): the BOOTLDR part exactly as cmd_bundle stores it (the step-1 installer
+    requires package B's BOOTLDR part to be byte for byte its own, main/installer/policy.c stage2_check) + a NOTICE; PKG_F_STAGE1"""
+    bl = open(bl_path, "rb").read()
+    h = mkbl.parse(bl)
+    model_key = mkbl.body_of(bl)[0x40:0x50]
+    trimmed = bl.rstrip(b"\xff"); trimmed += b"\xff" * (-len(trimmed) % 4)
+    parts_txt = "\n".join([
+        "  bootloader      %s (md5 %s of the 1 MiB region)" % (h["version"], md5(bl)),
+        "  step-1 installer of the two-step install: it takes package B (OPEN705_%s_UPD.dat = \\recovery.dat) from the card;" % ver,
+        "  the product firmware and the sub-CPU firmware are in package B",
+        "  pre-install check on the bootloader console: flash sha256 0 0xF0000 = %s" % sha(bl.ljust(REGION, b"\xff")[:BL_CHECK_LEN])])
+    notice = NOTICE.format(ver=ver, parts=parts_txt).encode()
+    blobs = [("BOOTLDR", T_BOOTLOADER | PKG_T_DEFL, df_encode(trimmed), REGION, 0, 0x200), ("NOTICE", T_NOTICE, notice, 0, 0, 0)]
+    off, data, parts = PKG_HDR_LEN, b"", []
+    for name, typ, blob, a0, a1, a2 in blobs:
+        parts.append((name, typ, off, blob, a0, a1, a2))
+        pad = blob + b"\0" * (-len(blob) % 16)
+        data += pad; off += len(pad)
+    out_b = pkg_header(ver, model_key, parts, PKG_F_STAGE1) + data
+    assert parse_bundle(out_b)["stage1"]
+    open(out, "wb").write(out_b)
+    print("step-1 bundle %s: %d bytes, model key %r, bootloader %r" % (out, len(out_b), model_key, h["version"]))
+
+
 # ---------------------------------------------------------------- package A: the ICOM update container
 def icom_ref_format(ref):
     """header FORMAT fields of the reference file: [0:0x38] (magic + version texts + layout words) and the 2-byte trailer"""
@@ -239,24 +276,50 @@ def decode_container(raw):
 
 
 def size_rule(len_b):
-    """package B must fit range 2 of the verified package A layout (ICOM_AUX_LEN); refused otherwise - never a bigger A"""
+    """what package A carries in range 2 (since v0.5 the step-1 installer, before it package B) must fit the verified layout
+    (ICOM_AUX_LEN); refused otherwise - never a bigger A"""
     if len_b > ICOM_AUX_LEN:
-        raise SystemExit("package B is %d bytes, %d more than ICOM's verified aux_len %#x (%d): package A would need main_len > %#x, "
+        raise SystemExit("the range-2 package (step-1 installer) is %d bytes, %d more than ICOM's verified aux_len %#x (%d): package A would need main_len > %#x, "
                          "a layout ICOM's updater was never verified with - refused (docs/RELEASE_PACKAGES.md \"Size rule\")"
                          % (len_b, len_b - ICOM_AUX_LEN, ICOM_AUX_LEN, ICOM_AUX_LEN, ICOM_MAIN_LEN))
     return ICOM_AUX_LEN - len_b
 
 
-def cmd_pack(ver, inst_path, bundle_path, ref_path, outdir, allow_bl_update=False):
-    inst, bundle, ref = open(inst_path, "rb").read(), open(bundle_path, "rb").read(), open(ref_path, "rb").read()
+def stage2_rule(len_b):
+    """package B (from the card) must fit the step-1 installer's RAM buffer (main/installer/policy.h STAGE2_MAX)"""
+    if len_b > STAGE2_MAX:
+        raise SystemExit("package B is %d bytes, more than the %d (%#x) the step-1 installer reads (main/installer/policy.h STAGE2_MAX)" % (len_b, STAGE2_MAX, STAGE2_MAX))
+    return STAGE2_MAX - len_b
+
+
+def build_ab(ver, inst, bundle, inst1, bundle1, allow_bl_update=False):
+    """two-step install (docs/RELEASE_PACKAGES.md "Two-step install"): -> (parsed bundle, package A body, package B, step-1 package).
+    Package B = the full installer as a firmware-main package (from the card: \\recovery.dat); the step-1 package = the step-1
+    installer (bundle: the same BOOTLDR part + NOTICE, PKG_F_STAGE1) as a firmware-main package; package A body = [bootloader
+    region][step-1 package][FF to 0x210000] - the verified layout (size rule on the step-1 package)."""
     b = parse_bundle(bundle); bundle_rules(b, allow_bl_update)
-    if b["version"] != ver: raise SystemExit("bundle version %s != %s" % (b["version"], ver))
-    if inst.find(bundle) < 0: raise SystemExit("the installer image does not carry this bundle")
+    s = parse_bundle(bundle1); bundle_rules(s, allow_bl_update)
+    if b["version"] != ver or s["version"] != ver: raise SystemExit("bundle versions %s / %s != %s" % (b["version"], s["version"], ver))
+    if b["stage1"] or not s["stage1"]: raise SystemExit("package B needs the full bundle, the step-1 installer the PKG_F_STAGE1 bundle")
+    if s["model_key"] != b["model_key"]: raise SystemExit("step-1 and full bundle are for different model keys")
+    if s["parts"][T_BOOTLOADER]["stored"] != b["parts"][T_BOOTLOADER]["stored"]:
+        raise SystemExit("the step-1 bundle's BOOTLDR part differs from package B's (stage2_check would refuse package B)")
+    if inst.find(bundle) < 0 or inst1.find(bundle1) < 0: raise SystemExit("an installer image does not carry its bundle")
     pkg_b = fwmpack.pack(inst, "OPEN705 %s installer" % ver)
     fwmpack.check(pkg_b)
-    size_rule(len(pkg_b))
+    stage2_rule(len(pkg_b))
+    pkg_s = fwmpack.pack(inst1, "OPEN705 %s step 1" % ver)
+    fwmpack.check(pkg_s)
+    size_rule(len(pkg_s))
     region = b["parts"][T_BOOTLOADER]["data"].ljust(REGION, b"\xff")
-    body = (region + pkg_b).ljust(ICOM_MAIN_LEN, b"\xff")       # always the verified layout: range 2 = 0x100000-0x20FFFF
+    body = (region + pkg_s).ljust(ICOM_MAIN_LEN, b"\xff")       # always the verified layout: range 2 = 0x100000-0x20FFFF
+    return b, body, pkg_b, pkg_s
+
+
+def cmd_pack(ver, inst_path, bundle_path, inst1_path, bundle1_path, ref_path, outdir, allow_bl_update=False):
+    rd = lambda p: open(p, "rb").read()
+    ref = rd(ref_path)
+    b, body, pkg_b, pkg_s = build_ab(ver, rd(inst_path), rd(bundle_path), rd(inst1_path), rd(bundle1_path), allow_bl_update)
     pkg_a = make_container(ref, body)
     os.makedirs(outdir, exist_ok=True)
     na, nb = "OPEN705_%s.dat" % ver, "OPEN705_%s_UPD.dat" % ver
@@ -323,11 +386,23 @@ def scan_icom(windows, data, name):
 #               (review 2026-12-13, 7): scanned decompressed; only public constant tables may match (none counted)
 ICOM_MATCH_LIMITS = {"bootloader": (0, 0, 0), "bootloader body (decompressed)": (0, 0, 0),
                      "firmware-main": (0x500, 0, 1 << 24), "sub-CPU": (0x100, 0, 1 << 24),
-                     "installer code": (0, 0, 0), "notice": (0, 0, 0), "package A header": (0x64, 0, 0x64)}
+                     "installer code": (0, 0, 0), "step-1 installer code": (0, 0, 0), "notice": (0, 0, 0), "package A header": (0x64, 0, 0x64)}
 
 
 def installer_has_statement(code):
     return ICOM_STATEMENT.encode() in code and b"56-byte register-poll" not in code and b"contains NO ICOM code" not in code
+
+
+def find_bundle(payload):
+    """(offset, parsed bundle) of the first 16-aligned bundle in an installer payload that parses; (None, None) if none
+    (the installer code itself holds the magic text once)"""
+    k = payload.find(PKG_MAGIC)
+    while k >= 0:
+        if k % 16 == 0:
+            try: return k, parse_bundle(payload[k:])
+            except ValueError: pass
+        k = payload.find(PKG_MAGIC, k + 1)
+    return None, None
 
 
 def cmd_check(a_path, b_path, ref_path=None, allow_bl_update=False):
@@ -338,23 +413,20 @@ def cmd_check(a_path, b_path, ref_path=None, allow_bl_update=False):
     # package B: a firmware-main package whose payload carries a valid bundle
     fb = fwmpack.check(pb)
     payload = pb[256:]
-    k, b = payload.find(PKG_MAGIC), None
-    while k >= 0 and b is None:                                  # (the installer code itself holds the magic text once)
-        try: b = parse_bundle(payload[k:]) if k % 16 == 0 else None
-        except ValueError: b = None
-        if b is None: k = payload.find(PKG_MAGIC, k + 1)
+    k_bundle, b = find_bundle(payload)
     assert b is not None, "B: no bundle in the installer"
-    k_bundle = k
+    assert not b["stage1"], "B: carries the step-1 bundle"
     bundle_rules(b, allow_bl_update)
-    assert fb["load"] == 0x20100000 and fb["entry"] == 0x20100000 and fb["length"] <= 0x600000, "B: load / size"
+    assert fb["load"] == 0x20100000 and fb["entry"] == 0x20100000 and fb["length"] <= 0x500000, "B: load / size (installer IMG 5 MiB)"
+    assert len(pb) <= STAGE2_MAX, "B: %d bytes > the step-1 installer's STAGE2_MAX %#x" % (len(pb), STAGE2_MAX)
     assert b["version"] in fb["version"], "B: header version text"
     fw = b["parts"][T_FWMAIN]["data"]; fwmpack.check(fw)
     bl = b["parts"][T_BOOTLOADER]["data"].ljust(REGION, b"\xff"); mkbl.parse(bl)
     assert mkbl.body_of(bl)[0x40:0x50] == b["model_key"], "B: model key"
-    rep["B"] = dict(version=fb["version"], installer_payload=fb["length"], bundle_at=hex(0x20100000 + k), release=b["version"],
+    rep["B"] = dict(version=fb["version"], installer_payload=fb["length"], bundle_at=hex(0x20100000 + k_bundle), release=b["version"],
                     model=b["model"], model_key=b["model_key"].decode("latin-1"),
                     parts={p["name"]: dict(bytes=len(p["data"]), stored=len(p["stored"]), compression=p["comp"], md5=md5(p["data"]), ver=hex(p["ver"]), args=[hex(x) for x in p["args"]]) for p in b["parts"].values()},
-                    package_b_bytes=len(pb), icom_aux_len=hex(ICOM_AUX_LEN), margin_bytes=ICOM_AUX_LEN - len(pb),
+                    package_b_bytes=len(pb), stage2_max=hex(STAGE2_MAX), margin_bytes=STAGE2_MAX - len(pb),
                     firmware_main=fwmpack.check(fw)["version"], bootloader=mkbl.parse(bl)["version"], flags=hex(b["flags"]),
                     bootloader_update_allowed=bool(b["flags"] & PKG_F_BL_UPDATE))
     # the read-only pre-install check (docs/RELEASE_PACKAGES.md "Before installing"): bootloader console on the radio
@@ -363,16 +435,27 @@ def cmd_check(a_path, b_path, ref_path=None, allow_bl_update=False):
                                    build_id=blv.split()[-1], md5_region=md5(bl))
     assert installer_has_statement(payload[:k_bundle]) and ICOM_STATEMENT.encode() in b" ".join(b["parts"][T_NOTICE]["data"].split()), \
         "the ICOM statement in the installer / NOTICE"
-    # package A: an ICOM container, body = bootloader region + package B, nothing else
+    # package A: an ICOM container, body = bootloader region + the step-1 installer (two-step install, since v0.5), nothing else
     assert pa[:4] == bytes([0x44, 0x00, 0x77, 0x55]), "A: container magic"
     body, start, da, key = decode_container(pa)
     main_len, aux_off, aux_len = struct.unpack_from("<III", pa, 0x38)
     groups = struct.unpack_from("<8I", pa, 0x44)
     assert (start, key) == (ICOM_DOMAIN_START, ICOM_KEY) and da == start + main_len, "A: domain"
-    assert len(pb) <= ICOM_AUX_LEN, "B: %d bytes > ICOM's verified aux_len %#x (size rule)" % (len(pb), ICOM_AUX_LEN)
     assert (main_len, aux_off, aux_len) == (ICOM_MAIN_LEN, REGION, ICOM_AUX_LEN), \
         "A: layout %#x / %#x / %#x is not the verified %#x / %#x / %#x" % (main_len, aux_off, aux_len, ICOM_MAIN_LEN, REGION, ICOM_AUX_LEN)
-    assert body == (bl + pb).ljust(len(body), b"\xff") and len(body) == ICOM_MAIN_LEN, "A: body is not bootloader region + package B (+ FF to 0x210000)"
+    ps = body[REGION:REGION + 256 + struct.unpack_from("<I", body, REGION + 56)[0]]   # the step-1 installer package in range 2
+    fs = fwmpack.check(ps)
+    assert len(ps) <= ICOM_AUX_LEN, "A: step-1 package %d bytes > ICOM's verified aux_len %#x (size rule)" % (len(ps), ICOM_AUX_LEN)
+    assert fs["load"] == 0x20100000 and fs["entry"] == 0x20100000 and fs["version"] == "OPEN705 %s step 1" % b["version"], "A: step-1 package header"
+    k_s, s = find_bundle(ps[256:])
+    assert s is not None and s["stage1"] and s["version"] == b["version"] and s["model_key"] == b["model_key"], "A: step-1 bundle"
+    assert s["parts"][T_BOOTLOADER]["stored"] == b["parts"][T_BOOTLOADER]["stored"], "A: step-1 BOOTLDR part differs from package B's (stage2_check)"
+    assert set(s["parts"]) == {T_BOOTLOADER, T_NOTICE}, "A: the step-1 bundle carries more than BOOTLDR + NOTICE"
+    assert fs["length"] <= 0x80000, "A: step-1 image reaches its file buffer (main/installer/main.c S2BUF 0x20180000)"
+    assert body == (bl + ps).ljust(len(body), b"\xff") and len(body) == ICOM_MAIN_LEN, "A: body is not bootloader region + step-1 package (+ FF to 0x210000)"
+    assert installer_has_statement(ps[256:256 + k_s]), "A: the ICOM statement in the step-1 installer"
+    rep["S"] = dict(version=fs["version"], payload=fs["length"], bytes=len(ps), icom_aux_len=hex(ICOM_AUX_LEN), margin_bytes=ICOM_AUX_LEN - len(ps),
+                    bundle_at=hex(0x20100000 + k_s), parts=sorted(p["name"] for p in s["parts"].values()), md5=md5(ps), sha256=sha(ps))
     assert groups == (0,) * 8, "A: sub-CPU / component groups must be empty"
     assert len(pa) == 0x64 + main_len + 16 * 4 + 2, "A: length"
     assert pa[da + 16:da + 64] == hashlib.md5(b"").digest() * 3, "A: empty group digests"
@@ -390,14 +473,14 @@ def cmd_check(a_path, b_path, ref_path=None, allow_bl_update=False):
         stock = open(os.path.join(os.path.dirname(ref_path), "dump1.bin"), "rb").read() if os.path.exists(os.path.join(os.path.dirname(ref_path), "dump1.bin")) else None
         if stock:
             after, r = install_regions.model_untagged(pa, stock)
-            assert after[:REGION] == bl and after[REGION:REGION + len(pb)] == pb, "A: modelled flash"
+            assert after[:REGION] == bl and after[REGION:REGION + len(ps)] == ps, "A: modelled flash"
             assert after[0xBF0000:0xC00000] == b"\xff" * 0x10000 and r["container_md5_ok"]
             end = REGION + ICOM_AUX_LEN
             assert after[end:0xBF0000] == stock[end:0xBF0000] and after[0xC00000:] == stock[0xC00000:], "A: something else written"
             rep["A"]["model_untagged_over_dump1"] = dict(blocks_written=len(r["blocks_written_range1"]) + len(r["blocks_written_range2"]),
                                                          range1=r["range1"], range2=r["range2"], marker=r["marker_block_0xbf0000"])
         w = icom_windows(ref)
-        parts = [("bootloader", bl), ("bootloader body (decompressed)", mkbl.body_of(bl)), ("installer code", payload[:k_bundle]),
+        parts = [("bootloader", bl), ("bootloader body (decompressed)", mkbl.body_of(bl)), ("installer code", payload[:k_bundle]), ("step-1 installer code", ps[256:256 + k_s]),
                  ("firmware-main", fw), ("sub-CPU", b["parts"][T_SUBAPP]["data"]),
                  ("notice", b["parts"][T_NOTICE]["data"]), ("package A header", pa[:0x64])]
         scans = []
@@ -418,6 +501,7 @@ if __name__ == "__main__":
     allow = "--allow-bl-update" in a
     a = [x for x in a if x != "--allow-bl-update"]
     if a and a[0] == "bundle" and len(a) == 7: cmd_bundle(a[1], a[2], a[3], a[4], int(a[5], 16), a[6], allow)
-    elif a and a[0] == "pack" and len(a) == 6: cmd_pack(*a[1:], allow_bl_update=allow)
+    elif a and a[0] == "bundle1" and len(a) == 4: cmd_bundle1(*a[1:])
+    elif a and a[0] == "pack" and len(a) == 8: cmd_pack(*a[1:], allow_bl_update=allow)
     elif a and a[0] == "check" and len(a) in (3, 4): print(json.dumps(cmd_check(*a[1:], allow_bl_update=allow), indent=1))
     else: raise SystemExit(__doc__)

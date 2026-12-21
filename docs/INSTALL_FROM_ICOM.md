@@ -68,10 +68,18 @@ Notes:
 ## Part 2: install open705 with ICOM's updater (about 3 minutes)
 
 ### 2.1 The card, in the computer
-1. Copy `OPEN705_<version>_EU.dat` (J radio: `..._JA.dat`) into the **`IC-705`** folder on the card. That is where ICOM's updater looks; a card formatted by the radio has this folder.
-2. **Replace** `recovery.dat` in the card root with the release's `sdcard/recovery.dat`.
-   - Important: at this point the ICOM file is there. The open705 repair file is needed in case the installation is interrupted.
-3. Eject the card and put it into the radio.
+Since release v0.5 the install has two steps (`docs/RELEASE_PACKAGES.md` "Two-step install"): package A brings the
+bootloader and a small step-1 installer, and `recovery.dat` (package B) brings the rest. You still copy two files
+and run ICOM's update once.
+
+1. Copy the **content** of the release folder `sdcard/` (J radio: `sdcard_JA/`) to the card. That puts
+   `OPEN705_<version>_EU.dat` (J: `..._JA.dat`) into the **`IC-705`** folder, which is where ICOM's updater looks, and
+   **`recovery.dat`** into the card root. Replace any old `recovery.dat` there, such as the ICOM file from Part 1.
+   - Doing it by hand: `OPEN705_<version>_EU.dat` into `IC-705`, and `OPEN705_<version>_UPD.dat` (J: `..._JA_UPD.dat`)
+     into the root, renamed to `recovery.dat`.
+   - `recovery.dat` is required: it is the second step, and it is also the repair file if the installation is
+     interrupted.
+2. Eject the card and put it into the radio.
 
 ### 2.2 The update in ICOM's menu
 1. MENU > SET > SD Card > **Firmware Update**.
@@ -81,10 +89,15 @@ Notes:
 5. At "Do you want to start updating?" **HOLD YES**. A short tap does nothing.
 6. ICOM's updater shows "Updating MAIN CPU firmware". **These few seconds are the only really risky part:** a power loss now needs an SPI programmer. Do not touch the radio or the cables.
 
-### 2.3 The open705 installer (by itself, 1-2 minutes)
-1. After the restart the installer screen with steps 1-7 appears, and the LED blinks fast. **Do not switch the radio off.**
-2. The installer writes the open705 bootloader, the sub-CPU firmware and the open705 firmware of the release (for 20261217v01: bootloader 0.3 and sub-CPU 2.11), then starts open705.
-3. If the installer is interrupted or shows the bootloader menu, choose **"2 Install open705"**. It uses `recovery.dat` from the card.
+### 2.3 The open705 installer (by itself, about 2 minutes)
+1. After the restart the **step-1 installer** appears: "1 checking the package", "2 checking the radio", "3 looking for
+   package B", "found: release <version>", then "STEP 1 DONE - restarting". The LED blinks fast. **Do not switch the radio off.**
+2. The bootloader then installs `recovery.dat` by itself, and the **installer screen with steps 1-7** appears. It
+   writes the sub-CPU firmware and the open705 firmware of the release, then starts open705. ICOM's updater has
+   already written the bootloader.
+3. If the step-1 installer reports "package B not found", or the radio shows the bootloader menu, copy `recovery.dat`
+   as described in 2.1 and choose **"2 Install open705"**. Switching the radio off and on also works. Nothing has
+   been written beyond ICOM's update at that point.
 
 ### 2.4 After open705 starts
 - **The speaker plays**, because it is not muted by default. Mute it by holding AF/RF-SQL.

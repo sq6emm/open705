@@ -21,6 +21,9 @@ B = open(os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), "rb").read()
 REF = os.path.join(ROOT, "inputs", "705E140.dat")
 DUMP = os.path.join(ROOT, "inputs", "dump1.bin")
 res = []
+# two-step install (since v0.5): range 2 of package A = the step-1 installer as a firmware-main package
+_body_a = M.decode_container(A)[0]
+S = _body_a[0x100000:0x100000 + 256 + struct.unpack_from("<I", _body_a, 0x100000 + 56)[0]]
 
 
 def test(fn):
@@ -44,8 +47,39 @@ def check_all():                           # every build rule, incl. the ICOM-da
     assert r["A"]["model_untagged_over_dump1"]["blocks_written"] == 33
 
 
-def sdcard_copy_identical():
+def sdcard_copy_identical():               # the card of the two-step install: recovery.dat = package B, IC-705/<package A>
     assert open(os.path.join(REL, "sdcard", "recovery.dat"), "rb").read() == B
+    assert open(os.path.join(REL, "sdcard", "IC-705", "OPEN705_%s_EU.dat" % VER), "rb").read() == A
+    assert sorted(os.listdir(os.path.join(REL, "sdcard"))) == ["IC-705", "recovery.dat"], os.listdir(os.path.join(REL, "sdcard"))
+
+
+def two_step_layout():                     # package A = bootloader + step-1 installer (BOOTLDR + NOTICE, PKG_F_STAGE1); package B = the full installer
+    f = fwmpack.check(S)
+    assert f["version"] == "OPEN705 %s step 1" % VER and f["load"] == f["entry"] == 0x20100000 and f["length"] <= 0x80000, f
+    k, b = bundle_of(B)
+    ks, s = bundle_of(S)
+    assert s["stage1"] and s["flags"] == M.PKG_F_STAGE1 and not b["stage1"] and b["flags"] == 0
+    assert set(s["parts"]) == {M.T_BOOTLOADER, M.T_NOTICE}, sorted(s["parts"])
+    assert s["parts"][M.T_BOOTLOADER]["stored"] == b["parts"][M.T_BOOTLOADER]["stored"], "the step-1 installer would refuse package B (stage2_check)"
+    assert s["model_key"] == b["model_key"] and s["version"] == b["version"] == VER
+    assert ICOM_TEXT in S[256:256 + ks], "step-1 installer notice"
+    assert len(B) <= M.STAGE2_MAX, "package B %d > STAGE2_MAX" % len(B)
+    m = json.load(open(os.path.join(REL, "manifest.json")))
+    assert m["S"]["bytes"] == len(S) and m["S"]["margin_bytes"] == M.ICOM_AUX_LEN - len(S) and m["S"]["md5"] == hashlib.md5(S).hexdigest()
+    print("    step-1 package %d bytes (margin %d below aux_len), package B %d bytes (margin %d below STAGE2_MAX)"
+          % (len(S), M.ICOM_AUX_LEN - len(S), len(B), M.STAGE2_MAX - len(B)))
+
+
+def stage2_rule_refuses_big_b():           # package B larger than the step-1 installer reads: refused at pack time
+    assert M.stage2_rule(M.STAGE2_MAX) == 0
+    try: M.stage2_rule(M.STAGE2_MAX + 1); raise AssertionError("stage2_rule(STAGE2_MAX + 1) passed")
+    except SystemExit as e: assert "STAGE2_MAX" in str(e), e
+
+
+def readme_two_step():                     # README: two files, one ICOM update; what happens without recovery.dat
+    readme = open(os.path.join(REL, "README.txt")).read()
+    assert "TWO FILES, ONE ICOM UPDATE" in readme and "sdcard/" in readme and "IC-705/OPEN705_%s_EU.dat" % VER in readme, "README: two-step"
+    assert "2 Install open705" in readme
 
 
 def b_is_fwm_for_bootloader():             # what bootloader 0.2's fwinstall / recovery check (main/bootloader/core/fwm.c fwm_hdr_bad + CRC + SHA)
@@ -203,7 +237,7 @@ def a_untagged_model_ranges():
     after, r = install_regions.model_untagged(A, open(DUMP, "rb").read())
     k, b = bundle_of(B)
     assert after[:0x100000] == b["parts"][M.T_BOOTLOADER]["data"].ljust(0x100000, b"\xff")
-    assert after[0x100000:0x100000 + len(B)] == B
+    assert after[0x100000:0x100000 + len(S)] == S and after[0x100000 + len(S):0x210000] == b"\xff" * (0x110000 - len(S))
     assert r["range1"].startswith("flash 0x000000..0x0fffff") and r["range2"].startswith("flash 0x100000..0x20ffff")
 
 
@@ -216,31 +250,33 @@ def interrupted_package_a_window():        # power cut while ICOM writes range 1
 TMP = os.path.join(ROOT, "build", "reltest_tmp")
 
 
-def _oversize_inputs():                    # an installer image that makes package B 1 byte over the verified aux_len 0x110000
+def _oversize_inputs():                    # a step-1 installer image that makes the range-2 package 1 byte over the verified aux_len 0x110000
     k, b = bundle_of(B)
-    inst = B[256:]
-    big = inst + b"\0" * (M.ICOM_AUX_LEN - len(B) + 1)
+    ks, s = bundle_of(S)
+    inst, inst1 = B[256:], S[256:]
+    big = inst1 + b"\0" * (M.ICOM_AUX_LEN - len(S) + 1)
     os.makedirs(TMP, exist_ok=True)
-    pi, pbun = os.path.join(TMP, "inst_big.bin"), os.path.join(TMP, "bundle.bin")
-    open(pi, "wb").write(big); open(pbun, "wb").write(inst[k:])
-    return pi, pbun, b
+    p = {n: os.path.join(TMP, n) for n in ("inst.bin", "bundle.bin", "inst1_big.bin", "bundle1.bin")}
+    open(p["inst.bin"], "wb").write(inst); open(p["bundle.bin"], "wb").write(inst[k:])
+    open(p["inst1_big.bin"], "wb").write(big); open(p["bundle1.bin"], "wb").write(inst1[ks:])
+    return p, b
 
 
-def a_layout_verified():                   # size rule: package A always 0x210000 / 0x100000 / 0x110000, package B within aux_len
+def a_layout_verified():                   # size rule: package A always 0x210000 / 0x100000 / 0x110000, the step-1 package within aux_len
     main_len, aux_off, aux_len = struct.unpack_from("<III", A, 0x38)
     assert (main_len, aux_off, aux_len) == (0x210000, 0x100000, 0x110000), (hex(main_len), hex(aux_off), hex(aux_len))
-    assert len(B) <= aux_len, "package B %d > aux_len" % len(B)
+    assert len(S) <= aux_len, "step-1 package %d > aux_len" % len(S)
     m = json.load(open(os.path.join(REL, "manifest.json")))
-    assert m["B"]["margin_bytes"] == 0x110000 - len(B) and m["B"]["package_b_bytes"] == len(B)
-    print("    package B %d bytes, margin %d bytes (%.1f KiB) below aux_len 0x110000" % (len(B), 0x110000 - len(B), (0x110000 - len(B)) / 1024))
+    assert m["S"]["margin_bytes"] == 0x110000 - len(S) and m["B"]["package_b_bytes"] == len(B) and m["B"]["margin_bytes"] == M.STAGE2_MAX - len(B)
+    print("    step-1 package %d bytes, margin %d bytes (%.1f KiB) below aux_len 0x110000" % (len(S), 0x110000 - len(S), (0x110000 - len(S)) / 1024))
 
 
-def size_rule_pack_refuses_oversize_b():   # mkrelease pack: a package B over aux_len is a hard error, and no file is left behind
-    pi, pbun, b = _oversize_inputs()
+def size_rule_pack_refuses_oversize_b():   # mkrelease pack: a range-2 (step-1) package over aux_len is a hard error, and no file is left behind
+    p, b = _oversize_inputs()
     out = os.path.join(TMP, "out_big")
     if os.path.isdir(out):
         for f in os.listdir(out): os.unlink(os.path.join(out, f))
-    try: M.cmd_pack(b["version"], pi, pbun, REF, out); raise AssertionError("oversize package B was packed")
+    try: M.cmd_pack(b["version"], p["inst.bin"], p["bundle.bin"], p["inst1_big.bin"], p["bundle1.bin"], REF, out); raise AssertionError("oversize step-1 package was packed")
     except SystemExit as e: assert "aux_len" in str(e) and "refused" in str(e), e
     assert not os.path.isdir(out) or not os.listdir(out), "files left: %s" % os.listdir(out)
     assert M.size_rule(M.ICOM_AUX_LEN) == 0
@@ -248,10 +284,10 @@ def size_rule_pack_refuses_oversize_b():   # mkrelease pack: a package B over au
     except SystemExit: pass
 
 
-def size_rule_check_refuses_34_blocks():   # mkrelease check: the layout v06 first produced (main_len 0x220000, 34 blocks) is refused
-    pi, pbun, b = _oversize_inputs()
-    pb2 = fwmpack.pack(open(pi, "rb").read(), "OPEN705 %s installer" % b["version"])
-    body = b["parts"][M.T_BOOTLOADER]["data"].ljust(0x100000, b"\xff") + pb2
+def size_rule_check_refuses_34_blocks():   # mkrelease check: a 34-block package A (main_len 0x220000, the layout v06 first produced) is refused
+    p, b = _oversize_inputs()
+    ps2 = fwmpack.pack(open(p["inst1_big.bin"], "rb").read(), "OPEN705 %s step 1" % b["version"])
+    body = b["parts"][M.T_BOOTLOADER]["data"].ljust(0x100000, b"\xff") + ps2
     body += b"\xff" * (-len(body) % 0x10000)                 # the old rule: 64 KiB multiples -> 0x220000
     assert len(body) == 0x220000, hex(len(body))
     saved = M.ICOM_MAIN_LEN, M.ICOM_AUX_LEN
@@ -260,9 +296,9 @@ def size_rule_check_refuses_34_blocks():   # mkrelease check: the layout v06 fir
     M.ICOM_MAIN_LEN, M.ICOM_AUX_LEN = 0x220000, 0x120000      # forge it past make_container's own rule ...
     try: a2 = M.make_container(open(REF, "rb").read(), body)
     finally: M.ICOM_MAIN_LEN, M.ICOM_AUX_LEN = saved
-    pa, pb = os.path.join(TMP, "A_34.dat"), os.path.join(TMP, "B_big.dat")
-    open(pa, "wb").write(a2); open(pb, "wb").write(pb2)
-    try: M.cmd_check(pa, pb, REF); raise AssertionError("check accepted a 34-block package A")   # ... check refuses it
+    pa = os.path.join(TMP, "A_34.dat")
+    open(pa, "wb").write(a2)
+    try: M.cmd_check(pa, os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF); raise AssertionError("check accepted a 34-block package A")   # ... check refuses it
     except AssertionError as e: assert "aux_len" in str(e) or "verified" in str(e), e
 
 
@@ -297,7 +333,7 @@ def b_parts_compressed():                  # BOOTLDR + FWMAIN + SUBAPP stored de
     assert damaged == 1, "no deflated FWMAIN part to damage"
 
 
-for t in (check_all, sdcard_copy_identical, b_is_fwm_for_bootloader, b_parts, installer_text_accurate, bundle_flags_bl_update_off,
+for t in (check_all, sdcard_copy_identical, two_step_layout, stage2_rule_refuses_big_b, readme_two_step, b_is_fwm_for_bootloader, b_parts, installer_text_accurate, bundle_flags_bl_update_off,
           scan_covers_decompressed_body, manifest_bootloader_check, bootloader_no_icom_bytes, bl_variant_package,
           readme_order_blupdate_first, crafted_bundles_python, negative_corrupt_part_b,
           negative_corrupt_b_outer, negative_corrupt_a, negative_wrong_model, a_header_matches_141, a_untagged_model_ranges,
