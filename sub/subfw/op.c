@@ -60,6 +60,7 @@ static void pll_power(int on)                                   /* stock 0x08002
     pll_r0 = on ? 0x0042 : 0x1042;                              /* the shadow keeps the power word (a calibration is not kept) */
     op.r0 = pll_r0;
     pll_write(0, pll_r0);
+    if (on) delay_us(PLL_PD_EXIT_US);                           /* out of power-down: wait before R0 with FCAL_EN (SNAS654A 7.6.31) */
     op.on = (uint8_t)on;
 }
 

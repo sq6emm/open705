@@ -4118,3 +4118,36 @@ other agent's; this goes into the next image).
   + menu 1 -> fw v85; J 1.40 (705J profile): EU refused "Illegal Data", JA with the sub-CPU backup -> fw v85.
 - Open: the step-1 failure reason is not visible on the screen (scrolled away; only INSTALL.TXT); the bootloader's
   official-md5 log line never matches; menu header text runs together with a step-1 firmware-main.
+
+## 2026-12-21: sub-CPU firmware 2.12 (rebuilt): LMX2571 power-up timing per the data sheet (emulator only, RADIO TEST PENDING)
+
+- Follow-up to v84 (main rx.c lock_watch relock through 7.074 MHz - KEPT). Suspect: the boot-time first PLL start right after chip
+  enable. Main firmware version NOT bumped; the sub version stays 2.12 (the installer compares the image CRC, not the version).
+- Old sequence (sub/subfw/board.c pll_enable / pll_load_table, op.c tune): CE (PC12) HIGH, delay_us(200), R0 RESET (R0 shadow | 2000:
+  2000 at boot, 3042 after HF), delay_us(200), R60 .. R1 descending (44 words), delay_us(200), the changed LO registers R22 .. R17, R0
+  0043 (FCAL_EN) last. Power-down exit on the stock-frame path (R23 0344, R0 0042) was followed by the LO words and the FCAL word only.
+  Measured on the emulator (one cycle per instruction): CE -> RESET word 164 us; POWERDOWN 0 -> FCAL 144 us strobe to strobe with four
+  LO words in between (fewer words: less). On the chip delay_us(n) is about 1.5 n us (12-cycle loop turn at 16 MHz, objdump).
+- Data sheet (TI SNAS654A, Rev. A July 2016): 7.5.1 p.15 "Recommended Initial Power on Programming Sequence": Vcc up; CE HIGH; "Wait
+  100 us for the internal LDOs to become stable"; valid reference at OSCin; R0 RESET=1; "R60, R58, R53, ..., R1 and then R0". 7.5.2:
+  N change -> registers, then R0 with FCAL_EN = 1. 7.3.11 p.13 and 7.6.31 p.34 (R0 POWERDOWN): after power-down (bit or CE) R0 with
+  FCAL_EN = 1 again, "A 100-us wait-time is recommended before programming R0". 7.3.6 p.12: "a valid OSCin signal must present before
+  VCO calibration begins". 6.5 p.6: tVCOCal 140 us. No CE-to-SPI row in 6.6, no lock wait required. Pins p.4: VregVCO 2.2 uF, VrefVCO 0.1 uF.
+- SM p.90: IC201 LMX2571 pin 19 CE = net RESPL (sub PC12, direct, not through the R205 array); Vcc3p3 pins = 3R3V through EP201 (not
+  switched with CE), VregVCO C205 2.2 uF, VrefVCO C204 0.1 uF; OSCin from J201 (main unit, the 64.512 MHz TCXO X411 on the PWRS rail,
+  docs/HW_INVENTORY.md). So CE alone starts the LMX2571's internal LDOs; there is no separate regulator ramp behind CE.
+- Verdict: 2.12 met the data sheet's 100 us only with ~1.6x (emulated) / ~3x (chip) margin. Not proven as the root cause - the other
+  open suspect is the reference (TCXO on PWRS) not yet stable at the first FCAL after power-on; main-side, not changed here.
+- Change (fw.h constants): CE -> RESET PLL_CE_SETTLE_US 2000 (20 x 100 us); RESET -> set 200 and set -> LO/FCAL 200 unchanged; NEW
+  PLL_PD_EXIT_US 200 after R0 with POWERDOWN 0 (op.c pll_power(1)) before any R0 with FCAL_EN. Register values / order unchanged
+  (stock word comparison unaffected); the first FD 15 after boot takes ~3 ms longer on the chip (main waits 300 ms).
+- Tests: sub/emu/test_operate.py PowerUpSequence (new, 3): first FD 15 after boot at 50.1 / 60 / 70.2 MHz (centred plan) and 145 /
+  28.0725 MHz - CE once, R0 RESET first, R60..R1 descending, no R0 in between, R0 0043 last, only R17..R22 after the set, CE -> RESET
+  >= 1500 us emulated, RESET -> set and set -> FCAL >= 150 us; the restart after HF keeps CE (no second wait) and the same order; the
+  stock-frame power-up waits >= 150 us besides the words before the FCAL. RED on the old code (164 us; power-down exit).
+- RADIO TEST PENDING (needs the new sub image installed): cold boot (power off/on) with the dial on 50.1, 60 and 70.2 MHz, 10 times each;
+  pass = receiver RUNNING each time with the lock_watch relock counter rx_relocks = 0 (no "PLL restart through 7074000 Hz" log line).
+- Suites: sub 10/10 (boot, stub, diagfw 44, operate 48 incl. PowerUpSequence 3, stock_compare, subprog, update_cycle, tools, safety,
+  subbl); sub-image-sync 12/12 (main/diag/sub_diag_image.bin synced); diag-subdiag 13/13 on a rebuilt diagnostics image.
+  Sub image sub/out/open705_sub_diag.bin md5 8ea6ed957c6bb442309140ec178e4600 (= main/diag/sub_diag_image.bin). Not on :8099, not on
+  the radio.

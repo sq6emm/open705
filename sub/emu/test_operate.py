@@ -310,6 +310,97 @@ class TuneLock(unittest.TestCase):
         self.assertEqual(self.fd15(r, 144172500), [0x168A68, 0x143022, 0x121A88, 0x000043])
 
 
+US = 16                                                    # emulator cycles per microsecond (16 MHz, one instruction a cycle)
+
+
+class PllTap:
+    """the PLL lines with the cycle of each latch strobe and of each chip-enable edge"""
+    def __init__(self, s):
+        self.s, self.words, self.ce, bits = s, [], [], []
+
+        def ck(lv):
+            if lv and not s.wire('C', 11):
+                bits.append(s.wire('C', 10))
+
+        def le(lv):
+            if lv and bits:
+                self.words.append((s.cycles, int(''.join(map(str, bits)), 2)))
+            bits.clear()
+        s.watch('C', 9, ck)
+        s.watch('C', 11, le)
+        s.watch('C', 12, lambda lv: self.ce.append((s.cycles, lv)))
+
+
+class PowerUpSequence(unittest.TestCase):
+    """2026-12-21 (radio: the first lock after boot on 50..70 MHz sometimes fails, main v84 lock_watch works around it):
+    the LMX2571 start follows TI SNAS654A 7.5.1 (p.15) with margin - CE HIGH, >= 100 us for the internal LDOs (here
+    PLL_CE_SETTLE_US 2000 us; 2.12 had 200), R0 with RESET=1, R60 .. R1 in descending order, R0 with FCAL_EN = 1 LAST; and
+    7.6.31 (p.34): >= 100 us between leaving power-down and the R0 with FCAL_EN. Times measured in emulator cycles (one per
+    instruction: the chip runs the same delay loop about 1.7 x slower, so the radio's waits are longer)."""
+
+    def first_tune(self, hz, plan=None):
+        r = Rig()
+        r.run(0xA4)
+        t = PllTap(r.sub)
+        args = struct.pack('>I', hz) + (bytes([plan]) if plan is not None else b'')
+        st, d = r.diag(0x15, *args)
+        self.assertEqual(st, 0)
+        r.l.us(5000)
+        return r, t
+
+    def check_sequence(self, t, hz):
+        self.assertEqual([lv for c, lv in t.ce], [1], hz)                         # chip enable once, never dropped
+        ce = t.ce[0][0]
+        w = t.words
+        regs = [x >> 16 for c, x in w]
+        self.assertEqual(regs[0], 0, hz)
+        self.assertTrue(w[0][1] & 0x2000, hex(w[0][1]))                           # R0 RESET=1 first
+        tab = regs[1:45]
+        self.assertEqual(tab, sorted(tab, reverse=True), hz)                      # R60 .. R1, descending
+        self.assertEqual((tab[0], tab[-1], len(set(tab))), (60, 1, 44), hz)
+        self.assertNotIn(0, regs[1:-1], hz)                                       # no R0 between the reset and the end
+        self.assertEqual(w[-1][1], 0x000043, hz)                                  # R0 with FCAL_EN = 1, last
+        self.assertTrue(all(17 <= x <= 22 for x in regs[45:-1]), regs)           # only the LO registers after the set
+        # times are taken at the latch strobe that ends a word; a word takes < 30 us to clock out, so CE -> start of
+        # the RESET word >= its strobe - CE - 30 us
+        gap_us = (w[0][0] - ce) / US - 30
+        self.assertGreaterEqual(gap_us, 1500, 'CE -> RESET %.0f us' % gap_us)    # >= 15 x the data sheet's 100 us
+        self.assertGreaterEqual((w[-1][0] - ce) / US, 1700, hz)                   # CE -> FCAL
+        self.assertGreaterEqual((w[1][0] - w[0][0]) / US, 150, hz)                # RESET -> start-up set (PLL_RESET_US)
+        self.assertGreaterEqual((w[-1][0] - w[44][0]) / US, 150, hz)              # start-up set -> FCAL (PLL_SET_US)
+
+    def test_first_tune_after_boot_follows_the_data_sheet(self):
+        for hz, plan in ((50100000, 1), (60000000, 1), (70200000, 1), (145000000, None), (28072500, None)):
+            r, t = self.first_tune(hz, plan)
+            self.check_sequence(t, hz)
+
+    def test_restart_after_hf_has_the_same_order_and_ce_stays_up(self):
+        r, t = self.first_tune(7074000)
+        self.assertEqual(r.sub.wire('C', 12), 1)                                  # (the PLL is started, then powered down)
+        del t.words[:], t.ce[:]
+        st, d = r.diag(0x15, *struct.pack('>I', 50100000), 1)
+        self.assertEqual(st, 0)
+        r.l.us(5000)
+        self.assertEqual(t.ce, [])                                                # CE already high: no second LDO wait
+        regs = [x >> 16 for c, x in t.words]
+        self.assertEqual((regs[0], t.words[0][1] & 0x3000, t.words[-1][1]), (0, 0x3000, 0x000043))
+        self.assertEqual(regs[1:45], sorted(regs[1:45], reverse=True))
+
+    def test_power_down_exit_waits_before_fcal(self):
+        """stock frames: FC 0D 03 starts the PLL and powers it down (no frequency yet); a frequency from 25 MHz up then
+        powers it up (R23 0344, R0 0042 = POWERDOWN 0) and calibrates (R0 0043); 2.12 had only the changed LO register words in between (4 LO words + FCAL: 144 us emulated, strobe to strobe)"""
+        r = Op()
+        t = PllTap(r.sub)
+        r.pll_init()
+        del t.words[:]
+        r.freq(145000000)
+        w = [(c, x) for c, x in t.words]
+        self.assertEqual([x for c, x in w][:2], [0x170344, 0x000042])
+        self.assertEqual(w[-1][1], 0x000043)
+        gap = (w[-1][0] - w[1][0]) / US - (len(w) - 2) * 30                       # minus the LO words and the FCAL word
+        self.assertGreaterEqual(gap, 150, 'POWERDOWN 0 -> FCAL %.0f us besides the LO words' % gap)
+
+
 class Tuning(unittest.TestCase):
     def test_frequency_before_pll_start_is_applied_at_the_start(self):
         r = Op()

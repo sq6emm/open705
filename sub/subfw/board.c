@@ -110,14 +110,17 @@ void matrix_scan(void)
     for (unsigned i = 0; i < 3; i++) matrix[i] = m[i];
 }
 
-/* ---- LMX2571 on PCK / PDAT / PLSTB, chip enable PC12 (stock 0x08002AD8, 0x0800304C, 0x08002636) */
+/* ---- LMX2571 on PCK / PDAT / PLSTB, chip enable PC12 (stock 0x08002AD8, 0x0800304C, 0x08002636).
+ * PC12 = net RESPL, straight to IC201 pin 19 CE (SM p.90). The chip's supply 3R3V (Vcc3p3 pins through EP201) is not
+ * switched with it, so CE alone starts the internal LDOs (VregVCO 2.2 uF C205, VrefVCO 0.1 uF C204, SM p.90).
+ * SNAS654A 7.5.1: CE HIGH, wait 100 us for the LDOs, then R0 RESET=1: fw.h PLL_CE_SETTLE_US. */
 void pll_enable(void)
 {
     if ((GPIOC->MODER >> 22 & 3) == 1 && (GPIOC->ODR & PC_PLCE)) return;
     GPIOC->BSRR = PC_PLSTB;
     GPIOC->MODER = (GPIOC->MODER & ~(3u << 22)) | (1u << 22);   /* latch line becomes an output, high */
     GPIOC->BSRR = PC_PLCE;
-    delay_us(200);
+    delay_us(PLL_CE_SETTLE_US);
 }
 
 uint16_t pll_words;                                             /* words clocked into the LMX2571 since reset */
@@ -154,9 +157,9 @@ unsigned pll_load_table(void)
     unsigned n = 0;
     pll_enable();
     pll_write(0, (uint16_t)(pll_r0 | 0x2000));                  /* RESET */
-    delay_us(200);
+    delay_us(PLL_RESET_US);
     for (unsigned i = 0; i < sizeof pll_tab / sizeof pll_tab[0]; i++, n++) pll_write(pll_tab[i].reg, pll_tab[i].val);
-    delay_us(200);
+    delay_us(PLL_SET_US);                                       /* then the LO registers and R0 with FCAL_EN, last */
     return n + 1;
 }
 

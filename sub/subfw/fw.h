@@ -57,6 +57,14 @@ void backlight_set(unsigned level);
 void delay_us(unsigned us);
 uint16_t adc_read(unsigned ch);              /* 12 bit, 0xFFFF = timeout */
 void matrix_scan(void);
+/* LMX2571 power-up timing (TI SNAS654A): 7.5.1 (p.15) "Wait 100 us for the internal LDOs to become stable" after CE HIGH,
+ * then R0 RESET=1, R60..R1, R0 last; 7.6.31 (p.34) after leaving power-down (POWERDOWN 0 or CE HIGH) "a 100-us wait-time is
+ * recommended before programming R0" (FCAL_EN = 1). delay_us(n): about 1.5 n us on the chip (a turn of its loop is 12 cycles at
+ * 16 MHz, 2 turns per us), 0.875 n us in the emulator (one cycle per instruction, 7 a turn). */
+#define PLL_CE_SETTLE_US   2000u     /* CE HIGH -> RESET word: 20 x the 100 us (2.12: 200) */
+#define PLL_RESET_US        200u     /* RESET word -> start-up set (no wait required; kept from 2.12) */
+#define PLL_SET_US          200u     /* start-up set -> LO registers / R0 (kept from 2.12) */
+#define PLL_PD_EXIT_US      200u     /* POWERDOWN 0 -> R0 with FCAL_EN: 2 x the 100 us (2.12: only the changed LO words) */
 void pll_enable(void);
 void pll_write(uint8_t reg, uint16_t val);
 unsigned pll_load_table(void);
