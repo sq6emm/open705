@@ -4148,6 +4148,8 @@ other agent's; this goes into the next image).
 - RADIO TEST PENDING (needs the new sub image installed): cold boot (power off/on) with the dial on 50.1, 60 and 70.2 MHz, 10 times each;
   pass = receiver RUNNING each time with the lock_watch relock counter rx_relocks = 0 (no "PLL restart through 7074000 Hz" log line).
 - Suites: sub 10/10 (boot, stub, diagfw 44, operate 48 incl. PowerUpSequence 3, stock_compare, subprog, update_cycle, tools, safety,
-  subbl); sub-image-sync 12/12 (main/diag/sub_diag_image.bin synced); diag-subdiag 13/13 on a rebuilt diagnostics image.
-  Sub image sub/out/open705_sub_diag.bin md5 8ea6ed957c6bb442309140ec178e4600 (= main/diag/sub_diag_image.bin). Not on :8099, not on
-  the radio.
+  subbl); with the image synced into the diagnostics: sub-image-sync 12/12 and diag-subdiag 13/13 (rebuilt diagnostics image).
+- NOT embedded: main/diag/sub_diag_image.bin is still the old 2.12 (md5 62cd0dcf1823047bf0dc9e64ee9e5b90) because release.conf v0.5
+  pins it (SUB_IMAGE) with recorded package sums and tag v0.5 does not exist yet. Until the coordinator tags v0.5 and then runs
+  tools/sync_sub_image.sh --update (+ scripts/build_diag.sh), sub-image-sync reports "differ" for the image (11/12) - expected.
+  New sub image sub/out/open705_sub_diag.bin md5 8ea6ed957c6bb442309140ec178e4600. Not on :8099, not on the radio.
