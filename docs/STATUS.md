@@ -4228,6 +4228,6 @@ other agent's; this goes into the next image).
 - Failure page of both installers: cleared first, so the reason stays visible; step-1 hint says "menu 2 Install, then 1 Start firmware".
 - After consent there is no way back to stock: ICOM J 1.41 with our or ICOM's E sub-CPU firmware shows a version error at each start, then
   receives (REGIONS.md section 8, with the option of ICOM's E image at flash 0x262000: works, but rewrites the sub-CPU at every start).
-- Suites: rel-policy 647/647 (RED first: missing functions), rel-regions 13/13, rel-twostep 22/22, sub test_subprog 19/19, rel-check 23/26
+- Suites: rel-policy 647/647 (RED first: missing functions), rel-regions 13/13, rel-twostep 22/22, sub test_subprog 19/19, rel-check 24/27
   (the known ICOM-data limit, 1548 B against 1280 B, only with inputs/705E140.dat). Installer sources changed: a rebuild of v0.5 does not
   reproduce the sums recorded in release.conf.

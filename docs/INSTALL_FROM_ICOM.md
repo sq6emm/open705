@@ -170,7 +170,7 @@ The steps:
 2. On the computer write the text file `\OPEN705\BACKUP\NO_BACKUP.TXT` with exactly two lines, the second one from **your** screen:
 
        I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST FOREVER
-       120J00101J00
+       <the 12 characters after "Sub-CPU identity:" on your screen>
 
    (plain text, capital letters; if the screen says `NONE`, write `NONE`.)
 3. Card into the radio, bootloader menu -> **1 Start firmware** (it starts the installer again). It logs your consent, writes the

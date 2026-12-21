@@ -116,7 +116,7 @@ Japanese radios (version screen ...-J00, packages ..._JA)
   returns the radio to stock. To go on, write the text file \OPEN705\BACKUP\NO_BACKUP.TXT with exactly two lines, the
   second one as shown on YOUR screen, then bootloader menu 1 Start firmware:
      I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST FOREVER
-     120J00101J00
+     <the 12 characters after "Sub-CPU identity:" on your screen>
 * If the screen says "THE SUB-CPU IS EMPTY NOW": do NOT use Restore ICOM, keep the card and send us
   \OPEN705\BACKUP\SUB_BOOT_*.BIN and \OPEN705\INSTALL.TXT.
 

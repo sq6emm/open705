@@ -288,11 +288,11 @@ sub-CPU firmware up **for good**, explicitly. The default stays: refuse.
 **The consent file** `\OPEN705\BACKUP\NO_BACKUP.TXT` (never part of a release folder), two lines:
 
     I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST FOREVER
-    120J00101J00
+    <the 12 characters after "Sub-CPU identity:" on your screen>
 
 - Line 2 is the **sub-CPU identity the refusal screen shows** (`NONE` when the sub-CPU reports none). Upper case, nothing else in
   the file; blanks and line ends around the two texts do not matter. Anything else - empty, partial, another identity - is refused.
-- Why the identity: the file cannot be written before the radio has refused once, so consent is a deliberate second step. It is the
+- Why the identity: it makes consent a deliberate second step after a refusal (the documents show a placeholder, not an example). It is the
   identity of the firmware *version*, not a serial number: two J radios with the same sub-CPU firmware show the same one. So the
   file is also **used up**: after the install it is renamed to `NO_BACKUP.OLD`, and the card does not carry consent to the next radio.
 - `\OPEN705\BACKUP\SUB_LOST.TXT` records the identity given up, before the first sub-CPU write. After a power cut in the middle of
