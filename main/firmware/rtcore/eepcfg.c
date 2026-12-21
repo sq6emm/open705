@@ -18,8 +18,26 @@
  *              all day and use up the 32 commits in minutes). Lazy changes are committed (a) 60 s after the LAST one (LAZY_MS,
  *              20261221v85: debounced; was 10 min after the first; not counted against the 32: at most 60 an hour by construction), (b)
  *              with any normal commit (the same text), (c) synchronously by eepcfg_flush() at power-off and before a reset of our own
- *              (power.c state_flush), also past the 32. A power loss without the POWER key (battery out) brings back the last commit:
- *              what changed in the last 60 s (or since the dial last rested 60 s) is lost.
+ *              (power.c state_flush), also past the 32. Since 20261221v87 this holds for the band stacks rstk<band> only: rstate and
+ *              pmrch are HOT keys (below).
+ *   hot ring   20261221v87 (owner: "the state kept about 2 s after the last change", as stock ICOM: 1.3..1.5 s; docs/ICOM_STATE_MEMORY.md).
+ *              The hot keys rstate / pmrch (the operating state the dial changes) are ALSO kept in a ring of one-page slots inside
+ *              block S: every 256-byte page of S that lies above the text of its chip's copy is a slot (slot i = chip A / B by i & 1,
+ *              page 7 - (i >> 1): memory 0xFB00 down to 0xF500, alternating chips; 14 slots with short texts, 8 with a text of up to
+ *              1008 bytes, none when both copies are longer than 1776). A slot: the 16-byte header ("O7HS", version 1, length = 4 +
+ *              payload, ring sequence, CRC-32 as the text's), u32 tseq = the text sequence current when it was written, then the hot
+ *              lines ("rstate=...\npmrch=...\n", <= 236 bytes), 0xFF after. A commit = ONE page write (the next usable slot after the
+ *              newest), read back; the newest valid slot wins at start (a torn write fails its CRC: the slot before it, on the other
+ *              chip, is current). Every text commit carries the hot lines too (they stay in the text); at start the newest slot is
+ *              taken when its tseq >= the current copy's sequence (it is at least as new as that text), else the text's lines (a text
+ *              commit after it, or an older image that ignores the ring: v86 reads the text and never looks at those pages; its
+ *              commits overwrite them with 0xFF, which only empties the ring). Migration from v86: no valid slot and hot lines in the
+ *              text = the text's lines, then the ring is written once. A text commit writes only the pages its text needs, so it
+ *              never touches a slot above it; one that grows over the newest slot carries the state itself (its sequence is higher).
+ *              When: HOT_REST_MS after the last hot change, at the latest HOT_MAX_MS after the first one not yet in (the dial turned on
+ *              and on), never closer than HOT_GAP_MS; at power-off / reboot / bootmenu / REBOOT_BL / low battery by eepcfg_flush. Not
+ *              counted against the 32 (own counter eep_hot_commits). Before EEPORIG was saved, or with no usable slot, the hot change
+ *              goes with a text commit instead (the first one at once, else the lazy 60 s). Wear: see HOT_REST_MS.
  *   EEPORIG    before the first-ever write block S of both chips (2 x 2 KiB = memory 0xF400..0xFBFF, the same 4 KiB as "S + V" before v04) go to \OPEN705\EEPORIG.BIN and their CRC-32 into the
  *              key eeporig=; best effort since 2026-12-16 (no card / a write error / a different file: logged, written anyway).
  *   writer     ONE static routine, eep_blk_write(): devices 0x51 / 0x53 only, whole aligned 256-byte pages inside S only, only
@@ -57,6 +75,18 @@
                                                          * lazy commit a minute = 60 an hour, alternating copies A / B = 30 a copy, each writing
                                                          * only the pages that differ + page 0: <= 30 writes an hour on any page -> >= 33,000
                                                          * hours of continuous tuning-with-pauses per page (4 h a day: > 20 years) */
+#define HOT_REST_MS 1500u                               /* 20261221v87 hot ring: committed 1.5 s after the last hot put (the application puts a change
+                                                         * <= 0.25 s after it happened: in the EEPROM <= ~1.8 s after the last change; stock 1.3..1.5 s) */
+#define HOT_MAX_MS  5000u                               /* ... at the latest 5 s after the first put not yet committed (the dial turned on and on) */
+#define HOT_GAP_MS  2000u                               /* ... never closer than 2 s: at most 1800 commits an hour, whatever the pattern.
+ * Wear (GT24C1024 data sheet rev. C9, Giantec, features p.1: "Endurance: 1 Million cycles", "Data retention: 100 years", page 256 bytes):
+ * one page write per commit, spread over the usable slots (N = 8 with a text <= 1008 bytes, 14 with <= 240). N = 8:
+ *   continuous tuning (a commit every 5 s, 720 an hour): 90 cycles a page an hour -> 1e6 / 90 = 11,100 hours (8 h a day: 3.8 years of
+ *   a dial that never rests); the worst pattern (a step every ~2 s, one commit each, 1800 an hour): 225 an hour -> 4,400 hours;
+ *   tune-and-listen (one commit a minute): 7.5 an hour -> 133,000 hours. The text pages keep their own budget (normal commits, the
+ *   lazy band stacks <= 60 an hour); the ring adds nothing to them. The ring sequence is the wear counter (`state`). */
+#define HOT_SLOTS   14
+#define HOT_PAY     (PAGE - 16u - 4u)                   /* 236 bytes of hot lines */
 _Static_assert(S_LO == 0xF400u && S_HI == 0xFC00u && S_LO == O705_EEP_MEM_CFG && S_HI == O705_EEP_MEM_CFG + COPY, "S = memory 0xF400..0xFBFF");
 _Static_assert(DEV(O705_EEP_CFG_LO) == O705_EEP_DEV_A && DEV(O705_EEP_CFG_LO + 0x40u) == O705_EEP_DEV_B, "copy A on 0x51, copy B on 0x53");
 _Static_assert(DEV(O705_EEP_CFG_HI) == O705_EEP_DEV_B && MEM(O705_EEP_CFG_HI) == S_HI - 1u, "the block's last byte");
@@ -279,32 +309,66 @@ static int save_orig(int step)
  * A change during a commit is in RAM (eep_deferred again): committed by the next commit, 500 ms after it. Keying during a commit
  * does not stop it (every step is short); a commit only STARTS unkeyed. eep_commit_runs + 1 when a commit ends (eep_last_rc). */
 enum { C_IDLE = 0, C_ORIG, C_WR, C_ACK, C_RB, C_SD };
-enum { K_NORMAL = 0, K_LAZY, K_FLUSH };                /* 20261218v25: why a commit runs (only K_NORMAL counts against MAX_COMMITS) */
-static struct { uint8_t st, t, fl, n, i, c, kind, lz; uint8_t pg[NPAGE]; uint32_t t0; } C;
-static uint8_t img[COPY];                               /* the copy being written (the text at the snapshot) */
+enum { K_NORMAL = 0, K_LAZY, K_FLUSH, K_HOT };         /* 20261218v25: why a commit runs (only K_NORMAL counts against MAX_COMMITS); v87: K_HOT = one ring slot */
+static struct { uint8_t st, t, fl, n, i, c, kind, lz, hc, hs; uint8_t pg[NPAGE]; uint32_t t0; } C;
+static uint8_t img[COPY];                               /* the copy being written (the text at the snapshot); a hot commit: its slot page only */
 static uint8_t back[PAGE];                              /* the page read back */
-extern uint8_t eep_deferred, eep_lazy;                  /* (these defined with eepcfg_poll: in every build) */
-extern uint32_t eep_commit_runs, eep_lazy_commits, eep_t_commit;
-extern int eep_last_rc;
+extern uint8_t eep_deferred, eep_lazy, eep_hot;         /* (these defined with eepcfg_poll: in every build) */
+extern uint32_t eep_commit_runs, eep_lazy_commits, eep_t_commit, eep_hot_first, eep_hot_last, eep_hot_t_commit, eep_hot_commits, eep_hot_seq;
+extern int eep_last_rc, eep_hot_rc, eep_hot_slot;
 
-static void c_end(int rc) { eep_last_rc = rc; eep_commit_runs++; C.st = C_IDLE; }
+/* ---- 20261221v87: the hot ring (see the top). tlen[c] = the text length of the copy on chip c (0 = none valid): its pages are text */
+static uint16_t tlen[2];
+static int hot_next;                                    /* the slot to try first at the next hot commit */
+static int slot_chip(int i) { return i & 1; }
+static int slot_page(int i) { return 7 - (i >> 1); }
+static int slot_ok(int i) { return slot_page(i) * (int)PAGE >= (int)sizeof(struct o705_eep_cfg_hdr) + tlen[slot_chip(i)]; }
+static int hot_pick(void) { for (int k = 0; k < HOT_SLOTS; k++) { int i = (hot_next + k) % HOT_SLOTS; if (slot_ok(i)) return i; } return -1; }
+
+static void c_end(int rc)
+{
+    if (C.kind == K_HOT) eep_hot_rc = rc; else { eep_last_rc = rc; eep_commit_runs++; }
+    C.st = C_IDLE;
+}
 static int put_line(const char *k, const char *v);
 static void c_fail(int r)
 {
     extern uint32_t eep_lazy_t;
     extern uint32_t eep_lazy_last;
     if (C.lz) { eep_lazy = 1; eep_lazy_t = eep_lazy_last = ms_now(); }   /* 20261218v25: the lazy change is still not in the EEPROM: again in LAZY_MS */
+    if (C.hc || C.kind == K_HOT) { if (!eep_hot) eep_hot_first = ms_now(); eep_hot = 1; eep_hot_last = ms_now(); }   /* v87: the hot state again */
     int k = C.pg[C.i];
     if (W.open) { W.open = 0; w_stop(); }               /* (cannot happen: every error path closes the page itself) */
     commit_token = 0;
     if (C.st == C_WR) i2c_close(0);                     /* (WR: the channel open; ACK / RB close it themselves) */
     for (unsigned j = 0; j < PAGE; j++) raw[C.t][k * PAGE + j] = (uint8_t)~img[k * PAGE + j];   /* (unknown now: never compares equal again) */
-    log_printf("eepcfg: commit into copy %c FAILED: copy %c (sequence %u) stays current", 'A' + C.t, cur < 0 ? '-' : 'A' + cur, seq_cur);
+    if (C.kind == K_HOT) {
+        hot_next = (C.hs + 1) % HOT_SLOTS;              /* (the next try: the next slot) */
+        log_printf("eepcfg: hot ring slot %d (%02x:%04x) FAILED: slot %d (ring sequence %u) stays current", C.hs, devs[C.t], S_LO + (uint32_t)k * PAGE, eep_hot_slot, eep_hot_seq);
+    } else
+        log_printf("eepcfg: commit into copy %c FAILED: copy %c (sequence %u) stays current", 'A' + C.t, cur < 0 ? '-' : 'A' + cur, seq_cur);
     c_end(r == O705_EDENIED ? r : O705_EIO);
+}
+static int hot_key(const char *k, int kn);
+static int hot_lines(char *o, int cap)                  /* v87: the text's hot lines ("rstate=...\npmrch=...\n") -> o; their length, -1 = too long */
+{
+    int n = 0;
+    for (int p = 0; p < len; ) {
+        int e = p, kn = 0;
+        while (e < len && text[e] != '\n') e++;
+        while (p + kn < e && text[p + kn] != '=') kn++;
+        if (p + kn < e && hot_key(text + p, kn)) {
+            if (n + e - p + 1 > cap) return -1;
+            memcpy(o + n, text + p, (unsigned)(e - p)); n += e - p; o[n++] = '\n';
+        }
+        p = e + 1;
+    }
+    return n;
 }
 static void c_snapshot(void)                            /* the text now -> img; the pages to write; then WR */
 {
     struct o705_eep_cfg_hdr *h = (void *)img;
+    int need;
     if (!(C.fl & 1)) {                                  /* our first write ever: EEPORIG done */
         char v[12];
         snprintf_(v, sizeof v, "%08x", eep_orig_crc);
@@ -313,23 +377,49 @@ static void c_snapshot(void)                            /* the text now -> img; 
     }
     eep_deferred = 0;                                   /* (every change so far is in this snapshot) */
     C.lz = eep_lazy; eep_lazy = 0;                      /* 20261218v25: the lazy keys too (the same text) */
+    C.hc = eep_hot; eep_hot = 0;                        /* 20261221v87: the hot keys are in the text as well: this commit carries them */
     memset(img, 0xFF, sizeof img);
     memcpy(img + sizeof *h, text, (unsigned)len);
     memcpy(h->magic, O705_EEP_CFG_MAGIC, 4); h->version = 1; h->flags = C.fl; h->length = (uint16_t)len; h->sequence = seq_cur + 1;
     h->crc = crc32_upd(crc32_upd(0, img, 12), img + sizeof *h, (uint32_t)len);
     C.n = 0; C.i = 0;
-    for (int k = 1; k < (int)NPAGE; k++)                /* payload pages 1..7 (where they differ), then page 0 (power-cut safe) */
+    need = ((int)sizeof *h + len + (int)PAGE - 1) / (int)PAGE;
+    if (tlen[C.t] < len) tlen[C.t] = (uint16_t)len;     /* v87: from now on these pages are text (a slot there is gone even if this fails) */
+    for (int k = 1; k < need; k++)                      /* payload pages (where they differ), then page 0 (power-cut safe); v87: only the
+                                                         * pages the text needs - the ones above it are ring slots and are left alone */
         if (memcmp(raw[C.t] + k * PAGE, img + k * PAGE, PAGE)) C.pg[C.n++] = (uint8_t)k;
     C.pg[C.n++] = 0;
     C.st = C_WR;
+}
+/* v87: a hot commit - the next usable slot, built from the text's hot lines now; 0 = started, -1 = none usable / too long (the caller
+ * lets the text carry it) */
+static int c_hot_begin(void)
+{
+    static char pl[HOT_PAY];
+    struct o705_eep_cfg_hdr *h;
+    int i = hot_pick(), n = hot_lines(pl, (int)HOT_PAY), p;
+    uint32_t ts = seq_cur;
+    if (i < 0 || n <= 0) return -1;
+    p = slot_page(i);
+    h = (void *)(img + p * PAGE);
+    memset(img + p * PAGE, 0xFF, PAGE);
+    memcpy(h->magic, "O7HS", 4); h->version = 1; h->flags = 0; h->length = (uint16_t)(4 + n); h->sequence = eep_hot_seq + 1;
+    memcpy(img + p * PAGE + sizeof *h, &ts, 4);
+    memcpy(img + p * PAGE + sizeof *h + 4, pl, (unsigned)n);
+    h->crc = crc32_upd(crc32_upd(0, (const uint8_t *)h, 12), img + p * PAGE + sizeof *h, (uint32_t)(4 + n));
+    eep_hot = 0;                                        /* (every hot change so far is in this slot) */
+    C.kind = K_HOT; C.t = (uint8_t)slot_chip(i); C.hs = (uint8_t)i; C.lz = 0; C.hc = 0;
+    C.n = 0; C.i = 0; C.pg[C.n++] = (uint8_t)p; C.c = 0;
+    C.st = C_WR;
+    return 0;
 }
 static void c_begin(void)
 {
     extern const uint8_t *cal_get(void);
     (void)cal_get();            /* RIIC0's only other user (cal.c, reads ICOM's calibration ONCE): done before any commit holds the bus mid-page */
-    eep_deferred = 0; C.lz = 0;
+    eep_deferred = 0; C.lz = 0; C.hc = 0;
     if (commits >= MAX_COMMITS && C.kind == K_NORMAL) { c_end(O705_EBUSY); return; }     /* (20261218v25: the lazy / power-off commits are not capped) */
-    if (store == ST_UNREADABLE) { eep_lazy = 0; log_printf("eepcfg: settings unreadable at start: NO write (kept in RAM)"); c_end(O705_EIO); return; }
+    if (store == ST_UNREADABLE) { eep_lazy = 0; eep_hot = 0; log_printf("eepcfg: settings unreadable at start: NO write (kept in RAM)"); c_end(O705_EIO); return; }
     C.t = (uint8_t)(cur < 0 ? 0 : 1 - cur); C.fl = flags_cur; C.c = 0;
     if (!(C.fl & 1)) C.st = C_ORIG;                     /* our first write ever: EEPORIG.BIN first */
     else c_snapshot();
@@ -378,6 +468,14 @@ static void c_step(void)
         for (unsigned j = 0; j < PAGE; j++) if (back[j] != img[k * PAGE + j]) { log_printf("eepcfg: page %02x:%04x read back wrong at +%u", dev, mem, j); c_fail(O705_EIO); return; }
         memcpy(raw[C.t] + k * PAGE, img + k * PAGE, PAGE);
         if (++C.i < C.n) { C.st = C_WR; return; }
+        if (C.kind == K_HOT) {                          /* v87: one slot written */
+            eep_hot_seq++; eep_hot_slot = C.hs; hot_next = (C.hs + 1) % HOT_SLOTS; eep_hot_commits++; eep_hot_t_commit = ms_now();
+            log_printf("eepcfg: hot state into slot %d (%02x:%04x), ring sequence %u", C.hs, dev, mem, eep_hot_seq);
+            c_end(O705_OK);
+            return;
+        }
+        tlen[C.t] = ((struct o705_eep_cfg_hdr *)img)->length;
+        if (eep_hot_slot >= 0 && !slot_ok(eep_hot_slot)) eep_hot_slot = -1;   /* (the text grew over it: this commit carries the state) */
         cur = C.t; seq_cur++; flags_cur = C.fl; store = ST_EEPROM; eep_commits_done++; eep_t_commit = ms_now();
         if (C.kind == K_NORMAL) commits++; else if (C.kind == K_LAZY) eep_lazy_commits++;
         log_printf("eepcfg: committed %d bytes into copy %c (device %02x), sequence %u%s", ((struct o705_eep_cfg_hdr *)img)->length, 'A' + C.t, dev, seq_cur,
@@ -411,6 +509,53 @@ static void load(void)
         store = (!readable[0] || !readable[1]) ? ST_UNREADABLE : ST_DEFAULTS;
         log_printf("eepcfg: block S: %s - built-in defaults", store == ST_UNREADABLE ? "a copy is UNREADABLE and none is valid: settings unreadable (no write)" : "no valid copy");
     }
+    for (int i = 0; i < 2; i++) tlen[i] = !readable[i] ? (uint16_t)COPY : ok[i] ? ((const struct o705_eep_cfg_hdr *)raw[i])->length : 0;   /* (a silent chip: no slot on it) */
+}
+
+/* ---- v87: the hot ring at start (after load): the newest valid slot above its chip's text; taken when it is not older than the text */
+static int set_line(const char *k, int kn, const char *v, int vn);
+static int hot_valid(const uint8_t *c, uint32_t *seq, uint32_t *ts)
+{
+    const struct o705_eep_cfg_hdr *h = (const void *)c;
+    if (h->magic[0] != 'O' || h->magic[1] != '7' || h->magic[2] != 'H' || h->magic[3] != 'S' || h->version != 1 || h->length < 4 || h->length > 4 + HOT_PAY) return 0;
+    if (crc32_upd(crc32_upd(0, c, 12), c + sizeof *h, h->length) != h->crc) return 0;
+    for (unsigned i = 4; i < h->length; i++) { char ch = (char)c[sizeof *h + i]; if (ch != '\n' && (ch < 0x20 || ch > 0x7E)) return 0; }
+    memcpy(ts, c + sizeof *h, 4); *seq = h->sequence;
+    return 1;
+}
+static void hot_load(void)
+{
+    static char tl[HOT_PAY];
+    int best = -1, n;
+    uint32_t bseq = 0, bts = 0;
+    const uint8_t *bp = 0;
+    for (int i = 0; i < HOT_SLOTS; i++) {
+        const uint8_t *pg = raw[slot_chip(i)] + slot_page(i) * PAGE;
+        uint32_t sq, ts;
+        if (!slot_ok(i) || !hot_valid(pg, &sq, &ts)) continue;
+        if (best < 0 || (int32_t)(sq - bseq) > 0) { best = i; bseq = sq; bts = ts; bp = pg; }
+    }
+    eep_hot_seq = best >= 0 ? bseq : 0; eep_hot_slot = best;
+    hot_next = best >= 0 ? (best + 1) % HOT_SLOTS : 0;
+    if (store == ST_UNREADABLE) return;
+    n = hot_lines(tl, (int)HOT_PAY);
+    if (best >= 0 && (cur < 0 || (int32_t)(bts - seq_cur) >= 0)) {
+        const struct o705_eep_cfg_hdr *h = (const void *)bp;
+        const char *p = (const char *)bp + sizeof *h + 4, *e = (const char *)bp + sizeof *h + h->length;
+        while (p < e) {                                 /* each hot line of the slot into the RAM text */
+            const char *q = p; int kn = 0;
+            while (q < e && *q != '\n') q++;
+            while (p + kn < q && p[kn] != '=') kn++;
+            if (p + kn < q && hot_key(p, kn)) set_line(p, kn, p + kn + 1, (int)(q - p - kn - 1));
+            p = q + 1;
+        }
+        log_printf("eepcfg: hot ring: slot %d (%02x:%04x) current, ring sequence %u (text sequence %u)", best, devs[slot_chip(best)], S_LO + (uint32_t)slot_page(best) * PAGE, bseq, bts);
+        return;
+    }
+    if (n > 0 && (best < 0 || ((const struct o705_eep_cfg_hdr *)bp)->length != 4 + n || memcmp(bp + sizeof(struct o705_eep_cfg_hdr) + 4, tl, (unsigned)n))) {
+        eep_hot = 1; eep_hot_first = eep_hot_last = ms_now();     /* migration (v86 text) / the text newer: written into the ring once */
+        log_printf("eepcfg: hot ring: %s - the text's operating state, into the ring", best < 0 ? "no valid slot" : "the text is newer");
+    } else if (best >= 0) log_printf("eepcfg: hot ring: the text is newer than slot %d (same state)", best);
 }
 #endif /* EEP_WRITE_ENABLE */
 
@@ -449,6 +594,7 @@ void eepcfg_init(void)
 #if EEP_WRITE_ENABLE
     log_printf("settings: EEPROM store ENABLED in this build (EEP_WRITE_ENABLE=1): block S on 0x51 / 0x53, memory %04x..%04x", S_LO, S_HI - 1u);
     load();
+    hot_load();                                         /* 20261221v87 */
 #else
     set_text(defaults, (int)sizeof defaults - 1);
     store = ST_RAM;
@@ -488,25 +634,49 @@ uint32_t eep_lazy_t;                                    /* ms_now() of the first
 uint32_t eep_lazy_last, eep_lazy_puts;                  /* ms_now() of the last lazy change; lazy changes taken (tests, console) */
 uint32_t eep_lazy_commits, eep_flushes, eep_t_commit;   /* 10-min commits; power-off flushes; ms_now() of the last commit */
 int eep_flush_rc = 1;                                   /* the last eepcfg_flush(): O705_* (1 = none yet) */
-static int lazy_key(const char *k, int kn)              /* rstate, rstk0..rstk99 */
+/* 20261221v87: the hot ring (see the top) */
+uint8_t eep_hot;                                        /* a hot change (rstate / pmrch) not yet in a slot or a text commit */
+uint32_t eep_hot_first, eep_hot_last, eep_hot_t_commit; /* ms_now() of the first / last hot change not yet in; of the last slot commit started */
+uint32_t eep_hot_commits, eep_hot_seq;                  /* slots written this power-up; the ring sequence of the newest slot (the wear counter) */
+int eep_hot_rc = 1, eep_hot_slot = -1;                  /* the last slot commit: O705_*; the newest valid slot, -1 none */
+static int hot_key(const char *k, int kn) { return is(k, kn, "rstate") || is(k, kn, "pmrch"); }
+static int lazy_key(const char *k, int kn)              /* rstate, pmrch (both HOT since v87), rstk0..rstk99 */
 {
-    if (is(k, kn, "rstate") || is(k, kn, "pmrch")) return 1;     /* (20261218: + pmrch, the PMR screen's channel: a dial step is no commit) */
+    if (hot_key(k, kn)) return 1;                       /* (20261218: + pmrch, the PMR screen's channel: a dial step is no text commit) */
     if (kn < 5 || kn > 6 || k[0] != 'r' || k[1] != 's' || k[2] != 't' || k[3] != 'k') return 0;
     for (int i = 4; i < kn; i++) if (k[i] < '0' || k[i] > '9') return 0;
     return 1;
 }
 uint32_t ms_now(void);
+#if EEP_WRITE_ENABLE
+static void hot_start(void)                             /* v87: a hot change due - a slot, or (no EEPORIG yet / no usable slot) a text commit */
+{
+    if (store == ST_UNREADABLE) { eep_hot = 0; return; }
+    if (!(flags_cur & 1)) { C.kind = K_LAZY; c_begin(); return; }        /* (our first write ever: the text commit saves EEPORIG and carries it) */
+    if (c_hot_begin() == 0) return;
+    eep_hot = 0;                                        /* no usable slot (both texts long): the text carries it, the lazy 60 s */
+    if (!eep_lazy) eep_lazy_t = ms_now();
+    eep_lazy = 1; eep_lazy_last = eep_hot_last;
+}
+#endif
 void eepcfg_poll(void)                                  /* main loop: one step of a commit; a commit starts unkeyed only */
 {
 #if EEP_WRITE_ENABLE
     uint32_t u0, us; int kind;
     if (C.st == C_IDLE) {
-        int due = eep_deferred && ms_now() - eep_t_last >= 500u, lz = eep_lazy && ms_now() - eep_lazy_last >= LAZY_MS;   /* (v85: after the LAST change) */
-        if (!((due || lz) && tx_dbg_state != 2 && bl_confirm_result != -100)) return;
+        uint32_t now = ms_now();
+        int due = eep_deferred && now - eep_t_last >= 500u, lz = eep_lazy && now - eep_lazy_last >= LAZY_MS;   /* (v85: after the LAST change) */
+        int hot = eep_hot && (now - eep_hot_last >= HOT_REST_MS || now - eep_hot_first >= HOT_MAX_MS) && now - eep_hot_t_commit >= HOT_GAP_MS;
+        if (!((due || lz || hot) && tx_dbg_state != 2 && bl_confirm_result != -100)) return;
         kind = C_IDLE; u0 = rt_us_now();
-        C.kind = due ? K_NORMAL : K_LAZY;
-        if (C.kind == K_LAZY) eep_lazy_t = eep_lazy_last = ms_now();   /* (a commit that fails: the next try LAZY_MS later, not every pass) */
-        c_begin();
+        if (due || lz) {
+            C.kind = due ? K_NORMAL : K_LAZY;
+            if (C.kind == K_LAZY) eep_lazy_t = eep_lazy_last = now;   /* (a commit that fails: the next try LAZY_MS later, not every pass) */
+            c_begin();
+        } else {
+            eep_hot_t_commit = now;                     /* (HOT_GAP_MS counts from the start; a failed one is tried again that much later) */
+            hot_start();
+        }
     } else {
         kind = C.st; u0 = rt_us_now();
         c_step();
@@ -529,6 +699,12 @@ int eepcfg_put(const char *kv, int *detail)
     o = find(kv, kn);                                   /* unchanged: nothing to do (no commit) */
     if (o >= 0) { e = line_end(o); same = e - o == kn + 1 + vn; for (int i = 0; same && i < vn; i++) same = text[o + kn + 1 + i] == kv[kn + 1 + i]; if (same) return O705_OK; }
     if ((r = set_line(kv, kn, kv + kn + 1, vn)) != O705_OK) return r;
+    if (hot_key(kv, kn)) {                              /* 20261221v87: rstate / pmrch - RAM now, a ring slot HOT_REST_MS after the last change */
+        if (!eep_hot) { eep_hot = 1; eep_hot_first = ms_now(); }
+        eep_hot_last = ms_now(); eep_lazy_puts++;
+        if (detail) *detail = EEP_WRITE_ENABLE ? 0 : 1;
+        return O705_OK;
+    }
     if (lazy_key(kv, kn)) {                             /* 20261218v25: the operating state - RAM now, committed later (see the top) */
         if (!eep_lazy) { eep_lazy = 1; eep_lazy_t = ms_now(); }
         eep_lazy_last = ms_now(); eep_lazy_puts++;
@@ -581,14 +757,16 @@ int eepcfg_flush(uint32_t max_ms)
         return eep_flush_rc = O705_EIO;
     }
     while (C.st != C_IDLE && ms_now() - t0 < max_ms && n++ < 2000u) { wdt_feed(); c_step(); }
-    if (C.st == C_IDLE && !eep_deferred && !eep_lazy) { log_printf("eepcfg: power-off flush: nothing to commit"); return eep_flush_rc = O705_OK; }
-    if (C.st == C_IDLE) { C.kind = K_FLUSH; c_begin(); }
+    if (C.st == C_IDLE && !eep_deferred && !eep_lazy && !eep_hot) { log_printf("eepcfg: power-off flush: nothing to commit"); return eep_flush_rc = O705_OK; }
+    if (C.st == C_IDLE) {                               /* v87: only a hot change pending = one ring slot; anything else = the text (it carries the hot keys too) */
+        if (eep_deferred || eep_lazy || !(flags_cur & 1) || c_hot_begin() != 0) { C.kind = K_FLUSH; c_begin(); }
+    }
     while (C.st != C_IDLE) {
         if (ms_now() - t0 >= max_ms || n++ >= 2000u) { c_abort(); break; }
         wdt_feed(); c_step();
     }
-    rc = eep_last_rc; eep_flushes++;
-    log_printf("eepcfg: power-off flush: %s (%d) in %u ms", rc == O705_OK ? "committed" : "FAILED", rc, ms_now() - t0);
+    rc = C.kind == K_HOT ? eep_hot_rc : eep_last_rc; eep_flushes++;
+    log_printf("eepcfg: power-off flush: %s (%d) in %u ms%s", rc == O705_OK ? "committed" : "FAILED", rc, ms_now() - t0, C.kind == K_HOT ? " (hot ring slot)" : "");
     return eep_flush_rc = rc;
 #else
     (void)max_ms;
@@ -607,7 +785,7 @@ int eepcfg_state_console(const char *a, char *o, int cap)
     if (streq(a, "save")) {
         app_state_save(eepcfg_lazy_put);
 #if EEP_WRITE_ENABLE
-        if (!eep_lazy && !eep_deferred) return snprintf_(o, cap, "state: nothing changed since the last commit");
+        if (!eep_lazy && !eep_deferred && !eep_hot) return snprintf_(o, cap, "state: nothing changed since the last commit");
         if (commits >= MAX_COMMITS) return snprintf_(o, cap, "state: %d commits this power-up: not now (in RAM; the power-off flush writes it)", MAX_COMMITS);
         eep_deferred = 1; eep_t_last = now - 500u;
         return snprintf_(o, cap, "state: commit requested (%d of %d commits of this power-up used before it)", commits, MAX_COMMITS);
@@ -621,13 +799,23 @@ int eepcfg_state_console(const char *a, char *o, int cap)
     n += snprintf_(o + n, cap - n, "state: %s\n", s.kv[7] ? s.kv : "rstate= (none stored: the defaults at start)");
     for (int b = 0; b < 20; b++) { char k[8]; int kn = snprintf_(k, sizeof k, "rstk%d", b); if (find(k, kn) >= 0) nk++; }
     n += snprintf_(o + n, cap - n, "state: band stack keys stored: %d (rstk<band>, only bands that differ from the defaults)\n", nk);
-    n += snprintf_(o + n, cap - n, "state: last change %s%u s ago, pending %s", eep_lazy_puts ? "" : "(none this power-up) ", (now - (eep_lazy_puts ? eep_lazy_last : 0u)) / 1000u,
-                   eep_lazy ? "yes" : "no");
-    if (eep_lazy) n += snprintf_(o + n, cap - n, " (committed in %u s if nothing changes, or at power-off / reboot)", now - eep_lazy_last >= LAZY_MS ? 0u : (LAZY_MS - (now - eep_lazy_last)) / 1000u);
+    {
+        uint32_t last = (int32_t)(eep_hot_last - eep_lazy_last) > 0 ? eep_hot_last : eep_lazy_last;
+        n += snprintf_(o + n, cap - n, "state: last change %s%u s ago, pending %s", eep_lazy_puts ? "" : "(none this power-up) ", (now - (eep_lazy_puts ? last : 0u)) / 1000u,
+                       eep_hot || eep_lazy ? "yes" : "no");
+    }
+    if (eep_hot) n += snprintf_(o + n, cap - n, " (operating state: into the hot ring %u.%u s after the last change)", HOT_REST_MS / 1000u, HOT_REST_MS % 1000u / 100u);
+    if (eep_lazy) n += snprintf_(o + n, cap - n, " (band stacks: committed in %u s if nothing changes, or at power-off / reboot)", now - eep_lazy_last >= LAZY_MS ? 0u : (LAZY_MS - (now - eep_lazy_last)) / 1000u);
 #if EEP_WRITE_ENABLE
     if (eep_t_commit) n += snprintf_(o + n, cap - n, "\nstate: last commit %u s ago (sequence %u, rc %d)", (now - eep_t_commit) / 1000u, seq_cur, eep_last_rc);
     else n += snprintf_(o + n, cap - n, "\nstate: last commit: none this power-up (sequence %u in the EEPROM)", seq_cur);
-    n += snprintf_(o + n, cap - n, "; commits this power-up: %d of %d normal, %u operating-state (60 s after the last change)", commits, MAX_COMMITS, eep_lazy_commits);
+    n += snprintf_(o + n, cap - n, "; commits this power-up: %d of %d normal, %u band-stack (60 s after the last change)", commits, MAX_COMMITS, eep_lazy_commits);
+    {
+        int u = 0;
+        for (int i = 0; i < HOT_SLOTS; i++) u += slot_ok(i);
+        n += snprintf_(o + n, cap - n, "\nstate: hot ring: %d slots usable, newest slot %d, ring sequence %u (the wear counter), %u slots written this power-up (rc %d)",
+                       u, eep_hot_slot, eep_hot_seq, eep_hot_commits, eep_hot_rc);
+    }
 #else
     n += snprintf_(o + n, cap - n, "\nstate: last commit: none (EEPROM write disabled in this build)");
 #endif

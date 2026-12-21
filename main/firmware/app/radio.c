@@ -914,7 +914,8 @@ void radio_rx_started(void)                 /* RX_START answered OK */
  *   rstk<band>=<pos>;<hz>,<mode>,<fil>;<hz>,<mode>,<fil>;<hz>,<mode>,<fil>   (band 0 = 630 m .. 14 = 70 cm: rad_bands[])
  *     the band's three stack registers and the one in use - only for a band that differs from the built-in stacks (the text stays small)
  * Not kept (owner rules): TX enable (its own key, txboot), RIT / dTX / XFC and the shift (start clear), MUTE (start unmuted).
- * Written: a changed key at most every 2 s (2 s after the change was first seen; SETTINGS_PUT: RAM only), and at power-off at once
+ * Written: a changed key at the next 250 ms check (20261221v87; 2 s after it was first seen before; SETTINGS_PUT: RAM, rstate / pmrch then
+ * into the store's hot ring ~1.5 s after the last change, rstk<band> 60 s after it), and at power-off at once
  * (app_state_save, called by power_off() before its flush). Read: at the first EV_BOOT, after the managed keys; the receiver starts
  * once the answer is in (at most 3 s), so it comes up on the restored state (wanted()). Every field is checked: anything out of range,
  * truncated or of another version = today's defaults (7.074 USB FIL2) and the reason in the log. */
@@ -974,7 +975,7 @@ void app_state_save(int (*put)(const char *kv))     /* rtcore/power.c power_off(
     if (!rad_state_ready) return;                   /* (not read at this start yet: what is stored stays) */
     rad_state_hook_puts += (uint32_t)rs_save(put);
 }
-static void rs_poll(uint32_t t)                     /* radio_poll: a change is put 2 s after it was first seen */
+static void rs_poll(uint32_t t)                     /* radio_poll: a change is put at the first check (every 250 ms) that sees it (v87) */
 {
     char kv[O705_SETTING_MAX];
     int ch = 0;
@@ -986,7 +987,7 @@ static void rs_poll(uint32_t t)                     /* radio_poll: a change is p
     }
     if (!ch) { rs_dirty = 0; return; }
     if (!rs_dirty) { rs_dirty = 1; rs_t_dirty = t; }
-    if (t - rs_t_dirty < 2000u) return;
+    (void)rs_t_dirty;                               /* (20261221v87: put at the first check that sees it - the store keeps it ~1.5 s later; was 2 s after it was first seen) */
     rad_state_puts += (uint32_t)rs_save(rs_app_put);
     rs_dirty = 0;
 }

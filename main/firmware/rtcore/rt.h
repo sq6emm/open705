@@ -178,7 +178,8 @@ int  eepcfg_put(const char *kv, int *detail);   /* "key=value": an O705_* status
 void eepcfg_poll(void);                     /* main loop: a commit deferred while keyed (20261216v03) */
 void eepcfg_init(void);                     /* at start: the block read (EEP_WRITE_ENABLE build) or the built-in text */
 /* 20261218v25: the operating state over power-off - the LAZY keys rstate / rstk<band> (docs/API.md 21): a change is in the RAM text
- * only; committed 10 min after the first lazy change, with any normal commit, and by eepcfg_flush at power-off */
+ * only; committed 60 s after the last lazy change (v85), with any normal commit, and by eepcfg_flush at power-off. 20261221v87: rstate / pmrch are
+ * HOT keys - also into a ring of one-page slots inside block S ~1.5 s after the last change (eepcfg.c "hot ring") */
 int  eepcfg_flush(uint32_t max_ms);         /* power_off(): every change not yet committed, synchronously, past the 32-commit cap; an O705_* status */
 int  eepcfg_lazy_put(const char *kv);       /* "key=value" into the store (app_state_save's put); an O705_* status */
 int  eepcfg_state_console(const char *a, char *o, int cap);   /* console `state [save]` ('\n' separated lines) */

@@ -4045,6 +4045,35 @@ other agent's; this goes into the next image).
   - fw-dec3 js8_slow: one JS8 slow decode dt 0.46 s vs the host's 0.3 s (limit 0.1); also seen in the field-readiness agent's tree.
 - v83 was not tested on its own: its run was stopped for v84 = v83 + 2e2fdb5 (the deadline); v84's run covers it.
 
+## 2026-12-21: fw 20261221v87: the operating state kept ~2 s after the last change (hot ring in block S)
+
+- Owner (approved "rob zmiany zapisu"): keep the operating state about 2 s after the last change, as stock ICOM does (its VFO
+  record 1.3..1.5 s after the last change; analysis in docs/ICOM_STATE_MEMORY.md, RE notes only). v85 / v86 kept it 60 s after.
+- **Design (rtcore/eepcfg.c "hot ring", docs/EEPROM_PRODUCT_SETTINGS.md 4.2 block H):** the hot keys `rstate` and `pmrch` also go
+  into a ring of one-page slots inside block S: every page of S above the text of its chip's copy (slot i: chip A/B by i & 1,
+  page 7 − (i >> 1), memory 0xFB00 down to 0xF500). Block S has no unused fixed region (both 2 KiB copies own all 16 pages), so
+  the ring takes the pages the texts do not need; the text keeps its full 2032 bytes (no ENOSPC regression), a long text
+  leaves fewer slots: 14 at ≤ 240 bytes, 8 at ≤ 1008, 0 above 1776 on both chips (then the hot change goes with the lazy
+  text commit as in v86). Slot = header "O7HS" v1 + ring sequence + CRC-32 + tseq (the text sequence when written) + the hot
+  lines; one page write per commit, read back; the newest valid slot wins, a torn one fails its CRC (the previous slot, other
+  chip). Every text commit still carries the hot lines and now writes only the pages its text needs; at start a slot wins
+  when its tseq ≥ the copy's sequence. Band stacks `rstk<band>` stay lazy text keys (60 s, ~15 × 50 bytes do not fit a slot).
+- **When:** the application puts a change at the next 250 ms check (was 2 s); the store commits a slot 1.5 s after the last hot
+  put, at the latest 5 s after the first (dial turning on and on), never closer than 2 s: in the EEPROM ≤ ~1.8 s after the
+  last change. Flushed at power-off / reboot / bootmenu / REBOOT_BL / low battery (state_flush, eepcfg_flush: a slot when
+  only the hot keys are pending). HI VOLTAGE only warns (no power-off): nothing to add. Not counted against the 32.
+- **Wear (GT24C1024 data sheet rev. C9, Giantec, features p.1: "Endurance: 1 Million cycles", page 256 bytes, tWR 5 ms max):**
+  N = 8 slots: continuous tuning (a slot every 5 s, 720 an hour) = 90 cycles a page an hour → 11,100 h (3.8 years at 8 h a
+  day of a dial that never rests); worst pattern (a slot every 2 s, 1800 an hour) = 225 → 4,400 h; tune-and-listen (one a
+  minute) → 133,000 h. The brief's example (a commit every 2 s, 8 h a day, N = 16) would be 3 years; the 5 s cap while the dial
+  turns buys the margin with N = 8. The text pages get fewer writes than in v86 (rstate no longer makes lazy text commits).
+- **Migration / downgrade:** a v86 store (rstate in the text, no slot) restores from the text, then the ring is written once.
+  v86 never looks past the text length and overwrites the slot pages with 0xFF when it commits: the ring just empties.
+- **Tests (fw-state):** NEW hot_rotate, hot_torn, hot_migrate, lowbat_flush; lazy_cut rewritten (3 s kept, 1 s either; was 66 s
+  kept / 30 s lost), lazy rewritten (tuning = hot slots, no text commit; rstk still lazy 60 s), restore (one text commit before
+  the power-off: the first change goes with EEPORIG; the ring has the state). RED on v86: lazy_cut, hot_rotate, hot_torn,
+  hot_migrate (lowbat_flush already green: power_off flushes since v25 - kept as a guard).
+
 ## 2026-12-21: fw 20261221v85: the operating state survives every reset of our own (console reboot / bootmenu, REBOOT_BL)
 
 - Owner (field test after v84): a frequency set by the console `freq` or CI-V 05 / 06 was gone after a restart, even 40 s later; knob

@@ -393,6 +393,32 @@ does not concern us, because we use our own pages.)
 |---|---|---|---|
 | S, settings | mem 0xF400..0xFBFF = copy A (8 pages; 4 before v04) | mem 0xF400..0xFBFF = copy B (8 pages; 4 before v04) | user settings, `key=value` text |
 | V, state (never enabled; its memory belongs to S since v04) | mem 0xF800..0xFBFF = slots 0..3 | mem 0xF800..0xFBFF = slots 4..7 | VFO, band stacks, last AF; one 256-byte record per slot |
+| H, hot ring (fw 20261221v87, inside S) | every page of S above copy A's text: slots 0, 2, .. 12 = mem 0xFB00, 0xFA00 .. 0xF500 | every page above copy B's text: slots 1, 3, .. 13 = mem 0xFB00 .. 0xF500 | the hot keys `rstate`, `pmrch`; one 256-byte slot per page |
+
+**Hot ring H (fw 20261221v87).** Owner: "the state kept about 2 s after the last change, as stock ICOM does" (stock commits its
+VFO record 1.3..1.5 s after the last change, with no copy, no CRC and no sequence: docs/ICOM_STATE_MEMORY.md). H lives in the pages
+of S that the text of a copy does not use, so the text keeps its full 2032 bytes; a longer text simply leaves fewer slots
+(14 with a text of up to 240 bytes, 8 with up to 1008, 0 above 1776 on both chips). Slot i is on chip A (i even) or B (i odd),
+page 7 − (i >> 1). A slot:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 16 | header as above, magic "O7HS", version 1, flags 0, length = 4 + payload (≤ 240), sequence = ring sequence (+1 per slot commit), CRC-32 over header bytes 0..11 and the `length` bytes after the header |
+| 16 | 4 | tseq: the text sequence current when the slot was written |
+| 20 | ≤ 236 | the hot lines, `rstate=...\npmrch=...\n` (the same text as in the copy) |
+| .. | | 0xFF |
+
+- **Commit:** one page write into the next usable slot after the newest (they alternate chips), ACK polling, read back. Never
+  closer than 2 s; 1.5 s after the last hot change, at the latest 5 s after the first one not yet in. Not counted against
+  the 32 commits. Before EEPORIG was ever saved, or with no usable slot, the change goes with a text commit instead.
+- **Every text commit still carries the hot lines** (they stay in the text) and writes only the pages its text needs, so it never
+  touches a slot above its text.
+- **Start:** the valid usable slot with the highest ring sequence; it is taken when its tseq ≥ the current copy's sequence,
+  otherwise the text's lines are (a text commit came after it). A torn slot write fails its CRC: the slot before it, on the
+  other chip, is current.
+- **Migration / downgrade:** v86 and older read only the text (the pages above its length are never looked at) and overwrite
+  the slot pages with 0xFF when they commit, which only empties the ring. A v86 store has no valid slot: v87 takes the text's
+  lines and writes the ring once.
 
 Each copy (S) or slot (V) begins with the 16-byte header of API.md §6.1 (`struct o705_eep_cfg_hdr`), little-endian:
 
@@ -483,6 +509,7 @@ Bluetooth keys at their longest = **1004 of 1008 bytes** (`eeporig` included). T
 | V typical | 4 h/day: 240 a day → 30 per page → about 90 years |
 | No write | below a battery threshold set by the RT-core power manager, or while the TX state machine is active |
 | Wear display | the sequence numbers act as wear counters, shown under System |
+| H (hot ring, v87) | one page per commit, at most 1800 an hour (2 s apart), spread over N usable slots (N = 8 with a text ≤ 1008 bytes). Source: GT24C1024 data sheet rev. C9, features p.1, "Endurance: 1 Million cycles". N = 8: continuous tuning (a commit every 5 s) = 90 cycles a page an hour → 11,100 h (3.8 years at 8 h a day of a dial that never rests); worst pattern (a commit every 2 s) = 225 an hour → 4,400 h; tune-and-listen (one a minute) = 7.5 an hour → 133,000 h. The ring sequence is the counter (console `state`) |
 
 ## 5. I2C access rules
 
