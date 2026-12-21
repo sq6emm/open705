@@ -375,11 +375,21 @@ static void lock_watch(void)
  * the next tune asks again) instead of a wrong command. */
 #define RX_OPT_7E03 0x7E030015u     /* 20261217v10: 7E 03 receive options sent at every receiver start (see rx_start) */
 static int sub_ver_cache = -1;
+/* 20261221 (radio, out/radio2/pll_reboot_prime_2026-12-21.txt): a main-CPU restart without FB A3 (console `reboot` / `bootmenu`, REBOOT_BL,
+ * a watchdog or fault reset) leaves the sub-CPU running (H3R3V) with its PLL state - started, on, the old LO - and the LMX2571 chip
+ * enable high, while PWRS, and with it the TCXO X411 = the LMX2571's OSCin (SM p.82, p.90), went off with the main CPU. The first FD 15
+ * on the same frequency then writes no PLL word (LO unchanged): no new VCO calibration on the returned reference, UNLK stays low, and
+ * the v84 relock had to restart it 300 ms later (15 of 15 warm reboots). So the first FD 15 of every sub-CPU link (main start, or
+ * the link back after it was down) is preceded by FD 12 PLL_OFF (since sub 1.00: chip enable low, the sub forgets its PLL state):
+ * the FD 15 then is the sub's first start - primed by sub 2.12 rebuilt (sub/subfw/op.c pll_prime), the sequence that locked on
+ * the radio. The same start as after a power-on, whatever state the sub-CPU was left in. The v84 relock stays as the fallback. */
+static int pll_fresh;                       /* FD 12 sent on this link */
+uint32_t rx_pll_offs;                       /* (tests) FD 12 sent */
 int rx_sub_version(void)                    /* 20261218v13: the cached open sub firmware version (FD 01 asked only while unknown; the
                                              * link going down forgets it) - tune() and tx.c tx_arm (which asked FD 01 at every arm and
                                              * refused the key "sub-CPU" when that one answer was missed: fw-tx tone_key on v12) */
 {
-    if (!hmi_sub_ok || sub_fw_open != 1) { sub_ver_cache = -1; return -1; }
+    if (!hmi_sub_ok || sub_fw_open != 1) { sub_ver_cache = -1; pll_fresh = 0; return -1; }
     if (sub_ver_cache < 0) { int v = sub_open_version(300); if (v >= 0) sub_ver_cache = v; }
     return sub_ver_cache;
 }
@@ -415,7 +425,7 @@ static int tune(uint32_t hz)
     static uint8_t rep[SUB_REPLY];
     char id[13]; uint8_t a[5], d[12], st = 0xFF, c; int k, v, na; unsigned plan0 = if_plan;
     R.tune_ok = 0; R.tune_word = 0;
-    if (!hmi_sub_ok) { sub_ver_cache = -1; snprintf_(R.tune_why, sizeof R.tune_why, "the sub-CPU link is not up"); return 0; }
+    if (!hmi_sub_ok) { sub_ver_cache = -1; pll_fresh = 0; snprintf_(R.tune_why, sizeof R.tune_why, "the sub-CPU link is not up"); return 0; }
     if (sub_fw_open != 1) {
         id[0] = 0;
         if (sub_fw_open < 0) sub_read_ident(rep, id, 300);
@@ -429,6 +439,12 @@ static int tune(uint32_t hz)
     na = rx_sub_tune_args(hz, a);
     c = v >= SUB_OPEN_V2 ? SD_TUNE : SD_FPGA_FREQ;                         /* 2.00 and later: tuning word AND first LO (FD 15) */
     if (c != SD_TUNE) na = 4;
+    if (c == SD_TUNE && !pll_fresh) {                                      /* 20261221: a fresh PLL start on every link (above) */
+        uint8_t d0[4], s0 = 0xFF; int k0 = sub_diag(SD_PLL_OFF, 0, 0, d0, sizeof d0, &s0, 300);
+        pll_fresh = 1; rx_pll_offs++;
+        if (k0 < 0 || s0) log_printf("rx: FD 12 PLL_OFF before the first tune not taken (%s, status %02x): the PLL starts from the state it was left in", k0 < 0 ? sub_err(k0) : "answered", s0);
+        else log_printf("rx: FD 12 PLL_OFF before the first tune on this sub-CPU link: the LMX2571 starts afresh (sub-CPU %x.%02x)", v >> 8, v & 0xFF);
+    }
     k = sub_diag(c, a, na, d, sizeof d, &st, 300);
     if (k < 0) { snprintf_(R.tune_why, sizeof R.tune_why, "FD %02x: %s", c, k == SUB_E_NOREQ ? "no answer from the sub-CPU" : sub_err(k)); return 0; }
     if (st || k < 4) { snprintf_(R.tune_why, sizeof R.tune_why, "FD %02x: status %02x, %d data bytes", c, st, k); return 0; }

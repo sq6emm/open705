@@ -58,6 +58,9 @@ class OpenSub(rig.DSub):
             out = bytearray([0xFD, cmd, 0x00])
             for x in w.to_bytes(4, "big"): out += bytes([0xFF, x & 0x0F]) if x >= 0xFB else bytes([x])
             self.txq.append(bytes(out + b"\xFE"))
+        elif cmd == 0x12:                               # PLL_OFF: chip enable low (the LMX2571 unlocks; the next FD 15 starts it)
+            self.locked = 0
+            self.txq.append(bytes([0xFD, cmd, 0x00, 0xFE]))
         else:
             self.txq.append(bytes([0xFD, cmd, 0xE0, 0xFE]))
 

@@ -155,7 +155,7 @@ within 10 ms (self-test: up to 0.5 s).
 | 07 | INPUTS | IN0 IN1 IN14 IN15 IN4..IN9 (12 bit each), key word, bytes 34 and 35 of the report | 0, 2 | 1.00 |
 | 10 | PLL_INIT | number of words (46): reset, start-up set, `R0 = 0043` (stays powered) | 0, 2 | 1.00 |
 | 11 | PLL_WRITE reg hi lo | port C IDR afterwards | 0, 2 | 1.00 |
-| 12 | PLL_OFF | - (chip enable and serial lines low) | all | 1.00 |
+| 12 | PLL_OFF | - (chip enable and serial lines low; the PLL state and the R0 shadow are forgotten, so the next FD 15 is a fresh, primed start - 2.12 rebuilt 2026-12-21; open main sends it before the first FD 15 of every link) | all | 1.00 |
 | 13 | FPGA_WORD b3 b2 b1 b0 | the word sent (30 bits) | 0, 2 | 1.00 |
 | 14 | FPGA_FREQ f3 f2 f1 f0 (Hz) | the word sent (f, or f mod 1 MHz + 25 162 000 from 25 MHz). No PLL | 0, 2 | 1.00 |
 | 15 | TUNE f3 f2 f1 f0 (Hz, 30 000..470 000 000) [plan: 0 ICOM's, 1 centred IF (2.12)] | tuning word (4), LO in Hz (4, 0 = PLL down), flags (bit 0 PLL on, bit 1 PLL started by this command, bit 2 PLL power state or registers changed, bit 3 the first start after the chip enable was primed - 2.12 rebuilt 2026-12-21, section 1), PLL words written | 0, 2 | 2.00 |

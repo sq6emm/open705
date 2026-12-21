@@ -4224,6 +4224,38 @@ other agent's; this goes into the next image).
   stays pinned by release.conf v0.5, as for the previous 2.12 rebuild): install it with the sub update path the owner used for
   bf61185 (out/radio2/subflash_2026-12-21_pll.txt). Not on :8099, not on the radio.
 
+## 2026-12-21: main restart with the sub-CPU running - FD 12 PLL_OFF before the first FD 15 of every link (emulator only)
+
+- Radio with 5cd7eb1 (sub crc 81ce9749, main b5c9f40262f6): the first boot after the sub flash (sub freshly reset) locked at once
+  ("PLL locked at 70200000 Hz 0 ms after the last tune ... relocks 0") - the prime works; but 15 of 15 warm main reboots (console
+  `reboot`) still needed the relock (out/radio2/pll_reboot_prime_2026-12-21.txt).
+- Cause: a main reboot without FB A3 (console reboot / bootmenu, REBOOT_BL, watchdog / fault resets) does not reset the sub-CPU (H3R3V);
+  main's start sends FB A4 while the sub is already in mode 2 (sub main.c mode_change: only matrix_scan), so op state stays: PLL
+  started, on, the old LO, CE high. PWRS went off with the main CPU, so the TCXO X411 / OSCin of the LMX2571 (SM p.82, p.90) was gone
+  for seconds. The first FD 15 on the same frequency writes NO PLL word (LO unchanged): no VCO calibration on the returned reference
+  (SNAS654A 7.3.6: a valid OSCin must be present before VCO calibration) -> UNLK low -> relock. Emulator: test_operate
+  PowerUpSequence.test_main_restart_with_the_sub_running shows the empty word list. So the earlier "first start" analysis covered
+  only a fresh sub; the warm-reboot failure is the missing recalibration, and both are cured by the same fresh primed start.
+  (A POWER-key power-off sends FB A3: the sub's run-mode stop resets the op state and drops CE, so a power-on primes already.)
+- Fix, chosen: main asks explicitly. rtcore/rx.c tune(): before the first FD 15 of every sub-CPU link (main start, or the link back
+  after it was down) FD 12 PLL_OFF (exists since sub 1.00, allowed by subcpu.c frame_allowed): chip enable low, the sub forgets its
+  PLL state; the FD 15 then is a first start, primed. Sub diag.c FD 12 also clears the R0 shadow (as op_reset), so that start is word
+  for word the one of a freshly reset sub that locked on the radio (RESET 2000 ..., power-down, RESET 3042 ...). Log "rx: FD 12
+  PLL_OFF before the first tune on this sub-CPU link ...", counter rx_pll_offs. Why not arm the prime in the sub on FB A4 / A1: main
+  sends FB A1 at every key-up and FB A4 after every transmission (tx.c sub_clear), so the sub cannot tell a main restart from the end
+  of a transmission; an explicit command from the side that knows it restarted needs no guess and no protocol change, and works with
+  every open sub firmware (older ones: CE cycle + plain first start, the v84 relock still catches it).
+- Tests: sub test_operate PowerUpSequence.test_main_restart_with_the_sub_running (RED on 5cd7eb1: RESET word 2042 instead of 2000 after
+  FD 12; operate 51/51 after); fw-rx NEW warm_reboot_fresh_pll (sub model warm_sub_stale: FD 15 from 25 MHz up stays unlocked until FD 12
+  or an HF FD 15; RED on 5cd7eb1: relocks 1, no FD 12 - the radio's result; GREEN after: FD 12 then FD 15, relocks 0, FD 12 once);
+  test_m_ifdsp OpenSub model answers FD 12 (status 0, unlocked).
+- RADIO TEST: install the new sub image AND main from this commit; 5 warm reboots (console `reboot`) each at 50.1 / 60 / 70.2 MHz plus a
+  few POWER off/on cycles. Pass = boot log "rx: FD 12 PLL_OFF before the first tune ..." then "rx: PLL locked at <f> Hz ... relocks 0",
+  `status` "pll: ... relocks 0"; sub console `o` "primed" counts one per main start.
+- Suites: sub boot 10, stub 9, diagfw 44, operate 51, stock_compare 1, subprog 19, update_cycle 16, tools 2, safety 12, subbl 52 - all
+  OK; fw-rx 27/27. New sub image sub/out/open705_sub_diag.bin md5 a2e502a6a9be3769704e3a905e7c0618 (not embedded, as above); main
+  source id 11429e371696 (emulator build).
+
 ## 2026-12-21: emulator timing - one time base (instructions counted as executed)
 
 - **Cause of the layout-dependent results** (fw-ui wfall_perf, fw-boot handover DCLK, fw-dec3 js8_slow, fw-jtty windows: red on

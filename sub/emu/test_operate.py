@@ -440,6 +440,31 @@ class PowerUpSequence(unittest.TestCase):
         st, d = r.diag(0x15, *struct.pack('>I', 70200000), 1); r.l.us(5000)
         self.assertEqual(([x for c, x in t.words if x >> 16 == 0 and x & 0x2000], d[8] & 8), ([0x002000, 0x003042], 8))
 
+    def test_main_restart_with_the_sub_running(self):
+        """2026-12-21 radio (sub 81ce9749 = 5cd7eb1, out/radio2/pll_reboot_prime_2026-12-21.txt): a main-CPU reboot without FB A3
+        leaves the sub running (H3R3V) - mode, PLL state, chip enable high - while PWRS (the TCXO, OSCin) went off. Main's start
+        sends FB A4 again (same mode: nothing reset here) and its first FD 15 on the same frequency wrote NO PLL word: no calibration
+        on the returned reference, 15 of 15 relocks. Main now sends FD 12 PLL_OFF before the first FD 15 of a link (rtcore/rx.c
+        pll_fresh): chip enable low, the PLL state AND the R0 shadow forgotten (as op_reset at a run-mode stop), so the next FD 15 is
+        word for word the start of a freshly reset sub - the one that locked on the radio (RESET 2000 ..., then RESET 3042 ...)"""
+        r, t, d = self.first_tune(70200000, 1)
+        fresh = [x for c, x in t.words]
+        r.send(0xFB, 0xA4, 0xA4)                                                  # main restarted: mode 2 again
+        r.l.us(15000)
+        del t.words[:], t.ce[:]
+        st, d = r.diag(0x15, *struct.pack('>I', 70200000), 1)
+        r.l.us(5000)
+        self.assertEqual((st, t.words, d[8] & 8), (0, [], 0))                     # the radio's case: nothing written, nothing primed
+        self.assertEqual(r.diag(0x12)[0], 0)                                      # FD 12 PLL_OFF
+        r.l.us(2000)
+        self.assertEqual([lv for c, lv in t.ce], [0], 'chip enable low')
+        del t.words[:], t.ce[:]
+        st, d = r.diag(0x15, *struct.pack('>I', 70200000), 1)
+        r.l.us(5000)
+        self.assertEqual((st, d[8] & 8), (0, 8), 'primed')
+        self.check_sequence(t, 70200000, 1)                                       # CE once, RESET 2000 ... 1042, RESET 3042 ... 0043
+        self.assertEqual([x for c, x in t.words], fresh)                          # the very words of a freshly reset sub
+
     def test_restart_after_hf_has_the_same_order_and_ce_stays_up(self):
         r, t, d = self.first_tune(7074000)
         self.assertEqual(r.sub.wire('C', 12), 1)                                  # (the PLL is started, then powered down)

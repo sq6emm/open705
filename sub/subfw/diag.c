@@ -321,6 +321,7 @@ unsigned diag_exec(const uint8_t *in, unsigned n, uint8_t *out)
         if (gate_busy()) { out[0] = ST_REFUSED; break; }
         GPIOC->BSRR = (PC_PLCE | PC_PLSTB | PC_PCK | PC_PDAT) << 16;
         op_pll_raw(0);
+        pll_r0 = 0;                                             /* the R0 shadow too (as op_reset): the next FD 15 is a fresh start, primed (op.c) */
         con_printf("pll off\n");
         break;
     case 0x13:

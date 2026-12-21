@@ -458,6 +458,43 @@ def vhf_boot_unlock(s, lo_min=85000000, lo_max=110000000):
     b.sub.handle = handle
 
 
+def warm_sub_stale(s):
+    """20261221 radio (main b5c9f40262f6 + sub 81ce9749, out/radio2/pll_reboot_prime_2026-12-21.txt): a main-CPU reboot (console
+    `reboot`, REBOOT_BL, a watchdog) does NOT reset the sub-CPU (H3R3V) and sends no FB A3: the sub keeps its PLL state - started, on,
+    the old LO - and its chip enable high, while PWRS (the TCXO X411, OSCin of the LMX2571; SM p.82 / p.90) went off with the main CPU.
+    The first FD 15 on the same frequency then writes no PLL word at all (LO unchanged) and the PLL stays unlocked until a full start.
+    Model: until the sub has had FD 12 PLL_OFF (chip enable low: the next FD 15 is the sub's first start, primed) or an FD 15 below
+    25 MHz (powered down: the next one is the restart), an FD 15 from 25 MHz up leaves UNLK low"""
+    b = s.board; h0 = b.sub.handle; st = dict(stale=True)
+    def handle(f, h0=h0):
+        r = h0(f)
+        if len(f) > 1 and f[0] == 0xFD and f[1] == 0x12: st["stale"] = False; b.sub.locked = 0
+        if len(f) > 1 and f[0] == 0xFD and f[1] == 0x15 and b.sub.lo:
+            if b.sub.lo[-1] == 0: st["stale"] = False
+            elif st["stale"]: b.sub.locked = 0
+        return r
+    b.sub.handle = handle
+
+
+@test
+def t_warm_reboot_fresh_pll():
+    """20261221: main (re)started with the sub-CPU still running (warm_sub_stale): the first tune of the sub-CPU link sends FD 12
+    PLL_OFF before its FD 15 (sub 2.12 rebuilt then primes the LMX2571: the start that locked on the radio) - booted at 70.2 MHz the
+    receiver is RUNNING with relocks 0; FD 12 only once (not at retunes, not in the relock)"""
+    s = rxrig.session(stations=((70201000, -97.0),), run=False, after=warm_sub_stale); bad = []; b = s.board
+    for n in ("rad_hz", "rad_rx_hz", "rad_tx_hz"): s.m.uc.mem_write(s.syms[n], struct.pack("<I", 70200000))
+    a = rxrig.wait_rx(s); s.run_for(1.5); a = rxrig.app_state(s); log = s.ram_log()
+    cmds = [x[1] for x in b.sub.fd_frames if x[1] in (0x12, 0x15)]
+    ok(a["hz"] == 70200000 and a["rx"] == F.RX_RUNNING and s.u32("rx_relocks") == 0, "boot at 70.2 MHz: %s relocks %d" % (a, s.u32("rx_relocks")), bad)
+    ok(cmds[:2] == [0x12, 0x15], "FD 12 before the first FD 15: %s" % ["%02x" % c for c in cmds[:6]], bad)
+    ok(any("rx: PLL locked at 70200000 Hz" in l and "relocks 0," in l for l in log.splitlines()), "lock line: %s" % [l for l in log.splitlines() if "PLL" in l][-4:], bad)
+    p = Port(s)
+    st, d, ans = p.call(F.SET_FREQ, F.freq(50100000), t=0.5); s.run_for(0.5)
+    ok([x[1] for x in b.sub.fd_frames].count(0x12) == 1, "FD 12 once: %s" % ["%02x" % x[1] for x in b.sub.fd_frames][-6:], bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 @test
 def t_boot_4m_first_lock():
     """20261221 (sub 2.12 rebuilt: the first FD 15 after boot primes the LMX2571): the radio must be able to show that the v84 relock is
