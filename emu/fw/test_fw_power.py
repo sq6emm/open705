@@ -154,13 +154,17 @@ def t_console_off():
 
 
 # ---------------------------------------------------------------- the charge manager (20261216, ported from main/diag/m_power.c)
-def chg(an7=870, bts=None, temp=420, vin=612, dc=True, usb=False, usb_type=3, bat=True, vbat=8100, chg_ok=1, eep=False, run=3.0, **kw):
+def chg(an7=870, bts=None, temp=420, vin=612, dc=True, usb=False, usb_type=3, bat=True, vbat=8100, chg_ok=1, eep=False, run=3.0, ds=False, rx=False, **kw):
     """a product session with the supply situation given (diag test_m_power mk(): an7 = BTVIN count, vin / temp / bts = the sub-CPU's
     10-bit values, bts None = consistent with an7); TEMP reads 1023 while command byte 02 bit 2 (TEMP_PWS) is clear (SM p86 divider);
-    eep: the GT24C1024 pair on RIIC0 (settings store) and a card"""
+    eep: the GT24C1024 pair on RIIC0 (settings store) and a card; ds: the deep-standby registers as storage (s.ds, for a power-off)"""
     box = {}
+    dso = tb.Ds(0) if ds else None
+    rxi = rxrig.setup_rx() if rx else None      # rx: the receiver rig (RX running, as session()) - the low-battery power-off as on the radio
     def extra(s_):
+        if rxi is not None: rxi(s_)
         b = s_.board
+        if dso is not None: b.add(0xFCFF1800, 0xFCFF1812, dso)
         b.adc.an[7] = an7
         b.pins[(7, 8)] = 0 if dc else 1; b.pins[(3, 9)] = 0 if usb else 1; b.pins[(5, 9)] = 0 if bat else 1
         b.pins[(9, 0)] = chg_ok if (dc or usb) else 0
@@ -185,8 +189,10 @@ def chg(an7=870, bts=None, temp=420, vin=612, dc=True, usb=False, usb_type=3, ba
         import testlib
         from svcemu import SDCard
         kw.setdefault("card", SDCard(testlib.mk_sd({}, size_mb=64)))
+    if rxi is not None: extra.__module__ = "dsprig"
     s = tb.session(extra=extra, **kw)
-    s.pair = box.get("pair")
+    s.pair = box.get("pair"); s.ds = dso
+    if rxi is not None: rxrig.wait_rx(s)
     s.run_for(run)
     return s
 
@@ -445,6 +451,94 @@ def t_chg_console():
     end(s, bad)
     return dict(passed=not bad, bad=bad, out=out[-600:])
 
+
+# ---------------------------------------------------------------- 20261221 field use on battery: low battery, HI VOLTAGE
+def rad_msg(s): return s.m.mem(s.syms["rad_msg"], 41).split(b"\0")[0].decode(errors="replace")
+def ev_flags(s):
+    """app_m.pw flags / lowbat_s (struct o705_power bytes 29 / 30, after temp_state at 28)"""
+    a = s.syms["app_m"] + 204
+    return struct.unpack("<BB", s.m.mem(a + 29, 2))
+
+@test
+def t_lowbat_off():
+    """on the pack alone (no DC, no USB) above count 0x2AB: no warning; BTVIN below it (660 = 5.93 V): LOW BATTERY (EV_POWER flag 1 with
+    the seconds left, the message line "LOW BATTERY 5.93V OFF IN ..s" again while it holds, the log), still on 20 s later; 30 s after the
+    first low reading: power-off into deep standby (stock FUN_2000ca3c: 300 ticks), the charger left alone (no source: never started),
+    the operating state flushed first (power_off), the POWER key the only wake source"""
+    bad = []; res = {}
+    s = chg(an7=760, bts=790, dc=False, run=4.0, ds=True, rx=True); b = s.board
+    ok(rxrig.app_state(s)["rx"] == F.RX_RUNNING, "RX not running: %s" % rxrig.app_state(s), bad)
+    d, t = pw(s); f = ev_flags(s)
+    ok(d.get("lowbat") == "0" and f[0] & 1 == 0 and "LOW BATTERY" not in rad_msg(s), "pack at count 760: lowbat %s flags %s msg %r" % (d.get("lowbat"), f, rad_msg(s)), bad)
+    b.adc.an[7] = 660; b.ana["bts"] = 686
+    s.run_for(3.0)
+    d, t = pw(s); f = ev_flags(s); res["msg"] = rad_msg(s); res["flags"] = f
+    ok(d.get("lowbat") == "1" and f[0] & 1 and 20 <= f[1] <= 30, "below count 0x2AB: lowbat %s EV_POWER flags %s" % (d.get("lowbat"), f), bad)
+    ok(res["msg"].startswith("LOW BATTERY 5.93V OFF IN"), "message line %r" % res["msg"], bad)
+    w0 = s.u32("rad_pw_warns"); s.run_for(20.0)
+    ok(not standby(s), "off before 30 s", bad)
+    ok(s.u32("rad_pw_warns") - w0 >= 4 and rad_msg(s).startswith("LOW BATTERY"), "the warning not repeated: %d, %r" % (s.u32("rad_pw_warns") - w0, rad_msg(s)), bad)
+    ok(to_standby(s, 12), "no power-off 30 s after LOW BATTERY (STBCR1 %02x)" % s.board.cpg.r.get(STBCR1, 0), bad)
+    log = s.ram_log()
+    ok("power: LOW BATTERY: 5930 mV (AN7 660) on the pack alone - power-off in 30 s" in log and "power: off (low battery) - deep standby" in log, "log: %s" % log[-600:], bad)
+    ok(s.ds.r.get(DSSSR, 0) == 0x0400 and not b.pwrs_on and not b.bq.writes, "deep standby: DSSSR %04x PWRS %s charger writes %d" % (s.ds.r.get(DSSSR, 0), b.pwrs_on, len(b.bq.writes)), bad)
+    ok(not s.m.violations and s.wdt_reset_at is None, "violations %s / watchdog" % s.m.violations[:3], bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+@test
+def t_lowbat_release():
+    """LOW BATTERY released by a supply (DC plugged in: no power-off however long), again on the pack alone; released when the pack
+    recovers above count 0x30A only (690 = between: still low); `charger lowbat off` = warning only (no power-off after 40 s, the seconds
+    left 0xFF, the message without OFF IN), never low with no pack reading (count below 0x216), `charger lowbat on` again (no power-off then)"""
+    bad = []; res = {}
+    s = chg(an7=660, bts=686, dc=False, run=4.0, ds=True, rx=True); b = s.board
+    ok(ev_flags(s)[0] & 1, "low at the start: %s" % (ev_flags(s),), bad)
+    b.pins[(7, 8)] = 0; b.pins[(9, 0)] = 1; b.ana["vin"] = 700; b.bq.vbus_mv = 13800
+    s.run_for(3.0)
+    ok(not ev_flags(s)[0] & 1 and pw(s)[0].get("lowbat") == "0", "DC plugged in: still low %s" % (ev_flags(s),), bad)
+    s.run_for(35.0); ok(not standby(s), "powered off with DC present", bad)
+    b.pins[(7, 8)] = 1; b.pins[(9, 0)] = 0; b.ana["vin"] = 0; b.bq.vbus_mv = 0
+    s.run_for(3.0); ok(ev_flags(s)[0] & 1, "DC unplugged at count 660: not low %s" % (ev_flags(s),), bad)
+    b.adc.an[7] = 690; b.ana["bts"] = 718; s.run_for(2.0)
+    ok(ev_flags(s)[0] & 1, "count 690 (below the release 0x30A): released %s" % (ev_flags(s),), bad)
+    b.adc.an[7] = 800; b.ana["bts"] = 832; s.run_for(2.0)
+    ok(not ev_flags(s)[0] & 1, "count 800: still low %s" % (ev_flags(s),), bad)
+    res["off"] = pwc(s, "lowbat off")
+    b.adc.an[7] = 650; b.ana["bts"] = 676; s.run_for(3.0)
+    f = ev_flags(s); res["msg"] = rad_msg(s)
+    ok(f[0] & 1 and f[1] == 0xFF and res["msg"].startswith("LOW BATTERY") and "OFF IN" not in res["msg"], "lowbat off: flags %s msg %r (%s)" % (f, res["msg"], res["off"]), bad)
+    s.run_for(40.0); ok(not standby(s), "lowbat off: powered off anyway", bad)
+    b.adc.an[7] = 300; b.ana["bts"] = 100; b.pins[(5, 9)] = 1; s.run_for(3.0)
+    ok(not ev_flags(s)[0] & 1, "no pack reading (count 300): low %s %s" % (ev_flags(s), pw(s)[1][:400]), bad)
+    res["on"] = pwc(s, "lowbat on")
+    ok("after 30 s" in res["on"], "lowbat on: %r" % res["on"], bad)
+    s.run_for(35.0); ok(not standby(s), "powered off without a pack reading", bad)
+    ok("power: low battery over (supply present" in s.ram_log() and "power: low battery over (pack recovered" in s.ram_log(), "log: %s" % s.ram_log()[-800:], bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+@test
+def t_hivolt():
+    """DC above ICOM's window (VIN count 880 = 16.6 V, 8 bit 0xDC > 0xD2): HI VOLTAGE - EV_POWER flag 2, "HI VOLTAGE 16.6V DC" on the
+    message line (again while it holds), the log line; no power-off, the charge held (vin); back to 13.2 V (count 700): over, the flag
+    clear, the message no longer repeated"""
+    bad = []; res = {}
+    s = chg(an7=800, vin=700, run=4.0, ds=True); b = s.board
+    ok(not ev_flags(s)[0] & 2 and pw(s)[0].get("hivolt") == "0", "13.2 V: hivolt %s" % (ev_flags(s),), bad)
+    b.ana["vin"] = 880; s.run_for(5.0)
+    f = ev_flags(s); res["msg"] = rad_msg(s); d, t = pw(s)
+    ok(f[0] & 2 and d.get("hivolt") == "1", "16.6 V: flags %s hivolt %s" % (f, d.get("hivolt")), bad)
+    ok(res["msg"].startswith("HI VOLTAGE 16.6V DC"), "message %r" % res["msg"], bad)
+    ok("power: HI VOLTAGE: DC 16610 mV above ICOM's 15.86 V (VIN 880)" in s.ram_log(), "log: %s" % s.ram_log()[-500:], bad)
+    w0 = s.u32("rad_pw_warns"); s.run_for(10.0)
+    ok(not standby(s) and s.u32("rad_pw_warns") - w0 >= 2, "no power-off, repeated: standby %s warns %d" % (standby(s), s.u32("rad_pw_warns") - w0), bad)
+    ok(d.get("state") != "FAST" or "vin" in d.get("hold", ""), "charging above the window: %s" % t[:200], bad)
+    b.ana["vin"] = 700; s.run_for(5.0)
+    w1 = s.u32("rad_pw_warns"); s.run_for(6.0)
+    ok(not ev_flags(s)[0] & 2 and pw(s)[0].get("hivolt") == "0" and s.u32("rad_pw_warns") == w1, "13.2 V again: flags %s warns +%d" % (ev_flags(s), s.u32("rad_pw_warns") - w1), bad)
+    ok("power: HI VOLTAGE over" in s.ram_log(), "log over", bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)

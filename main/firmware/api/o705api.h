@@ -321,7 +321,7 @@ struct o705_fault      { uint16_t code; uint16_t rsv; uint32_t pc, addr; } __att
 struct o705_power      { uint8_t source; uint8_t pack; uint8_t level_pct; uint8_t charge; uint16_t vin_mv; uint16_t vd_mv;
                          /* 0.8 (20261216, the gated charge manager of main/firmware/rtcore/power.c): */
                          uint16_t iin_ma, ibat_ma, ichg_ma, ichg_set_ma, pack_mv, vbat_mv, temp_raw, hold, chg_min, limit_min;
-                         uint8_t temp_state; uint8_t rsv[3]; } __attribute__((packed));
+                         uint8_t temp_state; uint8_t flags; uint8_t lowbat_s; uint8_t rsv; } __attribute__((packed));
 /* M1.5: vin_mv = the DC jack (sub-CPU analog report VIN), vd_mv = the PA supply VDL (0.3: was rsv), both read only, O705_NA16 when
  * the sub-CPU gives no report. 0.8: source = O705_PSRC_* (0 none, 1..4 USB class of the MAX14656, 5 DC); pack = O705_PACK_* (0 none,
  * 1 low = BTVIN below 5.85 V, 2 pack); level_pct = the pack estimate (ICOM's BP-272 level table), 0xFF = no pack / not known;
@@ -332,7 +332,13 @@ struct o705_power      { uint8_t source; uint8_t pack; uint8_t level_pct; uint8_
  * (O705_NA16 = not known); temp_raw = the sub-CPU's TEMP (10 bit, RISES with the temperature, 1023 = divider not fed; no degrees:
  * the NTC's curve is not verified), temp_state 0 ok / 1 cold / 2 hot / 3 not fed / 0xFF no report; hold = O705_PWH_* (what keeps the
  * charge off now); chg_min / limit_min = the charge clock and ICOM's time limit (minutes). The RT-core sends it about once a second
- * and at every change of the charge state. */
+ * and at every change of the charge state.
+ * 20261221 (field use on battery; were rsv = 0): flags = O705_PWF_* (supply warnings, ICOM's limits - rtcore/power.c), lowbat_s = the seconds
+ * left before the low-battery power-off while O705_PWF_LOWBAT is set (0xFF otherwise, or when the shutdown is switched off). */
+#define O705_PWF_LOWBAT 0x01u       /* on the pack alone and BTVIN below count 0x2AB (6.14 V, stock FUN_2000c9b4): ICOM powers off after 30 s of it
+                                     * (the count restarts while transmitting); released above count 0x30A (6.99 V) or when a supply appears */
+#define O705_PWF_HIVOLT 0x02u       /* DC jack above ICOM's window: VIN 8-bit count > 0xD2 (15.86 V, stock FUN_2000c6cc; the manual: 13.8 V +-15 %)
+                                     * - a warning (screen + log), no shutdown (ICOM's limit only stops the charge: O705_PWH_VIN) */
 enum o705_charge { O705_CHG_OFF = 0, O705_CHG_IDLE, O705_CHG_WAIT, O705_CHG_PRE, O705_CHG_FAST, O705_CHG_FULL, O705_CHG_TIMEOUT, O705_CHG_FAULT };
 /* OFF = the manager does not run (charger untouched / left inhibited); IDLE = no charge (no source / no pack / after FULL); WAIT = a guard
  * stops it (hold); PRE = the first phase (64 mA below 5.85 V); FAST = ICOM's current of the table; FULL = 8.32 V with < 65 mA;

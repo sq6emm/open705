@@ -75,7 +75,9 @@ const char *power_wake_name(void)
 #define AN7_NONE    0x216u      /* FUN_2000b770: below = no pack */
 #define AN7_PACK    0x28Bu      /* at or above = pack; also the end of the 64 mA phase (FUN_2000c154: > 0x28a) */
 #define AN7_FULL    0x36Fu      /* FUN_2000d5b0: full and below this -> charge again; = 100 % of the level table */
-#define AN7_LOW     0x2ABu      /* FUN_2000c9b4 / FUN_2000d448: low battery (level estimate only here) */
+#define AN7_LOW     0x2ABu      /* FUN_2000c9b4 / FUN_2000d448: low battery (6.14 V; the warning + power-off of lowbat_step) */
+#define AN7_LOW_END 0x30Au      /* FUN_2000d448: low battery over above this (6.99 V) */
+#define VIN8_HI     0xD2u       /* FUN_2000c6cc: DC valid up to this 8-bit VIN count (15.86 V); above = HI VOLTAGE (warning only) */
 #define VBAT_FULL   8320u       /* FUN_2000c1d8: charger ADC VBAT > 0x207f mV ... */
 #define ICHG_FULL   64u         /* ... and charge current < 0x41 mA = full */
 #define TEMP_UNFED(v) ((v) >= 1020u)                            /* the divider not fed reads full scale (SM p86) */
@@ -116,7 +118,10 @@ static struct {
     uint16_t shadow[NREG], want[NREG]; uint8_t low_reg[16], rd[16];
     uint8_t op, wi, ev_due;
     uint32_t usb_t, t_sub_ok, min_ms, t_step, t_adc, t_verify, t_cycle;
+    uint8_t low, hiv;                       /* 20261221: low battery (O705_PWF_LOWBAT), DC above ICOM's window (O705_PWF_HIVOLT) */
+    uint32_t t_low;                         /* the low-battery clock's start (restarted while transmitting, as stock) */
 } P = { .src_prev = 0xFF, .bat_prev = 0xFF };
+uint32_t pw_lowbat_ms = 30000u;             /* 20261221: the low-battery power-off delay (stock: 300 ticks of 100 ms); 0 = warn only (`charger lowbat off`, RAM) */
 uint32_t pw_cycles, pw_poll_us_max, pw_sub_us_max, pw_mgr_us_max, pw_writes, pw_denied;      /* tests / console: manager cycles, the longest power_poll() pass */
 
 static int charging(void) { return P.chg == CHG_PRE || P.chg == CHG_FAST; }
@@ -286,6 +291,10 @@ static void take(const uint8_t *rep, uint32_t t)
     /* FUN_2000c6cc: DC valid inside 0x84..0xd2 (9.97 .. 15.86 V), lost below 0x7a or above 0xd2 */
     if (!P.vin_ok) { if (u >= 0x84u && u <= 0xD2u) P.vin_ok = 1; }
     else if (u < 0x7Au || u > 0xD2u) P.vin_ok = 0;
+    /* 20261221 HI VOLTAGE (ICOM 1.41 shows it on this radio): above the same upper end of ICOM's DC window - a warning (screen + log), no
+     * shutdown; over again at or below it (the window's re-entry, 0x84..0xD2) */
+    if (!P.hiv && u > VIN8_HI) { P.hiv = 1; event("HI VOLTAGE: DC %u mV above ICOM's 15.86 V (VIN %u)", pw_vin_mv, P.vin); }
+    else if (P.hiv && u <= VIN8_HI) { P.hiv = 0; event("HI VOLTAGE over: DC input %u mV", pw_vin_mv); }
 }
 /* panel.c reads the link too (its key requests drop the reports that come first): a report it reads while we wait for ours is ours */
 void power_sub_seen(const uint8_t *rep, int n)
@@ -530,7 +539,31 @@ static void ev_power(void)
     p.temp_raw = sub_fresh() ? P.temp : O705_NA16;
     p.hold = P.mgr_on ? P.hold : 0; p.chg_min = P.chg_min; p.limit_min = P.limit_min;
     p.temp_state = sub_fresh() ? P.temp_fault : 0xFF;
+    p.flags = (uint8_t)((P.low ? O705_PWF_LOWBAT : 0u) | (P.hiv ? O705_PWF_HIVOLT : 0u));
+    p.lowbat_s = 0xFF;
+    if (P.low && pw_lowbat_ms) { uint32_t el = ms_now() - P.t_low; p.lowbat_s = (uint8_t)(el >= pw_lowbat_ms ? 0u : (pw_lowbat_ms - el + 999u) / 1000u); }
     rt_event(O705_EV_POWER, &p, sizeof p);
+}
+
+/* 20261221 low battery, as stock FUN_2000c9b4 / FUN_2000d448 / FUN_2000ca3c (main/diag/M_POWER.md 3): on the pack alone (no DC jack, no
+ * USB VBUS) and BTVIN below count 0x2AB (6.14 V) = LOW BATTERY (EV_POWER flag, the screen's message, the log); 30 s of it = power-off
+ * (power_off: the operating state saved first); the clock restarts while transmitting (stock: the counter is cleared in its TX states -
+ * the pack sags under the PA); over above count 0x30A (6.99 V) or when a supply appears. A reading below count 0x216 (no pack: the
+ * radio could not run from it) is never judged. Called once a second, after a fresh BTVIN. */
+static void lowbat_step(uint32_t t)
+{
+    int alone = !P.dc && !P.vbus && P.bat_type != BAT_NONE;
+    if (!P.low) {
+        if (alone && P.an7 < AN7_LOW) {
+            P.low = 1; P.t_low = t;
+            if (pw_lowbat_ms) event("LOW BATTERY: %u mV (AN7 %u) on the pack alone - power-off in %u s", P.bat_mv, P.an7, pw_lowbat_ms / 1000u);
+            else event("LOW BATTERY: %u mV (AN7 %u) on the pack alone (power-off switched off)", P.bat_mv, P.an7);
+        }
+        return;
+    }
+    if (!alone || P.an7 > AN7_LOW_END) { P.low = 0; event("low battery over (%s, %u mV)", alone ? "pack recovered" : "supply present", P.bat_mv); return; }
+    if (tx_rx_busy()) P.t_low = t;
+    if (pw_lowbat_ms && t - P.t_low >= pw_lowbat_ms) power_off("low battery");
 }
 
 void power_poll(void)
@@ -541,7 +574,7 @@ void power_poll(void)
     { uint32_t a0 = rt_us_now(), d; sub_step(t); d = rt_us_now() - a0; if (d > pw_sub_us_max) pw_sub_us_max = d; }   /* Vin / Vd / BTSENC / TEMP: every 2 s, in steps (also before confirm, as M1.5) */
     if (confirmed) {
         if (!P.sensed || t - t_pins >= 250u) { t_pins = t; sense_pins(); source_update(); }
-        if (!P.sensed || t - t_bat >= 1000u) { t_bat = t; sense_battery(); }
+        if (!P.sensed || t - t_bat >= 1000u) { t_bat = t; sense_battery(); if (!charge_only) lowbat_step(t); }
         /* [diag, own] automatic start once per session: a source and a pack, not in a charge-only start; `charger off` keeps it off */
         if (!P.auto_done && !P.mgr_on && !charge_only && P.sensed && (P.dc || P.vbus) && P.bat_type == BAT_PACK) { P.auto_done = 1; manager_on("automatic: source and pack present"); }
         if (P.op == OP_IDLE) bus = sense_usb(t);               /* (the detector between two manager cycles: one transaction a pass) */
@@ -573,6 +606,7 @@ int pw_describe(char *o, int cap)
     n += snprintf_(o + n, cap - n, "min=%u limit_min=%u profile=%s errs=%u lost=%u led=%d cycles=%u writes=%u denied=%u poll_us_max=%u sub_us_max=%u mgr_us_max=%u\n",
                    P.chg_min, P.limit_min, P.profile == PROF_OFF ? "off" : P.profile == PROF_MID ? "mid" : "operate", P.chip_errs, P.lost_n,
                    (REG16(GPIO_PM(10)) & 0x20u) ? -1 : (int)((REG16(GPIO_P(10)) >> 5) & 1u), pw_cycles, pw_writes, pw_denied, pw_poll_us_max, pw_sub_us_max, pw_mgr_us_max);
+    n += snprintf_(o + n, cap - n, "charger: lowbat=%d lowbat_off_s=%u hivolt=%d\n", P.low, pw_lowbat_ms / 1000u, P.hiv);   /* 20261221 */
     if (ev_n) n += snprintf_(o + n, cap - n, "charger: last event: %s", ev[(ev_w + NEV - 1) % NEV].t);
     return n;
 }
@@ -604,7 +638,15 @@ int pw_console(const char *a, char *o, int cap)
         P.tick_extra = (uint16_t)(P.tick_extra + v); P.chg_min = (uint16_t)(P.chg_min + v);
         return snprintf_(o, cap, "charger: charge clock +%u min (min=%u limit_min=%u)", v, P.chg_min, P.limit_min);
     }
-    return snprintf_(o, cap, "usage: charger [status] | events | on | off | tick <min>   (BQ25703A charge manager, ICOM's values)");
+    if (a[0] == 'l' && a[1] == 'o' && a[2] == 'w' && a[3] == 'b' && a[4] == 'a' && a[5] == 't' && a[6] == ' ') {   /* 20261221: the low-battery power-off (RAM) */
+        if (streq(a + 7, "off")) pw_lowbat_ms = 0;
+        else if (streq(a + 7, "on")) pw_lowbat_ms = 30000u;
+        else if (!dec(a + 7, &v) && v >= 1 && v <= 600) pw_lowbat_ms = v * 1000u;
+        else return snprintf_(o, cap, "usage: charger lowbat on | off | <seconds 1..600>");
+        return pw_lowbat_ms ? snprintf_(o, cap, "charger: low-battery power-off after %u s below 6.14 V on the pack alone (RAM)", pw_lowbat_ms / 1000u)
+                            : snprintf_(o, cap, "charger: low-battery power-off OFF - warning only (RAM; the pack can be deep-discharged)");
+    }
+    return snprintf_(o, cap, "usage: charger [status] | events | on | off | tick <min> | lowbat on|off|<s>   (BQ25703A charge manager, ICOM's values)");
 }
 
 /* ---------------------------------------------------------------- deep standby */
