@@ -378,8 +378,9 @@ setup_qemu = make_setup(qemu=True)
 
 def fine_time(s, chunk=200):
     """for a session whose firmware test counts edges of the 48 kHz word clock: the cycle counter moves 0.25 us
-    per read (as in emu/audiomodel/rig.py) and the rig's per-chunk instruction time comes in steps of
-    chunk * 8 cycles (4 us) instead of 42 us, which is shorter than half a period of FRM (10.4 us)"""
+    per read (as in emu/audiomodel/rig.py) and the chunks are short (200 instructions). Until v85 this was what made the
+    rig's per-chunk instruction time come in steps of chunk * 8 cycles (4 us) instead of 42 us, shorter than half a period of
+    FRM (10.4 us); since v86 the instruction time is counted per instruction (svcemu.Machine), the short chunks are kept"""
     s.m.ccnt_step = 96
     inner = s.m.run
     def run(until=None, **kw):

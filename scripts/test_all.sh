@@ -63,6 +63,7 @@ sub-update_cycle|sub/dk.sh t-sub-update_cycle sh -c "cd emu && python3 -u -m uni
 sub-tools|sub/dk.sh t-sub-tools sh -c "cd emu && python3 -u -m unittest test_tools"
 sub-safety|sub/dk.sh t-sub-safety sh -c "cd emu && python3 -u -m unittest test_safety"
 fw-boot|scripts/dk.sh t-fw-boot python3 -u emu/fw/test_fw_boot.py
+fw-rigtime|scripts/dk.sh t-fw-rigtime python3 -u emu/fw/test_fw_rigtime.py
 fw-splash|scripts/dk.sh t-fw-splash python3 -u emu/splash/test_splash.py
 fw-api|scripts/dk.sh t-fw-api python3 -u emu/fw/test_fw_api.py
 fw-rx|scripts/dk.sh t-fw-rx python3 -u emu/fw/test_fw_rx.py

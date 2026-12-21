@@ -192,7 +192,53 @@ class SDHI:
 
 
 # ------------------------------------------------------------------ machine
+_CTR_OFF = []
+def _emu_counter_offset():
+    """byte offset of Unicorn's uc_struct.emu_counter: the instructions counted in the current emu_start (the field its count= limit
+    is checked against; count hook first in the hook list, so a hook that stops at an instruction finds it counted, not executed).
+    Unicorn 2.0.1 (the Dockerfile pin) has no API for it: found once per process on a scratch engine as the one uint64 pair
+    (counter, limit) reading (N + 1, N) after runs of N = 12345 and 777 instructions. Not found = refuse to run (no silent fallback)."""
+    if not _CTR_OFF:
+        import ctypes
+        u = Uc(UC_ARCH_ARM, UC_MODE_ARM); u.mem_map(0x10000, 0x1000)
+        u.mem_write(0x10000, struct.pack("<II", 0xE2800001, 0xEAFFFFFD))         # add r0, r0, #1 ; b .-4
+        snaps = []
+        for n in (12345, 777):
+            u.emu_start(0x10000, 0, count=n); snaps.append((n, ctypes.string_at(u._uch.value, 0x2000)))
+        hits = [o for o in range(0, 0x2000 - 16, 8) if all(struct.unpack_from("<QQ", b, o) == (n + 1, n) for n, b in snaps)]
+        if len(hits) != 1: raise RuntimeError("Unicorn's executed-instruction counter not found (%s): the time base needs it" % hits)
+        _CTR_OFF.append(hits[0])
+    return _CTR_OFF[0]
+
+
 class Machine:
+    # -------- virtual time (20261221v86). ONE time base: self.cycles (CPU_HZ). It moves by
+    #   (1) instructions actually executed x self.cyc_per_insn (0 here: the service image's own clock moves only on counter reads;
+    #       the rigs set it - emu/diag/rig.py 8, emu/uimodel/uirig.py 8 while a probe runs, self.insn_gate), counted by Unicorn
+    #       itself (_emu_counter_offset) and folded in whenever the time is read: a counter read or a model inside a chunk sees
+    #       the instructions run so far in that chunk, a chunk that stops early (held IRQ, XIP eviction, exception, a test's hook)
+    #       is charged only what it ran;
+    #   (2) ccnt_step per cycle-counter read (ccnt hook: the busy-wait shortcut);
+    #   (3) the explicit waits of the models (m.cycles += ...).
+    # Until v85 (1) was `chunk x 8` per chunk, added by the rigs at their until-check: what the firmware measured between two counter
+    # reads depended on where the chunk boundaries fell (the code layout), and an early stop cost a whole chunk (fw-ui wfall_perf,
+    # fw-boot handover DCLK, fw-dec3 js8_slow, fw-jtty windows flipped between v84 and v85). Test: emu/fw/test_fw_rigtime.py.
+    _in_emu = False
+    @property
+    def cycles(self):
+        if self._in_emu: self._sync_insns()
+        return self._cycles
+    @cycles.setter
+    def cycles(self, v): self._cycles = v
+
+    def _sync_insns(self):
+        n = self._ctr.value - 1 - self._ctr_done            # executed so far in this emu_start (the current instruction is counted, not run)
+        if n <= 0: return
+        self._ctr_done += n; self.insns += n
+        c = self.cyc_per_insn
+        if c and (self.insn_gate is None or self.insn_gate()):
+            self._cycles += n * c; self.insn_cycles += n * c
+
     # (address, mask of bits the service image may change) for 16-bit port registers
     def __init__(self, flash, card=None, syms=None, pwrk=lambda t: 1, dsfr=0, wrcsr=0x1F, flash_id=(0x9D, 0x60, 0x18),
                  ccnt_step=CPU_HZ // 20000, usb=True, verbose=False, unmapped=(), ui=True, boot_ccnt_ret=None):
@@ -214,6 +260,11 @@ class Machine:
         self.dsfr, self.wrcsr = dsfr, wrcsr
         self.flash_id = flash_id
         self.cycles = 0
+        self.cyc_per_insn = 0                # virtual time per executed instruction (the rigs: 8), see "virtual time" above
+        self.insn_gate = None                # callable -> False: instructions run now cost no time (uirig: no probe running)
+        self.insns = 0                       # instructions executed (all of them, charged or not)
+        self.insn_cycles = 0                 # the part of self.cycles that came from (1) (bootrig: the firmware's own waits = the rest)
+        self._ctr_done = 0
         self.ccnt_step = ccnt_step
         self.phase = "boot"
         self.violations = []
@@ -523,6 +574,8 @@ class Machine:
         uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         uc.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_A9)
         self.uc = uc
+        import ctypes
+        self._ctr = ctypes.c_uint64.from_address(uc._uch.value + _emu_counter_offset())
         uc.mem_map(FLASH, FSIZE, UC_PROT_ALL)
         uc.mem_write(FLASH, bytes(self.flash))
         uc.mem_protect(FLASH, FSIZE, UC_PROT_READ | UC_PROT_EXEC)
@@ -545,7 +598,8 @@ class Machine:
         self.irq_on_ccnt = 0                 # gicfw.install: cycles a chunk may run with a deliverable interrupt held back (0 = off: chunk boundaries only)
         self._ccnt_resume = None; self._chunk_c0 = 0; self._irq_cap = 0
         def ccnt(uc, addr, size, ud):
-            # Virtual time advances only here (ccnt_step = 50 us per read), but interrupts were delivered only between execution
+            # The read returns the time incl. the instructions this chunk has run so far (self.cycles: see "virtual time"); it adds
+            # ccnt_step (50 us) for the read itself. Interrupts were delivered only between execution
             # chunks: a busy-wait polling the counter (sub_rx / wait_flag: ~60 reads in one 2000-instruction chunk) ran 3 ms of
             # virtual time with the 1 kHz tick held back - the CW key words of fw-tx/breakin left up to 3.7 ms late, depending on
             # where the code layout put the chunk boundaries. Real hardware takes the tick within instructions. Now, in fine-grained
@@ -554,6 +608,7 @@ class Machine:
             # (boot 20000, fw-digi 200000) keep chunk-boundary delivery: their suites are timed on it (taking the tick early there
             # moved the receiver bring-up onto fw-digi's TIME_SET, 172 ms late). Unicorn stops BEFORE the hooked
             # instruction, so this hook runs again on resume (after the IRQ returns, same SP): that second call is not counted.
+            # (Since v86 the stopped chunk is charged only the instructions it ran - before, the rig added a whole chunk.)
             rs = self._ccnt_resume
             if rs is not None and rs == uc.reg_read(UC_ARM_REG_SP):
                 self._ccnt_resume = None
@@ -691,13 +746,18 @@ class Machine:
             if until and until(): return "until"
             if time.time() - t0 > max_seconds: return "timeout"
             if max_insns is not None and done >= max_insns: return "insns"
+            self._chunk_c0 = self.cycles; self._irq_cap = self.irq_on_ccnt if chunk <= 5000 else 0
+            err = None
+            self._ctr_done = 0; self._in_emu = True
             try:
-                self._chunk_c0 = self.cycles; self._irq_cap = self.irq_on_ccnt if chunk <= 5000 else 0
                 uc.emu_start(self.pc | (1 if uc.reg_read(UC_ARM_REG_CPSR) & 0x20 else 0), 0, count=chunk)
             except UcError as e:
-                if self.pending_exc is None:
-                    self.violation("UcError %s" % e); return "error"
-            done += chunk
+                err = e
+            finally:
+                self._sync_insns(); self._in_emu = False             # the time of what this chunk ran (all of it, early stop or not)
+            done += max(self._ctr_done, 1)                          # (budget = instructions run; >= 1 per chunk: always ends)
+            if err is not None and self.pending_exc is None:
+                self.violation("UcError %s" % err); return "error"
             self.pc = uc.reg_read(UC_ARM_REG_PC)
             self._it_fix()
             if self.xip_sticky and self._evict_due: self._evict_now()

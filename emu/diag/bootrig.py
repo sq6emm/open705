@@ -271,11 +271,11 @@ def attach(fb, b, qemu=False, m=None):
     fb.dspcs_falls = []                                 # times of every DSPCS falling edge (a read-out frame starts)
 
     # ---- passive-serial timing of the configurations with a bit-banged DCLK (fpga/DATASHEET_CHECK.md 5.2, DS Table 40).
-    # Clock of these checks = the machine's time WITHOUT the steps the rig adds per chunk of 400 000 instructions (8.3 ms
-    # each, rig.Session.run: m.chunk_cycles): only the waits the firmware times itself (timer reads) count. That is a
-    # lower bound of the real time, so a wait the firmware leaves out shows as missing whatever the chunk boundaries do.
+    # Clock of these checks = the machine's time WITHOUT the instruction time (svcemu.Machine: m.insn_cycles; until v85 the
+    # rig's chunk x 8 steps, m.chunk_cycles): only the waits the firmware times itself (timer reads) count. That is a
+    # lower bound of the real time, so a wait the firmware leaves out shows as missing however fast the code around it runs.
     def wnow():
-        return (m.cycles - getattr(m, "chunk_cycles", 0)) / dspfpga.CPU_HZ if m is not None else fb.now()
+        return (m.cycles - m.insn_cycles) / dspfpga.CPU_HZ if m is not None else fb.now()
     tm = fb.ps_timing = dict(cfg_fall=None, cfg_rise=None, first=None, cd=None, falls=0, used=True, t_on=None, st_seen=None, log=[])
     def ps_bad(msg): fb.violation("passive serial timing: " + msg)
     def t_pwrs():

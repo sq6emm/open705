@@ -447,15 +447,12 @@ class Session:
         m.uc.reg_write(UC_ARM_REG_SP, 0x20004F00)   # the bootloader's stack: must not be relied on
         m.pc = hdr["entry"]
         base = m.run
-        m.chunk_cycles = 0
+        m.cyc_per_insn = CYC_PER_INSN       # instruction time: svcemu.Machine counts what ran (until v85: chunk x 8 at every until-check here)
         self.wdt_reset_at = None
         def run(until=None, **kw):
-            chunk = kw.get("chunk", 400000)
             first = [True]
             def u():
                 if not first[0]:
-                    m.cycles += chunk * CYC_PER_INSN
-                    m.chunk_cycles += chunk * CYC_PER_INSN      # (bootrig: time the firmware did not wait for itself)
                     if b.wdt.tick() and not self.wdt_reset_at:
                         self.wdt_reset_at = m.t(); return True
                 first[0] = False

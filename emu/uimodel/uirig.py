@@ -36,12 +36,12 @@ class Session:
         if not display and "disp_boot_enable" in m.syms: m.uc.mem_write(m.syms["disp_boot_enable"], bytes(4))
         if pre_boot: pre_boot(b)
         base = m.run
+        m.cyc_per_insn = CYC_PER_INSN                            # instruction time while a probe runs: svcemu.Machine counts what
+        m.insn_gate = lambda: b.probe_active                     # ran (until v85: chunk x 8 at every until-check here)
         def run(until=None, **kw):
-            chunk = kw.get("chunk", 400000)
             first = [True]
             def u():
                 if b.probe_active and not first[0]:
-                    m.cycles += chunk * CYC_PER_INSN
                     if b.wdt.tick() and not self.wdt_reset_at:
                         self.wdt_reset_at = m.t()
                         return True                                 # the chip would reset here
