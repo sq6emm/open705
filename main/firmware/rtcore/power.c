@@ -676,6 +676,16 @@ static void inhibit_now(void)                                   /* power-off: IC
 int rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail);
 uint32_t power_off_requests;
 static void wdt_stop(void) { REG16(WDT_WTCSR) = 0xA55F; REG16(WDT_WRCSR) = 0x5A1F; }
+/* 20261221v85 (owner, field test: a frequency set by the console `freq` or CI-V 05 / 06 was gone after a restart, even 40 s later): the
+ * state is a LAZY key (RAM at once, committed 10 min after the first change or at power-off) and only power_off() put + flushed it -
+ * the console's `reboot` / `bootmenu` and the API's REBOOT_BL reset without it, so whatever was set since the last commit was lost
+ * (a knob change followed by a POWER-key power-off was kept). Now every reset of our own runs this first. */
+void state_flush(void)
+{
+    if (tx_rx_busy()) { int d1 = 0; tx_command(O705_MSG_TX_ABORT, 0, 0, &d1); }   /* (a commit never runs keyed) */
+    app_state_save(eepcfg_lazy_put);
+    eepcfg_flush(1000u);
+}
 void power_off(const char *why)
 {
     int d0 = 0;
@@ -687,9 +697,7 @@ void power_off(const char *why)
     /* 20261218v25 (owner: "it should remember its state"): the operating state into the settings store before anything is switched
      * off - a transmission given back first (a commit never runs keyed), then the application's state now (app_state_save: even a
      * tune a moment ago), then every change not yet committed, synchronously (eepcfg_flush: bounded, the watchdog fed) */
-    if (tx_rx_busy()) { int d1 = 0; tx_command(O705_MSG_TX_ABORT, 0, 0, &d1); }
-    app_state_save(eepcfg_lazy_put);
-    eepcfg_flush(1000u);
+    state_flush();
     rx_command(O705_MSG_RX_STOP, 0, 0, &d0);
     safe_state();
     inhibit_now();

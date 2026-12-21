@@ -4044,3 +4044,23 @@ other agent's; this goes into the next image).
   - fw-ui wfall_perf: two 3D surfaces one DSP frame late ({'2':22,'3':2}), the same layout-dependent cadence as on v78.
   - fw-dec3 js8_slow: one JS8 slow decode dt 0.46 s vs the host's 0.3 s (limit 0.1); also seen in the field-readiness agent's tree.
 - v83 was not tested on its own: its run was stopped for v84 = v83 + 2e2fdb5 (the deadline); v84's run covers it.
+
+## 2026-12-21: fw 20261221v85: the operating state survives every reset of our own (console reboot / bootmenu, REBOOT_BL)
+
+- Owner (field test after v84): a frequency set by the console `freq` or CI-V 05 / 06 was gone after a restart, even 40 s later; knob
+  changes stayed. Cause: the operating state (rstate / rstk) is a LAZY key - in RAM within 2 s, committed 10 min after the first change
+  or at power-off - and only power_off() put + flushed it. The console's `reboot` / `bootmenu` and the API's REBOOT_BL reset without it,
+  so everything since the last commit was lost; the owner's knob test had ended with a POWER-key power-off. (The application follows
+  console / CI-V frequency changes through EV_STATE; that part was correct.)
+- Fix: rtcore/power.c state_flush() (a transmission given back, app_state_save, eepcfg_flush bounded 1 s), called by power_off() and now
+  also by console.c leave() (reboot / bootmenu) and rtcore.c REBOOT_BL before the reset.
+- Still by design: a power LOSS without the POWER key (battery pulled, DC cut) keeps only what was committed (the 10-minute lazy commit).
+- Tests: NEW fw-state reboot_keeps - CI-V 05 14.2 MHz + `reboot` at once -> restart on 14.2 MHz; console `freq 21074000` + REBOOT_BL at
+  once -> 21.074 MHz; the DIAL (+5 detents) + POWER held -> that frequency. Fails on v84 (the first two), passes on v85.
+- v85 also (coordinator, field use): the operating state is committed 60 s after the LAST change (eepcfg.c LAZY_MS, debounced; was 10 min
+  after the first). With the application's 2 s put that is ~62 s after the last change; still flushed at power-off and before reboot.
+  Only the pages that differ are written (+ page 0), alternating copies A / B. Wear estimate: at most one lazy commit a minute = 60 an
+  hour = 30 a copy, so <= 30 writes an hour on any page; with the GT24C1024's page endurance (1,000,000 cycles typical for the part class
+  - to be confirmed in its data sheet) >= 33,000 hours of tuning-with-pauses per page (4 h a day: > 20 years).
+  Tests: fw-state lazy (rewritten: tuning -> none; 30 s at rest -> none; 60 s -> one commit; unchanged -> none) and NEW lazy_cut (a change,
+  66 s, DC cut -> kept; a change, 30 s, cut -> the older value).

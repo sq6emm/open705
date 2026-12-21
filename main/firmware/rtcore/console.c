@@ -185,6 +185,7 @@ static void c_shot(const char *arg)
 static void leave(const char *why)
 {
     int d = 0;
+    state_flush();                                  /* 20261221v85: the operating state + every pending setting written first (power.c) */
     if (rx_running()) rx_command(O705_MSG_RX_STOP, 0, 0, &d);
     say("%s: watchdog reset now", why);
     for (uint32_t t0 = ms_now(); con_space() < 4096 && ms_now() - t0 < 300u; ) { con_poll(); wdt_feed(); }   /* (con_flush would starve the watchdog) */

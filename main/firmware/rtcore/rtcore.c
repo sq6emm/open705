@@ -158,6 +158,7 @@ static int h_led(struct cmd *c)
 static int h_reboot_bl(struct cmd *c)
 {
     ack(c->port, c->seq, O705_OK, 0);
+    state_flush();                                  /* 20261221v85: the operating state + every pending setting written first (power.c) */
     log_printf("REBOOT_BL: watchdog reset into the bootloader (POWER held 2 s: restart)");
     safe_state();
     plat_reset();

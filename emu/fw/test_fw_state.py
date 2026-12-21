@@ -6,15 +6,16 @@ main/firmware/rtcore/eepcfg.c lazy keys + eepcfg_flush, main/firmware/rtcore/pow
 
 The application keeps its operating state (VFO A / B: frequency, mode, filter; which one is selected; split; the tuning step; AF;
 USB-D's filter memory; the band stack registers of every band) in the settings store as the LAZY keys rstate / rstk<band>
-(docs/API.md 21): a change is in the RAM text within 2 s, but it starts no commit; the store commits it 10 minutes after the first
+(docs/API.md 21): a change is in the RAM text within 2 s, but it starts no commit; the store commits it 60 s after the LAST (v85; was 10 minutes after the first)
 lazy change (with any normal commit, and synchronously at power-off: eepcfg_flush, past the 32-commit cap). At start the application
 reads them before it starts the receiver.
 
   restore        tune, VFO B, another band's register, step, AF; POWER held 2.6 s (deep standby); a new start on the same EEPROM comes
                  up with exactly that state (application and the RT-core's receiver line); no commit before the power-off
   hook           a tune 0.5 s before POWER_OFF (the 2 s update not yet due) is kept: power_off() asks the application first; VFO B selected
-  lazy           60 s of tuning: no commit, the RAM text follows; 10 minutes after the first change (the timestamp moved back 600 s - the
-                 emulator does not run 10 real minutes): one commit; unchanged: none; console `state`, `state save`
+  lazy           60 s of tuning: no commit, the RAM text follows; 30 s at rest: none; 60 s at rest: one commit (v85: 60 s after the LAST
+                 change); unchanged: none; console `state`, `state save`
+  lazy_cut       a change, 62 s, DC cut (no flush): kept; a change, 30 s, cut: the older value
   bad            a corrupted / truncated / unknown-version / absent rstate or rstk: today's defaults, no crash, the reason logged
   flush_cap      the power-off flush after the 32 normal commits of this power-up are used up
 
@@ -170,6 +171,54 @@ def t_restore():
 
 
 @test
+def t_reboot_keeps():
+    """20261221v85 (owner, field test: a frequency set by the console `freq` / CI-V 05 was gone after a restart, even 40 s later; knob
+    changes stayed): every reset of our own now puts the state and flushes the settings first (power.c state_flush). (1) CI-V 05
+    14.200 MHz, console `reboot` at once (no 2 s wait, no 10 min commit): the restart comes up on 14.200 MHz; (2) console `freq 21074000`,
+    API REBOOT_BL at once: 21.074 MHz; (3) the DIAL turned (+5 detents, the knob's own path) and POWER held: the restart has that frequency;
+    the receiver runs every time"""
+    import test_fw_console as TC, test_fw_civ as CV, uirig as U
+    from usbmodel.host import CdcPort
+    bad = []; res = {}
+    def stored(pair): return current_copy(pair) or ""
+    def boot(halves=None, card=None, pwrk=None):
+        s = rx_session(halves=halves, card=card, pwrk=pwrk)
+        ok(ready(s) and rxrig.app_state(s)["rx"] == F.RX_RUNNING, "start: ready %s %s" % (s.u32("rad_state_ready"), rxrig.app_state(s)), bad)
+        return s
+    # (1) CI-V, then `reboot`
+    s = boot(); TC.connect(s); a1 = CdcPort(s.h); a1.open()
+    ok(CV.q(s, a1, CV.civ(0x05, *CV.bcd5(14200000))) == CV.FB, "CI-V 05 14.2 MHz: no FB", bad)
+    s.run_for(0.3)
+    s.h.write(b"reboot\r")
+    t_end = s.m.t() + 30
+    s.m.run(until=lambda: s.wdt_reset_at is not None or s.m.t() > t_end, chunk=20000, max_seconds=600)
+    s.run_for(1.0)
+    res["civ_reboot"] = re.search(r"rstate=[^\n]*", stored(s.pair)).group(0)[:60] if "rstate=" in stored(s.pair) else None
+    ok("rstate=v1;a=14200000," in stored(s.pair), "CI-V + reboot: stored %r" % stored(s.pair)[-300:], bad)
+    s2 = boot(halves=s.pair.halves_mem, card=s.card)
+    ok(rxrig.app_state(s2)["hz"] == 14200000 and s2.u32("rad_hz") == 14200000, "after CI-V + reboot: %s rad_hz %d" % (rxrig.app_state(s2), s2.u32("rad_hz")), bad)
+    # (2) console freq, then REBOOT_BL
+    TC.connect(s2); TC.cmd(s2, "freq 21074000"); s2.run_for(0.3)
+    s2.port.call(F.REBOOT_BL, b"")
+    s2.run_for(2.0)
+    ok("rstate=v1;a=21074000," in stored(s2.pair), "console freq + REBOOT_BL: stored %r" % stored(s2.pair)[-300:], bad)
+    press = []
+    s3 = boot(halves=s2.pair.halves_mem, card=s2.card, pwrk=lambda t: 0 if any(a <= t < z for a, z in press) else 1)
+    ok(rxrig.app_state(s3)["hz"] == 21074000, "after freq + REBOOT_BL: %s" % rxrig.app_state(s3), bad)
+    # (3) the dial, then POWER held
+    f0 = s3.u32("rad_hz"); U.dial(s3, 5, after=0.6); f1 = s3.u32("rad_hz")
+    ok(f1 != f0 and rxrig.app_state(s3)["hz"] == f1, "dial: %d -> %d (RT-core %s)" % (f0, f1, rxrig.app_state(s3)["hz"]), bad)
+    press.append((s3.m.t() + 0.1, s3.m.t() + 2.7))
+    ok(to_standby(s3, 8), "POWER held: no deep standby", bad)
+    ok("rstate=v1;a=%d," % f1 in stored(s3.pair), "dial + POWER: stored %r" % stored(s3.pair)[-300:], bad)
+    s4 = boot(halves=s3.pair.halves_mem, card=s3.card)
+    ok(rxrig.app_state(s4)["hz"] == f1, "after dial + POWER: %s (want %d)" % (rxrig.app_state(s4), f1), bad)
+    res.update(dial=(f0, f1))
+    end(s4, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
 def t_trv():
     """v37 (transverter bands + the state): a TRV band (10G: IF 144000 kHz, RF 10368000 kHz) active on IF 144.200 MHz at the POWER-key
     power-off comes back active after the start: the IF dial 144200000, the TRV profile active (xvtr_act 0, the display offset
@@ -233,9 +282,10 @@ def t_hook():
 
 @test
 def t_lazy():
-    """60 s of tuning (one step a second): no commit (eep_commits_done unchanged), the RAM text follows within 2 s; 10 minutes after the
-    first lazy change (eep_lazy_t moved back 600 s): one commit with the latest state; nothing changed since: no commit 10 minutes
-    later; console `state` shows the stored state, its age and the last commit; `state save` commits now (counted as a normal commit)"""
+    """20261221v85 (commit 60 s after the LAST change, debounced): 60 s of tuning (one step a second): no commit (eep_commits_done
+    unchanged: every step restarts the 60 s), the RAM text follows within 2 s; 30 s at rest: still none; 60 s at rest: one commit with the
+    latest state; nothing changed since: no commit 70 s later; console `state` shows the stored state and the last commit; `state save`
+    commits now (counted as a normal commit)"""
     bad = []
     s = eep_session()
     ok(ready(s), "rad_state_ready never set", bad)
@@ -248,13 +298,13 @@ def t_lazy():
     ok(c1 == c0, "commits while tuning: %d -> %d" % (c0, c1), bad)
     ok(g.startswith("rstate=v1;a=7134000,usb,2;"), "RAM text: %r" % g, bad)
     ok(s.m.mem(s.syms["eep_lazy"], 1)[0] == 1, "no lazy change pending", bad)
-    t = s.u32("eep_lazy_t"); s.m.uc.mem_write(s.syms["eep_lazy_t"], struct.pack("<I", (t - 600000) & 0xFFFFFFFF))
-    s.run_for(1.5)
+    s.run_for(27.0)
+    ok(s.u32("eep_commits_done") == c1, "a commit 30 s after the last change: %d -> %d" % (c1, s.u32("eep_commits_done")), bad)
+    s.run_for(32.0)
     c2 = s.u32("eep_commits_done")
-    ok(c2 == c1 + 1 and "a=7134000,usb,2;" in (current_copy(s.pair) or ""), "10 minutes: commits %d -> %d, text %r" % (c1, c2, (current_copy(s.pair) or "")[-200:]), bad)
+    ok(c2 == c1 + 1 and "a=7134000,usb,2;" in (current_copy(s.pair) or ""), "60 s at rest: commits %d -> %d, text %r" % (c1, c2, (current_copy(s.pair) or "")[-200:]), bad)
     ok(s.m.mem(s.syms["eep_lazy"], 1)[0] == 0, "lazy flag still set after the commit", bad)
-    t = s.u32("eep_lazy_t"); s.m.uc.mem_write(s.syms["eep_lazy_t"], struct.pack("<I", (t - 1200000) & 0xFFFFFFFF))
-    s.run_for(2.0)
+    s.run_for(70.0)
     ok(s.u32("eep_commits_done") == c2, "a commit without a change: %d -> %d" % (c2, s.u32("eep_commits_done")), bad)
     out = con(s, "eepcfg_state_console", "")
     ok("rstate=v1;a=7134000" in out and "last commit" in out and "pending no" in out, "console state: %r" % out, bad)
@@ -264,6 +314,28 @@ def t_lazy():
        "state save: %r, commits %d, text %r" % (out2, s.u32("eep_commits_done"), (current_copy(s.pair) or "")[-200:]), bad)
     end(s, bad)
     return dict(passed=not bad, bad=bad, console=out)
+
+
+@test
+def t_lazy_cut():
+    """20261221v85 (field use: the battery pulled / DC cut, no POWER key): 14.200 MHz set, 66 s at rest (the application puts it 2 s after the change, then 60 s), the supply cut (the session simply
+    ends, nothing flushed): the restart comes up on 14.200 MHz; then 21.074 MHz set, 30 s, cut: the restart comes up on 14.200 MHz (the
+    change of the last 60 s is lost, by design)"""
+    bad = []; res = {}
+    s = rx_session()
+    ok(ready(s), "rad_state_ready never set", bad)
+    s.m.call("rad_set_freq", 14200000); s.run_for(66.0)   # (the application puts it 2 s after the change, the 60 s count from that put, then the commit's steps)
+    ok("a=14200000," in (current_copy(s.pair) or ""), "66 s after the change: stored %r" % (current_copy(s.pair) or "")[-200:], bad)
+    s2 = rx_session(halves=s.pair.halves_mem, card=s.card); ok(ready(s2), "restart 1: not ready", bad)
+    res["after_66s"] = rxrig.app_state(s2)["hz"]
+    ok(res["after_66s"] == 14200000 and s2.u32("rad_hz") == 14200000, "restart after 66 s + cut: %s" % rxrig.app_state(s2), bad)
+    s2.m.call("rad_set_freq", 21074000); s2.run_for(30.0)
+    ok("a=21074000," not in (current_copy(s2.pair) or ""), "30 s after the change: already stored %r" % (current_copy(s2.pair) or "")[-200:], bad)
+    s3 = rx_session(halves=s2.pair.halves_mem, card=s2.card); ok(ready(s3), "restart 2: not ready", bad)
+    res["after_30s"] = rxrig.app_state(s3)["hz"]
+    ok(res["after_30s"] == 14200000, "restart after 30 s + cut: %s (want the old 14.2 MHz)" % rxrig.app_state(s3), bad)
+    end(s3, bad)
+    return dict(passed=not bad, bad=bad, res=res)
 
 
 @test

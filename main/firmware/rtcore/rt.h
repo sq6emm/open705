@@ -157,6 +157,8 @@ int  rx_restart(int why);
 
 /* ---- power.c: Vin / Vd (M1.5) + the gated charge manager (20261216, from main/diag/m_power.c) */
 void power_poll(void);                      /* main loop: sub-CPU analog report in steps; after confirm() the charge manager (one I2C transaction a pass) */
+void state_flush(void);                  /* 20261221v85: a transmission given back, the application's state put, every change not yet committed
+                                         * written (bounded 1 s): before power-off AND before every reset of our own (console reboot / bootmenu, REBOOT_BL) */
 void power_off(const char *why);           /* v08: deep standby, wake by the POWER key; the charger left inhibited first; never returns */
 int  pw_describe(char *o, int cap);         /* the console's `charger` lines ('\n' separated) */
 int  pw_console(const char *arg, char *o, int cap);     /* `charger [status] | events | on | off | tick <min>` */
