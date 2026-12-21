@@ -3979,3 +3979,10 @@ other agent's; this goes into the next image).
 - docs/SMETER_CAL.md: sweeps place the tone at f + 1500 Hz - ppm x f until the TCXO trim is confirmed (smcal.py SMTONE / SMPPM).
 - Tests: fw-rx smeter_rows with the new fixture; fw-ui pmr golden regenerated (one S-meter bar segment at 446 MHz, the new row).
   fw group 38/38.
+- Merge into main as 20261221v82 (branch c472a1d, named v81 there, on v79): conflicts in tx.c resolved with v80's tbl4m. The 4 m key-up
+  log names the bias (incl. `tx bias 2`) and the table group; the meter and `tx status` use po_disp_mw on tgrp() (group 1's Po points
+  with tbl4m, then the row's po_k). Radio 2026-12-21 on c472a1d (100 %, Siglent): block 37-50 MHz OK; 4 m cap OK (60 MHz 30 % -> 1.77 W,
+  Id 1.12 A; 62-66 MHz 25 % -> 1.0 / 0.53 / 0.28 W); 68 MHz uncapped tripped the Id guard (2850 mA, folded to 75 %); 70.2 MHz 1.22 W at
+  1.99 A. Hence in v82: the cap is 50 % at 68 MHz, held to 69.99 MHz (the 4 m band 70.0..70.3 uncapped, guarded), and the 50.1 MHz Po
+  factor is 1.310 (raw 6.1 / 6.2 / 5.6 W for 7.98 W; the 0.925 of 12-20 was an outlier). The row 24 Po factors were measured without
+  tbl4m: to be re-measured on v82. fw-tx 4m_cap / po_corr expectations follow.

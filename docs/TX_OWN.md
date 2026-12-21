@@ -401,7 +401,7 @@ FINAL IDV, DRIVER IDV [SM p.23]; 70M TX POWER SET, TX Total Gain, Power MIN..TUN
 4 m (this radio: EUR plan, 4 m TX opened by txcode 1, 705-qemu region_diodes.md) they are skipped, so cal group 2 keeps ICOM's ROM
 default. For the bias that is **FIDV = DIDV = 0** (cal +0x126 / +0x12B; ROM block `cal_default` +0x124..0x12D all 0): the PA final Q945
 and the driver Q931 (bias IC916, FIDV / DIDV from IC131 [SM p.76]) get no gate bias at 60..74.8 MHz, where every aligned group has its
-idling current (DRIVER IDV "EA", FINAL IDV reference + 60 mA [SM p.23]). Two class-C stages give little gain at a low drive, so the APC
+idling current (50M DRIVER IDV "EA"; FINAL IDV set automatically by the radio - the "reference + 60 mA" of SM p.23 is the HF DRIVER ID item; see section 11). Two class-C stages give little gain at a low drive, so the APC
 (POCV vs the forward coupler L781 after the low pass [SM p.77 IC1051, p.92]) never reaches its target: DRIV-limited. That fits the
 measurements: the deficit is largest at the lowest power (70.2 MHz: -12 dB at 25 % on 2026-12-13, -16 dB at 10 % now). The emulator
 shows the words: with a EUR-like block (groups 0/1/3/4 biased, group 2 ROM default) v66 sends FIDV / DIDV 90 / 232 at 50.1 MHz and
@@ -712,3 +712,52 @@ What the model says about the causes (dsp/tools/txcheck.py, 23Q and 23S):
   application's waterfall line too; after the un-key the receiver's frames, same level); txbw / gate_eq updated for 7E 06 82 18, the E64 /
   E65 line, `tx blank auto`. Rig: emu/diag/rig.py + test_m_tx.TxBus accept a DMSTB word in receive only on a board that opts in
   (fw-tx `rx_micbs_ok`) and only for channel 4.
+
+## 11. 20261221v82: the IF notch 37-50 MHz, PA protection, Po per band row, bias by hand
+
+Radio 2026-12-20, fw v80, 13.0 V, TUNE 100 %, radio -> 50 dB pad -> Siglent (out/txtable_v80_100.txt, out/tx4m_v80_a/b.txt; pad path
+loss 50.1..50.8 dB, out/pad_path_hp_2026-12-20.txt).
+
+### 11.1 37 .. 50 MHz: no usable drive filter (blocked)
+32 MHz 8.18 W, 36 MHz 3.15 W, 40 MHz 0.00 W (Id 310 mA = idle), 45 MHz 0.01 W, 50.1 MHz 7.91 W. The band table (ICOM's data, tx_tab.c)
+selects TXF1S "TXf:25~49.99MHz" for rows 19..22 (30..50 MHz) and TXF2S "TXf:50~470MHz" from row 23 - no row error. The component values
+on SM p.91 (RF UNIT 3/3, IC441 / IC442 NJG1650HB6) show why: TXF1S = C444 120p, L445 0.27u, C439 120p, C445 100p, L441 0.15u || C446
+100p (trap 41.1 MHz), C447 220p, L442 0.22u || C448 39p (trap 54.3 MHz), C449 120p; TXF2S = C451 82p, L443 0.27u + C452 56p to ground
+(41.0 MHz), C453 39p, L444 0.18u + C454 180p to ground (28.0 MHz), C455 47p. A 50-ohm ladder model: TXF1S -3 dB at 33 MHz, -15 dB at 36,
+-20 dB at 37, < -40 dB from 40 MHz; TXF2S -11 dB at 45, -3 dB at 47 MHz. Both filters put a zero on the 38.85 MHz IF (the TX mixer's IF
+leak) - a carrier near the IF cannot pass. ICOM's stock radio does not transmit there. So `o705_notxf_of()` (api/o705api.h) also covers
+37.000 .. 49.999999 MHz: class 2, refused for every source with "TX blocked: no TX filter for <f> MHz (37-50 MHz: the drive filters notch
+the 38.85 MHz IF, SM p.91; 0 W measured at 40 / 45 MHz)". 33..37 MHz stays allowed (36 MHz: the APC makes up most of the filter loss).
+Test fw-tx/nofilter_if.
+
+### 11.2 PA protection (rtcore/tx.c `P`, cap4m, pa_fold)
+Id at 100 %: 50.1 MHz 1783 mA (7.91 W); 60 / 62 MHz >= 3003 mA (IDL 2343 = the 3 A cut) for 7.55 / 4.97 W; 64 MHz 2605 mA (3.33 W);
+66 MHz 2473 (2.21 W); 68 MHz 1765 (1.48 W); 70 MHz 1388 (0.90 W). Output falls while Id rises: the PA works into the 4 m low pass L7
+"50M/70M (33~75MHz)" (PA-A UNIT p.92, a single low pass for both 6 m and 4 m, labelled for 33..75 MHz: an elliptic low pass between the relays RL661 / RL662 - series L661 LA-247 || C677 5p, L662 LA-676 || C669 + C670 15p + 15p, L663 LA-246 || C673 + C674 12p + 7p, shunt C665 + C676 22p + 22p, C668 56p, C671 + C672 56p + 56p, C675 + C678 33p + 27p (the inductances are part codes, not values); likely cause (not measured: no load-pull) - not a 70 MHz
+tuned network; the PA's output match is the 50 MHz one, and the load the PA sees moves away from it towards 60..66 MHz).
+- 4 m cap (band row 24 only): Id ~ 310 mA + k(f) sqrt(P) fitted to each 100 % point gives P(1.9 A) = 2.6 / 1.7 / 1.6 / 1.2 W at 60 / 62 /
+  64 / 66 MHz; with the power per % of out/tx4m_v80_a.txt: 30 % at 60 MHz, 25 % at 62..66 MHz, linear to 50 % at 68 MHz, 50 % to 69.99 MHz (v82: 68 MHz tripped the Id guard, 2850 mA), none above
+  (70.0..70.3 MHz: not capped). The ON log line gives the capped power; "tx: PA protection: power N % -> M %"; EV_TX_STATE flag
+  O705_TXF_PAPROT (the application: "TX power limited: PA protection").
+- Drain current guard (every band): Id >= 2.6 A (IDL 2028) for 200 ms without a break (100 samples of the 1 kHz interrupt) -> the main
+  loop sets the power to 3/4 (min 10 %), logged, O705_TXF_PAPROT; the fold holds for later key-ups until the TX frequency moves > 1 MHz.
+  At 10 % already: un-keyed with reason PA current. The 3 A cut (IDL 2340, 3 samples) is unchanged. Tests fw-tx/4m_cap, fw-tx/id_fold.
+
+### 11.3 Po meter per band row
+Factor = Siglent / (radio Po + 0.05 W) (the meter cuts to 0.1 W), linear between the points of a row, the end points held to the row's
+edges; display only (EV_METER Po, `tx status` "Po x W (raw y W x k)"); the APC and SWR use the raw FORL; the calibration block is not
+touched. Row 18 (26-30 MHz): 28.0 / 29.6 MHz 1.304. Row 19 (30-33): 32 MHz 1.288. Row 20 (33-37 usable): 36 MHz 1.189. Row 23 (50-60):
+50.1 MHz 1.310 (v82: 0.925 of 12-20 was an outlier; 2026-12-21 raw 6.1 / 6.2 / 5.6 W for 7.98 W), 54 MHz 1.316, 57 MHz 1.368. Row 24 (60-74.8): 60 0.791, 62 0.808, 64 1.025, 66 0.940, 68 1.410, 70 MHz 1.200. Other rows:
+1.000. Measured at ~8 W (100 %); at low power the detector's error may differ. Test fw-tx/po_corr.
+
+### 11.4 Bias by hand: `tx bias`, `tx idle` (RAM only)
+SM p.23 (5-3 IDLING ADJUSTMENT): "VDL IDL SET" (reference, receive); for HF, 50M, VHF, UHF the FINAL ID SET / FINAL IDV items are set
+by the radio itself ("Automatically transmits", touch [SET]); the DRIVER IDV is entered: HF DRIVER ID = value "00", note the current
+(reference), then the value at which the current is 60 mA (+-5 mA) higher; 50M DRIVER IDV "EA", VHF "EE", UHF "EA"; every 70M item
+"Touch [v] to skip". The target of the automatic FINAL IDV is not in the manual. This radio's group 2 FIDV / DIDV 189 / 234 were copied by
+the owner from group 1 (6 m); the Po points, power curve and drive bytes of group 2 are still the ROM default.
+`tx bias <g> <fidv> <didv>` / `tx bias <g> off` / `tx bias` (list): FIDV / DIDV of cal group g for the next key-ups, and at once while
+keyed in that group; 0..255 (ICOM's adjust value 00..FF). `tx idle <1..10 s>`: TUNE with no drive (DRIV 0, POCV 0, IF-DSP output 60 dB
+down), the mean drain current from 300 ms after the key is logged at the un-key ("tx: idle: Id N mA ...", also `tx idle`); Id >= 1.5 A
+in idle un-keys. The bias is DC: the idling current at a given FIDV / DIDV does not depend on the carrier frequency (the same Q945 / Q931
+serve 50 and 70 MHz) - an equal idling current at 70 MHz means the 50M values. Test fw-tx/idle_bias.

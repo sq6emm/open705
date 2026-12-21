@@ -2622,6 +2622,181 @@ def t_4m_tables():
     print("t_4m_tables: %s" % out, flush=True)
     return bad
 
+
+# ------------------------------------------------------------------ 20261221: PA protection, the IF notch 37-50 MHz, Po per band row, bias
+def con_session():
+    """a session with the console connected and the receiver running (as t_4m_drive)"""
+    import test_fw_console as C
+    s, p = session()
+    t_end = s.m.t() + 60.0
+    s.m.run(until=lambda: "rx: on " in s.ram_log() or s.m.t() > t_end, chunk=20000, max_seconds=1200); s.run_for(1.0)
+    C.connect(s)
+    return s, p, C
+def con_tune(s, p, C, hz, secs=2, pct=100, bad=None, settle=0.6):
+    """`tx tune` at hz / pct from the console; returns (console text, the ON log line, log since the key)"""
+    p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.3)
+    C.cmd(s, "tx power %d" % pct)
+    l0 = len(s.ram_log())
+    t = C.cmd(s, "tx tune %d" % secs)
+    s.run_for(settle)
+    log = s.ram_log()[l0:]
+    on = [x for x in log.splitlines() if "tx: ON %d Hz band row" % hz in x]
+    return t, (on[-1] if on else ""), log
+def con_off_wait(s, C, t=3.0):
+    C.cmd(s, "tx off"); t0 = s.m.t()
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > t, chunk=20000, max_seconds=600); s.run_for(0.8)
+
+
+@test
+def t_nofilter_if():
+    """20261221 (radio 2026-12-20, v80, 100 %: 36 MHz 3.15 W, 40 MHz 0.00 W, 45 MHz 0.01 W, 50.1 MHz 7.91 W): the drive filters TXF1S
+    (25~49.99, an elliptic low pass with zeros at 41.1 / 54.3 MHz) and TXF2S (50~470, a high pass with zeros at 28.0 / 41.0 MHz) both notch
+    the 38.85 MHz IF (SM p.91): 37 .. 50 MHz is class 2 (no TX filter) for every source. `tx class`: 32 / 36.999 MHz 1, 37 / 40 / 45 /
+    49.999999 MHz 2, 50 MHz 0; SET_FREQ 40 MHz + ARM TUNE -> EDENIED / BAND with the IF-notch reason, nothing keyed; 36 MHz still keys"""
+    s, p, C = con_session(); bad = []
+    for hz, want in ((32000000, 1), (36999999, 1), (37000000, 2), (40000000, 2), (45000000, 2), (49999999, 2), (50000000, 0), (300000000, 2)):
+        t = C.cmd(s, "tx class %d" % hz); ok("class %d at %d Hz" % (want, hz) in t, "tx class %d: %r (want %d)" % (hz, t[-160:], want), bad)
+    t = C.cmd(s, "tx class 40000000"); ok("IF notch 37-50 MHz" in t, "class text 40 MHz: %r" % t[-160:], bad)
+    enable(p); p.call(F.SET_FREQ, F.freq(40000000)); s.run_for(0.5)
+    st, d, _ = arm(p, 40000000, 40000000, 100, 0xFE)
+    ok(st == F.EDENIED and d == TXR["BAND"], "ARM TUNE at 40 MHz: %s %s (want EDENIED / BAND)" % (st, d), bad)
+    ok(any("no TX filter for 40.000 MHz (37-50 MHz: the drive filters notch the 38.85 MHz IF" in l for l in tx_lines(s)), "40 MHz reason: %s" % tx_lines(s)[-3:], bad)
+    ok(not sctxs(s) and not bus_ev(s, 0, "SCTXS"), "40 MHz: SCTXS seen", bad)
+    t, on, log = con_tune(s, p, C, 36000000, pct=50)
+    ok(sctxs(s) and on and "band row 20" in on and s.board.pa.mw() > 0, "36 MHz TUNE: %r %r mw %.0f" % (t[-160:], on, s.board.pa.mw()), bad)
+    con_off_wait(s, C)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_4m_cap():
+    """20261221 (radio 2026-12-20, v80, 100 %: Id >= 3003 mA at 60 / 62 MHz, 2605 at 64, 2473 at 66, 1765 at 68, 1388 at 70 MHz; 1783 mA at
+    50.1 MHz): the power cap in band row 24 so that Id stays near the 50 MHz value - 30 % at 60 MHz, 25 % at 62 .. 66 MHz, linear to 50 % at
+    68 MHz, 50 % to 69.99 MHz (v82: 68 MHz tripped the Id guard on the radio), none in the 4 m band (70.2 MHz) and none in row 23 (50.1 / 59.9 MHz). The ON line says the capped power, a "PA protection" log line names
+    the cap, EV_TX_STATE ON carries O705_TXF_PAPROT (0x08); a setting below the cap (20 % at 60 MHz) is not touched"""
+    s, p, C = con_session(); bad = []
+    C.cmd(s, "tx enable on")
+    for hz, pct, want in ((60000000, 100, 30), (62000000, 100, 25), (64000000, 100, 25), (66000000, 100, 25), (67000000, 100, 37), (68000000, 100, 50), (69900000, 100, 50),
+                          (70200000, 100, 100), (50100000, 100, 100), (59900000, 100, 100), (60000000, 20, 20)):
+        p.drain(); e0 = len(p.events)
+        t, on, log = con_tune(s, p, C, hz, pct=pct)
+        capped = want < pct
+        ok(sctxs(s) and (" power %d %%" % want) in on, "%d Hz at %d %%: ON line %r (want power %d %%) %r" % (hz, pct, on, want, t[-120:]), bad)
+        ok(("tx: PA protection: power %d %% -> %d %%" % (pct, want) in log) == capped, "%d Hz at %d %%: PA protection line %s" % (hz, pct, [x for x in log.splitlines() if "PA protection" in x]), bad)
+        fl = i32(s, "rad_tx_flags")
+        ok(bool(fl & 0x08) == capped, "%d Hz at %d %%: application rad_tx_flags %#x (EV_TX_STATE)" % (hz, pct, fl), bad)
+        con_off_wait(s, C)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_id_fold():
+    """20261221: the drain current guard in every band. 14.1 MHz TUNE 50 %, the PA model's current + 1400 mA (Id ~2.7 A: above 2.6 A, below
+    the 3 A cut): after 200 ms the power folds 50 % -> 37 % (POCV lower, still keyed - Id below 2.6 A then), the log names it, EV_TX_STATE
+    ON again with O705_TXF_PAPROT; the next key-up at 14.15 MHz keeps the fold (37 %), at 15.5 MHz (> 1 MHz away) it ends. At 10 % with
+    + 2100 mA (Id ~2.75 A, the lowest fold): un-keyed with reason PA current (7) after ~200 ms, not by the 3 A cut"""
+    s, p, C = con_session(); bad = []; b = s.board
+    C.cmd(s, "tx enable on")
+    t, on, log = con_tune(s, p, C, 14100000, secs=6, pct=50, settle=0.1)
+    pocv0 = dm(s, 1); p.drain(); e0 = len(p.events); l0 = len(s.ram_log())
+    b.pa.extra_ma = 1400
+    s.run_for(0.6)
+    log = s.ram_log()[l0:]
+    ok(sctxs(s) and "tx: PA protection: Id" in log and "power 50 % -> 37 %" in log, "fold: SCTXS %s log %r" % (sctxs(s), [x for x in log.splitlines() if "tx:" in x][-4:]), bad)
+    ok(0 < dm(s, 1) < pocv0, "POCV %d -> %d" % (pocv0, dm(s, 1)), bad)
+    fl = (i32(s, "rad_tx_st"), i32(s, "rad_tx_flags"))
+    ok(fl[0] == 2 and fl[1] & 0x08, "EV_TX_STATE after the fold (application st, flags): %s" % (fl,), bad)
+    s.run_for(0.5)
+    ok(sctxs(s) and s.ram_log()[l0:].count("tx: PA protection: Id") == 1, "a second fold: %r" % [x for x in s.ram_log()[l0:].splitlines() if "PA protection" in x], bad)
+    t = C.cmd(s, "tx status"); ok("current fold 37 %" in t, "tx status: %r" % [x for x in t.splitlines() if "PA protection" in x], bad)
+    b.pa.extra_ma = 0
+    con_off_wait(s, C)
+    t, on, log = con_tune(s, p, C, 14150000, pct=50)
+    ok(" power 37 %" in on and "drain current fold" in log, "14.15 MHz: fold kept: %r" % on, bad)
+    con_off_wait(s, C)
+    t, on, log = con_tune(s, p, C, 15500000, pct=50)
+    ok(" power 50 %" in on and "power fold to 37 % (Id at 14100000 Hz) ended" in log, "15.5 MHz: fold ended: %r %r" % (on, [x for x in log.splitlines() if "fold" in x]), bad)
+    con_off_wait(s, C)
+    t, on, log = con_tune(s, p, C, 14100000, secs=5, pct=10, settle=0.1)
+    p.drain(); e0 = len(p.events); l0 = len(s.ram_log()); t0 = s.m.t()
+    b.pa.extra_ma = 2100
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600)
+    dt = s.m.t() - t0; s.run_for(0.5)
+    st = [i32(s, "rad_tx_reason")]
+    ok(not sctxs(s) and 0.18 <= dt <= 0.8 and st and st[-1] == TXR["ID"], "10 %% + 2100 mA: SCTXS %s after %.2f s, states %s" % (sctxs(s), dt, st), bad)
+    ok("(the lowest fold): un-keyed" in s.ram_log()[l0:] and u8(s, "tx_dbg_drop") != TXR["ID"], "lowest fold log / IRQ drop %d: %r" % (u8(s, "tx_dbg_drop"), tx_lines(s)[-4:]), bad)
+    b.pa.extra_ma = 0
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_po_corr():
+    """20261221: the Po meter per band row (Siglent / radio Po, measured 2026-12-20 on this radio, 50 dB pad): `tx status` while keyed shows
+    the corrected Po and the raw one with the factor - 28.5 MHz (row 18) x 1.304, 52 MHz (row 23, between 50.1 MHz 1.310 and 54 MHz 1.316)
+    x 1.312, 14.1 MHz (not measured) x 1.000"""
+    s, p, C = con_session(); bad = []
+    import re
+    C.cmd(s, "tx enable on")
+    for hz, k in ((28500000, 1304), (52000000, 1312), (14100000, 1000)):
+        p.drain(); e0 = len(p.events)
+        con_tune(s, p, C, hz, secs=3, pct=50, settle=0.8)
+        t = C.cmd(s, "tx status")
+        m = re.search(r"tx: Po (\d+)\.(\d) W \(raw (\d+)\.(\d) W x (\d)\.(\d{3}),", t)
+        ok(m and int(m.group(5)) * 1000 + int(m.group(6)) == k, "%d Hz: status %r (want x %d)" % (hz, m and m.group(0), k), bad)
+        if m:
+            po, raw = int(m.group(1)) * 10 + int(m.group(2)), int(m.group(3)) * 10 + int(m.group(4))
+            ok(raw > 0 and abs(po - raw * k / 1000.0) <= 1.5, "%d Hz: Po %d raw %d (0.1 W) factor %d" % (hz, po, raw, k), bad)
+        con_off_wait(s, C)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_idle_bias():
+    """20261221 (owner: the 4 m bias alignment of SM p.23 by hand, RAM only): `tx bias 2 100 200` (group 2 = 70M) then `tx idle 3` at 70.2
+    MHz: keyed with DRIV 0, POCV 0, the IF-DSP output 60 dB down (7E 05 00 3C), FIDV 100 / DIDV 200 on IC131; no RF (PA model 0 mW); at the
+    un-key the log gives the mean idling current (the model's 250 mA -> ~350 mA on the IDL scale). `tx bias 2 120 210` while keyed: written
+    at once. `tx bias` lists every group; out of range / bad group refused; `tx bias 2 off` back to the block. Idle with + 1300 mA (>= 1.5 A):
+    un-keyed with reason PA current. The EEPROM is never written"""
+    s, p, C = con_session(); bad = []; b = s.board
+    C.cmd(s, "tx enable on")
+    for bad_cmd in ("tx bias 5 1 1", "tx bias 2 256 0", "tx bias 2 1 300", "tx bias 2 1"):
+        t = C.cmd(s, bad_cmd); ok("usage" in t, "%s accepted: %r" % (bad_cmd, t[-160:]), bad)
+    t = C.cmd(s, "tx bias 2 100 200"); ok("group 2: FIDV 100 DIDV 200 (RAM only" in t, "tx bias 2 100 200: %r" % t[-200:], bad)
+    t = C.cmd(s, "tx bias"); ok("group 2: FIDV / DIDV 100 / 200 (tx bias, RAM" in t and "group 0:" in t and "group 4:" in t, "tx bias: %r" % t[-600:], bad)
+    p.call(F.SET_FREQ, F.freq(70200000)); s.run_for(0.3)
+    n = len(b.dspfpga.words); l0 = len(s.ram_log())
+    t = C.cmd(s, "tx idle 3"); s.run_for(0.6)
+    dp = b.rfbus.dac["DPSTB"]
+    ok(sctxs(s) and "IDLE: no drive (DRIV 0 POCV 0)" in t, "tx idle 3: %r" % t[-300:], bad)
+    ok(dm(s, 1) == 0 and dm(s, 2) == 0 and (dp.get(1), dp.get(2)) == (100, 200), "idle DACs: POCV %d DRIV %d FIDV %s DIDV %s" % (dm(s, 1), dm(s, 2), dp.get(1), dp.get(2)), bad)
+    ok(0x7E05003C in b.dspfpga.words[n:] and b.pa.mw() == 0, "idle: 7E05003C %s, mw %.0f" % (0x7E05003C in b.dspfpga.words[n:], b.pa.mw()), bad)
+    t = C.cmd(s, "tx bias 2 120 210"); s.run_for(0.2)
+    ok("applied now" in t and (dp.get(1), dp.get(2)) == (120, 210), "bias while keyed: %r FIDV %s DIDV %s" % (t[-120:], dp.get(1), dp.get(2)), bad)
+    t0 = s.m.t(); s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > 4.0, chunk=20000, max_seconds=600); s.run_for(0.5)
+    import re
+    m = re.search(r"tx: idle: Id (\d+) mA mean .* at 70200000 Hz group 2, FIDV 120 DIDV 210", s.ram_log()[l0:])
+    ok(m and 300 <= int(m.group(1)) <= 420, "idle log: %r" % [x for x in s.ram_log()[l0:].splitlines() if "idle" in x], bad)
+    t = C.cmd(s, "tx idle"); ok(m and ("last Id %s mA at 70200000 Hz, FIDV 120 DIDV 210" % m.group(1)) in t, "tx idle (last): %r" % t[-200:], bad)
+    t = C.cmd(s, "tx bias 2 off"); ok("back to the calibration block" in t, "tx bias 2 off: %r" % t[-160:], bad)
+    p.drain(); e0 = len(p.events)
+    C.cmd(s, "tx idle 5"); s.run_for(0.3); t0 = s.m.t()
+    b.pa.extra_ma = 1300
+    s.m.run(until=lambda: not sctxs(s) or s.m.t() - t0 > 2.0, chunk=20000, max_seconds=600); s.run_for(0.5)
+    st = [i32(s, "rad_tx_reason")]
+    ok(not sctxs(s) and s.m.t() - t0 < 1.5 and st and st[-1] == TXR["ID"], "idle + 1300 mA: SCTXS %s states %s" % (sctxs(s), st), bad)
+    b.pa.extra_ma = 0
+    t, on, log = con_tune(s, p, C, 70200000, pct=50)
+    ok(dm(s, 1) > 0 and dm(s, 2) > 0 and b.pa.mw() > 0, "TUNE after idle: POCV %d DRIV %d mw %.0f" % (dm(s, 1), dm(s, 2), b.pa.mw()), bad)
+    con_off_wait(s, C)
+    ok(all(not e.writes for e in b.eeproms), "EEPROM written", bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
 if __name__ == "__main__":
     import json, time
     names = sys.argv[1:] or list(TESTS)
