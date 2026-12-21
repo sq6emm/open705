@@ -2560,6 +2560,68 @@ def t_4m_drive():
     print("t_4m_drive: tx cal: %s" % t)
     return bad
 
+
+def g1_aligned_cal(g2_aligned=False):
+    """20261220v80: eur_cal (every group's bias aligned) + group 1 (50 MHz) with Po points, power curve and drive bytes that differ from
+    ICOM's ROM default and are the same at all three of its frequency points (drive triple, POCV correction): what group 1 gives is
+    then the same at 50.1 MHz and above its top point. g2_aligned: group 2's drive bytes differ from the ROM default too"""
+    c = bytearray(eur_cal())
+    for k in range(1, 7):                                           # Po points: six FORL counts, +7 each (still rising, <= 1023)
+        o = 0x18 + 14 + 2 * k; v = (c[o] | c[o + 1] << 8) + 7; c[o] = v & 0xFF; c[o + 1] = v >> 8
+    c[0x5E + 8 + 6] = c[0x5E + 8 + 6] + 1 if c[0x5E + 8 + 6] < 255 else c[0x5E + 8 + 6]   # power curve top +1 (still rising)
+    if c[0x5E + 8 + 6] == eur_cal()[0x5E + 8 + 6]: c[0x5E + 8 + 5] -= 1
+    for pt in range(3): c[0xEB + 3 * pt: 0xEB + 3 * pt + 3] = bytes((60, 90, 130))   # drive bytes, flat over the frequency points
+    c[0x149] = c[0x14A] = c[0x148]                                  # the POCV correction flat too
+    if g2_aligned: c[0xF4:0xF7] = bytes((45, 70, 105))
+    return bytes(c)
+
+
+@test
+def t_4m_tables():
+    """20261220v80 (radio 2026-12-20, 10 %: 70.2 MHz 0.02 W; `tx cal`: group 2's Po points / power curve / drive bytes ICOM's ROM default,
+    `tx drv4m` saturates at 0.35 W): with group 2's three still the ROM default and group 1's aligned (g1_aligned_cal), 70.2 MHz keys with
+    group 1's power curve, POCV correction and drive bytes = exactly the POCV / DRIV of 50.1 MHz (group 1 flat over frequency), the
+    log names group 1; `tx tbl4m off` = group 2's ROM tables again (the stock POCV 60 / DRIV 72), `on` back; `tx drv4m` still adds on
+    top; 50.1 MHz unchanged by any of it. With group 2's drive bytes aligned (g2_aligned) 70.2 MHz keeps group 2's own (DRIV not 50.1's),
+    tbl4m reports group 2"""
+    import test_fw_console as C
+    bad = []; out = {}
+    for g2a in (False, True):
+        s, p = session(cal=g1_aligned_cal(g2a)); b = s.board
+        t_end = s.m.t() + 60.0
+        s.m.run(until=lambda: "rx: on " in s.ram_log() or s.m.t() > t_end, chunk=20000, max_seconds=1200); s.run_for(1.0)
+        ok("rx: on " in s.ram_log(), "receiver not running: %s" % s.ram_log()[-400:], bad)
+        C.connect(s)
+        def key(hz):
+            p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.3)
+            l0 = len(s.ram_log())
+            keyed(s, p, bad, hz=hz, lo=hz - 100000, hi=hz + 100000); s.run_for(0.3)
+            r = dict(pocv=dm(s, 1), driv=dm(s, 2), log=[x for x in s.ram_log()[l0:].splitlines() if "tx: 4 m" in x])
+            ptt(p, 0); p.call(F.TX_ABORT); s.run_for(0.6)
+            return r
+        r50 = key(50100000); r70 = key(70200000); tag = "g2 aligned" if g2a else "g2 ROM"
+        t = C.cmd(s, "tx tbl4m")
+        if not g2a:
+            ok((r70["pocv"], r70["driv"]) == (r50["pocv"], r50["driv"]) and (r70["pocv"], r70["driv"]) != (60, 72),
+               "%s: 70.2 MHz POCV / DRIV %s / %s (want 50.1 MHz's %s / %s, group 1's tables)" % (tag, r70["pocv"], r70["driv"], r50["pocv"], r50["driv"]), bad)
+            ok(any("Po / power curve / drive bytes of group 1" in x for x in r70["log"]), "%s: 70.2 log %r" % (tag, r70["log"]), bad)
+            ok("tbl4m on - Po points / power curve / drive bytes of group 1" in t, "%s: tx tbl4m %r" % (tag, t[-300:]), bad)
+            t = C.cmd(s, "tx tbl4m off"); r = key(70200000)
+            ok("tbl4m off" in t and (r["pocv"], r["driv"]) == (60, 72), "%s: tbl4m off: POCV / DRIV %s / %s (want group 2's ROM 60 / 72)" % (tag, r["pocv"], r["driv"]), bad)
+            C.cmd(s, "tx tbl4m on"); C.cmd(s, "tx drv4m 10"); r = key(70200000)
+            ok(r["driv"] == min(255, r50["driv"] + 10), "%s: drv4m 10 on top: DRIV %s (want %s)" % (tag, r["driv"], r50["driv"] + 10), bad)
+            C.cmd(s, "tx drv4m 0"); r = key(50100000)
+            ok((r["pocv"], r["driv"]) == (r50["pocv"], r50["driv"]), "%s: 50.1 MHz changed: %s" % (tag, r), bad)
+            t2 = C.cmd(s, "tx cal"); ok("Po / curve / drive of group 1 (group 2's never aligned)" in t2, "%s: tx cal 4 m line %r" % (tag, t2[-300:]), bad)
+        else:
+            ok(r70["driv"] != r50["driv"] and "drive bytes of group 2" in t and any("Po / power curve / drive bytes of group 2" in x for x in r70["log"]),
+               "%s: 70.2 MHz DRIV %s (50.1: %s), tx tbl4m %r, log %r" % (tag, r70["driv"], r50["driv"], t[-300:], r70["log"]), bad)
+        out[tag] = dict(r50={k: r50[k] for k in ("pocv", "driv")}, r70={k: r70[k] for k in ("pocv", "driv")})
+        ok(all(not e.writes for e in b.eeproms), "%s: EEPROM written" % tag, bad)
+        ok(not s.m.violations, "%s: violations %s" % (tag, s.m.violations[:3]), bad)
+    print("t_4m_tables: %s" % out, flush=True)
+    return bad
+
 if __name__ == "__main__":
     import json, time
     names = sys.argv[1:] or list(TESTS)

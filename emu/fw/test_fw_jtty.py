@@ -58,9 +58,9 @@ def joined(seen):
 
 
 def jtty(name):
-    s, st, bad = D.setup(DG_JTTY, 0, (name,), 0, 3.0)
-    s.m.call("dg_servo", 0)
-    D.console(s, "digi stat")                                  # (the USB console enumerated before the decoder is busy)
+    s0 = D.tb.session(); D.console(s0, "digi stat")           # (the USB console enumerated BEFORE the decoder is busy - 20261220v80: connected
+    s, st, bad = D.setup(DG_JTTY, 0, (name,), 0, 3.0, s=s0)   #  before dg_start; after it the D+ pull-up had to fall into a 3M-instruction
+    s.m.call("dg_servo", 0)                                    #  window between decoder steps, which moved with the code layout)
     L = D.Lines(s)
     w0 = time.time(); per = st.per / 1000.0
     st.run(3.0 + per + 10.0)                                   # (a message may come out seconds after its end when steps queue up)

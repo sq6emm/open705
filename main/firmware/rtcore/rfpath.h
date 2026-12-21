@@ -28,6 +28,8 @@ const uint8_t *cal_get(void);
 int cal_from_eeprom(void);              /* 1 = this radio's block is used */
 int cal_drive_default(int g);           /* 20261220v68: 1 = cal group g's drive bytes = ICOM's ROM default (never aligned) */
 int cal_bias_default(int g);            /* 20261220v68: 1 = cal group g's PA bias FIDV / DIDV = ICOM's ROM default (never aligned) */
+int cal_po_default(int g);              /* 20261220v80: 1 = cal group g's Po points (+0x1A + 14 g) = ICOM's ROM default */
+int cal_curve_default(int g);           /* 20261220v80: 1 = cal group g's power curve (+0x5E + 8 g) = ICOM's ROM default */
 const uint8_t *cal_rom(void);          /* 20261220v68: ICOM's ROM default block (`tx cal`) */
 const uint16_t *cal_touch(void);        /* the touch table t[8] (main/probes/panel/touch.c touch_to_screen_cal): this radio's or the stock one */
 int cal_touch_from_eeprom(void);        /* 1 = this radio's touch table is used */

@@ -505,13 +505,23 @@ static unsigned drv4m_fix;                  /* `tx drv4m`: DRIV counts added in 
 static int row24(uint32_t hz) { return hz >= tx_band[24].lo && hz < tx_band[25].lo; }
 static unsigned drv4m_add(uint32_t hz) { return row24(hz) ? drv4m_fix : 0u; }
 static int bias4m_on(void) { return bias4m && cal_bias_default(2) && !cal_bias_default(1); }    /* group 1's bias used for group 2 */
+/* 20261220v80 (radio 2026-12-20, Siglent, 10 %: 50.1 MHz 0.73 W, 60 0.15, 65 0.04, 70.2 0.02, 74 0.03 W; `tx cal`: group 2's Po points,
+ * power curve and drive bytes all ICOM's ROM default while its bias is aligned 189 / 234; `tx drv4m` at 70.2 MHz +20 / +40 / +60 = 0.27 /
+ * 0.33 / 0.35 W - saturated: the APC target of group 2's power curve caps it). tbl4m (default on): with group 2's Po points, power curve
+ * AND drive bytes still the ROM default and group 1's all aligned, rows of group 2 (60..74.8 MHz) take group 1's Po points (the meter),
+ * power curve + POCV correction (the APC target) and drive bytes - the same PA (Q931 / Q945) aligned at 50 MHz; group 1's frequency
+ * points are interpolated as on 6 m (above its top point: its top point). Bias (bias4m), ICCV, TRAPV, filters unchanged; `tx drv4m`
+ * stays a RAM-only extra on top. `tx tbl4m on|off` (RAM) for the A / B measurement. */
+static uint8_t tbl4m = 1;
+static int tbl4m_on(void) { return tbl4m && cal_po_default(2) && cal_curve_default(2) && cal_drive_default(2) && !cal_po_default(1) && !cal_curve_default(1) && !cal_drive_default(1); }
+static int tgrp(int i) { int g = BT(i, 5); return g == 2 && tbl4m_on() ? 1 : g; }   /* the group whose Po points / power curve / drive bytes band row i uses */
 static unsigned bias4m_val(unsigned base) { return cal_get()[base + (bias4m_on() ? 1u : 2u)]; } /* FIDV (+0x124) / DIDV (+0x129) of row 24 */
 struct vals { uint8_t pocv, driv, iccv, fidv, didv, vut1, vut2, trapv, p; };
 static unsigned vd_thr(unsigned b) { return ((b - 4u) * 0x6ADu / 100u) * 0x3FFu / 0xCE4u; }
 static void values(uint32_t hz, unsigned pct, unsigned vd, unsigned cap, int tx, struct vals *o)
 {
-    int i = band_of(hz), g = BT(i, 5), k;
-    const uint8_t *c = C, *d = c + 0x5E + 8 * g;
+    int i = band_of(hz), g = BT(i, 5), gt = tgrp(i), k;   /* (gt: 20261220v80 tbl4m - the power curve / drive bytes; g: bias, ICCV) */
+    const uint8_t *c = C, *d = c + 0x5E + 8 * gt;
     unsigned f16 = hz >> 16, p, lim, corr, cs[3], d6 = d[6] ? d[6] : 1u;
     uint16_t ys[7], xs[2], y2[2];
     pct = pmr_pct(hz, pct);                 /* 20261218: PMR446 unlocked = at most 0.5 W */
@@ -527,11 +537,11 @@ static void values(uint32_t hz, unsigned pct, unsigned vd, unsigned cap, int tx,
         } else lim = 0;
         if (p > lim) p = lim;
     }
-    if (g == 0) { for (k = 0; k < 10 && hz > sub_hi[k]; k++) { } corr = c[0x13E + sub_i[k]]; for (int j = 0; j < 3; j++) cs[j] = c[0xCD + 3 * sub_i[k] + j]; }
-    else if (g == 2) { corr = d[6]; for (int j = 0; j < 3; j++) cs[j] = c[0xF4 + j]; }
+    if (gt == 0) { for (k = 0; k < 10 && hz > sub_hi[k]; k++) { } corr = c[0x13E + sub_i[k]]; for (int j = 0; j < 3; j++) cs[j] = c[0xCD + 3 * sub_i[k] + j]; }
+    else if (gt == 2) { corr = d[6]; for (int j = 0; j < 3; j++) cs[j] = c[0xF4 + j]; }
     else {
-        const uint16_t *ax = g == 1 ? ax_g1 : g == 3 ? ax_g3 : ax_g4;
-        int n = g == 4 ? 4 : 3, cb = g == 1 ? 0x148 : g == 3 ? 0x14B : 0x14E, sb = g == 1 ? 0xEB : g == 3 ? 0xF7 : 0x100;
+        const uint16_t *ax = gt == 1 ? ax_g1 : gt == 3 ? ax_g3 : ax_g4;
+        int n = gt == 4 ? 4 : 3, cb = gt == 1 ? 0x148 : gt == 3 ? 0x14B : 0x14E, sb = gt == 1 ? 0xEB : gt == 3 ? 0xF7 : 0x100;
         corr = itp8(f16, ax, c, cb, 1, n);
         for (int j = 0; j < 3; j++) cs[j] = itp8(f16, ax, c, sb + j, 3, n);
     }
@@ -1143,7 +1153,7 @@ static int key_up_a(void)
     for (int c = DM; c <= DP; c++) { dac_word(c, 9, 0); dac_word(c, 12, 0xFF); dac_word(c, 15, 0xFF); }
     for (int ch = 1; ch <= 8; ch++) { dac_word(DM, (unsigned)ch, ch == CH_MICBS && X.micbs_rx ? 255u : 0u); dac_word(DP, (unsigned)ch, 0); }
     rx_pins(1);
-    values(X.hz, X.pct, X.vd_f, X.level >= 2 ? C[0x5E + 8 * BT(i, 5) + 5] : 0u, 0, &v);
+    values(X.hz, X.pct, X.vd_f, X.level >= 2 ? C[0x5E + 8 * tgrp(i) + 5] : 0u, 0, &v);
     dac_set(DM, CH_ICCV, v.iccv); dac_set(DP, CH_VUT1V, v.vut1); dac_set(DP, CH_VUT2V, v.vut2); dac_set(DP, CH_TRAPV, v.trapv);
     dac_set(DM, CH_POCV, v.pocv);
     (void)ptx; (void)rf; (void)htx; (void)t; (void)f;
@@ -1172,7 +1182,7 @@ static int key_fin_a(void)                  /* 20261218v29: (from key_up, or onc
     for (int k = 0; k < 8; k++) if (sub_rx(rep, 3000, 0, 0, 0) == 0) break;     /* reports the frames above asked for (identity) read first */
     if (hold_enable()) return key_fail(O705_TXR_SUBCPU, X.why);
     ptx = frames(i, 1, rf);
-    values(X.hz, X.pct, X.vd_f, X.level >= 2 ? C[0x5E + 8 * BT(i, 5) + 5] : 0u, 1, &v);
+    values(X.hz, X.pct, X.vd_f, X.level >= 2 ? C[0x5E + 8 * tgrp(i) + 5] : 0u, 1, &v);
     if (rf_frame(rf)) return key_fail(O705_TXR_FAULT, "RF / PA bus: transmit frame");
     pause_us(800);
     t = ms_now();
@@ -1207,9 +1217,10 @@ static int key_fin_a(void)                  /* 20261218v29: (from key_up, or onc
     X.flags = (uint8_t)txflags(X.hz); X.dirty = 1;                 /* v19: the warning, never a refusal (EV_TX_STATE flags with the ON state) */
     if (X.flags & O705_TXF_OUTBAND) { X.oob_keys++; X.oob_hz = X.hz; }
     if (X.flags) log_printf("tx: WARNING %u Hz: %s - transmitting (no block)", X.hz, txwarn(X.flags));
-    if (row24(X.hz) && (bias4m_on() || drv4m_fix))                 /* 20261220v68 */
-        log_printf("tx: 4 m: bias %s (FIDV %u DIDV %u), drive +%u (DRIV %u)", bias4m_on() ? "of group 1 (group 2's = ICOM's ROM default, never aligned)" : "of group 2",
-                   X.dac[DP][CH_FIDV], X.dac[DP][CH_DIDV], drv4m_add(X.hz), X.dac[DM][CH_DRIV]);
+    if (row24(X.hz) && (bias4m_on() || drv4m_fix || tbl4m_on()))   /* 20261220v68 / v80 */
+        log_printf("tx: 4 m: bias %s (FIDV %u DIDV %u), Po / power curve / drive bytes of group %d%s, drive +%u (DRIV %u)",
+                   bias4m_on() ? "of group 1 (group 2's = ICOM's ROM default, never aligned)" : "of group 2", X.dac[DP][CH_FIDV], X.dac[DP][CH_DIDV],
+                   tbl4m_on() ? 1 : 2, tbl4m_on() ? " (group 2's = ICOM's ROM default, never aligned)" : "", drv4m_add(X.hz), X.dac[DM][CH_DRIV]);
     log_printf("tx: ON %u Hz band row %d %s power %u %% POCV %u DRIV %u ICCV %u%s, time-out %u s, words %08x / %08x / %08x", X.hz, i, X.mode == TXMODE_TUNE ? "TUNE" : X.cw ? "CW" : "voice",
                pmr_pct(X.hz, X.pct), X.dac[DM][CH_POCV], X.dac[DM][CH_DRIV], X.dac[DM][CH_ICCV],
                X.voice ? (X.tone ? " MICBS 255 + 7E020300 (TEST TONE)" : " MICBS 255 + 7E020000") : "", X.timeout_s, X.w_tx2, X.w_tx3, X.w58);
@@ -1218,7 +1229,7 @@ static int key_fin_a(void)                  /* 20261218v29: (from key_up, or onc
 static void retune_power(void)
 {
     struct vals v;
-    values(X.hz, X.pct, X.vd_f, X.level >= 2 ? C[0x5E + 8 * BT(X.band, 5) + 5] : 0u, 1, &v);
+    values(X.hz, X.pct, X.vd_f, X.level >= 2 ? C[0x5E + 8 * tgrp(X.band) + 5] : 0u, 1, &v);
     if (rfb_reopen() != RFB_OK) return;
     dac_set(DM, CH_POCV, v.pocv); dac_set(DM, CH_DRIV, v.driv);
     rfb_close();
@@ -2177,7 +2188,7 @@ void tx_poll(void)
             struct o705_meter m; int g = BT(X.band, 5); unsigned rho = rho10(X.forl, X.refl, g);
             X.t_meter = now;
             memset(&m, 0, sizeof m);
-            m.po_x10w = (uint16_t)(po_mw(X.forl, g) / 100u); m.swr_x100 = (uint16_t)swr100(rho); m.alc = X.alc;
+            m.po_x10w = (uint16_t)(po_mw(X.forl, tgrp(X.band)) / 100u); m.swr_x100 = (uint16_t)swr100(rho); m.alc = X.alc;
             m.id_ma = (uint16_t)(X.idl * 1000u / 780u); m.vd_mv = (uint16_t)(X.vdl * 1000u / 53u); m.vin_mv = O705_NA16; m.iin_ma = O705_NA16;
             m.thml_x10c = (int16_t)X.thml;
             rt_event(O705_EV_METER, &m, sizeof m);
@@ -2249,7 +2260,7 @@ static int con_status(char *o, int cap)
                   K.mode == TXMODE_TUNE ? "tune" : K.mode == O705_MODE_USB ? "usb" : K.mode == O705_MODE_LSB ? "lsb" : K.mode == O705_MODE_CW ? "cw" : K.mode == O705_MODE_AM ? "am" : "fm",
                   K.pct, K.last[0] ? K.last : "-", X.reason, rname(X.reason), X.why[0] ? " - " : "", X.why);
     if (n < cap) n += snprintf_(o + n, cap - n, "tx: Po %u.%u W, SWR %u.%02u, ALC %u, Id %u mA, Vd %u mV, THML %u (FORL %u REFL %u IDL %u)%s\n",
-                                po_mw(X.forl, g) / 1000u, po_mw(X.forl, g) / 100u % 10u, swr100(rho) / 100u, swr100(rho) % 100u, X.alc, X.idl * 1000u / 780u,
+                                po_mw(X.forl, tgrp(X.band)) / 1000u, po_mw(X.forl, tgrp(X.band)) / 100u % 10u, swr100(rho) / 100u, swr100(rho) % 100u, X.alc, X.idl * 1000u / 780u,
                                 X.vdl * 1000u / 53u, X.thml, X.forl, X.refl, X.idl, X.st == 2 ? "" : " (last values)");
     if (n < cap) n += snprintf_(o + n, cap - n, "tx: debug attenuation (tx att) %u dB, 7E 05 00 LL of the last key %d dB\n", att_dbg, att_last == 0xFFFFFFFFu ? -1 : (int)att_last);   /* v03 */
     if (n < cap) n += snprintf_(o + n, cap - n, "tx: word 00 log (newest last):");
@@ -2398,6 +2409,13 @@ int tx_console(const char *arg, char *o, int cap)
         if (*p) { if (v == 0xFFFFFFFFu || v < 50u || v > 600u) return snprintf_(o, cap, "tx: usage: tx refresh <50..600 ms> (now %u ms)", dsp_ms); dsp_ms = v; }
         return snprintf_(o, cap, "tx: word-00 refresh every %u ms (RAM; default %u)", dsp_ms, DSP_MS);
     }
+    if (!strcmp(w, "tbl4m")) {                                     /* 20261220v80: 4 m with group 1's Po points / power curve / drive bytes (RAM) */
+        if (*p) { if (strcmp(p, "on") && strcmp(p, "off")) return snprintf_(o, cap, "tx: usage: tx tbl4m on|off (60..74.8 MHz: group 1's Po points, power curve and drive bytes while group 2's are ICOM's ROM default; RAM, on at power-on)"); tbl4m = !strcmp(p, "on"); }
+        return snprintf_(o, cap, "tx: 4 m (60..74.8 MHz): tbl4m %s - Po points / power curve / drive bytes of group %d (group 2: %s / %s / %s, group 1: %s / %s / %s)",
+                         tbl4m ? "on" : "off", tbl4m_on() ? 1 : 2,
+                         cal_po_default(2) ? "ROM default" : "aligned", cal_curve_default(2) ? "ROM default" : "aligned", cal_drive_default(2) ? "ROM default" : "aligned",
+                         cal_po_default(1) ? "ROM default" : "aligned", cal_curve_default(1) ? "ROM default" : "aligned", cal_drive_default(1) ? "ROM default" : "aligned");
+    }
     if (!strcmp(w, "drv4m") || !strcmp(w, "bias4m")) {            /* 20261220v68: 4 m (60..74.8 MHz) compensation (RAM, from the next key / power change) */
         if (w[0] == 'd' && *p) { if (v > 100u) return snprintf_(o, cap, "tx: usage: tx drv4m <0..100> (DRIV counts added in 60..74.8 MHz; RAM, 0 at power-on)"); drv4m_fix = v; }
         if (w[0] == 'b' && *p) { if (strcmp(p, "on") && strcmp(p, "off")) return snprintf_(o, cap, "tx: usage: tx bias4m on|off (60..74.8 MHz: group 1's PA bias while group 2's is ICOM's ROM default; RAM, on at power-on)"); bias4m = !strcmp(p, "on"); }
@@ -2425,8 +2443,9 @@ int tx_console(const char *arg, char *o, int cap)
             if (n < cap) n += snprintf_(o + n, cap - n, "%s%s, FIDV / DIDV %u / %u%s, ICCV %u\n", dn[g] > 12 ? " .." : "", cal_drive_default(g) ? " (ROM default: never aligned)" : " (aligned)",
                                         c[0x124 + g], c[0x129 + g], cal_bias_default(g) ? " (ROM default: never aligned)" : " (aligned)", c[0x12E + g]);
         }
-        if (n < cap) n += snprintf_(o + n, cap - n, "tx: 4 m (60..74.8 MHz) uses FIDV / DIDV %u / %u (%s), DRIV + %u (`tx bias4m`, `tx drv4m`)",
-                                    bias4m_val(0x124), bias4m_val(0x129), bias4m_on() ? "group 1's: group 2's never aligned" : "group 2's", drv4m_fix);
+        if (n < cap) n += snprintf_(o + n, cap - n, "tx: 4 m (60..74.8 MHz) uses FIDV / DIDV %u / %u (%s), Po / curve / drive of group %d%s, DRIV + %u (`tx bias4m`, `tx tbl4m`, `tx drv4m`)",
+                                    bias4m_val(0x124), bias4m_val(0x129), bias4m_on() ? "group 1's: group 2's never aligned" : "group 2's",
+                                    tbl4m_on() ? 1 : 2, tbl4m_on() ? " (group 2's never aligned)" : "", drv4m_fix);
         return n;
     }
     if (!strcmp(w, "att")) {                                       /* v03: debug transmit attenuation (7E 05 on top of the DAC headroom; RAM, from the next key) */
@@ -2458,6 +2477,7 @@ int tx_console(const char *arg, char *o, int cap)
                          "tx att <0..30>            debug: digital transmit attenuation in dB on top of everything (RAM, from the next key)\n"
                          "tx cal                    the calibration block's transmit bytes per group (EEPROM 0x3FD00, read only)\n"
                          "tx bias4m on|off          60..74.8 MHz: group 1's PA bias while group 2's was never aligned (RAM, on at power-on)\n"
+                         "tx tbl4m on|off           60..74.8 MHz: group 1's Po points / power curve / drive bytes while group 2's were never aligned (RAM, on)\n"
                          "tx drv4m <0..100>         60..74.8 MHz: DRIV counts added (RAM, 0 at power-on)\n"
                          "tx scope on|off|nodraw    the transmit monitor on the scope (nodraw: read and dropped)\n"
                          "tx send                   the SEND jack: TRAS / SENI levels, sendout / sendin / TX delay, the last key-up (also `send`)\n"

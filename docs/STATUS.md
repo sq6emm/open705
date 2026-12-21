@@ -3947,3 +3947,23 @@ other agent's; this goes into the next image).
   38/38 (fw-motion 6/6, fw-gnss 4/4, fw-ui 16/16), diag-m_gps 14/14. fw-ui wfall_perf failed on the v78 image alone (two 3D surfaces
   one DSP frame late, starts {'2':22,'3':2}; measured cost unchanged against v77; it moves with the code layout) and passes again with
   v79. To be fixed in the rig's time accounting (a full chunk charged when emu_start returns early, the ccnt read cost) - open.
+
+## 2026-12-20: fw 20261220v80: 4 m with group 1's Po points / power curve / drive bytes when group 2's were never aligned (tbl4m)
+
+- Radio 2026-12-20 (Siglent, 10 %): 50.1 MHz 0.73 W, 60 0.15 W, 65 0.04 W, 70.2 0.02 W, 74 0.03 W (out/tx4m_trim_10pct.txt). `tx cal` g2
+  70M: Po points, power curve and drive bytes all ICOM's ROM default; the bias (FIDV / DIDV) is aligned 189 / 234, so v70's bias idea
+  was not the cause. `tx drv4m` at 70.2 MHz / 10 %: +20 -> 0.27 W, +40 -> 0.33 W, +60 -> 0.35 W. It saturates: the APC target of
+  group 2's power curve caps it.
+- rtcore/tx.c tbl4m (default on): when group 2's Po points (+0x1A + 14 g), power curve (+0x5E + 8 g) AND drive bytes are all the ROM
+  default and group 1's are all aligned (cal.c cal_po_default / cal_curve_default / cal_drive_default), rows of group 2 (60..74.8
+  MHz) take group 1's Po points (meter), power curve + POCV correction (APC target) and drive bytes. That is the same PA, aligned at
+  50 MHz. Group 1's frequency points are interpolated as on 6 m, and above its top point its top point is used. Bias (bias4m), ICCV,
+  TRAPV and the filters are unchanged. `tx drv4m` stays a RAM-only extra on top; `tx tbl4m on|off` (RAM) is for the A / B
+  measurement. The key-up log, `tx tbl4m` and `tx cal` name the group used.
+- Tests: NEW fw-tx 4m_tables (g1 aligned and flat over frequency: 70.2 MHz POCV / DRIV = 50.1 MHz's; tbl4m off = group 2's ROM 60 / 72;
+  drv4m on top; 50.1 MHz unchanged; with group 2's drive aligned: group 2's own); 4m_drive unchanged (eur_cal: group 1 not aligned
+  either, so tbl4m stays off there).
+- fw-jtty jtty_own / jtty_ref: the test connected the USB console AFTER dg_start, so the D+ pull-up had to happen in a 3M-instruction
+  window between decoder steps; that window moves with the code layout, and failed on the v80 image. The console is now connected
+  before dg_start, as the test's own comment intended. (v76's note blamed the first wdt_feed version's interrupt masking alone;
+  that was only part of it.) Suites v80: fw group 38/38.

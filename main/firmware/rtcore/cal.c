@@ -119,4 +119,9 @@ int cal_bias_default(int g)
     const uint8_t *c = cal_get();
     return g >= 0 && g <= 4 && c[0x124 + g] == cal_default[0x124 + g] && c[0x129 + g] == cal_default[0x129 + g];
 }
+/* 20261220v80: 1 = cal group g's Po points (+0x1A + 14 g, 12 bytes: the six FORL counts of 0.1 .. 10 W, as `tx cal` shows them) / power
+ * curve (+0x5E + 8 g, 8 bytes) still hold ICOM's ROM default = that group's "TX POWER SET" / "Power" alignment never ran (SM p.27) */
+static int same_rom(unsigned off, unsigned n) { const uint8_t *c = cal_get(); for (unsigned k = 0; k < n; k++) if (c[off + k] != cal_default[off + k]) return 0; return 1; }
+int cal_po_default(int g) { return g >= 0 && g <= 4 && same_rom(0x1Au + 14u * (unsigned)g, 12u); }
+int cal_curve_default(int g) { return g >= 0 && g <= 4 && same_rom(0x5Eu + 8u * (unsigned)g, 8u); }
 const uint8_t *cal_rom(void) { return cal_default; }
