@@ -12,7 +12,7 @@ EEP_WRITE_ENABLE ?= 0
 # TX_BUILD = 1: the transmitter (M2, rtcore/tx.c + the 1 kHz tick) and the transmit pair OWN18T + 25S (25Q until 20261217v03; 25S from 20261217v09, 25O until 20261216v06, 25M until 20261216v04, 25K until 20261216v01, 25I until 20261215v06, 25G until 20261215v05, 25E until 20261215v03, 25C until 20261215v02, 25A until 20261215v01, 23Y until v22, 23W until v21, 23U until v20, 23S until v19, 23Q until v18, 23O until v17, 23K until v15, 23J until v11) built in; 0 = M1 behaviour
 TX_BUILD ?= 1
 TOP   := main.c
-RT    := rtcore/plat.c rtcore/log.c rtcore/boot.c rtcore/fault.c rtcore/power.c rtcore/hmi.c rtcore/sd.c rtcore/prshim.c rtcore/rtcore.c rtcore/rx.c rtcore/rfpath.c rtcore/cal.c rtcore/images.c rtcore/drvglue.c rtcore/eepcfg.c rtcore/console.c rtcore/usbcon.c rtcore/panel.c rtcore/cw.c rtcore/cw_keyer.c rtcore/tx.c rtcore/tx_tab.c rtcore/tick.c rtcore/dvdsp.c rtcore/ref.c
+RT    := rtcore/plat.c rtcore/log.c rtcore/boot.c rtcore/fault.c rtcore/power.c rtcore/hmi.c rtcore/sd.c rtcore/sdput.c rtcore/prshim.c rtcore/rtcore.c rtcore/rx.c rtcore/rfpath.c rtcore/cal.c rtcore/images.c rtcore/drvglue.c rtcore/eepcfg.c rtcore/console.c rtcore/usbcon.c rtcore/panel.c rtcore/cw.c rtcore/cw_keyer.c rtcore/tx.c rtcore/tx_tab.c rtcore/tick.c rtcore/dvdsp.c rtcore/ref.c
 APP   := app/home.c app/gfx.c app/fmt.c app/aa.c app/font.c app/meter.c app/lay.c app/view.c app/input.c app/menu.c app/radio.c
 API   := api/ring.c api/api.c
 DRV   := ../drivers/refosc.c ../drivers/subcpu.c ../drivers/dspfpga.c ../drivers/ifdsp.c ../drivers/bootimg.c ../drivers/rf_bus.c ../drivers/i2c.c ../drivers/dsp_link_inc.c ../drivers/dsp_aud_inc.c
@@ -71,7 +71,8 @@ VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs
 CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns \
           -ffunction-sections -fdata-sections -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
           -I. -Irtcore -Irtcore/drvenv -Iapp -Iapi -I../common -I../drivers -I../probes/dsp_common -I../probes/audio_common -I../bootloader/core/include -I../bootloader/core -I../bootloader/core/usb -I../probes/common -I../probes/panel -I../modules/include -I$(B) -I../../build/fonts_fw \
-          -DFW_VERSION='"$(FW_VERSION)"' -DFW_BUILD_ID='"$(BUILD_ID)"' -DEEP_WRITE_ENABLE=$(EEP_WRITE_ENABLE) -DTX_BUILD=$(TX_BUILD)
+          -DFW_VERSION='"$(FW_VERSION)"' -DFW_BUILD_ID='"$(BUILD_ID)"' -DEEP_WRITE_ENABLE=$(EEP_WRITE_ENABLE) -DTX_BUILD=$(TX_BUILD) \
+          -DFF_USE_FASTSEEK=1 -DFF_USE_EXPAND=1 -DSDHI_FAST=1
 all: boundary imgcheck $(B)/fw.bin $(B)/fw_full.bin vfpcheck sizecheck
 # static layer check (PRODUCT_FW_PLAN 2.4): app/ includes only api/ headers and its own, and uses no register macros
 boundary:

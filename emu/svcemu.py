@@ -73,6 +73,9 @@ class SDCard:
         self.reads = self.writes = 0
         self.fail_writes = False        # write-protected / dying card: every write command fails
         self.bre_delay = 0              # slow card: SD_INFO2 polls before a read block becomes ready
+        self.hs = False                 # (v89) CMD6 SWITCH_FUNC answered, high-speed function offered (False: CMD6 times out, as before)
+        self.hs_bad = False             # (v89) high speed accepted, but reads at SD_CLK = P1/2 (SD_CLK_CTRL DIV 0) come back corrupted
+        self.hs_on = False              # (v89) the card was switched to high speed
 
     def csd(self):
         c_size = len(self.img) // (512 * 1024) - 1
@@ -123,6 +126,10 @@ class SDHI:
             data, pos = self.rd
             v = struct.unpack_from("<I", data, pos)[0]; pos += 4
             self.rd = (data, pos)
+            if len(data) < 512:                 # (v89) a short data block (CMD6 status: 64 bytes)
+                if pos >= len(data): self.rd = None; self.info1 |= 4
+                return v
+            if self.card.hs_bad and (self.r.get(0x24, 0) & 0xFF) == 0: v ^= 0x00010000   # (v89: a card / board that fails at 32 MHz)
             if pos % 512 == 0:
                 self.blocks_left -= 1
                 if pos >= len(data): self.rd = None; self.info1 |= 4
@@ -176,6 +183,12 @@ class SDHI:
         elif idx == 2: self.resp = 0x1234567890ABCDEF1234567890ABCD
         elif idx == 3: self.resp = card.rca << 16 | 0x500
         elif idx == 9: self.resp = card.csd() >> 8
+        elif idx == 6 and card.hs and (c & 0x1C00) == 0x1C00:                  # (v89) CMD6 SWITCH_FUNC, extended mode R1 + 64-byte read
+            st = bytearray(64); st[0:2] = b"\x00\x64"; st[13] = 0x03           # max current; group 1 supports functions 0 and 1
+            fn = arg & 0xF
+            if arg & 0x80000000 and fn == 1: card.hs_on = True
+            st[16] = (fn if fn in (0, 1) else 0xF) & 0xF
+            self.rd = (bytes(st), 0); self.resp = R1; self._ready()
         elif idx in (7, 16, 13, 12): self.resp = R1
         elif idx in (17, 18):
             n = 1 if idx == 17 else self.r.get(0x0A, 1)

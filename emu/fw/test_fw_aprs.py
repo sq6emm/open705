@@ -556,6 +556,76 @@ def t_map_pm():
              s.u32("map_reads"), s.u32("map_reads") / max(1, looks), seen))
     return bad
 
+def make_big_pack(size=256 << 20, ntiles=458752, nblob=64, seed=7):
+    """a pack laid out as tools/maps/pmpack.py writes it (header, the sorted index, then the blobs) at the scale of the real Europe pack's
+    index (458752 entries = 7 MiB) and with blobs spread over `size` bytes of file (zero gaps between them): a lookup's tile read lands
+    deep in the file, as in the 1.06 GB pack. All zoom 14, x 8800.., y 5300.. (896 x 512); nblob distinct tiles, entry i -> blob (i*7) % nblob.
+    Returns (bytes, [(z, x, y) of every entry in index order], {blob offset: tile index})"""
+    rnd = random.Random(seed)
+    base = 64 + 16 * ntiles
+    data = bytearray(size)
+    blobs = []
+    for b in range(nblob):
+        raw = bytes(rnd.choice((0x11, 0x22, 0x33, 0x44)) for _ in range(256)) * 128
+        z = zlib.compressobj(6, zlib.DEFLATED, -15); blob = z.compress(raw) + z.flush()
+        off = base + (b * (size - base - 70000)) // nblob
+        data[off:off + len(blob)] = blob; blobs.append((off, len(blob), raw))
+    keys = []
+    idx = bytearray(16 * ntiles)
+    i = 0
+    for x in range(8800, 8800 + 896):
+        for y in range(5300, 5300 + 512):
+            off, ln, _ = blobs[(i * 7) % nblob]
+            struct.pack_into("<IIII", idx, 16 * i, (14 << 24) | x, y, off, ln); keys.append((14, x, y)); i += 1
+    hdr = bytearray(64); hdr[:8] = b"O7MAP1\0\0"; struct.pack_into("<IIBBHI", hdr, 8, ntiles, 64, 14, 14, 256, 0)
+    for k in range(16): struct.pack_into("<H", hdr, 32 + 2 * k, k * 0x1111)
+    data[:64] = hdr; data[64:base] = idx
+    return bytes(data), keys, blobs
+
+def map_lookups(s, keys, n=24, seed=3):
+    """n tile lookups (map_tile on keys picked at random, never cached) called directly: per lookup the SD read commands (CMD17 / CMD18),
+    the sectors read and the emulated time; returns a dict of the totals and the per-lookup means"""
+    rnd = random.Random(seed); sd = s.m.sdhi
+    def rcmds(): return sum(1 for c, a in sd.cmdlog if c in ("CMD17", "CMD18"))
+    tot = dict(cmds=0, sectors=0, secs=0.0, ok=0); worst = 0
+    for k in rnd.sample(range(len(keys)), n):
+        z, x, y = keys[k]
+        c0, r0, t0 = rcmds(), s.m.card.reads, s.m.t()
+        p = s.m.call("map_tile", z, x, y, max_seconds=600)
+        dc, dr, dt = rcmds() - c0, s.m.card.reads - r0, s.m.t() - t0
+        tot["cmds"] += dc; tot["sectors"] += dr; tot["secs"] += dt; tot["ok"] += bool(p); worst = max(worst, dc)
+    tot.update(n=n, cmds_per=tot["cmds"] / n, sectors_per=tot["sectors"] / n, ms_per=1000.0 * tot["secs"] / n, worst_cmds=worst)
+    return tot
+
+@test
+def t_map_big():
+    """tile lookups in a big pack (make_big_pack: the Europe pack's 7 MiB index, blobs over 256 MiB) on a card with 4 KiB clusters (a 64k-cluster
+    chain, twice the real 1.06 GB pack's 32k clusters of 32 KiB): every lookup finds its tile, decodes it to the right pixels, and costs at
+    most 24 SD read commands (20261221v89: fast seek (rtcore/sd.c CLMT) + the index probe cache (app/map.c); v86 walked the FAT chain from
+    the start of the file for every backward seek: thousands of FAT sector reads a lookup). The numbers are printed (docs/STATUS.md)."""
+    pk, keys, blobs = make_big_pack()
+    img = testlib.mk_sd({"OPEN705/MAPS/MAP.PAK": pk}, size_mb=320, spc=8)
+    del pk
+    r0, tbs = rxrig.setup_rx, T.tb.session
+    def tbsess(*a, **kw): kw["card"] = tb.rig.SDCard(img); return tbs(*a, **kw)
+    T.tb.session = tbsess
+    try: s, p = T.session(stations=((HZ, -73.0),))
+    finally: T.tb.session = tbs
+    bad = []
+    ok(s.m.call("map_open", max_seconds=600) == 0, "map_open failed: %s" % [l for l in s.ram_log().splitlines() if "map:" in l or "sd:" in l], bad)
+    first = map_lookups(s, keys, n=4, seed=1)              # (the first lookups build the fast-seek table / fill the probe cache)
+    res = map_lookups(s, keys, n=int(os.environ.get("MAPBIG_N", "24")))   # (MAPBIG_N: fewer for a slow build, e.g. v86 without fast seek)
+    # the pixels: one more lookup of a known entry, compared with its blob
+    z, x, y = keys[12345]; off, ln, raw = blobs[(12345 * 7) % len(blobs)]
+    ptr = s.m.call("map_tile", z, x, y, max_seconds=600)
+    ok(ptr and s.m.mem(ptr, 32768) == raw, "tile %d/%d/%d: wrong pixels (ptr %x)" % (z, x, y, ptr), bad)
+    ok(res["ok"] == res["n"], "lookups that found no tile: %d of %d (errors %d misses %d)" % (res["n"] - res["ok"], res["n"], s.u32("map_errors"), s.u32("map_misses")), bad)
+    ok(res["worst_cmds"] <= 24, "a lookup took %d SD read commands (want <= 24): %s" % (res["worst_cmds"], res), bad)
+    print("INFO fw-aprs/map_big: first 4 lookups %s; then %d lookups: %.1f read commands, %.1f sectors, %.2f ms emulated a lookup (worst %d commands); log %s"
+          % ({k: round(v, 2) if isinstance(v, float) else v for k, v in first.items()}, res["n"], res["cmds_per"], res["sectors_per"], res["ms_per"], res["worst_cmds"],
+             [l for l in s.ram_log().splitlines() if "map:" in l or "sd:" in l][-4:]))
+    return bad
+
 @test
 def t_map_nopack():
     """no pack on the card: the MAP screen draws the plain background + the tile grid, the attribution and 'no map pack', the markers"""

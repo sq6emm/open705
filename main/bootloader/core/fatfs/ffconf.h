@@ -34,11 +34,15 @@
 /* This option switches f_mkfs() function. (0:Disable or 1:Enable) */
 
 
+#ifndef FF_USE_FASTSEEK	/* open705: the product firmware builds with 1 (main/firmware/Makefile; rtcore/sd.c CLMT), the bootloader with 0 */
 #define FF_USE_FASTSEEK	0
+#endif
 /* This option switches fast seek function. (0:Disable or 1:Enable) */
 
 
+#ifndef FF_USE_EXPAND	/* open705: the product firmware builds with 1 (contiguous `sd put` files, rtcore/sdput.c), the bootloader with 0 */
 #define FF_USE_EXPAND	0
+#endif
 /* This option switches f_expand function. (0:Disable or 1:Enable) */
 
 

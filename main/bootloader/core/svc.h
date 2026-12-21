@@ -141,7 +141,7 @@ int  sd_read(uint32_t lba, uint8_t *buf, uint32_t count);
 int  sd_write(uint32_t lba, const uint8_t *buf, uint32_t count);
 uint32_t sd_sectors(void);
 extern int sd_ready, sd_err_step;
-extern uint32_t sd_err_info;
+extern uint32_t sd_err_info, sd_clk_khz;
 
 /* ---- flash.c ---- */
 enum { RG_BL, RG_MAIN, RG_SCRATCH, RG_ALL, RG_COUNT };

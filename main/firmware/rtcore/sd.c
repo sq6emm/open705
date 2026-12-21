@@ -35,11 +35,25 @@ int sd_mount(void)
  * open (the map pack is read tile by tile); a different path closes it first. Nothing is ever written. */
 static FIL sd_rf; static char sd_rf_path[64]; static int sd_rf_open;
 uint32_t sd_file_reads, sd_file_bytes;
+/* 20261221v89: fast seek. Without it every f_lseek backwards (each index probe of app/map.c after a tile read) walked the file's FAT chain
+ * from its first cluster: 1.06 GB in 32 KiB clusters = up to 32768 FAT entries (256 FAT sector reads) a seek. The open file gets a
+ * cluster link map (FatFs CLMT, FF_USE_FASTSEEK = 1 in this build only): built once at open by one walk of the chain, then a seek is a table
+ * lookup and no FAT sector is read again. 2 + 2 x fragments entries: 1 KiB = 127 fragments (a card filled by `sd put` = 1 fragment,
+ * rtcore/sdput.c allocates the file contiguously). A file in more fragments than that is read the old way (logged). */
+static DWORD sd_clmt[256];
+uint32_t sd_clmt_frags;                     /* (tests) fragments of the open file's map, 0 = no fast seek */
+int sd_put_busy(const char *path);          /* rtcore/sdput.c: 1 = that file is being written now */
+void sd_file_close(void) { if (sd_rf_open) f_close(&sd_rf); sd_rf_open = 0; sd_rf_path[0] = 0; sd_clmt_frags = 0; }
+static int sd_rf_changed;                   /* (v89) a file was written / deleted (rtcore/sdput.c): the next size query answers -4 once, so a
+                                             * reader that compares sizes (app/map.c) reopens even when the new file has the same size */
+void sd_file_changed(void) { sd_rf_changed = 1; }
 int sd_file_read(const char *path, uint32_t off, void *buf, uint32_t n, uint32_t *size)
 {
     UINT got = 0;
     int i;
     if (!sd_mounted) return -1;
+    if (size && sd_rf_changed) { sd_rf_changed = 0; return -4; }
+    if (sd_put_busy(path)) return -2;       /* (v89: half written - the map sees no pack until `sd put` is done) */
     for (i = 0; path[i] && path[i] == sd_rf_path[i]; i++) { }
     if (!sd_rf_open || path[i] || sd_rf_path[i]) {
         if (sd_rf_open) { f_close(&sd_rf); sd_rf_open = 0; }
@@ -47,6 +61,11 @@ int sd_file_read(const char *path, uint32_t off, void *buf, uint32_t n, uint32_t
         sd_rf_path[i] = 0;
         if (path[i] || f_open(&sd_rf, sd_rf_path, FA_READ) != FR_OK) { sd_rf_path[0] = 0; return -2; }
         sd_rf_open = 1;
+        sd_clmt[0] = sizeof sd_clmt / sizeof sd_clmt[0]; sd_rf.cltbl = sd_clmt; sd_clmt_frags = 0;
+        if (f_size(&sd_rf) == 0) sd_rf.cltbl = 0;
+        else if (f_lseek(&sd_rf, CREATE_LINKMAP) == FR_OK) sd_clmt_frags = (sd_clmt[0] - 1) / 2;
+        else { sd_rf.cltbl = 0; log_printf("sd: %s: more than %u fragments - no fast seek", sd_rf_path, (unsigned)(sizeof sd_clmt / sizeof sd_clmt[0] - 2) / 2); }
+        if (sd_clmt_frags && f_size(&sd_rf) > 1048576u) log_printf("sd: %s: %u MiB, fast seek (%u fragment%s)", sd_rf_path, (unsigned)(f_size(&sd_rf) >> 20), sd_clmt_frags, sd_clmt_frags == 1 ? "" : "s");
     }
     if (size) { *size = (uint32_t)f_size(&sd_rf); return 0; }
     if (f_lseek(&sd_rf, off) != FR_OK || f_read(&sd_rf, buf, n, &got) != FR_OK) { f_close(&sd_rf); sd_rf_open = 0; sd_rf_path[0] = 0; return -3; }

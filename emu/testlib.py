@@ -105,7 +105,7 @@ def again(m, files=None, **kw):
 PART_LBA = 2048
 
 
-def mk_sd(files, size_mb=64, partitioned=True):
+def mk_sd(files, size_mb=64, partitioned=True, spc=1):
     """SD image (MBR + one FAT32 partition at LBA 2048, like a card formatted in a PC or in the radio)
     with the given {path: bytes}; needs dosfstools + mtools (tools container)"""
     d = tempfile.mkdtemp(); img = os.path.join(d, "sd.img")
@@ -118,7 +118,7 @@ def mk_sd(files, size_mb=64, partitioned=True):
             mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\xfe\xff\xff", 0x0C, b"\xfe\xff\xff", PART_LBA, total - PART_LBA)
             mbr[510:512] = b"\x55\xaa"
             fh.write(mbr)
-    subprocess.run(["mkfs.vfat", "-F", "32", "-s", "1", "-n", "OPEN705", "--offset", str(off), img], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["mkfs.vfat", "-F", "32", "-s", str(spc), "-n", "OPEN705", "--offset", str(off), img], check=True, stdout=subprocess.DEVNULL)   # (spc: sectors a cluster; a real card: 64)
     dirs = set()
     for p, data in files.items():
         parts = p.strip("/").split("/")

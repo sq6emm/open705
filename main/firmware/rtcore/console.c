@@ -38,7 +38,7 @@ extern uint32_t ring_w, ring_n;
 
 int con_up;
 uint32_t con_cmds;                          /* (tests) */
-static char line[96];
+static char line[200];                      /* (v89: 96 -> 200: `sd put2 <path> <size> <sha256>` is ~110 characters) */
 static int ln;
 
 static int src;                             /* 20261218: where the running command came from: 0 USB, 1 the WLAN console (tcp 50706) - its
@@ -427,7 +427,14 @@ static void run(char *l)
     else if (streq(l, "dvdsp")) { static char d[2400]; char *s0 = d; dvdsp_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261219v02: the DV-DSP coprocessor (dvdsp.c) */
     else if (streq(l, "bt")) { char d[1600]; char *s0 = d; btsvc_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* M4 BT: `bt status|on|off|discoverable` (RAM only, never the PIN) */
     else if (streq(l, "app") && (streq(a, "pause") || streq(a, "run"))) { app_paused = streq(a, "pause"); say("app: %s", app_paused ? "PAUSED (no events taken, nothing drawn)" : "running"); }
-    else if (streq(l, "help") || streq(l, "?")) { say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | vfo | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop] | spot [stat|send]   (service console)"); say("commands: state [save]   (20261218v25: the operating state kept over power-off)"); say("commands: ref duty 0..511|ppm <x>|off|stock|trim <n> (alias refosc; bare ref shows it too)   (20261220v78: the TCXO reference trim REFV, RAM only except trim)"); say("commands: accel [on|off|zero|clear] | gps [sats]   (20261220: the accelerometer KX123, the GPS receiver's satellites)"); say("commands: dvdsp on [Mbit/s]|off|status|ping|bench [bytes] [n]|busy <ms>|sleep|wake|clock 98|196|rate N   (20261219v02: the DV-DSP coprocessor, phase 1)"); }
+    else if (streq(l, "sd")) {                                    /* v89: card info / ls / del / streamed upload (rtcore/sdput.c) */
+        static char d[2400]; char *s0 = d; int started;
+        extern int sdput_console(const char *a, int usb, char *o, int cap);
+        started = sdput_console(a, src == 0, d, sizeof d);
+        for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; }
+        if (started) return;                                      /* (binary data follows: =DONE and the prompt come at its end) */
+    }
+    else if (streq(l, "help") || streq(l, "?")) { say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | vfo | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop] | spot [stat|send]   (service console)"); say("commands: state [save]   (20261218v25: the operating state kept over power-off)"); say("commands: ref duty 0..511|ppm <x>|off|stock|trim <n> (alias refosc; bare ref shows it too)   (20261220v78: the TCXO reference trim REFV, RAM only except trim)"); say("commands: accel [on|off|zero|clear] | gps [sats]   (20261220: the accelerometer KX123, the GPS receiver's satellites)"); say("commands: sd [info] | sd ls [dir] | sd del <path> | sd put2 <path> <size> <sha256>   (20261221v89: the card; put2 = streamed upload, tools/svcfile.py put)"); say("commands: dvdsp on [Mbit/s]|off|status|ping|bench [bytes] [n]|busy <ms>|sleep|wake|clock 98|196|rate N   (20261219v02: the DV-DSP coprocessor, phase 1)"); }
     else say("unknown command '%s' (help)", l);
     out("=DONE\r\n\r\n", 9);
     prompt();
@@ -452,6 +459,7 @@ static void usb_poll(void)
     if (!con_up) return;
     con_poll();
     if (usbcon_fallback) return;                                   /* M4: `civ on` - the port is the CI-V / API engine's (usbcon.c) */
+    { extern int sdput_poll(void); if (sdput_poll()) return; }     /* v89: an `sd put2` runs (rtcore/sdput.c): the input is its data */
     if (con_connected() != was) { was = con_connected(); if (was) { say("open705 %s service console (help)", rt_version()); prompt(); ln = 0; } }
     n = con_read(c, sizeof c);
     /* 20261220 (bench: the first command after opening the port was sometimes lost): a Linux tty echoes what arrives until the

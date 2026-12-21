@@ -1,5 +1,32 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# SD card speed: fast seek, high-speed mode, streamed upload (2026-12-21, fw 20261221v89, RADIO TEST PENDING)
+
+- **Owner:** "optymalizacja predkosci zapisu i odczytu karty? sprawdz na schemacie co jest mozliwe? i zmaksymalizuj".
+- **Schematic (SM p.85, p.87; docs/HW_FACTS.md "SD speed limits"):** microSD J831, 4-bit bus wired (DAT0..3, CMD, CLK on P11_6..11, 22 R
+  series, 100k pull-ups, TVS), card detect switch, no WP switch, card supply 3.3 V only (Q802 from H3R3V, SDPWS) -> no UHS-I; SDR25 high
+  speed is the ceiling; with P1 = 64 MHz the divider gives 32 MHz at best. USB goes through a TUSB2046B USB 1.1 hub: full speed only.
+- **Bottlenecks found:** (1) upload: tools/svcfile.py read the port with read(4096) - pyserial waits for 4096 bytes or the port timeout,
+  so every 4 KiB stop-and-wait chunk waited the full timeout for its 1-byte ack (bench radio_svc.py: 50 ms of the 69 ms a chunk; 8 MiB in
+  142 s = 59 kB/s). (2) map reads: FF_USE_FASTSEEK 0 - every backward seek (each index probe after a tile read) walked the 1.06 GB pack's
+  FAT chain from its start. (3) SD clock 16 MHz default speed (the bus itself is not the limit for these uses).
+- **Firmware (v89):** rtcore/sd.c fast seek (CLMT, 127 fragments) for the open read file; app/map.c caches the top 10 levels of the index
+  search (16 KiB) and reopens the pack when it changes; sdhi.c `SDHI_FAST` (firmware build only): CMD6 high-speed switch + 32 MHz with a
+  read check and a fall-back to 16 MHz, no CMD13 around reads; new `sd info | ls | del | put2` on the USB console (rtcore/sdput.c):
+  streamed upload, 32 KiB frames with CRC-32 + offset, 128 KiB window, cumulative acks, go-back on 'N', SHA-256 of the whole file, the file
+  allocated contiguously (f_expand), run in 20 ms slices of the main loop (the radio keeps working). Bootloader image unchanged (the shared
+  sdhi.c / ffconf.h changes are behind build flags; same bytes with the same build id).
+- **Host:** tools/svcfile.py put: `sd put2` when offered, else the bootloader's `sd put` (fallback, `--v1`); reads ask the port only for the
+  bytes still missing (fixes (1) for every bootloader too); prints kB/s.
+- **Measured (emulator):** map lookups in a pack with the Europe index (458752 entries) and blobs over 256 MiB, 4 KiB clusters (fw-aprs
+  `map_big`): v86 282 SD read commands / 174 ms emulated a lookup (375 / 229 ms for the first ones); v89 10.8 commands / 11.6 ms. Upload:
+  QEMU (its own sd-card model; emu/qemu/test_sdspeed.py) 4 MiB in 4.34 s guest = 966 kB/s, high-speed switch to 32 MHz accepted, file
+  and fsck clean; Unicorn fw-console `sd_put` 190 kB/s (its CPU model counts 8 cycles an instruction: the CPU side only).
+- **Expected on the radio (estimates):** tile lookup ~150 ms -> ~5-10 ms; upload with fw v89 0.6-0.9 MB/s (USB full speed is the cap):
+  1.06 GB in ~20-30 min instead of ~5 h; with the bootloader + new svcfile ~0.2 MB/s (~90 min).
+- **Tests:** fw-aprs `map_big` (new), fw-console `sd_put`, `sd_highspeed` (new; the Unicorn SD model answers CMD6 when asked: card.hs /
+  hs_bad), testlib.mk_sd(spc=).
+
 # USB console missing after `bootmenu` (2026-12-19, fw 20261219v16, bootloader 0.7)
 
 - **Symptom (radio, v54 / v55, bootloader 0.6):** twice after `bootmenu` the bootloader's console (`O705BL`) did not appear on

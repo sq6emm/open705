@@ -26,6 +26,11 @@ struct map_pack map_pk;
 static struct { uint32_t zx, y, use; int8_t st; } C[NC];   /* st: 0 free, 1 decoded, -1 missing */
 static uint32_t use_n;
 uint32_t map_reads, map_decodes, map_misses, map_errors;   /* (tests) */
+#define PC_DEPTH 10
+static struct { uint32_t zx, y, off, len; } pc[1u << PC_DEPTH];
+static uint32_t pc_m[1u << PC_DEPTH];                       /* the entry number + 1 each node holds (0 = not read yet) */
+static int map_sz;                                          /* the pack's size when it was opened (v89) */
+uint32_t map_pc_hits;                                        /* (tests) */
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 int map_open(void)
@@ -33,7 +38,9 @@ int map_open(void)
     uint8_t h[64];
     memset(&map_pk, 0, sizeof map_pk);
     memset(C, 0, sizeof C);
+    memset(pc_m, 0, sizeof pc_m);                           /* (v89: the probe cache belongs to the pack read before) */
     map_pk.tried = 1;
+    map_sz = api_file_size(PACK);                           /* (no I/O: the RT-core keeps the file open; < 0 = none or being written) */
     if (api_file_read(PACK, 0, h, 64) != 64 || memcmp(h, "O7MAP1", 6) || h[18] != 0 || h[19] != 1) return -1;   /* (tile size 256) */
     map_pk.n = rd32(h + 8); map_pk.idx = rd32(h + 12); map_pk.zmin = h[16]; map_pk.zmax = h[17];
     for (int i = 0; i < 16; i++) map_pk.pal[i] = (uint16_t)(h[32 + 2 * i] | h[33 + 2 * i] << 8);
@@ -41,18 +48,28 @@ int map_open(void)
     log_printf("map: %s: %u tiles, zoom %u..%u", map_pk.ok ? "pack" : "BAD pack", map_pk.n, map_pk.zmin, map_pk.zmax);
     return map_pk.ok ? 0 : -1;
 }
+/* 20261221v89: the probe cache. Every search starts with lo = 0, hi = n - 1, so its first probes are always the same entries: the nodes of
+ * the top PC_DEPTH levels of the implicit search tree (node 1 = the root, 2k / 2k + 1 = its halves). They are kept here after their first
+ * read: a lookup in the 458752-entry Europe index (19 probes) reads the card only from level 10 on, where the rest of the search spans 448
+ * entries (14 sectors; the last 5 probes share one sector, which the RT-core's open file keeps). 1023 x 16 bytes. */
 static int find(uint32_t zx, uint32_t y, uint32_t *off, uint32_t *len)    /* binary search in the index on the card */
 {
     int32_t lo = 0, hi = (int32_t)map_pk.n - 1;
+    uint32_t node = 1;
     uint8_t e[16];
     while (lo <= hi) {
         int32_t m = (lo + hi) / 2;
-        uint32_t a, b;
-        if (api_file_read(PACK, map_pk.idx + 16u * (uint32_t)m, e, 16) != 16) { map_errors++; return 0; }
-        map_reads++;
-        a = rd32(e); b = rd32(e + 4);
-        if (a == zx && b == y) { *off = rd32(e + 8); *len = rd32(e + 12); return 1; }
-        if (a < zx || (a == zx && b < y)) lo = m + 1; else hi = m - 1;
+        uint32_t a, b, o, l;
+        if (node < (1u << PC_DEPTH) && pc_m[node] == (uint32_t)m + 1u) { a = pc[node].zx; b = pc[node].y; o = pc[node].off; l = pc[node].len; map_pc_hits++; }
+        else {
+            if (api_file_read(PACK, map_pk.idx + 16u * (uint32_t)m, e, 16) != 16) { map_errors++; return 0; }
+            map_reads++;
+            a = rd32(e); b = rd32(e + 4); o = rd32(e + 8); l = rd32(e + 12);
+            if (node < (1u << PC_DEPTH)) { pc[node].zx = a; pc[node].y = b; pc[node].off = o; pc[node].len = l; pc_m[node] = (uint32_t)m + 1u; }
+        }
+        if (a == zx && b == y) { *off = o; *len = l; return 1; }
+        if (a < zx || (a == zx && b < y)) { lo = m + 1; node = 2 * node + 1; } else { hi = m - 1; node = 2 * node; }
+        if (node >= (1u << PC_DEPTH)) node = 1u << PC_DEPTH;  /* (below the cached levels: stays out of range) */
     }
     return 0;
 }
@@ -60,6 +77,7 @@ const uint8_t *map_tile(int z, uint32_t x, uint32_t y)    /* the 4-bit pixels of
 {
     uint32_t zx = (uint32_t)z << 24 | x, off, len;
     int v = 0;
+    { static uint32_t chk; if (map_pk.tried && (map_pk.ok || !(++chk & 511u)) && api_file_size(PACK) != map_sz) map_open(); }   /* (v89) the pack went away / was replaced (an open pack: a size check without I/O) or appeared (no pack: looked for every 512th call) - `sd put2` while running */
     if (!map_pk.ok || z < map_pk.zmin || z > map_pk.zmax) return 0;
     for (int i = 0; i < NC; i++) if (C[i].st && C[i].zx == zx && C[i].y == y) { C[i].use = ++use_n; return C[i].st > 0 ? (const uint8_t *)(O705_APP_AREA + (uint32_t)i * TB) : 0; }
     for (int i = 1; i < NC; i++) if (!C[i].st || (C[v].st && C[i].use < C[v].use)) { v = i; if (!C[i].st) break; }

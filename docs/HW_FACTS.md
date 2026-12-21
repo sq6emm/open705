@@ -73,6 +73,17 @@ SDPWS direction: the stock power-on port configuration FUN_2011c458 writes PM11 
 outputs) and P11 = 0x0001; the standby configuration FUN_2011c158 writes PM11 = 0x0EFD (P11_3 input);
 the SD init writes PSR11 = 0x00080008. The image's "P11_3 output, high" is the stock running state.
 
+SD speed limits (2026-12-21, SM p.85 MAIN UNIT 7/8, read with tools/smview.sh): microSD socket J831; DAT2/DAT3/CMD/CLK/DAT0/DAT1/CD =
+nets SD_D2 P11_11, SD_D3 P11_10, SD_CMD P11_9, SD_CLK P11_8, SD_D0 P11_7, SD_D1 P11_6, SD_CD P11_4 - all four data lines wired (4-bit
+bus), each through 22 R (R846..R852); 100k pull-ups to SD3R3V on DAT0..3 / CMD (R840..R844); card detect = switch contact CDB with 47k
+R845 (CDA to ground); WP (P11_5) has no switch: 100k R726 to ground = never write-protected; TVS RCLAMP1521P on every line (D832..D838)
+and on VDD (D831). VDD = SD3R3V = H3R3V through P-FET Q802 (RZF020P01TL), gate by N-FET Q801 (RUM002N02) from SDPWS (P11_3, R835 22R,
+R836 100k pull-down). 3.3 V only: no 1.8 V switch, so no UHS-I; SDR25 high speed (<= 50 MHz) is the ceiling, and with P1 = 64 MHz and
+the SD_CLK_CTRL divider (smallest /2) 32 MHz is the fastest clock. The product firmware switches to it (CMD6, sdhi.c SDHI_FAST,
+20261221v89) with a read check and a fall-back to 16 MHz; the bootloader stays at 16 MHz default speed. USB: micro-USB -> MAX14656
+(IC1251) -> TUSB2046B (IC1221, a USB 1.1 hub, SM p.87) -> CPU DP0/DM0: full speed 12 Mbit/s whatever USB0 could do (high speed is
+impossible on this board).
+
 ## USB0 (stock HAL vtable 0x2033d7f0, init FUN_20245bd4)
 
 STBCR7 (0xFCFE0430) &= 0xFD + dummy read; BUSWAIT=3; SUSPMODE=0; SYSCFG0 = UPLLE (UCKSEL stays 0 =

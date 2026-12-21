@@ -110,7 +110,11 @@ Two makers write the same pack format (5.3): `mkmap.sh` (5.1, pure Python, from 
    are rendered here from the OSM data).
 2. `tools/maps/mkmap.sh dolnoslaskie-latest.osm.pbf --center 51.10,17.03 --radius 50` (Docker: osmium-tool cuts the area and the
    features, `tools/maps/mkmap.py` renders them) -> `out/maps/MAP.PAK`. Options: `--zoom 6-14` (default), `--bbox S,W,N,E`.
-3. Copy it to the card as `\OPEN705\MAPS\MAP.PAK`.
+3. Copy it to the card as `\OPEN705\MAPS\MAP.PAK`: in the card reader of a PC, or over USB while the radio runs (product firmware
+   20261221v89+): `python3 tools/svcfile.py -p /dev/ttyACM0 put out/maps/MAP.PAK '\OPEN705\MAPS\MAP.PAK'` - streamed `sd put2`, about
+   0.6-0.9 MB/s expected (USB full speed through the radio's USB 1.1 hub is the limit; estimate, not yet measured on the radio), the
+   radio keeps working meanwhile and the map takes the new pack when the upload is verified. The bootloader's `sd put` (same command,
+   it falls back) is stop-and-wait: ~0.2 MB/s with the 20261221 svcfile.py, 59 kB/s before.
 
 `tools/maps/mkmap.sh --estimate --center 51.10,17.03 --radius 50` prints the tiles and the card space; at 51 deg N:
 

@@ -260,6 +260,93 @@ def t_bootmenu_no_card_reboot():
     return dict(passed=not bad, bad=bad)
 
 
+class HostPort:
+    """tools/svcfile.Link <-> the emulated USB host (as emu/test_integration.py); `mangle(data) -> data` may damage what is written"""
+    def __init__(self, h, mangle=None): self.h, self.mangle = h, mangle
+    def read(self, n):
+        if not self.h.rxbuf: self.h.pump(lambda: self.h.poll_in(), insns=20000000, chunk=20000)
+        while self.h.poll_in(): pass
+        d = bytes(self.h.rxbuf[:n]); del self.h.rxbuf[:n]
+        return d
+    def write(self, b): self.h.write(self.mangle(bytes(b)) if self.mangle else bytes(b))
+
+
+@test
+def t_sd_put():
+    """20261221v89 `sd put2` (rtcore/sdput.c) driven by tools/svcfile.py put: 1.5 MiB + 7 bytes to \\OPEN705\\MAPS\\MAP.PAK on a card (512-byte
+    clusters - the file on the card is the data (SHA-256 verified by the radio), allocated in one piece, the FAT consistent (fsck); the main
+    loop kept running during the transfer (rt_passes); one frame damaged on the way (a byte flipped) -> one 'N', the frame resent, still
+    verified; a wrong SHA-256 -> ERR and the file removed; `sd ls`, `sd info`, `sd del`; the WLAN-only refusal is not reachable here.
+    Prints the emulated throughput (the USB model moves packets as fast as the firmware takes them: the CPU / card side only)."""
+    import hashlib, random as _r
+    from svcfile import Link
+    card = tb.rig.SDCard(testlib.mk_sd({"OPEN705/MAPS/OLD.TXT": b"old"}, size_mb=64))
+    s = rxrig.session(card=card); bad = []; res = {}
+    connect(s)
+    data = _r.Random(5).randbytes(1536 * 1024 + 7)
+    l = Link(HostPort(s.h), timeout=600)
+    p0, t0 = s.u32("rt_passes"), s.m.t()
+    res["put"] = l.put(data, "\\OPEN705\\MAPS\\MAP.PAK")
+    dt = s.m.t() - t0; passes = s.u32("rt_passes") - p0
+    res["emulated_kBps"] = round(len(data) / 1000.0 / dt) if dt else None
+    ok(res["put"].startswith("OK %d bytes, sha256 verified" % len(data)) and "contiguous" in res["put"], "put: %r" % res["put"], bad)
+    ok(testlib.sd_read(s.card.img, "OPEN705/MAPS/MAP.PAK") == data, "the file on the card differs", bad)
+    ok(passes > 20, "main loop passes during the transfer: %d" % passes, bad)
+    # a damaged frame: the third one gets a flipped byte -> 'N', resent from the radio's `next`
+    n = [0]
+    def mangle(b):
+        if b[:2] == b"\xa5\x5a":
+            n[0] += 1
+            if n[0] == 3: b = b[:100] + bytes([b[100] ^ 0xFF]) + b[101:]
+        return b
+    l2 = Link(HostPort(s.h, mangle), timeout=600)
+    res["put_damaged"] = l2.put(data[:200000], "/OPEN705/B.BIN")
+    ok(res["put_damaged"].startswith("OK 200000 bytes") and " 1 resent" in res["put_damaged"], "damaged frame: %r" % res["put_damaged"], bad)
+    ok(testlib.sd_read(s.card.img, "OPEN705/B.BIN") == data[:200000], "B.BIN differs", bad)
+    # a wrong SHA-256: the radio refuses the file at the end
+    r = l.command("sd put2 /OPEN705/C.BIN 5000 " + "00" * 32)
+    ok(r[-1].startswith("READY2"), "put2 with a wrong sha: %r" % r, bad)
+    hdr = struct.pack("<IHH", 0, 5000, 0); body = b"x" * 5000
+    s.h.write(b"\xa5\x5a" + hdr + body + struct.pack("<I", __import__("zlib").crc32(hdr + body)))
+    res["bad_sha"] = s._until("fw> ", 400_000_000, 2000)
+    ok("ERR SHA-256 of the data differs" in res["bad_sha"] and testlib.sd_read(s.card.img, "OPEN705/C.BIN") is None, "wrong sha: %r" % res["bad_sha"][-200:], bad)
+    for c in ("sd ls /OPEN705/MAPS", "sd info", "sd del /OPEN705/B.BIN", "sd ls /OPEN705"): res[c] = cmd(s, c)
+    ok("MAP.PAK" in res["sd ls /OPEN705/MAPS"] and str(len(data)) in res["sd ls /OPEN705/MAPS"], "ls %r" % res["sd ls /OPEN705/MAPS"], bad)
+    ok("SD clock 16000 kHz" in res["sd info"], "info %r" % res["sd info"], bad)
+    ok("B.BIN" not in res["sd ls /OPEN705"], "del: %r" % res["sd ls /OPEN705"], bad)
+    fs = testlib.sd_fsck(s.card.img)
+    ok(fs[0] == 0, "fsck: %s" % (fs,), bad)
+    clean(s, bad)
+    res["note"] = "emulated %s kB/s over %d main-loop passes (%.2f s guest)" % (res["emulated_kBps"], passes, dt)
+    print("INFO fw-console/sd_put: %s" % res["note"])
+    return dict(passed=not bad, bad=bad, res={k: (v[-300:] if isinstance(v, str) else v) for k, v in res.items()})
+
+
+@test
+def t_sd_highspeed():
+    """20261221v89 (sdhi.c SDHI_FAST): a card that offers high speed -> CMD6 check + switch, SD_CLK_CTRL 0x0100 (P1/2 = 32 MHz), the log
+    says so, `sd info` 32000 kHz, the card still mounts; a card / board that reads wrong at 32 MHz -> back to 16 MHz (0x0101), logged, the
+    card still mounts and reads"""
+    bad = []; res = {}
+    for hs_bad in (False, True):
+        card = tb.rig.SDCard(testlib.mk_sd({"OPEN705/X.TXT": b"x" * 3000}))
+        card.hs = True; card.hs_bad = hs_bad
+        s = rxrig.session(card=card)
+        connect(s)
+        info = cmd(s, "sd info"); log = s.ram_log()
+        clk = s.m.sdhi.r.get(0x24, 0)
+        cmds = [c for c, a in s.m.sdhi.cmdlog if c == "CMD6"]
+        res["bad" if hs_bad else "good"] = dict(clk="%04x" % clk, cmd6=len(cmds), log=[x for x in log.splitlines() if "sd:" in x][-3:])
+        ok(len(cmds) == 2 and card.hs_on, "CMD6 check + switch: %d, hs_on %s" % (len(cmds), card.hs_on), bad)
+        if hs_bad:
+            ok(clk == 0x0101 and "32 MHz read check FAILED: back to 16 MHz" in log and "SD clock 16000 kHz" in info, "fallback: %04x %r" % (clk, info), bad)
+        else:
+            ok(clk == 0x0100 and "high-speed mode, SD clock 32 MHz" in log and "SD clock 32000 kHz" in info, "high speed: %04x %r" % (clk, info), bad)
+        ok("sd: mounted" in log, "not mounted: %s" % log[-300:], bad)
+        clean(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)
     res = {}

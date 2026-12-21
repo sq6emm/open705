@@ -44,6 +44,10 @@
 #define I2_CBSY 0x4000
 
 int sd_ready, sd_err_step;
+#if SDHI_FAST                        /* (v89: product firmware only - the bootloader's image stays byte for byte what it was) */
+uint32_t sd_clk_khz;                 /* SD clock after sd_init: 16000 (default speed) or 32000 (high speed) */
+static void high_speed(void);
+#endif
 static int sd_hw_on;                 /* SDHI module clock on: the registers may be read */
 uint32_t sd_err_info;
 static uint32_t rca, hc, nsect;
@@ -213,8 +217,65 @@ int sd_init(void)
     clear_err();
     SD_SIZE = 0x0200;
     sd_ready = 1;
+#if SDHI_FAST
+    sd_clk_khz = 16000;
+    if (v2) high_speed();
+#endif
     return 0;
 }
+
+#if SDHI_FAST
+/* 20261221v89 (product firmware only, -DSDHI_FAST=1; the bootloader keeps default speed): SD high-speed mode, SD_CLK = P1/2 = 32 MHz.
+ * Hardware (SM p.85, MAIN UNIT 7/8): microSD J831 with DAT0..3 / CMD / CLK all wired to SDHI0 (P11_6..11), 22 R series R846..R852, 100k
+ * pull-ups R840..R844, TVS RCLAMP1521P D832..D838, card supply SD3R3V = H3R3V switched by Q802 (SDPWS): 3.3 V signalling only, so SDR25
+ * (high speed, up to 50 MHz) is the ceiling - no UHS-I (1.8 V). P1 = 64 MHz (docs/HW_FACTS.md) and the SD_CLK_CTRL divider goes down to
+ * /2 (DIV = 0x00; Linux runs r7s72100 SDHI with MMC_CAP_SD_HIGHSPEED the same way) = 32 MHz, over the 25 MHz of default speed: the card is
+ * switched to high speed first (CMD6 function group 1 = 1). Steps, each with a way back:
+ *   CMD6 mode 0 (check): the card must list function 1 in group 1 - else stay at 16 MHz;
+ *   CMD6 mode 1 (switch): the status must report function 1 selected - else stay at 16 MHz;
+ *   sector 0 read at 16 MHz, again at 32 MHz: both reads must work and agree - else back to 16 MHz (a card in high-speed mode is fine
+ *   at 16 MHz), logged. */
+static uint8_t sw_st[64], v_a[512], v_b[512];
+static int cmd6(uint32_t arg)
+{
+    int r = -1;
+    if (wait_tran()) return -1;
+    SD_SIZE = 64;
+    if (cmd_r1(0x1C06, arg, 100) == 0 && wait_info2(I2_BRE, 100) == 0) {    /* CMD6 SWITCH_FUNC: R1, 64-byte read (extended command mode) */
+        for (int i = 0; i < 16; i++) { uint32_t w = SD_BUF0; memcpy(sw_st + 4 * i, &w, 4); }
+        r = wait_info1(I1_ACC, 100);
+    }
+    SD_SIZE = 0x0200;
+    if (r) recover();
+    return r;
+}
+static void sd_clk(uint16_t v)
+{
+    uint32_t cap = 10000;
+    while (!(SD_INFO2 & I2_SCLKDIVEN) && cap--) { }
+    SD_CLK_CTRL = v & 0x00FF;                            /* SCLKEN off, then the new divider on */
+    SD_CLK_CTRL = v;
+}
+static void high_speed(void)
+{
+    const char *why = 0;
+    if (cmd6(0x00FFFFF1u)) why = "CMD6 check failed";
+    else if (!(sw_st[13] & 0x02)) why = "card has no high-speed function";
+    else if (cmd6(0x80FFFFF1u)) why = "CMD6 switch failed";
+    else if ((sw_st[16] & 0x0F) != 1) why = "card did not switch";
+    if (why) { log_printf("sd: default speed, 16 MHz (%s)", why); return; }
+    delay_ms(1);
+    if (sd_read(0, v_a, 1)) { log_printf("sd: high-speed mode, but a read at 16 MHz failed: 16 MHz kept"); return; }
+    sd_clk(0x0100);                                      /* P1/2 = 32 MHz */
+    if (sd_read(0, v_b, 1) || memcmp(v_a, v_b, 512)) {
+        sd_clk(0x0101); recover();
+        log_printf("sd: 32 MHz read check FAILED: back to 16 MHz");
+        return;
+    }
+    sd_clk_khz = 32000;
+    log_printf("sd: high-speed mode, SD clock 32 MHz (P1/2), 4-bit");
+}
+#endif
 
 uint32_t sd_sectors(void) { return nsect; }
 
@@ -223,7 +284,11 @@ static int xfer(uint32_t lba, uint8_t *buf, uint32_t n, int wr)
     uint32_t a = hc ? lba : lba << 9;
     uint16_t rdy = wr ? I2_BWE : I2_BRE;
     SD_SIZE = 0x0200;
+#if SDHI_FAST
+    if (wr && wait_tran()) return -20;                  /* (v89 firmware: every write ends in tran (below), every read leaves the card in tran: a read needs no CMD13) */
+#else
     if (wait_tran()) return -20;
+#endif
     if (n == 1) { SD_STOP = 0; if (cmd_r1(wr ? 0x0018 : 0x0011, a, 100)) return -21; }
     else {
         if (wr && acmd(0x0057, n)) return -22;           /* ACMD23 pre-erase count, as stock */
@@ -246,7 +311,11 @@ static int xfer(uint32_t lba, uint8_t *buf, uint32_t n, int wr)
         buf += 512;
     }
     if (wait_info1(I1_ACC, wr ? 3000 : 1000)) return -25;
+#if SDHI_FAST
+    if (wr && wait_tran()) return -26;                  /* (v89 firmware: after a read the card is back in tran by itself; the next command's wait_tran checks) */
+#else
     if (wait_tran()) return -26;
+#endif
     return 0;
 }
 

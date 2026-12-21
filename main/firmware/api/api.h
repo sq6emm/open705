@@ -42,7 +42,9 @@ struct api_utc_base { uint32_t unix_s; uint16_t ms; uint8_t source, quality; uin
 extern volatile struct api_utc_base api_utc_base;
 /* 20261218 (API 0.9 addition, the offline maps of app/map.c): READ-ONLY file access on the SD card, synchronous, main loop only (FatFs is not
  * re-entrant). path = "/OPEN705/MAPS/..." (FatFs form); returns the bytes read (0 at the end), or < 0: -1 no card / not mounted, -2 no
- * such file, -3 read error. api_file_size: the size, < 0 as above. The RT-core (rtcore/sd.c) keeps the last file open between calls. */
+ * such file (or being written by `sd put2`), -3 read error. api_file_size: the size, < 0 as above, and once -4 after a file on the card was
+ * written / deleted over the console (v89: ask again; a reader caching a file reopens it). The RT-core (rtcore/sd.c) keeps the last file open
+ * between calls. */
 int api_file_read(const char *path, uint32_t off, void *buf, uint32_t n);
 int api_file_size(const char *path);
 extern int (*api_file_hook)(const char *path, uint32_t off, void *buf, uint32_t n, uint32_t *size);   /* set by the RT-core */
