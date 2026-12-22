@@ -1,5 +1,44 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# Release v0.6 prepared: fw 20261222v92 + bootloader 0.7 + sub-CPU 2.12, EU + JA (2026-12-22, not tagged)
+
+- **release.conf:** TAG v0.6, FW / REL 20261222v92 (source id 2c5ccf484e41), BL_IMAGE / SUB_IMAGE / SUB_VERSION as v0.5 (bootloader 0.7
+  cacc77cd0dfa, sub 2.12 crc 4d641c8f; both files unchanged since 2bf4c8c); v0.5's definition and sums kept as a comment. Installer
+  source id 48092ab5c0ce (v0.5: 8174a6df3ada; d5693ef changed tools/mkrelease.py, which is hashed into it).
+- **Build (the CI way):** `ICOM_REF=/none ci/build.sh release` with DK_IMAGE = a fresh `docker build --no-cache` of ci/Dockerfile.
+  Build 1 (clean `git worktree` of a896923 + the new release.conf): sums printed (NEW), recorded; builds 2 and 3 in the same worktree
+  after deleting out/ build/ sub/out/ dist/: all six REPRODUCED and every file of the release folder identical to build 1; build 4 in
+  the main tree: six REPRODUCED, folder identical. EU A f8349126.., B 1a1ad5e7.., B_BL 06fa21f8..; JA A d585cead.., B d0146443..,
+  B_BL cd7583a3.. (full sums in release.conf). The packed out/fw/OPEN705_20261222v92.FWM has md5 378ef715eb3e468ed9454de4f923b9c0 =
+  the image on the owner's radio, and the decoded FWMAIN part of the EU and JA bundles is byte-identical to that file. EU and JA
+  bundles: FWMAIN and SUBAPP identical, BOOTLDR differs in 25 bytes (the ID block), NOTICE in 91 bytes (the family text).
+- **Suites:** rel-policy 663/663; rel-regions 10/10 (3 skipped: no 705J140 / 705J141 in inputs/); rel-twostep 22/22 (product fw
+  20261222v92 2c5ccf484e41 in flash at guest 42 s); rel-check 27/27 with inputs/705E140.dat present (the ICOM-data scan: firmware-main
+  1548 B = the new limit of d5693ef, sub-CPU 224 of 256 B, bootloader / installers 0). The JA packages are not scanned against a J
+  .dat (no sub-CPU image in it); same parts as EU, covered by the EU scan.
+- **Rehearsal on a private QEMU instance** (container open705-reh06-emu = /qm/live_view.py with its own state dir
+  /data/claude/open705-reh-v06/state, port 127.0.0.1:18199; qemu705-live :8099 and the real radio not touched), logs and screens
+  out/rehearsal_v06/:
+  - r1: stock ICOM 1.41 (the v0.5 rehearsal's flash written by ICOM's own updater + the stock sub flash) -> sdcard/ content on the
+    card -> MENU > SET > SD Card > Firmware Update, OPEN705_20261222v92_EU (listed), hold YES -> step 1 (package B verified) -> step 2
+    (sub-CPU 120E00101E00 -> O705D1212D01 crc 4d641c8f, 70 blocks; firmware-main 40 blocks, SHA-256 verified; recovery.dat retired)
+    -> fw 20261222v92 on screen about 60 s after YES. Flash 0..0xEFFFF = the release's bootloader region, 0x100000.. = the radio's .FWM.
+    First screen showed "RX FAILED: FPGA" for a moment (emulator; also in the v0.5 rehearsal).
+  - r3: Restore ICOM (705E141.dat as recovery.dat, bootloader menu 3: dry run 85 of 256 blocks, then YES): flash = 705E141 end state,
+    0 of 256 blocks differ; ICOM re-flashed its sub-CPU firmware (sub flash md5 2aaab4ad.. = stock).
+  - r2: v0.5 (the v0.5 dist packages, sums = release.conf v0.5) from that stock state through ICOM's updater -> fw 20261221v91.
+  - r4: update v0.5 -> v0.6. The owner's long v91 text (emu/fw/fixtures/settings_long_v91.txt, 1592 B) put into both block S copies
+    (A seq 7, B seq 6) of the emulator's EEPROM images with the radio off (the fixture of fw-state compact_migrate; the product UI keys do
+    not reach v91 on this instance, so "Keep settings" could not be used): v91 then showed "hot ring: 2 slots usable". Package B
+    (OPEN705_20261222v92_UPD.dat) as recovery.dat, bootloader menu 2 (writes the installer, "32 blocks written"), then 1: sub-CPU
+    decision 0 (already installed), firmware-main 40 blocks, SHA-256 verified -> fw v92. First start: 2 commits (B seq 8, A seq 9),
+    both copies 669 B = the reference compact form of the v91 text, 84 keys -> 59 stored + 25 omitted defaults, no value lost; hot ring
+    10 slots; rstate kept (70.2 MHz USB-D, mute=1, 14 band stacks). `reboot`: no commit, same state, 10 slots.
+- **Docs:** docs/releases/v0.6.md (changes since v0.5, downgrade note from EEPROM_PRODUCT_SETTINGS.md 4.5, update paths, the transmit
+  limits as the owner worded them: hard 37.000-49.999 / 200-390 MHz, 60-69.99 MHz cap with drain-current guard, airband and PMR446 off
+  by default and unlockable in MENU > Receiver, PMR446 then 0.5 W; checked in o705api.h, tx.c, menu.c); docs/TESTER_README.txt for v92.
+  The zip's TESTER_README is not covered by the package sums; release.yml publishes docs/releases/v0.6.md as the release notes.
+
 # Settings text stored compactly: 10 hot ring slots instead of 2 (2026-12-22, fw 20261222v92, installed on the radio)
 
 - **Owner approval 2026-12-22:** shrink the settings text in block S so the v87 hot ring gets more slots; write only what differs from the

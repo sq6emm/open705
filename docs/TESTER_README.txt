@@ -1,4 +1,4 @@
-open705 20261221v91 (v0.5) - TEST RELEASE for an ICOM IC-705 running ICOM firmware 1.40 or 1.41
+open705 20261222v92 (v0.6) - TEST RELEASE for an ICOM IC-705 running ICOM firmware 1.40 or 1.41
 =====================================================================================
 
 What it is
@@ -30,15 +30,15 @@ Installing (about 4 minutes) - two files, one ICOM update
 ---------------------------------------------------------
 1. Copy the CONTENT of the folder  sdcard/  of this release to the card (Japanese radio: sdcard_JA/ - read README.txt
    first). That puts two files there:
-     recovery.dat                          in the card ROOT (= OPEN705_20261221v91_UPD.dat, the main package)
-     IC-705/OPEN705_20261221v91_EU.dat     in the folder IC-705 (where ICOM's updater looks)
+     recovery.dat                          in the card ROOT (= OPEN705_20261222v92_UPD.dat, the main package)
+     IC-705/OPEN705_20261222v92_EU.dat     in the folder IC-705 (where ICOM's updater looks)
    Replace an older recovery.dat if there is one.
 2. On the radio: MENU > SET > SD Card > Firmware Update.
    Two warning pages: scroll, YES. "Make a backup on the SD Card first?": as you like.
-   In the file list choose  OPEN705_20261221v91_EU , then HOLD the YES button on "Do you want to start updating?"
+   In the file list choose  OPEN705_20261222v92_EU , then HOLD the YES button on "Do you want to start updating?"
    (a short tap does nothing). ICOM's updater shows "Updating MAIN CPU firmware" and restarts.
 3. The radio then continues by itself, LED blinking fast = do NOT switch off:
-   - the small step-1 installer checks recovery.dat ("3 looking for package B", "found: release 20261221v91",
+   - the small step-1 installer checks recovery.dat ("3 looking for package B", "found: release 20261222v92",
      "STEP 1 DONE - restarting");
    - the bootloader installs recovery.dat;
    - the installer screen with steps 1-7 writes the open sub-CPU firmware (about 30 s) and the open705 firmware,
@@ -46,7 +46,23 @@ Installing (about 4 minutes) - two files, one ICOM update
    If it stops with "package B (recovery.dat) not on the card", recovery.dat was missing: copy it as in 1 and
    choose  2 Install open705 , then  1 Start firmware  (or simply switch the radio off and on).
    The installers' log is on the card:  \OPEN705\INSTALL.TXT .
-Tested on the emulator with ICOM 1.41's real updater (E: install, way back to ICOM, install without recovery.dat; J 1.40: install).
+Tested on the emulator with ICOM 1.41's real updater (E: install, way back to ICOM, update from v0.5; install without
+recovery.dat in the automatic tests; J 1.40: install, with v0.5).
+
+New in 20261222v92 (v0.6)
+-------------------------
+* Settings are stored in a compact form in the EEPROM (only what differs from the defaults, short keys). The frequency /
+  mode store gets the pages that are freed: on the maintainer's radio 10 slots instead of 2, so each page is written
+  about 5 times less often. The first start of v92 converts the stored settings by itself; every setting keeps its value.
+* Going back to v0.5 or older: the older firmware does not understand the compact settings and starts with its default
+  settings (nothing is lost in the EEPROM; details in the release notes).
+* Bootloader 0.7 and sub-CPU firmware 2.12 are the same as in v0.5.
+
+Updating from v0.5 (bootloader 0.7)
+-----------------------------------
+Copy OPEN705_20261222v92_UPD.dat to the card ROOT as  recovery.dat . Switch the radio on while holding POWER for 3 s
+(or console command  bootmenu ) = the open705 bootloader menu; choose  2 Install open705 , then  1 Start firmware .
+The sub-CPU firmware is the same, so only the open705 firmware is written.
 
 New in 20261221v91 (v0.5)
 -------------------------
@@ -66,7 +82,8 @@ New in 20261221v91 (v0.5)
 * Many more receivers and decoders since v0.4: PMR446 (receive only), WFM with RDS, DATV (DVB-S), FreeDV, APRS /
   D-PRS with an offline map, RTTY, NAVTEX, ACARS, PSK, SSTV, WEFAX, Olivia, Contestia, MFSK, DSC, POCSAG, AX.25,
   JS8, JTTY, SELCAL, ALE, a CW skimmer. The full list is in the release notes on GitHub.
-* Known: with a long settings text only 2 EEPROM slots are left for the frequency / mode store (more wear on them).
+* Known in v0.5: with a long settings text only 2 EEPROM slots are left for the frequency / mode store (more wear on
+  them). Fixed in v0.6.
 
 New in 20261218v24 (v0.4)
 -------------------------
@@ -85,9 +102,9 @@ New in 20261218v24 (v0.4)
 
 Updating from v0.4 (bootloader 0.6) or older
 ---------------------------------------------
-The update package (OPEN705_20261221v91_UPD.dat) refuses a radio on bootloader 0.6 or older before writing anything.
+The update package (OPEN705_20261222v92_UPD.dat) refuses a radio on bootloader 0.6 or older before writing anything.
 Either update the bootloader first with `blupdate` and OPEN705_BOOTLOADER_0.7_cacc77cd0dfa.bin (steps in README.txt),
-then install the update package; or install OPEN705_20261221v91_UPD_WITH_BL07.dat with the token file
+then install the update package; or install OPEN705_20261222v92_UPD_WITH_BL07.dat with the token file
 \OPEN705\ALLOW_BL.TXT on the card (see README.txt). Both rewrite the bootloader, of which there is one copy: DC supply +
 charged battery, and do not switch off while it is written. Installing from stock ICOM firmware (above) needs none of
 this.
@@ -108,7 +125,9 @@ After the installation - good to know
   headset PTT and mic gain are new and experimental.
 * SEND jack ([ALC/SEND]): keys an amplifier while transmitting; shorting it to ground transmits; TX delay for amplifier
   relays (MENU > Receiver: SEND output, SEND input, TX delay HF / 50 / 144 / 430 MHz). New, checked in the emulator only.
-* Airband: transmit on 108-137 MHz is blocked (MENU > Receiver > Airband TX unlocks it).
+* Transmit limits: no transmit at 37.000-49.999 MHz and 200-390 MHz (hardware; cannot be changed); 60-69.99 MHz power
+  capped for the PA's safety. Off by default, can be unlocked in MENU: airband 108-137 MHz (MENU > Receiver > Airband TX)
+  and PMR446 (MENU > Receiver > PMR446 TX; then capped at 0.5 W with a warning).
 * Battery charging (so far tested on the emulator only): while the radio is switched ON;
   MENU > System > Charger shows the state. It does not charge while the radio is off.
 
@@ -145,8 +164,8 @@ Going back to ICOM's firmware (EU family)
    ICOM's own updater works as before.
 Shortcut instead of 2-3: hold POWER 10 s at power-on, release, press POWER again within 5 s.
 
-Files: sdcard/ (the card for the install from ICOM's firmware: recovery.dat + IC-705/OPEN705_20261221v91_EU.dat),
-OPEN705_20261221v91_EU.dat (step 1, for ICOM's updater), OPEN705_20261221v91_UPD.dat (step 2 = recovery.dat; alone it
+Files: sdcard/ (the card for the install from ICOM's firmware: recovery.dat + IC-705/OPEN705_20261222v92_EU.dat),
+OPEN705_20261222v92_EU.dat (step 1, for ICOM's updater), OPEN705_20261222v92_UPD.dat (step 2 = recovery.dat; alone it
 updates a radio that already runs open705 with bootloader 0.7: card root as recovery.dat, bootloader menu item 2), the
 same for Japanese radios (_JA, sdcard_JA/), MD5SUMS / SHA256SUMS, README.txt (technical details), NOTICE.txt,
 LICENSE-GPL-3.txt.
