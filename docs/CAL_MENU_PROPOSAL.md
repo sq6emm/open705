@@ -99,7 +99,19 @@ C  item page
    budget, an EEPROM write trace (zero writes outside block S), UI goldens.
 Phase 1: G0, G1, G2, G3 T1/T2/T5, G6. Phase 2: T3, G4. Phase 3: G5, T4 store (if approved).
 
-## 5. Owner questions
+## 5. Owner decisions (2026-12-22, owner: "Tak" to every recommendation)
+1. Po: a display correction only; the true output is not trimmed.
+2. S-meter: one point per front-end class (7 points).
+3. SWR: a display correction only; the protection uses the more pessimistic of raw / corrected.
+4. Bias: measure and show only, never stored.
+5. Reference: both methods (TX with a counter, RX with an SSG / GPSDO) plus a GPS check.
+6. Storage: text keys in block S.
+7. Access: entry with a confirm dialog, plus RESET ALL.
+8. Tuned-BPF / IF-trap overrides: deferred (not in phases 1-2).
+9. Front-panel test and our own touch calibration: added as items.
+Implementation: fw 20261222v95 or later, after v94; phase 1 = G0, G1, G2, G3 T1/T2/T5, G6, Q7, Q9; phase 2 = T3, G4.
+
+## 5a. The questions as asked
 1. Po: display correction only, or also trim the true output (APC target scaled <= 1.0)?
 2. S-meter: one point per front-end class (7), or HF per band?
 3. SWR: display only, or also protection (guards use the more pessimistic value)?
