@@ -262,14 +262,16 @@ bezel; NIGHT / PHOSPHOR / AMBER: a dark face in the theme's hue with the theme's
 **Ballistics** (100 Hz, `am_physics`): a peak detector (attack at once, release tau 0.40 s) drives a second-order movement (w0 18 rad/s, zeta
 0.70). Measured by `am_steptest` (10 % -> 70 % of the scale and back): 10..90 % rise 110 ms, overshoot 2.8 %, 2 % settling 290 ms, 90..10 %
 fall 870 ms. The ghost needle holds the highest position 1.5 s, then falls at 0.4 of the scale a second. Tap = the next meter, hold = the
-ghost needle on / off (not stored). While transmitting the needle shows Po (or the TX meter chosen) and the bottom line Po / SWR / ALC / Id / Vd.
+ghost needle on / off (20261222v96: stored as `meterpeak`, default off; MENU > Meters > Peak needle). The TX key as on SCOPE (tap = TX,
+hold 1 s = TUNE) sits in the face's bottom right corner, clear of the needle's sweep. While transmitting the needle shows Po (or the TX meter chosen) and the bottom line Po / SWR / ALC / Id / Vd.
 
 **Cost.** The face is rendered once (screen entered, theme or meter changed) into the canvas and kept in a 161 KB BSS copy (no flash image:
 each theme gets its own colours): 160 ms in the emulator (~20 ms on the radio at the emulator's ~8x), built in 11 stages over the
 main-loop passes, at most ~12 ms of a pass (longest pass 30 ms in the emulator; a whole face in one pass hit the RT-core's 126 ms
 watchdog in the emulator). The needles are drawn once the face is whole. A needle move restores only the pixels
 the old needle(s) covered (8 px row spans from the copy: ~1200-2500 px), draws the new needle(s) and presents the two bounding boxes: at
-most 6.0 ms in the emulator (~0.75 ms on the radio), at the meters' existing 30 redraws a second.
+most 6.0 ms in the emulator (~0.75 ms on the radio estimated). 20261222v96 (owner): the METER needle is redrawn up to 50 times a second
+(every 20 ms; the other screens' meters stay at 30); the radio's measured cost is in docs/STATUS.md (console `ui`).
 
 **Anti-aliasing** (owner on the first mock-ups: "smooth everything on the dial"): arcs, bands (the red +dB zone, the ALC band), ticks, the
 infinity sign, the pivot shield, the needle, its shadow and the ghost needle are drawn by exact coverage - each pixel near a shape gets the

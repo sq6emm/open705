@@ -39,7 +39,8 @@
     K("pmrch", "Qc") K("pmrtones", "Qt") K("pmrsql", "Qs") K("dgq65", "Gq") \
     K("txmicslot", "Tm") K("micssb", "M1") K("micam", "M2") K("micfm", "M3") K("micbtssb", "M4") K("micbtam", "M5") K("micbtfm", "M6") \
     K("rbnfeed", "Rf") K("rbnport", "Rn") K("rstate", "Rs") K("eeporig", "Eo") K("cfgver", "Cf") \
-    K("apo", "Ap") K("bltimer", "Bb")                          /* 20261222v94: auto power off (min), backlight timer (s) */
+    K("apo", "Ap") K("bltimer", "Bb")                          /* 20261222v94: auto power off (min), backlight timer (s) */ \
+    K("meterpeak", "Mk")                                       /* 20261222v96: the METER screen's peak-hold ghost needle */
 
 /* the built-in default of a key whose absence is the same as this value (see 2. above). The rows are the application's own defaults
  * (blank store, menu.c set_commit): test fw-state `compact_defaults` */
@@ -50,7 +51,7 @@
     D("smeterdbm", "0") D("rows3d", "64") D("depth3d", "70") D("amp3d", "50") \
     D("xvtr1", "v2,XVTR1,0,0,0,0,0") D("xvtr2", "v2,XVTR2,0,0,0,0,0") D("xvtr3", "v2,XVTR3,0,0,0,0,0") D("xvtr4", "v2,XVTR4,0,0,0,0,0") \
     D("txpower", "10") D("cwbkin", "0") D("splitofs", "0") D("fmtmode", "0") D("fmtone", "885") D("fmdcs", "023") D("fmdcsp", "n") \
-    D("region", "1") D("apo", "0") D("bltimer", "0") D("cfgver", "1")
+    D("region", "1") D("apo", "0") D("bltimer", "0") D("cfgver", "1") D("meterpeak", "0")
 
 /* 4. a band stack rstk<N> = "<pos>;<r0>;<r1>;<r2>": a register equal to the band's built-in one is stored empty ("0;7074000D1;;"), a stack that is
  *    the built-in one entirely is not stored. The built-in registers (app/radio.c stack_init: rad_bands[N].def / .mode FIL2, stk_data USB-D FIL1,

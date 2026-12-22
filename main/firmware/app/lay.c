@@ -12,6 +12,7 @@
 struct uiscr ui_scr[SC_N];
 const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "FDV", "APRS", "MAP", "PMR", "DATV", "MOTION", "GPS", "METER" };
 int ui_cur = SC_MAIN, ui_home = SC_MAIN, rad_theme, rad_uiset = 1;
+const int ui_scr_n = SC_N;                  /* (20261222v96: the console's `ui screen`) */
 int ui_is_home(int s) { return s == SC_MAIN || s == SC_ANALOG || s == SC_DUAL || s == SC_METER; }   /* (20261222v95: + METER) */
 uint16_t ui_pal[K_N];
 char ui_err[160];
@@ -651,7 +652,7 @@ int ui_action(int a, int arg, int is_long)
     case A_RADIO: if (rad_on) rad_ui_stop(); else rad_ui_start(); return 1;
     case A_THEME_NEXT: ui_theme_set((rad_theme + 1) % 4); rad_backlight(rad_night ? 10 : 60); return 1;
     case A_HOME_NEXT: ui_home = ui_home == SC_MAIN ? SC_ANALOG : ui_home == SC_ANALOG ? SC_DUAL : ui_home == SC_DUAL ? SC_METER : SC_MAIN; ui_go(ui_home); return 1;   /* (20261222v95: + METER) */
-    case A_METER_PEAK: am_peak_on = !am_peak_on; rad_say("peak needle %s", am_peak_on ? "on" : "off"); rad_view_meter_reset(); rad_ui_mark(); return 1;   /* 20261222v95 */
+    case A_METER_PEAK: am_peak_on = !am_peak_on; set_dirty = 1; rad_say("peak needle %s", am_peak_on ? "on" : "off"); rad_view_meter_reset(); rad_ui_mark(); return 1;   /* 20261222v95 */
     case A_MENU_PREV: case A_MENU_NEXT: {
         int pages = (rad_menu_count() + 4) / 5;
         rad_menu_page = (rad_menu_page + (a == A_MENU_NEXT ? 1 : pages - 1)) % pages;

@@ -681,7 +681,7 @@ void rad_ui_draw(uint32_t t)
         }
         else ui_view_scope_idle();                                  /* 20261219v14: the next strip of a 3D surface between frames (view.c) */
     }
-    if (rad_on && t - t_mdraw >= 33u) { t_mdraw = t; ui_view_meter(0); }   /* the needle / bar: 30 times a second */
+    if (rad_on && t - t_mdraw >= (ui_cur == SC_METER ? 20u : 33u)) { t_mdraw = t; ui_view_meter(0); }   /* the needle / bar: 30 times a second; 20261222v96 (owner): the METER screen 50 (a move <= ~0.8 ms on the radio) */
     popup_draw(t);                                                  /* the knob popup: live while the knob turns */
     if (!fresh && t - t_draw < 120u) return;
     t_draw = t; fresh = 0;

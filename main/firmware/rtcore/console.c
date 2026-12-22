@@ -436,7 +436,27 @@ static void run(char *l)
         for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; }
         if (started) return;                                      /* (binary data follows: =DONE and the prompt come at its end) */
     }
-    else if (streq(l, "help") || streq(l, "?")) { say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | vfo | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop] | spot [stat|send]   (service console)"); say("commands: state [save]   (20261218v25: the operating state kept over power-off)"); say("commands: ref duty 0..511|ppm <x>|off|stock|trim <n> (alias refosc; bare ref shows it too)   (20261220v78: the TCXO reference trim REFV, RAM only except trim)"); say("commands: accel [on|off|zero|clear] | gps [sats]   (20261220: the accelerometer KX123, the GPS receiver's satellites)"); say("commands: sd [info] | sd ls [dir] | sd del <path> | sd put2 <path> <size> <sha256>   (20261221v89: the card; put2 = streamed upload, tools/svcfile.py put)"); say("commands: dvdsp on [Mbit/s]|off|status|ping|bench [bytes] [n]|busy <ms>|sleep|wake|clock 98|196|rate N   (20261219v02: the DV-DSP coprocessor, phase 1)"); say("commands: idle [bl|apo <s>|off|wake]   (20261222v94: the auto power-off / backlight timer; bl / apo = a RAM-only override in seconds for a bench test)"); }
+    else if (streq(l, "ui")) {                  /* 20261222v96: `ui` = the screen shown and the METER screen's drawing cost; `ui screen <NAME>` shows a
+                                                 * screen (as a tap would: nothing stored) - a bench aid for screenshots and timings without the touch panel */
+        extern const char *const ui_scr_name[]; extern const int ui_scr_n; extern int ui_cur, ui_home; void ui_go(int s);
+        extern uint32_t am_frames, am_us, am_us_max, am_face_us, am_face_pass_us, am_px; extern int am_pm, am_pk_pm, am_peak_on;
+        if (a[0] == 's' && a[1] == 'c' && a[2] == 'r' && a[3] == 'e' && a[4] == 'e' && a[5] == 'n' && a[6] == ' ') {
+            int k = -1;
+            for (int i = 0; i < ui_scr_n; i++) if (streq(a + 7, ui_scr_name[i])) k = i;
+            if (k < 0) say("ui: no screen '%s'", a + 7); else { ui_go(k); say("ui: screen %s", ui_scr_name[k]); }
+        } else if (a[0] == 's' && a[1] == 'w' && a[2] == 'e' && a[3] == 'e' && a[4] == 'p' && a[5] == ' ' && a[6] >= '1' && a[6] <= '9') {
+            extern uint32_t am_sweep_t0, am_sweep_ms; uint32_t n = 0;
+            for (const char *q = a + 6; *q >= '0' && *q <= '9' && n < 600; q++) n = n * 10 + (uint32_t)(*q - '0');
+            am_sweep_t0 = ms_now(); am_sweep_ms = n * 1000u; am_us_max = 0;
+            say("ui: METER needle swept for %u s (a 2 s triangle over the scale, UI only); needle moves now %u", n, am_frames);
+        } else {
+            say("ui: screen %s, home %s", ui_scr_name[ui_cur], ui_scr_name[ui_home]);
+            say("ui: METER face %u us (longest pass %u us); needle moves %u, last %u us, longest %u us (since the last `ui`), last %u px; needle %d, peak %d per mille, peak needle %s",
+                am_face_us, am_face_pass_us, am_frames, am_us, am_us_max, am_px, am_pm, am_pk_pm, am_peak_on ? "on" : "off");
+            am_us_max = 0;
+        }
+    }
+    else if (streq(l, "help") || streq(l, "?")) { say("commands: ver | status | scope dump|ui | log | screenshot [usb|info|front|back|plane N] | bootmenu | reboot | poweroff | touch | cw [on|off] | rx restart | rx mute on|off | rx eq L M H|on|off | dsp words|report | panel off|on | app pause|run | vfo | wlan status | freq [<Hz> [mode]] | span [0..8] | ref [-30..30] | tx enable on|off, power N, tune <s>, mode usb|lsb|cw|am|fm, key <s> [tone|twotone], scope on|off|nodraw, off, status, help | civ on | ext status | time [status|source <m>|ntp|lf dcf77|eczas|stop] | spot [stat|send]   (service console)"); say("commands: state [save]   (20261218v25: the operating state kept over power-off)"); say("commands: ref duty 0..511|ppm <x>|off|stock|trim <n> (alias refosc; bare ref shows it too)   (20261220v78: the TCXO reference trim REFV, RAM only except trim)"); say("commands: accel [on|off|zero|clear] | gps [sats]   (20261220: the accelerometer KX123, the GPS receiver's satellites)"); say("commands: sd [info] | sd ls [dir] | sd del <path> | sd put2 <path> <size> <sha256>   (20261221v89: the card; put2 = streamed upload, tools/svcfile.py put)"); say("commands: dvdsp on [Mbit/s]|off|status|ping|bench [bytes] [n]|busy <ms>|sleep|wake|clock 98|196|rate N   (20261219v02: the DV-DSP coprocessor, phase 1)"); say("commands: idle [bl|apo <s>|off|wake]   (20261222v94: the auto power-off / backlight timer; bl / apo = a RAM-only override in seconds for a bench test)"); say("commands: ui [screen <NAME>|sweep <s>]   (20261222v96: the screen shown, the METER screen's drawing cost; show a screen, nothing stored; sweep the METER needle)"); }
     else say("unknown command '%s' (help)", l);
     out("=DONE\r\n\r\n", 9);
     prompt();

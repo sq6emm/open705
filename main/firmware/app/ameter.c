@@ -20,7 +20,7 @@
  * bounding boxes. am_us / am_px count it (tests, console). */
 #include "ui.h"
 
-int am_peak_on = 1, am_pm, am_pk_pm, am_test[4];
+int am_peak_on, am_pm, am_pk_pm, am_test[4];   /* (am_peak_on: stored as meterpeak, default 0 = off; owner 2026-12-22) */
 uint32_t am_frames, am_us, am_us_max, am_face_us, am_px;
 
 /* ---------------------------------------------------------------- movement */
@@ -46,8 +46,14 @@ static void am_step(struct am_st *s, int32_t target)
     else if (s->hold) s->hold--;
     else { s->pk -= AM_PKFALL; if (s->pk < s->n.th) s->pk = s->n.th; }
 }
+uint32_t am_sweep_t0, am_sweep_ms;          /* console `ui sweep <s>` (bench aid, UI only): the needle driven by a 2 s triangle over the scale */
 void am_physics(int meter, int32_t target)
 {
+    if (am_sweep_ms) {
+        uint32_t e = ms_now() - am_sweep_t0, p = e % 2000u;
+        if (e >= am_sweep_ms) am_sweep_ms = 0;
+        else target = (int32_t)((p < 1000u ? p : 2000u - p) * (uint32_t)MQ / 1000u);
+    }
     if (meter != st.m) { st.m = meter; st.pk = st.n.th; st.hold = 0; st.det = target; }   /* another meter: the needle swings over from where it is */
     am_step(&st, target);
     am_pm = (int)(((int64_t)st.n.th * 1000) >> 16); am_pk_pm = (int)(((int64_t)st.pk * 1000) >> 16);
@@ -337,7 +343,7 @@ static int face_render(int shown, int stage)
         if (wt % 2 == 0) { snprintf_(t, sizeof t, "%d", wt); label_at(q, R_PO - 10, F_SMALL, P.ink, t, 0); }
     }
     label_at(-MQ / 22, R_PO, shown == MT_PO ? UF_LB : F_SMALL, shown == MT_PO ? P.ink : P.dim, "Po", 1);
-    label_at(MQ + MQ / 40, R_PO - 10, F_SMALL, P.dim, "W", 2);
+    /* (20261222v96: no "W" after 10 - the TX key sits in that corner; the readout says "Po 5.0W") */
     break;
     case 8:
     /* SWR: 1 .. inf, red from 3 */
@@ -483,6 +489,14 @@ static void finish(void)                    /* the face is in the canvas: the re
     shown_th = shown_pk = -MQ; shown_ghost = 0;
     readouts(1);
     needles(1);
+    {   /* widgets laid over the face (METER.LAY: the TX key in its bottom right corner) drawn again on the new face */
+        const struct uiscr *s = &ui_scr[ui_cur];
+        for (int i = 0; i < s->n; i++) {
+            struct uiw *o = (struct uiw *)&s->w[i];
+            if (o->type == W_AMETER || o->x >= fx + fw || o->x + o->w <= fx || o->y >= fy + fh || o->y + o->h <= fy) continue;
+            o->sig = 0; ui_draw_widget(o, 1);
+        }
+    }
     gfx_present(fx, fy, fw, fh);
 }
 static void build_step(void)                /* face stages for up to ~12 ms of this pass (at least one) */

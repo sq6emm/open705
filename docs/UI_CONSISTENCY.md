@@ -127,6 +127,11 @@ undo that decision, and the physical M.SCOPE key needs a screen to open. SCOPE i
   waterfall), home's five scale labels;
 - no key row: BAND = the amber digits, MODE / FILTER = the chips, MAIN = M.SCOPE or EXIT (the physical keys are below the screen).
 
+**ANALOG and DUAL** (20261222v96, owner: "yes, the same way"): MAIN's header pixel for pixel (tested), no status text, no title, no VFO tags,
+no key row. ANALOG: the needle meter (290 x 98) beside the chips AGC / P.AMP, the TX key and XVTR, home's message row, a scope strip and home's
+scale labels. DUAL: home's S-meter, the TX key, chips AGC / P.AMP / M<>S / XVTR; SUB as values (its frequency dim, tap = swap; its mode and
+filter), the message row, a scope strip and the scale labels.
+
 **METER** (new, `ui/METER.LAY`, `app/ameter.c`): home's header over an analog meter of our own design - a back-lit ivory face with a warm
 glow (DAY; NIGHT / PHOSPHOR / AMBER: a dark face in the theme's hue), the scales S (S1..S9, +10..+60 dB, red above S9), Po 0..10 W, SWR 1..inf
 (red from 3) and the ALC zone, a thin needle with a shadow, a peak-hold ghost needle, the value top left, the meter's name top right; the bottom

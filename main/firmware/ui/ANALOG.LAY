@@ -1,33 +1,28 @@
-# L1 Analog - docs/ui_ref/AnalogMain.dc.html halved: the needle meter beside the frequency (tap the meter: the next meter)
-# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): the status row of SCOPE (11 px, x 8..472, rule at y 22), the right column to x 472,
-# the scope strip to y 222, the key row y 226..270 (44 px chips, 5 columns x 8 / 102 / 196 / 290 / 384, 88 wide)
+# L1 Analog: the needle meter beside the receiver's value chips, a scope strip below (a home screen: MENU > Display > Home screen)
+# 20261222v96 (owner 2026-12-22: ANALOG and DUAL restyled as SCOPE): MAIN's header pixel for pixel (status row, the 1 Hz frequency in groups -
+# amber MHz = BAND sheet, hold = direct entry - and the mode / filter chips) instead of the dense status text and the VFO / step / RIT labels;
+# value chips AGC / P.AMP; the TX key (tap = transmit in the receiver's mode / back to receive, hold 1 s = TUNE) and the XVTR key; home's
+# message row and scale labels; no key row (the physical MENU key is below the screen)
 screen ANALOG
-label  mode   8   0  46 22 bind=mode tap=sheet:MODE font=small
-label  fil    56  0  60 22 bind=filter fg=dim tap=fil.next hold=fil.prev font=small
-label  agc    118 0  42 22 bind=agc fg=dim tap=agc.next hold=agc.off font=small
-label  pamp   162 0  62 22 bind=pamp fg=dim on=pre tap=pre hold=att font=small
-label  flags  226 0  52 22 bind=flags on=mute tap=nb hold=nr font=small
-label  vin    280 0  36 22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
-label  iin    318 0  58 22 bind=iin fg=dim align=r tap=meter.sel:8 font=small
-label  utc    378 0  48 22 bind=utc fg=dim align=r font=small
-# v12: the TX key (tap = transmit in the receiver's mode / back to receive, hold = TUNE); red while transmitting
-label  tx     428 0  44 22 bind=tx tap=tx hold=tune font=small
-sep    s1     0   22 480 1
-needle n      8   26 272 128
-vfotag vfo    290 30 48 18 bind=vfo tap=vfo.swap hold=vfo.copy
-label  step   344 31 60 16 bind=step fg=dim tap=step.next hold=step.prev font=small
-label  rit    406 31 66 16 bind=rit fg=dim align=r font=small
-freq   f      286 54 186 40 bind=freq.main font=dig_m align=r hold=freq.entry
-label  info   290 100 182 14 bind=info fg=dim font=small tap=vfo.swap
-sep    s2     0   160 480 1
-label  lo     8   161 90 13 bind=scope.lo fg=dim font=small
-label  hdr    98  161 284 13 bind=scope.hdr fg=dim align=c font=small
-label  hi     382 161 90 13 bind=scope.hi fg=dim align=r font=small
-scope  sc     0   174 480 48 spec=30
-# 20261216v04 (owner): no MENU key (the physical MENU key is just below); five keys over the width
-key    k2     8   226 88 44 text=BAND tap=screen:BAND hold=band.stack
-# (owner 2026-12-18) the MODE key shows the mode in use and opens the MODE sheet (as everywhere)
-key    k3     102 226 88 44 text= bind=mode tap=sheet:MODE
-key    k4     196 226 88 44 text=FILTER tap=fil.next hold=fil.prev
-key    k5     290 226 88 44 text=XVTR tap=screen:XVTR style=ctx
-key    k6     384 226 88 44 text=METER tap=meter.next hold=meter.style
+label  utc    4   0   90  22 bind=utc fg=dim font=small
+label  vin    250 0   70  22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  txpwr  322 0   60  22 bind=txpwr fg=dim align=r font=small
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+freq   f      8   22  324 52 bind=freq.main style=groups tap=sheet:BAND hold=freq.entry
+key    mode   336 26  64  44 text= bind=mode bg=sel bd=none style=chip tap=sheet:MODE
+key    fil    404 26  64  44 text= bind=filter.w bg=sel bd=none style=chip tap=sheet:FILTER
+# the needle meter (tap = the next meter, hold = BAR / NEEDLE elsewhere); the chips to its right on the header's chip columns
+needle n      8   78  290 98
+key    agc    336 80  64  44 text= bind=agc.v bg=sel bd=none style=chip tap=agc.next hold=agc.off
+key    pamp   404 80  64  44 text= bind=pamp.v on=pamp bg=sel bd=none style=chip tap=pre hold=att
+label  tx     336 130 64  44 bind=tx tap=tx hold=tune font=label
+key    xvtr   404 130 64  44 text=XVTR bg=sel bd=none style=chip tap=screen:XVTR font=label
+# home's message row (SPLIT / RIT / XFC / RDS left, the message right), the scope strip and home's scale labels
+label  vfo    8   178 200 13 bind=rds:0 fg=accent font=small
+label  msg    208 178 264 13 bind=rds:1 fg=accent align=r font=small
+scope  sc     0   192 480 66 spec=30
+label  t0     2   258 90  14 bind=scope.tick:0 fg=dim font=small
+label  t1     75  258 90  14 bind=scope.tick:1 fg=dim align=c font=small
+label  t2     195 258 90  14 bind=scope.tick:2 fg=accent align=c font=small
+label  t3     315 258 90  14 bind=scope.tick:3 fg=dim align=c font=small
+label  t4     388 258 90  14 bind=scope.tick:4 fg=dim align=r font=small

@@ -16,8 +16,18 @@
   `home.next`. Everything on the dial anti-aliased by exact coverage (arcs, bands, ticks, needle, shadow, ghost; owner review of the mock-ups).
   Cost in the emulator: the face ~160 ms, built in 11 stages (<= 30 ms a main-loop pass: one 160 ms pass reset the emulated watchdog), a
   needle move <= 6.0 ms (docs/UI_DESIGN.md 2b). BSS +169 KB (face cache).
-- **Tests**: fw-ui t_scope (header = MAIN's, chips), t_scope_3d_multi, new t_meter; fw-input t_mode_key (SCOPE's chips / sheets), new
-  t_scope_chips. Goldens new: meter, meter_tx, meter_night; rewritten after viewing: scope_2d, scope_3d, scope_3d_multi, sheet_mode (the METER tile).
+- **ANALOG and DUAL** restyled the same way (owner: yes): MAIN's header pixel for pixel (tested in t_home), chips, TX key, no key row, no MENU.
+- **METER needle 50 redraws a second** (owner: yes; every 20 ms on METER, 30 elsewhere). Peak needle stored (`meterpeak`, code Mk, default 0
+  omitted; MENU > Meters > Peak needle). Console bench aid `ui` (screen, METER cost), `ui screen <NAME>` (RAM only), `ui sweep <s>`.
+- **Radio** (source id 08ed5b8e49ef, .FWM md5 bb559ccb917efb1ef59592542e36465b, installed by the bootloader: 29 blocks written, 12 identical,
+  CRC-32 + SHA-256 verified; HP 8642B direct on ANT: NO TX; `rx mute on`, `tx enable off` right after every restart, `tx status` TX enable off):
+  METER face 16.4 ms in total, longest pass 13.5 ms (11 stages); a needle move 0.55-0.58 ms, ~1300 px; `ui sweep 10`: 450 moves in 10 s
+  (~45 a second, the turn-arounds below the redraw threshold) = ~2.6 % of the CPU; the longest application pass 18 ms. Screenshots
+  out/ui_mockups_v95/radio_meter.png, radio_scope.png, radio_analog.png, radio_dual.png. End state: 70.200 MHz USB-D, AF 26, muted,
+  TX enable off, IARU R1, home MAIN.
+- **Tests**: fw-ui t_scope (header = MAIN's, chips), t_scope_3d_multi, t_home (ANALOG / DUAL headers), new t_meter; fw-input t_mode_key, new
+  t_scope_chips; fw-console new t_ui; fw-tx taps the TX key at uirig.SCOPE_TX. Goldens new: meter, meter_tx, meter_night; rewritten after
+  viewing: scope_2d, scope_3d, scope_3d_multi, sheet_mode, analog, dual. fw-power idle_bl_wake fails the same on main's v95 (not this change).
 - Mock-ups: out/ui_mockups_v95/ (main checkout).
 
 # 2026-12-22 fw 20261222v95: `rf ovr` (RAM-only receive-word override) and the 4 m front-end experiment (receive only, HP 8642B direct on ANT, no TX)

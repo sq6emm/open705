@@ -141,8 +141,9 @@ KEYS6 = [centre(8, 226, 72, 44), centre(86, 226, 72, 44), centre(164, 226, 72, 4
 # home screens' key rows (20261218: y 226..270, 44 px), spread over the width with 8 px margins and 6 px gaps
 HOME_Y, HOME_H = 226, 44
 def _home_row(ws): return [centre(8 + sum(ws[:i]) + 6 * i, HOME_Y, w, HOME_H) for i, w in enumerate(ws)]
-DUAL4 = _home_row([111, 111, 111, 111])             # DUAL: BAND MODE M<>S XVTR
-ANALOG5 = _home_row([88, 88, 88, 88, 88])           # ANALOG: BAND MODE FILTER XVTR METER
+# 20261222v96: ANALOG and DUAL have home's header (MAIN_* targets) and no key row any more
+ANALOG_NEEDLE, ANALOG_TX, ANALOG_XVTR = centre(8, 78, 290, 98), centre(336, 130, 64, 44), centre(404, 130, 64, 44)
+DUAL_TX, DUAL_SWAP, DUAL_XVTR = centre(130, 80, 62, 44), centre(338, 80, 64, 44), centre(408, 80, 64, 44)
 # 20261222v95: SCOPE in the home screen's style - no key row; the header as MAIN (MAIN_BANDT / MAIN_MODE / MAIN_FIL / MAIN_FREQ / MAIN_METER
 # hit the same widgets there) and the scope's value chips (64 x 44) right of the S-meter: AGC, P.AMP, span, 2D / 3D
 SCOPE_AGC, SCOPE_PAMP, SCOPE_SPAN, SCOPE_VIEW = (centre(198 + 70 * k, 80, 64, 44) for k in range(4))
@@ -150,6 +151,7 @@ SCOPE_SC = (0, 139, 480, 119)                       # the panorama's rectangle
 SCOPE_TX = centre(130, 80, 62, 44)                  # the TX key (tap = TX, hold 1 s = TUNE): was the header's top right corner (454, 11)
 # 20261222v95: the METER screen (METER.LAY): the header as MAIN, the analog meter (tap = next meter, hold = peak needle), the MODE sheet's METER tile
 METER_FACE = centre(8, 78, 464, 174)
+METER_TX = centre(412, 206, 56, 44)                 # (20261222v96) the TX key over the face's bottom right corner
 MODE_METER = centre(290, 210, 88, 57)
 def menu_key(s, **kw): key(s, K_MENU, **kw)         # (the MENU soft key is gone from the home screens: the physical key)
 MENU_TILE = [centre(8 + 117 * (g % 4), 28 + 50 * (g // 4), 111, 44) for g in range(16)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13, Spots 14, APRS 15)

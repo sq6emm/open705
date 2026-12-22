@@ -133,7 +133,7 @@ screen MAIN                                   (optional; the file name decides t
 | `vfo.swap`, `vfo.copy`, `step.next`, `step.prev` | VFO A/B, A=B, tuning step |
 | `scope`, `scope.3d`, `span.next`, `ref.next` | home <-> SCOPE screen (starts the panorama), 2D <-> 3D, span, reference |
 | `meter.next`, `meter.style`, `meter.sel:N` | next meter, BAR <-> NEEDLE, meter N (0 S, 1 Po, 2 SWR, 3 ALC, 4 COMP, 5 Id, 6 Vd) |
-| `meter.peak` | 20261222v95: the METER screen's peak-hold ghost needle on / off (not stored) |
+| `meter.peak` | 20261222v95: the METER screen's peak-hold ghost needle on / off (20261222v96: stored as `meterpeak`, default 0 = off; also MENU > Meters > Peak needle) |
 | `home.next` | MAIN -> ANALOG -> DUAL -> METER -> MAIN (no built-in layout binds it; MENU > Display > Home screen is the choice) |
 | `band.go:N`, `band.next`, `band.prev`, `band.stack` | bands (a tile's `band.go` takes its own band) |
 | `entry.digit:N`, `entry.dot`, `entry.del`, `entry.clr`, `entry.unit:HZ`, `entry.enter`, `freq.entry` | frequency entry (`entry.unit:1000000` = MHz, `:1000` = kHz, enter = MHz) |

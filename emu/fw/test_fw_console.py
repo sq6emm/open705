@@ -122,6 +122,34 @@ def t_idle():
 
 
 @test
+def t_ui():
+    """20261222v96: `ui` = the screen shown and the METER screen's drawing cost; `ui screen METER` shows METER (a bench aid: screenshots and
+    timings on the radio without the touch panel; nothing stored); after it has drawn, the face time, its longest pass and needle moves are
+    reported; `ui screen MAIN` back; an unknown screen is refused; help lists it"""
+    s = rxrig.session(); bad = []; res = {}
+    connect(s)
+    res["ui"] = cmd(s, "ui")
+    ok("ui: screen MAIN, home MAIN" in res["ui"], "ui %r" % res["ui"][-300:], bad)
+    res["meter"] = cmd(s, "ui screen METER"); s.run_for(3.0)
+    ok("ui: screen METER" in res["meter"] and s.u32("ui_cur") == 28, "ui screen METER: %r screen %d" % (res["meter"][-200:], s.u32("ui_cur")), bad)
+    res["cost"] = cmd(s, "ui")
+    import re
+    m = re.search(r"METER face (\d+) us \(longest pass (\d+) us\); needle moves (\d+)", res["cost"])
+    ok(m and int(m.group(1)) > 0 and 0 < int(m.group(2)) < 40000 and int(m.group(3)) > 0, "ui on METER: %r" % res["cost"][-400:], bad)
+    f0 = s.u32("am_frames"); res["sweep"] = cmd(s, "ui sweep 2"); s.run_for(2.5)
+    ok("ui: METER needle swept for 2 s" in res["sweep"] and s.u32("am_frames") - f0 >= 10 and s.u32("am_sweep_ms") == 0,
+       "ui sweep 2: %r moves %d" % (res["sweep"][-200:], s.u32("am_frames") - f0), bad)
+    res["bad"] = cmd(s, "ui screen NOPE")
+    ok("ui: no screen 'NOPE'" in res["bad"], "unknown screen: %r" % res["bad"][-200:], bad)
+    res["main"] = cmd(s, "ui screen MAIN"); s.run_for(0.5)
+    ok(s.u32("ui_cur") == 0, "ui screen MAIN: %d" % s.u32("ui_cur"), bad)
+    res["help"] = cmd(s, "help")
+    ok("ui [screen <NAME>|sweep <s>]" in res["help"], "help %r" % res["help"][-300:], bad)
+    clean(s, bad)
+    return dict(passed=not bad, bad=bad, cost=res["cost"][-300:])
+
+
+@test
 def t_span_ref():
     """v24: `span` (no argument: the span, REF and the list of spans, the wide ones included - no widespan setting any more), `span 5`
     = 250 kHz (rad_span; the scope word 6C to the IF-DSP carries span 5), `span 9` refused, `ref -10` / `ref` / `ref 31` refused; help

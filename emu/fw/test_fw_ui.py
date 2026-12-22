@@ -78,7 +78,7 @@ def t_home():
     ok(r[2].startswith("SPAN 48 kHz . 2D") and r[3] == "USB 2.4k" and r[4] == "7 050.00|7 098.00", "MAIN rows 2-4: %r" % r[2:5], bad)
     ok(r[7] == "S9+12|AF 51" and r[8].startswith("S-meter S9+12 >AF 51"), "MAIN meter rows: %r" % r[7:9], bad)   # (20261220: S9+12 - the new S-meter table, 7 MHz OFF -110.1 dB, was -111.0)
     ok(s.u32("rad_scope") == 1 and s.u32("rad_scope_drawn") > 20 and s.u32("scope_records") > 20, "scope strip: on %d drawn %d records %d" % (s.u32("rad_scope"), s.u32("rad_scope_drawn"), s.u32("scope_records")), bad)
-    golden(s, "main", bad, res)
+    golden(s, "main", bad, res); mainpic = U.grab(s)
     # 20261218: holding the meter (home screen B) = the next meter (Po), the style stays BAR; 8 taps = round to S again
     U.long_tap(s, *U.MAIN_METER); s.run_for(0.5)
     ok(s.u32("rad_meter_style") == 0 and s.u32("rad_meter_sel") == 1 and U.row(s, 7).startswith("Po "), "meter held: style %d sel %d row 7 %r" % (s.u32("rad_meter_style"), s.u32("rad_meter_sel"), U.row(s, 7)), bad)
@@ -99,7 +99,7 @@ def t_home():
     ok(s.u32("rad_theme") == 0, "theme back to DAY: %d" % s.u32("rad_theme"), bad)
     # ANALOG, DUAL: the home screen setting
     c0 = s.u32("set_commits")
-    for which, name, keys in ((1, "ANALOG", "BAND USB FILTER XVTR METER"), (2, "DUAL", "BAND USB M<>S XVTR")):
+    for which, name, keys in ((1, "ANALOG", "USB 2.4k AGC M P.AMP XVTR"), (2, "DUAL", "USB 2.4k AGC M P.AMP M<>S XVTR")):   # (20261222v96: home's header and chips)
         was = U.screen(s)
         go_home_screen(s, which)
         # FW BUG (main/firmware/app/lay.c ui_action A_BACK + ui_go's back stack): the menu was entered from the old home screen, so BACK out
@@ -112,6 +112,8 @@ def t_home():
         ok(U.screen(s) == name and s.u32("ui_home") == U.SC[name] and r[3] == keys and r[1] == "7.074.000" and r[0] == ("A 40m  USB FIL2 AGC-M RX"),
            "%s (from %s): %s home %d rows %r" % (name, was, U.screen(s), s.u32("ui_home"), r[:4]), bad)
         ok(s.u32("set_commits") > c0, "leaving the menu with a change: no SETTINGS_PUT commit (set_commits %d)" % s.u32("set_commits"), bad)
+        n = same_header(mainpic, U.grab(s)); res[name.lower() + "_header_px_differ"] = n
+        ok(n == 0, "%s header: %d pixels differ from MAIN's header (y 0..75; 20261222v96)" % (name, n), bad)
         golden(s, name.lower(), bad, res)
     go_home_screen(s, 0)
     if U.screen(s) != "MAIN": U.key(s, U.K_EXIT)
@@ -211,16 +213,23 @@ def t_meter():
     for _ in range(8): U.tap(s, *U.METER_FACE, after=0.2)
     s.run_for(2.0)
     ok(s.u32("rad_meter_sel") == 0 and abs(U.i32(s, "am_pm") - pm) <= 5, "8 taps: sel %d needle %d" % (s.u32("rad_meter_sel"), U.i32(s, "am_pm")), bad)
-    # hold = the peak needle off / on
+    # hold = the peak needle on (20261222v96: stored as meterpeak, default off: a changed setting for the next commit)
+    ok(s.u32("am_peak_on") == 0, "peak needle default: %d (want off)" % s.u32("am_peak_on"), bad)
     U.long_tap(s, *U.METER_FACE); s.run_for(0.3)
-    ok(s.u32("am_peak_on") == 0 and U.msg(s) == "peak needle off", "hold: peak %d msg %r" % (s.u32("am_peak_on"), U.msg(s)), bad)
-    U.long_tap(s, *U.METER_FACE); s.run_for(0.3)
-    ok(s.u32("am_peak_on") == 1, "hold again: peak %d" % s.u32("am_peak_on"), bad)
+    ok(s.u32("am_peak_on") == 1 and U.msg(s) == "peak needle on" and s.u32("set_dirty") == 1, "hold: peak %d msg %r dirty %d" % (s.u32("am_peak_on"), U.msg(s), s.u32("set_dirty")), bad)
+    # the TX key (20261222v96, as SCOPE's): TX is not enabled at power-on - it says so, nothing keyed
+    tx0 = s.u32("rad_tx_presses")
+    U.tap(s, *U.METER_TX); s.run_for(0.3)
+    ok(s.u32("rad_tx_presses") == tx0 + 1 and U.msg(s).startswith("TX disabled") and U.i32(s, "rad_tx_st") != 2, "METER TX key: presses %d msg %r" % (s.u32("rad_tx_presses") - tx0, U.msg(s)), bad)
     # the ghost: -40 dBm for 1.2 s, then the station again: 0.5 s later the needle falls, the ghost holds the top
     st = list(s.board.rxm.stations)
     s.board.rxm.stations = [(7075000, -40.0)] + st[1:]; s.run_for(1.2)
     top = U.i32(s, "am_pm")
-    s.board.rxm.stations = st; s.run_for(0.5)
+    s.board.rxm.stations = st; f0 = s.u32("am_frames"); s.run_for(0.5)
+    nf = s.u32("am_frames") - f0; res["moves_per_s"] = nf * 2
+    # (20261222v96: 50 a second on METER on the radio; the emulator's CPU model (~8x slower) bounds the main loop to ~16 passes a second with
+    # a moving needle, so only "moving" is checked here - the rate itself is measured on the radio, docs/STATUS.md)
+    ok(nf >= 6, "needle redraws while falling: %d in 0.5 s" % nf, bad)
     a, g = U.i32(s, "am_pm"), U.i32(s, "am_pk_pm"); res["ghost"] = dict(top=top, needle=a, peak=g)
     ok(top > 700 and g >= top - 5 and a < g - 60, "ghost: top %d, 0.5 s later needle %d peak %d" % (top, a, g), bad)
     s.run_for(4.0)

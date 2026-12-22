@@ -1,37 +1,32 @@
-# 02 Dual watch - docs/ui_ref/Dual.dc.html halved. Layout only: dual receive is not there yet, SUB shows VFO B (the other VFO)
-# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): the status row of SCOPE (11 px, x 8..472, rule at y 22), the content on the 8 px
-# margins, the scope strip to y 222, the key row y 226..270 (44 px chips, 4 columns x 8 / 125 / 242 / 359, 111 wide)
+# 02 Dual watch: MAIN over SUB (dual receive is not there yet: SUB shows VFO B, the other VFO), a scope strip (a home screen)
+# 20261222v96 (owner 2026-12-22: ANALOG and DUAL restyled as SCOPE): MAIN's header pixel for pixel (status row, the 1 Hz frequency in groups,
+# the mode / filter chips) instead of the dense status text, the title and the VFO tags; home's S-meter; value chips AGC / P.AMP, the TX key
+# (tap = TX, hold 1 s = TUNE), M<>S (tap = swap, hold = A=B); SUB as values (frequency and mode, dim; tap = swap); home's message row and
+# scale labels; no key row (the physical MENU key is below the screen)
 screen DUAL
-label  title  8   0  108 22 text=DUAL fg=accent font=small
-label  agc    118 0  42 22 bind=agc fg=dim tap=agc.next hold=agc.off font=small
-label  pamp   162 0  62 22 bind=pamp fg=dim on=pre tap=pre hold=att font=small
-label  flags  226 0  52 22 bind=flags on=mute tap=nb hold=nr font=small
-label  vin    280 0  36 22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
-label  iin    318 0  58 22 bind=iin fg=dim align=r tap=meter.sel:8 font=small
-label  utc    378 0  48 22 bind=utc fg=dim align=r font=small
-# v12: the TX key (tap = transmit in the receiver's mode / back to receive, hold = TUNE); red while transmitting
-label  tx     428 0  44 22 bind=tx tap=tx hold=tune font=small
-sep    s1     0   22 480 1
-# MAIN
-vfotag vm     8   28 48 18 bind=vfo tap=vfo.swap hold=vfo.copy
-label  mm     62  28 116 18 bind=mode font=small
-label  fm     62  46 116 16 bind=filter fg=dim font=small
-freq   f      180 24 292 50 bind=freq.main font=dig_l align=r hold=freq.entry
-meter  m      8   78 464 24
-sep    s2     0   104 480 1
-# SUB (VFO B until dual receive exists)
-vfotag vs     8   110 48 18 bind=vfo.sub tap=vfo.swap
-label  ms     62  110 116 18 bind=mode.sub fg=dim font=small
-label  ns     62  130 116 14 text="no dual receive yet" fg=dim font=small
-freq   fs     236 108 236 30 bind=freq.sub font=dig_m align=r fg=dim tap=vfo.swap
-sep    s3     0   144 480 1
-label  lo     8   145 90 13 bind=scope.lo fg=dim font=small
-label  hdr    98  145 284 13 bind=scope.hdr fg=dim align=c font=small
-label  hi     382 145 90 13 bind=scope.hi fg=dim align=r font=small
-scope  sc     0   158 480 64 spec=34
-# 20261216v04 (owner): no MENU / SCOPE keys (the physical MENU and M.SCOPE keys are just below); four keys over the width
-key    k2     8   226 111 44 text=BAND tap=screen:BAND hold=band.stack
-# (owner 2026-12-18) the MODE key shows the mode in use and opens the MODE sheet (as everywhere)
-key    k3     125 226 111 44 text= bind=mode tap=sheet:MODE
-key    k4     242 226 111 44 text="M<>S" tap=vfo.swap hold=vfo.copy style=ctx
-key    k5     359 226 111 44 text=XVTR tap=screen:XVTR
+label  utc    4   0   90  22 bind=utc fg=dim font=small
+label  vin    250 0   70  22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  txpwr  322 0   60  22 bind=txpwr fg=dim align=r font=small
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+freq   f      8   22  324 52 bind=freq.main style=groups tap=sheet:BAND hold=freq.entry
+key    mode   336 26  64  44 text= bind=mode bg=sel bd=none style=chip tap=sheet:MODE
+key    fil    404 26  64  44 text= bind=filter.w bg=sel bd=none style=chip tap=sheet:FILTER
+meter  m      8   78  120 48 style=stack hold=meter.next
+label  tx     130 80  62  44 bind=tx tap=tx hold=tune font=label
+key    agc    198 80  64  44 text= bind=agc.v bg=sel bd=none style=chip tap=agc.next hold=agc.off
+key    pamp   268 80  64  44 text= bind=pamp.v on=pamp bg=sel bd=none style=chip tap=pre hold=att
+key    swap   338 80  64  44 text="M<>S" bg=sel bd=none style=chip tap=vfo.swap hold=vfo.copy font=label
+key    xvtr   408 80  64  44 text=XVTR bg=sel bd=none style=chip tap=screen:XVTR font=label
+# SUB (values only, dim): its frequency (tap = swap) and its mode / filter
+sep    s2     0   130 480 1
+freq   fs     8   134 300 30 bind=freq.sub font=dig_m align=l fg=dim tap=vfo.swap
+label  ms     312 134 160 16 bind=mode.sub fg=dim align=r font=small
+label  ns     312 150 160 14 text="no dual receive yet" fg=dim align=r font=small
+label  vfo    8   166 200 13 bind=rds:0 fg=accent font=small
+label  msg    208 166 264 13 bind=rds:1 fg=accent align=r font=small
+scope  sc     0   180 480 78 spec=34
+label  t0     2   258 90  14 bind=scope.tick:0 fg=dim font=small
+label  t1     75  258 90  14 bind=scope.tick:1 fg=dim align=c font=small
+label  t2     195 258 90  14 bind=scope.tick:2 fg=accent align=c font=small
+label  t3     315 258 90  14 bind=scope.tick:3 fg=dim align=c font=small
+label  t4     388 258 90  14 bind=scope.tick:4 fg=dim align=r font=small
