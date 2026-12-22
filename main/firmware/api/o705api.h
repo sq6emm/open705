@@ -295,7 +295,7 @@ struct o705_tx_state   { uint8_t state; uint8_t reason; uint8_t ban; uint8_t fla
 /* o705_tx_state.flags (v19, was rsv = 0): warnings about the TX frequency (while ON: the keyed one, else the tuned one) - NEVER a refusal
  * (owner 2026-12-14: transmit unlocked at any frequency the radio tunes; 20261218v29: except the aviation band 108-137 MHz while txair=0 -
  * refused with O705_TXR_BAND, see o705_tx_freq_class below) */
-#define O705_TXF_OUTBAND 0x01u      /* outside the RT-core's table of standard amateur bands (IARU Region 1 + Poland, o705_hamb below) */
+#define O705_TXF_OUTBAND 0x01u      /* outside the RT-core's table of standard amateur bands of the chosen region (key region: IARU R1 + Poland default, R2, R3; o705_hamb below) */
 #define O705_TXF_NOLPF   0x02u      /* below 1.8 MHz: the radio has no transmit low-pass there (SM p.95) */
 #define O705_TXF_PMR     0x04u      /* 20261218: a PMR446 channel (446.000 .. 446.200 MHz), keyed only with txpmr=1 (O705_TXR_BAND otherwise: the ONE refusal by
                                      * frequency, docs/PMR.md - licence-free PMR446 is for type-approved handhelds only), the power capped at 5 % */
@@ -532,13 +532,34 @@ _Static_assert(sizeof(struct o705_time) == 8, "o705_time");
 #define O705_TXC_HAM     0          /* TX allowed, inside a standard amateur band */
 #define O705_TXC_OUTSIDE 1          /* TX allowed outside the amateur bands (warned: O705_TXF_OUTBAND) */
 #define O705_TXC_NONE    2          /* TX not possible there: the aviation band while locked, no transmit filter path (200..390 MHz), or outside the radio's range */
-static const struct { uint32_t lo, hi; const char *name; } o705_hamb[] = {
+/* 20261222v93 (owner): the band plan is a choice - region 1 (IARU Region 1 + Poland: THE table above, unchanged, the default), 2 (IARU Region 2)
+ * or 3 (IARU Region 3), stored key `region` (MENU > Receiver > Band plan). Sources and every edge: docs/BANDPLANS.md. The class rule and the hard limits
+ * (airband, no transmit filter, the IF notch, the range) do not depend on it - only the warning (O705_TXC_HAM or O705_TXC_OUTSIDE). */
+struct o705_hband { uint32_t lo, hi; const char *name; };
+static const struct o705_hband o705_hamb[] = {
     { 472000u, 479000u, "630m" }, { 1810000u, 2000000u, "160m" }, { 3500000u, 3800000u, "80m" }, { 5351500u, 5366500u, "60m" },
     { 7000000u, 7200000u, "40m" }, { 10100000u, 10150000u, "30m" }, { 14000000u, 14350000u, "20m" }, { 18068000u, 18168000u, "17m" },
     { 21000000u, 21450000u, "15m" }, { 24890000u, 24990000u, "12m" }, { 28000000u, 29700000u, "10m" }, { 50000000u, 52000000u, "6m" },
     { 70000000u, 70300000u, "4m" }, { 144000000u, 146000000u, "2m" }, { 430000000u, 440000000u, "70cm" } };
-static inline int o705_ham_of(uint32_t hz)  /* index in o705_hamb, -1 = outside every standard band */
-{ for (unsigned i = 0; i < sizeof o705_hamb / sizeof o705_hamb[0]; i++) if (hz >= o705_hamb[i].lo && hz <= o705_hamb[i].hi) return (int)i; return -1; }
+static const struct o705_hband o705_hamb_r2[] = {      /* IARU Region 2 (the Americas); no 4 m (70 MHz) allocation */
+    { 472000u, 479000u, "630m" }, { 1800000u, 2000000u, "160m" }, { 3500000u, 4000000u, "80m" }, { 5351500u, 5366500u, "60m" },
+    { 7000000u, 7300000u, "40m" }, { 10100000u, 10150000u, "30m" }, { 14000000u, 14350000u, "20m" }, { 18068000u, 18168000u, "17m" },
+    { 21000000u, 21450000u, "15m" }, { 24890000u, 24990000u, "12m" }, { 28000000u, 29700000u, "10m" }, { 50000000u, 54000000u, "6m" },
+    { 144000000u, 148000000u, "2m" }, { 420000000u, 450000000u, "70cm" } };
+static const struct o705_hband o705_hamb_r3[] = {      /* IARU Region 3 (Asia, Oceania); no 4 m (70 MHz) allocation */
+    { 472000u, 479000u, "630m" }, { 1800000u, 2000000u, "160m" }, { 3500000u, 3900000u, "80m" }, { 5351500u, 5366500u, "60m" },
+    { 7000000u, 7200000u, "40m" }, { 10100000u, 10150000u, "30m" }, { 14000000u, 14350000u, "20m" }, { 18068000u, 18168000u, "17m" },
+    { 21000000u, 21450000u, "15m" }, { 24890000u, 24990000u, "12m" }, { 28000000u, 29700000u, "10m" }, { 50000000u, 54000000u, "6m" },
+    { 144000000u, 148000000u, "2m" }, { 430000000u, 440000000u, "70cm" } };
+static inline const struct o705_hband *o705_hamtab(int region, unsigned *n)   /* the band table of a region (anything but 2 / 3 = region 1) */
+{
+    if (region == 2) { *n = sizeof o705_hamb_r2 / sizeof o705_hamb_r2[0]; return o705_hamb_r2; }
+    if (region == 3) { *n = sizeof o705_hamb_r3 / sizeof o705_hamb_r3[0]; return o705_hamb_r3; }
+    *n = sizeof o705_hamb / sizeof o705_hamb[0]; return o705_hamb;
+}
+static inline int o705_ham_of_r(uint32_t hz, int region)  /* index in o705_hamtab(region), -1 = outside every standard band of that region */
+{ unsigned n; const struct o705_hband *t = o705_hamtab(region, &n); for (unsigned i = 0; i < n; i++) if (hz >= t[i].lo && hz <= t[i].hi) return (int)i; return -1; }
+static inline int o705_ham_of(uint32_t hz) { return o705_ham_of_r(hz, 1); }   /* index in o705_hamb (region 1), -1 = outside every standard band */
 static inline int o705_air_of(uint32_t hz) { return hz >= O705_AIR_LO_HZ && hz <= O705_AIR_HI_HZ; }
 static inline int o705_notxf_of(uint32_t hz)   /* 20261219: no transmit filter path; 20261221: also the IF notch 37 .. 50 MHz */
 { return (hz > O705_NOTXF_LO_HZ && hz < O705_NOTXF_HI_HZ) || (hz >= O705_NOTXF_IF_LO_HZ && hz < O705_NOTXF_IF_HI_HZ); }
@@ -567,11 +588,12 @@ static inline uint32_t o705_rx_clamp(int64_t v)   /* the nearest receivable freq
     if (v > (int64_t)O705_RX_GAP_LO_HZ && v < (int64_t)O705_RX_GAP_HI_HZ) return v < 300000000 ? O705_RX_GAP_LO_HZ : O705_RX_GAP_HI_HZ;
     return (uint32_t)v;
 }
-static inline int o705_tx_freq_class(uint32_t hz, int air_unlocked)   /* O705_TXC_*; air_unlocked = the key txair */
+static inline int o705_tx_freq_class_r(uint32_t hz, int air_unlocked, int region)   /* O705_TXC_*; air_unlocked = the key txair, region = the key region (1..3) */
 {
     if (hz < 30000u || hz > 470000000u || o705_notxf_of(hz) || (!air_unlocked && o705_air_of(hz))) return O705_TXC_NONE;
-    return o705_ham_of(hz) >= 0 ? O705_TXC_HAM : O705_TXC_OUTSIDE;
+    return o705_ham_of_r(hz, region) >= 0 ? O705_TXC_HAM : O705_TXC_OUTSIDE;
 }
+static inline int o705_tx_freq_class(uint32_t hz, int air_unlocked) { return o705_tx_freq_class_r(hz, air_unlocked, 1); }   /* (region 1: as before v93) */
 /* ---- 20261218 (API 0.9 addition: APRS / D-PRS; generic for FreeDV and any CPU-made transmit signal): the TRANSMIT SAMPLE STREAM (docs/API.md 22).
  * STREAM_OPEN { kind O705_STREAM_TX_AUDIO, ring_id O705_RING_TXA, format O705_TXA_FMT_*, rate 8000 | 12000 | 16000 | 24000 | 48000 }
  * (EINVAL otherwise; ESTATE while keyed): the ring at O705_TXA_AREA is reset (head = tail = eos = 0) and, until STREAM_CLOSE(O705_RING_TXA),

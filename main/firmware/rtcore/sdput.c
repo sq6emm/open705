@@ -1,5 +1,5 @@
-/* open705 product firmware - `sd ...` on the USB service console: files PC -> SD card at USB speed (20261221v89, owner: "optymalizacja
- * predkosci zapisu i odczytu karty"). The 1.06 GB APRS map pack took ~5 h through the bootloader's `sd put` (4 KiB chunks, stop-and-wait);
+/* open705 product firmware - `sd ...` on the USB service console: files PC -> SD card at USB speed (20261221v89, owner request: optimise
+ * the card's write and read speed). The 1.06 GB APRS map pack took ~5 h through the bootloader's `sd put` (4 KiB chunks, stop-and-wait);
  * here the transfer is streamed and runs inside the main loop (the radio keeps working, slices of SP_SLICE_MS).
  *
  *   sd info                                    card, SD clock / bus, the open read file's fast-seek map

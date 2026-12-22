@@ -499,13 +499,16 @@ What the model says about the causes (dsp/tools/txcheck.py, 23Q and 23S):
 - ONE table of standard bands in `main/firmware/rtcore/tx.c` hamb[] (IARU Region 1 + Poland): 472-479 kHz, 1810-2000, 3500-3800,
   5351.5-5366.5, 7000-7200, 10100-10150, 14000-14350, 18068-18168, 21000-21450, 24890-24990, 28000-29700 kHz, 50-52 MHz,
   70.0-70.3 MHz (was 70.5), 144-146 MHz, 430-440 MHz.
-- Outside it (any key: PTT, mic PTT, CW break-in, TUNE, console): log `tx: WARNING <Hz>: OUTSIDE the standard bands (TX POZA
-  PASMEM) - transmitting (no block)`, EV_TX_STATE.flags bit 0 (O705_TXF_OUTBAND, the former rsv byte), `tx status` "band OUTSIDE
-  the standard bands", "band warning: ...", "keyed outside the standard bands N times (last <Hz>)", the console `tx tune|key`
-  answer ", WARNING: ...". The application: message "TX POZA PASMEM" at the key, the info line shows it all the time while ON,
-  the TX label reads "TX!" / "TUNE!", MENU > Transmit "ON (...) - TX POZA PASMEM".
-- Below 1.8 MHz additionally flags bit 1 (O705_TXF_NOLPF) and "no LPF (brak filtra LPF)" (5.2: the radio has no transmit
-  low-pass there; 630 m inside the table gets the note too, the application says "TX ponizej 1.8 MHz: brak filtra LPF").
+- 20261222v93: the table is chosen by the stored key `region` (MENU > Receiver > Band plan): 1 = this table (IARU R1 + Poland, default),
+  2 = IARU R2, 3 = IARU R3 - every edge and source in `docs/BANDPLANS.md`. Everything below follows the chosen region, "R1" = the default.
+- Outside it (any key: PTT, mic PTT, CW break-in, TUNE, console): log `tx: WARNING <Hz>: outside the IARU R1 amateur bands
+  - transmitting (no block)`, EV_TX_STATE.flags bit 0 (O705_TXF_OUTBAND, the former rsv byte), `tx status` "band outside
+  the IARU R1 amateur bands", "band warning: ...", "keyed outside the amateur bands N times (last <Hz>)", the console `tx tune|key`
+  answer ", WARNING: ...". The application: message "TX outside the IARU R1 amateur bands" at the key, the info line shows it all the time
+  while ON, the TX label reads "TX!" / "TUNE!", MENU > Transmit "ON (...) - TX outside the IARU R1 amateur bands". (v19 .. v92 said
+  "OUTSIDE the standard bands" plus a Polish suffix; English only since 2026-12-22.)
+- Below 1.8 MHz additionally flags bit 1 (O705_TXF_NOLPF) and "no LPF" (5.2: the radio has no transmit
+  low-pass there; 630 m inside the table gets the note too, the application says "TX <1.8 MHz: no LPF, 2nd harm. about -9 dBc").
 - Every frequency still gets a stock band-table row (rows from 30 kHz, `band_of`), i.e. the relays / LPF / D/A group of the
   nearest lower row; outside the bands that is untested territory (harmonics, PA match): Siglent + dummy load first.
 - 5.4 item 1 (the 630 m cap) is superseded by this decision.

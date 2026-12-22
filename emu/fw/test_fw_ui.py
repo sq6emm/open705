@@ -464,6 +464,29 @@ def t_freq_txcolour():
 
 
 @test
+def t_freq_region():
+    """20261222v93 (owner): the main frequency's colour follows the chosen band plan (rad_tx_reg 1 = IARU R1 default, 2, 3; MENU > Receiver >
+    Band plan): DAY theme; 146.5 MHz FM: orange (outside) in R1, normal in R2 and R3; 7.25 MHz: orange in R1 and R3, normal in R2; 425 MHz FM:
+    orange in R1 and R3, normal in R2; 70.2 MHz: normal in R1, orange in R2 and R3; 14.074 normal in all three; 118.1 MHz AM (locked) grey in all"""
+    s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
+    s.m.call("ui_theme_set", 0); s.run_for(0.5)
+    normal, warn, off = ("#E8EEF4", "#FFB224"), "#FF7A00", "#808080"
+    def at(reg, hz, mode):
+        s.m.uc.mem_write(s.syms["rad_tx_reg"], struct.pack("<i", reg))
+        U.safe_call(s, "rad_mode_set", mode); U.safe_call(s, "rad_set_freq", hz); s.run_for(0.8)
+        return dominant(s)
+    # (hz, mode, colour in R1, R2, R3): n normal, w warning, o off
+    for hz, mode, want in ((146500000, 7, "wnn"), (7250000, 1, "wnw"), (425000000, 7, "wnw"), (70200000, 1, "nww"), (14074000, 1, "nnn"), (118100000, 6, "ooo")):
+        for reg in (1, 2, 3):
+            c = at(reg, hz, mode); w = want[reg - 1]
+            good = (any(near(c, n) for n in normal) and not near(c, warn) and not near(c, off)) if w == "n" else near(c, warn) if w == "w" else near(c, off)
+            ok(good, "R%d %d Hz: %s, want %s" % (reg, hz, c, {"n": normal, "w": warn, "o": off}[w]), bad)
+    s.m.uc.mem_write(s.syms["rad_tx_reg"], struct.pack("<i", 1))
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, res=res, emu_s=round(s.m.t() - t0, 1))
+
+
+@test
 def t_kbd():
     """20261216v04: the on-screen keyboard (KBD.LAY) of every MENU text field, by touch. MENU > WLAN, Mode station:
     SSID opens the keyboard (title, "0/32", the letters page, SHIFT 123 CLR); "Ham-Shack 5" typed (SHIFT = one capital, 123 for the

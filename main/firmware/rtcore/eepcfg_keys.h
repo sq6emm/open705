@@ -33,7 +33,7 @@
     K("bt", "Bt") K("btname", "Bn") K("btpin", "Bi") K("btctrl", "Bc") K("btptt", "Bp") \
     K("bthsauto", "Ha") K("bthsaf", "Hf") K("bthslvl", "Hl") K("bthsmic", "Hc") K("bthsptt", "Hp") K("bthstot", "Ht") K("bthsidle", "Hi") \
     K("timesrc", "Ts") K("gpson", "Gp") K("ntpsrv", "Ns") K("mycall", "Mc") K("mygrid", "Mr") K("pskrep", "Pr") K("wsprnet", "Wn") \
-    K("sendout", "Zo") K("sendin", "Zi") K("txdelayhf", "Zh") K("txdelay50", "Z5") K("txdelay144", "Z1") K("txdelay430", "Z4") K("txair", "Zx") \
+    K("sendout", "Zo") K("sendin", "Zi") K("txdelayhf", "Zh") K("txdelay50", "Z5") K("txdelay144", "Z1") K("txdelay430", "Z4") K("txair", "Zx") K("region", "Zg") \
     K("aprs", "Pa") K("aprstx", "Pt") K("aprscall", "Pc") K("aprssym", "Py") K("aprscmt", "Pm") K("aprspath", "Ph") K("aprsint", "Pi") \
     K("aprspos", "Po") K("aprslat", "Pl") K("aprslon", "Pn") K("aprsfreq", "Pf") K("dprs", "Dp") K("dprsr1", "Dq") K("dprsr2", "Dr") \
     K("pmrch", "Qc") K("pmrtones", "Qt") K("pmrsql", "Qs") K("dgq65", "Gq") \
@@ -49,7 +49,7 @@
     D("smeterdbm", "0") D("rows3d", "64") D("depth3d", "70") D("amp3d", "50") \
     D("xvtr1", "v2,XVTR1,0,0,0,0,0") D("xvtr2", "v2,XVTR2,0,0,0,0,0") D("xvtr3", "v2,XVTR3,0,0,0,0,0") D("xvtr4", "v2,XVTR4,0,0,0,0,0") \
     D("txpower", "10") D("cwbkin", "0") D("splitofs", "0") D("fmtmode", "0") D("fmtone", "885") D("fmdcs", "023") D("fmdcsp", "n") \
-    D("cfgver", "1")
+    D("region", "1") D("cfgver", "1")
 
 /* 4. a band stack rstk<N> = "<pos>;<r0>;<r1>;<r2>": a register equal to the band's built-in one is stored empty ("0;7074000D1;;"), a stack that is
  *    the built-in one entirely is not stored. The built-in registers (app/radio.c stack_init: rad_bands[N].def / .mode FIL2, stk_data USB-D FIL1,

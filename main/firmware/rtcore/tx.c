@@ -176,12 +176,14 @@ enum { KB_PTT = 0, KB_MIC = 1, KB_BKIN = 2, KB_EXT = 3, KB_BT = 4, KB_SEND = 5 }
 
 /* v19 (owner decision 2026-12-14): transmit is unlocked at ANY frequency the radio tunes. This is the ONE table of the standard
  * amateur bands (IARU Region 1 + Poland); outside it a transmission is only WARNED about (EV_TX_STATE flags O705_TXF_OUTBAND, the
- * log, `tx status`, the application's "TX POZA PASMEM"), never refused. (v17 and before: TX only inside, the armed band, 630 m capped
+ * log, `tx status`, the application's "TX outside the IARU R<n> amateur bands"), never refused. (v17 and before: TX only inside, the armed band, 630 m capped
  * to 25 % - all gone.) */
 /* 20261218v29 (owner 2026-12-18): ONE exception - the aviation band 108..137 MHz is blocked (ready(): O705_TXR_BAND, every source)
  * unless the stored key txair=1 (MENU > Receiver > Airband TX). */
-#define hamb o705_hamb                       /* 20261218v29: the table moved to api/o705api.h (one table for the gate and the application's colours) */
-static int ham_of(uint32_t hz) { return o705_ham_of(hz); }
+/* 20261222v93 (owner): the band plan is the stored key region (1 = IARU R1 + Poland, the default and the table of v19, 2, 3; docs/BANDPLANS.md) */
+static uint8_t tx_reg = 1;                   /* the key region, loaded by tx_send_load (an absent key = 1) */
+static int ham_of(uint32_t hz) { return o705_ham_of_r(hz, tx_reg); }
+static const struct o705_hband *ham_tab(void) { unsigned n; return o705_hamtab(tx_reg, &n); }   /* (ham_of's index is in it) */
 /* 20261218 (PMR446, docs/PMR.md; the coordinator's legal rule): PMR446 (16 channels 446.00625 .. 446.19375 MHz, 12.5 kHz) is licence-free
  * in the EU only for type-approved handhelds with an integral antenna and <= 0.5 W ERP - this radio is neither. So 446.000 .. 446.200 MHz
  * is the ONE frequency range the RT-core refuses (O705_TXR_BAND, every source: ARM and every key-up through ready() - PTT of the screen /
@@ -209,8 +211,11 @@ static uint32_t txt_w61(void) { return 0x61000000u | (txt_kind == 1 ? (uint32_t)
 static uint32_t txt_w00(void) { return txt_kind == 1 ? 0x00100000u : txt_kind >= 2 ? 0x00080000u : 0u; }
 static unsigned txflags(uint32_t hz) { return (pmr_hz(hz) ? O705_TXF_PMR : 0u) | (ham_of(hz) < 0 ? O705_TXF_OUTBAND : 0u) | (hz < TXLPF_HZ_MIN ? O705_TXF_NOLPF : 0u); }
 static const char *txwarn(unsigned f)   /* the warning text of txflags() ("" inside a standard band) */
-{ if (f & O705_TXF_PMR) return "PMR446 (txpmr=1): power capped at 0.5 W - NOT legal with this radio in the EU";
-  return !(f & O705_TXF_OUTBAND) ? ((f & O705_TXF_NOLPF) ? "below 1.8 MHz: no LPF (brak filtra LPF), 2nd harmonic about -9 dBc (630 m, measured): dummy load or an external LPF only" : "") : (f & O705_TXF_NOLPF) ? "OUTSIDE the standard bands (TX POZA PASMEM), below 1.8 MHz: no LPF (brak filtra LPF), 2nd harmonic about -9 dBc: dummy load or an external LPF only" : "OUTSIDE the standard bands (TX POZA PASMEM)"; }
+{ static char b[200];
+  if (f & O705_TXF_PMR) return "PMR446 (txpmr=1): power capped at 0.5 W - NOT legal with this radio in the EU";
+  if (!(f & O705_TXF_OUTBAND)) return (f & O705_TXF_NOLPF) ? "below 1.8 MHz: no LPF, 2nd harmonic about -9 dBc (630 m, measured): dummy load or an external LPF only" : "";
+  snprintf_(b, (int)sizeof b, "outside the IARU R%u amateur bands%s", (unsigned)tx_reg, (f & O705_TXF_NOLPF) ? ", below 1.8 MHz: no LPF, 2nd harmonic about -9 dBc: dummy load or an external LPF only" : "");
+  return b; }   /* (English only, owner 2026-12-22; v19 .. v92 had a Polish suffix and said "standard bands" for region 1) */
 
 enum { HW_IDLE = 0, HW_SETUP, HW_KEYED, HW_DROPPED };
 static struct {
@@ -1095,7 +1100,7 @@ static int ready(char *why, int cap)        /* the checks before arming and befo
 {
     int caps;
     if (!X.enable) { snprintf_(why, cap, "TX not enabled (MENU > Transmit > TX enable)"); return O705_TXR_BAN; }
-    if (o705_tx_freq_class(vfo_tx_hz(), S.air) == O705_TXC_NONE) {   /* 20261218v29 (owner): every source (ARM and every key-up) */
+    if (o705_tx_freq_class_r(vfo_tx_hz(), S.air, tx_reg) == O705_TXC_NONE) {   /* 20261218v29 (owner): every source (ARM and every key-up) */
         uint32_t f = vfo_tx_hz();
         if (o705_air_of(f)) snprintf_(why, cap, "TX blocked: aviation band 108-137 MHz - MENU > Receiver > Airband TX to unlock");
         else if (o705_notxf_if_of(f)) snprintf_(why, cap, "TX blocked: no TX filter for %u.%03u MHz (37-50 MHz: the drive filters notch the 38.85 MHz IF, SM p.91; 0 W measured at 40 / 45 MHz)", f / 1000000u, f / 1000u % 1000u);   /* 20261221 */
@@ -1850,10 +1855,10 @@ void tx_rx_note(uint16_t type, const uint8_t *p, int status)
 /* 20261218v29: the SEND jack's keys. Stored (block S, checked by tx_send_check, then tx_send_load): sendout 0|1 (default 1), sendin 0|1
  * (default 1), txdelayhf / txdelay50 / txdelay144 / txdelay430 = 0 (OFF, default), 10, 15, 20, 25, 30 ms. RAM only (tx_setting): txdelayx
  * = 0 or 10..500 ms, the active transverter profile's TX delay (the application sets it; 0 = none), used in place of the band's when set */
-static const char *const send_keys[7] = { "sendout", "sendin", "txdelayhf", "txdelay50", "txdelay144", "txdelay430", "txair" };   /* (+ txair: the aviation band unlock) */
+static const char *const send_keys[8] = { "sendout", "sendin", "txdelayhf", "txdelay50", "txdelay144", "txdelay430", "txair", "region" };   /* (+ txair: the aviation band unlock; + region 1..3: the band plan of the out-of-band warning, 20261222v93) */
 static int send_key(const char *kv, const char **v)    /* index in send_keys (v -> the value after '=', or "" for a bare key), -1 = none */
 {
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         int n = (int)strlen(send_keys[i]);
         if (!strncmp(kv, send_keys[i], (size_t)n) && (kv[n] == '=' || !kv[n])) { *v = kv[n] ? kv + n + 1 : kv + n; return i; }
     }
@@ -1864,6 +1869,7 @@ static int send_val(int i, const char *v)               /* the value of key i, -
     int x = 0, n = 0;
     for (; *v; v++, n++) { if (*v < '0' || *v > '9' || n > 3) return -1; x = x * 10 + (*v - '0'); }
     if (!n) return -1;
+    if (i == 7) return x >= 1 && x <= 3 ? x : -1;
     if (i < 2 || i == 6) return x <= 1 ? x : -1;
     return (x == 0 || (x >= 10 && x <= 30 && x % 5 == 0)) ? x : -1;
 }
@@ -1875,14 +1881,17 @@ int tx_send_check(const char *kv)
 }
 void tx_send_load(void)
 {
-    for (int i = 0; i < 7; i++) {
+    uint8_t reg0 = tx_reg;
+    for (int i = 0; i < 8; i++) {
         struct o705_setting s; int n = (int)strlen(send_keys[i]), x;
         memset(&s, 0, sizeof s); memcpy(s.kv, send_keys[i], (size_t)n);
         x = eepcfg_get(&s) == O705_OK && s.kv[n] == '=' ? send_val(i, s.kv + n + 1) : -1;
-        if (i == 0) S.out = (uint8_t)(x < 0 ? 1 : x); else if (i == 1) S.in = (uint8_t)(x < 0 ? 1 : x); else if (i == 6) S.air = (uint8_t)(x == 1); else S.d[i - 2] = (uint8_t)(x < 0 ? 0 : x);
+        if (i == 0) S.out = (uint8_t)(x < 0 ? 1 : x); else if (i == 1) S.in = (uint8_t)(x < 0 ? 1 : x); else if (i == 6) S.air = (uint8_t)(x == 1); else if (i == 7) tx_reg = (uint8_t)(x < 0 ? 1 : x); else S.d[i - 2] = (uint8_t)(x < 0 ? 0 : x);
     }
+    if (tx_reg != reg0 && X.hw != HW_KEYED) X.dirty = 1;      /* 20261222v93: the band plan changed - the warning flags of the tuned frequency are sent again */
     if (!S.out && S.pend) send_cancel("SEND output off");
     log_printf("tx: SEND jack: output %s, input %s, TX delay HF %u / 50 MHz %u / 144 MHz %u / 430 MHz %u ms; aviation band 108-137 MHz TX %s", S.out ? "on" : "off", S.in ? "on" : "off", S.d[0], S.d[1], S.d[2], S.d[3], S.air ? "UNLOCKED (txair=1)" : "blocked");
+    log_printf("tx: band plan: IARU region %u (warning only)", (unsigned)tx_reg);
 }
 int tx_setting(const char *kv, int put_, char *out, int cap)
 {
@@ -1890,7 +1899,7 @@ int tx_setting(const char *kv, int put_, char *out, int cap)
         const char *v; int i = send_key(kv, &v);
         if (i >= 0) {
             if (put_) return 0;
-            snprintf_(out, cap, "%s=%u", send_keys[i], i == 0 ? S.out : i == 1 ? S.in : i == 6 ? S.air : S.d[i - 2]);
+            snprintf_(out, cap, "%s=%u", send_keys[i], i == 0 ? S.out : i == 1 ? S.in : i == 6 ? S.air : i == 7 ? tx_reg : S.d[i - 2]);
             return 1;
         }
         if (!strncmp(kv, "txdelayx", 8) && (kv[8] == '=' || !kv[8])) {
@@ -2350,7 +2359,7 @@ static int con_arm(uint8_t mode)
 {
     struct o705_tx_arm a; int d = 0, b = ham_of(vfo_tx_hz()), st;
     memset(&a, 0, sizeof a);
-    a.band_lo_hz = b >= 0 ? hamb[b].lo : vfo_tx_hz(); a.band_hi_hz = b >= 0 ? hamb[b].hi : vfo_tx_hz(); a.power_max_pct = K.pct; a.mode = mode;
+    a.band_lo_hz = b >= 0 ? ham_tab()[b].lo : vfo_tx_hz(); a.band_hi_hz = b >= 0 ? ham_tab()[b].hi : vfo_tx_hz(); a.power_max_pct = K.pct; a.mode = mode;
     st = tx_command(O705_MSG_TX_ARM, (const uint8_t *)&a, sizeof a, &d);
     K.last_st = (uint32_t)st; K.last_detail = (uint32_t)d;
     return st == O705_OK ? 0 : (d ? d : 0x100 + st);
@@ -2438,9 +2447,9 @@ int tx_console(const char *arg, char *o, int cap)
         uint32_t hz = 0; const char *q = p; int c;
         while (*q >= '0' && *q <= '9' && hz < 429496729u) hz = hz * 10u + (uint32_t)(*q++ - '0');
         if (q == p || *q) return snprintf_(o, cap, "tx: usage: tx class <Hz>");
-        c = o705_tx_freq_class(hz, S.air);
+        c = o705_tx_freq_class_r(hz, S.air, tx_reg);
         return snprintf_(o, cap, "tx: class %d at %u Hz: %s%s%s", c, hz, c == O705_TXC_HAM ? "TX allowed (amateur band " : c == O705_TXC_OUTSIDE ? "TX allowed outside the amateur bands (warning)" : o705_air_of(hz) ? "TX blocked (aviation band, txair=0)" : o705_notxf_if_of(hz) ? "TX blocked (no TX filter: the IF notch 37-50 MHz)" : o705_notxf_of(hz) ? "TX blocked (no TX filter path 200-390 MHz)" : "TX not possible (outside the radio's range)",
-                         c == O705_TXC_HAM ? hamb[ham_of(hz)].name : "", c == O705_TXC_HAM ? ")" : "");
+                         c == O705_TXC_HAM ? ham_tab()[ham_of(hz)].name : "", c == O705_TXC_HAM ? ")" : "");
     }
     if (!strcmp(w, "enable")) {
         char t[16]; int r;
@@ -2669,11 +2678,11 @@ int tx_describe(char *o, int cap)
     int b = ham_of(X.st == 2 ? X.hz : vfo_tx_hz()); unsigned f = txflags(X.st == 2 ? X.hz : vfo_tx_hz());
     int n = snprintf_(o, cap, "tx: %s, enable %u, hw %u, %u Hz band %s (TX at any frequency: outside = warning only), power %u %%, mode %02x, time-out %u s, keys %u refused %u drops %u, "
                      "last reason %u (%s); POCV %u DRIV %u; FORL %u REFL %u IDL %u VDL %u THML %u; last word 00 %08x",
-                     X.st == 2 ? "ON" : X.st == 1 ? "ARMED" : "off", X.enable, X.hw, X.st == 2 ? X.hz : vfo_tx_hz(), b >= 0 ? hamb[b].name : "OUTSIDE the standard bands", X.pct, X.mode, X.timeout_s,
+                     X.st == 2 ? "ON" : X.st == 1 ? "ARMED" : "off", X.enable, X.hw, X.st == 2 ? X.hz : vfo_tx_hz(), b >= 0 ? ham_tab()[b].name : tx_reg == 2 ? "outside the IARU R2 amateur bands" : tx_reg == 3 ? "outside the IARU R3 amateur bands" : "outside the IARU R1 amateur bands", X.pct, X.mode, X.timeout_s,
                      X.keys, X.refused, X.drops, X.reason, X.why[0] ? X.why : "-", X.dac[DM][CH_POCV], X.dac[DM][CH_DRIV],
                      X.forl, X.refl, X.idl, X.vdl, X.thml, tx_w00_last);
     if (n > 0 && n < cap)                                          /* v19: the out-of-band warning and its log */
-        n += snprintf_(o + n, cap - n, "\ntx: band warning: %s; keyed outside the standard bands %u times", f ? txwarn(f) : "none (inside a standard band)", X.oob_keys);
+        n += snprintf_(o + n, cap - n, "\ntx: band warning: %s; keyed outside the amateur bands %u times", f ? txwarn(f) : "none (inside a standard band)", X.oob_keys);
     if (n > 0 && n < cap && X.oob_keys) n += snprintf_(o + n, cap - n, " (last %u Hz)", X.oob_hz);
     if (n > 0 && n < cap)
         n += snprintf_(o + n, cap - n, "\ntx: words rx %08x tx %08x / %08x 58 %08x, keyed by %s, CW keys %u (%u by the timer) break-in %ums (%u overs, delay %u us), mic PTT %s%s (%u)",

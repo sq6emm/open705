@@ -168,7 +168,8 @@ Not verified: ICOM's J firmware never ran in our emulator with a package A; the 
 - **Product firmware (`main/firmware`): reads no region.** No use of the diode matrix, of EEPROM 0x3FC81 or of any
   destination value; the only reader of the matrix is the diagnostics test `main/diag/t_sub.c` (prints 3 bytes)
   and our sub-CPU firmware, which scans it and reports it (`sub/subfw/board.c matrix_scan`). **[V]** (grep).
-- TX: transmits at every frequency; the single table `o705_hamb` (IARU Region 1 + Poland) only produces the
+- TX: transmits at every frequency; the table `o705_hamb` (IARU Region 1 + Poland; since 20261222v93 the operator can choose IARU R2 or R3
+  instead, MENU > Receiver > Band plan, `docs/BANDPLANS.md` - that is the amateur band plan, not the ICOM firmware region E / J) only produces the
   out-of-band warning (`docs/TX_OWN.md` 7.4). On a Japanese radio that table is wrong in both directions (for
   example 4 m and 60 m count as "in band" and 52-54 MHz as outside **[I]**); a J release needs a JA table chosen
   by a setting or by the matrix. Exact JA edges were not researched here.

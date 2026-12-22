@@ -500,7 +500,7 @@ def t_ptt_nofilter():
     t0 = s.m.t(); s.m.run(until=lambda: T.sctxs(s) or s.m.t() - t0 > 1.0, chunk=20000, max_seconds=600)
     s.run_for(0.2)
     ok(r == FB and T.sctxs(s), "26.965 MHz: 1C 00 01 %s, SCTXS %s (%s)" % (r.hex(), T.sctxs(s), T.tx_lines(s)[-4:]), bad)
-    ok("tx: WARNING 26965000 Hz: OUTSIDE the standard bands" in s.ram_log(), "26.965 MHz: no out-of-band warning: %s" % T.tx_lines(s)[-4:], bad)
+    ok("tx: WARNING 26965000 Hz: outside the IARU R1 amateur bands" in s.ram_log(), "26.965 MHz: no out-of-band warning: %s" % T.tx_lines(s)[-4:], bad)
     r = q(s, a1, civ(0x1C, 0x00, 0x00), 0.5); s.run_for(1.0)
     ok(r == FB and not T.sctxs(s), "1C 00 00: %s" % r.hex(), bad)
     ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)

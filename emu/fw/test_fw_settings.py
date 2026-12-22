@@ -483,6 +483,45 @@ def t_send_keys():
     return dict(passed=not bad, bad=bad)
 
 
+@test
+def t_region_key():
+    """20261222v93 (owner): the band plan of the out-of-band TX warning, MENU > Receiver > Band plan: stored key region = 1 (IARU R1, the
+    default) | 2 | 3, short code Zg. GET before any PUT = region=1; a bad value (0, 4, empty, text) ERANGE and nothing written; region=2 stored
+    (the stored payload carries "Zg=2"); a "reboot" gives region=2 back; region=1 PUT again: the key is NOT in the stored text (the default
+    is omitted), a "reboot" = region=1; an old text without the key = region=1; the long form "region=3" (an older image) is read"""
+    s = new(); bad = []; pair = s.pair
+    ok(get(s, "region") == "region=1", "default: %s" % get(s, "region"), bad)
+    n = len(pair.txn)
+    for kv in ("region=0", "region=4", "region=", "region=x", "region=22", "region=-1"):
+        ok(put(s, kv)[0] == F.ERANGE, "%s: want ERANGE" % kv, bad)
+    ok(len(pair.txn) == n, "a refused value was written", bad)
+    ok(put(s, "region=2")[0] == F.OK, "PUT region=2", bad)
+    h, text = cur_copy(pair)
+    ok(h and "Zg=2" in h["raw"] and "region" not in h["raw"] and "region=2\n" in text, "stored payload %r" % (h and h["raw"][-80:]), bad)
+    s2 = new(halves=pair.halves_mem, card=s.card, run=0.6)
+    ok(get(s2, "region") == "region=2", "after the reboot: %s" % get(s2, "region"), bad)
+    ok(put(s2, "region=1")[0] == F.OK, "PUT region=1", bad)
+    h, text = cur_copy(s2.pair)
+    ok(h and "Zg" not in h["raw"] and "region" not in h["raw"], "region=1 is a default: not stored, payload %r" % (h and h["raw"][-80:]), bad)
+    s3 = new(halves=s2.pair.halves_mem, card=s2.card, run=0.6)
+    ok(get(s3, "region") == "region=1", "after the reboot (default): %s" % get(s3, "region"), bad)
+    ok(put(s3, "region=3")[0] == F.OK and get(s3, "region") == "region=3", "region=3", bad)
+    end(s, bad); end(s2, bad); end(s3, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_region_old_text():
+    """20261222v93: a stored text WITHOUT the key (every image before v93) = region 1; with the long key "region=3" (a mixed text) = region 3"""
+    bad = []
+    def th(text):
+        halves = E.default_image(); halves[1][0xF400:0xFC00] = copy_bytes(text, 7, 1); return halves
+    s = new(halves=th("cfgver=1\ntxair=0\naf=40\n")); ok(get(s, "region") == "region=1", "no key: %s" % get(s, "region"), bad); end(s, bad)
+    s = new(halves=th("cfgver=1\nregion=3\naf=40\n")); ok(get(s, "region") == "region=3", "long key: %s" % get(s, "region"), bad); end(s, bad)
+    s = new(halves=th("cfgver=1\nZg=2\naf=40\n")); ok(get(s, "region") == "region=2", "short code: %s" % get(s, "region"), bad); end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 MIC_KEYS = ("micssb", "micam", "micfm", "micbtssb", "micbtam", "micbtfm")
 
 

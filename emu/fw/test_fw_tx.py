@@ -1068,7 +1068,7 @@ def t_mic_split():
 def t_unlock():
     """v19 (owner 2026-12-14): transmit is unlocked at ANY frequency - outside the one table of standard bands (IARU R1 + Poland) only a
     warning. `tx tune 1` at power 100: 475 kHz (630 m, inside, below 1.8 MHz) keys with the POCV / DRIV of 100 % (the v17 25 % cap is
-    gone) and the note "no LPF"; 15.0 MHz and 1.0 MHz (outside) key with "WARNING ... OUTSIDE the standard bands (TX POZA PASMEM)"
+    gone) and the note "no LPF"; 15.0 MHz and 1.0 MHz (outside) key with "WARNING ... outside the IARU R1 amateur bands"
     (+ "no LPF" at 1.0 MHz) on the console, in the log and in `tx status` (count, last frequency), EV_TX_STATE ON with flags 1 / 3;
     14.1 MHz (inside) keys without a warning, flags 0; the 4 m edge 70.3 MHz: 70.25 inside, 70.4 outside (flags of the ARMED / off
     state follow SET_FREQ)"""
@@ -1092,12 +1092,12 @@ def t_unlock():
     r630 = tune(475000)
     r630q = tune(475000, 25)
     ok(r630["keyed"] and r630["v"] and r630q["v"] and r630["v"][0] > r630q["v"][0], "475 kHz power 100 %% keyed with POCV / DRIV %s > 25 %% %s (no cap)" % (r630["v"], r630q["v"]), bad)
-    ok("capped" not in r630["t"] + r630["on"] and "no LPF" in r630["warn"] and "OUTSIDE" not in r630["warn"] and r630["fl"] and all(f == 2 for f in r630["fl"]), "475 kHz: note %r, console %r, flags %s" % (r630["warn"], r630["t"][-160:], r630["fl"]), bad)
+    ok("capped" not in r630["t"] + r630["on"] and "no LPF" in r630["warn"] and "outside" not in r630["warn"] and r630["fl"] and all(f == 2 for f in r630["fl"]), "475 kHz: note %r, console %r, flags %s" % (r630["warn"], r630["t"][-160:], r630["fl"]), bad)
     r15 = tune(15000000)
-    ok(r15["keyed"] and "OUTSIDE the standard bands (TX POZA PASMEM)" in r15["warn"] and "no LPF" not in r15["warn"] and "WARNING: OUTSIDE" in r15["t"], "15.0 MHz: keyed %s, log %r, console %r" % (r15["keyed"], r15["warn"], r15["t"][-200:]), bad)
-    ok(r15["fl"] and all(f == 1 for f in r15["fl"]) and "band OUTSIDE the standard bands" in r15["st"] and re.search(r"keyed outside the standard bands 1 times \(last 15000000 Hz\)", r15["st"]), "15.0 MHz: flags %s, tx status %r" % (r15["fl"], r15["st"][:600]), bad)
+    ok(r15["keyed"] and "outside the IARU R1 amateur bands" in r15["warn"] and "no LPF" not in r15["warn"] and "WARNING: outside the IARU R1 amateur bands" in r15["t"] and "POZA" not in r15["t"], "15.0 MHz: keyed %s, log %r, console %r" % (r15["keyed"], r15["warn"], r15["t"][-200:]), bad)
+    ok(r15["fl"] and all(f == 1 for f in r15["fl"]) and "band outside the IARU R1 amateur bands" in r15["st"] and re.search(r"keyed outside the amateur bands 1 times \(last 15000000 Hz\)", r15["st"]), "15.0 MHz: flags %s, tx status %r" % (r15["fl"], r15["st"][:600]), bad)
     r1 = tune(1000000)
-    ok(r1["keyed"] and "OUTSIDE the standard bands" in r1["warn"] and "no LPF" in r1["warn"] and r1["fl"] and all(f == 3 for f in r1["fl"]), "1.0 MHz: keyed %s, log %r, flags %s" % (r1["keyed"], r1["warn"], r1["fl"]), bad)
+    ok(r1["keyed"] and "outside the IARU R1 amateur bands" in r1["warn"] and "no LPF" in r1["warn"] and "brak" not in r1["warn"] and r1["fl"] and all(f == 3 for f in r1["fl"]), "1.0 MHz: keyed %s, log %r, flags %s" % (r1["keyed"], r1["warn"], r1["fl"]), bad)
     r14 = tune(HZ)
     ok(r14["keyed"] and not r14["warn"] and "WARNING" not in r14["t"] and r14["fl"] and all(f == 0 for f in r14["fl"]) and "band 20m" in r14["st"], "14.1 MHz: keyed %s, warning %r, flags %s" % (r14["keyed"], r14["warn"], r14["fl"]), bad)
     for hz, want in ((70250000, 0), (70400000, 1), (HZ, 0)):
@@ -1111,20 +1111,20 @@ def t_unlock():
 @test
 def t_app_outband():
     """v19: the application keys outside the standard bands too (no "outside the ham bands" refusal): the TX key at 15.0 MHz transmits,
-    rad_tx_flags = 1, rad_msg / the info line "TX POZA PASMEM", the TX label "TX!"; at 1.0 MHz "TX POZA PASMEM - brak filtra LPF";
+    rad_tx_flags = 1, rad_msg / the info line "TX outside the IARU R1 amateur bands", the TX label "TX!"; at 1.0 MHz "... - no LPF";
     at 14.1 MHz no warning"""
     import uirig as U
     s, p = session(); bad = []; b = s.board
     enable(p); s.run_for(0.3)
     U.key(s, U.K_MSCOPE)                            # 20261218 (owner: no TX tag on the home screen B): the TX key of the SCOPE screen (SCOPE.LAY, same place)
-    for hz, flags, msg in ((15000000, 1, "TX POZA PASMEM"), (1000000, 3, "TX POZA PASMEM - brak filtra LPF"), (HZ, 0, None)):
+    for hz, flags, msg in ((15000000, 1, "TX outside the IARU R1 amateur bands"), (1000000, 3, "TX outside IARU R1 bands - no LPF"), (HZ, 0, None)):
         p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.5)
         U.tap(s, 454, 11, after=0.2)
         t0 = s.m.t()
         s.m.run(until=lambda: (sctxs(s) and i32(s, "rad_tx_st") == 2) or s.m.t() - t0 > 3.0, chunk=20000, max_seconds=600)
         s.run_for(0.3)
         m = uicstr(s, "rad_msg")
-        ok(sctxs(s) and i32(s, "rad_tx_st") == 2 and i32(s, "rad_tx_flags") == flags and (m == msg if msg else "POZA" not in m),
+        ok(sctxs(s) and i32(s, "rad_tx_st") == 2 and i32(s, "rad_tx_flags") == flags and (m == msg if msg else "outside" not in m),
            "%d Hz: keyed %s state %d flags %d msg %r (want %s / %r)" % (hz, sctxs(s), i32(s, "rad_tx_st"), i32(s, "rad_tx_flags"), m, flags, msg), bad)
         U.tap(s, 454, 11, after=0.6)
         ok(not sctxs(s), "%d Hz: TX key again did not un-key" % hz, bad)
@@ -2295,6 +2295,104 @@ def t_send_echo():
 
 
 @test
+def t_region():
+    """20261222v93 (owner): the band plan the out-of-band warning uses is a setting: region=1|2|3 (IARU R1 default, R2, R3; stored key, MENU >
+    Receiver > Band plan). Default region=1 and today's classes (14.074 in, 26.965 out, 145.9 in, 146.5 out, 7.25 out, 70.2 in); bad values
+    ERANGE; region=2: 144-148 / 420-450 / 7.0-7.3 / 3.5-4.0 / 50-54 in (146.5, 147.9, 425.0, 7.25, 3.95, 53.0 class 0), 70.2 out; region=3:
+    144-148 / 430-440 / 7.0-7.2 / 3.5-3.9 / 50-54 in, 425.0 and 7.25 and 3.95 out; the hard limits do not depend on the region (118.1
+    locked = 2, 300 MHz = 2, 45 MHz = 2 in all three); `tx class` names the band; EV_TX_STATE flags and `tx status` follow it
+    (R2 146.5: flags 0, 'band 2m'; R1 146.5: flags 1; R2 15.0 MHz: flags 1 and the text names the region); region=1 again = as before"""
+    import test_fw_console as C
+    s, p = session(); bad = []
+    C.connect(s)
+    ok(sget(p, "region") == "region=1", "region default: %s" % sget(p, "region"), bad)
+    def cls(hz): 
+        t = C.cmd(s, "tx class %d" % hz); m = re.search(r"class (\d) at", t); return int(m.group(1)) if m else t[-100:]
+    # (hz, class in R1, R2, R3)
+    rows = ((14074000, 0, 0, 0), (26965000, 1, 1, 1), (145900000, 0, 0, 0), (146500000, 1, 0, 0), (147900000, 1, 0, 0), (148100000, 1, 1, 1),
+            (143900000, 1, 1, 1), (7250000, 1, 0, 1), (7100000, 0, 0, 0), (3950000, 1, 0, 1), (3850000, 1, 0, 0), (3550000, 0, 0, 0),
+            (1950000, 0, 0, 0), (1810000, 0, 0, 0), (1805000, 1, 0, 0), (53000000, 1, 0, 0), (52500000, 1, 0, 0), (50500000, 0, 0, 0), (49500000, 2, 2, 2),
+            (70200000, 0, 1, 1), (425000000, 1, 0, 1), (435000000, 0, 0, 0), (445000000, 1, 0, 1), (450500000, 1, 1, 1), (118100000, 2, 2, 2),
+            (300000000, 2, 2, 2), (45000000, 2, 2, 2), (472500, 0, 0, 0))
+    for reg in (1, 2, 3):
+        if reg > 1: ok(sput(p, "region=%d" % reg) == F.OK and sget(p, "region") == "region=%d" % reg, "region=%d" % reg, bad)
+        for r in rows:
+            c = cls(r[0]); ok(c == r[reg], "R%d %d Hz: class %s want %d" % (reg, r[0], c, r[reg]), bad)
+    ok(sput(p, "region=0") == F.ERANGE and sput(p, "region=4") == F.ERANGE and sput(p, "region=") == F.ERANGE and sput(p, "region=x") == F.ERANGE and sget(p, "region") == "region=3", "bad values: %s" % sget(p, "region"), bad)
+    t = C.cmd(s, "tx class 435000000"); ok("amateur band 70cm" in t, "R3 tx class names the band: %r" % t[-120:], bad)
+    t = C.cmd(s, "tx class 7000000"); ok("amateur band 40m" in t, "R3 40m: %r" % t[-120:], bad)
+    # EV_TX_STATE flags (the application's rad_tx_flags) follow the region - also when only the region changes (no new frequency)
+    ok(sput(p, "region=1") == F.OK, "region=1", bad)
+    p.call(F.SET_FREQ, F.freq(146500000)); s.run_for(0.4)
+    ok(i32(s, "rad_tx_flags") == 1, "R1 146.5 MHz flags %d (want 1)" % i32(s, "rad_tx_flags"), bad)
+    ok(sput(p, "region=2") == F.OK, "region=2", bad); s.run_for(0.4)
+    ok(i32(s, "rad_tx_flags") == 0, "R2 146.5 MHz flags %d (want 0: the region changed under a tuned frequency)" % i32(s, "rad_tx_flags"), bad)
+    p.call(F.SET_FREQ, F.freq(15000000)); s.run_for(0.4)
+    ok(i32(s, "rad_tx_flags") == 1, "R2 15.0 MHz flags %d (want 1)" % i32(s, "rad_tx_flags"), bad)
+    ok(sput(p, "region=3") == F.OK, "region=3", bad)
+    p.call(F.SET_FREQ, F.freq(7250000)); s.run_for(0.4)
+    ok(i32(s, "rad_tx_flags") == 1, "R3 7.25 MHz flags %d (want 1)" % i32(s, "rad_tx_flags"), bad)
+    ok(sput(p, "region=2") == F.OK, "region=2", bad); s.run_for(0.4)
+    ok(i32(s, "rad_tx_flags") == 0, "R2 7.25 MHz flags %d (want 0)" % i32(s, "rad_tx_flags"), bad)
+    ok(sput(p, "region=1") == F.OK, "region=1", bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_region_keyed():
+    """20261222v93: keyed with the RT-core's region: 146.5 MHz TUNE in R2 = no warning, EV_TX_STATE flags 0; the same in R1 = "WARNING ... OUTSIDE
+    the IARU R1 amateur bands", flags 1; R2 at 15.0 MHz = "WARNING 15000000 Hz: outside the IARU R2 amateur bands",
+    flags 1; R3 at 7.25 MHz the same with R3"""
+    import test_fw_console as C
+    s, p = session(); bad = []
+    C.connect(s)
+    C.cmd(s, "tx enable on")
+    def tune(hz):
+        p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.4)
+        C.cmd(s, "tx power 10"); p.drain()
+        t = C.cmd(s, "tx tune 1")
+        s.run_for(0.1); keyed = sctxs(s); fl = i32(s, "rad_tx_flags") if i32(s, "rad_tx_st") == 2 else -1
+        s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+        lg = s.ram_log().splitlines()
+        return keyed, fl, [l for l in lg if "tx: WARNING %d Hz" % hz in l][-1:], t
+    for reg, hz, want_fl, want_txt in ((2, 146500000, 0, None), (1, 146500000, 1, "outside the IARU R1 amateur bands"),
+                                       (2, 15000000, 1, "outside the IARU R2 amateur bands"), (3, 7250000, 1, "outside the IARU R3 amateur bands")):
+        ok(sput(p, "region=%d" % reg) == F.OK, "region=%d" % reg, bad)
+        keyed, fl, w, t = tune(hz)
+        ok(keyed and fl == want_fl and ((want_txt is None and not w) or (want_txt and w and want_txt in w[0])), "R%d %d Hz: keyed %s flags %s warn %s console %r" % (reg, hz, keyed, fl, w, t[-160:]), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_app_region():
+    """20261222v93: the application's key-up warning follows the band plan: rad_tx_reg 2 (as MENU sets it, sent to the RT-core) - 146.5 MHz keys
+    without a warning (flags 0, no message), 15.0 MHz "TX outside the IARU R2 amateur bands"; R3 7.25 MHz the same with R3; R1 146.5 MHz
+    "TX outside the IARU R1 amateur bands" (English only)"""
+    import uirig as U
+    s, p = session(); bad = []
+    enable(p); s.run_for(0.3)
+    U.key(s, U.K_MSCOPE)
+    for reg, hz, flags, msg in ((2, 146500000, 0, None), (2, 15000000, 1, "TX outside the IARU R2 amateur bands"), (3, 7250000, 1, "TX outside the IARU R3 amateur bands"), (1, 146500000, 1, "TX outside the IARU R1 amateur bands")):
+        ok(sput(p, "region=%d" % reg) == F.OK, "region=%d" % reg, bad)
+        s.m.uc.mem_write(s.syms["rad_tx_reg"], struct.pack("<i", reg))
+        p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.5)
+        U.tap(s, 454, 11, after=0.2)
+        t0 = s.m.t()
+        s.m.run(until=lambda: (sctxs(s) and i32(s, "rad_tx_st") == 2) or s.m.t() - t0 > 3.0, chunk=20000, max_seconds=600)
+        s.run_for(0.3)
+        m = uicstr(s, "rad_msg")
+        ok(sctxs(s) and i32(s, "rad_tx_st") == 2 and i32(s, "rad_tx_flags") == flags and (m == msg if msg else "outside" not in m),
+           "R%d %d Hz: keyed %s state %d flags %d msg %r (want %s / %r)" % (reg, hz, sctxs(s), i32(s, "rad_tx_st"), i32(s, "rad_tx_flags"), m, flags, msg), bad)
+        U.tap(s, 454, 11, after=0.6)
+        ok(not sctxs(s), "R%d %d Hz: TX key again did not un-key" % (reg, hz), bad)
+        s.m.uc.mem_write(s.syms["rad_msg"], b"\0")
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
 def t_airband():
     """20261218v29 (owner): the aviation band 108-137 MHz is blocked by default in the RT-core's gate (every source: ARM refused with
     O705_TXR_BAND and the reason text, also the mic PTT through the application); txair=1 (stored) unlocks it; the class of a frequency
@@ -2343,6 +2441,40 @@ def t_send_breakin():
     s.run_for(0.6)
     tTo = [t for t, v in bus_ev(s, n, "TRAS") if v == 0]; tSo = [t for t, v in bus_ev(s, n, "SCTXS") if v == 0]
     ok(not sctxs(s) and not tras_hi(s) and tTo and tSo and tTo[-1] >= tSo[-1], "after the over: TRAS low %s SCTXS low %s" % (tTo[-1:], tSo[-1:]), bad)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_region_menu():
+    """20261222v93 (owner): MENU > Receiver > Band plan (after Airband TX): reads "IARU R1 (Europe, Africa)" by default; by touch (CHOICE list
+    + OK) IARU R2 (Americas) -> the RT-core's stored key region=2 (SETTINGS_GET), rad_tx_reg 2 and the transmit class of the main frequency
+    follows; IARU R3 (Asia, Pacific) -> region=3; back to R1 -> region=1"""
+    import uirig as U
+    s, p = session(); bad = []
+    def find_row():
+        for _ in range(12):
+            r = U.rows(s)
+            k = next((i for i, x in enumerate(r[1:6]) if x.startswith("Band plan ")), None)
+            if k is not None: return k, r[1 + k]
+            U.tap(s, *U.GROUP_NEXT)
+        return None, None
+    def pick(prefix):
+        k, _ = find_row(); ok(k is not None, "Band plan row not found: %r" % U.rows(s), bad)
+        if k is None: return
+        U.tap(s, *U.list_row(k))
+        ok(U.screen(s) == "CHOICE", "Band plan: screen %s %r" % (U.screen(s), U.rows(s)), bad)
+        rc = U.rows(s); j = next((i for i, x in enumerate(rc[1:6]) if x.startswith(prefix)), None)
+        ok(j is not None, "choice rows %r" % rc, bad)
+        if j is not None: U.tap(s, *U.list_row(j)); U.tap(s, *U.CHOICE_OK)
+        s.run_for(0.5)
+    U.menu_key(s); U.tap(s, *U.MENU_TILE[2])
+    k, row = find_row()
+    ok(row == "Band plan IARU R1 (Europe, Africa)" and i32(s, "rad_tx_reg") == 1 and sget(p, "region") == "region=1", "default row %r reg %d key %s" % (row, i32(s, "rad_tx_reg"), sget(p, "region")), bad)
+    for pre, n in (("IARU R2", 2), ("IARU R3", 3), ("IARU R1", 1)):
+        pick(pre)
+        ok(sget(p, "region") == "region=%d" % n and i32(s, "rad_tx_reg") == n, "%s: key %s rad_tx_reg %d" % (pre, sget(p, "region"), i32(s, "rad_tx_reg")), bad)
+        k, row = find_row(); ok(row and row.startswith("Band plan " + pre), "row after OK %r" % row, bad)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     return bad
 

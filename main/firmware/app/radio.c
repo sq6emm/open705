@@ -348,7 +348,8 @@ void rad_att_toggle(void)
 int rad_tx_en, rad_tx_st, rad_tx_reason, rad_tx_pct = 10, rad_tx_tune, rad_tx_src, rad_bkin, rad_tx_tmo = 180;
 int rad_tx_flags;                           /* v19: EV_TX_STATE flags (O705_TXF_OUTBAND / O705_TXF_NOLPF): the out-of-band warning, never a block */
 int rad_tx_air;                             /* 20261218v29: txair (menu.c loads / sends it): the aviation band unlocked */
-int rad_tx_class(uint32_t hz) { return o705_tx_freq_class(hz, rad_tx_air); }   /* 20261218v29: 0 amateur band, 1 outside (warning), 2 TX not possible */
+int rad_tx_reg = 1;                         /* 20261222v93: region (menu.c loads / sends it): the band plan of the warning, 1 = IARU R1 (default), 2, 3 */
+int rad_tx_class(uint32_t hz) { return o705_tx_freq_class_r(hz, rad_tx_air, rad_tx_reg); }   /* 20261218v29: 0 amateur band, 1 outside (warning), 2 TX not possible */
 int rad_freq_tx_class(void)                 /* 20261219: the radio's own TX frequency (split / dTX included); a TRV band: its profile's power limit */
 {
     if (rad_tx_hz >= 446000000u && rad_tx_hz <= 446200000u && !rad_txpmr) return O705_TXC_NONE;   /* 20261219: PMR446 blocked (txpmr=0, rtcore/tx.c pmr_gate) */
@@ -359,7 +360,12 @@ const char *rad_tx_warn_text(void)          /* v19: the warning while transmitti
 {
     if (rad_tx_st == 2 && (rad_tx_flags & O705_TXF_PMR)) return "PMR446 0.5 W: not legal in the EU";   /* 20261218 (txpmr=1) */
     if (rad_tx_st != 2 || !(rad_tx_flags & O705_TXF_OUTBAND)) return "";
-    return rad_tx_flags & O705_TXF_NOLPF ? "TX POZA PASMEM - brak filtra LPF" : "TX POZA PASMEM";
+    {   /* English only (owner 2026-12-22); 20261222v93: names the band plan */
+        static const char *const w[3][2] = { { "TX outside the IARU R1 amateur bands", "TX outside IARU R1 bands - no LPF" },      /* (rad_msg holds 40 characters) */
+                                             { "TX outside the IARU R2 amateur bands", "TX outside IARU R2 bands - no LPF" },
+                                             { "TX outside the IARU R3 amateur bands", "TX outside IARU R3 bands - no LPF" } };
+        return w[rad_tx_reg >= 2 && rad_tx_reg <= 3 ? rad_tx_reg - 1 : 0][(rad_tx_flags & O705_TXF_NOLPF) != 0];
+    }
 }
 static struct { uint32_t arm_seq, ptt_seq, t_hb, t_arm, t_stop; int arm_mode, arm_band, arm_pct, arm_bkin, armed_ok, arm_refused, ptt_req, meter_was, stop_pend; } TX = { .arm_mode = -1, .meter_was = -1 };   /* (v04: t_stop / stop_pend: a stop is repeated until the RT-core reports it) */
 #define TX_HB_MS   500u
@@ -553,7 +559,7 @@ void radio_tx_event(const struct o705_tx_state *s)
         rad_view_meter_reset();             /* 20261216v05: the TX meter shown (rad_meter_shown(): Po for the S choice) */
         if (!TX.ptt_req) { rad_tx_src = 0; rad_tx_tune = 0; }    /* (keyed by the paddle: CW break-in) */
         if (s->flags & O705_TXF_OUTBAND) rad_say("%s", rad_tx_warn_text());       /* v19: warned, transmitting anyway */
-        else if (s->flags & O705_TXF_NOLPF) rad_say("TX <1.8 MHz: brak LPF, 2. harm. ok. -9 dBc");
+        else if (s->flags & O705_TXF_NOLPF) rad_say("TX <1.8 MHz: no LPF, 2nd harm. about -9 dBc");
         log_printf("radio: TX ON%s%s", s->flags & O705_TXF_OUTBAND ? " - " : "", rad_tx_warn_text());
     }
     if (s->state != 2 && prev == 2) {
