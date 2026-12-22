@@ -63,8 +63,11 @@ and above (above 470 MHz). 2200 m (135.7-137.8 kHz) is receivable but in no tabl
 
 Findings on the R1 table while compiling the others (reported, NOT changed): no error found in an edge. Gaps, all deliberate or
 national: 2200 m (135.7-137.8 kHz, RR 5.67A, secondary, every region) is not in the table, so it counts as outside and also carries the
-"no LPF" note (below 1.8 MHz); 6 m is narrower than the ITU R2 / R3 allocation by design (R1 national). If the owner wants 2200 m or
-wider 4 m / 6 m in R1, that is a one-line table change.
+"no LPF" note (below 1.8 MHz); 6 m is narrower than the ITU R2 / R3 allocation by design (R1 national).
+**Owner decision 2026-12-22:** the R1 table stays as it is (4 m 70.0-70.3, 6 m 50-52, 60 m 5351.5-5366.5 kHz) and 2200 m stays out
+(transmit there is not allowed anyway). National allocations may be wider than any table here (for example 6 m up to 54 MHz or 4 m up to
+70.5 MHz in some R1 countries): the radio then warns although the licence allows it; it is a warning only. The README carries the same
+table; the test fw-state `readme_bandplans` compares it with `o705api.h`.
 
 ## Where the code is
 

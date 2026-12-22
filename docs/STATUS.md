@@ -39,6 +39,29 @@
   by default and unlockable in MENU > Receiver, PMR446 then 0.5 W; checked in o705api.h, tx.c, menu.c); docs/TESTER_README.txt for v92.
   The zip's TESTER_README is not covered by the package sums; release.yml publishes docs/releases/v0.6.md as the release notes.
 
+# Band plan of the out-of-band TX warning: IARU R1 / R2 / R3 (2026-12-22, fw 20261222v93, installed on the radio)
+
+- **Owner request 2026-12-22:** the amateur band plans of the other regions, selectable; the warnings follow the choice; IARU R1 stays the default.
+  **Owner rule 2026-12-22:** every message on the radio is English (no Polish anywhere); **owner decision:** the R1 table stays as it is, 2200 m stays out.
+- **What changed:** stored key `region` = 1 | 2 | 3 (code `Zg`, default 1 omitted from the stored text, absent = R1, other values ERANGE), MENU > Receiver >
+  Band plan (after Airband TX). Tables `o705_hamb` (R1, unchanged) / `o705_hamb_r2` / `o705_hamb_r3` in `api/o705api.h`; `o705_tx_freq_class_r(hz, air, region)`
+  (the old `o705_tx_freq_class` = R1). Follows the region: the main frequency's colour, the key-up warning (screen "TX outside the IARU R2 amateur bands",
+  log / `tx status` / console "outside the IARU R2 amateur bands"), EV_TX_STATE `O705_TXF_OUTBAND`, `tx class`. NOT region dependent (unchanged): airband lock,
+  PMR446, 37-49.999 and 200-390 MHz no TX, the 60-69.99 MHz cap, the tuning range. Warning only, nothing is blocked.
+  Every edge, sources and national differences: `docs/BANDPLANS.md` (written from the ITU RR Art. 5 / IARU plans as known, NOT re-checked against the current PDFs: spot-check
+  before calling it authoritative); the README carries the table, the test fw-state `readme_bandplans` compares it with the header.
+- **English only:** the Polish suffix of the R1 warning ("TX POZA PASMEM", "brak filtra LPF") is gone (R1 text changed from v92: "outside the IARU R1 amateur bands"),
+  a Polish comment in rtcore/sdput.c translated; sweep of main/ and sub/ found nothing else.
+- **Tests (RED on the v92 build, GREEN on v93):** new fw-tx `region`, `region_keyed`, `app_region`, `region_menu`; fw-settings `region_key`, `region_old_text`; fw-ui `freq_region`;
+  fw-state `readme_bandplans`. Existing tests that matched the old R1 wording updated (fw-tx `unlock`, `app_outband`, fw-civ). Results: fw-state 21/21 (+ readme_bandplans), fw-settings 15/15,
+  fw-wlan 22/22, fw-bt 22/22, fw-civ 19/19, fw-ext 8/8, fw-iq 10/10, fw-aprs 12/12, fw-api 8/8, fw-power 16/16, fw-boot 12/12, fw-input 15/15, fw-ui 17/17 (+ freq_txcolour),
+  fw-time 10/10, fw-noicom 5/5, fw-rx 27/27, fw-console 11/12 (`bootmenu` needs out/open705_bootloader.bin, absent in the worktree: not related), fw-tx 70/71 on the first build, the
+  one failure (`app_outband`: the 40-character message line cut "- no LPF") fixed and re-run green with the other region tests.
+- **Real radio:** v92 -> v93 through the bootloader (`fwinst`, 28 blocks written, 12 identical, CRC-32 + SHA-256 verified); .FWM md5 612918eb0db988ef5f090a6fe6807da0, source id
+  2b0668fa4b37. After the restart `rx mute on`, `tx enable off`; `tx class 146500000` = 1 (R1: outside), 70.2 MHz in band; `region=1` read through the API before and after a reboot; reboot
+  keeps 70.200 MHz USB-D, AF 26, muted, no commit at the start, EEPROM outside block S untouched, no TX. The region could NOT be switched on the radio from here: external
+  sessions (USB / WLAN API) are refused SETTINGS_PUT (EDENIED, by design) and the MENU needs touch - the R2 / R3 colours and the MENU row are verified in the emulator only.
+
 # Settings text stored compactly: 10 hot ring slots instead of 2 (2026-12-22, fw 20261222v92, installed on the radio)
 
 - **Owner approval 2026-12-22:** shrink the settings text in block S so the v87 hot ring gets more slots; write only what differs from the

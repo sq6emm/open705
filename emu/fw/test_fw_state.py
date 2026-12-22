@@ -847,6 +847,38 @@ def t_compact_every_key():
     return dict(passed=not bad, bad=bad, long=len(txt), compact=len(want))
 
 
+@test
+def t_readme_bandplans():
+    """20261222v93: the band-plan table of README.md (R1 / R2 / R3 edges in MHz) is exactly o705_hamb / o705_hamb_r2 / o705_hamb_r3 of
+    api/o705api.h: the same bands in the same order for R1; R2 / R3 have the same rows (a band without a row is '-')"""
+    bad = []
+    root = os.path.dirname(os.path.dirname(HERE))
+    hdr = open(os.path.join(root, "main", "firmware", "api", "o705api.h")).read()
+    readme = open(os.path.join(root, "README.md")).read()
+    def table(name):
+        body = re.search(r"o705_hband %s\[\] = \{(.*?)\};" % name, hdr, re.S).group(1)
+        return {n: (int(lo) / 1e6, int(hi) / 1e6) for lo, hi, n in re.findall(r'\{\s*(\d+)u,\s*(\d+)u,\s*"([^"]+)"\s*\}', body)}
+    tabs = [table("o705_hamb"), table("o705_hamb_r2"), table("o705_hamb_r3")]
+    sec = readme.split("<!-- bandplans:begin")[1].split("<!-- bandplans:end -->")[0]
+    rows = re.findall(r"^\| (\d+ ?c?m) \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$", sec, re.M)
+    ok(len(rows) == 15, "README rows: %d (want 15)" % len(rows), bad)
+    for band, *cells in rows:
+        key = band.replace(" ", "")
+        for i, cell in enumerate(cells):
+            want = "%.3f-%.3f" % tabs[i][key] if key in tabs[i] else "-"
+            want = want.replace(".350-", ".350-")
+            c = cell.strip()
+            got = c
+            if key in tabs[i] and c != "-":
+                lo, hi = [float(x) for x in c.split("-")]
+                got = "ok" if abs(lo - tabs[i][key][0]) < 5e-7 and abs(hi - tabs[i][key][1]) < 5e-7 else c
+                want = "ok"
+            ok(got == want, "README %s R%d: %r, header %s" % (band, i + 1, c, tabs[i].get(key)), bad)
+    ok(all(set(t) <= set(tabs[0]) for t in tabs), "a band in R2 / R3 that R1 does not have", bad)
+    ok(len(tabs[0]) == 15 and len(tabs[1]) == 14 and len(tabs[2]) == 14, "table sizes %s" % [len(t) for t in tabs], bad)
+    return dict(passed=not bad, bad=bad)
+
+
 if __name__ == "__main__":
     for f, b in (ts.EEPW,):
         if not os.path.exists(f): print("FAIL state: %s missing - scripts/build_fw.sh first" % f); sys.exit(1)
