@@ -74,7 +74,7 @@ A  MENU > Calibration                      B  MENU > CAL > Receive
 |Receive (S-meter)  3 of 7 adjusted      |   |50 MHz                  default         |
 |Transmit (Po, SWR) TX - 4 adjusted      |   |70 MHz                  default         |
 |Meters (Vin, Id)   default              |   |VHF 144 MHz             adjusted  +1.2  |
-|[BACK][<PAGE][PAGE>][     ][  MENU    ] |   |[BACK][<PAGE][PAGE>][START][ RESET ALL ]|
+|[BACK][<PAGE][PAGE>][ RESET ALL      ] |   |[BACK][<PAGE][PAGE>][START][ RESET ALL ]|
 +----------------------------------------+   +----------------------------------------+
 C  item page
 +----------------------------------------+
