@@ -38,6 +38,11 @@
  *              and on), never closer than HOT_GAP_MS; at power-off / reboot / bootmenu / REBOOT_BL / low battery by eepcfg_flush. Not
  *              counted against the 32 (own counter eep_hot_commits). Before EEPORIG was saved, or with no usable slot, the hot change
  *              goes with a text commit instead (the first one at once, else the lazy 60 s). Wear: see HOT_REST_MS.
+ *   compact    20261222v92 (owner: more hot ring slots): what is STORED is shorter than the RAM text - short key codes, lines that equal the
+ *              application's default left out, registers / band stacks shortened (rtcore/eepcfg_keys.h, docs/EEPROM_PRODUCT_SETTINGS.md 4.5).
+ *              expand() builds the (long) RAM text from a payload in either form or a mix; compact() makes the payload at every commit; a commit
+ *              whose payload equals the current copy's writes nothing. A store of v91 and older is rewritten on its first start: two commits
+ *              (the other copy, then this one), see mig_check(). The owner's 1652-byte text is ~690 bytes now: 10 ring slots instead of 2.
  *   EEPORIG    before the first-ever write block S of both chips (2 x 2 KiB = memory 0xF400..0xFBFF, the same 4 KiB as "S + V" before v04) go to \OPEN705\EEPORIG.BIN and their CRC-32 into the
  *              key eeporig=; best effort since 2026-12-16 (no card / a write error / a different file: logged, written anyway).
  *   writer     ONE static routine, eep_blk_write(): devices 0x51 / 0x53 only, whole aligned 256-byte pages inside S only, only
@@ -116,9 +121,250 @@ int eep_write_enable = EEP_WRITE_ENABLE;                       /* (tests: which 
 static void set_text(const char *t, int n) { for (len = 0; len < n && len < (int)CFG_MAX; len++) text[len] = t[len]; text[len] = 0; }
 
 #if EEP_WRITE_ENABLE
-/* ================================================================== EEPROM side (only in an EEP_WRITE_ENABLE build) */
-static uint8_t raw[2][COPY];                            /* what each copy holds (read at start, kept up to date by the writer) */
+/* ================================================================== the compact stored form (20261222v92; rtcore/eepcfg_keys.h)
+ * RAM text <-> block S payload. compact(): text -> the payload (short key codes, default-valued lines dropped, registers shortened);
+ * expand(): a payload (compact, long, or a mix) -> the RAM text. The RAM text itself never changes its form. */
+#include "eepcfg_keys.h"
+static const struct { const char *l, *s; } kabbr[] = {
+#define K(l, s) { l, s },
+    KEY_TABLE(K)
+#undef K
+};
+static const struct { const char *k, *v; } kdef[] = {
+#define D(k, v) { k, v },
+    DEF_TABLE(D)
+#undef D
+};
+static const char *const mnames[] = MODE_NAMES;
+static const char mletters[] = MODE_LETTERS;
+#define NABBR ((int)(sizeof kabbr / sizeof kabbr[0]))
+#define NDEF  ((int)(sizeof kdef / sizeof kdef[0]))
+static int seq_eq(const char *a, int an, const char *b) { int i = 0; while (i < an && b[i] && a[i] == b[i]) i++; return i == an && !b[i]; }
+static int is_digit(char c) { return c >= '0' && c <= '9'; }
+static int rstk_n(const char *k, int kn, int off)       /* "rstk<N>" (off 4, N = 1..2 digits) / "K<N>" (off 1): 1 when the key is such */
+{
+    int d = kn - off;
+    if (d < 1 || d > 2) return 0;
+    for (int i = off; i < kn; i++) if (!is_digit(k[i])) return 0;
+    return 1;
+}
+static int is_rstk(const char *k, int kn) { return kn > 4 && k[0] == 'r' && k[1] == 's' && k[2] == 't' && k[3] == 'k' && rstk_n(k, kn, 4); }
+static int is_kcode(const char *k, int kn) { return kn > 1 && k[0] == 'K' && rstk_n(k, kn, 1); }
+static int reg_key(const char *k, int kn) { return is_rstk(k, kn) || is_kcode(k, kn) || seq_eq(k, kn, "rstate") || seq_eq(k, kn, "Rs"); }
+static int tok_start(const char *v, int i) { return i == 0 || v[i - 1] == ';' || v[i - 1] == '='; }
+/* registers: "<hz>,<mode>,<fil>" <-> "<hz><letter><fil>", a token starting after ';' / '=' / at the value's start and ending at ';' / the end */
+static int reg_enc(const char *v, int vn, char *o, int cap)
+{
+    int n = 0;
+    for (int i = 0; i < vn; ) {
+        int j = i, m = -1, q = 0;
+        if (tok_start(v, i) && is_digit(v[i])) {
+            while (j < vn && is_digit(v[j])) j++;
+            if (j < vn && v[j] == ',') {
+                for (int k = 0; k < (int)(sizeof mnames / sizeof mnames[0]) && m < 0; k++) {
+                    int l = 0; while (mnames[k][l]) l++;
+                    q = j + 1 + l;                          /* the ',' after the name; the fil digit is q + 1 */
+                    if (q + 2 <= vn && !strncmp(v + j + 1, mnames[k], (size_t)l) && v[q] == ',' && is_digit(v[q + 1]) && (q + 2 == vn || v[q + 2] == ';')) m = k;
+                }
+            }
+            if (m >= 0) {
+                if (n + (j - i) + 2 > cap) return -1;
+                for (int x = i; x < j; x++) o[n++] = v[x];
+                o[n++] = mletters[m]; o[n++] = v[q + 1]; i = q + 2;
+                continue;
+            }
+        }
+        if (n + 1 > cap) return -1;
+        o[n++] = v[i++];
+    }
+    return n;
+}
+static int reg_dec(const char *v, int vn, char *o, int cap)
+{
+    int n = 0;
+    for (int i = 0; i < vn; ) {
+        int j = i;
+        if (tok_start(v, i) && is_digit(v[i])) {
+            while (j < vn && is_digit(v[j])) j++;
+            if (j + 2 <= vn && is_digit(v[j + 1]) && (j + 2 == vn || v[j + 2] == ';')) {
+                int m = -1;
+                for (int k = 0; mletters[k]; k++) if (mletters[k] == v[j]) m = k;
+                if (m >= 0) {
+                    int l = 0; while (mnames[m][l]) l++;
+                    if (n + (j - i) + 1 + l + 2 > cap) return -1;
+                    for (int q = i; q < j; q++) o[n++] = v[q];
+                    o[n++] = ',';
+                    for (int q = 0; q < l; q++) o[n++] = mnames[m][q];
+                    o[n++] = ','; o[n++] = v[j + 1]; i = j + 2;
+                    continue;
+                }
+            }
+        }
+        if (n + 1 > cap) return -1;
+        o[n++] = v[i++];
+    }
+    return n;
+}
+static int is_default(const char *k, int kn, const char *v, int vn)
+{
+    for (int i = 0; i < NDEF; i++) if (seq_eq(k, kn, kdef[i].k)) { int l = 0; while (kdef[i].v[l]) l++; return l == vn && !strncmp(v, kdef[i].v, (size_t)vn); }
+    return 0;
+}
+static const char *short_of(const char *k, int kn) { for (int i = 0; i < NABBR; i++) if (seq_eq(k, kn, kabbr[i].l)) return kabbr[i].s; return 0; }
+static const char *long_of(const char *k, int kn) { for (int i = 0; i < NABBR; i++) if (seq_eq(k, kn, kabbr[i].s)) return kabbr[i].l; return 0; }
+/* band stacks "<pos>;<r0>;<r1>;<r2>": a register that is the band's built-in one is an empty field (eepcfg_keys.h 4.) */
+static const struct { uint32_t hz0; const char *m0; uint32_t data, cw; } bdef[] = {
+#define B(h, m, d, c) { h, m, d, c },
+    BAND_STACKS(B)
+#undef B
+};
+#define NBDEF ((int)(sizeof bdef / sizeof bdef[0]))
+static int band_of(const char *k, int kn)               /* rstk<N> / K<N> -> N when it is a band with built-in registers, else -1 */
+{
+    int off = is_rstk(k, kn) ? 4 : is_kcode(k, kn) ? 1 : 0, b = 0;
+    if (!off) return -1;
+    for (int i = off; i < kn; i++) b = b * 10 + (k[i] - '0');
+    return b < NBDEF ? b : -1;
+}
+static int def_reg(int band, int slot, char *o)         /* the built-in register text "<hz>,<mode>,<fil>" */
+{
+    unsigned hz = slot == 0 ? bdef[band].hz0 : slot == 1 ? bdef[band].data : bdef[band].cw;
+    return snprintf_(o, 40, "%u,%s,%u", hz, slot == 0 ? bdef[band].m0 : slot == 1 ? "usbd" : "cw", slot == 1 ? 1u : 2u);
+}
+static int split4(const char *v, int vn, int st[4], int ln[4])      /* exactly 4 fields separated by ';' */
+{
+    int f = 0, s = 0;
+    for (int i = 0; i <= vn; i++) {
+        if (i < vn && v[i] != ';') continue;
+        if (f >= 4) return 0;
+        st[f] = s; ln[f] = i - s; f++; s = i + 1;
+    }
+    return f == 4;
+}
+static int stack_elide(int band, const char *v, int vn, char *o)   /* -> n bytes in o (<= vn), -1 = not a stack, -2 = the built-in stack as it is (pos 0) */
+{
+    int st[4], l[4], n, alldef = 1;
+    char d[40];
+    if (!split4(v, vn, st, l)) return -1;
+    memcpy(o, v, (size_t)l[0]); n = l[0];
+    for (int i = 1; i < 4; i++) {
+        int dn = def_reg(band, i - 1, d);
+        o[n++] = ';';
+        if (dn == l[i] && !strncmp(d, v + st[i], (size_t)dn)) continue;
+        alldef = 0; memcpy(o + n, v + st[i], (size_t)l[i]); n += l[i];
+    }
+    return alldef && l[0] == 1 && v[0] == '0' ? -2 : n;
+}
+static int stack_fill(int band, const char *v, int vn, char *o, int cap)   /* the empty fields filled with the built-in ones; the length, -1 = no */
+{
+    int st[4], l[4], n = 0;
+    char d[40];
+    if (!split4(v, vn, st, l)) { if (vn > cap) return -1; memcpy(o, v, (size_t)vn); return vn; }
+    for (int i = 0; i < 4; i++) {
+        const char *s = v + st[i]; int sn = l[i];
+        if (i && !sn) { sn = def_reg(band, i - 1, d); s = d; }
+        if (n + sn + 1 > cap) return -1;
+        if (i) o[n++] = ';';
+        memcpy(o + n, s, (size_t)sn); n += sn;
+    }
+    return n;
+}
+/* the text -> o (cap bytes): the payload; -1 = does not fit (cannot happen: every step only shortens) */
+static int compact(char *o, int cap)
+{
+    int n = 0;
+    for (int p = 0; p < len; ) {
+        int e = p, kn = 0, ln;
+        char vb[O705_SETTING_MAX + 8], key[8];
+        const char *sk = 0; int skn = 0, vn;
+        while (e < len && text[e] != '\n') e++;
+        while (p + kn < e && text[p + kn] != '=') kn++;
+        ln = e - p;
+        if (p + kn < e && kn > 0) {
+            const char *k = text + p, *v = text + p + kn + 1;
+            vn = e - p - kn - 1;
+            if (is_default(k, kn, v, vn)) { p = e + 1; continue; }
+            if (is_rstk(k, kn)) { key[0] = 'K'; for (int i = 4; i < kn; i++) key[i - 3] = k[i]; sk = key; skn = kn - 3; }
+            else if ((sk = short_of(k, kn)) != 0) { skn = 0; while (sk[skn]) skn++; }
+            if (sk && vn < (int)sizeof vb - 8) {
+                const char *val = v; int val_n = vn;
+                if (reg_key(k, kn)) {                       /* registers shortened - only when it expands back to exactly this value */
+                    char chk[sizeof vb + 24], chk2[sizeof vb + 24], tmp[sizeof vb];
+                    const char *src = v, *cp = chk; int sn = vn, m, q, band = is_rstk(k, kn) ? band_of(k, kn) : -1;
+                    if (band >= 0) {                        /* the band's built-in registers: empty fields (a stack that is entirely built-in: no line) */
+                        int r = stack_elide(band, v, vn, tmp);
+                        if (r == -2) { p = e + 1; continue; }
+                        if (r >= 0) { src = tmp; sn = r; }
+                    }
+                    m = reg_enc(src, sn, vb, (int)sizeof vb);
+                    q = m < 0 ? -1 : reg_dec(vb, m, chk, (int)sizeof chk);
+                    if (q >= 0 && src == tmp) { q = stack_fill(band, chk, q, chk2, (int)sizeof chk2); cp = chk2; }
+                    if (m >= 0 && q == vn && !strncmp(cp, v, (size_t)vn)) { val = vb; val_n = m; }
+                }
+                if (n + skn + 1 + val_n + 1 > cap) return -1;
+                memcpy(o + n, sk, (size_t)skn); n += skn; o[n++] = '=';
+                memcpy(o + n, val, (size_t)val_n); n += val_n; o[n++] = '\n';
+                p = e + 1; continue;
+            }
+        }
+        if (n + ln + 1 > cap) return -1;                    /* anything else: as it is */
+        memcpy(o + n, text + p, (size_t)ln); n += ln; o[n++] = '\n';
+        p = e + 1;
+    }
+    return n;
+}
+/* a payload -> the RAM text (len = 0 first). Lines of a long key go in as they are, a short code gets its long key (and its value expanded);
+ * a line without a valid key is kept as it is */
+static int set_line(const char *k, int kn, const char *v, int vn);
+static void expand(const uint8_t *pl, int n)
+{
+    const char *s = (const char *)pl;
+    len = 0; text[0] = 0;
+    for (int p = 0; p < n; ) {
+        int e = p, kn = 0;
+        char lk[32], vb[O705_SETTING_MAX + 24], vb2[O705_SETTING_MAX + 24];
+        while (e < n && s[e] != '\n') e++;
+        while (p + kn < e && s[p + kn] != '=') kn++;
+        if (p + kn < e && kn > 0 && kn < (int)sizeof lk - 4 && e - p - kn - 1 < (int)sizeof vb - 24) {
+            const char *k = s + p, *v = s + p + kn + 1; int vn = e - p - kn - 1, lkn = kn;
+            const char *lg;
+            if (is_kcode(k, kn)) { memcpy(lk, "rstk", 4); memcpy(lk + 4, k + 1, (size_t)kn - 1); lkn = kn + 3; k = lk; }
+            else if ((lg = long_of(k, kn)) != 0) { lkn = 0; while (lg[lkn]) { lk[lkn] = lg[lkn]; lkn++; } k = lk; }
+            if (k == lk && reg_key(k, lkn)) {
+                int m = reg_dec(v, vn, vb, (int)sizeof vb), b = band_of(k, lkn);
+                if (m >= 0) { v = vb; vn = m; }
+                if (m >= 0 && b >= 0 && (m = stack_fill(b, vb, m, vb2, (int)sizeof vb2)) >= 0) { v = vb2; vn = m; }
+            }
+            set_line(k, lkn, v, vn);
+        } else if (e > p && len + (e - p) + 1 <= (int)CFG_MAX) {     /* (no key: kept as it is) */
+            for (int i = p; i < e; i++) text[len++] = s[i];
+            text[len++] = '\n'; text[len] = 0;
+        }
+        p = e + 1;
+    }
+}
+/* 1 = the payload still has an old-format line: a long key that has a short code, or a default-valued line */
+static int old_format(const uint8_t *pl, int n)
+{
+    const char *s = (const char *)pl;
+    for (int p = 0; p < n; ) {
+        int e = p, kn = 0;
+        while (e < n && s[e] != '\n') e++;
+        while (p + kn < e && s[p + kn] != '=') kn++;
+        if (p + kn < e && kn > 0) {
+            if (is_rstk(s + p, kn) || short_of(s + p, kn)) return 1;
+            if (is_default(s + p, kn, s + p + kn + 1, e - p - kn - 1)) return 1;
+        }
+        p = e + 1;
+    }
+    return 0;
+}
+
+static uint8_t raw[2][COPY];                          /* what each copy holds (read at start, kept up to date by the writer) */
 static int readable[2];
+static uint8_t cvalid[2];                               /* copy i holds a valid text */
+static uint8_t mig;                                     /* 20261222v92: copies still to be rewritten in the compact form (0..2), see mig_check() */
+uint16_t eep_text_stored, eep_text_ram;                 /* (tests, `state`) the current copy's payload bytes at start / the same as RAM text */
 static const uint8_t devs[2] = { O705_EEP_DEV_A, O705_EEP_DEV_B };
 
 static int rd(uint8_t dev, uint32_t mem, uint8_t *b, int n)
@@ -314,6 +560,7 @@ static struct { uint8_t st, t, fl, n, i, c, kind, lz, hc, hs; uint8_t pg[NPAGE];
 static uint8_t img[COPY];                               /* the copy being written (the text at the snapshot); a hot commit: its slot page only */
 static uint8_t back[PAGE];                              /* the page read back */
 extern uint8_t eep_deferred, eep_lazy, eep_hot;         /* (these defined with eepcfg_poll: in every build) */
+static uint32_t eep_t_last;                             /* ms_now() of the last change (defined below) */
 extern uint32_t eep_commit_runs, eep_lazy_commits, eep_t_commit, eep_hot_first, eep_hot_last, eep_hot_t_commit, eep_hot_commits, eep_hot_seq;
 extern int eep_last_rc, eep_hot_rc, eep_hot_slot;
 
@@ -368,7 +615,7 @@ static int hot_lines(char *o, int cap)                  /* v87: the text's hot l
 static void c_snapshot(void)                            /* the text now -> img; the pages to write; then WR */
 {
     struct o705_eep_cfg_hdr *h = (void *)img;
-    int need;
+    int need, clen;
     if (!(C.fl & 1)) {                                  /* our first write ever: EEPORIG done */
         char v[12];
         snprintf_(v, sizeof v, "%08x", eep_orig_crc);
@@ -379,12 +626,18 @@ static void c_snapshot(void)                            /* the text now -> img; 
     C.lz = eep_lazy; eep_lazy = 0;                      /* 20261218v25: the lazy keys too (the same text) */
     C.hc = eep_hot; eep_hot = 0;                        /* 20261221v87: the hot keys are in the text as well: this commit carries them */
     memset(img, 0xFF, sizeof img);
-    memcpy(img + sizeof *h, text, (unsigned)len);
-    memcpy(h->magic, O705_EEP_CFG_MAGIC, 4); h->version = 1; h->flags = C.fl; h->length = (uint16_t)len; h->sequence = seq_cur + 1;
-    h->crc = crc32_upd(crc32_upd(0, img, 12), img + sizeof *h, (uint32_t)len);
+    clen = compact((char *)img + sizeof *h, (int)CFG_MAX);          /* 20261222v92: the compact stored form of the text */
+    if (clen < 0) { log_printf("eepcfg: the text does not fit (%d bytes)", len); c_end(O705_ENOSPC); return; }
+    if (!mig && cur >= 0 && C.fl == flags_cur && ((const struct o705_eep_cfg_hdr *)raw[cur])->length == clen
+        && !memcmp(raw[cur] + sizeof *h, img + sizeof *h, (unsigned)clen)) {      /* the stored text already is exactly this (a menu "Keep settings" putting the defaults again) */
+        c_end(O705_OK);
+        return;
+    }
+    memcpy(h->magic, O705_EEP_CFG_MAGIC, 4); h->version = 1; h->flags = C.fl; h->length = (uint16_t)clen; h->sequence = seq_cur + 1;
+    h->crc = crc32_upd(crc32_upd(0, img, 12), img + sizeof *h, (uint32_t)clen);
     C.n = 0; C.i = 0;
-    need = ((int)sizeof *h + len + (int)PAGE - 1) / (int)PAGE;
-    if (tlen[C.t] < len) tlen[C.t] = (uint16_t)len;     /* v87: from now on these pages are text (a slot there is gone even if this fails) */
+    need = ((int)sizeof *h + clen + (int)PAGE - 1) / (int)PAGE;
+    if (tlen[C.t] < clen) tlen[C.t] = (uint16_t)clen;   /* v87: from now on these pages are text (a slot there is gone even if this fails) */
     for (int k = 1; k < need; k++)                      /* payload pages (where they differ), then page 0 (power-cut safe); v87: only the
                                                          * pages the text needs - the ones above it are ring slots and are left alone */
         if (memcmp(raw[C.t] + k * PAGE, img + k * PAGE, PAGE)) C.pg[C.n++] = (uint8_t)k;
@@ -478,6 +731,7 @@ static void c_step(void)
         if (eep_hot_slot >= 0 && !slot_ok(eep_hot_slot)) eep_hot_slot = -1;   /* (the text grew over it: this commit carries the state) */
         cur = C.t; seq_cur++; flags_cur = C.fl; store = ST_EEPROM; eep_commits_done++; eep_t_commit = ms_now();
         if (C.kind == K_NORMAL) commits++; else if (C.kind == K_LAZY) eep_lazy_commits++;
+        if (mig && --mig) { eep_deferred = 1; eep_t_last = ms_now() - 500u; }     /* v92: the other copy still holds the long form: rewritten by the next commit, at once */
         log_printf("eepcfg: committed %d bytes into copy %c (device %02x), sequence %u%s", ((struct o705_eep_cfg_hdr *)img)->length, 'A' + C.t, dev, seq_cur,
                    C.kind == K_LAZY ? " (operating state, 60 s after the last change)" : C.kind == K_FLUSH ? " (power-off flush)" : "");
         c_end(O705_OK);
@@ -493,15 +747,17 @@ static void load(void)
     for (int i = 0; i < 2; i++) {
         readable[i] = rd(devs[i], S_LO, raw[i], COPY) == I2C_OK;
         ok[i] = readable[i] && valid(raw[i], &sq[i], &fl[i]);
+        cvalid[i] = (uint8_t)ok[i];
     }
     i2c_close(0);
     if (ok[0] && ok[1]) cur = (int32_t)(sq[1] - sq[0]) > 0 ? 1 : 0;
     else cur = ok[0] ? 0 : ok[1] ? 1 : -1;
     if (cur >= 0) {
         const struct o705_eep_cfg_hdr *h = (const void *)raw[cur];
-        set_text((const char *)raw[cur] + sizeof *h, h->length);
+        expand(raw[cur] + sizeof *h, h->length);        /* 20261222v92: the stored form is compact (or the old long one): the RAM text is always the long one */
         seq_cur = sq[cur]; flags_cur = fl[cur]; store = ST_EEPROM;
-        log_printf("eepcfg: block S: copy %c current (sequence %u, %d bytes)%s", 'A' + cur, seq_cur, len,
+        eep_text_stored = h->length; eep_text_ram = (uint16_t)len;
+        log_printf("eepcfg: block S: copy %c current (sequence %u, %d bytes stored, %d bytes as text)%s", 'A' + cur, seq_cur, h->length, len,
                    ok[1 - cur] ? "" : readable[1 - cur] ? "; the other copy is not valid" : "; the other copy is UNREADABLE");
     } else {
         set_text(defaults, (int)sizeof defaults - 1);
@@ -510,6 +766,21 @@ static void load(void)
         log_printf("eepcfg: block S: %s - built-in defaults", store == ST_UNREADABLE ? "a copy is UNREADABLE and none is valid: settings unreadable (no write)" : "no valid copy");
     }
     for (int i = 0; i < 2; i++) tlen[i] = !readable[i] ? (uint16_t)COPY : ok[i] ? ((const struct o705_eep_cfg_hdr *)raw[i])->length : 0;   /* (a silent chip: no slot on it) */
+}
+
+/* 20261222v92: a copy that still has the old long form (a store of v91 and before) is rewritten in the compact form: a text commit goes into the
+ * other copy (it becomes current), a second one into the first (so both chips have a short text and the hot ring all its slots). Counted
+ * as normal commits (2 of the 32), once. A current copy that is compact but an older valid one that is not: one commit */
+static void mig_check(void)
+{
+    mig = 0;
+    if (store != ST_EEPROM || cur < 0) return;
+    if (old_format(raw[cur] + sizeof(struct o705_eep_cfg_hdr), ((const struct o705_eep_cfg_hdr *)raw[cur])->length)) mig = 2;
+    else if (cvalid[1 - cur] && old_format(raw[1 - cur] + sizeof(struct o705_eep_cfg_hdr), ((const struct o705_eep_cfg_hdr *)raw[1 - cur])->length)) mig = 1;
+    if (mig) {
+        eep_deferred = 1; eep_t_last = ms_now() - 500u;
+        log_printf("eepcfg: block S holds the old long text form: %d commit(s) will rewrite it compactly (%d bytes stored)", mig, eep_text_stored);
+    }
 }
 
 /* ---- v87: the hot ring at start (after load): the newest valid slot above its chip's text; taken when it is not older than the text */
@@ -595,6 +866,7 @@ void eepcfg_init(void)
     log_printf("settings: EEPROM store ENABLED in this build (EEP_WRITE_ENABLE=1): block S on 0x51 / 0x53, memory %04x..%04x", S_LO, S_HI - 1u);
     load();
     hot_load();                                         /* 20261221v87 */
+    mig_check();                                        /* 20261222v92 */
 #else
     set_text(defaults, (int)sizeof defaults - 1);
     store = ST_RAM;
@@ -815,6 +1087,8 @@ int eepcfg_state_console(const char *a, char *o, int cap)
         for (int i = 0; i < HOT_SLOTS; i++) u += slot_ok(i);
         n += snprintf_(o + n, cap - n, "\nstate: hot ring: %d slots usable, newest slot %d, ring sequence %u (the wear counter), %u slots written this power-up (rc %d)",
                        u, eep_hot_slot, eep_hot_seq, eep_hot_commits, eep_hot_rc);
+        n += snprintf_(o + n, cap - n, "\nstate: settings text: copy A %u bytes, copy B %u bytes stored; %d bytes as RAM text; at start %u bytes stored, %u as text; %s",
+                       tlen[0], tlen[1], len, eep_text_stored, eep_text_ram, mig ? "old long form: being rewritten" : "compact form");
     }
 #else
     n += snprintf_(o + n, cap - n, "\nstate: last commit: none (EEPROM write disabled in this build)");

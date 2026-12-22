@@ -87,7 +87,11 @@ def copy(pair, dev):
     raw = pair.mem(dev, E.S_LO, COPY)
     mg, ver, fl, ln, seq, crc = struct.unpack_from("<4sBBHII", raw)
     if mg != b"O7CF" or ver != 1 or ln > CFG_MAX or zlib.crc32(raw[:12] + raw[16:16 + ln]) != crc: return None, None
-    return dict(flags=fl, len=ln, seq=seq, crc=crc, tail_ff=raw[16 + ln:] == b"\xff" * (COPY - 16 - ln)), raw[16:16 + ln].decode()
+    # 20261222v92: the stored payload is the compact form; the text returned is the RAM text it expands to (long keys, defaults left out);
+    # the payload as stored is in the header dict ("raw"). tail_ff: the bytes after the payload are 0xFF (only up to the end of the newest page
+    # it needs: a shorter text over an older, longer one leaves the old bytes in pages above it, which are ring slots / free)
+    need = (16 + ln + 255) // 256 * 256
+    return dict(flags=fl, len=ln, seq=seq, crc=crc, tail_ff=raw[16 + ln:need] == b"\xff" * (need - 16 - ln), raw=raw[16:16 + ln].decode()), expand_text(raw[16:16 + ln].decode())
 
 def card_file(s, path):
     """a file from the session's FAT card (testlib reader)"""
@@ -163,7 +167,7 @@ def t_first_commit():
     ok(st == F.OK, "PUT: %s" % st, bad)
     ok(h and h["seq"] == 1 and h["flags"] == 1 and h["tail_ff"], "copy A: %s" % h, bad)
     crc = zlib.crc32(orig)
-    ok(text == "cfgver=1\naf=33\neeporig=%08x\n" % crc, "text %r" % text, bad)
+    ok(text == "af=33\neeporig=%08x\n" % crc and h and h["raw"] == "Af=33\nEo=%08x\n" % crc, "text %r raw %r (v92: cfgver=1 is the default, not stored; keys short)" % (text, h and h["raw"]), bad)
     f = card_file(s, "OPEN705/EEPORIG.BIN")
     ok(f == orig, "EEPORIG.BIN: %s bytes, same %s" % (len(f) if f else None, f == orig), bad)
     ok([(x["dev"], x["first"], x["n"]) for x in pair.txn] == [(0x51, 0xF400, 256)], "writes: %s" % pair.txn, bad)
@@ -204,6 +208,108 @@ def old_copy(text, seq=1, flags=1):
     h = struct.pack("<4sBBHI", b"O7CF", 1, flags, len(t), seq)
     return h + struct.pack("<I", zlib.crc32(h + t)) + t + b"\xff" * (0x400 - 16 - len(t))
 
+def copy_bytes(payload, seq=1, flags=1):
+    """a whole 2 KiB copy (header O7CF v1, the payload text, 0xFF after it) - any text up to CFG_MAX, in the old long or the compact form"""
+    t = payload.encode()
+    h = struct.pack("<4sBBHI", b"O7CF", 1, flags, len(t), seq)
+    return h + struct.pack("<I", zlib.crc32(h + t)) + t + b"\xff" * (COPY - 16 - len(t))
+
+
+# ---- 20261222v92: the compact stored form (main/firmware/rtcore/eepcfg_keys.h): a reference implementation in Python, read from the same header
+KEYS_H = os.path.join(ROOT, "main", "firmware", "rtcore", "eepcfg_keys.h")
+def key_tables():
+    """(KEY_TABLE [(long, short)], DEF_TABLE [(key, default)], mode names, mode letters) of eepcfg_keys.h"""
+    src = open(KEYS_H).read()
+    kt = re.findall(r'\bK\("([^"]+)",\s*"([^"]+)"\)', src)
+    dt = re.findall(r'\bD\("([^"]+)",\s*"([^"]*)"\)', src)
+    names = re.findall(r'"([a-z]+)"', re.search(r"#define MODE_NAMES\s*\{([^}]*)\}", src).group(1))
+    letters = re.search(r'#define MODE_LETTERS\s*"([^"]+)"', src).group(1)
+    return kt, dt, names, letters
+
+def band_stacks():
+    """[(register 0 Hz, its mode, register 1 Hz, register 2 Hz)] band 0 = 630 m .. 14 = 70 cm: the built-in band stacks of eepcfg_keys.h"""
+    src = open(KEYS_H).read()
+    return [(int(a), m, int(b), int(c)) for a, m, b, c in re.findall(r'\bB\((\d+)u,\s*"([a-z]+)",\s*(\d+)u,\s*(\d+)u\)', src)]
+
+def _def_regs(band):
+    h0, m0, d, c = band_stacks()[band]
+    return ["%d,%s,2" % (h0, m0), "%d,usbd,1" % d, "%d,cw,2" % c]
+
+def _stack_elide(band, v):
+    """None = not a stack; "" = the built-in stack (no line); else the value with the built-in registers as empty fields"""
+    f = v.split(";")
+    if len(f) != 4 or band is None or band >= len(band_stacks()): return None
+    d = _def_regs(band)
+    g = [f[0]] + ["" if f[i + 1] == d[i] else f[i + 1] for i in range(3)]
+    return "" if f[0] == "0" and g[1:] == ["", "", ""] else ";".join(g)
+
+def _stack_fill(band, v):
+    f = v.split(";")
+    if len(f) != 4 or band is None or band >= len(band_stacks()): return v
+    d = _def_regs(band)
+    return ";".join([f[0]] + [f[i + 1] or d[i] for i in range(3)])
+
+def _regs(names, letters):
+    alt = "|".join(sorted(names, key=len, reverse=True))
+    enc = re.compile(r"(?<![^;=])(\d+),(%s),(\d)(?![^;])" % alt)
+    dec = re.compile(r"(?<![^;=])(\d+)([%s])(\d)(?![^;])" % re.escape(letters))
+    return enc, dec
+
+def _lines(text): return text.split("\n")[:-1] if text.endswith("\n") else text.split("\n")
+
+def _is_regkey(k): return k == "rstate" or re.fullmatch(r"rstk\d{1,2}", k) is not None
+
+def compact_text(text):
+    """the payload the firmware stores for this RAM text (long keys, every value): short codes, default lines dropped, registers short"""
+    kt, dt, names, letters = key_tables()
+    short, default = dict(kt), dict(dt)
+    enc, dec = _regs(names, letters)
+    out = []
+    for l in _lines(text):
+        k, eq, v = l.partition("=")
+        if not eq or not k:
+            out.append(l); continue
+        if default.get(k) == v: continue
+        m = re.fullmatch(r"rstk(\d{1,2})", k)
+        sk = "K" + m.group(1) if m else short.get(k)
+        if sk is None or len(v) >= 120:
+            out.append(l); continue
+        if _is_regkey(k):
+            band = int(m.group(1)) if m else None
+            src = v
+            if band is not None:
+                el = _stack_elide(band, v)
+                if el == "": continue
+                if el is not None: src = el
+            e = enc.sub(lambda g: g.group(1) + letters[names.index(g.group(2))] + g.group(3), src)
+            back = dec.sub(lambda g: g.group(1) + "," + names[letters.index(g.group(2))] + "," + g.group(3), e)
+            if src is not v: back = _stack_fill(band, back)
+            if back == v: v = e
+        out.append(sk + "=" + v)
+    return "".join(x + "\n" for x in out)
+
+def expand_text(payload):
+    """the RAM text the firmware builds from a stored payload (compact, long or mixed): a later line of the same key wins (moves to the end)"""
+    kt, dt, names, letters = key_tables()
+    lng = {s: l for l, s in kt}
+    enc, dec = _regs(names, letters)
+    lines = []                                      # [(key or None, line)]
+    for l in _lines(payload):
+        k, eq, v = l.partition("=")
+        if not eq or not k:
+            if l: lines.append((None, l))
+            continue
+        mapped = False
+        m = re.fullmatch(r"K(\d{1,2})", k)
+        if m: k, mapped = "rstk" + m.group(1), True
+        elif k in lng: k, mapped = lng[k], True
+        if mapped and _is_regkey(k):
+            v = dec.sub(lambda g: g.group(1) + "," + names[letters.index(g.group(2))] + "," + g.group(3), v)
+            mm = re.fullmatch(r"rstk(\d{1,2})", k)
+            if mm: v = _stack_fill(int(mm.group(1)), v)
+        lines = [x for x in lines if x[0] != k] + [(k, k + "=" + v)]
+    return "".join(x[1] + "\n" for x in lines)
+
 
 @test
 def t_old_copy():
@@ -216,21 +322,28 @@ def t_old_copy():
     text = "cfgver=1\naf=33\nwlan=1\nwlanssid=Home\neeporig=1234abcd\n"
     halves[1][0xF400:0xF800] = old_copy(text)
     s = new(halves=halves); pair = s.pair
-    ok("copy A current (sequence 1, %d bytes)" % len(text) in s.ram_log(), "start: %s" % [l for l in s.ram_log().splitlines() if "eepcfg" in l], bad)
+    ok("copy A current (sequence 1, %d bytes stored" % len(text) in s.ram_log(), "start: %s" % [l for l in s.ram_log().splitlines() if "eepcfg" in l], bad)
     ok(get(s, "af") == "af=33" and get(s, "wlanssid") == "wlanssid=Home" and get(s, "eeporig") == "eeporig=1234abcd", "values of the old copy", bad)
+    # 20261222v92: the old long text is rewritten compactly at the start: copy B (sequence 2), then copy A (sequence 3)
+    s.run_for(3.0)
+    hb, tb_ = copy(pair, 0x53); ha, ta = copy(pair, 0x51)
+    want = "af=33\nwlan=1\nwlanssid=Home\neeporig=1234abcd\n"
+    ok(hb and ha and hb["seq"] == 2 and ha["seq"] == 3 and tb_ == want and ta == want and hb["raw"] == ha["raw"] == "Af=33\nWl=1\nWi=Home\nEo=1234abcd\n", "migration: B %s %r A %s %r" % (hb, tb_, ha, ta), bad)
+    ok([(x["dev"], x["first"]) for x in pair.txn] == [(0x53, 0xF400), (0x51, 0xF400)], "writes: %s" % pair.txn, bad)
+    n0 = len(pair.txn)
     st, d = put(s, "af=34")
     hb, tb_ = copy(pair, 0x53)
-    ok(st == F.OK and hb and hb["seq"] == 2 and tb_ == text.replace("af=33\n", "") + "af=34\n", "copy B after the old A: %s %r" % (hb, tb_), bad)
-    ok([(x["dev"], x["first"]) for x in pair.txn] == [(0x53, 0xF400)], "writes: %s" % pair.txn, bad)
+    ok(st == F.OK and hb and hb["seq"] == 4 and tb_ == want.replace("af=33\n", "") + "af=34\n", "copy B after the migration: %s %r" % (hb, tb_), bad)
+    ok([(x["dev"], x["first"]) for x in pair.txn[n0:]] == [(0x53, 0xF400)], "writes: %s" % pair.txn[n0:], bad)
     ok("EEPORIG" not in s.ram_log(), "EEPORIG saved again", bad)
     big = ["b%02d=%s" % (i, "w" * 60) for i in range(20)]            # ~1300 bytes more: over the old limit
     st = put_many(s, big)
     ha, ta = copy(pair, 0x51)
-    ok(st == F.OK and ha and ha["seq"] == 3 and ha["len"] > 1008 and ha["tail_ff"], "copy A with %s bytes: %s" % (ha and ha["len"], st), bad)
+    ok(st == F.OK and ha and ha["seq"] == 5 and ha["len"] > 1008 and ha["tail_ff"], "copy A with %s bytes: %s" % (ha and ha["len"], st), bad)
     ok(pair.txn and all(x["dev"] in (0x51, 0x53) and 0xF400 <= x["first"] and x["first"] + x["n"] <= 0xFC00 for x in pair.txn), "writes outside 0xF400..0xFBFF", bad)
     ok(any(x["first"] >= 0xF800 for x in pair.txn), "no page above the old 1 KiB written: %s" % [hex(x["first"]) for x in pair.txn], bad)
     s2 = new(halves=pair.halves_mem, card=s.card, run=0.6)
-    ok("copy A current (sequence 3, %d bytes)" % (ha["len"] if ha else -1) in s2.ram_log() and get(s2, "b19") == big[19] and get(s2, "af") == "af=34",
+    ok("copy A current (sequence 5, %d bytes stored" % (ha["len"] if ha else -1) in s2.ram_log() and get(s2, "b19") == big[19] and get(s2, "af") == "af=34",
        "after the restart: %s" % [l for l in s2.ram_log().splitlines() if "eepcfg" in l], bad)
     end(s, bad); end(s2, bad)
     return dict(passed=not bad, bad=bad, len=ha and ha["len"], txn=[(hex(x["dev"]), hex(x["first"])) for x in pair.txn])

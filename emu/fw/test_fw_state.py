@@ -24,6 +24,11 @@ reads them before it starts the receiver.
   bad            a corrupted / truncated / unknown-version / absent rstate or rstk: today's defaults, no crash, the reason logged
   flush_cap      the power-off flush after the 32 normal commits of this power-up are used up
   mute           v86: MUTE kept over power-off (muted -> muted, unmuted -> unmuted); a v85 text without mute= still restores
+  compact_*      20261222v92 (rtcore/eepcfg_keys.h, docs/EEPROM_PRODUCT_SETTINGS.md 4.5): the compact stored form. table (codes unique, the real
+                 text 1592 -> 669 bytes), defaults (the DEF_TABLE rows = the application's own defaults), stacks (BAND_STACKS = the application's
+                 built-in stacks), migrate (the owner's v91 text: two commits, both copies the reference compact form, every value kept, 10 ring
+                 slots, a restart writes nothing, a tune = one slot), v85 (same for a v85 / v86 text), mixed (long + compact lines, unknown
+                 key, no-'=' line), every_key (every key of the table in the long form)
 
 Every case ends with the EEPROM rule of fw-settings (nothing outside block S, whole aligned pages of S only)."""
 import json, os, re, struct, sys, time, zlib
@@ -457,8 +462,8 @@ def t_hot_migrate():
     slot only"""
     bad = []; res = {}
     halves = E.default_image()
-    txt = "cfgver=1\neeporig=1234abcd\nrstate=v1;a=7030000,cw,2;b=14074000,usb,2;sel=a;split=0;step=100;af=40;fv=0;fd=1;mute=0\n"
-    halves[1][0xF400:0xF800] = ts.old_copy(txt)
+    txt = "eeporig=1234abcd\nrstate=v1;a=7030000,cw,2;b=14074000,usb,2;sel=a;split=0;step=100;af=40;fv=0;fd=1;mute=0\n"
+    halves[1][0xF400:0xFC00] = ts.copy_bytes(ts.compact_text(txt))     # (v92: a text in the compact form, hot lines in it and no ring: the v86 -> v87 ring migration alone; the long form: compact_migrate)
     a0 = bytes(halves[1][0xF400:0xFC00])
     s = eep_session(halves=halves)
     ok(ready(s) and s.u32("rad_hz") == 7030000 and app_lines(s, "state: restored 7.030000"), "v86 text: hz %d, log %s" % (s.u32("rad_hz"), app_lines(s, "state:")), bad)
@@ -604,7 +609,7 @@ def t_pmr_keys():
     bad = []
     halves = E.default_image()
     tones = ",".join(["0"] * 6 + ["d754i"] + ["0"] * 9)
-    halves[1][0xF400:0xF800] = ts.old_copy("cfgver=1\neeporig=1234abcd\npmrtx=1\nfmtmode=2\nfmtone=1000\npmrch=7\npmrsql=40\npmrtones=%s\n" % tones)
+    halves[1][0xF400:0xFC00] = ts.copy_bytes(ts.compact_text("cfgver=1\neeporig=1234abcd\npmrtx=1\nfmtmode=2\nfmtone=1000\npmrch=7\npmrsql=40\npmrtones=%s\n" % tones))
     s = eep_session(halves=halves)
     ok(ready(s), "rad_state_ready never set", bad)
     s.run_for(0.5)
@@ -618,6 +623,228 @@ def t_pmr_keys():
     ok(st == F.OK and s.u32("eep_commit_runs") == n0 and ts.get(s, "pmrch") == "pmrch=9", "pmrch PUT: %s, commits %d -> %d (want none: lazy)" % (st, n0, s.u32("eep_commit_runs")), bad)
     end(s, bad)
     return dict(passed=not bad, bad=bad)
+
+
+# ---------------------------------------------------------------- 20261222v92: the compact stored form (rtcore/eepcfg_keys.h)
+LONG = open(os.path.join(HERE, "fixtures", "settings_long_v91.txt")).read()      # a real long text of the owner's radio (v91, 84 lines), SSID / password / call replaced
+
+def long_halves(text, seq=7, flags=1):
+    """block S as v91 left it: copy A (0x51) holds `text` in the long form; copy B blank"""
+    halves = E.default_image()
+    halves[1][0xF400:0xFC00] = ts.copy_bytes(text, seq, flags)
+    return halves
+
+def usable_slots(s):
+    m = re.search(r"hot ring: (\d+) slots usable", con(s, "eepcfg_state_console"))
+    return int(m.group(1)) if m else -1
+
+def slots_for(payload_len):
+    """hot ring slots a text of this payload length leaves on both chips: every 256-byte page above header + text, two chips"""
+    return 2 * (8 - -(-(16 + payload_len) // 256))
+
+def settle(s, commits, limit=15.0):
+    """until the store ran `commits` commits, then 1.5 s more"""
+    t_end = s.m.t() + limit
+    while s.m.t() < t_end and s.u32("eep_commit_runs") < commits: s.run_for(0.1)
+    s.run_for(1.5)
+
+def kv_dict(text): return {l.partition("=")[0]: l.partition("=")[2] for l in text.split("\n") if "=" in l}
+
+def stored(pair):
+    """[(header, payload text AS STORED)] of copy A and B"""
+    return [(h, h["raw"] if h else None) for h, _ in (ts.copy(pair, 0x51), ts.copy(pair, 0x53))]
+
+
+@test
+def t_compact_table():
+    """the key table: every code is unique, starts with an upper-case letter, is no rstk-style "K<digits>"; every long key is [a-z0-9_]{1,31};
+    every default belongs to a key of the table; the reference round-trip (compact -> expand) is exact for the real long text and the
+    registers of every mode; the real text gets clearly under 1008 bytes"""
+    bad = []
+    kt, dt, names, letters = ts.key_tables()
+    longs, shorts = [l for l, _ in kt], [s for _, s in kt]
+    ok(len(set(longs)) == len(longs) and len(set(shorts)) == len(shorts), "duplicate key or code", bad)
+    ok(all(re.fullmatch(r"[A-Z][A-Za-z0-9]{0,2}", s) and not re.fullmatch(r"K\d+", s) for s in shorts), "bad code: %s" % [s for s in shorts if not re.fullmatch(r"[A-Z][A-Za-z0-9]{0,2}", s) or re.fullmatch(r"K\d+", s)], bad)
+    ok(all(re.fullmatch(r"[a-z0-9_]{1,31}", l) for l in longs), "bad long key", bad)
+    ok(all(k in longs for k, _ in dt), "a default of a key that is not in the table", bad)
+    ok(len(names) == 11 and len(letters) == 11 and len(set(letters)) == 11, "mode tables: %s %s" % (names, letters), bad)
+    want = ts.compact_text(LONG)
+    back = ts.expand_text(want)
+    om = [l for l in LONG.splitlines() if l not in back.splitlines()]
+    ok(all(ts.key_tables()[1].__contains__((l.partition("=")[0], l.partition("=")[2])) for l in om), "lines lost by compact -> expand that are no defaults: %s" % om, bad)
+    ok(ts.expand_text(ts.compact_text(back)) == back, "compact -> expand -> compact is not stable", bad)
+    ok(len(want) <= 800 and len(LONG) > 1500, "the real long text %d bytes -> %d (want <= 800)" % (len(LONG), len(want)), bad)
+    for b in range(0, 11, 3):                       # three registers a stack: every mode, every filter
+        t = "rstk%d=%d;%s\n" % (b, b % 3, ";".join("%d,%s,%d" % (7000000 + i, names[i], 1 + i % 3) for i in range(b, min(b + 3, 11))))
+        ok(ts.expand_text(ts.compact_text(t)) == t, "registers of the modes %d..: %r -> %r" % (b, t, ts.compact_text(t)), bad)
+    ok("K3=0;7000000l1;" in ts.compact_text("rstk3=0;7000000,lsb,1;7000001,usb,2;7000002,cw,3\n") and "Rs=v1;a=7030000c2;b=14074000D1;sel=a" in ts.compact_text("rstate=v1;a=7030000,cw,2;b=14074000,usbd,1;sel=a\n"), "short registers: %r" % ts.compact_text("rstk3=0;7000000,lsb,1;7000001,usb,2;7000002,cw,3\n"), bad)
+    return dict(passed=not bad, bad=bad, long=len(LONG), compact=len(want))
+
+
+@test
+def t_compact_defaults():
+    """the DEF_TABLE rows are the application's own defaults: a blank store, MENU "Keep settings" (set_commit puts every managed key):
+    each key of the table reads back exactly the table's value (so dropping it from the stored text changes nothing); and then nothing
+    but the line eeporig / the header is written for a text of defaults only"""
+    bad = []; res = {}
+    s = eep_session()
+    ok(ready(s), "rad_state_ready never set", bad)
+    s.run_for(1.0)
+    s.m.call("set_commit"); s.run_for(3.0)
+    kt, dt, names, letters = ts.key_tables()
+    for k, v in dt:
+        if k == "cfgver": continue
+        got = ts.get(s, k)
+        ok(got == "%s=%s" % (k, v), "default of %s: the firmware has %r, the table %r" % (k, got, v), bad)
+    n_put = sum(1 for k, v in dt if k != "cfgver" and ts.get(s, k) is not None)
+    res["checked"] = n_put
+    h = ts.copy(s.pair, 0x51)[0]
+    txt = h and h["raw"]
+    dk = {k for k, _ in dt}
+    left = [l for l in txt.splitlines() if ts.expand_text(l + "\n").partition("=")[0] in dk]
+    ok(h and txt == ts.compact_text(ts.expand_text(txt)) and not left and len(txt) < 260, "stored text of a blank store after Keep settings: %d bytes, default lines left: %s" % (len(txt or ""), left), bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_compact_migrate():
+    """THE migration: the owner's v91 text (1592 bytes, copy A, 14 band stacks, rstate with mute=1) -> two text commits (copy B, then A), both
+    copies compact and byte for byte the reference form, <= 1008 bytes; every value still there (application variables, GET, the state
+    restored); 8 hot ring slots usable; a tune goes to the ring; a restart: no commit, same state, 8 slots; "Keep settings" writes nothing"""
+    bad = []; res = {}
+    s = eep_session(halves=long_halves(LONG))
+    ok(ready(s), "rad_state_ready never set", bad)
+    res["slots_before"] = None
+    ok(s.u32("rad_hz") == 70200000 and i32(s, "rad_mode") == USBD and i32(s, "rad_step") == 10000, "state restored: %d %d %d" % (s.u32("rad_hz"), i32(s, "rad_mode"), i32(s, "rad_step")), bad)
+    settle(s, 2)
+    want = ts.compact_text(LONG)
+    (ha, ta), (hb, tb_) = stored(s.pair)
+    ok(ha and hb, "a copy is not valid: %s %s" % (ha, hb), bad)
+    ok(ta == want and tb_ == want, "stored text differs from the reference compact form: A %d B %d want %d" % (len(ta or ""), len(tb_ or ""), len(want)), bad)
+    ok(ha and hb and ha["len"] <= 1008 and hb["len"] <= 1008, "stored lengths %s %s (want <= 1008)" % (ha and ha["len"], hb and hb["len"]), bad)
+    ok(ha and hb and sorted((ha["seq"], hb["seq"])) == [8, 9], "sequences %s %s (want 8 and 9: B first, then A)" % (ha and ha["seq"], hb and hb["seq"]), bad)
+    ok(s.u32("eep_commit_runs") == 2, "commits %d (want 2)" % s.u32("eep_commit_runs"), bad)
+    res.update(before=len(LONG), after=len(want), slots=usable_slots(s))
+    ok(res["slots"] == slots_for(len(want)) and res["slots"] >= 8, "hot ring slots usable: %s (want %d, at least 8; the old text left 2)" % (res["slots"], slots_for(len(want))), bad)
+    back = kv_dict(ts.expand_text(want)); orig = kv_dict(LONG); dflt = dict(ts.key_tables()[1])
+    ok(all(back.get(k) == v or dflt.get(k) == v for k, v in orig.items()), "values lost: %s" % [k for k, v in orig.items() if back.get(k) != v and dflt.get(k) != v], bad)
+    for k, v in orig.items():                       # what the application / the RT-core serve: stored values as they were, omitted defaults as defaults
+        if k in ("wlanpass", "rstate", "eeporig", "cfgver") or k.startswith("rstk"): continue
+        got = ts.get(s, k)
+        okv = got in ("%s=%s" % (k, v), "%s=" % k) if dflt.get(k) == v else got == "%s=%s" % (k, v)
+        if not okv and k in ("wlan", "wlanssid", "wlansec", "mycall", "mygrid", "pskrep", "wsprnet", "aprs"): okv = got is not None
+        ok(okv, "GET %s = %r (want %s=%s)" % (k, got, k, v), bad)
+    for k in ("rstk4", "rstk14"):
+        ok(ts.get(s, k) == "%s=%s" % (k, orig[k]), "GET %s = %r" % (k, ts.get(s, k)), bad)
+    ok(s.u32("rad_wf_speed") == 0 and s.u32("rad_scope_smooth") == 4 and s.u32("rad_3d_rows") == 96 and s.u32("rad_bkin") == 1, "stored non-default values in the application", bad)
+    s.m.call("set_commit"); s.run_for(3.0)          # (MENU "Keep settings" puts the AF level the receiver has now: a real change)
+    n0 = len(s.pair.txn)
+    s.m.call("set_commit"); s.run_for(3.0)
+    ok(len(s.pair.txn) == n0, "Keep settings of an unchanged text wrote %d page(s) (every default put again is dropped from the stored text)" % (len(s.pair.txn) - n0), bad)
+    s.m.call("rad_set_freq", 7040000); s.run_for(3.0)
+    hs = hot_newest(s.pair)
+    ok(hs and "a=7040000," in hs[5], "hot slot after a tune: %s" % (hs,), bad)
+    ok(len(s.pair.txn) == n0 + 1, "a tune wrote %d page(s) (want one slot)" % (len(s.pair.txn) - n0), bad)
+    end(s, bad)
+    s2 = eep_session(halves=s.pair.halves_mem, card=s.card)
+    ok(ready(s2) and s2.u32("rad_hz") == 7040000 and i32(s2, "rad_mode") == USBD, "restart: %d %d" % (s2.u32("rad_hz"), i32(s2, "rad_mode")), bad)
+    s2.run_for(3.0)
+    ok(s2.u32("eep_commit_runs") == 0 and not s2.pair.txn, "restart wrote: runs %d txn %d (want none)" % (s2.u32("eep_commit_runs"), len(s2.pair.txn)), bad)
+    ok(usable_slots(s2) == slots_for(len(want)), "slots after the restart: %s" % usable_slots(s2), bad)
+    ok(ts.get(s2, "wfspeed") == "wfspeed=0" and ts.get(s2, "bl") in ("bl=", "bl=60") and ts.get(s2, "rstk4") == "rstk4=" + orig["rstk4"], "keys after the restart: %s %s %s" % (ts.get(s2, "wfspeed"), ts.get(s2, "bl"), ts.get(s2, "rstk4")), bad)
+    end(s2, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_compact_v85():
+    """a v85 text (rstate without ;mute=) and a v86 text migrate the same way: nothing lost, the state restored, compact on both chips"""
+    bad = []; res = {}
+    for name, txt in (("v85", LONG.replace(";mute=1", "")), ("v86", LONG)):
+        s = eep_session(halves=long_halves(txt, seq=3))
+        ok(ready(s) and s.u32("rad_hz") == 70200000, "%s: state %d" % (name, s.u32("rad_hz")), bad)
+        settle(s, 2)
+        (ha, ta), (hb, tb_) = stored(s.pair)
+        want = ts.compact_text(txt)
+        ok(ta == want and tb_ == want and (";mute=1" in want) == (name == "v86"), "%s: stored %d / %d bytes, want %d" % (name, len(ta or ""), len(tb_ or ""), len(want)), bad)
+        ok(usable_slots(s) == slots_for(len(want)) and usable_slots(s) >= 8, "%s: slots %d" % (name, usable_slots(s)), bad)
+        res[name] = (len(txt), len(want))
+        end(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_compact_mixed():
+    """a mix of the long and the compact form (an older image that wrote long keys into a compact text), an unknown key, a line without a key:
+    a later line of a key wins, nothing is dropped; the migration writes the reference form; a PUT afterwards compacts the same way"""
+    bad = []
+    mixed = ("cfgver=1\neeporig=1234abcd\nBl=70\nbl=80\nzzfuture=Hello World\nK4=0;7074000D1;7074000D1;7030000c2\nrstk5=0;10136000,usbd,1;10136000,usb,2;10116000,cw,2\n"
+             "no equals here\nMc=N0CALL\nmstep=1000\nSt=1000\n")
+    s = eep_session(halves=long_halves(mixed))
+    ok(ready(s), "rad_state_ready never set", bad)
+    ok(ts.get(s, "bl") == "bl=80" and ts.get(s, "step") == "step=1000" and ts.get(s, "rstk4") == "rstk4=0;7074000,usbd,1;7074000,usbd,1;7030000,cw,2", "GET after the load: %s %s %s" % (ts.get(s, "bl"), ts.get(s, "step"), ts.get(s, "rstk4")), bad)
+    settle(s, 2)
+    exp = ts.expand_text(mixed)
+    ok("bl=80\n" in exp and "Bl=70" not in exp and "zzfuture=Hello World\n" in exp and "no equals here\n" in exp and "rstk4=0;7074000,usbd,1;" in exp, "reference expand: %r" % exp, bad)
+    (ha, ta), (hb, tb_) = stored(s.pair)
+    ok(ta == ts.compact_text(exp) == tb_, "stored A %r B %r want %r" % (ta, tb_, ts.compact_text(exp)), bad)
+    st = ts.put(s, "mstep=5000")[0]
+    (ha, ta), (hb, tb_) = stored(s.pair)
+    new = max((x for x in ((ha, ta), (hb, tb_)) if x[0]), key=lambda x: x[0]["seq"])[1]
+    ok(st == F.OK and new == ts.compact_text(exp.replace("mstep=1000\n", "") + "mstep=5000\n"), "after the PUT: %r" % new, bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_compact_stacks():
+    """BAND_STACKS (eepcfg_keys.h) = the application's built-in band stacks (app/radio.c stack_init: rad_bands[].def / .mode FIL2, stk_data USB-D FIL1,
+    stk_cw CW FIL2) for all 15 bands; a stack that is entirely built-in is not stored, one register that differs is stored with the others empty"""
+    bad = []
+    s = eep_session()
+    ok(ready(s), "rad_state_ready never set", bad)
+    names = ts.key_tables()[2]
+    got = state(s)["stack"]
+    for b, (h0, m0, d, c) in enumerate(ts.band_stacks()):
+        ok(got[b] == [(h0, names.index(m0), 2), (d, names.index("usbd"), 1), (c, names.index("cw"), 2)], "band %d: the application has %s, the table %s" % (b, got[b], (h0, m0, d, c)), bad)
+    ok(len(ts.band_stacks()) == NBAND, "bands in the table: %d" % len(ts.band_stacks()), bad)
+    full = "rstk4=0;7100000,lsb,2;7074000,usbd,1;7030000,cw,2\n"
+    ok(ts.compact_text(full) == "", "a built-in stack is stored: %r" % ts.compact_text(full), bad)
+    ok(ts.compact_text("rstk4=1;7100000,lsb,2;7074000,usbd,1;7030000,cw,2\n") == "K4=1;;;\n", "position 1: %r" % ts.compact_text("rstk4=1;7100000,lsb,2;7074000,usbd,1;7030000,cw,2\n"), bad)
+    ok(ts.compact_text("rstk4=0;7100000,lsb,2;7074000,usbd,1;7031000,cw,2\n") == "K4=0;;;7031000c2\n", "register 2 only: %r" % ts.compact_text("rstk4=0;7100000,lsb,2;7074000,usbd,1;7031000,cw,2\n"), bad)
+    ok(ts.expand_text("K4=0;;;7031000c2\n") == "rstk4=0;7100000,lsb,2;7074000,usbd,1;7031000,cw,2\n", "expand: %r" % ts.expand_text("K4=0;;;7031000c2\n"), bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_compact_every_key():
+    """every key of the table (and the registers of every mode) in the long form with a non-default value: migrated, both copies are the
+    reference compact form and expand to every line; one more PUT: the firmware's own compaction of what it expanded is the reference again"""
+    bad = []
+    kt, dt, names, letters = ts.key_tables()
+    lines = ["cfgver=1", "eeporig=1234abcd"]
+    for l, _ in kt:
+        if l in ("cfgver", "eeporig", "rstate"): continue
+        lines.append("%s=%s" % (l, "v2,TEST,1,2,3,4,5" if l.startswith("xvtr") else "7"))
+    for b in range(0, 15, 2):                       # (8 stacks: the text must stay under the 2032 bytes of a copy)
+        lines.append("rstk%d=%d;%s" % (b, b % 3, ";".join("%d,%s,%d" % (7000000 + 100000 * b + i, names[(3 * b + i) % 11], 1 + (b + i) % 3) for i in range(3))))
+    lines.append("rstate=v1;a=7030000,cw,2;b=14074000,usbd,1;sel=a;split=0;step=100;af=40;fv=0;fd=1;mute=0;x=2;pmr=3")
+    txt = "\n".join(lines) + "\n"
+    s = eep_session(halves=long_halves(txt))
+    ok(ready(s), "rad_state_ready never set", bad)
+    settle(s, 2)
+    (ha, ta), (hb, tb_) = stored(s.pair)
+    want = ts.compact_text(txt)
+    ok(ta == want and tb_ == want, "stored A %d B %d bytes, want %d; first difference near %r" % (len(ta or ""), len(tb_ or ""), len(want), [(i, x) for i, x in enumerate(zip(ta or "", want)) if x[0] != x[1]][:1]), bad)
+    ok(kv_dict(ts.expand_text(want)) == {k: v for k, v in kv_dict(txt).items() if (k, v) not in dt}, "expand(stored) differs from the long text", bad)
+    st = ts.put(s, "mstep=5000")[0]
+    (ha, ta), (hb, tb_) = stored(s.pair)
+    new = max((x for x in ((ha, ta), (hb, tb_)) if x[0]), key=lambda x: x[0]["seq"])[1]
+    ok(st == F.OK and kv_dict(ts.expand_text(new)) == dict(kv_dict(ts.expand_text(want)), mstep="5000"), "the firmware's expand -> compact lost something: %r" % new, bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, long=len(txt), compact=len(want))
 
 
 if __name__ == "__main__":

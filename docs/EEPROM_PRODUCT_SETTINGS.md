@@ -511,6 +511,57 @@ Bluetooth keys at their longest = **1004 of 1008 bytes** (`eeporig` included). T
 | Wear display | the sequence numbers act as wear counters, shown under System |
 | H (hot ring, v87) | one page per commit, at most 1800 an hour (2 s apart), spread over N usable slots (N = 8 with a text ≤ 1008 bytes). Source: GT24C1024 data sheet rev. C9, features p.1, "Endurance: 1 Million cycles". N = 8: continuous tuning (a commit every 5 s) = 90 cycles a page an hour → 11,100 h (3.8 years at 8 h a day of a dial that never rests); worst pattern (a commit every 2 s) = 225 an hour → 4,400 h; tune-and-listen (one a minute) = 7.5 an hour → 133,000 h. The ring sequence is the counter (console `state`) |
 
+### 4.5 The compact stored form (fw 20261222v92)
+
+Owner 2026-12-22: shrink the settings text in block S so the hot ring (4.2, H) gets more slots. On the owner's radio the text of v91 was
+1652 bytes (7 of 8 pages): 2 slots. Since v92 what is **stored** is shorter; the **RAM text** (what `SETTINGS_GET` / `PUT`, the application
+and the modules see) never changes its form (long keys, every value put). Code: `main/firmware/rtcore/eepcfg.c` (`compact()`, `expand()`,
+`mig_check()`), the tables in `main/firmware/rtcore/eepcfg_keys.h`, tests `emu/fw/test_fw_state.py compact_*`
+(reference implementation in `emu/fw/test_fw_settings.py`).
+
+Four steps, each checked line by line when a text is written (the line is stored in the short form only if it expands back to exactly
+the same line, else as it is):
+
+1. **Short keys** (`KEY_TABLE`): `bl` = `Bl`, `wlanssid` = `Wi`, `mycall` = `Mc`, ... A code starts with an upper-case letter (a long key is
+   `[a-z0-9_]` only: no collision); `rstk<N>` (N = 0..99) = `K<N>`. A key in neither list (a newer image's, a line without `=`) is kept as it is.
+2. **Defaults are not stored** (`DEF_TABLE`): a line `key=value` whose value is the built-in default of the application
+   (`bl=60`, `theme=day`, `step=100`, `xvtr1=v2,XVTR1,0,0,0,0,0`, ...) is left out; a missing key is the default (menu.c
+   `set_load_key`: "key= = not stored: the default stays"). Only keys whose load is a plain application variable are in the table, not the
+   ones that call into the RT-core on load (`cw*`, `eq*`, `ssbbw`, `micgate`, `pmrtx`, `dialdiv`, `widespan`: stored as before, only the key is
+   short), and not the module keys (`wlan*`, `bt*`, `mycall`, ...). MENU "Keep settings" still puts every managed key; the store drops the
+   defaults again and writes nothing when the stored text would not change.
+3. **Registers**: `rstate` / `rstk<N>` registers `<hz>,<mode>,<fil>` = `<hz><mode letter><fil>` (`7074000,usbd,1` = `7074000D1`; letters
+   `l u c r t y a f w d D` = lsb usb cw cwr rtty rttyr am fm wfm dv usbd).
+4. **Band stacks** (`BAND_STACKS`): a register of `rstk<N>` that is the band's built-in one is an empty field (`K4=0;7074000D1;;`); a stack that
+   is entirely built-in (position 0) is not stored.
+
+The owner's real v91 text (1592 bytes in the emulator fixture `emu/fw/fixtures/settings_long_v91.txt`: the owner's keys with the SSID /
+password / call replaced; the radio's was 1652) becomes **669 bytes** (about 59 % less): header + text = 685 bytes = 3 pages, so each chip
+keeps 5 pages for the ring = **10 slots** (was 2). A text up to 1008 bytes would still give 8.
+
+**Reading** accepts the old long form, the compact form and a mix (an older image that wrote long keys into a compact text; a later line of the
+same key wins, as in the RAM text). Nothing is lost on the way: a stored `key=default` of the old text is simply not there afterwards.
+
+**Migration** (first start of v92 on a store of v91 or older): the text is read as it is; `mig_check()` finds an old-format line and the store
+commits twice (the other copy, then the first one; both are normal commits, 2 of the 32 of that power-up, 500 ms apart): both chips then hold
+the compact text and the ring has its slots. A power cut between the two leaves a valid compact copy current and one old copy, which the next
+start rewrites (one commit). The hot ring itself is untouched (the first slot pages were above the old text anyway); the pages between the
+new text and the old end hold stale old-text bytes, which fail the slot CRC and are overwritten by the first slot written there.
+
+**Downgrade** (v92 -> v91 or older): the old image reads the compact text as a RAM text: the short keys are unknown to it and ignored
+(`SETTINGS_GET` of a long key finds no line), so it starts with its built-in defaults for everything (a missing key = the default is how every
+fresh radio starts: the application takes a stored value over its default and leaves it alone when the key is missing; checked in
+menu.c `set_load_key`, rtcore wlancfg / btcfg / utc / spot: every module starts on its defaults without a key). The compact lines stay in the
+RAM text of the old image and in every copy it commits (unknown lines are kept, as RADIO.CFG's always were); the long keys that the old image
+puts (MENU "Keep settings" puts all of them) are appended after them. A later upgrade reads both forms and the **later line wins**: a
+setting changed under the old image is taken, one not touched under it reverts to the value the old image holds (its default, unless it was
+set there). So after a downgrade, settings made under v92 are not seen by the old image and are not lost in the EEPROM, but may be overridden by
+the old image's defaults when it saved. The hot ring slots (`O7HS`, the long `rstate` / `pmrch` lines) keep their format; v87..v91 read them as before. v86 and older read the text only: `rstate` is
+`Rs` in it, so they start on the default frequency (they had no ring).
+
+**Wear and size rules** do not change (4.4). New keys: add a row to `KEY_TABLE` with a new unique code; never change or reuse a code or a
+default that has shipped (the stored texts would change their meaning): `compact_table` / `compact_defaults` / `compact_stacks` fail then.
+
 ## 5. I2C access rules
 
 1. **`i2c_write()` keeps its gate unchanged.** `main/drivers/i2c.c:251`, product `main/drivers/i2c.c`:

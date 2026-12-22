@@ -908,7 +908,8 @@ def t_budget():
     h, text = TS.copy(s.pair, cur)
     ln = h and h["len"]
     ok(ln is not None and ln <= 2032, "payload %s bytes" % ln, bad)
-    ok(text and all(kv + "\n" in text for kv in longest), "a key missing from the committed copy", bad)
+    dflt = dict(TS.key_tables()[1])         # (20261222v92: a line that equals the application's default is not stored: its key is missing, the value is the default)
+    ok(text and all(kv + "\n" in text or dflt.get(kv.partition("=")[0]) == kv.partition("=")[2] for kv in longest), "a key missing from the committed copy: %s" % [kv for kv in longest if kv + "\n" not in (text or "") and dflt.get(kv.partition("=")[0]) != kv.partition("=")[2]], bad)
     for x in sess:
         txt = x.ram_log()
         ok("P" * 63 not in txt and "Q" * 63 not in txt and "1" * 16 not in txt, "the password / PIN in the log: %s" % [l for l in txt.splitlines() if "PPPP" in l or "1111111111111111" in l][:2], bad)

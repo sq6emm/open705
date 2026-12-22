@@ -373,7 +373,7 @@ static void run(char *l)
     else if (streq(l, "rx") && a[0] == 'e' && a[1] == 'q' && (!a[2] || a[2] == ' ')) { char d[240]; rx_eq_console(a + 2, d, sizeof d); say("%s", d); }   /* v21: the receive equalizer */
     else if (streq(l, "poweroff")) { say("poweroff: deep standby now (wake: POWER key)"); out("=DONE\r\n\r\n", 9); power_off("console poweroff"); }
     else if (streq(l, "charger")) { static char d[1400]; char *s0 = d; pw_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261216: the charge manager (power.c) */
-    else if (streq(l, "state")) { static char d[900]; char *s0 = d; eepcfg_state_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261218v25: the operating state kept over power-off (eepcfg.c) */
+    else if (streq(l, "state")) { static char d[1200]; char *s0 = d; eepcfg_state_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261218v25: the operating state kept over power-off (eepcfg.c) */
     else if (streq(l, "scope")) c_scope(a);
     else if (streq(l, "dsp")) c_dsp(a);
     else if (streq(l, "panel") && (streq(a, "off") || streq(a, "on"))) { panel_off = streq(a, "off"); say("panel: key / touch / supply polling %s", panel_off ? "OFF (POWER key and knobs only)" : "on"); }
