@@ -2889,6 +2889,26 @@ def t_po_corr():
     return bad
 
 
+@test
+def t_rf_ovr_tx():
+    """20261222v95: the receive-word override `rf ovr` and TX: enabling TX clears an override first (the stock row 24 frame 00 f1 61 91 41 and L7 are back before TX can
+    be keyed); with TX enabled `rf ovr` is refused; `tx enable off` allows it again"""
+    s, p, C = con_session(); bad = []; b = s.board
+    def lpf(): return sorted(k for k in range(1, 8) if b.rfbus.relay["L%d" % k] == 1)
+    p.call(F.SET_FREQ, F.freq(70200000)); s.run_for(0.8)
+    r = C.cmd(s, "rf ovr lpf 6"); s.run_for(0.4)
+    ok("override ON" in r and lpf() == [6], "override: L%s %r" % (lpf(), r[-160:]), bad)
+    C.cmd(s, "tx enable on"); s.run_for(0.8)
+    ok(lpf() == [7] and "no override" in C.cmd(s, "rf ovr"), "TX enable cleared the override: L%s" % (lpf(),), bad)
+    r = C.cmd(s, "rf ovr lpf 6"); ok("refused: TX is enabled" in r and lpf() == [7], "refused with TX enabled: L%s %r" % (lpf(), r[-160:]), bad)
+    C.cmd(s, "tx enable off"); s.run_for(0.3)
+    r = C.cmd(s, "rf ovr lpf 6"); s.run_for(0.4)
+    ok("override ON" in r and lpf() == [6], "after TX enable off: L%s %r" % (lpf(), r[-160:]), bad)
+    C.cmd(s, "rf ovr off")
+    ok(not s.m.violations and not s.board.sub.txs, "violations %s / transmit seen" % s.m.violations[:3], bad)
+    return bad
+
+
 PO_DRIVE_V93 = {"28500000/50": (146, 97, 0, 0), "52000000/50": (146, 96, 0, 0), "14100000/50": (146, 96, 0, 0)}   # "hz/pct" -> (POCV, DRIV, FIDV, DIDV) as v93 sent them (run on the v93 image 2026-12-22: the Po correction is display only)
 
 

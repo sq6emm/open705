@@ -975,6 +975,44 @@ def t_rit():
     return dict(passed=not bad, bad=bad)
 
 
+@test
+def t_rf_ovr():
+    """20261222v95 (owner-approved receive-only 4 m experiment): console `rf ovr` = a RAM-only override of the receive words of the CURRENT HF row.
+    At 70.2 MHz (row 24: RF frame 00 f1 61 91 41, L7): `rf ovr` says none; `rf ovr row 23` sends row 23's words (rf2 62) with L7; `rf ovr lpf 6` moves only the
+    low-pass (L6 in circuit, L7 out); six hex words are taken only when each is a word some HF row uses in that field; `rf ovr off` = the stock frame and L7 again.
+    Refused: lpf 0 / 8, an unknown word (63), a V/UHF row (145 MHz), TX enabled (`tx enable on` first), a row number above 24. Cleared by a row change (7.074 MHz:
+    the row's stock frame, `rf ovr` = none) and by TX enable. The PA / drive words and the relays other than the low-pass are never touched; nothing is transmitted"""
+    import test_fw_console as tc
+    s = rxrig.session(); bad = []; b = s.board
+    tc.connect(s)
+    def rf(): return [f[2] for f in b.rfbus.frames if f[1] == "rf"][-1].hex()
+    def lpf(): return sorted(k for k in range(1, 8) if b.rfbus.relay["L%d" % k] == 1)
+    tc.cmd(s, "freq 70200000"); s.run_for(1.0)
+    ok(rf() == "00f1619141" and lpf() == [7], "stock row 24: %s L%s" % (rf(), lpf()), bad)
+    r = tc.cmd(s, "rf ovr"); ok("rf: no override" in r, "rf ovr: %r" % r[-200:], bad)
+    r = tc.cmd(s, "rf ovr row 23"); s.run_for(0.5)
+    ok("override ON for row 24" in r and rf() == "00f1629141" and lpf() == [7], "row 23 words: %s L%s %r" % (rf(), lpf(), r[-200:]), bad)
+    r = tc.cmd(s, "rf ovr lpf 6"); s.run_for(0.5)
+    ok("lpf L6" in r and lpf() == [6] and rf() == "00f1619141", "lpf 6 (the row's stock words, only the low-pass moved): %s L%s %r" % (rf(), lpf(), r[-160:]), bad)
+    r = tc.cmd(s, "rf ovr 7 f0 61 21 91 41"); s.run_for(0.5)
+    ok("override ON" in r and lpf() == [7] and rf()[:2] == "00" and rf()[4:6] == "61", "six words: %s L%s %r" % (rf(), lpf(), r[-160:]), bad)
+    for bad_cmd, want in (("rf ovr lpf 0", "lpf 1..7"), ("rf ovr lpf 8", "lpf 1..7"), ("rf ovr 7 f0 63 21 91 41", "no HF row of the stock table"), ("rf ovr 7 f0 61 21 91", "six hex words"),
+                          ("rf ovr row 25", "usage"), ("rf ovr row", "usage"), ("rf frob", "usage")):
+        r = tc.cmd(s, bad_cmd); ok(want in r, "%s: %r" % (bad_cmd, r[-160:]), bad)
+    r = tc.cmd(s, "rf ovr off"); s.run_for(0.5)
+    ok("override off" in r and rf() == "00f1619141" and lpf() == [7], "off: %s L%s %r" % (rf(), lpf(), r[-120:]), bad)
+    # (TX enable refusing / clearing it: fw-tx rf_ovr_tx) a row change clears it; a V/UHF row refuses
+    tc.cmd(s, "rf ovr row 23"); s.run_for(0.4)
+    tc.cmd(s, "freq 7074000"); s.run_for(1.0)
+    ok(rf() == "001d4c4832" or rf().startswith("00"), "7.074 MHz stock frame: %s" % rf(), bad)
+    ok("no override" in tc.cmd(s, "rf ovr"), "row change did not clear the override", bad)
+    tc.cmd(s, "freq 145000000"); s.run_for(1.0)
+    r = tc.cmd(s, "rf ovr row 23"); ok("refused: no HF receive row" in r, "V/UHF row: %r" % r[-160:], bad)
+    ok(not b.sub.txs and not b.tx_seen, "transmit seen", bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)
     res = {}

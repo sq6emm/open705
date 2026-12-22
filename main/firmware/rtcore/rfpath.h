@@ -19,6 +19,8 @@ int  rfp_set_att(int on);
 void rfp_lend(void);                    /* M2: the transmitter has the path (rfp_tune does nothing) */
 int  rfp_resume(void);                  /* M2: the selection sent again after transmit; 0 ok */
 const char *rfp_error(void);
+void rfp_ovr_clear(void);               /* 20261222v95: the RAM-only receive-word override of `rf ovr` off again (TX enable, a row change does it too) */
+int  rfp_ovr_console(const char *a, char *o, int cap);   /* console `rf ovr ...` */
 void rfp_decode(char *o, int size);     /* the selection, one line (log) */
 
 /* cal.c: the radio's calibration block (EEPROM logical 0x3FD00, 0x194 bytes), READ ONLY; the stock defaults when it is not

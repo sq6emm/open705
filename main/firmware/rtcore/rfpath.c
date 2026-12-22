@@ -84,6 +84,11 @@ static void fail(const char *what)
     snprintf_(perr, sizeof perr, "%s: %s", what, rfb_error());
 }
 
+/* 20261222v95 (owner-approved RECEIVE-ONLY experiment on the 4 m front end): a RAM-only override of the receive words of the CURRENT HF row
+ * (console `rf ovr`, below). Only words that some HF row of the stock table already uses in that field are accepted, the low-pass is 1..7,
+ * the PA / drive words are not touched. Cleared by a row change, TX enable, `rf ovr off`, a reboot. Never while TX is enabled or keyed. */
+static struct { uint8_t on, row, lpf, rf1, rf2, rf2a, rf3, rf4; } ovr;
+
 /* ---- frames from the selection ---- */
 static void compose(uint8_t rf[5], uint8_t *pa0)
 {
@@ -91,6 +96,7 @@ static void compose(uint8_t rf[5], uint8_t *pa0)
     int hf = st.row < ROW_VU;
     memset(rf, 0, 5); *pa0 = 0;
     if (r) { rf[1] = r->rf1; rf[2] = (st.att && hf) ? r->rf2a : r->rf2; rf[3] = r->rf3; rf[4] = r->rf4; *pa0 = r->pa0; }
+    if (r && ovr.on && ovr.row == st.row) { rf[1] = ovr.rf1; rf[2] = (st.att && hf) ? ovr.rf2a : ovr.rf2; rf[3] = ovr.rf3; rf[4] = ovr.rf4; }
     if (r || st.pa_set) {               /* stock FUN_2011f78c, table 0x2030C088 */
         if (hf) {
             rf[0] = (uint8_t)((st.pre == 1 ? 0xC0u : st.pre == 2 ? 0xA0u : 0u) | (st.att ? 0x10u : 0u));    /* HPREONS + HPRE1S / HPRE2S, HATONS */
@@ -382,9 +388,85 @@ static int band_hz(int row, uint32_t hz)  /* the stock receive frames of one row
     if (row < 0 || row >= NROW) return -1;
     if (up()) return -1;
     r = &rows[row];
+    ovr.on = 0;                                                 /* 20261222v95: a row selection is the stock one */
     st.row = (int8_t)row; st.bpf = -1; st.pre = st.att = st.pa_set = 0;
     st.hz = hz;
     return apply(r->lpf, (r->pin & 0x10) != 0, 1u | (r->pin & 2u) | ((r->pin & 1u) << 2));
+}
+
+/* ---- 20261222v95: `rf ovr` (RAM only, receive only) ---- */
+int tx_enabled(void); int tx_rx_busy(void);
+static int ovr_apply(int lpf)
+{
+    const struct row *r = &rows[st.row];
+    if (up()) return -1;
+    return apply(lpf, (r->pin & 0x10) != 0, 1u | (r->pin & 2u) | ((r->pin & 1u) << 2));
+}
+void rfp_ovr_clear(void)                /* TX enable, `rf ovr off`: the row's stock words and low-pass again */
+{
+    if (!ovr.on) return;
+    ovr.on = 0;
+    if (st.on && !st.lent && st.row >= 0 && st.row < ROW_VU) ovr_apply(rows[st.row].lpf);
+    log_printf("rf: override cleared, row %d stock words", st.row);
+}
+static int hexw(const char **p, unsigned *v)
+{
+    const char *s = *p; unsigned x = 0, n = 0;
+    while (*s == ' ') s++;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    for (; (*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'f') || (*s >= 'A' && *s <= 'F'); s++, n++) x = x * 16 + (unsigned)(*s <= '9' ? *s - '0' : (*s | 0x20) - 'a' + 10);
+    if (!n || n > 2 || (*s && *s != ' ')) return -1;
+    *v = x; *p = s; return 0;
+}
+static int known(int field, unsigned v)  /* v is the value of this field in some HF row of the stock table */
+{
+    for (int i = 0; i < ROW_VU; i++) {
+        unsigned w = field == 1 ? rows[i].rf1 : field == 2 ? rows[i].rf2 : field == 3 ? rows[i].rf2a : field == 4 ? rows[i].rf3 : rows[i].rf4;
+        if (w == v) return 1;
+    }
+    return 0;
+}
+int rfp_ovr_console(const char *a, char *o, int cap)
+{
+    unsigned w[6]; int n = 0;
+    while (*a == ' ') a++;
+    if (!*a) {
+        if (ovr.on) return snprintf_(o, cap, "rf: override ON for row %d: lpf L%u rf1 %02x rf2 %02x rf2a %02x rf3 %02x rf4 %02x (stock row: lpf L%u rf1 %02x rf2 %02x rf2a %02x rf3 %02x rf4 %02x)", ovr.row, ovr.lpf, ovr.rf1, ovr.rf2, ovr.rf2a, ovr.rf3, ovr.rf4,
+                                      rows[ovr.row].lpf, rows[ovr.row].rf1, rows[ovr.row].rf2, rows[ovr.row].rf2a, rows[ovr.row].rf3, rows[ovr.row].rf4);
+        return snprintf_(o, cap, "rf: no override (row %d); usage: rf ovr off | row <0..24> | lpf <1..7> | <lpf> <rf1> <rf2> <rf2a> <rf3> <rf4> (hex words of the stock HF rows; RAM only, receive only)", st.on ? st.row : -1);
+    }
+    if (a[0] != 'o' || a[1] != 'v' || a[2] != 'r' || (a[3] && a[3] != ' ')) return snprintf_(o, cap, "rf: usage: rf ovr [off | row <0..24> | lpf <1..7> | <lpf> <rf1> <rf2> <rf2a> <rf3> <rf4>]");
+    a += 3; while (*a == ' ') a++;
+    if (!*a) return rfp_ovr_console("", o, cap);
+    if (a[0] == 'o' && a[1] == 'f' && a[2] == 'f') { rfp_ovr_clear(); return snprintf_(o, cap, "rf: override off"); }
+    if (tx_enabled()) return snprintf_(o, cap, "rf: override refused: TX is enabled (tx enable off first; receive only)");
+    if (tx_rx_busy()) return snprintf_(o, cap, "rf: override refused: the transmitter holds the path");
+    if (!st.on || st.lent || st.row < 0 || st.row >= ROW_VU) return snprintf_(o, cap, "rf: override refused: no HF receive row selected (row %d)", st.on ? st.row : -1);
+    {
+        const struct row *r = &rows[st.row];
+        unsigned lpf = r->lpf, rf1 = r->rf1, rf2 = r->rf2, rf2a = r->rf2a, rf3 = r->rf3, rf4 = r->rf4;
+        if (a[0] == 'r' && a[1] == 'o' && a[2] == 'w') {
+            unsigned k = 0; const char *p = a + 3; int d = 0;
+            while (*p == ' ') p++;
+            for (; *p >= '0' && *p <= '9'; p++, d++) k = k * 10 + (unsigned)(*p - '0');
+            if (!d || *p || k >= ROW_VU) return snprintf_(o, cap, "rf: usage: rf ovr row <0..24>");
+            lpf = rows[k].lpf; rf1 = rows[k].rf1; rf2 = rows[k].rf2; rf2a = rows[k].rf2a; rf3 = rows[k].rf3; rf4 = rows[k].rf4;
+        } else if (a[0] == 'l' && a[1] == 'p' && a[2] == 'f') {
+            const char *p = a + 3; if (hexw(&p, &lpf)) return snprintf_(o, cap, "rf: usage: rf ovr lpf <1..7>");
+            if (lpf < 1 || lpf > 7) return snprintf_(o, cap, "rf: lpf 1..7 only");
+        } else {
+            const char *p = a;
+            while (n < 6 && !hexw(&p, &w[n])) n++;
+            if (n != 6) return snprintf_(o, cap, "rf: usage: rf ovr <lpf> <rf1> <rf2> <rf2a> <rf3> <rf4> (six hex words)");
+            lpf = w[0]; rf1 = w[1]; rf2 = w[2]; rf2a = w[3]; rf3 = w[4]; rf4 = w[5];
+            if (lpf < 1 || lpf > 7) return snprintf_(o, cap, "rf: lpf 1..7 only");
+            if (!known(1, rf1) || !known(2, rf2) || !known(3, rf2a) || !known(4, rf3) || !known(5, rf4)) return snprintf_(o, cap, "rf: refused: a word that no HF row of the stock table uses in that field");
+        }
+        ovr.row = (uint8_t)st.row; ovr.lpf = (uint8_t)lpf; ovr.rf1 = (uint8_t)rf1; ovr.rf2 = (uint8_t)rf2; ovr.rf2a = (uint8_t)rf2a; ovr.rf3 = (uint8_t)rf3; ovr.rf4 = (uint8_t)rf4; ovr.on = 1;
+        if (ovr_apply((int)lpf)) { ovr.on = 0; return snprintf_(o, cap, "rf: override FAILED (%s)", perr); }
+        log_printf("rf: override row %d lpf L%u rf %02x %02x %02x %02x (RAM only, receive only)", st.row, lpf, rf1, rf2, rf3, rf4);
+        return snprintf_(o, cap, "rf: override ON for row %d: lpf L%u rf1 %02x rf2 %02x rf2a %02x rf3 %02x rf4 %02x (RAM only; cleared by a row change, TX enable, `rf ovr off`, a reboot)", st.row, lpf, rf1, rf2, rf2a, rf3, rf4);
+    }
 }
 
 int rfp_band(int row) { return row < 0 || row >= NROW ? -1 : band_hz(row, rows[row].lo); }     /* (a row without a frequency: its lower edge) */

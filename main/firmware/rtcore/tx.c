@@ -1847,6 +1847,7 @@ int tx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
     return O705_EUNKNOWN;
 }
 int tx_rx_busy(void) { return X.hw != HW_IDLE; }
+int tx_enabled(void) { return X.enable; }          /* 20261222v95: `rf ovr` refuses while TX is enabled */
 /* 20261218 (apath.c, FreeDV): a voice transmission already keyed takes the CPU's transmit stream from now on (the source word now, the
  * DCR_PLAY stream started); 1 = the stream is the source */
 int tx_stream_join(void)
@@ -1961,6 +1962,7 @@ int tx_setting(const char *kv, int put_, char *out, int cap)
     if (!strncmp(kv, "txenable", 8) && (kv[8] == '=' || !kv[8])) {
         if (!put_) { snprintf_(out, cap, "txenable=%u", X.enable); return 1; }
         if (kv[9] != '0' && kv[9] != '1') return -O705_EINVAL;
+        if (kv[9] == '1') rfp_ovr_clear();      /* 20261222v95: the receive-word override of `rf ovr` never survives a TX enable (the stock words come back first) */
         X.enable = (uint8_t)(kv[9] == '1');
         X.micbs_kick = X.enable;            /* v23: MICBS on in receive at the next main-loop pass (pre-armed before the first key) */
         if (!X.enable && X.st) { if (X.st == 2) unkey(O705_TXR_BAN, "TX disabled"); else set_st(0, O705_TXR_BAN, "TX disabled"); }
@@ -2745,6 +2747,7 @@ void tx_bt_set(int link, int mode, unsigned tot_s) { (void)link; (void)mode; (vo
 int tx_bt_active(void) { return 0; }
 int tx_bt_describe(char *o, int cap) { return snprintf_(o, cap, "PTT: no transmitter in this build"); }
 int tx_rx_busy(void) { return 0; }
+int tx_enabled(void) { return 0; }
 int tx_stream_join(void) { return 0; }
 int tx_ap_word(uint32_t w) { (void)w; return -1; }
 int tx_voice_keyed(void) { return 0; }

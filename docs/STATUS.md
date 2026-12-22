@@ -1,5 +1,30 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# 2026-12-22 fw 20261222v95: `rf ovr` (RAM-only receive-word override) and the 4 m front-end experiment (receive only, HP 8642B direct on ANT, no TX)
+
+- v94 was installed on the radio first (41 blocks, CRC verified, `rx mute on` / `tx enable off`, `tx status` "TX enable off"; `idle` auto power off off, backlight timer off; charger vin_mv 13401).
+  v95 = v94 + the console `rf ovr` only (source id 0f625342f581, md5 ad13e29d63d4d5bdc278507a2fb7260f), installed the same way.
+- `rf ovr off | row <0..24> | lpf <1..7> | <lpf> <rf1> <rf2> <rf2a> <rf3> <rf4>` (rtcore/rfpath.c): the receive words of the CURRENT HF row replaced, the PA / drive words and every
+  relay except the low-pass untouched. Only words some HF row of the stock table uses in that field are accepted; lpf 1..7. Refused while TX is enabled or keyed, with no HF receive
+  row, on V/UHF rows. Cleared by a row change, by TX enable (the stock words are sent again first), `rf ovr off`, a reboot. Tests: fw-rx rf_ovr (RED on v94: unknown command),
+  fw-tx rf_ovr_tx. The forms are absolute (`lpf 6` = the row's stock words + L6, not on top of an earlier override).
+- Decoding (main/diag/RF_PATH.md, rf_path.c decode, SM p.91 band-pass B7 40-59.99 / B8 60-74.79, p.92 low-pass L7 33-75): rf2 low bits select the band-pass (62 = B7, 61 = B8),
+  rf3 / rf4 the input / output mux; the L1..L7 relays are the low-pass, in series with the antenna path on the HF side (HF_VU = HF).
+- Results at 70.2 MHz (out/mds_v95_main.txt, out/mds_v95_image.txt; PAVG dB at HP -115 / -110 / -105 dBm, PRE off; floor about -121.7):
+
+| setting | PRE off -115 / -110 / -105 | PRE1 -110 / -105 | verdict |
+|---|---|---|---|
+| stock row 24 (B8, L7) | -120.5 / -117.9 / -114.2 | -109.6 / -104.7 | today |
+| row 23 words (B7, L7) | floor / floor / floor | -119.3 / -116.9 | 19 dB worse at -50 dBm |
+| row 21 words (B7, L7, rf3 21) | floor / floor / floor | -119.6 / ~-117 | as row 23 |
+| stock words + L6 / L5 / L4 | floor (no signal) | floor | the lower-cut-off low-pass removes 70 MHz |
+
+  References (stock): 50.313 MHz -115 / -110 / -105 dBm gives PAVG -115.9 / -111.7 / -106.8; 74.5 MHz -120.9 / -119.1 / -116.4. Image (147.9 MHz) and IF (38.85 MHz) at -50 dBm: no response
+  (floor) for the stock setting; the row 23 words also none. No setting gained sensitivity; every alternative is worse.
+- Not tried: the V/UHF path (row 25, VUF1 74.8-108 MHz) - it needs the HF_VU antenna relay and the V selects, i.e. more than a word override; VUF1 would also sit below its own band at 70 MHz.
+- Recommendation: leave row 24 as it is. The 9.5 dB fall towards 74.5 MHz is in the B8 / L7 pair themselves (the only filters that pass 70 MHz at all); to change it needs a different
+  antenna path, not other words. Radio end state: 70.200 MHz USB-D, AF 26, muted, TX enable off, R1, override off.
+
 # 2026-12-22 fw 20261222v94: auto power-off, backlight timer, Po table coverage, VIN analysis (emulator only; NOT yet on the radio)
 
 Source id 0fc18d6d9142 (radio image out/fw/OPEN705_20261222v94.FWM md5 04d84fbc1aa2afd1b14660e66390f3aa). Install waits: the owner took the radio away
