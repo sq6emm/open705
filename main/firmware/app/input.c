@@ -372,7 +372,7 @@ static uint32_t t_phys, t_pep; static int32_t pep_val;
 static int32_t meter_reading(int m)
 {
     if (m == MT_S) return rad_s_scale();                           /* calibrated dBm (IARU R1) on the S scale */
-    if (m == MT_VD) return rad_mval[MT_VD] ? rad_mval[MT_VD] : (int32_t)pw.vin_mv;               /* "Vin": the DC jack */
+    if (m == MT_VD) return rad_mval[MT_VD] ? rad_mval[MT_VD] : (int32_t)rad_supply_mv(0);       /* "Vin": the DC jack, on the pack alone "Vbat" (20261222v94) */
     if (m == MT_VDPA) { int v = power_vd_mv(); return rad_mval[m] ? rad_mval[m] : v > 0 ? v : 0; }   /* "Vd": the PA supply (VDL) */
     if (m == MT_IIN) { int i = power_iin_ma(); return rad_mval[m] ? rad_mval[m] : i > 0 ? i : 0; }   /* the charger's input current */
     if (m == MT_PO && rad_pep) {                                    /* peak (PEP): hold the highest reading 0.5 s */
@@ -406,7 +406,7 @@ void rad_meter_value_text(char *o, int cap)
     case MT_ALC:  snprintf_(o, cap, "ALC %d%%", v); return;
     case MT_COMP: snprintf_(o, cap, "COMP %ddB", v); return;
     case MT_ID:   snprintf_(o, cap, "Id %d.%02dA", v / 1000, v % 1000 / 10); return;
-    case MT_VD:   snprintf_(o, cap, "Vin %d.%dV", v / 1000, v % 1000 / 100); return;
+    case MT_VD: { int bat_ = 0; if (!rad_mval[MT_VD]) rad_supply_mv(&bat_); snprintf_(o, cap, "%s %d.%dV", bat_ ? "Vbat" : "Vin", v / 1000, v % 1000 / 100); } return;
     case MT_VDPA: if (!rad_mval[MT_VDPA] && power_vd_mv() < 0) snprintf_(o, cap, "Vd --"); else snprintf_(o, cap, "Vd %d.%dV", v / 1000, v % 1000 / 100); return;
     case MT_IIN:  if (!rad_mval[MT_IIN] && power_iin_ma() < 0) snprintf_(o, cap, "Iin --");
                   else { int q = (v + 25) / 50 * 50; snprintf_(o, cap, "Iin %d.%02dA", q / 1000, q % 1000 / 10); }

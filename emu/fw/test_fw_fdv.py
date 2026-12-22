@@ -420,7 +420,7 @@ def t_ui():
     ok(any("700D" in x for x in r0), "rows %r" % r0, bad)
     U.tap(s, 46, 11, after=0.8)                      # the header label: the next submode
     ok(any("700E" in x for x in U.rows(s)), "submode tap: rows %r" % U.rows(s), bad)
-    U.tap(s, *U.KEYS6[3], after=0.5)                 # SQL: toggled off
+    U.tap(s, *U.centre(290, 226, 88, 44), after=0.5)  # SQL: toggled off (20261222: five keys of 88, no MENU softkey)
     tc.connect(s)
     ok("squelch off" in fdv(s, "status"), "SQL key: %s" % fdv(s, "status")[-300:], bad)
     U.tap(s, *U.KEYS6[0], after=0.8)                 # BACK

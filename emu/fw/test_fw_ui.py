@@ -276,7 +276,7 @@ def t_menu_eq():
     U.tap(s, *U.list_row(4)); U.tap(s, *U.list_row(0)); U.tap(s, *U.CHOICE_OK)          # Mic noise gate: off
     ok(U.i32(s, "rad_eq") == 3 and U.i32(s, "rad_eq_on") == 1 and U.i32(s, "rad_gate") == 0, "TX values: eq low %d on %d gate %d" % (U.i32(s, "rad_eq"), U.i32(s, "rad_eq_on"), U.i32(s, "rad_gate")), bad)
     n0 = len(words)
-    U.tap(s, *U.KEYS6[2])                                                                # PAGE >
+    U.tap(s, *U.GROUP_NEXT)                                                              # PAGE >
     r = U.rows(s)
     ok(r[0] == "MENU > Equalizer (2/2)" and r[1] == "RX EQ (speaker) off" and r[4] == "RX high 2.5 kHz 0 dB", "page 2 rows: %r" % r, bad)
     U.tap(s, *U.list_row(0)); U.tap(s, *U.list_row(1)); U.tap(s, *U.CHOICE_OK)          # RX EQ: on
@@ -299,7 +299,7 @@ def t_v24_panels():
     s = U.session(settle=6.0); bad = []; res = {}; t0 = s.m.t()
     U.key(s, U.K_FUNCTION); U.multi(s, 2); s.run_for(MSG_GONE)
     r = U.rows(s)
-    ok(U.screen(s) == "FUNC" and r[3] == "BACK QUICK MENU SCOPE" and s.u32("rad_sel") == 2, "FUNC: %s rows %r sel %d" % (U.screen(s), r[:4], s.u32("rad_sel")), bad)
+    ok(U.screen(s) == "FUNC" and r[3] == "BACK QUICK SCOPE" and s.u32("rad_sel") == 2, "FUNC: %s rows %r sel %d" % (U.screen(s), r[:4], s.u32("rad_sel")), bad)
     golden(s, "function", bad, res)
     U.key(s, U.K_FUNCTION); U.key(s, U.K_QUICK); s.run_for(MSG_GONE)
     r = U.rows(s)
@@ -345,7 +345,7 @@ def t_digi():
     ok(a["hz"] == 7074000 and a["mode"] == 11, "FT8 tile: back to FT8 (USB-D) %d mode %d" % (a["hz"], a["mode"]), bad)
     U.tap(s, *U.centre(162, 238, 75, 32), after=1.0)
     ok(rxrig.app_state(s)["hz"] == 10136000, "BAND: 30 m FT8 %d" % rxrig.app_state(s)["hz"], bad)
-    U.tap(s, *U.centre(320, 238, 75, 32), after=0.5)
+    U.tap(s, *U.centre(384, 226, 88, 44), after=0.5)                 # TIME (20261222: five keys of 88)
     ok("UTC" in U.msg(s), "TIME: message %r" % U.msg(s), bad)
     U.key(s, U.K_MSCOPE, hold=1.0, after=1.0)
     ok(s.u32("ui_cur") != SCD and s.u32("dgv_running") == 0, "M.SCOPE held again: screen %d running %d" % (s.u32("ui_cur"), s.u32("dgv_running")), bad)
@@ -487,6 +487,171 @@ def t_freq_region():
 
 
 @test
+def t_idle_menu():
+    """20261222v94: MENU > Display > Backlight timer (OFF | 15 s | 30 s | 1 min | 3 min | 5 min) and MENU > System > Auto power off (OFF | 30 | 60 | 90 |
+    120 min - ICOM's list), both OFF by default; the choice list shows the values; a pick + OK applies at once (idle_bl_s seconds / idle_apo_min
+    minutes) and leaving the menu stores it (SETTINGS_PUT bltimer / apo: GET reads it back); picking OFF again is 0"""
+    import fwrig as F
+    from fwrig import Port
+    s = U.session(settle=3.0); bad = []; res = {}; t0 = s.m.t(); p = Port(s)
+    def get(k):
+        st, d, ans = p.call(F.SETTINGS_GET, F.setting(k))
+        return ans[0][2].split(b"\0")[0].decode() if st == F.OK and ans else None
+    def pick(group, idx, row, want_rows):
+        U.open_menu_item(s, group, idx)
+        got = [U.row(s, i) for i in range(9)]
+        res.setdefault("rows", []).append(got)
+        ok(U.screen(s) == "CHOICE", "item %d of group %d: screen %s rows %r" % (idx, group, U.screen(s), got), bad)
+        ok(all(any(w in r for r in got) for w in want_rows), "choice list %r lacks %r" % (got, want_rows), bad)
+        U.tap(s, *U.list_row(row)); U.tap(s, *U.CHOICE_OK); U.tap(s, *U.KEYS6[0]); U.tap(s, *U.KEYS6[0])
+    ok(s.u32("idle_bl_s") == 0 and s.u32("idle_apo_min") == 0, "defaults %d %d" % (s.u32("idle_bl_s"), s.u32("idle_apo_min")), bad)
+    pick(0, 6, 2, ("OFF", "15 s", "30 s", "1 min"))
+    ok(s.u32("idle_bl_s") == 30 and get("bltimer") == "bltimer=30", "backlight timer: %d %s" % (s.u32("idle_bl_s"), get("bltimer")), bad)
+    pick(8, 9, 1, ("OFF", "30 min", "60 min", "90 min"))
+    ok(s.u32("idle_apo_min") == 30 and get("apo") == "apo=30", "auto power off: %d %s" % (s.u32("idle_apo_min"), get("apo")), bad)
+    pick(8, 9, 4, ("120 min",))
+    ok(s.u32("idle_apo_min") == 120 and get("apo") == "apo=120", "auto power off 120: %d %s" % (s.u32("idle_apo_min"), get("apo")), bad)
+    pick(8, 9, 0, ("OFF",)); pick(0, 6, 0, ("OFF",))
+    ok(s.u32("idle_bl_s") == 0 and s.u32("idle_apo_min") == 0 and get("apo") == "apo=0", "OFF again: %d %d %s" % (s.u32("idle_bl_s"), s.u32("idle_apo_min"), get("apo")), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, res=res, emu_s=round(s.m.t() - t0, 1))
+
+
+@test
+def t_band_no_message():
+    """20261222v94 (owner): a band pick shows no message on the screen ("<band> register n/3" and "TRV <name>" are gone; the log line stays); the band stack
+    behaviour is unchanged: 2 m picked twice = register 2 (144.174 -> the stack's second register 144.050 MHz FM)"""
+    s = U.session(settle=3.0); bad = []
+    U.safe_call(s, "rad_band_pick", 13); s.run_for(0.6)
+    ok(U.msg(s) == "" and s.u32("rad_hz") == 145500000, "first pick: msg %r hz %d" % (U.msg(s), s.u32("rad_hz")), bad)
+    U.safe_call(s, "rad_band_pick", 13); s.run_for(0.6)
+    ok(U.msg(s) == "" and s.u32("rad_hz") == 144174000, "second pick (next register): msg %r hz %d" % (U.msg(s), s.u32("rad_hz")), bad)
+    ok(any("band 2m register 2/3" in l for l in U.app_log(s)), "log line: %s" % U.app_log(s)[-3:], bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_no_menu_softkey():
+    """20261222v94 (owner rule: the physical MENU key is always there, no screen carries a MENU softkey): the key row of FUNC, APRS, GPS, DIGI, DGIMG,
+    MOTION, DATV, FDV and the MENU > group list has no "MENU" key (and no hole: the key rows span the width); the physical MENU key on each opens
+    MENU, EXIT returns to that screen"""
+    import glob, re
+    bad = []; res = {}
+    for f in sorted(glob.glob(os.path.join(ROOT, "main", "firmware", "ui", "*.LAY"))):          # the layouts themselves: no key whose text is MENU (MENU.LAY's own tiles are not keys)
+        for ln in open(f):
+            if re.match(r"key\s+\S+\s+.*\btext=MENU\b", ln): bad.append("%s: a MENU softkey: %s" % (os.path.basename(f), ln.strip()))
+    s = U.session(settle=2.0)
+    def keyrow():
+        for r in [U.row(s, i) for i in range(16)]:
+            if "BACK" in r.split() or r.startswith("BACK"): return r
+        return None
+    for name in ("FUNC", "APRS", "GPS", "DIGI", "DGIMG", "MOTION", "DATV", "FDV", "GROUP"):
+        if name == "GROUP": U.menu_key(s); U.tap(s, *U.MENU_TILE[0])
+        else: U.safe_call(s, "ui_go", U.SC[name]); s.run_for(1.0)
+        if U.screen(s) != name: bad.append("%s: not reached (%s)" % (name, U.screen(s))); U.key(s, U.K_EXIT); continue
+        kr = keyrow(); res[name] = kr
+        ok(kr is None or "MENU" not in kr.split(), "%s key row %r (a MENU softkey)" % (name, kr), bad)
+        if name == "GROUP": U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); continue
+        U.menu_key(s); s.run_for(0.4)
+        ok(U.screen(s) == "MENU", "%s: the MENU key gave %s" % (name, U.screen(s)), bad)
+        U.key(s, U.K_EXIT); s.run_for(0.4)
+        ok(U.screen(s) == name, "%s: EXIT from MENU gave %s" % (name, U.screen(s)), bad)
+        U.safe_call(s, "ui_go", U.SC["MAIN"]); s.run_for(0.5)
+    print("no_menu_softkey", res)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_kbd_numpad():
+    """20261222v94 (owner, field): MENU > Transverters, a number field (Radio IF / Transverter RF / LO error / TX delay) opens a NUMERIC keypad: only
+    digits (RF / IF also "." = MHz, LO error also "-"), no letters, no SHIFT / 123 / SPACE; typing "144.2" in Radio IF gives 144200 kHz (up to 3
+    decimals, more refused). The profile NAME keyboard has lower case (default) and SHIFT capitals; the name is stored and shown as typed ("Rx-2m")"""
+    s = U.session(settle=1.0); bad = []; res = {}
+    def keys_shown(): return U.row(s, 3)
+    U.menu_key(s); U.tap(s, *U.MENU_TILE[6])
+    U.tap(s, *U.list_row(2))
+    res["IF"] = (keys_shown(), U.row(s, 4))
+    ok(U.screen(s) == "KBD" and keys_shown().replace(" ", "") == "1234567890." and not any(c.isalpha() for c in keys_shown()) and "SHIFT" not in U.row(s, 4) and "123" not in U.row(s, 4) and "ABC" not in U.row(s, 4),
+       "IF keypad: %s keys %r %r" % (U.screen(s), keys_shown(), U.row(s, 4)), bad)
+    U.tap(s, *U.KBD_SHOW); U.tap(s, *U.KBD_SLOT[0]); U.tap(s, *U.KBD_SLOT[3]); U.tap(s, *U.KBD_SLOT[3]); U.tap(s, *U.KBD_SLOT[10]); U.tap(s, *U.KBD_SLOT[1])
+    ok(U.row(s, 1) == "144.2_", "typed %r" % U.row(s, 1), bad)
+    U.tap(s, *U.KBD_SLOT[12])                                      # a slot with no key: nothing
+    U.tap(s, *U.KBD_SHIFT); U.tap(s, *U.KBD_PAGE); U.tap(s, *U.KBD_SPACE)
+    ok(U.row(s, 1) == "144.2_" and keys_shown().replace(" ", "") == "1234567890.", "blank keys / shift / page / space did something: %r %r" % (U.row(s, 1), keys_shown()), bad)
+    U.tap(s, *U.KBD_OK)
+    ok(U.screen(s) == "GROUP" and xv(s, 0)["if_khz"] == 144200, "144.2 MHz: %s IF %d kHz" % (U.screen(s), xv(s, 0)["if_khz"]), bad)
+    U.tap(s, *U.list_row(2)); U.tap(s, *U.KBD_SHOW)
+    for sl in (0, 0, 0, 10, 0, 0, 0, 0): U.tap(s, *U.KBD_SLOT[sl])    # 111.1111: four decimals
+    U.tap(s, *U.KBD_OK)
+    ok(U.screen(s) == "KBD" and "decimals" in U.msg(s) and xv(s, 0)["if_khz"] == 144200, "4 decimals: %s msg %r IF %d" % (U.screen(s), U.msg(s), xv(s, 0)["if_khz"]), bad)
+    U.tap(s, *U.KBD_CANCEL)
+    U.tap(s, *U.GROUP_NEXT); U.tap(s, *U.list_row(0))
+    res["err"] = keys_shown()
+    ok(U.screen(s) == "KBD" and keys_shown().replace(" ", "") == "1234567890-", "LO error keypad: %s %r" % (U.screen(s), keys_shown()), bad)
+    U.tap(s, *U.KBD_CANCEL); U.tap(s, *U.list_row(1))
+    ok(U.screen(s) == "KBD" and keys_shown().replace(" ", "") == "1234567890", "TX delay keypad: %s %r" % (U.screen(s), keys_shown()), bad)
+    U.tap(s, *U.KBD_CANCEL)
+    # the name: lower case and capitals as typed
+    U.tap(s, *U.GROUP_PREV); U.tap(s, *U.list_row(1)); U.tap(s, *U.KBD_SHOW)
+    ok(U.screen(s) == "KBD" and U.kbd_page(s) == 0 and keys_shown() == U.KBD_PAGES[0], "name keyboard: %s %r" % (U.screen(s), keys_shown()), bad)
+    U.kbd_type(s, "Rx-2m")
+    ok(U.row(s, 1) == "Rx-2m_", "name typed %r (lower case kept)" % U.row(s, 1), bad)
+    U.tap(s, *U.KBD_OK)
+    ok(U.screen(s) == "GROUP" and xv(s, 0)["name"] == "Rx-2m" and any("Rx-2m" in r for r in U.rows(s)[:6]), "name stored as typed: %r rows %r" % (xv(s, 0)["name"], U.rows(s)[:6]), bad)
+    print("kbd_numpad", res)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_kbd_return():
+    """20261222v94 (owner, field): OK / CANCEL / EXIT on a keyboard returns to the menu it was opened from, the same list page and row (MENU > Transverters,
+    MENU > Spots), never to the MENU tiles"""
+    s = U.session(settle=1.0); bad = []; res = {}
+    def st(): return (U.screen(s), s.u32("rad_sel"), s.u32("rad_menu_page"), U.row(s, 0))
+    def group_case(tag, tile, page, row, typed):
+        for how in ("ok", "cancel", "exit"):
+            U.menu_key(s); U.tap(s, *U.MENU_TILE[tile])
+            for _ in range(page): U.tap(s, *U.GROUP_NEXT)
+            before = st(); U.tap(s, *U.list_row(row))
+            if U.screen(s) != "KBD": bad.append("%s: no keyboard: %s" % (tag, U.screen(s))); U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); continue
+            if typed: U.tap(s, *U.KBD_SHOW); U.kbd_type(s, typed)
+            if how == "ok": U.tap(s, *U.KBD_OK)
+            elif how == "cancel": U.tap(s, *U.KBD_CANCEL)
+            else: U.key(s, U.K_EXIT)
+            after = st(); res["%s/%s" % (tag, how)] = (before, after)
+            ok(after[0] == "GROUP" and after[3] == before[3] and after[2] == page and after[1] == page * 5 + row, "%s %s: before %s after %s (want the same GROUP, page %d row %d)" % (tag, how, before, after, page, page * 5 + row), bad)
+            U.key(s, U.K_EXIT); U.key(s, U.K_EXIT)
+    group_case("xvtr name", 6, 0, 1, "Q")
+    group_case("xvtr IF", 6, 0, 2, "144000")
+    group_case("xvtr RF", 6, 0, 3, "10368000")
+    group_case("xvtr LO err", 6, 1, 0, "-150")
+    group_case("xvtr TX delay", 6, 1, 1, "20")
+    group_case("spots call", 14, 0, 0, "SQ6EMM")
+    def xvtr_case(tag, via, field, typed):
+        for how in ("ok", "cancel", "exit"):
+            if via == "direct": U.safe_call(s, "ui_go", U.SC["XVTR"]); s.run_for(0.4)
+            else:
+                U.menu_key(s); U.tap(s, *U.MENU_TILE[6]); U.tap(s, *U.GROUP_NEXT); U.tap(s, *U.list_row(4)); s.run_for(0.4)
+            if U.screen(s) != "XVTR": bad.append("%s: not the XVTR screen: %s" % (tag, U.screen(s))); U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); continue
+            cur = s.u32("ui_xv_cur"); r0 = U.rows(s)[:4]
+            U.tap(s, *XROW[field]); s.run_for(0.3)
+            if U.screen(s) != "KBD": bad.append("%s %s: no keyboard: %s" % (tag, field, U.screen(s))); U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); continue
+            if typed: U.tap(s, *U.KBD_SHOW); U.kbd_type(s, typed)
+            if how == "ok": U.tap(s, *U.KBD_OK)
+            elif how == "cancel": U.tap(s, *U.KBD_CANCEL)
+            else: U.key(s, U.K_EXIT)
+            res["%s %s/%s" % (tag, field, how)] = (U.screen(s), s.u32("ui_xv_cur"), U.rows(s)[:2])
+            ok(U.screen(s) == "XVTR" and s.u32("ui_xv_cur") == cur, "%s %s %s: screen %s profile %d (was %d), want the XVTR screen of the same profile" % (tag, field, how, U.screen(s), s.u32("ui_xv_cur"), cur), bad)
+            U.key(s, U.K_EXIT); U.key(s, U.K_EXIT)
+            if U.screen(s) != "MAIN": U.key(s, U.K_EXIT)
+    for via in ("direct", "menu"):
+        for field, typed in (("name", "Q"), ("if", "144000"), ("rf", "10368000"), ("err", "-150"), ("txd", "20"), ("pwr", "100")):
+            xvtr_case("xvtr screen " + via, via, field, typed)
+    print("kbd_return", res)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
 def t_kbd():
     """20261216v04: the on-screen keyboard (KBD.LAY) of every MENU text field, by touch. MENU > WLAN, Mode station:
     SSID opens the keyboard (title, "0/32", the letters page, SHIFT 123 CLR); "Ham-Shack 5" typed (SHIFT = one capital, 123 for the
@@ -571,9 +736,9 @@ def t_kbd():
     ok(U.screen(s) == "XVTR", "XVTR: %s" % U.screen(s), bad)
     U.tap(s, *U.centre(160, 30, 316, 24))
     r = U.rows(s); name = r[1][:-1]
-    ok(U.screen(s) == "KBD" and r[0] == "KBD Transverters > Name" and r[2] == "%d/9" % len(name) and r[3] == U.KBD_PAGES[0].upper(), "XVTR name keyboard %r" % r[:5], bad)
+    ok(U.screen(s) == "KBD" and r[0] == "KBD Transverters > Name" and r[2] == "%d/9" % len(name) and r[3] == U.KBD_PAGES[0], "XVTR name keyboard %r" % r[:5], bad)   # (20261222v94: lower case as typed, SHIFT = capital)
     U.tap(s, *U.KBD_DEL); U.kbd_type(s, "q")
-    ok(U.row(s, 1) == name[:-1] + "Q_", "XVTR name typed %r (was %r)" % (U.row(s, 1), name), bad)
+    ok(U.row(s, 1) == name[:-1] + "q_", "XVTR name typed %r (was %r)" % (U.row(s, 1), name), bad)
     U.tap(s, *U.KBD_OK)
     ok(U.screen(s) == "XVTR", "XVTR after OK: %s" % U.screen(s), bad)
     U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); U.key(s, U.K_EXIT)
@@ -593,8 +758,9 @@ def cfg_copy(text, seq=1, flags=1):
     return h + struct.pack("<I", zlib.crc32(h + t)) + t + b"\xff" * (0x800 - 16 - len(t))
 XROW = {k: U.centre(160, 28 + 24 * i, 312, 22) for i, k in enumerate(("name", "if", "rf", "lo", "err", "txd", "tx", "pwr"))}   # XVTR.LAY value cells
 def kbd_num(s, text):
-    """the open numeric keyboard: CLR, then the digits (and '-') typed on the 123 page"""
-    U.tap(s, *U.KBD_SHOW); U.kbd_type(s, text)
+    """the open numeric keypad (20261222v94: digits on slots 0..9 = 1234567890, "." slot 10, "-" slot 11): CLR, then the keys"""
+    U.tap(s, *U.KBD_SHOW)
+    for ch in text: U.tap(s, *U.KBD_SLOT[(int(ch) - 1) % 10 if ch.isdigit() else 10 if ch == "." else 11])
 def store_get(s, key):
     import fwrig as F
     st, d, ans = F.Port(s).call(F.SETTINGS_GET, F.setting(key))
@@ -628,7 +794,7 @@ def t_xvtr_kbd():
         # Radio IF: the keyboard on the digits page with the current value
         U.tap(s, *U.list_row(2))
         r = U.rows(s)
-        ok(U.screen(s) == "KBD" and r[0] == "KBD Transverters > Radio IF (kHz)" and r[1] == "0_" and r[3] == U.KBD_PAGES[1] and r[4] == "#+= ABC CLR",
+        ok(U.screen(s) == "KBD" and r[0] == "KBD Transverters > Radio IF (kHz)" and r[1] == "0_" and r[3].replace(" ", "") == "1234567890." and "SHIFT" not in r[4] and "ABC" not in r[4],   # (20261222v94: the numeric keypad)
            "IF keyboard %s %r" % (U.screen(s), r[:5]), bad)
         kbd_num(s, "144000")
         ok(U.row(s, 1) == "144000_", "IF typed %r" % U.row(s, 1), bad)
@@ -642,11 +808,8 @@ def t_xvtr_kbd():
         ok(U.screen(s) == "GROUP" and r[4] == "Transverter RF (kHz) 10368000 kHz" and r[5] == "LO (kHz) 10224000 kHz (RF - IF)" and xv(s, 0)["rf_khz"] == 10368000,
            "RF OK: %s %r" % (U.screen(s), r[:6]), bad)
         # a letter: refused (digits only); CANCEL keeps the value
-        U.tap(s, *U.list_row(3)); U.tap(s, *U.KBD_DEL); U.tap(s, *U.KBD_PAGE)
-        ok(U.kbd_page(s) == 0, "letters page: %d" % U.kbd_page(s), bad)
-        U.tap(s, *U.KBD_SLOT[U.KBD_PAGES[0].index("a")])
-        m = U.msg(s)
-        ok(U.row(s, 1) == "1036800_" and "digits" in m, "a letter on the RF keyboard: text %r msg %r" % (U.row(s, 1), m), bad)
+        U.tap(s, *U.list_row(3)); U.tap(s, *U.KBD_DEL); U.tap(s, *U.KBD_PAGE); U.tap(s, *U.KBD_SLOT[12])   # (20261222v94: no letters page, a blank key does nothing)
+        ok(U.row(s, 3).replace(" ", "") == "1234567890." and U.row(s, 1) == "1036800_", "numeric keypad: keys %r text %r" % (U.row(s, 3), U.row(s, 1)), bad)
         U.tap(s, *U.KBD_CANCEL)
         ok(U.screen(s) == "GROUP" and xv(s, 0)["rf_khz"] == 10368000 and U.row(s, 4) == "Transverter RF (kHz) 10368000 kHz", "CANCEL: %r" % U.rows(s)[:5], bad)
         # RF = IF, RF above 300 GHz: refused, the keyboard stays
@@ -660,7 +823,7 @@ def t_xvtr_kbd():
         ok(U.screen(s) == "XVTR", "XVTR: %s" % U.screen(s), bad)
         U.tap(s, *XROW["txd"])
         r = U.rows(s)
-        ok(U.screen(s) == "KBD" and r[0] == "KBD Transverters > TX delay (ms)" and r[1] == "0_" and r[3] == U.KBD_PAGES[1], "TX delay keyboard %r" % r[:4], bad)
+        ok(U.screen(s) == "KBD" and r[0] == "KBD Transverters > TX delay (ms)" and r[1] == "0_" and r[3].replace(" ", "") == "1234567890", "TX delay keypad %r" % r[:4], bad)   # (20261222v94: numeric keypad)
         kbd_num(s, "5"); U.tap(s, *U.KBD_OK)
         m = U.msg(s)
         ok(U.screen(s) == "KBD" and "TX delay: 0 (off) or 10..500 ms" in m and xv(s, 0)["txd"] == 0, "TX delay 5: %s msg %r" % (U.screen(s), m), bad)
@@ -776,14 +939,14 @@ def t_motion():
     BACK home: stand-by); the application's longest pass on the screen"""
     import math
     s = U.session(settle=4.0); bad = []; res = {}; t0 = s.m.t()
-    kx = s.board.kx; kx.accel = [0.17, -0.09, math.sqrt(1 - 0.17 ** 2 - 0.09 ** 2)]
+    kx = s.board.kx; kx.accel = [0.17, -math.sqrt(1 - 0.17 ** 2 - 0.09 ** 2), 0.09]      # (chip frame, 20261222v94: right 0.17, up 0.981, front -0.09)
     ok(s.u32("accel_state") == 0, "accelerometer running before the screen: %d" % s.u32("accel_state"), bad)
     s.m.uc.mem_write(s.syms["app_poll_us_max"], struct.pack("<I", 0)); s.run_for(3.0); res["home_us_max"] = s.u32("app_poll_us_max")   # (the home screen B with its 3D waterfall: the reference)
     U.open_menu_item(s, U.MENU_DISPLAY, U.ROW_MOTION)
     ok(U.screen(s) == "MOTION" and s.u32("accel_state") == 2, "MOTION: %s accel %d" % (U.screen(s), s.u32("accel_state")), bad)
     s.run_for(6.5)                                                  # (the trace: 5.1 s)
     r = U.rows(s)
-    ok(r[0].startswith("MOTION 50 Hz +-2 g") and r[1] == "Pitch +9.8 Roll -5.2" and r[2] == "X +0.170 Y -0.090 Z +0.981 g" and r[3] == "STILL", "rows %r" % r[:5], bad)
+    ok(r[0].startswith("MOTION 50 Hz +-2 g") and r[1] == "Pitch -5.2 Roll -9.8" and r[2] == "Right +0.170 Up +0.981 Front -0.090 g" and r[3] == "STILL", "rows %r" % r[:5], bad)
     s.m.uc.mem_write(s.syms["app_poll_us_max"], struct.pack("<I", 0)); s.run_for(3.0)
     res["app_us_max"] = s.u32("app_poll_us_max")
     ok(res["app_us_max"] < max(15000, res["home_us_max"] + 3000), "longest application pass on MOTION %d us (home B %d us)" % (res["app_us_max"], res["home_us_max"]), bad)

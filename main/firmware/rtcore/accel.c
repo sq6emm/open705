@@ -171,8 +171,13 @@ static int atan2_d10(int32_t y, int32_t x)
     return (int)((a + (a >= 0 ? 500 : -500)) / 1000);
 }
 static int wrap1800(int d) { while (d > 1800) d -= 3600; while (d <= -1800) d += 3600; return d; }
-static int pitch_of(int32_t x, int32_t y, int32_t z) { return atan2_d10(x, (int32_t)isqrt32((uint32_t)(y * y + z * z))); }
-static int roll_of(int32_t y, int32_t z) { return atan2_d10(y, z); }
+/* 20261222v94 (owner, measured on the radio standing naturally, front panel vertical, facing the operator: chip X -0.009, Y -0.997, Z -0.008 g;
+ * tilted right: X falls to -0.5; the top tilted away: Z falls): the chip frame -> the RADIO frame, right = +X, up = -Y, front (towards the
+ * operator) = -Z (a rotation: X x (-Y) = -Z). Everything the API reports is in the radio frame: x_mg = Right, y_mg = Up, z_mg = Front. roll = atan2(-right, up)
+ * (positive tilted right), pitch = atan2(front, up) (positive with the top tilted away), tilt = the angle from the up axis. The stored zero (accelzero=,
+ * chip mg) stays in the chip frame and is mapped when used. */
+static int pitch_of(int32_t front, int32_t up) { return atan2_d10(front, up); }
+static int roll_of(int32_t right, int32_t up) { return atan2_d10(-right, up); }
 
 /* ---- the driver */
 enum { A_OFF, A_OPEN, A_WAI, A_CFG, A_RUN, A_STOP, A_FAIL };
@@ -354,29 +359,29 @@ void api_accel_get(struct o705_accel *o)
     o->state = (uint8_t)accel_state; o->who_am_i = A.who; o->holders = A.holders;
     o->flags = (uint8_t)((A.zero_set ? O705_ACC_F_ZERO : 0) | (A.flags & O705_ACC_F_DRDY));
     o->samples = A.samples; o->errors = A.errors; o->moves = A.moves; o->shakes = A.shakes;
-    o->zx_mg = A.zero_set ? A.zero[0] : 0; o->zy_mg = A.zero_set ? A.zero[1] : 0; o->zz_mg = A.zero_set ? A.zero[2] : 0;
+    o->zx_mg = A.zero_set ? A.zero[0] : 0; o->zy_mg = A.zero_set ? (int16_t)-A.zero[1] : 0; o->zz_mg = A.zero_set ? (int16_t)-A.zero[2] : 0;   /* (radio frame: right, up, front) */
     if (A.st != A_RUN || !A.have) return;
     if (A.t_moved && now - A.t_moved < 2000u) o->flags |= O705_ACC_F_MOVED;
     if (A.t_shaken && now - A.t_shaken < 2000u) o->flags |= O705_ACC_F_SHAKEN;
-    x = A.f[0] / 16; y = A.f[1] / 16; z = A.f[2] / 16;
+    x = A.f[0] / 16; y = -(A.f[1] / 16); z = -(A.f[2] / 16);       /* the radio frame: x = right, y = up, z = front */
     o->x_mg = (int16_t)x; o->y_mg = (int16_t)y; o->z_mg = (int16_t)z;
     o->g_mg = (uint16_t)isqrt32((uint32_t)(x * x + y * y + z * z));
     o->rate_hz10 = (uint16_t)A.rate10; o->shake_mg = (uint16_t)(now - A.t_shake_pk > 1000u ? 0 : A.shake_pk);
-    o->pitch_d10 = (int16_t)pitch_of(x, y, z); o->roll_d10 = (int16_t)roll_of(y, z);
+    o->pitch_d10 = (int16_t)pitch_of(z, y); o->roll_d10 = (int16_t)roll_of(x, y);
     if (A.zero_set) {
-        int32_t zx = A.zero[0], zy = A.zero[1], zz = A.zero[2];
+        int32_t zx = A.zero[0], zy = -A.zero[1], zz = -A.zero[2];
         int32_t dot = x * zx + y * zy + z * zz;                    /* (mg^2: |v|, |z| < 2900 -> < 2^31 / 4) */
         int32_t cx = y * zz - z * zy, cy = z * zx - x * zz, cz = x * zy - y * zx;      /* v x z */
         uint32_t cr = isqrt32((uint32_t)((cx / 256) * (cx / 256) + (cy / 256) * (cy / 256) + (cz / 256) * (cz / 256))) * 256u;   /* |v x z| */
-        o->pitch_d10 = (int16_t)wrap1800(o->pitch_d10 - pitch_of(zx, zy, zz)); o->roll_d10 = (int16_t)wrap1800(o->roll_d10 - roll_of(zy, zz));
+        o->pitch_d10 = (int16_t)wrap1800(o->pitch_d10 - pitch_of(zz, zy)); o->roll_d10 = (int16_t)wrap1800(o->roll_d10 - roll_of(zx, zy));
         o->tilt_d10 = (int16_t)atan2_d10((int32_t)cr, dot);
-    } else o->tilt_d10 = (int16_t)atan2_d10((int32_t)isqrt32((uint32_t)(x * x + y * y)), z);
+    } else o->tilt_d10 = (int16_t)atan2_d10((int32_t)isqrt32((uint32_t)(x * x + z * z)), y);
 }
 int api_accel_trace(int16_t *xyz, int max)
 {
     uint32_t n = A.tr_n < TRACE_N ? A.tr_n : TRACE_N, k0 = A.tr_n - n;
     if ((int)n > max) { k0 += n - (uint32_t)max; n = (uint32_t)max; }
-    for (uint32_t k = 0; k < n; k++) for (int i = 0; i < 3; i++) xyz[3 * k + i] = A.tr[(k0 + k) % TRACE_N][i];
+    for (uint32_t k = 0; k < n; k++) for (int i = 0; i < 3; i++) { int16_t v = A.tr[(k0 + k) % TRACE_N][i]; xyz[3 * k + i] = i ? (int16_t)-v : v; }   /* (20261222v94: the radio frame, right / up / front) */
     return (int)n;
 }
 uint32_t api_accel_seq(void) { return A.seq; }
@@ -413,7 +418,7 @@ int accel_console(const char *a, char *o, int cap)
     if (s.state == O705_ACC_STARTING) return snprintf_(o, cap, "accel: starting (WHO_AM_I 0x%02x)", s.who_am_i);
     sfix(t[0], 12, s.x_mg, 1000, 3); sfix(t[1], 12, s.y_mg, 1000, 3); sfix(t[2], 12, s.z_mg, 1000, 3);
     sfix(p, 12, s.pitch_d10, 10, 1); sfix(r, 12, s.roll_d10, 10, 1);
-    n = snprintf_(o, cap, "accel: running, WHO_AM_I 0x%02x, X %s Y %s Z %s g, pitch %s roll %s tilt %d.%d deg, rate %u.%u Hz (%s), samples %u, errors %u",
+    n = snprintf_(o, cap, "accel: running, WHO_AM_I 0x%02x, Right %s Up %s Front %s g, pitch %s roll %s tilt %d.%d deg, rate %u.%u Hz (%s), samples %u, errors %u",
                   s.who_am_i, t[0], t[1], t[2], p, r, s.tilt_d10 / 10, (s.tilt_d10 < 0 ? -s.tilt_d10 : s.tilt_d10) % 10, s.rate_hz10 / 10u, s.rate_hz10 % 10u,
                   (s.flags & O705_ACC_F_DRDY) ? "DRDY" : "time-out", s.samples, s.errors);
     n += snprintf_(o + n, cap - n, "\naccel: %s%s%s, shake %u mg, moves %u shakes %u, zero %s, holders %x, longest step %u us",

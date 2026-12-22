@@ -383,6 +383,7 @@ void aprs_poll(uint32_t now)
     msg_retry(now);
 }
 int aprs_txa_busy(void) { return A.st != S_IDLE || A.qh != A.qt; }
+int aprs_beacon_armed(void) { return aprs_cfg.on && aprs_cfg.tx && every_tab[aprs_cfg.every % NE(every_tab)] != 0; }   /* 20261222v94: a beacon goes out by itself (idle.c: never auto power off) */
 
 /* ---------------------------------------------------------------- MENU > APRS (menu.c: ids I_APRS0 + k) */
 enum { M_ON, M_TX, M_CALL, M_SYM, M_CMT, M_PATH, M_EVERY, M_POS, M_LAT, M_LON, M_FREQ, M_DPRS, M_R1, M_R2, M_MTO, M_MTXT, M_MSEND, M_BCN, M_DBCN, M_SCR, M_MAP, M_STAT, M_N };

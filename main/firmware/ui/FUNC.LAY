@@ -15,7 +15,6 @@ tile   f6    102 128 88 94 bind=fn.tile:6 tap=fn.go:6 font=big
 tile   f7    196 128 88 94 bind=fn.tile:7 tap=fn.go:7 font=big
 tile   f8    290 128 88 94 bind=fn.tile:8 tap=fn.go:8 font=big
 tile   f9    384 128 88 94 bind=fn.tile:9 tap=fn.go:9 font=big
-key    k1     8   226 72 44 text=BACK tap=back
-key    k2     86  226 72 44 text=QUICK tap=quick
-key    k3     164 226 72 44 text=MENU tap=menu
-key    k4     242 226 72 44 text=SCOPE tap=scope
+key    k1     8   226 150 44 text=BACK tap=back
+key    k2     164 226 150 44 text=QUICK tap=quick
+key    k4     320 226 152 44 text=SCOPE tap=scope

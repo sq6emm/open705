@@ -522,6 +522,39 @@ def t_region_old_text():
     return dict(passed=not bad, bad=bad)
 
 
+@test
+def t_idle_keys():
+    """20261222v94: the auto power-off (apo, minutes: 0 | 30 | 60 | 90 | 120, short code Ap) and the backlight timer (bltimer, seconds: 0 | 15 | 30 |
+    60 | 180 | 300, short code Bb), both default 0 = OFF. A blank store reads apo=0 / bltimer=0 and the application's variables are 0; apo=60 and
+    bltimer=30 stored ("Ap=60" / "Bb=30" in the payload) and back after a reboot in the application's variables; 0 is the default: NOT in the stored
+    text; a value outside the lists in a text (apo=45, bltimer=7: a hand edit / a newer image) is not taken (the variables stay 0); an old text
+    without the keys = both off"""
+    s = new(); bad = []; pair = s.pair
+    ok(get(s, "apo") in ("apo=", "apo=0") and get(s, "bltimer") in ("bltimer=", "bltimer=0"), "defaults (not stored = empty, or the default): %s %s" % (get(s, "apo"), get(s, "bltimer")), bad)
+    ok(s.u32("idle_apo_min") == 0 and s.u32("idle_bl_s") == 0, "application defaults %d %d" % (s.u32("idle_apo_min"), s.u32("idle_bl_s")), bad)
+    ok(put_many(s, ["apo=60", "bltimer=30"]) == F.OK, "PUT apo / bltimer", bad)
+    h, text = cur_copy(pair)
+    ok(h and "Ap=60" in h["raw"] and "Bb=30" in h["raw"] and "apo" not in h["raw"] and "bltimer" not in h["raw"], "stored payload %r" % (h and h["raw"][-80:]), bad)
+    s2 = new(halves=pair.halves_mem, card=s.card, run=0.8)
+    ok(get(s2, "apo") == "apo=60" and get(s2, "bltimer") == "bltimer=30", "after the reboot: %s %s" % (get(s2, "apo"), get(s2, "bltimer")), bad)
+    ok(s2.u32("idle_apo_min") == 60 and s2.u32("idle_bl_s") == 30, "application variables after the reboot: %d %d" % (s2.u32("idle_apo_min"), s2.u32("idle_bl_s")), bad)
+    ok(put_many(s2, ["apo=0", "bltimer=0"]) == F.OK, "PUT 0 / 0", bad)
+    h, text = cur_copy(s2.pair)
+    ok(h and "Ap" not in h["raw"] and "Bb" not in h["raw"], "0 is the default: not stored, payload %r" % (h and h["raw"][-80:]), bad)
+    s3 = new(halves=s2.pair.halves_mem, card=s2.card, run=0.8)
+    ok(s3.u32("idle_apo_min") == 0 and s3.u32("idle_bl_s") == 0, "after the reboot (defaults): %d %d" % (s3.u32("idle_apo_min"), s3.u32("idle_bl_s")), bad)
+    end(s, bad); end(s2, bad); end(s3, bad)
+    def th(text):
+        halves = E.default_image(); halves[1][0xF400:0xFC00] = copy_bytes(text, 7, 1); return halves
+    s = new(halves=th("cfgver=1\napo=45\nbltimer=7\naf=40\n"), run=0.8)
+    ok(s.u32("idle_apo_min") == 0 and s.u32("idle_bl_s") == 0, "values outside the lists taken: %d %d" % (s.u32("idle_apo_min"), s.u32("idle_bl_s")), bad); end(s, bad)
+    s = new(halves=th("cfgver=1\nAp=120\nBb=300\naf=40\n"), run=0.8)
+    ok(s.u32("idle_apo_min") == 120 and s.u32("idle_bl_s") == 300, "short codes / maxima: %d %d" % (s.u32("idle_apo_min"), s.u32("idle_bl_s")), bad); end(s, bad)
+    s = new(halves=th("cfgver=1\ntxair=0\naf=40\n"), run=0.8)
+    ok(s.u32("idle_apo_min") == 0 and s.u32("idle_bl_s") == 0, "an old text: %d %d" % (s.u32("idle_apo_min"), s.u32("idle_bl_s")), bad); end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 MIC_KEYS = ("micssb", "micam", "micfm", "micbtssb", "micbtam", "micbtfm")
 
 

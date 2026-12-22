@@ -75,6 +75,20 @@ int  rfp_att(void) { return att_on; }
 int  power_vd_mv(void) { return vd_mv; }
 static struct o705_power pwr; static int pwr_have;      /* 20261216: the last EV_POWER (the RT-core's charge manager, API 0.8) */
 int  power_iin_ma(void) { return pwr_have && pwr.iin_ma != O705_NA16 ? (int)pwr.iin_ma : -1; }      /* the charger's input current (BQ25703A ADC, 50 mA steps) */
+/* 20261222v94 (owner: on the pack alone the voltmeter read 0.5 V): the voltmeter shows the supply that feeds the radio. DC at the jack (EV_POWER source 5,
+ * the RT-core's DC-present logic) = the jack, "Vin" (pw.vin_mv). Otherwise, when the pack is sensed = the pack, "Vbat": BTVIN (main ADC AN7, 8.986 mV a
+ * count, pack_mv), else the charger's ADC VBAT when the manager runs. No supply report yet: the jack as before. *bat = 1 for the pack. */
+int rad_supply_mv(int *bat)
+{
+    int b = 0; unsigned mv = pw.vin_mv;
+    if (pwr_have && pwr.source != 5) {
+        if (pwr.pack_mv != O705_NA16 && pwr.pack_mv) { mv = pwr.pack_mv; b = 1; }
+        else if (pwr.vbat_mv != O705_NA16 && pwr.vbat_mv) { mv = pwr.vbat_mv; b = 1; }
+        else if (pwr.source == 0) mv = 0;                           /* pack alone, not sensed: the empty jack is no reading */
+    }
+    if (bat) *bat = b;
+    return (int)mv;
+}
 int  power_ibat_ma(void) { return pwr_have && pwr.ibat_ma != O705_NA16 ? (int)pwr.ibat_ma : -1; }   /* the pack's discharge current on the pack alone (256 mA steps) */
 int  m_gps_rtc_read(uint32_t *e) { (void)e; return -1; }   /* no time source in M1.5 */
 int  m_gps_rtc_write(uint32_t u, int k) { (void)u; (void)k; return -1; }
@@ -129,9 +143,9 @@ void radio_levels_event(const struct o705_state_lv *l)
 {
     if (!(l->levels & 1) || lv_sent[0] < 0 || lv_sent[1] < 0 || lv_sent[2] < 0) return;   /* (not before the application's own start values went out) */
     uint32_t now = ms_now();
-    if (l->af != lv_sent[0] && now - lv_t[0] >= LV_OWN_MS) { rad_af = l->af > rad_aflimit ? rad_aflimit : l->af; lv_sent[0] = l->af; rad_levels_taken++; rad_ui_mark(); }
-    if (l->rf != lv_sent[1] && now - lv_t[1] >= LV_OWN_MS) { rad_rf = l->rf; lv_sent[1] = l->rf; rad_levels_taken++; rad_ui_mark(); }
-    if (l->sql != lv_sent[2] && now - lv_t[2] >= LV_OWN_MS) { rad_sql = l->sql; lv_sent[2] = l->sql; rad_levels_taken++; rad_ui_mark(); }
+    if (l->af != lv_sent[0] && now - lv_t[0] >= LV_OWN_MS) { rad_af = l->af > rad_aflimit ? rad_aflimit : l->af; lv_sent[0] = l->af; rad_levels_taken++; idle_note_remote(); rad_ui_mark(); }
+    if (l->rf != lv_sent[1] && now - lv_t[1] >= LV_OWN_MS) { rad_rf = l->rf; lv_sent[1] = l->rf; rad_levels_taken++; idle_note_remote(); rad_ui_mark(); }
+    if (l->sql != lv_sent[2] && now - lv_t[2] >= LV_OWN_MS) { rad_sql = l->sql; lv_sent[2] = l->sql; rad_levels_taken++; idle_note_remote(); rad_ui_mark(); }
 }
 static void freq_cmd(uint32_t hz) { struct o705_set_freq f = { 0, { 0, 0, 0 }, hz }; app_cmd(O705_MSG_SET_FREQ, &f, sizeof f, 0); }
 static void mode_cmd(int mode, int fil) { struct o705_set_mode m = { to_api[mode % MIF_NMODES], (uint8_t)fil, { 0, 0 } }; app_cmd(O705_MSG_SET_MODE, &m, sizeof m, 0); }
@@ -305,7 +319,7 @@ void rad_band_pick(int b)
     if (xvtr_act >= 0) xvtr_activate(-1);
     else if (b == cur) rad_stack_pos[b] = (rad_stack_pos[b] + 1) % RAD_NSTACK;
     goto_reg(b);
-    rad_say("%s register %d/%d", rad_bands[b].name, rad_stack_pos[b] + 1, RAD_NSTACK);
+    log_printf("radio: band %s register %d/%d", rad_bands[b].name, rad_stack_pos[b] + 1, RAD_NSTACK);   /* 20261222v94 (owner): log only, nothing on the screen */
 }
 void rad_band_go(int dir)
 {
@@ -762,6 +776,7 @@ void rad_backlight(int level)
 {
     level = level < 1 ? 1 : level > 100 ? 100 : level;
     rad_bl = level;
+    idle_bl_lit();                          /* 20261222v94: the level just sent is a lit one (idle.c: nothing dimmed any more) */
     u8cmd(O705_MSG_BACKLIGHT, level);
 }
 
@@ -1126,6 +1141,12 @@ int rad_state_wait(void)                            /* home.c: 1 = the receiver 
 void radio_state_event(const struct o705_state *s)
 {
     int on = s->rx == O705_RX_RUNNING || s->rx == O705_RX_HELD;
+    {                                                               /* 20261222v94: a change of what the operator sets (the client's or his own) restarts the auto power-off timer (idle.c) */
+        static uint32_t p_hz, p_flags; static uint8_t p_mode, p_fil, p_vfo, p_set;
+        uint32_t fl = s->flags & (O705_ST_MUTED | O705_ST_PRE1 | O705_ST_PRE2 | O705_ST_ATT | O705_ST_NB | O705_ST_NR | O705_ST_AGC_MASK);
+        if (p_set && (s->hz != p_hz || s->mode != p_mode || s->filter != p_fil || s->vfo != p_vfo || fl != p_flags)) idle_note_remote();
+        p_hz = s->hz; p_mode = s->mode; p_fil = s->filter; p_vfo = s->vfo; p_flags = fl; p_set = 1;
+    }
     if (on != rad_on) { rad_on = on; if (!on) rad_scope = 0; rad_ui_fresh(); }
     held = s->rx == O705_RX_HELD;
     tuned = (s->flags & O705_ST_TUNED) != 0;

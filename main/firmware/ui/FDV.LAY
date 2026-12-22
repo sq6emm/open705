@@ -19,9 +19,8 @@ label  foff   312 78  160 26 bind=fdv:10 fg=dim
 label  ber    8   108 464 26 bind=fdv:4
 label  txtx   8   138 464 26 bind=fdv:7 fg=dim
 label  msg    8   200 464 16 bind=msg fg=accent font=small
-key    k1     8   226 72 44 text=BACK tap=back
-key    k2     86  226 72 44 text=MODE tap=sheet:MODE
-key    k3     164 226 72 44 text= bind=fdv:12 tap=fdv:1
-key    k4     242 226 72 44 text= bind=fdv:13 on=fdv:13 tap=fdv:2 hold=fdv:3
-key    k5     320 226 73 44 text= bind=fdv:11 on=fdv:11 tap=fdv:4
-key    k6     399 226 73 44 text=MENU tap=menu
+key    k1     8   226 88 44 text=BACK tap=back
+key    k2     102 226 88 44 text=MODE tap=sheet:MODE
+key    k3     196 226 88 44 text= bind=fdv:12 tap=fdv:1
+key    k4     290 226 88 44 text= bind=fdv:13 on=fdv:13 tap=fdv:2 hold=fdv:3
+key    k5     384 226 88 44 text= bind=fdv:11 on=fdv:11 tap=fdv:4

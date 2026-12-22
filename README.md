@@ -16,6 +16,7 @@ IF-DSP program. It contains **no ICOM code**.
 - **PMR446** screen with CTCSS / DCS ([`docs/PMR.md`](docs/PMR.md)); FM tones for repeaters.
 - **Connectivity:** WLAN (CI-V for hamlib / WSJT-X, API, console), USB, Bluetooth; spot reporting to PSKReporter and WSPRnet.
 - **Clock** from GPS, NTP, DCF77 or e-CzasPL.
+- **Auto power off** (MENU > System, off / 30 / 60 / 90 / 120 min) and **Backlight timer** (MENU > Display, off / 15 s .. 5 min); both off by default.
 - **Settings** live in MENU and are stored in the radio's EEPROM; the operating state is kept about 2 s after a change.
   ICOM's calibration data is never written.
 

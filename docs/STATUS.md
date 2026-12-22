@@ -1,5 +1,73 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# 2026-12-22 fw 20261222v94: auto power-off, backlight timer, Po table coverage, VIN analysis (emulator only; NOT yet on the radio)
+
+Source id 0fc18d6d9142 (radio image out/fw/OPEN705_20261222v94.FWM md5 04d84fbc1aa2afd1b14660e66390f3aa). Install waits: the owner took the radio away
+(coordinator 2026-12-22); no radio access during this work.
+
+**A) Auto power off + backlight timer** (app/idle.c, menu.c, home.c, radio.c, aprs.c; docs/API.md 31). Keys `apo` (Ap) and `bltimer` (Bb), default 0 = OFF,
+omitted from the stored text. MENU > System > Auto power off: OFF / 30 / 60 / 90 / 120 min. ICOM's list: the stock menu table strings 30min / 60min / 90min /
+120min (RE notes strings_xref 0x2035868c.., one list used by "Auto Power OFF"); stock has no 15 min step there (15 min belongs to the separate screen-saver
+list), so 15 is not offered. MENU > Display > Backlight timer: OFF / 15 s / 30 s / 1 / 3 / 5 min, then the backlight dims to level 1 (the sub-CPU's lowest).
+- Activity (decided): any key, POWER, PTT inputs, knob, touch, CW paddle, any transmission restart both timers; a client that CHANGES state (CI-V / API /
+  console: frequency, mode, filter, MUTE, P.AMP, ATT, NB, NR, AGC, VFO bits, AF / RF / SQL) restarts only the power-off timer and does not light the screen;
+  reads do nothing. Never a power-off while TX is armed / on or while an APRS beacon is configured to go out by itself or a frame is queued (the timer then
+  counts from the moment that ends). The timers start with the home screen: splash and charge-only screen are never dimmed.
+- Wake: the first key / touch / knob that finds the screen dimmed only lights it (swallowed up to its release; knob 400 ms). Always acting: the PTT keys,
+  the CW paddle, POWER held 2 s.
+- Power-off: 60 s before the end the screen is lit and the message line counts down "Auto power off in N s - touch to cancel"; any activity cancels and
+  restarts the timer; at the end O705_MSG_POWER_OFF = the POWER-held path (state + settings flushed, deep standby). No beep: API BEEP is not implemented.
+- Console `idle` (status), `idle bl|apo <s>` RAM-only overrides in seconds, `idle off`, `idle wake`; no way to write EEPROM remotely.
+- Tests: RED on v93 (symbols missing / `tx pocorr` unknown) -> GREEN on v94: fw-power idle_defaults, idle_bl_wake, idle_bl_special_keys, idle_bl_splash,
+  idle_bl_tx, apo_off, apo_cancel, apo_guards, apo_remote (9); fw-settings idle_keys; fw-ui idle_menu; fw-console idle; fw-state compact tables pick the keys up.
+
+**B) Po per band row** (rtcore/tx.c pocorr, `tx pocorr`; docs/TX_OWN.md 11.3 table). Built only from the existing paired runs (txtable_v80 / v81tx / v82):
+rows 18, 19, 20, 23 now carry the mean of all repeats (28.0 1.310, 29.6 1.353, 32 1.314, 36 1.228, 50.1 1.310, 54 1.369, 57 1.368), row 24 unchanged.
+No data (stay x1.000): rows 0-17, 21, 22 (40 / 45 MHz, TX refused), 25-28 (HF below 26 MHz, 2 m, 70 cm). Display only: drive words, APC, the 4 m cap and
+every PA guard are untouched (fw-tx po_table: POCV / DRIV identical to v93; 60 MHz still capped 100 -> 30 %). fw-tx po_corr updated (28.5 MHz x1.323, 52 MHz x1.338).
+Honest limit: the goal "set % = true output on every row" is NOT reached for rows without data and no drive-side change was made.
+- **Radio verification needs a TX session (owner present), radio -> 50 dB pad -> Siglent, antenna OFF the radio**: for each row without data (suggest 1.85, 3.7,
+  7.1, 10.1, 14.2, 18.1, 21.2, 24.9 MHz, 144.2, 432.2 MHz): `tx enable on`, `tx power 100`, `tx tune 3`, read Siglent (add the pad loss of out/pad_path_hp_2026-12-20.txt)
+  and `tx status` (raw Po, Id, Vd); factor = Siglent / (raw + 0.05 W); repeat 2-3 times; first at `tx power 10` to check Id; watch the Id guard; put the
+  points in pocorr. Re-check rows 18-24 the same way after installing v94 (`tx status` must show Po within a few % of the Siglent).
+
+**D) Voltmeter on the pack** (coordinator, owner report: 0.5 V on battery). The "Vin" meter / `B_VD` now follow `rad_supply_mv()` (app/radio.c): DC at the jack
+(EV_POWER source 5) = the jack "Vin"; otherwise the pack "Vbat" = `pack_mv` (BTVIN, main ADC AN7, 8.986 mV a count, stock FUN_2000df34; BTVIN reaches the CPU
+through R812 1k, SM p.85; the 0.359 divider itself is from HW_INVENTORY / RE, its schematic page was not re-read here), else the charger ADC `vbat_mv`.
+Scale evidence for the pack path: none beyond the stock constant and the charger line "battery 7.62V" (no meter pair): left as is. CI-V 15 15 / `EV_METER.vd_mv` =
+VDL (PA supply = the battery on the pack): unchanged; `EV_POWER.vin_mv` stays the raw jack reading (docs/API.md 31). Test fw-power vmeter_source: RED "Vin 0.5V" on
+the pack, GREEN "Vbat 7.8V"; DC "Vin 13.2V" unchanged.
+
+**E) Band pick message removed** (owner): `rad_band_pick` no longer says "<band> register n/3" and the TRV activation no longer says "TRV <name>" on the screen; both stay
+in the application log ("radio: band 2m register 2/3", "xvtr: TRV ... active"); the band stack behaviour is unchanged. Test fw-ui band_no_message (RED on v93).
+
+**F) Transverter keyboards** (owner, field). Number fields (Radio IF, Transverter RF, LO error, TX delay, power) open a NUMERIC keypad: digits only ("." on IF / RF
+= MHz: 144.2 -> 144200 kHz, up to 3 decimals; "-" on LO error), no letters, no SHIFT / 123 / SPACE. The profile name keyboard types lower case (SHIFT = capital) and the name is
+stored and shown as typed (v93 forced capitals in the keyboard; storage / display did not fold case: the xvtr line keeps what was typed). Return after OK / CANCEL / EXIT:
+the emulator (fw-ui kbd_return: MENU > Transverters rows name / IF / RF / LO error / TX delay, the XVTR profile screen from the menu and from the home, MENU > Spots call) returned to
+the right screen, page and row on v93 AND v94 - the reported "exit to the MENU tiles" did NOT reproduce. As a guard the keyboard now remembers the screen it was opened from
+(kbd_ret) and returns there whatever the back stack holds. NOT verified on the radio. Open: the Time / Bluetooth / APRS / WLAN keyboards share the code path; WLAN SSID
+return is covered by the existing fw-ui kbd, the others only by the shared kbd_ret.
+
+**G) MOTION / LEVEL axes** (owner, measured on the radio: natural position chip X -0.009, Y -0.997, Z -0.008 g showed Roll -90.5 / Pitch -0.5 - the emulator reproduced
+"roll -905" on v93, test fw-motion orientation RED). rtcore/accel.c maps the chip frame to the radio frame: right = +X, up = -Y, front (towards the operator) = -Z. The API
+(o705_accel x / y / z, the trace, the zero vector) is now Right / Up / Front; roll = atan2(-right, up) (+ tilted right), pitch = atan2(front, up) (+ the top tilted away),
+tilt from the up axis; natural position = 0 / 0 (0.5 deg for the owner's reading). ZERO stays the user's fine offset (accelzero= still stores the CHIP frame, so an existing
+stored zero keeps its meaning only for the same physical attitude; mapped when used). The screen labels are R / U / F ("Right +0.170 Up +0.981 Front -0.090 g"), the
+"(not checked)" note became "R right U up F front (radio axes)". STILL / MOVED / SHAKEN are frame independent; nothing else (APRS, logs) uses the attitude. Tests: fw-motion
+orientation (the three owner readings: natural ~0 / 0, right 30 -> roll +30, top away 30 -> pitch +30, plus left / towards), driver / zero / console updated; fw-input motion_gps_touch, fw-ui motion (goldens regenerated).
+
+**H) No MENU softkey** (owner rule, every screen): removed from FUNC, APRS, GPS, DIGI, DGIMG, MOTION, DATV, FDV and the MENU > group list (GROUP.LAY); the key rows are widened evenly,
+no hole. APRS keeps its slot as "SETUP" (= MENU > APRS, a real action). The physical MENU key opens MENU on each and EXIT returns to the screen (fw-ui no_menu_softkey; RED on
+v93 only for the softkeys, the key behaviour was already right). New screens must not carry one.
+
+**C) VIN reads ~4 % high** - NOT changed. Path: sub-CPU STM32L0 ADC ch4 (PA4) -> R946 330k series / R952 68k to ground (SM p.86; 4 values R943..R946 read
+1k 1k 1k 330k, divider ratio 0.1709), 12-bit, reported as 10 bit, main scales count x 18.876 mV (3.3 V reference). The divider is right. Evidence of the +4 %:
+one pair only (vin 13.515 V with the supply SET to 13.0 V, +3.96 %, setpoint not metered); the sub-CPU's own VDDA measured on silicon (VREFINT) was 3094 mV
+(2026-12-08, out/radio2/sub_diag2_runall.txt) and 3073 mV (runall_06W_sub210.txt), which would give +6.7 % if the reference really is that low - the two
+do not agree, so the cause (VDDA, setpoint accuracy, resistor tolerance) is not settled. Needed: a DVM on the DC jack at 3 supply voltages (e.g. 10, 13.8,
+15 V) against `charger` vin_mv, plus the sub console VDDA (selftest) at the same time. Then a gain (or VREFINT-based ratiometric correction) can be fixed.
+
 # Release v0.7 prepared: fw 20261222v93 + bootloader 0.7 + sub-CPU 2.12, EU + JA (2026-12-22, not tagged)
 
 - **Owner request 2026-12-22:** "wgraj v93 i zrób release v0.7" (v93 was already on the radio).

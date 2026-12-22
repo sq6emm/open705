@@ -48,6 +48,7 @@ RT    += rtcore/txa.c rtcore/apath.c
 APP   += app/fdview.c
 # 20261220: the MOTION / LEVEL screen (the accelerometer) and the GPS screen (sky plot, SNR bars, fix)
 APP   += app/motion.c app/gnssview.c
+APP   += app/idle.c                                  # 20261222v94: auto power-off + backlight timer (docs/STATUS.md)
 # 20261218: APRS / D-PRS / the offline maps (app/aprs*.c, app/map.c; dg/aprs*.c, dg/dstar.c)
 APP   += app/aprs.c app/aprsview.c app/map.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o

@@ -518,6 +518,26 @@ def t_lowbat_release():
     return dict(passed=not bad, bad=bad, res=res)
 
 @test
+def t_vmeter_source():
+    """20261222v94 (owner, on the pack alone the voltmeter read 0.5 V = the empty DC jack): the "Vin" meter shows the supply that feeds the radio. DC at the jack
+    (13.2 V, VIN count 700): "Vin 13.2V". On the pack alone (BTVIN count 870 = 7.8 V; the sub-CPU's VIN residue 27 counts = 0.5 V): "Vbat 7.8V" (pack_mv), not 0.5 V;
+    back on DC: Vin again; no supply report at all and a DC reading: unchanged (Vin)"""
+    bad = []; res = {}
+    def txt(s):
+        poke(s, "rad_meter_sel", 6)                                  # MT_VD
+        s.m.call("rad_meter_value_text", SCR, 64); return text_at(s, SCR, 64)
+    s = chg(an7=800, vin=700, run=4.0)
+    res["dc"] = txt(s)
+    ok(res["dc"] == "Vin 13.2V", "on DC: %r" % res["dc"], bad)
+    end(s, bad)
+    s = chg(an7=870, dc=False, run=4.0)
+    s.board.ana["vin"] = 27; s.run_for(5.0)
+    res["pack"] = txt(s)
+    ok(res["pack"] == "Vbat 7.8V", "on the pack alone: %r (VIN residue 0.5 V must not show)" % res["pack"], bad)
+    end(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+@test
 def t_hivolt():
     """DC above ICOM's window (VIN count 880 = 16.6 V, 8 bit 0xDC > 0xD2): HI VOLTAGE - EV_POWER flag 2, "HI VOLTAGE 16.6V DC" on the
     message line (again while it holds), the log line; no power-off, the charge held (vin); back to 13.2 V (count 700): over, the flag
@@ -539,6 +559,186 @@ def t_hivolt():
     ok("power: HI VOLTAGE over" in s.ram_log(), "log over", bad)
     end(s, bad)
     return dict(passed=not bad, bad=bad, res=res)
+
+# ---------------------------------------------------------------- 20261222v94: auto power-off and backlight timer (app/idle.c)
+# The timers run in minutes / seconds of real time, the emulator in seconds of virtual time at ~5 s of wall time each: the cases move the
+# operator's last-activity stamp (idle_t_act, a global of app/idle.c) back in time instead of waiting.
+def poke(s, name, v, fmt="<i"): s.m.uc.mem_write(s.syms[name], struct.pack(fmt, v))
+def now_ms(s): return s.u32("api_clock_ms")
+def idle_ago(s, ms): poke(s, "idle_t_act", (now_ms(s) - ms) & 0xFFFFFFFF, "<I"); poke(s, "idle_t_busy", (now_ms(s) - ms) & 0xFFFFFFFF, "<I")
+def age_ms(s, name="idle_t_act"): return (now_ms(s) - s.u32(name)) & 0xFFFFFFFF
+def bl(s): return s.board.sub.backlight
+APO30 = 30 * 60000
+
+@test
+def t_idle_defaults():
+    """20261222v94: both timers are OFF by default (nothing changes for anyone who does not choose them): apo 0, backlight timer 0; the
+    operator idle for 3 hours (the stamp moved back): the backlight stays at its level (60), no warning, no power-off"""
+    bad = []
+    s = session()
+    ok(s.u32("idle_apo_min") == 0 and s.u32("idle_bl_s") == 0, "defaults: apo %d bl %d" % (s.u32("idle_apo_min"), s.u32("idle_bl_s")), bad)
+    idle_ago(s, 3 * 3600 * 1000); s.run_for(3.0)
+    ok(bl(s) == 60 and not standby(s) and not rad_msg(s).startswith("Auto power off") and s.u32("idle_dimmed") == 0, "3 h idle, timers off: backlight %d standby %s msg %r" % (bl(s), standby(s), rad_msg(s)), bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_idle_bl_wake():
+    """the backlight timer (15 s): idle 14 s = lit; idle 16 s = dimmed to 1 (idle_dimmed); the waking key (MENU) does NOT act (the screen stays
+    MAIN, backlight 60 again); the next press acts (MENU opens); dimmed again: a touch on the band target wakes and does not open BAND; the
+    dial wakes and does not tune (a second turn does); the activity restarts the timer (still lit 1 s after the wake)"""
+    import uirig as U
+    bad = []
+    s = session(); poke(s, "idle_bl_s", 15)
+    idle_ago(s, 14000); s.run_for(0.6)
+    ok(bl(s) == 60 and not s.u32("idle_dimmed"), "14 s idle: backlight %d" % bl(s), bad)
+    idle_ago(s, 16000); s.run_for(1.5)
+    ok(bl(s) == 1 and s.u32("idle_dimmed") == 1, "16 s idle: backlight %d dimmed %d" % (bl(s), s.u32("idle_dimmed")), bad)
+    U.key(s, U.K_MENU, after=0.6)
+    ok(bl(s) == 60 and not s.u32("idle_dimmed") and U.screen(s) == "MAIN", "waking key acted or did not wake: backlight %d screen %s" % (bl(s), U.screen(s)), bad)
+    s.run_for(1.0); ok(bl(s) == 60, "relit and dimmed again at once: %d" % bl(s), bad)
+    U.key(s, U.K_MENU, after=0.6)
+    ok(U.screen(s) == "MENU", "second MENU press did not act: %s" % U.screen(s), bad)
+    U.key(s, U.K_EXIT, after=0.6)
+    idle_ago(s, 16000); s.run_for(1.5)
+    ok(bl(s) == 1, "dimmed again (touch case): %d" % bl(s), bad)
+    U.tap(s, *U.MAIN_BANDT, after=0.6)
+    ok(bl(s) == 60 and U.screen(s) == "MAIN", "waking touch: backlight %d screen %s (BAND opened = it acted)" % (bl(s), U.screen(s)), bad)
+    idle_ago(s, 16000); s.run_for(1.5)
+    ok(bl(s) == 1, "dimmed again (dial case): %d" % bl(s), bad)
+    hz = s.u32("rad_hz"); U.dial(s, 3, after=0.8)
+    ok(bl(s) == 60 and s.u32("rad_hz") == hz, "waking dial turn: backlight %d Hz %d -> %d" % (bl(s), hz, s.u32("rad_hz")), bad)
+    U.dial(s, 3, after=0.8)
+    ok(s.u32("rad_hz") != hz, "the next dial turn did not tune: %d" % s.u32("rad_hz"), bad)
+    ok(s.u32("idle_eaten") >= 3, "swallowed wake events: %d" % s.u32("idle_eaten"), bad)
+    ok(not s.board.tx_seen, "transmit seen", bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_idle_bl_special_keys():
+    """dimmed: POWER held 2 s still powers off (the wake key must not eat the power-off)"""
+    bad = []; press = []
+    key = lambda t: 0 if any(a <= t < z for a, z in press) else 1
+    s = session(pwrk=key); poke(s, "idle_bl_s", 15)
+    idle_ago(s, 16000); s.run_for(1.5)
+    ok(bl(s) == 1, "not dimmed: %d" % bl(s), bad)
+    press.append((s.m.t() + 0.1, s.m.t() + 2.7))
+    ok(to_standby(s, 8), "POWER held 2.6 s on a dimmed screen: no deep standby", bad)
+    dead_end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_idle_bl_splash():
+    """dimming must not break the splash / start screen: the timer is armed, the operator's last activity is hours back, the start screen is up
+    (the receiver start never comes, as in key_off_on_splash): the backlight stays at 60 and the splash stays - the timers start with the home screen"""
+    bad = []
+    inner = rxrig.setup_rx(); ds = tb.Ds(0)
+    def extra(s_):
+        inner(s_); s_.board.add(0xFCFF1800, 0xFCFF1812, ds)
+    extra.__module__ = "dsprig"
+    s = tb.session(extra=extra); s.ds = ds
+    s.m.uc.mem_write(s.syms["rad_ui_start"], tb.BXLR)
+    poke(s, "idle_bl_s", 15); poke(s, "idle_apo_min", 30); idle_ago(s, 5 * 3600 * 1000)
+    s.run_for(3.0)
+    ok(s.u32("app_home_shown") == 0 and tb.is_splash(tb.splash_sig(s)), "splash at 3 s: home %d" % s.u32("app_home_shown"), bad)
+    ok(bl(s) == 60 and s.u32("idle_dimmed") == 0 and not standby(s), "splash: backlight %d dimmed %d standby %s" % (bl(s), s.u32("idle_dimmed"), standby(s)), bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_idle_bl_tx():
+    """TX wakes a dimmed screen and counts as activity: rad_tx_st 2 (ON) while dimmed: backlight 60 within a second, no new dimming while it lasts"""
+    bad = []
+    s = session(); poke(s, "idle_bl_s", 15)
+    idle_ago(s, 16000); s.run_for(1.5)
+    ok(bl(s) == 1, "not dimmed: %d" % bl(s), bad)
+    poke(s, "rad_tx_st", 2); s.run_for(1.5)
+    ok(bl(s) == 60 and not s.u32("idle_dimmed"), "TX ON while dimmed: backlight %d" % bl(s), bad)
+    s.run_for(3.0)
+    ok(bl(s) == 60 and age_ms(s) < 3000, "during TX: backlight %d, activity stamp %d ms old" % (bl(s), age_ms(s)), bad)
+    poke(s, "rad_tx_st", 0)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_apo_off():
+    """auto power off (30 min) with the backlight timer (15 s): idle 29 min 58 s - 62 s: dimmed; when 60 s remain the warning "Auto power off in
+    <n> s - touch to cancel" appears on the message line and the backlight is lit again; counting down every second; at the end the normal
+    power-off path (log, state flushed) into deep standby with diag's end state"""
+    bad = []
+    s = session(); poke(s, "idle_apo_min", 30); poke(s, "idle_bl_s", 15)
+    idle_ago(s, APO30 - 90000); s.run_for(1.5)
+    ok(bl(s) == 1 and not rad_msg(s).startswith("Auto power off"), "90 s before: backlight %d msg %r" % (bl(s), rad_msg(s)), bad)
+    idle_ago(s, APO30 - 59000); s.run_for(1.2)
+    m1 = rad_msg(s)
+    ok(m1.startswith("Auto power off in ") and m1.endswith(" s - touch to cancel") and len(m1) <= 40, "warning text %r" % m1, bad)
+    ok(bl(s) == 60 and not s.u32("idle_dimmed"), "the warning must light the screen: backlight %d" % bl(s), bad)
+    n1 = int(m1.split()[4]) if m1.startswith("Auto power off in ") else -1
+    ok(54 <= n1 <= 59, "countdown shows %d s (about 58 s)" % n1, bad)
+    s.run_for(3.0); m2 = rad_msg(s)
+    n2 = int(m2.split()[4]) if m2.startswith("Auto power off in ") else -1
+    ok(n2 < n1 and n1 - n2 in (2, 3, 4), "countdown does not run: %d -> %d" % (n1, n2), bad)
+    ok(not standby(s), "off too early", bad)
+    idle_ago(s, APO30 - 2500)
+    ok(to_standby(s, 8), "no deep standby at the end of the countdown", bad)
+    ok(any("idle: auto power off after 30 min" in l for l in tb.app_log(s)) and "power: off (" in s.ram_log(), "app log %s, RT-core log: %s" % (tb.app_log(s)[-4:], s.ram_log()[-300:]), bad)
+    ok(s.u32("idle_poweroffs") == 1, "power-off requests of the idle timer: %d" % s.u32("idle_poweroffs"), bad)
+    dead_end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_apo_cancel():
+    """the warning is cancelled by a touch (and by a key / the dial): the message goes, the timer starts again from now (no power-off, no new
+    warning for the next 5 s), the touch acts as a normal touch (the screen is lit)"""
+    import uirig as U
+    bad = []
+    s = session(); poke(s, "idle_apo_min", 30)
+    idle_ago(s, APO30 - 30000); s.run_for(1.5)
+    ok(rad_msg(s).startswith("Auto power off in "), "no warning: %r" % rad_msg(s), bad)
+    U.tap(s, 240, 150, after=0.8)
+    ok(not rad_msg(s).startswith("Auto power off") and s.u32("idle_warn") == 0, "warning not cancelled: %r" % rad_msg(s), bad)
+    ok(age_ms(s) < 5000, "activity stamp not renewed: %d ms" % age_ms(s), bad)
+    s.run_for(6.0)
+    ok(not standby(s) and not rad_msg(s).startswith("Auto power off"), "power-off or warning after the cancel: standby %s msg %r" % (standby(s), rad_msg(s)), bad)
+    idle_ago(s, APO30 - 30000); s.run_for(1.5)
+    ok(rad_msg(s).startswith("Auto power off in "), "second warning: %r" % rad_msg(s), bad)
+    U.key(s, U.K_EXIT, after=0.8)
+    ok(not rad_msg(s).startswith("Auto power off") and age_ms(s) < 5000, "a key did not cancel: %r" % rad_msg(s), bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_apo_guards():
+    """never power off while transmitting or while a beacon is scheduled: TX ON (rad_tx_st 2) and ARMED (1) with the timer at its end: no
+    power-off, the timer restarts when the TX ends; the APRS auto beacon on (aprs_cfg on + tx + every 5 min): no power-off however long idle,
+    and the timer counts from the moment the beacon is switched off"""
+    bad = []
+    s = session(); poke(s, "idle_apo_min", 30)
+    idle_ago(s, APO30 - 2500); poke(s, "rad_tx_st", 2); s.run_for(6.0)
+    ok(not standby(s) and not rad_msg(s).startswith("Auto power off"), "TX ON: standby %s msg %r" % (standby(s), rad_msg(s)), bad)
+    idle_ago(s, APO30 - 2500); poke(s, "rad_tx_st", 1); s.run_for(6.0)
+    ok(not standby(s), "TX ARMED: standby", bad)
+    poke(s, "rad_tx_st", 0); s.run_for(1.5)
+    ok(not standby(s) and age_ms(s) < 4000 and s.u32("idle_warn") == 0, "after the TX: standby %s stamp %d ms" % (standby(s), age_ms(s)), bad)
+    idle_ago(s, APO30 - 2500)
+    a = s.syms["aprs_cfg"]; s.m.uc.mem_write(a, struct.pack("<iiiii", 1, 1, 0, 0, 1))
+    s.run_for(6.0)
+    ok(not standby(s) and s.u32("idle_warn") == 0, "beacon on: standby %s warn %d" % (standby(s), s.u32("idle_warn")), bad)
+    s.m.uc.mem_write(a, struct.pack("<iiiii", 0, 0, 0, 0, 0)); s.run_for(2.0)
+    ok(not standby(s) and age_ms(s, "idle_t_busy") < 5000, "beacon off: standby %s busy stamp %d ms" % (standby(s), age_ms(s, "idle_t_busy")), bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_apo_remote():
+    """a client that CHANGES the radio's state (aux ring SET_FREQ, as CI-V / the API do) is operator activity for the power-off timer (not for the
+    backlight); one that only reads (PING, SETTINGS_GET) is not"""
+    bad = []
+    s = session(); poke(s, "idle_apo_min", 30); poke(s, "idle_bl_s", 15); p = Port(s)
+    idle_ago(s, APO30 - 90000); s.run_for(1.5)
+    ok(bl(s) == 1, "not dimmed: %d" % bl(s), bad)
+    p.call(F.PING); p.call(F.SETTINGS_GET, F.setting("af")); s.run_for(1.5)
+    ok(age_ms(s) >= APO30 - 90000 and bl(s) == 1, "a read counted as activity: %d ms, backlight %d" % (age_ms(s), bl(s)), bad)
+    p.call(F.SET_FREQ, F.freq(7080000)); s.run_for(1.5)
+    ok(s.u32("rad_hz") == 7080000 and age_ms(s, "idle_t_busy") < 5000, "SET_FREQ: Hz %d, power-off stamp %d ms old (want < 5000)" % (s.u32("rad_hz"), age_ms(s, "idle_t_busy")), bad)
+    ok(bl(s) == 1 and age_ms(s) >= APO30 - 90000, "a remote change is no operator activity for the screen: backlight %d, operator stamp %d ms old" % (bl(s), age_ms(s)), bad)
+    ok(not standby(s) and s.u32("idle_warn") == 0, "warning / power-off after the remote change: standby %s warn %d" % (standby(s), s.u32("idle_warn")), bad)
+    return dict(passed=not bad, bad=bad)
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)

@@ -753,6 +753,24 @@ touched. Row 18 (26-30 MHz): 28.0 / 29.6 MHz 1.304. Row 19 (30-33): 32 MHz 1.288
 50.1 MHz 1.310 (v82: 0.925 of 12-20 was an outlier; 2026-12-21 raw 6.1 / 6.2 / 5.6 W for 7.98 W), 54 MHz 1.316, 57 MHz 1.368. Row 24 (60-74.8; v83, measured on v82 with tbl4m and the caps): 60 1.38, 62 1.42, 64 1.24, 66 1.33, 68 1.39, 70.0-70.3 MHz 0.95. Other rows:
 1.000. Measured at ~8 W (100 %); at low power the detector's error may differ. Test fw-tx/po_corr.
 
+**20261222v94: the table from every existing paired measurement** (out/txtable_v80_100.txt 12-20; txtable_v81tx_100.txt, txtable_v82_100.txt
+12-21; factor = Siglent / (raw radio Po + 0.05 W), the repeats averaged; drive on rows 18-23 identical in the three runs):
+
+| row | MHz | runs (factor) | table |
+|---|---|---|---|
+| 18 (26-30) | 28.0 / 29.6 | 1.304, 1.315 / 1.304, 1.402 | 1.310 / 1.353 |
+| 19 (30-33) | 32.0 | 1.288, 1.340 | 1.314 |
+| 20 (33-40, usable to 37) | 36.0 | 1.189, 1.267 | 1.228 |
+| 23 (50-60) | 50.1 / 54 / 57 | 1.298, 1.322 (12-20: 8.5 W outlier left out) / 1.316, 1.423 / 1.368, 1.334, 1.404 | 1.310 / 1.369 / 1.368 |
+| 24 (60-74.8) | 60..70 | one run with tbl4m and the caps (v83) | unchanged (1.38 1.42 1.24 1.33 1.39 0.95) |
+| 21, 22 (40-50) | - | 0 W: no TX filter, TX refused | no data, x1.000 |
+| 0-17, 25-28 (HF below 26 MHz, 2 m, 70 cm) | - | NO paired measurement (only dBm-at-Siglent sweeps at 25 % of the diag era without the radio's own Po, and carrier-frequency runs without a recorded power) | no data, x1.000 |
+
+A row without data stays uncorrected. The correction is display only (the Po meter, `tx status`); the drive words, the APC target, the 4 m cap
+(60-69.99 MHz) and every PA guard (Id fold, 3 A cut, Vd limits) are untouched, so a factor cannot raise the output above what the calibration
+or a safety limit allows (test fw-tx/po_table: POCV / DRIV identical to v93). `tx pocorr` lists the coverage. Rows with no data need a TX
+session into the Siglent through the 50 dB pad, with the owner present (procedure in docs/STATUS.md, v94 entry).
+
 ### 11.4 Bias by hand: `tx bias`, `tx idle` (RAM only)
 SM p.23 (5-3 IDLING ADJUSTMENT): "VDL IDL SET" (reference, receive); for HF, 50M, VHF, UHF the FINAL ID SET / FINAL IDV items are set
 by the radio itself ("Automatically transmits", touch [SET]); the DRIVER IDV is entered: HF DRIVER ID = value "00", note the current

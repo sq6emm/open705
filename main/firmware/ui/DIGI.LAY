@@ -16,9 +16,8 @@ deco   list   0   23 480 126 rows=9
 label  msg    8   149 464 16 bind=msg fg=accent font=small
 sep    s2     0   166 480 1
 wfall  wf     0   167 480 55
-key    k1     8   226 72 44 text=BACK tap=back
-key    k2     86  226 72 44 text= bind=dg.mode tap=dg.mode hold=dg.mode:3
-key    k3     164 226 72 44 text=BAND tap=dg.band hold=dg.band:-1
-key    k4     242 226 72 44 text=CLR tap=dg.clr
-key    k5     320 226 73 44 text=TIME tap=dg.time
-key    k6     399 226 73 44 text=MENU tap=menu
+key    k1     8   226 88 44 text=BACK tap=back
+key    k2     102 226 88 44 text= bind=dg.mode tap=dg.mode hold=dg.mode:3
+key    k3     196 226 88 44 text=BAND tap=dg.band hold=dg.band:-1
+key    k4     290 226 88 44 text=CLR tap=dg.clr
+key    k5     384 226 88 44 text=TIME tap=dg.time

@@ -18,8 +18,7 @@ label  g6     212 111 260 17 bind=gnss:6 fg=dim font=small
 label  g7     212 128 260 17 bind=gnss:7 fg=dim font=small
 label  g8     212 145 260 17 bind=gnss:12 fg=dim font=small
 snr    snr    212 164 260 58
-key    k1     8   226 88 44 text=BACK tap=gnss:0
-key    k2     102 226 88 44 text= bind=gnss:8 tap=gnss:1
-key    k3     196 226 88 44 text= bind=gnss:10 tap=gnss:2
-key    k4     290 226 88 44 text= bind=gnss:11 tap=gnss:3
-key    k5     384 226 88 44 text=MENU tap=menu
+key    k1     8   226 111 44 text=BACK tap=gnss:0
+key    k2     125 226 111 44 text= bind=gnss:8 tap=gnss:1
+key    k3     242 226 111 44 text= bind=gnss:10 tap=gnss:2
+key    k4     359 226 113 44 text= bind=gnss:11 tap=gnss:3

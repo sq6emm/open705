@@ -94,6 +94,34 @@ def t_reopen_echo():
 
 
 @test
+def t_idle():
+    """20261222v94: `idle` = the auto power-off / backlight timer state (both OFF by default: "apo off, backlight timer off"); `idle bl 15` /
+    `idle apo 90` = a RAM-only override in SECONDS for a bench test (never stored: the settings text is unchanged, no EEPROM write; gone at
+    the next restart or `idle off`); with the 15 s override and the operator idle for 20 s the backlight goes to 1, `idle wake` lights it
+    again; bad arguments are refused; help lists the command"""
+    s = rxrig.session(); bad = []; res = {}
+    connect(s)
+    res["idle"] = cmd(s, "idle")
+    ok("idle: auto power off off, backlight timer off" in res["idle"], "idle %r" % res["idle"][-300:], bad)
+    res["bl"] = cmd(s, "idle bl 15"); res["apo"] = cmd(s, "idle apo 90")
+    ok("backlight timer 15 s (console override, RAM only)" in res["bl"] and "auto power off 90 s (console override, RAM only)" in res["apo"], "overrides %r %r" % (res["bl"][-200:], res["apo"][-200:]), bad)
+    ok(s.u32("idle_apo_min") == 0 and s.u32("idle_bl_s") == 0, "the stored settings changed: %d %d" % (s.u32("idle_apo_min"), s.u32("idle_bl_s")), bad)
+    s.m.uc.mem_write(s.syms["idle_t_act"], struct.pack("<I", (s.u32("api_clock_ms") - 20000) & 0xFFFFFFFF))
+    s.run_for(1.5)
+    ok(s.board.sub.backlight == 1, "override 15 s, idle 20 s: backlight %d" % s.board.sub.backlight, bad)
+    res["wake"] = cmd(s, "idle wake"); s.run_for(0.5)
+    ok(s.board.sub.backlight == 60 and "idle: awake" in res["wake"], "idle wake: backlight %d %r" % (s.board.sub.backlight, res["wake"][-100:]), bad)
+    res["off"] = cmd(s, "idle off"); res["idle2"] = cmd(s, "idle")
+    ok("idle: overrides cleared" in res["off"] and "auto power off off, backlight timer off" in res["idle2"], "idle off %r %r" % (res["off"][-100:], res["idle2"][-200:]), bad)
+    for bad_arg in ("idle bl x", "idle bl -3", "idle apo 99999", "idle frob"):
+        r = cmd(s, bad_arg); ok("idle: usage" in r, "%s: %r" % (bad_arg, r[-200:]), bad)
+    res["help"] = cmd(s, "help")
+    ok("idle [bl|apo <s>|off|wake]" in res["help"], "help %r" % res["help"][-400:], bad)
+    clean(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
 def t_span_ref():
     """v24: `span` (no argument: the span, REF and the list of spans, the wide ones included - no widespan setting any more), `span 5`
     = 250 kHz (rad_span; the scope word 6C to the IF-DSP carries span 5), `span 9` refused, `ref -10` / `ref` / `ref 31` refused; help

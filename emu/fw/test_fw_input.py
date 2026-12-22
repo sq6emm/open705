@@ -810,7 +810,7 @@ def t_motion_gps_touch():
     GNSS = the receiver's systems (gpssys=gps+glo -> @GNS 0x0B), BACK = home and the receiver released"""
     import math
     s = U.session(settle=2.0); bad = []; res = {}
-    kx = s.board.kx; kx.accel = [0.1, 0.05, math.sqrt(1 - 0.0125)]
+    kx = s.board.kx; kx.accel = [-0.05, -math.sqrt(1 - 0.0125), -0.1]      # (chip frame, 20261222v94: tilted right 2.9 deg, the top away 5.7 deg)
     U.open_menu_item(s, U.MENU_DISPLAY, U.ROW_MOTION); s.run_for(1.5)
     ok(U.screen(s) == "MOTION" and U.row(s, 1) == "Pitch +5.7 Roll +2.9", "MOTION %s %r" % (U.screen(s), U.row(s, 1)), bad)
     U.tap(s, *U.KEYS5[1], after=0.8)

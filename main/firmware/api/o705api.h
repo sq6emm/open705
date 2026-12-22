@@ -667,11 +667,12 @@ enum { O705_ACC_STANDBY = 0, O705_ACC_STARTING, O705_ACC_RUNNING, O705_ACC_FAILE
 #define O705_ACC_F_DRDY   0x08u                  /* samples are taken on the DRDY pin (INT1 -> P7_12), not on the time-out */
 struct o705_accel {
     uint8_t  state, who_am_i, flags, holders;    /* O705_ACC_*; WHO_AM_I (0x20 = KX123); O705_ACC_F_*; bit 0 the application, 1 the console, 2 external */
-    int16_t  x_mg, y_mg, z_mg;                   /* low-passed (1/4 a sample at 50 Hz: ~70 ms), the chip's own axes, +-2 g range */
-    int16_t  pitch_d10, roll_d10, tilt_d10;      /* 0.1 deg relative to the zero (none: to the chip's Z axis): pitch = atan2(x, sqrt(y^2 + z^2)),
-                                                  * roll = atan2(y, z); tilt = the angle between g and the zero's vertical */
+    int16_t  x_mg, y_mg, z_mg;                   /* low-passed (1/4 a sample at 50 Hz: ~70 ms), +-2 g range; 20261222v94: the RADIO frame = Right, Up, Front (towards the operator);
+                                                  * chip frame: right = +X, up = -Y, front = -Z (the radio standing naturally reads Up +1 g) */
+    int16_t  pitch_d10, roll_d10, tilt_d10;      /* 0.1 deg relative to the zero (none: to the radio's up axis): pitch = atan2(front, up) (+ the top tilted away),
+                                                  * roll = atan2(-right, up) (+ tilted right); tilt = the angle between g and the zero's vertical (none: the up axis) */
     uint16_t g_mg, rate_hz10, shake_mg;          /* |a|; samples a second over the last second x 10; the largest high-pass value of the last second */
-    int16_t  zx_mg, zy_mg, zz_mg;                /* the zero vector (0, 0, 0 = none) */
+    int16_t  zx_mg, zy_mg, zz_mg;                /* the zero vector (0, 0, 0 = none), radio frame (the stored accelzero= is the chip's) */
     uint32_t samples, errors, moves, shakes;     /* since power-up: samples, bus errors, MOVED / SHAKEN events */
 } __attribute__((packed));
 _Static_assert(sizeof(struct o705_accel) == 44, "o705_accel");

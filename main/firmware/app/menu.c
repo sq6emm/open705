@@ -60,7 +60,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
-       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APRS0, I_APRS_END = I_APRS0 + 32, I_NITEMS };   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_APRS0, I_APRS_END = I_APRS0 + 32, I_NITEMS };   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXREG))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
@@ -78,6 +78,7 @@ static void build(void)
     add(G_DISPLAY, K_ENUM, I_BL, "Backlight", "bl"); add(G_DISPLAY, K_ENUM, I_THEME, "Theme", "theme"); add(G_DISPLAY, K_ENUM, I_HOME, "Home screen", "home");
     add(G_DISPLAY, K_BOOL, I_AA, "Anti-aliasing", "aa");
     add(G_DISPLAY, K_ACT, I_MOTION, "Motion / level screen", 0); add(G_DISPLAY, K_ACT, I_GPSSCR, "GPS screen", 0);   /* 20261220: motion.c, gnssview.c */
+    add(G_DISPLAY, K_ENUM, I_BLT, "Backlight timer", "bltimer");   /* 20261222v94 (owner): OFF | 15 s .. 5 min of no operator activity, then the backlight dims (idle.c) */
     add(G_AUDIO, K_INT, I_AFSTART, "AF at start", "af"); add(G_AUDIO, K_BOOL, I_MUTESTART, "Muted at start", "mute");
     add(G_AUDIO, K_ENUM, I_AFLIMIT, "AF limit", "aflimit");
     add(G_AUDIO, K_BOOL, I_BOOTMUTE, "Start muted", "bootmute");    /* the night rule: on = after power-on AF 0 + MUTE (off by default since 20261215v06) */
@@ -128,6 +129,7 @@ static void build(void)
     add(G_SYSTEM, K_ACT, I_SAVE, "Keep settings", 0); add(G_SYSTEM, K_ACT, I_BOOTMENU, "Boot menu (restart)", 0);
     add(G_SYSTEM, K_RO, I_RESTORE, "Restore ICOM", 0); add(G_SYSTEM, K_ACT, I_UIRELOAD, "Reload layouts", 0); add(G_SYSTEM, K_RO, I_UIERR, "Layout errors", 0);
     add(G_SYSTEM, K_RO, I_CHG, "Charger", 0);                      /* 20261216: the charge manager's state (EV_POWER, radio.c) */
+    add(G_SYSTEM, K_ENUM, I_APO, "Auto power off", "apo");         /* 20261222v94 (owner): OFF | 30 | 60 | 90 | 120 min of no operator activity (ICOM's list; idle.c) */
     add(G_DIAG, K_BOOL, I_CWPRAC, "Practice (side tone)", "cwprac"); add(G_DIAG, K_ENUM, I_CWMODE, "Keyer mode", "cwmode");
     add(G_DIAG, K_INT, I_CWWPM, "Speed (wpm)", "cwwpm"); add(G_DIAG, K_INT, I_CWWT, "Weight", "cwweight"); add(G_DIAG, K_INT, I_CWRATIO, "Dot / dash ratio", "cwratio");
     add(G_DIAG, K_BOOL, I_CWREV, "Paddle reverse", "cwrev"); add(G_DIAG, K_INT, I_CWPITCH, "Pitch (Hz)", "cwpitch"); add(G_DIAG, K_INT, I_CWLVL, "Level (%)", "cwlevel");
@@ -366,6 +368,7 @@ static const char *const net_keys[] = { "wlan", "wlanssid", "wlanpass", "wlansec
                                         "mycall", "mygrid", "pskrep", "wsprnet", "sendout", "sendin", "txdelayhf", "txdelay50", "txdelay144", "txdelay430", "txair", "region" };   /* (20261216v05: the headset; 20261218: MENU > Time, MENU > Spots; 20261218v29: the SEND jack) */
 static int choosing(void);
 static int e_k = -1;
+static int kbd_ret = -1;                    /* 20261222v94: the screen (SC_GROUP / SC_XVTR) the open keyboard returns to, -1 = the back stack decides */
 void set_poll(uint32_t t)                   /* (app_poll) the Status row of the group shown: SETTINGS_GET every second; the scan list */
 {
     ts_poll(t);                                                     /* 20261218: a running long-wave sync (timesync.c) */
@@ -408,6 +411,7 @@ static int wl_shown(int k)                  /* v04: MENU > WLAN shows the rows o
 /* ---------------------------------------------------------------- values: enum tables, ranges, get / set */
 static const int v_hstot[] = { 30, 60, 120, 180, 300, 600 }, v_hsidle[] = { 0, 1, 2, 3, 5, 10, 30, 60 };   /* 20261216v05: headset PTT time-out / audio off after (s) */
 static const int v_txd[] = { 0, 10, 15, 20, 25, 30 };              /* 20261218v29: TX delay (ms; 0 = OFF), stock IC-705 */
+static const int v_apo[] = { 0, 30, 60, 90, 120 }, v_blt[] = { 0, 15, 30, 60, 180, 300 };   /* 20261222v94: auto power off (min; ICOM's list) / backlight timer (s); 0 = OFF */
 static const int v_bl[] = { 5, 10, 20, 40, 60, 100 }, v_afl[] = { 32, 64, 128, 255 }, v_step[] = { 10, 100, 1000, 10000, 100000, 1000000 }, v_mstep[] = { 0, 1000, 5000, 10000, 100000 },
                  v_dial[] = { 1, 2, 4, 8 }, v_edge[] = { -1, 0, 4, 8, 16, 32 }, v_mrate[] = { 0, 2, 4, 8, 10 }, v_tmo[] = { 30, 60, 120, 180, 300, 600 };
 static const char *const l_theme[] = { "DAY", "NIGHT", "PHOSPHOR", "AMBER" }, *const k_theme[] = { "day", "night", "phosphor", "amber" };
@@ -431,6 +435,8 @@ static void enum_info(int id, int *n)
     if (APRS_ID(id)) { *n = aprs_m_enum_n(id - I_APRS0); return; }   /* 20261218 */
     switch (id) {
     case I_BL: *n = N(v_bl); break;
+    case I_APO: *n = N(v_apo); break;                               /* 20261222v94 */
+    case I_BLT: *n = N(v_blt); break;
     case I_THEME: *n = 4; break;
     case I_HOME: *n = 3; break;
     case I_UISET: case I_3D: case I_MSTYLE: *n = 2; break;
@@ -510,6 +516,8 @@ static int get(int id)
     if (APRS_ID(id)) return aprs_m_get(id - I_APRS0);             /* 20261218 */
     switch (id) {
     case I_BL: return idx_of(v_bl, N(v_bl), rad_bl);
+    case I_APO: return idx_of(v_apo, N(v_apo), idle_apo_min);       /* 20261222v94 */
+    case I_BLT: return idx_of(v_blt, N(v_blt), idle_bl_s);
     case I_THEME: return rad_theme;
     case I_HOME: return ui_home == SC_ANALOG ? 1 : ui_home == SC_DUAL ? 2 : 0;
     case I_UISET: return rad_uiset;
@@ -637,6 +645,8 @@ static void put(int id, int v)
     if (APRS_ID(id)) { aprs_m_put(id - I_APRS0, v); return; }     /* 20261218 (stored by aprs.c) */
     switch (id) {
     case I_BL: rad_backlight(v_bl[v]); break;
+    case I_APO: idle_apo_min = v_apo[(v < 0 ? 0 : v) % N(v_apo)]; break;   /* 20261222v94: stored at the menu's commit (key apo) */
+    case I_BLT: idle_bl_s = v_blt[(v < 0 ? 0 : v) % N(v_blt)]; break;      /* (key bltimer) */
     case I_THEME: ui_theme_set(v); if (rad_night != was_night) rad_backlight(rad_night ? 10 : 60); break;
     case I_HOME: ui_home = v == 1 ? SC_ANALOG : v == 2 ? SC_DUAL : SC_MAIN; break;
     case I_UISET: rad_uiset = v; ui_load(); break;
@@ -759,6 +769,8 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     if (APRS_ID(id)) { aprs_m_label(id - I_APRS0, v, o, cap); return; }   /* 20261218 */
     switch (id) {
     case I_BL: snprintf_(o, cap, "%d %%", v_bl[v % N(v_bl)]); return;
+    case I_APO: { int m_ = v_apo[(v < 0 ? 0 : v) % N(v_apo)]; if (m_) snprintf_(o, cap, "%d min", m_); else snprintf_(o, cap, "OFF"); } return;   /* 20261222v94 */
+    case I_BLT: { int s_ = v_blt[(v < 0 ? 0 : v) % N(v_blt)]; if (!s_) snprintf_(o, cap, "OFF"); else if (s_ < 60) snprintf_(o, cap, "%d s", s_); else snprintf_(o, cap, "%d min", s_ / 60); } return;
     case I_THEME: snprintf_(o, cap, "%s", l_theme[v & 3]); return;
     case I_HOME: snprintf_(o, cap, "%s", l_home[v % 3]); return;
     case I_UISET: snprintf_(o, cap, "%s", l_uiset[v & 1]); return;
@@ -894,7 +906,8 @@ int set_ngroups(void) { return G_N; }
 static int e_val, e_old, e_cur, g_page, g_sel; static char e_str[66], e_old_str[66];
 /* the text editor (K_STR): the set a character steps through, the length, masked or not (M4: SSID 32, password 63, BT name 16,
  * PIN 16; the printable ASCII range; the XVTR name keeps its 9 characters without ',' - its stored line is comma-separated) */
-static const char cs_xvtr[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
+static const char cs_xvtr[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-/.";   /* (20261222v94: lower case too, stored as typed) */
+static const char cs_mhz[] = "0123456789.";                         /* 20261222v94: IF / RF: kHz digits, or MHz with a "." (144.2 = 144200 kHz) */
 static const char cs_ascii[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.!@#$%&*+=/?,:;'\"()[]{}<>^~`|\\";
 static const char cs_digits[] = "0123456789";
 static const char cs_signed[] = "-0123456789";                      /* 20261218v30: LO error (Hz) */
@@ -929,7 +942,8 @@ static void str_info(int id, int *max, const char **cs, int *mask)
     case I_TMNTP: *max = 48; *cs = cs_host; return;                 /* 20261218: a host name or an address */
     case I_SPCALL: *max = 12; *cs = cs_call; return;                /* 20261218: MENU > Spots */
     case I_SPGRID: *max = 6; *cs = cs_grid; return;
-    case I_XIF: case I_XRF: case I_XTXD: case I_XPWR: *max = 9; *cs = cs_digits; return;   /* 20261218v30: K_NUM (the range: int_info) */
+    case I_XIF: case I_XRF: *max = 12; *cs = cs_mhz; return;        /* 20261222v94 */
+    case I_XTXD: case I_XPWR: *max = 9; *cs = cs_digits; return;   /* 20261218v30: K_NUM (the range: int_info) */
     case I_XERR: *max = 6; *cs = cs_signed; return;
     default: *max = 9; *cs = cs_xvtr; return;                       /* I_XNAME */
     }
@@ -969,8 +983,12 @@ static char kbd_char(int slot)
 {
     char c;
     if (slot < 0 || slot >= 26) return 0;
+    if (kbd_num()) {                                                /* 20261222v94 (owner): a number = a numeric keypad: digits, ".", "-" (LO error), nothing else */
+        int id = it[e_k].id;
+        return slot < 9 ? (char)('1' + slot) : slot == 9 ? '0' : slot == 10 && (id == I_XIF || id == I_XRF) ? '.' : slot == 11 && id == I_XERR ? '-' : 0;
+    }
     c = kbd_pages[kbd_pg % 3][slot];
-    if (c >= 'a' && c <= 'z' && (kbd_shift || it[e_k].id == I_XNAME || it[e_k].id == I_SPCALL || it[e_k].id == I_SPGRID)) c = (char)(c - 'a' + 'A');   /* (20261218: call / locator in capitals) */
+    if (c >= 'a' && c <= 'z' && (kbd_shift || it[e_k].id == I_SPCALL || it[e_k].id == I_SPGRID)) c = (char)(c - 'a' + 'A');   /* (20261218: call / locator in capitals; 20261222v94: the transverter name keeps the case typed - SHIFT / CAPS) */
     return c;
 }
 static void kbd_put(char c)
@@ -978,7 +996,7 @@ static void kbd_put(char c)
     int max, mask, L = (int)strlen(e_str); const char *cs, *p;
     str_info(it[e_k].id, &max, &cs, &mask);
     for (p = cs; *p && *p != c; p++) { }
-    if (!*p) { rad_say("%s: %s only", it[e_k].name, it[e_k].id == I_XERR ? "digits and -" : it[e_k].id == I_BTPIN || kbd_num() ? "digits" : it[e_k].id == I_TMNTP ? "letters, digits, . -" : it[e_k].id == I_SPCALL ? "A-Z 0-9 /" : it[e_k].id == I_SPGRID ? "A-Z 0-9" : "A-Z 0-9 space - / ."); return; }   /* (never the character: it may be a secret's) */
+    if (!*p) { rad_say("%s: %s only", it[e_k].name, it[e_k].id == I_XERR ? "digits and -" : it[e_k].id == I_BTPIN || kbd_num() ? "digits" : it[e_k].id == I_TMNTP ? "letters, digits, . -" : it[e_k].id == I_SPCALL ? "A-Z 0-9 /" : it[e_k].id == I_SPGRID ? "A-Z 0-9" : "A-Z a-z 0-9 space - / ."); return; }   /* (never the character: it may be a secret's) */
     if (L >= max || L >= (int)sizeof e_str - 1) { rad_say("%s: at most %d characters", it[e_k].name, max); return; }
     e_str[L] = c; e_str[L + 1] = 0;
     if (!kbd_pg && kbd_shift == 1) kbd_shift = 0;                   /* (one capital) */
@@ -989,10 +1007,10 @@ int kbd_action(int a, int arg)
     if (!kbd_on()) return 0;                                       /* (20261218v30: + K_NUM) */
     switch (a) {
     case A_KBD_KEY: { char c = kbd_char(arg); if (c) kbd_put(c); break; }
-    case A_KBD_SPACE: kbd_put(' '); break;
+    case A_KBD_SPACE: if (!kbd_num()) kbd_put(' '); break;
     case A_KBD_DEL: { int L = (int)strlen(e_str); if (L) e_str[L - 1] = 0; break; }
-    case A_KBD_SHIFT: if (kbd_pg) kbd_pg = kbd_pg == 1 ? 2 : 1; else kbd_shift = arg ? 2 : (kbd_shift + 1) % 3; break;   /* (arg 1: held = caps lock) */
-    case A_KBD_PAGE: kbd_pg = kbd_pg ? 0 : 1; break;
+    case A_KBD_SHIFT: if (kbd_num()) break; if (kbd_pg) kbd_pg = kbd_pg == 1 ? 2 : 1; else kbd_shift = arg ? 2 : (kbd_shift + 1) % 3; break;   /* (arg 1: held = caps lock) */
+    case A_KBD_PAGE: if (!kbd_num()) kbd_pg = kbd_pg ? 0 : 1; break;
     case A_KBD_SHOW:
         if (kbd_mask()) kbd_show = !kbd_show;
         else { volatile char *w = e_str; for (unsigned i = 0; i < sizeof e_str; i++) w[i] = 0; }   /* CLR */
@@ -1017,8 +1035,10 @@ int kbd_bind(int b, int arg, char *o, int cap)
         o[n++] = '_'; o[n] = 0;
         return 0; }
     case B_KBD_COUNT: snprintf_(o, cap, "%d/%d", L, max); return 0;
-    case B_KBD_SHIFT: snprintf_(o, cap, "%s", kbd_pg == 1 ? "#+=" : kbd_pg == 2 ? "123" : kbd_shift == 2 ? "CAPS" : "SHIFT"); return !kbd_pg && kbd_shift;
-    case B_KBD_PAGE: snprintf_(o, cap, "%s", kbd_pg ? "ABC" : "123"); return 0;
+    case B_KBD_SHIFT: if (kbd_num()) return 0;                      /* 20261222v94: the numeric keypad has no shift / page */
+                      snprintf_(o, cap, "%s", kbd_pg == 1 ? "#+=" : kbd_pg == 2 ? "123" : kbd_shift == 2 ? "CAPS" : "SHIFT"); return !kbd_pg && kbd_shift;
+    case B_KBD_PAGE: if (kbd_num()) return 0;
+                     snprintf_(o, cap, "%s", kbd_pg ? "ABC" : "123"); return 0;
     case B_KBD_SHOW: snprintf_(o, cap, "%s", !mask ? "CLR" : kbd_show ? "HIDE" : "SHOW"); return mask && kbd_show;
     default: return 0;
     }
@@ -1176,6 +1196,7 @@ void rad_menu_do(int i, int dir)
     default: break;
     }
     e_k = k; e_cur = 0; g_page = rad_menu_page; g_sel = rad_sel;
+    kbd_ret = (it[k].kind == K_STR || it[k].kind == K_NUM) && (ui_cur == SC_GROUP || ui_cur == SC_XVTR) ? ui_cur : -1;   /* 20261222v94: where a keyboard was opened from (the owner's report: OK left to the MENU tiles) */
     if (it[k].kind == K_STR) {                                      /* (the password / PIN: an empty editor - typed anew) */
         snprintf_(e_str, sizeof e_str, "%s", id == I_WLSSID ? rad_wl_ssid : id == I_WLAPSSID ? (rad_wl_apssid[0] ? rad_wl_apssid : "IC-705") : id == I_BTNAME ? rad_bt_name : id == I_XNAME ? ui_xv[ui_xv_cur].name : id == I_TMNTP ? (rad_tm_ntp[0] ? rad_tm_ntp : "pool.ntp.org") : id == I_SPCALL ? rad_sp_call : id == I_SPGRID ? rad_sp_grid : "");
         if (APRS_ID(id)) aprs_m_str_get(id - I_APRS0, e_str, sizeof e_str, 0);   /* 20261218 */
@@ -1197,7 +1218,9 @@ void rad_menu_do(int i, int dir)
 }
 static void back_to_group(void)             /* OK / CANCEL: the group list where it was */
 {
+    int ret = kbd_ret; kbd_ret = -1;
     ui_action(A_BACK, 0, 0);
+    if (ret >= 0 && ui_cur != ret) ui_go(ret);                     /* 20261222v94: a keyboard returns to the screen it was opened from, whatever the back stack holds */
     if (ui_cur == SC_GROUP) { rad_menu_page = g_page; rad_sel = g_sel; rad_ui_mark(); }
 }
 void set_edit_step(int dir)
@@ -1276,6 +1299,17 @@ void set_edit_ok(void)
     if (e_k >= 0 && it[e_k].kind == K_NUM) {                        /* 20261218v30: a number from the keyboard: refused = the message, the keyboard stays */
         int id = it[e_k].id, lo, hi, dg, v;
         int_info(id, &lo, &hi, &dg); (void)dg;
+        if (id == I_XIF || id == I_XRF) {                           /* 20261222v94: a "." = MHz (144.2 = 144200 kHz, up to 3 decimals), else kHz as before */
+            const char *dot = e_str; int ip = 0, fp = 0, nd = 0, bad_ = 0;
+            while (*dot && *dot != '.') dot++;
+            if (*dot == '.') {
+                for (const char *q = e_str; q < dot; q++) { ip = ip * 10 + (*q - '0'); if (ip > 999999) bad_ = 1; }
+                for (const char *q = dot + 1; *q; q++) { if (*q == '.' || ++nd > 3) { bad_ = 1; break; } fp = fp * 10 + (*q - '0'); }
+                if (bad_ || dot == e_str) { rad_say("%s: 3 decimals at most", it[e_k].name); return; }
+                while (nd < 3) { fp *= 10; nd++; }
+                snprintf_(e_str, sizeof e_str, "%d", ip * 1000 + fp);
+            }
+        }
         if (!num(e_str, lo, hi, &v)) { rad_say("%s: %d..%d, not taken", it[e_k].name, lo, hi); return; }
         if (id == I_XTXD && v > 0 && v < 10) { rad_say("TX delay: 0 (off) or 10..500 ms, not taken"); return; }
         if ((id == I_XRF && v && v == (int)ui_xv[ui_xv_cur].if_khz) || (id == I_XIF && v && v == (int)ui_xv[ui_xv_cur].rf_khz)) { rad_say("RF and IF must differ, not taken"); return; }
@@ -1407,7 +1441,7 @@ int set_xvtr_parse(int n, const char *v)    /* 20261218v30: "v2,name,if,rf,loerr
 static const char *const managed[] = { "bl", "theme", "home", "aa", "bootmute", "af", "mute", "aflimit", "agc", "step", "mstep", "dialdiv",
                                        "scope3d", "scopeauto", "wfmap", "range", "wfspeed", "speed3d", "scopeacc", "smooth", "meterstyle", "meterdyn", "pep",
                                        "smeterdbm", "widespan", "rows3d", "depth3d", "amp3d", "xvtr1", "xvtr2", "xvtr3", "xvtr4", "cwprac", "cwmode", "cwwpm", "cwweight", "cwratio", "cwrev", "cwpitch", "cwlevel", "txpower", "cwbkin", "ssbbw",
-                                       "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate", "splitofs", "pmrtx", "fmtmode", "fmtone", "fmdcs", "fmdcsp" };   /* (20261218: PMR446 TX, FM tones) */   /* (v21: the Equalizer group; 20261218: splitofs) */
+                                       "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate", "splitofs", "pmrtx", "fmtmode", "fmtone", "fmdcs", "fmdcsp", "apo", "bltimer" };   /* (20261218: PMR446 TX, FM tones; 20261222v94: auto power off, backlight timer) */   /* (v21: the Equalizer group; 20261218: splitofs) */
 static const char *const eq_keys[8] = { "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh" };   /* v21: k = 4 x rx + 0 on / 1..3 band */
 static int eq_key(const char *k) { for (int i = 0; i < 8; i++) if (streq(k, eq_keys[i])) return i; return -1; }
 #define NMAN (int)(sizeof managed / sizeof managed[0])
@@ -1436,7 +1470,7 @@ static int line_of(int m, char *o, int cap)                         /* "key=valu
               : streq(k, "smeterdbm") ? rad_dbm : streq(k, "widespan") ? rad_widespan : streq(k, "rows3d") ? rad_3d_rows : streq(k, "depth3d") ? rad_3d_depth : streq(k, "amp3d") ? rad_3d_amp : streq(k, "cwprac") ? app_cwset.practice : streq(k, "cwmode") ? app_cwset.mode : streq(k, "cwwpm") ? app_cwset.wpm
               : streq(k, "cwweight") ? app_cwset.weight : streq(k, "cwratio") ? app_cwset.ratio : streq(k, "cwrev") ? app_cwset.reverse
               : streq(k, "cwpitch") ? app_cwset.pitch : streq(k, "cwlevel") ? app_cwset.level : streq(k, "txpower") ? rad_tx_pct : streq(k, "cwbkin") ? rad_bkin : streq(k, "ssbbw") ? rad_tx_bw
-              : streq(k, "splitofs") ? rad_qsplit_khz : streq(k, "pmrtx") ? rad_txpmr : *rad_cfg_int(k);
+              : streq(k, "splitofs") ? rad_qsplit_khz : streq(k, "pmrtx") ? rad_txpmr : streq(k, "apo") ? idle_apo_min : streq(k, "bltimer") ? idle_bl_s : *rad_cfg_int(k);
         return snprintf_(o, cap, "%s=%d", k, v);
     }
 }
@@ -1555,6 +1589,8 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     else if (streq(k, "micgate") && num(v, 0, 1, &x)) rad_tx_gate(x);
     else if (streq(k, "splitofs") && num(v, -9999, 9999, &x)) rad_qsplit_khz = x;   /* 20261218: the quick-split offset, kHz */
     else if (streq(k, "pmrtx") && num(v, 0, 1, &x)) rad_txpmr_set(x);   /* 20261218: PMR446 TX (default 0) */
+    else if (streq(k, "apo") && num(v, 0, 120, &x) && (x == 0 || x == 30 || x == 60 || x == 90 || x == 120)) idle_apo_min = x;   /* 20261222v94: auto power off, minutes (default 0 = OFF) */
+    else if (streq(k, "bltimer") && num(v, 0, 300, &x) && (x == 0 || x == 15 || x == 30 || x == 60 || x == 180 || x == 300)) idle_bl_s = x;   /* backlight timer, seconds (default 0 = OFF) */
     else if (pmr_load_key(k, v)) { }                                /* 20261218: pmrch / pmrtones / pmrsql, fmtmode / fmtone / fmdcs / fmdcsp */
     else if (!dgv_load_key(k, v) && !aprs_load_key(k, v)) set_loaded--;     /* 20261218: the DIGI screen's stored Q65 choice (dgq65) */
 }

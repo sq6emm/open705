@@ -82,7 +82,7 @@ def t_driver():
     """run: the configuration, 50 Hz from DRDY, X / Y / Z, pitch / roll; stand-by again; every step < 1 ms"""
     s = rxrig.session(); bad = []; res = {}
     p = F.Port(s); kx = s.board.kx
-    kx.accel = [0.0, 0.0, 1.0]
+    kx.accel = [0.0, -1.0, 0.0]                              # (chip frame: the radio standing naturally, 20261222v94)
     st, a = accel(p, OP_RUN)
     ok(st == F.OK and a is not None, "MSG_ACCEL run: ACK %s answer %s" % (st, a), bad)
     s.run_for(1.5)
@@ -90,7 +90,7 @@ def t_driver():
     ok(a and a["state"] == ST_RUNNING and a["who"] == 0x20, "running / WHO_AM_I: %s" % a, bad)
     ok(a and 450 <= a["rate10"] <= 550, "rate %s (50 Hz expected)" % (a and a["rate10"]), bad)
     ok(a and a["flags"] & AF_DRDY, "DRDY pin not used: flags %s" % (a and a["flags"]), bad)
-    ok(a and near(a["x"], 0, 3) and near(a["y"], 0, 3) and near(a["z"], 1000, 3) and near(a["g"], 1000, 4), "flat XYZ %s" % a, bad)
+    ok(a and near(a["x"], 0, 3) and near(a["y"], 1000, 3) and near(a["z"], 0, 3) and near(a["g"], 1000, 4), "natural right / up / front %s" % a, bad)
     ok(a and near(a["pitch"], 0, 3) and near(a["roll"], 0, 3) and near(a["tilt"], 0, 3), "flat angles %s" % a, bad)
     w = dict(kx.writes)
     ok(w.get(0x1B) == 0x02 and w.get(0x1C) == 0x30 and w.get(0x1F) == 0x10 and (w.get(0x18, 0) & 0xF8) == 0xE0,
@@ -98,11 +98,11 @@ def t_driver():
     ok(kx.reg[0x18] & 0x80, "CNTL1.PC1 not set", bad)
     n0 = a["samples"] if a else 0; s.run_for(2.0); a = get(p)
     ok(a and 95 <= a["samples"] - n0 <= 105, "samples in 2 s: %s" % (a and a["samples"] - n0), bad)
-    for name, g, want in (("pitch+30", (0.5, 0.0, math.sqrt(0.75)), (300, 0)), ("roll+30", (0.0, 0.5, math.sqrt(0.75)), (0, 300)),
-                          ("pitch-45", (-math.sqrt(0.5), 0.0, math.sqrt(0.5)), (-450, 0)), ("on its back", (0.0, 0.0, -1.0), (0, 1800))):
+    for name, g, want in (("pitch+30", (0.0, -math.sqrt(0.75), -0.5), (300, 0)), ("roll+30", (-0.5, -math.sqrt(0.75), 0.0), (0, 300)),
+                          ("pitch-45", (0.0, -math.sqrt(0.5), math.sqrt(0.5)), (-450, 0)), ("on its back", (0.0, 1.0, 0.0), (1800, 1800))):
         kx.accel = list(g); s.run_for(0.8); a = get(p); res[name] = a
-        ok(a and near(a["pitch"], want[0], 5) and (near(abs(a["roll"]), abs(want[1]), 5)), "%s: pitch %s roll %s (want %s)" % (name, a and a["pitch"], a and a["roll"], want), bad)
-    kx.accel = [0.0, 0.0, 1.0]; s.run_for(0.5)
+        ok(a and near(abs(a["pitch"]), abs(want[0]), 5) and (near(abs(a["roll"]), abs(want[1]), 5)), "%s: pitch %s roll %s (want %s)" % (name, a and a["pitch"], a and a["roll"], want), bad)
+    kx.accel = [0.0, -1.0, 0.0]; s.run_for(0.5)
     us = s.u32("accel_us_max"); res["accel_us_max"] = us
     res["us_by_state"] = list(struct.unpack("<7I", s.m.mem(s.syms["accel_us_st"], 28)))   # (off open wai cfg run stop fail)
     res["us_hist"] = list(struct.unpack("<4I", s.m.mem(s.syms["accel_us_hist"], 16)))      # (calls < 250, < 500, < 1000, >= 1000 us)
@@ -120,21 +120,43 @@ def t_driver():
 
 
 @test
+def t_orientation():
+    """20261222v94 (owner, measured on the radio): the chip frame -> the radio frame, right = +X_chip, up = -Y_chip, front (towards the operator) = -Z_chip; the API
+    reports x / y / z as Right / Up / Front. The radio standing naturally (front panel vertical): chip (-0.009, -0.997, -0.008) g -> pitch / roll about 0 (0.5 deg),
+    Right -9 Up +997 Front +8 mg, tilt ~0.7; tilted right 30 deg (chip X -0.5): roll +30.0, pitch 0; the top tilted away (screen towards the sky: chip Z falls to
+    -0.5): pitch +30.0, roll 0; tilted left: roll negative; the top towards the operator: pitch negative"""
+    s = rxrig.session(); bad = []; res = {}
+    p = F.Port(s); kx = s.board.kx
+    kx.accel = [-0.009, -0.997, -0.008]
+    accel(p, OP_RUN); s.run_for(1.5)
+    a = get(p); res["natural"] = a
+    ok(a and near(a["x"], -9, 3) and near(a["y"], 997, 3) and near(a["z"], 8, 3), "radio axes right / up / front: %s" % a, bad)
+    ok(a and near(a["pitch"], 5, 3) and near(a["roll"], 5, 3) and a["tilt"] <= 10, "natural position: pitch %s roll %s tilt %s (want about 0)" % (a and a["pitch"], a and a["roll"], a and a["tilt"]), bad)
+    h = math.sqrt(0.75)
+    for name, g, want in (("tilted right 30", (-0.5, -h, 0.0), (0, 300)), ("top away 30", (0.0, -h, -0.5), (300, 0)),
+                          ("tilted left 30", (0.5, -h, 0.0), (0, -300)), ("top towards me 30", (0.0, -h, 0.5), (-300, 0))):
+        kx.accel = list(g); s.run_for(0.8); a = get(p); res[name] = a
+        ok(a and near(a["pitch"], want[0], 4) and near(a["roll"], want[1], 4) and near(a["tilt"], 300, 4), "%s: pitch %s roll %s tilt %s (want %s, tilt 300)" % (name, a and a["pitch"], a and a["roll"], a and a["tilt"], want), bad)
+    clean(s, bad)
+    return dict(passed=not bad, bad=bad, res={k: {n: v[n] for n in ("x", "y", "z", "pitch", "roll", "tilt")} for k, v in res.items() if v})
+
+
+@test
 def t_zero():
     """ZERO takes the attitude now as level (stored accelzero=), the angles relative to it; CLEAR forgets it"""
     s = rxrig.session(); bad = []; res = {}
     p = F.Port(s); kx = s.board.kx
-    kx.accel = [0.1, 0.05, math.sqrt(1 - 0.0125)]
+    kx.accel = [0.1, -math.sqrt(1 - 0.0125), 0.05]       # (chip frame, 20261222v94: natural = Y -1 g; right 0.1, front -0.05)
     accel(p, OP_RUN); s.run_for(1.5)
     a = get(p); res["before"] = a
-    ok(a and near(a["pitch"], 57, 4) and near(a["roll"], 29, 4), "tilted before ZERO: %s" % a, bad)
+    ok(a and near(a["pitch"], -29, 4) and near(a["roll"], -57, 4), "tilted before ZERO: %s" % a, bad)
     st, a = accel(p, OP_ZERO); s.run_for(0.3); a = get(p); res["zeroed"] = a
     ok(st == F.OK and a and a["flags"] & AF_ZERO and near(a["pitch"], 0, 2) and near(a["roll"], 0, 2), "after ZERO: %s %s" % (st, a), bad)
-    ok(a and near(a["zx"], 100, 3) and near(a["zy"], 50, 3) and near(a["zz"], 994, 3), "zero vector %s" % a, bad)
+    ok(a and near(a["zx"], 100, 3) and near(a["zy"], 994, 3) and near(a["zz"], -50, 3), "zero vector (radio frame) %s" % a, bad)
     z = setting(p, "accelzero"); res["accelzero"] = z
-    ok(z and z.startswith("accelzero=") and [abs(int(v) - w) <= 3 for v, w in zip(z.split("=")[1].split(","), (100, 50, 994))] == [True] * 3, "stored %r" % z, bad)
-    kx.accel = [0.0, 0.0, 1.0]; s.run_for(0.8); a = get(p); res["flat"] = a
-    ok(a and near(a["pitch"], -57, 4) and near(a["roll"], -29, 4) and near(a["tilt"], 64, 4), "flat after ZERO: %s" % a, bad)
+    ok(z and z.startswith("accelzero=") and [abs(int(v) - w) <= 3 for v, w in zip(z.split("=")[1].split(","), (100, -994, 50))] == [True] * 3, "stored (chip frame) %r" % z, bad)
+    kx.accel = [0.0, -1.0, 0.0]; s.run_for(0.8); a = get(p); res["flat"] = a
+    ok(a and near(a["pitch"], 29, 4) and near(a["roll"], 57, 4) and near(a["tilt"], 64, 4), "natural after ZERO: %s" % a, bad)
     st, a = accel(p, OP_CLEAR); s.run_for(0.3); a = get(p)
     ok(st == F.OK and a and not a["flags"] & AF_ZERO and near(a["pitch"], 0, 2), "after CLEAR: %s" % a, bad)
     z = setting(p, "accelzero")
@@ -172,14 +194,14 @@ def t_console():
     """`accel` in stand-by, `accel on` -> WHO_AM_I / XYZ / rate, `accel zero`, `accel off`; help"""
     import test_fw_console as tc
     s = rxrig.session(); bad = []; res = {}
-    kx = s.board.kx; kx.accel = [0.0, 0.0, 1.0]
+    kx = s.board.kx; kx.accel = [0.0, -1.0, 0.0]           # (chip frame: natural position)
     tc.connect(s)
     res["idle"] = tc.cmd(s, "accel")
     ok("accel: standby" in res["idle"], "accel idle %r" % res["idle"][-300:], bad)
     res["on"] = tc.cmd(s, "accel on"); s.run_for(1.5)
     res["read"] = tc.cmd(s, "accel")
     r = res["read"]
-    ok("WHO_AM_I 0x20" in r and "X +0.000 Y +0.000 Z +1.000 g" in r and "pitch +0.0 roll +0.0" in r, "accel %r" % r[-400:], bad)
+    ok("WHO_AM_I 0x20" in r and "Right +0.000 Up +1.000 Front +0.000 g" in r and "pitch +0.0 roll +0.0" in r, "accel %r" % r[-400:], bad)
     ok(any(("rate %d.%d Hz" % (v // 10, v % 10)) in r for v in range(480, 521)), "rate %r" % r[-400:], bad)
     res["zero"] = tc.cmd(s, "accel zero")
     ok("zero set" in res["zero"], "accel zero %r" % res["zero"][-300:], bad)

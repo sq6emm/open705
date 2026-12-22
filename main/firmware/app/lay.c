@@ -381,7 +381,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
     case B_PAMP: if (rad_on) snprintf_(o, cap, "%s%s", rfp_preamp() == 2 ? "P.AMP2" : rfp_preamp() ? "P.AMP1" : rfp_att() ? "" : "P.AMP-", rfp_att() ? (rfp_preamp() ? " ATT" : "ATT") : "");   /* (20261220 v70: P.AMP2) */
                  return rfp_preamp() || rfp_att();
     case B_FLAGS: snprintf_(o, cap, "%s%s%s", rad_nb ? "NB " : "", rad_nr ? "NR " : "", rad_muted ? "MUTE" : ""); return rad_muted;
-    case B_VD: if (pw.vin_mv) snprintf_(o, cap, "%u.%uV", pw.vin_mv / 1000u, pw.vin_mv % 1000u / 100u); return 0;     /* "vin": the DC jack */
+    case B_VD: { int v_ = rad_supply_mv(0); if (v_) snprintf_(o, cap, "%u.%uV", (unsigned)v_ / 1000u, (unsigned)v_ % 1000u / 100u); } return 0;     /* "vin": the DC jack, on the pack alone the pack (20261222v94) */
     case B_POP_NAME: case B_POP_VALUE: case B_POP_LEVEL: {          /* the knob popup (POPUP.LAY): name, value, level per mille */
         static const char *const nm[6] = { "", "VOLUME", "RF GAIN", "SQUELCH", "PBT SHIFT", "PBT WIDTH" };
         int k = rad_pop_kind, lvl = 0;

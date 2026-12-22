@@ -116,8 +116,7 @@ void xvtr_activate(int p)
     txd_put(ui_xv[p].txdelay_ms); cap_put(cap_of(p));
     rad_tx_power_changed();
     log_printf("xvtr: TRV %s active: IF %u Hz, offset %d kHz", ui_xv[p].name, rad_hz, (int)(rad_disp_off / 1000));
-    rad_say("TRV %s", ui_xv[p].name);
-}
+}   /* (20261222v94, owner: no message on the screen at a band change; the log line above stays) */
 /* v37 (the merge with the state persistence): the TRV band of the restored state, on the dial the radio already has (the IF) -
  * no retune, its register = that dial. 0 = active, -1 = the profile is no band (not loaded yet / not configured) */
 int xvtr_resume(int p)

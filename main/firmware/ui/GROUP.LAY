@@ -5,8 +5,7 @@ label  path   8   0  340 22 bind=menu.path fg=accent tap=back
 label  page   348 0  124 22 bind=page fg=dim align=r font=small
 sep    s1     0   22 480 1
 list   l      8   28 464 195 rows=5 font=label
-key    k1     8   226 72 44 text=BACK tap=back
-key    k2     86  226 72 44 text="< PAGE" tap=menu.prev
-key    k3     164 226 72 44 text="PAGE >" tap=menu.next
-key    k4     242 226 72 44 text=SAVE tap=cfg.save
-key    k5     320 226 152 44 text=MENU tap=menu
+key    k1     8   226 111 44 text=BACK tap=back
+key    k2     125 226 111 44 text="< PAGE" tap=menu.prev
+key    k3     242 226 111 44 text="PAGE >" tap=menu.next
+key    k4     359 226 113 44 text=SAVE tap=cfg.save

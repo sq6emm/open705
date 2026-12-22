@@ -2868,13 +2868,14 @@ def t_id_fold():
 
 @test
 def t_po_corr():
-    """20261221: the Po meter per band row (Siglent / radio Po, measured 2026-12-20 on this radio, 50 dB pad): `tx status` while keyed shows
-    the corrected Po and the raw one with the factor - 28.5 MHz (row 18) x 1.304, 52 MHz (row 23, between 50.1 MHz 1.310 and 54 MHz 1.316)
-    x 1.312, 14.1 MHz (not measured) x 1.000"""
+    """20261221: the Po meter per band row (Siglent / radio Po, measured 2026-12-20 / 21 on this radio, 50 dB pad): `tx status` while keyed shows
+    the corrected Po and the raw one with the factor. 20261222v94: the factors are the mean of every repeat of the paired runs (v80 / v81tx /
+    v82 tables, docs/TX_OWN.md 11.3) - 28.5 MHz (row 18, between 28.0 MHz 1.310 and 29.6 MHz 1.353) x 1.323, 52 MHz (row 23, between 50.1 MHz
+    1.310 and 54 MHz 1.369) x 1.338, 14.1 MHz (not measured) x 1.000"""
     s, p, C = con_session(); bad = []
     import re
     C.cmd(s, "tx enable on")
-    for hz, k in ((28500000, 1304), (52000000, 1312), (14100000, 1000)):
+    for hz, k in ((28500000, 1323), (52000000, 1338), (14100000, 1000)):
         p.drain(); e0 = len(p.events)
         con_tune(s, p, C, hz, secs=3, pct=50, settle=0.8)
         t = C.cmd(s, "tx status")
@@ -2885,6 +2886,45 @@ def t_po_corr():
             ok(raw > 0 and abs(po - raw * k / 1000.0) <= 1.5, "%d Hz: Po %d raw %d (0.1 W) factor %d" % (hz, po, raw, k), bad)
         con_off_wait(s, C)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+PO_DRIVE_V93 = {"28500000/50": (146, 97, 0, 0), "52000000/50": (146, 96, 0, 0), "14100000/50": (146, 96, 0, 0)}   # "hz/pct" -> (POCV, DRIV, FIDV, DIDV) as v93 sent them (run on the v93 image 2026-12-22: the Po correction is display only)
+
+
+@test
+def t_po_table():
+    """20261222v94: the Po correction table and its coverage, `tx pocorr`: rows with measurements (18, 19, 20, 23, 24) listed with their points
+    and factors (x1.310 / x1.353, x1.314, x1.228, x1.310 / x1.369 / x1.368, row 24 unchanged from v83), every other row named as having NO data
+    (x1.000, uncorrected); the correction is display only: the drive words (POCV, DRIV, FIDV, DIDV) at 28.5 MHz 50 %, 52 MHz 50 %, 14.1 MHz 50 %
+    are those of v93 and the 4 m cap (30 % at 60 MHz) / PA protection still apply (the ON log's power); a correction never exceeds the
+    unit: no factor below 0.5 or above 1.6 in the table (a bad table entry cannot hide a power error)"""
+    import re
+    s, p, C = con_session(); bad = []; res = {}
+    t = C.cmd(s, "tx pocorr"); res["pocorr"] = t
+    ok("Po meter correction" in t and "display only" in t, "header %r" % t[:300], bad)
+    for row, pts in ((18, ("28.000 MHz x1.310", "29.600 MHz x1.353")), (19, ("32.000 MHz x1.314",)), (20, ("36.000 MHz x1.228",)),
+                     (23, ("50.100 MHz x1.310", "54.000 MHz x1.369", "57.000 MHz x1.368")),
+                     (24, ("60.000 MHz x1.380", "62.000 MHz x1.420", "64.000 MHz x1.240", "66.000 MHz x1.330", "68.000 MHz x1.390", "70.000 MHz x0.950"))):
+        line = [l for l in t.splitlines() if l.startswith("tx: row %d " % row)]
+        ok(line and all(x in line[0] for x in pts), "row %d: %r (want %s)" % (row, line, pts), bad)
+    ok("no data (x1.000): 0-17 21 22 25-28" in t, "no-data rows: %r" % [l for l in t.splitlines() if "no data" in l], bad)
+    fs = [int(f) for f in re.findall(r" x(\d)\.(\d{3})", t) for f in [f[0] + f[1]]]
+    ok(fs and all(500 <= f <= 1600 for f in fs), "factors out of 0.5 .. 1.6: %s" % fs, bad)
+    C.cmd(s, "tx enable on")
+    for hz, pct in ((28500000, 50), (52000000, 50), (14100000, 50)):
+        con_tune(s, p, C, hz, secs=3, pct=pct, settle=0.8)
+        dp = s.board.rfbus.dac["DPSTB"]
+        res["%d/%d" % (hz, pct)] = (dm(s, 1), dm(s, 2), dp.get(1), dp.get(2))
+        con_off_wait(s, C)
+    for k, v in PO_DRIVE_V93.items():
+        ok(res.get(k) == v, "drive words at %s: %s, v93 had %s (the Po correction must not move them)" % (k, res.get(k), v), bad)
+    ok(PO_DRIVE_V93, "no v93 reference filled in", bad)
+    con_tune(s, p, C, 60000000, secs=3, pct=100, settle=0.8)
+    ok("power 100 % -> 30 %" in s.ram_log() or "PA protection: power 100 % -> 30 %" in s.ram_log(), "4 m cap at 60 MHz not applied: %s" % [l for l in s.ram_log().splitlines() if "PA protection" in l][-2:], bad)
+    con_off_wait(s, C)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    print("po_table", {k: v for k, v in res.items() if k != "pocorr"})
     return bad
 
 

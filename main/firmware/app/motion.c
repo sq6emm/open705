@@ -1,13 +1,14 @@
 /* open705 product firmware - the MOTION / LEVEL screen (20261220): the radio's attitude from the accelerometer (IC753 KX123, the RT-core's
  * rtcore/accel.c). Layout ui/MOTION.LAY: a bubble level over an artificial horizon (level widget), pitch / roll in degrees, the X / Y / Z
- * bars in g (axes), the last 5 s of X / Y / Z (trace), STILL / MOVED / SHAKEN, keys BACK / ZERO / CLEAR / FREEZE / MENU.
+ * bars in g (axes), the last 5 s of X / Y / Z (trace), STILL / MOVED / SHAKEN, keys BACK / ZERO / CLEAR / FREEZE (no MENU softkey: the physical MENU key).
  *
  * The accelerometer runs only while this screen is shown: entering sends MSG_ACCEL run, leaving (to any screen, the MENU too) stand-by.
  * The values are the RT-core's low-passed ones (~70 ms at 50 Hz), read every pass (api_accel_get, a copy); the screen is redrawn at most
  * 25 times a second and only where something changed. ZERO = the attitude now is level (the RT-core stores accelzero=x,y,z in the settings
  * store), CLEAR forgets it, FREEZE stops the trace (the level stays live).
- * Orientation: the angles use the chip's own axes - pitch = atan2(X, sqrt(Y^2 + Z^2)), roll = atan2(Y, Z) - and how IC753 sits on the
- * main unit was not checked (the board photos do not show its pin 1): the screen says so; ZERO makes any resting attitude the level. */
+ * Orientation (20261222v94, measured on the radio by the owner): the chip frame is mapped to the radio's - right = +X, up = -Y, front (towards the
+ * operator) = -Z - in rtcore/accel.c; the values here are Right / Up / Front, roll = atan2(-right, up) (+ tilted right), pitch = atan2(front, up)
+ * (+ the top tilted away), natural position (front panel vertical) = 0 / 0. ZERO is only the user's fine offset on top of that. */
 #include "app.h"
 #include "ui.h"
 
@@ -73,9 +74,9 @@ int motion_bind(int arg, char *o, int cap)
         snprintf_(o, cap, "%s", (M.flags & O705_ACC_F_SHAKEN) ? "SHAKEN" : (M.flags & O705_ACC_F_MOVED) ? "MOVED" : "STILL");
         return (M.flags & (O705_ACC_F_SHAKEN | O705_ACC_F_MOVED)) != 0;
     case 4: snprintf_(o, cap, "tilt %d.%d deg  |g| %d.%03d g%s", M.tilt_d10 / 10, M.tilt_d10 % 10, M.g_mg / 1000, M.g_mg % 1000, (M.flags & O705_ACC_F_ZERO) ? "  (from zero)" : ""); return 0;
-    case 5: snprintf_(o, cap, "axes as the chip sits (not checked); ZERO = level"); return 0;
+    case 5: snprintf_(o, cap, "R right U up F front (radio axes); ZERO = fine offset"); return 0;   /* 20261222v94: the mapping, measured on the radio (rtcore/accel.c) */
     case 6: snprintf_(o, cap, "%s", motion_frozen ? "LIVE" : "FREEZE"); return motion_frozen;
-    case 7: sfix(a, sizeof a, M.x_mg, 3); sfix(b, sizeof b, M.y_mg, 3); sfix(c, sizeof c, M.z_mg, 3); snprintf_(o, cap, "X %s Y %s Z %s g", a, b, c); return 0;
+    case 7: sfix(a, sizeof a, M.x_mg, 3); sfix(b, sizeof b, M.y_mg, 3); sfix(c, sizeof c, M.z_mg, 3); snprintf_(o, cap, "Right %s Up %s Front %s g", a, b, c); return 0;
     }
     o[0] = 0; return 0;
 }
@@ -169,7 +170,7 @@ static uint16_t axis_col(int i) { return i == 0 ? ui_pal[K_ACCENT] : i == 1 ? ui
 /* X / Y / Z: a bar each from the centre (0 g) to the value, +-2 g full scale, ticks at +-1 g, the value on the right */
 static void draw_axes(struct uiw *w)
 {
-    static const char *const nm[3] = { "X", "Y", "Z" };
+    static const char *const nm[3] = { "R", "U", "F" };           /* 20261222v94: Right / Up / Front of the radio (not the chip's X / Y / Z) */
     int rh = w->h / 3, bx = w->x + 18, bw = w->w - 18 - 60, mid = bx + bw / 2;
     gfx_rect(w->x, w->y, w->w, w->h, ui_pal[K_BG]);
     uf_clip(w->x, w->y, w->x + w->w, w->y + w->h);

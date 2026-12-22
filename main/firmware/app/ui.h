@@ -439,6 +439,7 @@ void radio_state_event(const struct o705_state *s);
 void radio_levels_event(const struct o705_state_lv *l);   /* 20261220 v70: EV_STATE's AF / RF / SQL (radio.c) */
 void radio_meter_event(const struct o705_meter *m);
 void radio_power_event(const struct o705_power *p);
+int  rad_supply_mv(int *bat);                 /* 20261222v94: the supply feeding the radio, mV: the DC jack, or on the pack alone the pack (*bat = 1: "Vbat") */
 int  rad_charger_text(char *o, int cap);      /* 20261216: the charge state in one line (MENU > System "Charger") */
 void radio_caps_event(const struct o705_caps *c);
 void radio_ack(uint32_t seq, int status, int detail);
@@ -448,6 +449,11 @@ void radio_poll(uint32_t t);
 int  radio_scope_ok(void);                  /* CAPS: the scope stream exists */
 extern int rad_stone_cap;                   /* CAPS: the IF-DSP's own CW side tone */
 /* input.c: events of the RT-core */
+/* ---- idle.c (20261222v94): auto power-off + backlight timer. idle_key / idle_touch / idle_knob: 1 = the event only woke a dimmed screen (swallow) */
+extern int idle_apo_min, idle_bl_s;         /* stored settings apo (0 | 30 | 60 | 90 | 120 min) / bltimer (0 | 15 | 30 | 60 | 180 | 300 s), default 0 = OFF */
+int  idle_key(const struct o705_key *k), idle_touch(const struct o705_touch *e), idle_knob(const struct o705_knob *k);
+void idle_cw(void), idle_poll(uint32_t now), idle_note_remote(void), idle_bl_lit(void);
+int  idle_console(const char *a, char *o, int cap);
 void ui_key_event(const struct o705_key *k);
 void ui_knob_event(const struct o705_knob *k);
 void ui_touch_event(const struct o705_touch *t);

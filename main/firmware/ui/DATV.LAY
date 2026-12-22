@@ -13,9 +13,8 @@ sep    s1     0   22 480 1
 deco   pic    0   23 480 199 rows=301
 label  st     0   222 480 15 bind=datv.stat fg=accent font=small
 sep    s3     0   237 480 1
-key    k1     4   238 75 32 text=BACK tap=back
-key    k2     83  238 75 32 text= bind=datv.sr tap=datv.sr hold=datv.sr:-1
-key    k3     162 238 75 32 text= bind=datv.fec tap=datv.fec hold=datv.fec:-1
-key    k4     241 238 75 32 text=FREQ tap=freq.entry
-key    k5     320 238 75 32 text= bind=datv.info tap=datv.info
-key    k6     399 238 77 32 text=MENU tap=menu
+key    k1     4   238 91 32 text=BACK tap=back
+key    k2     99  238 91 32 text= bind=datv.sr tap=datv.sr hold=datv.sr:-1
+key    k3     194 238 91 32 text= bind=datv.fec tap=datv.fec hold=datv.fec:-1
+key    k4     289 238 91 32 text=FREQ tap=freq.entry
+key    k5     384 238 92 32 text= bind=datv.info tap=datv.info

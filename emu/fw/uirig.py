@@ -242,7 +242,7 @@ def diff_picture(want, got, mask=()):
 
 # ---------------------------------------------------------------- M4: CHOICE / GROUP keys (the text editor by MULTI: replaced by the keyboard, v04)
 CHOICE_OK = centre(359, 226, 111, 44)                                                                                  # CHOICE.LAY
-GROUP_NEXT = centre(164, 226, 72, 44); GROUP_PREV = centre(86, 226, 72, 44)                                            # GROUP.LAY
+GROUP_NEXT = centre(242, 226, 111, 44); GROUP_PREV = centre(125, 226, 111, 44)     # (20261222: four keys BACK < PAGE PAGE > SAVE, no MENU softkey)                                            # GROUP.LAY
 
 
 # ---------------------------------------------------------------- 20261216v04: the on-screen keyboard of the MENU text fields (main/firmware/ui/KBD.LAY)
@@ -281,7 +281,7 @@ def kbd_type(s, text, seen=None, hold=0.12, after=0.2):
 
 
 # ---------------------------------------------------------------- 20261220: the MOTION / LEVEL and GPS screens (main/firmware/ui/MOTION.LAY, GPS.LAY)
-KEYS5 = [centre(8 + 94 * k, 226, 88, 44) for k in range(5)]         # MOTION: BACK ZERO CLEAR FREEZE MENU; GPS: BACK SYS USED GNSS MENU
+KEYS5 = [centre(8 + 117 * k, 226, 111, 44) for k in range(4)]       # MOTION: BACK ZERO CLEAR FREEZE; GPS: BACK SYS USED GNSS (20261222: no MENU softkey, four keys - the name is historic)
 MENU_DISPLAY, ROW_MOTION, ROW_GPS = 0, 4, 5                          # MENU > Display: ... Anti-aliasing (3), Motion / level screen (4), GPS screen (5: page 2)
 SKY = (8, 26, 196, 196)                                              # GPS.LAY: the sky plot; centre and the horizon ring's radius (elevation 0)
 SKY_C, SKY_R = (8 + 98, 26 + 98), 88

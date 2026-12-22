@@ -208,17 +208,17 @@ static void event(const uint8_t *m, int n)
             const struct o705_key *k = p;
             app_m.keys++;
             if (app_m.charge) { if (k->code == O705_KEY_POWER && k->action == O705_KEY_HOLD) app_cmd(O705_MSG_REBOOT_BL, 0, 0, 0); }   /* charge-only: POWER held 2 s = start */
-            else if (app_home_shown || k->code == O705_KEY_POWER) ui_key_event(k);                 /* (the splash: POWER only) */
+            else if (app_home_shown || k->code == O705_KEY_POWER) { if (!app_home_shown || !idle_key(k)) ui_key_event(k); }   /* (the splash: POWER only; 20261222v94: idle.c - the key that woke a dimmed screen only wakes it) */
         }
         break;
     case O705_EV_KNOB:
-        if (pn >= (int)sizeof(struct o705_knob) && !app_m.charge && app_home_shown) { app_m.knobs++; ui_knob_event(p); }
+        if (pn >= (int)sizeof(struct o705_knob) && !app_m.charge && app_home_shown) { app_m.knobs++; if (!idle_knob(p)) ui_knob_event(p); }
         break;
     case O705_EV_TOUCH:
-        if (pn >= (int)sizeof(struct o705_touch) && !app_m.charge && app_home_shown) { app_m.touches++; ui_touch_event(p); }
+        if (pn >= (int)sizeof(struct o705_touch) && !app_m.charge && app_home_shown) { app_m.touches++; if (!idle_touch(p)) ui_touch_event(p); }
         break;
     case O705_EV_CW:
-        if (pn >= (int)sizeof(struct o705_cw_ev)) ui_cw_event(p);
+        if (pn >= (int)sizeof(struct o705_cw_ev)) { idle_cw(); ui_cw_event(p); }
         break;
     case O705_EV_GPS:                                               /* 20261218 (API 0.9 addition): my position (APRS, the map) */
         if (pn >= (int)sizeof(struct o705_gps)) aprs_gps_event(p);
@@ -239,7 +239,7 @@ void app_poll(void)
     events();
     if (!rad_state_wait() && rx_want) { rx_want = 0; if (!app_m.rx_seq) start_rx(); }   /* 20261218v25: on the restored state (radio.c) */
     if (!app_home_shown) splash_poll();
-    if (app_home_shown) { rad_ui_poll(ms_now()); set_poll(ms_now()); fdvw_poll(); pmr_poll(ms_now()); motion_poll(ms_now()); gnssv_poll(ms_now()); }   /* (20261220: the MOTION / GPS screens) */   /* (20261218: + the PMR scan)   /* (20261218: fdvw_poll - FreeDV's TX state, fdview.c) */
+    if (app_home_shown) { idle_poll(ms_now()); rad_ui_poll(ms_now()); set_poll(ms_now()); fdvw_poll(); pmr_poll(ms_now()); motion_poll(ms_now()); gnssv_poll(ms_now()); }   /* (20261220: the MOTION / GPS screens) */   /* (20261218: + the PMR scan)   /* (20261218: fdvw_poll - FreeDV's TX state, fdview.c) */
     aprs_poll(ms_now());                                            /* 20261218: APRS / D-PRS (aprs.c) */
     app_cmd_flush();
     gfx_flush();
