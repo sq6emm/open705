@@ -13,14 +13,18 @@ IF-DSP program. It contains **no ICOM code**.
 - **Digital decoders on board:** FT8, FT4, WSPR, JT4, Q65, PI4, CW, RTTY, NAVTEX, ACARS, PSK, SSTV and weather fax.
   FreeDV is in progress.
 - **APRS and D-PRS** with an offline OpenStreetMap map on the SD card ([`docs/APRS.md`](docs/APRS.md)).
-- **PMR446** receive with CTCSS / DCS ([`docs/PMR.md`](docs/PMR.md)); FM tones for repeaters.
+- **PMR446** screen with CTCSS / DCS ([`docs/PMR.md`](docs/PMR.md)); FM tones for repeaters.
 - **Connectivity:** WLAN (CI-V for hamlib / WSJT-X, API, console), USB, Bluetooth; spot reporting to PSKReporter and WSPRnet.
 - **Clock** from GPS, NTP, DCF77 or e-CzasPL.
 - **Settings** live in MENU and are stored in the radio's EEPROM; the operating state is kept about 2 s after a change.
   ICOM's calibration data is never written.
 
-Transmit limits: no transmit at 37.000-49.999 MHz or 200-390 MHz, the aviation band 108-137 MHz and PMR446 are
-blocked, and 60-69.99 MHz power is capped. Outside the IARU Region 1 amateur bands the radio only warns.
+Transmit limits:
+- **Fixed (hardware):** no transmit at 37.000-49.999 MHz (the drive filters notch the IF) or 200-390 MHz;
+  60-69.99 MHz power is capped for the PA's safety.
+- **Off by default, switch on in MENU:** the aviation band 108-137 MHz (MENU > Receiver > Airband TX) and PMR446
+  (MENU > Receiver > PMR446 TX; then capped at 0.5 W, with a warning that it is not legal with this radio in the EU).
+- Everywhere else the radio transmits; outside the IARU Region 1 amateur bands it only warns.
 
 ## Installing
 
