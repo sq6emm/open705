@@ -151,7 +151,7 @@ SCOPE_SC = (0, 139, 480, 119)                       # the panorama's rectangle
 SCOPE_TX = centre(130, 80, 62, 44)                  # the TX key (tap = TX, hold 1 s = TUNE): was the header's top right corner (454, 11)
 # 20261222v95: the METER screen (METER.LAY): the header as MAIN, the analog meter (tap = next meter, hold = peak needle); reached by M.SCOPE (v97; the MODE sheet tile is gone)
 METER_FACE = centre(8, 78, 464, 174)
-METER_TX = centre(412, 206, 56, 44)                 # (20261222v96) the TX key over the face's bottom right corner
+METER_TX = centre(404, 84, 64, 44)                  # (20261222v99) the TX key in the face's top right corner (the FIL chip's column)
 def menu_key(s, **kw): key(s, K_MENU, **kw)         # (the MENU soft key is gone from the home screens: the physical key)
 MENU_TILE = [centre(8 + 117 * (g % 4), 28 + 50 * (g // 4), 111, 44) for g in range(16)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13, Spots 14, APRS 15)
 # 20261218 home screen B (main/firmware/ui/MAIN.LAY, BAND.LAY, MODE.LAY, FILTER.LAY): no key row; the amber MHz digits = BAND sheet, two value chips

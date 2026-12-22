@@ -10,9 +10,10 @@ label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
 freq   f      8   22  324 52 bind=freq.main style=groups tap=sheet:BAND hold=freq.entry
 key    mode   336 26  64  44 text= bind=mode bg=sel bd=none style=chip tap=sheet:MODE
 key    fil    404 26  64  44 text= bind=filter.w bg=sel bd=none style=chip tap=sheet:FILTER
+# 20261222v99 (owner): a black face in every theme, the dial bigger (ameter.c); the value readout in its top left corner
 ameter m      8   78  464 174
-# 20261222v96 (owner): the TX key as on SCOPE (tap = transmit in the receiver's mode / back to receive, hold 1 s = TUNE), in the face's
-# bottom right corner, clear of the needle's sweep (the face redraws it over a new face: ameter.c finish)
-label  tx     412 206 56  44 bind=tx tap=tx hold=tune font=label
+# the TX key as on SCOPE / DUAL (tap = transmit in the receiver's mode / back to receive, hold 1 s = TUNE): v99 on their chip row (y 84)
+# in the FIL chip's column (x 404..468, 64 x 44), the face's top right corner, clear of the dial (the face redraws it: ameter.c finish)
+label  tx     404 84  64  44 bind=tx tap=tx hold=tune font=label
 # the bottom line: transmitting = Po, SWR, ALC, Id, Vd; receiving = home's message line (SPLIT / RIT / XFC / RDS when there is none)
 label  line   8   254 464 18 bind=meter.line align=c font=small

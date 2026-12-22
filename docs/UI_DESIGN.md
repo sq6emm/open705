@@ -245,39 +245,51 @@ same dynamics as the rise. RADIO.CFG `meterdyn=fast|analog|slow`, menu "Meter sp
 Owner 2026-12-22: a screen without the waterfall with "a beautiful analog moving-needle S-meter, like the IC-7610's". The face is our own
 design: arcs, ticks and labels drawn by the firmware in our Nunito fonts; no artwork, logo or lettering of another maker.
 
-**Face** (widget `ameter`, 464 x 174 at y 78 under home's header). One needle sweep of +-38 degrees around a pivot 406 px below the face's
-top (off the face, hidden by a dark half-disc shield with "open705"). Four concentric scales, outer to inner:
+**Face** (widget `ameter`, 464 x 174 at y 78 under home's header; the header rows y 0..75 are MAIN's pixel for pixel, tested). 20261222v99
+(owner on v97: "drop the ivory face, black in every theme, make the meter big"): one needle sweep of +-42 degrees (was +-38) around a pivot
+334 px below the face's top (off the face, hidden by a dark half-disc shield with "open705"); the S arc spans 409 px of the 464 (was 369).
+Four concentric scales, outer to inner:
 
 | arc | radius | scale | red |
 |---|---|---|---|
-| S | 300 | S1 3 5 7 9 (S2..S8 minor), +10 +20 +40 +60 dB (+30, +50 minor); labels above the arc, 14 px bold | above S9: a 4 px band, red ticks and labels |
-| Po | 272 | 0..10 W, labels every 2 W | - |
-| SWR | 244 | 1 1.5 2 3 5 inf (the reflection-coefficient scale of meter.c) | from 3 |
-| ALC | 216 | the ALC zone 0..50 % as a band; COMP / Id / Vd / Vin / Iin (no printed scale) take this arc with their meter_defs scale | - |
+| S | 306 | S1 3 5 7 9 (S2..S8 minor), +10 +20 +40 +60 dB (+30, +50 minor); labels above the arc, 14 px bold; "dB" inside the arc's end | above S9: a 5 px band, red ticks and labels |
+| Po | 280 | 0..10 W, labels every 2 W | - |
+| SWR | 254 | 1 1.5 2 3 5 inf (the reflection-coefficient scale of meter.c) | from 3 |
+| ALC | 228 | the ALC zone 0..50 % as a band; COMP / Id / Vd / Vin / Iin (no printed scale) take this arc with their meter_defs scale (end labels pulled 4 % inwards, clear of the bezel) | - |
 
-The active scale's name is bold; the value ("S9+12", "Po 5.0W") is top left in 19 px bold, the meter's name top right (with "peak hold" while
-the ghost needle is on). DAY: an ivory face with a warm glow (an elliptical gradient, ordered dither: no bands in RGB565), black ink, a dark
-bezel; NIGHT / PHOSPHOR / AMBER: a dark face in the theme's hue with the theme's text as ink (never a bright panel at night).
+Each scale's name sits left of its arc's start, the active one bold. **Colours (v99):** the face is black in every theme, inside a 1.5 px
+bezel in the theme's line colour; the ink is the theme's text, the needle its accent, the red zone DAY #FF4A3A / NIGHT its own red / PHOSPHOR
+and AMBER their TX-warning colour - NIGHT, PHOSPHOR and AMBER keep their tint, no panel ever lights up at night. No needle shadow (none
+would show on black).
+
+**Corners (v99).** The value readout ("S9+12", "Po 5.0W") sits in the face's top left corner, box x 18..122 / y 84..108, in 19 px bold; a text
+wider than the box's 104 px ("Po 10.0W PEP") is set in 14 px bold. "peak hold" (while the ghost needle is on) is under it (x 18..98, y
+109..122). The S labels never enter these boxes (the "5" starts at x ~124, the "3" below y ~120) and the text is clipped to its box: test
+t_meter checks the rendered face holds no scale pixel there in all four themes and the longest readouts ("S9+74" of a -10 dBm signal, "Po
+10.0W PEP") fit. The meter's own name is no longer printed: the readout names it ("Po", "SWR", "Id", ...; S units for the S-meter) and the
+active scale's name is bold. The **TX key** (tap = TX in the receiver's mode / back to receive, hold 1 s = TUNE, unchanged) is a 64 x 44 key
+in the top right corner at x 404 / y 84: the FIL chip's column of the header and the chip row of SCOPE / DUAL, at least 6 px clear of the dial
+(t_meter: the strips left of and below it are black on the panel).
 
 **Ballistics** (100 Hz, `am_physics`): a peak detector (attack at once, release tau 0.40 s) drives a second-order movement (w0 18 rad/s, zeta
 0.70). Measured by `am_steptest` (10 % -> 70 % of the scale and back): 10..90 % rise 110 ms, overshoot 2.8 %, 2 % settling 290 ms, 90..10 %
 fall 870 ms. The ghost needle holds the highest position 1.5 s, then falls at 0.4 of the scale a second. Tap = the next meter, hold = the
-ghost needle on / off (20261222v96: stored as `meterpeak`, default off; MENU > Meters > Peak needle). The TX key as on SCOPE (tap = TX,
-hold 1 s = TUNE) sits in the face's bottom right corner, clear of the needle's sweep. While transmitting the needle shows Po (or the TX meter chosen) and the bottom line Po / SWR / ALC / Id / Vd.
+ghost needle on / off (20261222v96: stored as `meterpeak`, default off; MENU > Meters > Peak needle). While transmitting the needle shows Po (or the TX meter chosen) and the bottom line Po / SWR / ALC / Id / Vd.
 
 **Cost.** The face is rendered once (screen entered, theme or meter changed) into the canvas and kept in a 161 KB BSS copy (no flash image:
-each theme gets its own colours): 160 ms in the emulator (~20 ms on the radio at the emulator's ~8x), built in 11 stages over the
-main-loop passes, at most ~12 ms of a pass (longest pass 30 ms in the emulator; a whole face in one pass hit the RT-core's 126 ms
-watchdog in the emulator). The needles are drawn once the face is whole. A needle move restores only the pixels
-the old needle(s) covered (8 px row spans from the copy: ~1200-2500 px), draws the new needle(s) and presents the two bounding boxes: at
-most 6.0 ms in the emulator (~0.75 ms on the radio estimated). 20261222v96 (owner): the METER needle is redrawn up to 50 times a second
+each theme gets its own colours). v99: 131 ms in the emulator (v95 ivory face 160 ms; on the radio v97's face took 16.4 ms), built in 8
+stages over the main-loop passes (0..1 the black face and bezel, 2 the S arc and red band, 3 the S ticks and labels, 4 Po, 5 SWR, 6 ALC, 7
+the shield and the copy), stages run while less than 6 ms of the pass are spent: longest pass 27 ms in the emulator (limit 30 ms, tested;
+a whole face in one pass hit the RT-core's 126 ms watchdog in the emulator). The black face needs no glow tables: BSS 3 KB smaller. The
+needles are drawn once the face is whole. A needle move restores only the pixels the old needle(s) covered (7 px row spans from the copy:
+~900-2500 px), draws the new needle(s) and presents the two bounding boxes: at most ~4.2 ms in the emulator (v97 on the radio: 0.55 ms). 20261222v96 (owner): the METER needle is redrawn up to 50 times a second
 (every 20 ms; the other screens' meters stay at 30); the radio's measured cost is in docs/STATUS.md (console `ui`).
 
 **Anti-aliasing** (owner on the first mock-ups: "smooth everything on the dial"): arcs, bands (the red +dB zone, the ALC band), ticks, the
-infinity sign, the pivot shield, the needle, its shadow and the ghost needle are drawn by exact coverage - each pixel near a shape gets the
+infinity sign, the pivot shield, the needle and the ghost needle are drawn by exact coverage - each pixel near a shape gets the
 share the shape covers, from its distance to the shape's edges in 1/16 px (radial and angular edges of a band, both sides and both ends of a
-stroke). A colour band over a line is one band (two touching bands would leave a light seam). The needle tapers from 1.6 px to 0.75 px with a
-soft shadow 2 px right / 1 px down at 7/16; the ghost is 1 px. The scale numbers and texts are the Nunito glyphs, 4-bit anti-aliased by the
+stroke). A colour band over a line is one band (two touching bands would leave a light seam). The needle tapers from 1.6 px to 0.75 px (v95..v97:
+with a soft shadow, dropped on the black face in v99); the ghost is 1 px, the needle's colour at 7/16 over black. The scale numbers and texts are the Nunito glyphs, 4-bit anti-aliased by the
 font tool. Before / after: out/ui_mockups_v95/meter_rx_before_aa_zoom3x.png, meter_rx_aa_zoom3x.png.
 
 ## 3. Phased plan

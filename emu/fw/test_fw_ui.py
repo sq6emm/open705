@@ -184,6 +184,24 @@ def t_scope_3d_multi():
 
 
 def w32(s, name, v, off=0): s.m.uc.mem_write(s.syms[name] + off, struct.pack("<i", v))
+# 20261222v99: the METER face's corners that hold the value readout (x 18..122, y 84..108) and "peak hold" (x 18..98, y 109..122) must be
+# plain black in the rendered face (ameter.c face[], 464 x 174 at 8, 78): no scale label, tick or arc reaches them, and the readout is clipped
+# to its box, so a readout no wider than the box (am_val_w <= VB_W 104) never touches the scale. The TX key (METER.LAY 404 84 64 44) covers
+# its own rectangle (the face cache holds its background): on the panel the 6 px strips left of it and below it, towards the dial, are black.
+METER_BOXES = ((18, 84, 122, 108), (18, 109, 98, 122))
+METER_TX_RING = ((398, 84, 404, 134), (398, 128, 469, 134))
+VB_W = 104
+def meter_boxes_ink(s):
+    """pixels that are not black in the readout / peak corners of the face cache and around the TX key on the panel (0 = clear)"""
+    base, n = s.syms["face"], 0
+    for x0, y0, x1, y1 in METER_BOXES:
+        for y in range(y0, y1):
+            row = s.m.mem(base + ((y - 78) * 464 + (x0 - 8)) * 2, (x1 - x0) * 2)
+            n += sum(1 for k in range(0, len(row), 2) if row[k] or row[k + 1])
+    g = U.grab(s)
+    for x0, y0, x1, y1 in METER_TX_RING:
+        n += sum(1 for y in range(y0, y1) for x in range(x0, x1) if any(g[2][y][x]))
+    return n
 @test
 def t_meter():
     """20261222v95 (owner 2026-12-22: "one more screen without the waterfall, with a beautiful analog moving-needle S-meter"): the METER
@@ -192,7 +210,10 @@ def t_meter():
     hold = the peak needle off / on; a strong signal for 1 s leaves the ghost needle above the needle; the movement's step response
     (fast attack, slight overshoot, slow fall); the cost of a needle move (pixels, microseconds) and of the face; transmitting (the state
     written: UI only) = the Po needle and the TX line Po / SWR / ALC / Id / Vd; NIGHT; EXIT = back to MAIN; MENU > Display > Home screen
-    METER makes it the home screen. Goldens meter, meter_tx, meter_night"""
+    METER makes it the home screen. Goldens meter, meter_tx, meter_night.
+    20261222v99 (owner on v97): the face black in every theme, the dial bigger, the TX key in the face's top right corner (the FIL chip's
+    column, SCOPE's chip row); the readout / peak / TX corners of the rendered face hold no scale ink in any of the 4 themes and the
+    longest readouts ("S9+NN" of a -10 dBm signal, "Po 10.0W PEP") fit their box (UF_LB for the long one); a face pass under 30 ms"""
     s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
     s.run_for(MSG_GONE); main = U.grab(s)
     U.key(s, U.K_MSCOPE); s.run_for(0.3)
@@ -207,6 +228,8 @@ def t_meter():
     ok(540 <= pm <= 560 and pk == pm, "needle settled: %d per mille (want S9+12 = 553), peak %d" % (pm, pk), bad)
     res["face_us"] = s.u32("am_face_us")
     golden(s, "meter", bad, res)
+    n = meter_boxes_ink(s); res["corner_ink_day"] = n
+    ok(n == 0 and s.u32("am_val_font") == 7 and 0 < s.u32("am_val_w") <= VB_W, "DAY: %d scale pixels in the readout / TX corners, readout font %d width %d" % (n, s.u32("am_val_font"), s.u32("am_val_w")), bad)
     # tap = the next meter (Po: receiving it rests at 0), 8 more = S again
     U.tap(s, *U.METER_FACE); s.run_for(1.5)
     ok(s.u32("rad_meter_sel") == 1 and U.i32(s, "am_pm") < 20 and U.row(s, 7).startswith("Po "), "tap: sel %d needle %d row 7 %r" % (s.u32("rad_meter_sel"), U.i32(s, "am_pm"), U.row(s, 7)), bad)
@@ -234,11 +257,16 @@ def t_meter():
     ok(top > 700 and g >= top - 5 and a < g - 60, "ghost: top %d, 0.5 s later needle %d peak %d" % (top, a, g), bad)
     s.run_for(4.0)
     ok(U.i32(s, "am_pk_pm") == U.i32(s, "am_pm"), "the ghost back on the needle after 4 s: %d %d" % (U.i32(s, "am_pk_pm"), U.i32(s, "am_pm")), bad)
+    # v99: the longest S readout (-10 dBm: "S9+NN") in UF_BOLD inside its box
+    s.board.rxm.stations = [(7075000, -10.0)] + st[1:]; s.run_for(1.0)
+    v = U.row(s, 7).split("|")[0]; res["long_s"] = dict(text=v, font=s.u32("am_val_font"), w=s.u32("am_val_w"))
+    ok(v.startswith("S9+") and len(v) == 5 and s.u32("am_val_font") == 7 and s.u32("am_val_w") <= VB_W, "long S readout %r: font %d width %d (box %d)" % (v, s.u32("am_val_font"), s.u32("am_val_w"), VB_W), bad)
+    s.board.rxm.stations = st; s.run_for(4.0)
     # the cost of a needle move (the RT-core's cycle counter; the emulator runs ~8x slower than the radio) and of the face
     res["move_us_max"] = s.u32("am_us_max"); res["move_px"] = s.u32("am_px"); res["frames"] = s.u32("am_frames")
     ok(s.u32("am_us_max") < 8000 and 0 < s.u32("am_px") < 4000, "needle move: %d us max, %d pixels restored (emulator)" % (s.u32("am_us_max"), s.u32("am_px")), bad)
     res["face_pass_us"] = s.u32("am_face_pass_us")
-    ok(res["face_us"] < 250000 and res["face_pass_us"] < 40000, "face render %d us, longest pass of it %d us (emulator; the watchdog is 126 ms)" % (res["face_us"], res["face_pass_us"]), bad)
+    ok(res["face_us"] < 250000 and res["face_pass_us"] < 30000, "face render %d us, longest pass of it %d us (emulator; v99 limit 30 ms a pass, the watchdog is 126 ms)" % (res["face_us"], res["face_pass_us"]), bad)
     # the movement (am_steptest: 10 % -> 70 % of the scale and back)
     s.m.call("am_steptest", 100, 700)
     t = [U.i32(s, "am_test", 4 * k) for k in range(4)]; res["step"] = dict(rise_ms=t[0], overshoot_pm=t[1], fall_ms=t[2], settle_ms=t[3])
@@ -249,6 +277,11 @@ def t_meter():
     r = U.rows(s)
     ok(r[5].startswith("Po 5.0W   SWR 1.3   ALC 30%") and r[7].startswith("Po 5.0W") and 490 <= U.i32(s, "am_pm") <= 510, "TX: rows 5 / 7 %r %r needle %d" % (r[5], r[7], U.i32(s, "am_pm")), bad)
     golden(s, "meter_tx", bad, res)
+    # v99: the longest TX readout "Po 10.0W PEP": UF_LB (12), inside its box
+    w32(s, "rad_mval", 100, 4); w32(s, "rad_pep", 1); s.m.call("rad_ui_fresh"); s.run_for(1.0)
+    v = U.row(s, 7).split("|")[0]; res["long_tx"] = dict(text=v, font=s.u32("am_val_font"), w=s.u32("am_val_w"))
+    ok(v == "Po 10.0W PEP" and s.u32("am_val_font") == 12 and s.u32("am_val_w") <= VB_W, "long TX readout %r: font %d width %d (box %d)" % (v, s.u32("am_val_font"), s.u32("am_val_w"), VB_W), bad)
+    w32(s, "rad_pep", 0)
     w32(s, "rad_tx_st", 0)
     for m in (1, 2, 3, 5, 7): w32(s, "rad_mval", 0, 4 * m)
     s.m.call("rad_ui_fresh"); s.run_for(2.0)
@@ -256,7 +289,12 @@ def t_meter():
     U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0]); s.run_for(MSG_GONE)
     ok(s.u32("rad_theme") == 1 and U.screen(s) == "METER", "NIGHT: theme %d %s" % (s.u32("rad_theme"), U.screen(s)), bad)
     golden(s, "meter_night", bad, res)
-    U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0])
+    # v99: the corners clear in NIGHT, PHOSPHOR and AMBER too (the face is built per theme), then DAY again
+    for th in (1, 2, 3):
+        if th > 1: U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0]); s.run_for(3.0)
+        n = meter_boxes_ink(s); res["corner_ink_%d" % th] = n
+        ok(s.u32("rad_theme") == th and U.screen(s) == "METER" and n == 0 and s.u32("am_face_pass_us") < 30000, "theme %d %s: %d scale pixels in the corners, face pass %d us" % (s.u32("rad_theme"), U.screen(s), n, s.u32("am_face_pass_us")), bad)
+    U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0])
     # the BAND sheet from METER closes back to METER; EXIT = home (MAIN)
     U.tap(s, *U.MAIN_BANDT); ok(U.screen(s) == "BAND", "band target: %s" % U.screen(s), bad)
     U.tap(s, *U.MAIN_BANDT); ok(U.screen(s) == "METER", "band target again: %s (want METER)" % U.screen(s), bad)

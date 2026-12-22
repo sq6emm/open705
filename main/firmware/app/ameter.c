@@ -1,20 +1,25 @@
-/* open705 product firmware (20261222v95) - the METER screen's analog moving-needle meter (layout ui/METER.LAY, widget `ameter`).
- * Our own face design in the spirit of a classic transceiver meter (owner 2026-12-22): a back-lit face with a warm glow, four concentric
- * scales on one needle sweep of +-38 degrees around a pivot below the face, a thin anti-aliased needle with a soft shadow, an optional
- * peak-hold ghost needle. No artwork, logo or font of another maker: the face is drawn here from arcs, ticks and our Nunito fonts.
+/* open705 product firmware (20261222v95; v99: black face, bigger dial) - the METER screen's analog moving-needle meter (layout
+ * ui/METER.LAY, widget `ameter`). Our own face design in the spirit of a classic transceiver meter (owner 2026-12-22): four concentric
+ * scales on one needle sweep of +-42 degrees around a pivot below the face, a thin anti-aliased needle, an optional peak-hold ghost needle.
+ * No artwork, logo or font of another maker: the face is drawn here from arcs, ticks and our Nunito fonts.
+ * 20261222v99 (owner on v97): the face is BLACK in every theme (no back-lit ivory panel); the theme colours the scales, the needle and the
+ * red zone (NIGHT / PHOSPHOR / AMBER keep their tint); the dial is bigger (sweep 76 -> 84 degrees, S arc r 300 -> 306); the value readout
+ * sits in the face's top left corner clear of the S labels for the longest texts ("Po 10.0W PEP", "S9+60": UF_BOLD, UF_LB when wider than
+ * the corner), "peak hold" under it; no meter name on the face any more (the readout names the meter; the active scale's name is bold);
+ * the TX key (METER.LAY) sits in the top right corner on the chip row of SCOPE / DUAL (y 84, the FIL chip's column), clear of the dial.
  *
  * Scales (outer to inner; one needle position 0..1 = the shown meter's own scale, meter.c meter_pos):
- *   S    r 300  S1 3 5 7 9 (S2..S8 minor), +10 +20 +40 +60 dB (+30 / +50 minor) - red above S9 (a 4 px band and red labels)
- *   Po   r 272  0..10 W, labels every 2 W, 1 W minor
- *   SWR  r 244  1 1.5 2 3 5 (inf), red from 3 (the reflection-coefficient scale of meter.c)
- *   ALC  r 216  the ALC zone 0..50 % as a band; a meter with no printed scale of its own (COMP, Id, Vd, Vin, Iin) takes this arc
- * The active scale's name is bold; the value in digits top left, the meter's name top right.
+ *   S    r 306  S1 3 5 7 9 (S2..S8 minor), +10 +20 +40 +60 dB (+30 / +50 minor) - red above S9 (a 5 px band and red labels)
+ *   Po   r 280  0..10 W, labels every 2 W, 1 W minor
+ *   SWR  r 254  1 1.5 2 3 5 (inf), red from 3 (the reflection-coefficient scale of meter.c)
+ *   ALC  r 228  the ALC zone 0..50 % as a band; a meter with no printed scale of its own (COMP, Id, Vd, Vin, Iin) takes this arc
+ * Each scale's name left of its start, the active one bold.
  *
  * Ballistics (am_physics, 100 Hz from input.c rad_meter_physics): a peak detector (attack instant, release tau 0.40 s) drives a second-order
  * movement (w0 18 rad/s, zeta 0.70): fast attack with a slight overshoot, a slow, smooth fall - the detector of a real meter amplifier and the
  * inertia of the moving coil. The ghost needle holds the highest position 1.5 s, then falls at 0.4 of the scale a second.
  *
- * Drawing cost: the face (gradient, scales, labels) is rendered ONCE (screen entered, theme or meter changed) into the canvas and kept in
+ * Drawing cost: the face (black with its bezel, scales, labels) is rendered ONCE (screen entered, theme or meter changed) into the canvas and kept in
  * face[] (464 x 174 RGB565, 161 KB of BSS: no flash image, every theme its own colours). A needle move restores only the pixels the old
  * needle(s) covered - row spans of 8 px along the line, from face[] - draws the new needle(s) (exact-coverage strokes, 1/16 px) and presents their two
  * bounding boxes. am_us / am_px count it (tests, console). */
@@ -84,12 +89,12 @@ __attribute__((section(".text.keep.am_steptest"))) void am_steptest(int from_pm,
 }
 
 /* ---------------------------------------------------------------- geometry */
-#define AH 43465                             /* the half sweep: 38 degrees in Q16 radians */
-#define R_S 300
-#define R_PO 272
-#define R_SWR 244
-#define R_ALC 216
-#define R_TIP 307                            /* the needle's tip, just past the S arc's ticks */
+#define AH 48040                             /* the half sweep: 42 degrees in Q16 radians (v99; was 38) */
+#define R_S 306
+#define R_PO 280
+#define R_SWR 254
+#define R_ALC 228
+#define R_TIP 313                            /* the needle's tip, just past the S arc's ticks */
 #define R_SHIELD 30                          /* the pivot shield: a half disc at the face's bottom centre */
 #define FACE_MAXPX (464 * 174)
 static uint16_t face[FACE_MAXPX];            /* the rendered face (BSS) */
@@ -113,94 +118,45 @@ static void geo(const struct uiw *w)
 }
 
 /* ---------------------------------------------------------------- colours */
-struct fpal { uint8_t hi[3], lo[3]; uint16_t ink, dim, red, needle, shadow, bezel, shield, label; };
+#define FACE_BG 0x0000                       /* v99 (owner): the face is black in every theme */
+struct fpal { uint16_t ink, dim, red, needle, bezel, shield, label; };
 static struct fpal P;
 static void rgb8(uint16_t c, uint8_t *o) { o[0] = (uint8_t)((c >> 11) << 3 | (c >> 13)); o[1] = (uint8_t)(((c >> 5) & 63) << 2 | ((c >> 9) & 3)); o[2] = (uint8_t)((c & 31) << 3 | ((c >> 2) & 7)); }
 static void palette(void)
 {
-    if (rad_theme == 0) {                                           /* DAY: the warm-lit ivory face, black ink, a red zone */
-        static const uint8_t hi[3] = { 0xFF, 0xF2, 0xD2 }, lo[3] = { 0xD9, 0xBC, 0x86 };
-        memcpy(P.hi, hi, 3); memcpy(P.lo, lo, 3);
-        P.ink = RGB(0x1C, 0x16, 0x10); P.dim = RGB(0x5E, 0x4C, 0x36); P.red = RGB(0xC4, 0x1C, 0x12);
-        P.needle = RGB(0x14, 0x10, 0x0C); P.shadow = RGB(0xB0, 0x96, 0x6C); P.bezel = RGB(0x2C, 0x28, 0x24);
-        P.shield = RGB(0x24, 0x20, 0x1C); P.label = RGB(0xC8, 0xB8, 0x9C);
-        return;
-    }
-    /* NIGHT / PHOSPHOR / AMBER: a dark face in the theme's own hue (never a bright panel at night), the ink = the theme's text */
-    rgb8(aa_mix(ui_pal[K_FILL], ui_pal[K_BG], 9), P.hi); rgb8(ui_pal[K_BG], P.lo);
-    P.ink = ui_pal[K_TEXT]; P.dim = ui_pal[K_DIM]; P.red = rad_theme == 1 ? ui_pal[K_TEXT] : ui_pal[K_TXWARN];
-    P.needle = ui_pal[K_ACCENT]; P.shadow = aa_mix(ui_pal[K_FILL], ui_pal[K_BG], 6); P.bezel = ui_pal[K_LINE];
+    /* the ink = the theme's text, the needle = its accent; the red zone: DAY a clear red on black, NIGHT its own red (all is red there),
+     * PHOSPHOR / AMBER their TX-warning colour (never a bright panel at night: the face is black in every theme) */
+    P.ink = ui_pal[K_TEXT]; P.dim = ui_pal[K_DIM]; P.needle = ui_pal[K_ACCENT]; P.bezel = ui_pal[K_LINE];
+    P.red = rad_theme == 0 ? RGB(0xFF, 0x4A, 0x3A) : rad_theme == 1 ? ui_pal[K_TEXT] : ui_pal[K_TXWARN];
     P.shield = ui_pal[K_SEL]; P.label = ui_pal[K_DIM];
 }
 
 /* ---------------------------------------------------------------- the face */
-static const uint8_t bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 static int isq(int v) { int r = 0, b = 1 << 30; if (v <= 0) return 0; while (b > v) b >>= 2; while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; } return r; }
 #define FR 12                                /* the face's corner radius */
-static void face_fill(int j0, int j1)       /* rows j0 .. j1 - 1 of the face (j0 = 0: the tables first) */
+static void face_fill(int j0, int j1)       /* rows j0 .. j1 - 1 of the face: black (FACE_BG) inside a 1.5 px anti-aliased bezel, rounded corners */
 {
-    int lx = fw / 2, ly = fh * 62 / 100, ax = fw * 64 / 100, ay = fh * 96 / 100;
-    uint32_t kx = (1u << 24) / (uint32_t)(ax * ax), ky = (1u << 24) / (uint32_t)(ay * ay);
     uint8_t bz[3], bg[3];
-    static uint16_t lut[65][16], ux[LCD_W];                         /* the glow's colours: 65 levels x the 16 dither phases; the glow's x term */
     rgb8(P.bezel, bz); rgb8(ui_pal[K_BG], bg);
     if (j1 > fh) j1 = fh;
-    if (!j0) for (int l = 0; l <= 64; l++)
-        for (int d = 0; d < 16; d++) {
-            int c[3];
-            for (int k = 0; k < 3; k++) c[k] = P.lo[k] + (((int)P.hi[k] - P.lo[k]) * (l * 4) >> 8);
-            c[0] += d >> 1; c[1] += d >> 2; c[2] += d >> 1;
-            lut[l][d] = RGB565(c[0] > 255 ? 255 : c[0], c[1] > 255 ? 255 : c[1], c[2] > 255 ? 255 : c[2]);
-        }
-    if (!j0) for (int i = 0; i < fw && i < LCD_W; i++) { int di = i - lx; uint32_t u = ((uint32_t)(di * di) * kx) >> 16; ux[i] = (uint16_t)(u > 1024 ? 1024 : u); }
     for (int j = j0; j < j1; j++) {
         uint16_t *row = gfx_fb + (fy + j) * LCD_W + fx;
-        int dj = j - ly; uint32_t uy = ((uint32_t)(dj * dj) * ky) >> 16;
-        int sh = j < 12 ? (12 - j) * 10 : 0;                         /* the bezel's soft shadow on the top of the face */
-        const uint8_t *bp = bayer + (j & 3) * 4;
-        if (!sh && j >= FR && j < fh - FR) {                          /* the inside of the face: the glow from the table; the edges below */
-            for (int i = 4; i < fw - 4; i++) {
-                uint32_t u = ux[i] + uy; int t = u >= 256 ? 0 : 256 - (int)u;
-                row[i] = lut[(t * t >> 8) >> 2][bp[i & 3]];
-            }
-            for (int i = 0; i < fw; i = i == 3 ? fw - 4 : i + 1) {  /* (the 4 px at each side: the bezel) */
-                int depth = (i < fw - 1 - i ? i : fw - 1 - i) * 16 + 16, c[3];
-                uint32_t u = ux[i] + uy; int t = u >= 256 ? 0 : 256 - (int)u;
-                t = t * t >> 8;
-                for (int k = 0; k < 3; k++) {
-                    c[k] = P.lo[k] + (((int)P.hi[k] - P.lo[k]) * t >> 8);
-                    if (depth < 16) c[k] = (bz[k] * depth + bg[k] * (16 - depth)) >> 4;
-                    else if (depth < 40) c[k] = bz[k];
-                    else if (depth < 56) c[k] = (c[k] * (depth - 40) + bz[k] * (56 - depth)) >> 4;
-                }
-                row[i] = RGB565(c[0], c[1], c[2]);
-            }
-            continue;
-        }
-        for (int i = 0; i < fw; i++) {
-            int di = i - lx, depth, ci = i < FR ? FR - i : i >= fw - FR ? i - (fw - 1 - FR) : 0, cj = j < FR ? FR - j : j >= fh - FR ? j - (fh - 1 - FR) : 0;
-            uint32_t u = (((uint32_t)(di * di) * kx) >> 16) + uy;   /* Q8: 256 at the glow's ellipse */
-            int t = u >= 256 ? 0 : 256 - (int)u, c[3], d = bayer[(j & 3) * 4 + (i & 3)];
+        int cj = j < FR ? FR - j : j >= fh - FR ? j - (fh - 1 - FR) : 0, mid = !cj && j >= 4 && j < fh - 4;
+        if (mid) memset(row + 4, 0, (size_t)(fw - 8) * 2);         /* (the inside at once; the 4 px at each side: the bezel, below) */
+        for (int i = 0; i < fw; i = mid && i == 3 ? fw - 4 : i + 1) {
+            int depth, ci = i < FR ? FR - i : i >= fw - FR ? i - (fw - 1 - FR) : 0, c[3];
             /* depth = how far inside the rounded outline, 1/16 px (16 = the edge pixel fully inside) */
             if (ci && cj) depth = FR * 16 + 16 - isq(ci * ci * 256 + cj * cj * 256);
             else { int e = i < j ? i : j, e2 = fw - 1 - i < fh - 1 - j ? fw - 1 - i : fh - 1 - j; depth = (e < e2 ? e : e2) * 16 + 16; }
-            t = t * t >> 8;                                         /* a softer edge of the glow */
-            for (int k = 0; k < 3; k++) {
-                int v = P.lo[k] + (((int)P.hi[k] - P.lo[k]) * t >> 8);
-                if (sh) v = v * (256 - sh) >> 8;
-                c[k] = v;
-            }
-            /* the outline: outside = the screen's background; 0..16 its anti-aliased edge; 16..40 the bezel (1.5 px); 40..56 into the face */
+            /* outside = the screen's background; 0..16 its anti-aliased edge; 16..40 the bezel (1.5 px); 40..56 into the black face */
             for (int k = 0; k < 3; k++) {
                 if (depth <= 0) c[k] = bg[k];
                 else if (depth < 16) c[k] = (bz[k] * depth + bg[k] * (16 - depth)) >> 4;
                 else if (depth < 40) c[k] = bz[k];
-                else if (depth < 56) c[k] = (c[k] * (depth - 40) + bz[k] * (56 - depth)) >> 4;
+                else if (depth < 56) c[k] = (bz[k] * (56 - depth)) >> 4;
+                else c[k] = 0;
             }
-            {   /* RGB565 with an ordered dither: no bands in the glow */
-                int r = c[0] + (d >> 1), g = c[1] + (d >> 2), b = c[2] + (d >> 1);
-                row[i] = RGB565(r > 255 ? 255 : r, g > 255 ? 255 : g, b > 255 ? 255 : b);
-            }
+            row[i] = RGB565(c[0], c[1], c[2]);
         }
     }
 }
@@ -284,6 +240,12 @@ static void label_at(int32_t pos, int r, int f, uint16_t c, const char *s, int a
     x = align == 1 ? x - tw : align == 2 ? x : x - tw / 2;
     uf_text(f, x, y, c, UF_BLEND, s);
 }
+static void name_at(int r, int f, uint16_t c, const char *s)       /* a scale's name: its right end 8 px left of the arc's start (radius r) */
+{
+    int xq, yq;
+    ptq(0, r * 16, &xq, &yq);
+    uf_text(f, (xq >> 4) - 8 - uf_width(f, s), (yq >> 4) + uf_cap(f) / 2 - (r == R_ALC ? 0 : 3), c, UF_BLEND, s);   /* (ALC: centred, clear of SWR's "1") */
+}
 static void infinity(int32_t pos, int r, uint16_t c)                /* the SWR scale's last label: two small loops (our fonts have no infinity sign) */
 {
     int xq, yq;
@@ -298,15 +260,16 @@ static void scale_generic(int m, int r, int active)                 /* a meter_d
     for (int k = 0; k < d->nt; k++) {
         int32_t q = meter_pos(m, d->tick[k]);
         tick(q, r, r + 7, q > d->red ? P.red : P.ink, 1);
-        label_at(q, r - 10, F_SMALL, q > d->red ? P.red : P.ink, d->tl[k], 0);
+        label_at(q < MQ / 25 ? MQ / 25 : q > MQ - MQ / 25 ? MQ - MQ / 25 : q, r - 10, F_SMALL, q > d->red ? P.red : P.ink, d->tl[k], 0);   /* (the end labels a little
+                                                                     * inwards: at +-42 degrees r - 10 is on the bezel) */
     }
     if (d->red <= MQ) arc(r, d->red, MQ, P.red, 4);              /* (one band over the line: two touching bands would leave a light seam) */
-    label_at(-MQ / 22, r, active ? UF_LB : F_SMALL, active ? P.ink : P.dim, d->name, 1);
+    name_at(r, active ? UF_LB : F_SMALL, active ? P.ink : P.dim, d->name);
 }
 /* the face in stages, one or more per main-loop pass (a whole face at once took ~160 ms of the emulator's time - past the RT-core's
- * 126 ms watchdog, which one main-loop pass must stay far below): 0..5 the glow and bezel in row sixths, 6 S, 7 Po, 8 SWR, 9 ALC,
- * 10 the shield and the copy into face[]. Returns 1 after the last stage. */
-#define FACE_STAGES 11
+ * 126 ms watchdog, which one main-loop pass must stay far below): 0..1 the black face and its bezel in row halves, 2 the S arc and its
+ * red band, 3 the S ticks and labels, 4 Po, 5 SWR, 6 ALC, 7 the shield and the copy into face[]. Returns 1 after the last stage. */
+#define FACE_STAGES 8
 static int face_render(int shown, int stage)
 {
     static const int16_t sv[11] = { 13, 27, 40, 53, 67, 80, 93, 107, 120, 0, 0 };          /* S1..S9 on the 0..255 S scale */
@@ -314,13 +277,15 @@ static int face_render(int shown, int stage)
     static const char *const dbl[6] = { "+10", "+20", "", "+40", "", "+60" };
     int32_t s9 = P_(120, 255), q;
     char t[4];
-    if (stage < 6) { if (!stage) palette(); face_fill(stage * ((fh + 5) / 6), (stage + 1) * ((fh + 5) / 6)); return 0; }
+    if (stage < 2) { if (!stage) palette(); face_fill(stage * ((fh + 1) / 2), (stage + 1) * ((fh + 1) / 2)); return 0; }
     aa_clip(fx + 2, fy + 2, fx + fw - 2, fy + fh - 2);
     switch (stage) {
-    case 6:
+    case 2:
     /* S: the main scale */
     arc(R_S, 0, MQ, P.ink, 2);
     arc(R_S, s9, MQ, P.red, 5);                                     /* the red zone: one 5 px band over the line (no seams) */
+    break;
+    case 3:
     for (int k = 0; k < 9; k++) {
         q = P_(sv[k], 255);
         tick(q, R_S, k % 2 == 0 ? R_S + 10 : R_S + 6, P.ink, k % 2 == 0);
@@ -331,10 +296,10 @@ static int face_render(int shown, int stage)
         tick(q, R_S + 4, dbl[k][0] ? R_S + 12 : R_S + 9, P.red, dbl[k][0] != 0);
         if (dbl[k][0]) label_at(q, R_S + 21, UF_LB, P.red, dbl[k], 0);
     }
-    label_at(-MQ / 22, R_S, shown == MT_S ? UF_BOLD : F_LABEL, shown == MT_S ? P.ink : P.dim, "S", 1);
-    label_at(MQ + MQ / 30, R_S + 19, F_SMALL, P.red, "dB", 2);
+    name_at(R_S, shown == MT_S ? UF_BOLD : F_LABEL, shown == MT_S ? P.ink : P.dim, "S");
+    label_at(MQ - MQ / 60, R_S - 12, F_SMALL, P.red, "dB", 1);                 /* (v99: inside the S arc at its end - past it is the bezel) */
     break;
-    case 7:
+    case 4:
     /* Po: 0..10 W */
     arc(R_PO, 0, MQ, P.ink, 1);
     for (int wt = 0; wt <= 10; wt++) {
@@ -342,10 +307,10 @@ static int face_render(int shown, int stage)
         tick(q, R_PO, wt % 2 ? R_PO + 4 : R_PO + 7, P.ink, wt % 2 == 0);
         if (wt % 2 == 0) { snprintf_(t, sizeof t, "%d", wt); label_at(q, R_PO - 10, F_SMALL, P.ink, t, 0); }
     }
-    label_at(-MQ / 22, R_PO, shown == MT_PO ? UF_LB : F_SMALL, shown == MT_PO ? P.ink : P.dim, "Po", 1);
-    /* (20261222v96: no "W" after 10 - the TX key sits in that corner; the readout says "Po 5.0W") */
+    name_at(R_PO, shown == MT_PO ? UF_LB : F_SMALL, shown == MT_PO ? P.ink : P.dim, "Po");
+    /* (no "W" after 10: the readout says "Po 5.0W") */
     break;
-    case 8:
+    case 5:
     /* SWR: 1 .. inf, red from 3 */
     {
         static const int16_t sw[6] = { 10, 15, 20, 30, 50, 0 }; static const char *const sl[5] = { "1", "1.5", "2", "3", "5" };
@@ -357,17 +322,17 @@ static int face_render(int shown, int stage)
             if (k < 5) label_at(q, R_SWR - 10, F_SMALL, q >= r3 ? P.red : P.ink, sl[k], 0); else infinity(q, R_SWR - 10, P.red);
         }
         for (int k = 12; k < 50; k += k < 20 ? 1 : k < 30 ? 5 : 10) { if (k == 15 || k == 20 || k == 30) continue; q = meter_pos(MT_SWR, k); tick(q, R_SWR, R_SWR + 4, q >= r3 ? P.red : P.ink, 0); }
-        label_at(-MQ / 22, R_SWR, shown == MT_SWR ? UF_LB : F_SMALL, shown == MT_SWR ? P.ink : P.dim, "SWR", 1);
+        name_at(R_SWR, shown == MT_SWR ? UF_LB : F_SMALL, shown == MT_SWR ? P.ink : P.dim, "SWR");
     }
     break;
-    case 9:
+    case 6:
     /* ALC (the zone), or the scale of a meter that has none printed */
     if (shown == MT_COMP || shown == MT_ID || shown == MT_VD || shown == MT_VDPA || shown == MT_IIN) scale_generic(shown, R_ALC, 1);
     else {
         arc(R_ALC, 0, MQ, P.dim, 1);
         arc(R_ALC, 0, MQ / 2, P.ink, 4);
         tick(0, R_ALC, R_ALC + 7, P.ink, 1); tick(MQ / 2, R_ALC, R_ALC + 7, P.ink, 1); tick(MQ, R_ALC, R_ALC + 5, P.dim, 0);
-        label_at(-MQ / 22, R_ALC, shown == MT_ALC ? UF_LB : F_SMALL, shown == MT_ALC ? P.ink : P.dim, "ALC", 1);
+        name_at(R_ALC, shown == MT_ALC ? UF_LB : F_SMALL, shown == MT_ALC ? P.ink : P.dim, "ALC");
     }
     break;
     default:
@@ -401,10 +366,8 @@ static void needle_draw(int32_t pos, uint16_t c, int ghost, struct box *b)
     ptq(pos, r0 * 16, &x0, &y0); ptq(pos, tip * 16, &x1, &y1);
     aa_clip(fx + 2, fy + 2, fx + fw - 2, fy + fh - 2);
     if (ghost) stroke(pos, r0 * 16, tip * 16, 8, 6, 0, 0, c, 16);       /* the ghost: 1 px, faded colour */
-    else {
-        stroke(pos, r0 * 16, tip * 16, 18, 10, 32, 16, P.shadow, 7);   /* a soft shadow 2 px right, 1 px down, 1 px wider, 7/16 */
-        stroke(pos, r0 * 16, tip * 16, 13, 6, 0, 0, c, 16);             /* the needle: 1.6 px at the base tapering to 0.75 px at the tip */
-    }
+    else stroke(pos, r0 * 16, tip * 16, 13, 6, 0, 0, c, 16);        /* the needle: 1.6 px at the base tapering to 0.75 px at the tip (v99: no
+                                                                     * shadow - none shows on the black face) */
     aa_clip(0, 0, LCD_W, LCD_H);
     bb(b, (x0 >> 4) - 2, (y0 >> 4) - 2); bb(b, (x1 >> 4) - 2, (y1 >> 4) - 2); bb(b, (x0 >> 4) + 5, (y0 >> 4) + 4); bb(b, (x1 >> 4) + 5, (y1 >> 4) + 4);
 }
@@ -416,7 +379,7 @@ static void needle_erase(int32_t pos, struct box *b)                /* the face 
     if (ya < fy + 2) ya = fy + 2;
     if (yb > fy + fh - 2) yb = fy + fh - 2;
     for (int y = ya; y < yb; y++) {
-        int xc = cx + (int)(((int64_t)(cy - y) * tq) >> 16), xa = xc - 3, xe = xc + 6;
+        int xc = cx + (int)(((int64_t)(cy - y) * tq) >> 16), xa = xc - 3, xe = xc + 4;
         if (xa < fx + 2) xa = fx + 2;
         if (xe > fx + fw - 2) xe = fx + fw - 2;
         if (xe > xa) { memcpy(gfx_fb + y * LCD_W + xa, face + (y - fy) * fw + (xa - fx), (size_t)(xe - xa) * 2); am_px += (uint32_t)(xe - xa); }
@@ -425,36 +388,43 @@ static void needle_erase(int32_t pos, struct box *b)                /* the face 
 }
 
 /* ---------------------------------------------------------------- the readouts on the face */
-static char shown_val[24], shown_name[24];
-#define VB_X (fx + 14)
-#define VB_Y (fy + 8)
-#define VB_W 108
-#define NB_W 120
+/* v99: the value in the face's top left corner, "peak hold" under it - both clear of the S scale's labels (the "5" from x ~124 below y ~100,
+ * "3" below y ~120): a text wider than VB_W in UF_BOLD ("Po 10.0W PEP") is set in UF_LB (tests: t_meter's long readouts, every theme) */
+static char shown_val[24]; static int shown_peak = -1;
+#define VB_X (fx + 10)
+#define VB_Y (fy + 6)
+#define VB_W 104
+#define VB_H 24
+#define PB_Y (VB_Y + VB_H + 1)
+#define PB_W 80
+#define PB_H 13
+int am_val_font, am_val_w;                  /* the readout's font (UF_BOLD, or UF_LB for a long text) and width in px (tests: <= VB_W, never clipped) */
 static void restore(int x, int y, int w, int h) { for (int j = 0; j < h; j++) memcpy(gfx_fb + (y + j) * LCD_W + x, face + (y + j - fy) * fw + (x - fx), (size_t)w * 2); }
-static int readouts(int full)                /* 1 = drawn (present VB / NB) */
+static int readouts(int full)                /* 1 = drawn (presented unless full) */
 {
-    char v[24], n[24]; int d = rad_dbm, m = rad_meter_shown(), ch = 0;
+    char v[24]; int d = rad_dbm, m = rad_meter_shown(), ch = 0;
     rad_dbm = 0; rad_meter_value_text(v, sizeof v); rad_dbm = d;    /* (the S-meter in S units, as home) */
     if (!rad_on) v[0] = 0;
-    snprintf_(n, sizeof n, "%s", m == MT_S ? "S-meter" : meter_defs[m].name);
     if (full || !streq(v, shown_val)) {
+        int f = uf_width(UF_BOLD, v) <= VB_W ? UF_BOLD : UF_LB;
         snprintf_(shown_val, sizeof shown_val, "%s", v);
-        restore(VB_X, VB_Y, VB_W, 26);
-        uf_clip(VB_X, VB_Y, VB_X + VB_W, VB_Y + 26);
-        uf_text(UF_BOLD, VB_X, VB_Y + 20, m == MT_S && rad_s_floor() ? P.dim : P.ink, UF_BLEND, v);
+        am_val_font = f; am_val_w = uf_width(f, v);
+        restore(VB_X, VB_Y, VB_W, VB_H);
+        uf_clip(VB_X, VB_Y, VB_X + VB_W, VB_Y + VB_H);
+        uf_text(f, VB_X, VB_Y + (f == UF_BOLD ? 20 : 18), m == MT_S && rad_s_floor() ? P.dim : P.ink, UF_BLEND, v);
         uf_clip(0, 0, LCD_W, LCD_H);
-        if (!full) gfx_present(VB_X, VB_Y, VB_W, 26);
+        if (!full) gfx_present(VB_X, VB_Y, VB_W, VB_H);
         ch = 1;
     }
-    if (full || !streq(n, shown_name)) {
-        int x = fx + fw - 14 - NB_W;
-        snprintf_(shown_name, sizeof shown_name, "%s", n);
-        restore(x, VB_Y, NB_W, 30);
-        uf_clip(x, VB_Y, x + NB_W, VB_Y + 30);
-        uf_text(UF_LB, x + NB_W - uf_width(UF_LB, n), VB_Y + 15, P.ink, UF_BLEND, n);
-        if (am_peak_on) uf_text(F_SMALL, x + NB_W - uf_width(F_SMALL, "peak hold"), VB_Y + 28, P.dim, UF_BLEND, "peak hold");
-        uf_clip(0, 0, LCD_W, LCD_H);
-        if (!full) gfx_present(x, VB_Y, NB_W, 30);
+    if (full || am_peak_on != shown_peak) {
+        shown_peak = am_peak_on;
+        restore(VB_X, PB_Y, PB_W, PB_H);
+        if (am_peak_on) {
+            uf_clip(VB_X, PB_Y, VB_X + PB_W, PB_Y + PB_H);
+            uf_text(F_SMALL, VB_X, PB_Y + 10, P.dim, UF_BLEND, "peak hold");
+            uf_clip(0, 0, LCD_W, LCD_H);
+        }
+        if (!full) gfx_present(VB_X, PB_Y, PB_W, PB_H);
         ch = 1;
     }
     return ch;
@@ -474,7 +444,7 @@ static void needles(int full)
         if (shown_th > -MQ) needle_erase(shown_th, &b);
         if (shown_ghost) needle_erase(shown_pk, &b);
     }
-    if (ghost) needle_draw(pk, aa_mix(P.needle, RGB565(P.hi[0], P.hi[1], P.hi[2]), 7), 1, &b);   /* the ghost: the needle's colour faded into the face */
+    if (ghost) needle_draw(pk, aa_mix(P.needle, FACE_BG, 7), 1, &b);   /* the ghost: the needle's colour faded into the face */
     needle_draw(th, rad_meter_shown() == MT_S && rad_s_floor() ? P.dim : P.needle, 0, &b);
     shown_th = th; shown_pk = pk; shown_ghost = ghost;
     if (!full && b.x1 > b.x0) gfx_present(b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1);
@@ -489,7 +459,7 @@ static void finish(void)                    /* the face is in the canvas: the re
     shown_th = shown_pk = -MQ; shown_ghost = 0;
     readouts(1);
     needles(1);
-    {   /* widgets laid over the face (METER.LAY: the TX key in its bottom right corner) drawn again on the new face */
+    {   /* widgets laid over the face (METER.LAY: the TX key in its top right corner) drawn again on the new face */
         const struct uiscr *s = &ui_scr[ui_cur];
         for (int i = 0; i < s->n; i++) {
             struct uiw *o = (struct uiw *)&s->w[i];
@@ -499,13 +469,13 @@ static void finish(void)                    /* the face is in the canvas: the re
     }
     gfx_present(fx, fy, fw, fh);
 }
-static void build_step(void)                /* face stages for up to ~12 ms of this pass (at least one) */
+static void build_step(void)                /* face stages for until ~6 ms of this pass are spent (at least one) */
 {
     uint32_t c0 = api_cycles(), us;
     while (building >= 0) {
         if (face_render(build_shown, building)) { building = -1; face_key = build_key; face_ok = 1; }
         else building++;
-        if ((api_cycles() - c0) / 384u > 12000u) break;
+        if ((api_cycles() - c0) / 384u > 6000u) break;
     }
     us = (api_cycles() - c0) / 384u; build_us += us;
     if (us > am_face_pass_us) am_face_pass_us = us;

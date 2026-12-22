@@ -584,6 +584,7 @@ void am_physics(int meter, int32_t target);   /* input.c rad_meter_physics, ever
 void am_steptest(int from_pm, int to_pm);   /* the movement's step response (tests): rise / overshoot / fall into am_test[] */
 void rad_meter_text_of(int m, char *o, int cap);    /* input.c: the value text of meter m ("Po 5.0W", "SWR 1.2", ...) */
 extern int am_peak_on;                      /* the peak-hold ghost needle shown (hold on the meter) */
+extern int am_val_font, am_val_w;           /* v99: the readout's font (UF_BOLD / UF_LB) and its width in px (tests: never wider than its corner) */
 extern int am_pm, am_pk_pm;                 /* the needle / peak needle per mille of the scale (tests) */
 extern int am_test[4];                      /* am_steptest: 10..90 % rise ms, overshoot per mille, 90..10 % fall ms, 2 % settle after the rise ms */
 extern uint32_t am_frames, am_us, am_us_max, am_face_us, am_face_pass_us, am_px;  /* needle redraws; the last / longest one (us); the face render (us); pixels the last redraw touched */
