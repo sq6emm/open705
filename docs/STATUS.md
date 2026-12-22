@@ -1,5 +1,25 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# 2026-12-22 fw 20261222v96: SCOPE in the home screen's style + the new METER screen (analog meter)
+
+- **Owner request 2026-12-22** (photo of SCOPE in 3D on v93): "this screen is inconsistent with the main one, a lot of data at the top
+  (filters, AGC ...) - match it"; "one more screen without the waterfall, with a beautiful analog moving-needle S-meter, like the IC-7610's".
+- **SCOPE (ui/SCOPE.LAY)** restyled, not merged into home (home's span / line-rate controls were removed by the owner on 2026-12-18; M.SCOPE
+  needs a screen): MAIN's header pixel for pixel (status row, 1 Hz frequency in groups, mode / filter chips), home's S-meter, value chips AGC /
+  P.AMP / span / 2D-3D (binds agc.v, pamp.v, span.v, view.v), home's message row, the panorama y 139..258, home's scale labels; no status text,
+  no VFO tag, no TX tag in the header, no MUTE, no key row; the TX key (tap = TX, hold 1 s = TUNE) kept as a control left of the chips
+  (fw-tx taps it at uirig.SCOPE_TX). docs/UI_CONSISTENCY.md section 6.
+- **METER (ui/METER.LAY, app/ameter.c, widget `ameter`)**: home's header over an analog meter of our own design (S / Po / SWR / ALC arcs, red
+  above S9, a back-lit ivory face with a warm glow in DAY, dark in the night themes), needle ballistics (detector + second-order movement:
+  rise 110 ms, overshoot 2.8 %, fall 870 ms), a peak-hold ghost needle (hold on the meter; stored as `peak`, default off), the TX key as on
+  SCOPE, the TX line Po / SWR / ALC / Id / Vd. Reached by the MODE sheet's METER tile, MENU > Display > Home screen = METER (`home=meter`),
+  `home.next`. Everything on the dial anti-aliased by exact coverage (arcs, bands, ticks, needle, shadow, ghost; owner review of the mock-ups).
+  Cost in the emulator: the face ~160 ms, built in 11 stages (<= 30 ms a main-loop pass: one 160 ms pass reset the emulated watchdog), a
+  needle move <= 6.0 ms (docs/UI_DESIGN.md 2b). BSS +169 KB (face cache).
+- **Tests**: fw-ui t_scope (header = MAIN's, chips), t_scope_3d_multi, new t_meter; fw-input t_mode_key (SCOPE's chips / sheets), new
+  t_scope_chips. Goldens new: meter, meter_tx, meter_night; rewritten after viewing: scope_2d, scope_3d, scope_3d_multi, sheet_mode (the METER tile).
+- Mock-ups: out/ui_mockups_v95/ (main checkout).
+
 # 2026-12-22 fw 20261222v95: `rf ovr` (RAM-only receive-word override) and the 4 m front-end experiment (receive only, HP 8642B direct on ANT, no TX)
 
 - v94 was installed on the radio first (41 blocks, CRC verified, `rx mute on` / `tx enable off`, `tx status` "TX enable off"; `idle` auto power off off, backlight timer off; charger vin_mv 13401).

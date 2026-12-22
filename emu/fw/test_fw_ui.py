@@ -120,24 +120,38 @@ def t_home():
     return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
 
 
+HEADER = (0, 0, 480, 76)                            # 20261222v95: the home screen's header (status row, frequency, mode / filter chips)
+def same_header(a, b):
+    """the pixels of the home header (HEADER) differing between two grabs: 0 = the screens share MAIN's header exactly"""
+    n = 0
+    for y in range(HEADER[1], HEADER[1] + HEADER[3]):
+        ra, rb = a[2][y], b[2][y]
+        n += sum(1 for x in range(HEADER[0], HEADER[0] + HEADER[2]) if ra[x] != rb[x])
+    return n
+
+
 @test
 def t_scope():
-    """the SCOPE screen (M.SCOPE key): 2D spectrum + waterfall, the waterfall full (90 rows at 10 lines a second); then 3D (hold
-    the screen's MAIN key k6 = scope.3d) with its 12 history lines full (2 lines a second); back to MAIN by M.SCOPE; goldens
-    scope_2d, scope_3d"""
+    """the SCOPE screen (M.SCOPE key), 20261222v95 in the home screen's style (owner 2026-12-22: "inconsistent with the main screen, a lot
+    of data at the top"): the header is MAIN's pixel for pixel (status row, 1 Hz frequency, mode / filter chips), no status text, no key
+    row; value chips AGC / P.AMP / span / 2D-3D. 2D spectrum + waterfall, the waterfall full; then 3D (the 2D / 3D chip) with its history
+    full; back to MAIN by M.SCOPE; goldens scope_2d, scope_3d"""
     s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
+    s.run_for(MSG_GONE); main = U.grab(s)
     U.key(s, U.K_MSCOPE); s.run_for(11.5)                            # (20261218v35: 11.5 s - the start-up is ~0.2 s longer with the APRS / MAP layouts: the 90 rows full with margin)
     r = U.rows(s)
-    ok(U.screen(s) == "SCOPE" and s.u32("rad_view") == 1 and r[3] == "BAND USB FILTER SPAN MAIN" and r[2] == "SPAN 48 kHz . 2D . REF 0 dB", "SCOPE: %s rows %r" % (U.screen(s), r[:4]), bad)
+    ok(U.screen(s) == "SCOPE" and s.u32("rad_view") == 1 and r[3] == "USB 2.4k AGC M P.AMP 48k 2D" and r[2] == "SPAN 48 kHz . 2D . REF 0 dB", "SCOPE: %s rows %r" % (U.screen(s), r[:4]), bad)
+    n = same_header(main, U.grab(s)); res["header_px_differ"] = n
+    ok(n == 0, "SCOPE header: %d pixels differ from MAIN's header (y 0..75)" % n, bad)
     d0 = s.u32("rad_scope_drawn"); s.run_for(0.5)
     ok(s.u32("rad_scope_drawn") - d0 >= 5, "frames drawn in 0.5 s: %d" % (s.u32("rad_scope_drawn") - d0), bad)
     golden(s, "scope_2d", bad, res)
-    U.long_tap(s, *U.SCOPE5[4])
+    U.tap(s, *U.SCOPE_VIEW)
     ok(s.u32("rad_scope3d") == 1 and U.screen(s) == "SCOPE" and "3D waterfall" in U.msg(s), "3D: %d %s msg %r" % (s.u32("rad_scope3d"), U.screen(s), U.msg(s)), bad)
-    s.run_for(11.0)                                                  # (v09: 64 rows + the 90-row waterfall under the 3D panel refilled)
-    ok(U.row(s, 2) == "SPAN 48 kHz . 3D . REF 0 dB", "3D header: %r" % U.row(s, 2), bad)
+    s.run_for(11.0)                                                  # (v09: 64 rows + the waterfall under the 3D panel refilled)
+    ok(U.row(s, 2) == "SPAN 48 kHz . 3D . REF 0 dB" and U.row(s, 3).endswith(" 3D"), "3D header / chip: %r %r" % (U.row(s, 2), U.row(s, 3)), bad)
     golden(s, "scope_3d", bad, res)
-    U.long_tap(s, *U.SCOPE5[4]); U.key(s, U.K_MSCOPE)
+    U.tap(s, *U.SCOPE_VIEW); U.key(s, U.K_MSCOPE)
     ok(s.u32("rad_scope3d") == 0 and U.screen(s) == "MAIN" and s.u32("rad_scope") == 1, "back: 3d %d %s scope %d" % (s.u32("rad_scope3d"), U.screen(s), s.u32("rad_scope")), bad)
     common(s, bad)
     return dict(passed=not bad, bad=bad, goldens=res, frames=s.u32("rx_scope_frames"), drawn=s.u32("rad_scope_drawn"), emu_s=round(s.m.t() - t0, 1))
@@ -151,10 +165,10 @@ MULTI = tuple([(7074000 - 20000 + 200 * i, -95 + (i * 37) % 30) for i in range(3
 @test
 def t_scope_3d_multi():
     """v09: the 3D surface with many signals (synthetic, a cluster of strong ones like the owner's reference picture
-    docs/ui_ref/ref_3d_spectrum_aethersdr.jpg): SCOPE screen, 3D on (hold MAIN key k6), 64 history lines at 10 a second; golden
+    docs/ui_ref/ref_3d_spectrum_aethersdr.jpg): SCOPE screen, 3D on (the 2D / 3D chip, 20261222v95), 64 history lines at 10 a second; golden
     scope_3d_multi; the frame time of the 3D panel (one application pass with a 3D frame, the RT-core's ccnt) under 60 ms"""
     s = U.session(stations=MULTI, settle=1.0); bad = []; res = {}
-    U.key(s, U.K_MSCOPE); U.long_tap(s, *U.SCOPE5[4])
+    U.key(s, U.K_MSCOPE); U.tap(s, *U.SCOPE_VIEW)
     ok(s.u32("rad_scope3d") == 1 and s.u32("rad_3d_rows") == 64, "3D: %d rows %d" % (s.u32("rad_scope3d"), s.u32("rad_3d_rows")), bad)
     s.run_for(10.0)
     s.m.uc.mem_write(s.syms["app_poll_us_max"], b"\0\0\0\0"); f0 = s.u32("rad_3d_frames")
@@ -165,6 +179,89 @@ def t_scope_3d_multi():
     golden(s, "scope_3d_multi", bad, res)
     common(s, bad)
     return dict(passed=not bad, bad=bad, goldens=res)
+
+
+def w32(s, name, v, off=0): s.m.uc.mem_write(s.syms[name] + off, struct.pack("<i", v))
+@test
+def t_meter():
+    """20261222v95 (owner 2026-12-22: "one more screen without the waterfall, with a beautiful analog moving-needle S-meter"): the METER
+    screen (app/ameter.c, ui/METER.LAY) - opened from the MODE sheet's METER tile; MAIN's header pixel for pixel; the analog meter settled
+    on the station (S9+12, needle 0.55 of the S scale); a tap = the next meter (Po: the face drawn again, its name bold), 8 more = S again;
+    hold = the peak needle off / on; a strong signal for 1 s leaves the ghost needle above the needle; the movement's step response
+    (fast attack, slight overshoot, slow fall); the cost of a needle move (pixels, microseconds) and of the face; transmitting (the state
+    written: UI only) = the Po needle and the TX line Po / SWR / ALC / Id / Vd; NIGHT; EXIT = back to MAIN; MENU > Display > Home screen
+    METER makes it the home screen. Goldens meter, meter_tx, meter_night"""
+    s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
+    s.run_for(MSG_GONE); main = U.grab(s)
+    U.tap(s, *U.MAIN_MODE); s.run_for(0.3)
+    ok(U.screen(s) == "MODE", "the mode chip: %s" % U.screen(s), bad)
+    U.tap(s, *U.MODE_METER); s.run_for(3.0)
+    r = U.rows(s)
+    ok(U.screen(s) == "METER" and r[3] == "USB 2.4k" and r[1] == "7.074.000" and r[7].startswith("S9+12"), "METER tile: %s rows %r" % (U.screen(s), r[:8]), bad)
+    n = same_header(main, U.grab(s)); res["header_px_differ"] = n
+    ok(n == 0, "METER header: %d pixels differ from MAIN's header (y 0..75)" % n, bad)
+    s.run_for(MSG_GONE)
+    pm, pk = U.i32(s, "am_pm"), U.i32(s, "am_pk_pm")
+    ok(540 <= pm <= 560 and pk == pm, "needle settled: %d per mille (want S9+12 = 553), peak %d" % (pm, pk), bad)
+    res["face_us"] = s.u32("am_face_us")
+    golden(s, "meter", bad, res)
+    # tap = the next meter (Po: receiving it rests at 0), 8 more = S again
+    U.tap(s, *U.METER_FACE); s.run_for(1.5)
+    ok(s.u32("rad_meter_sel") == 1 and U.i32(s, "am_pm") < 20 and U.row(s, 7).startswith("Po "), "tap: sel %d needle %d row 7 %r" % (s.u32("rad_meter_sel"), U.i32(s, "am_pm"), U.row(s, 7)), bad)
+    for _ in range(8): U.tap(s, *U.METER_FACE, after=0.2)
+    s.run_for(2.0)
+    ok(s.u32("rad_meter_sel") == 0 and abs(U.i32(s, "am_pm") - pm) <= 5, "8 taps: sel %d needle %d" % (s.u32("rad_meter_sel"), U.i32(s, "am_pm")), bad)
+    # hold = the peak needle off / on
+    U.long_tap(s, *U.METER_FACE); s.run_for(0.3)
+    ok(s.u32("am_peak_on") == 0 and U.msg(s) == "peak needle off", "hold: peak %d msg %r" % (s.u32("am_peak_on"), U.msg(s)), bad)
+    U.long_tap(s, *U.METER_FACE); s.run_for(0.3)
+    ok(s.u32("am_peak_on") == 1, "hold again: peak %d" % s.u32("am_peak_on"), bad)
+    # the ghost: -40 dBm for 1.2 s, then the station again: 0.5 s later the needle falls, the ghost holds the top
+    st = list(s.board.rxm.stations)
+    s.board.rxm.stations = [(7075000, -40.0)] + st[1:]; s.run_for(1.2)
+    top = U.i32(s, "am_pm")
+    s.board.rxm.stations = st; s.run_for(0.5)
+    a, g = U.i32(s, "am_pm"), U.i32(s, "am_pk_pm"); res["ghost"] = dict(top=top, needle=a, peak=g)
+    ok(top > 700 and g >= top - 5 and a < g - 60, "ghost: top %d, 0.5 s later needle %d peak %d" % (top, a, g), bad)
+    s.run_for(4.0)
+    ok(U.i32(s, "am_pk_pm") == U.i32(s, "am_pm"), "the ghost back on the needle after 4 s: %d %d" % (U.i32(s, "am_pk_pm"), U.i32(s, "am_pm")), bad)
+    # the cost of a needle move (the RT-core's cycle counter; the emulator runs ~8x slower than the radio) and of the face
+    res["move_us_max"] = s.u32("am_us_max"); res["move_px"] = s.u32("am_px"); res["frames"] = s.u32("am_frames")
+    ok(s.u32("am_us_max") < 8000 and 0 < s.u32("am_px") < 4000, "needle move: %d us max, %d pixels restored (emulator)" % (s.u32("am_us_max"), s.u32("am_px")), bad)
+    res["face_pass_us"] = s.u32("am_face_pass_us")
+    ok(res["face_us"] < 250000 and res["face_pass_us"] < 40000, "face render %d us, longest pass of it %d us (emulator; the watchdog is 126 ms)" % (res["face_us"], res["face_pass_us"]), bad)
+    # the movement (am_steptest: 10 % -> 70 % of the scale and back)
+    s.m.call("am_steptest", 100, 700)
+    t = [U.i32(s, "am_test", 4 * k) for k in range(4)]; res["step"] = dict(rise_ms=t[0], overshoot_pm=t[1], fall_ms=t[2], settle_ms=t[3])
+    ok(0 < t[0] <= 150 and 10 <= t[1] <= 80 and t[2] >= 600 and t[3] <= 500, "step response: rise %d ms overshoot %d pm fall %d ms settle %d ms" % tuple(t), bad)
+    # transmitting (the state written - a UI picture only): Po 5.0 W, SWR 1.3, ALC 30 %, Id 1.45 A, Vd 13.8 V
+    for m, v in ((1, 50), (2, 13), (3, 30), (5, 1450), (7, 13800)): w32(s, "rad_mval", v, 4 * m)
+    w32(s, "rad_tx_st", 2); s.m.call("rad_ui_fresh"); s.run_for(MSG_GONE)
+    r = U.rows(s)
+    ok(r[5].startswith("Po 5.0W   SWR 1.3   ALC 30%") and r[7].startswith("Po 5.0W") and 490 <= U.i32(s, "am_pm") <= 510, "TX: rows 5 / 7 %r %r needle %d" % (r[5], r[7], U.i32(s, "am_pm")), bad)
+    golden(s, "meter_tx", bad, res)
+    w32(s, "rad_tx_st", 0)
+    for m in (1, 2, 3, 5, 7): w32(s, "rad_mval", 0, 4 * m)
+    s.m.call("rad_ui_fresh"); s.run_for(2.0)
+    # NIGHT (MENU > THEME), back to DAY
+    U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0]); s.run_for(MSG_GONE)
+    ok(s.u32("rad_theme") == 1 and U.screen(s) == "METER", "NIGHT: theme %d %s" % (s.u32("rad_theme"), U.screen(s)), bad)
+    golden(s, "meter_night", bad, res)
+    U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0])
+    # the BAND sheet from METER closes back to METER; EXIT = home (MAIN)
+    U.tap(s, *U.MAIN_BANDT); ok(U.screen(s) == "BAND", "band target: %s" % U.screen(s), bad)
+    U.tap(s, *U.MAIN_BANDT); ok(U.screen(s) == "METER", "band target again: %s (want METER)" % U.screen(s), bad)
+    U.key(s, U.K_EXIT); ok(U.screen(s) == "MAIN", "EXIT on METER: %s" % U.screen(s), bad)
+    # the home-screen choice (MENU > Display > Home screen, the 4th choice)
+    go_home_screen(s, 3)
+    if U.screen(s) != "METER": U.key(s, U.K_EXIT)                 # (the known back-stack issue of t_home)
+    ok(U.screen(s) == "METER" and s.u32("ui_home") == U.SC["METER"], "home = METER: %s home %d" % (U.screen(s), s.u32("ui_home")), bad)
+    U.key(s, U.K_EXIT); ok(U.screen(s) == "METER", "EXIT on the METER home: %s" % U.screen(s), bad)
+    go_home_screen(s, 0)
+    if U.screen(s) != "MAIN": U.key(s, U.K_EXIT)
+    ok(U.screen(s) == "MAIN" and s.u32("ui_home") == 0, "home back to MAIN: %s" % U.screen(s), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
 @test
 def t_home_b():
     """20261218: home screen B (owner 2026-12-17, docs/ui_proposal/README.md) and its sheets, by touch: the amber MHz digits open the

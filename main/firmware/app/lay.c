@@ -10,8 +10,9 @@
 #include "dg.h"                                    /* (20261218v33: B_RDS, dg_rds_line) */
 
 struct uiscr ui_scr[SC_N];
-const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "FDV", "APRS", "MAP", "PMR", "DATV", "MOTION", "GPS" };
+const char *const ui_scr_name[SC_N] = { "MAIN", "SCOPE", "ANALOG", "DUAL", "BAND", "MENU", "XVTR", "FREQ", "GROUP", "EDIT", "CHOICE", "POPUP", "FUNC", "MPOP", "DIGI", "KBD", "MODE", "FILTER", "DGMODE", "DGSUB", "DGIMG", "FDV", "APRS", "MAP", "PMR", "DATV", "MOTION", "GPS", "METER" };
 int ui_cur = SC_MAIN, ui_home = SC_MAIN, rad_theme, rad_uiset = 1;
+int ui_is_home(int s) { return s == SC_MAIN || s == SC_ANALOG || s == SC_DUAL || s == SC_METER; }   /* (20261222v95: + METER) */
 uint16_t ui_pal[K_N];
 char ui_err[160];
 static uint16_t theme_pal[4][K_N];
@@ -21,7 +22,7 @@ static uint8_t loaded;
 static const uint8_t sheet_mode[MIF_NMODES] = { MIF_LSB, MIF_USB, MIF_CW, MIF_CWR, MIF_RTTY, MIF_RTTYR, MIF_AM, MIF_FM, MIF_WFM, MIF_DV, MIF_USBD };   /* MODE.LAY tiles 0..10 (20261218: 10 = USB-D) */
 int ui_sheet(int s) { return s == SC_BAND || s == SC_MODE || s == SC_FIL || s == SC_DGMODE || s == SC_DGSUB; }   /* (v27: + DGSUB, the Q65 period / submode picker) */   /* (20261218: + DGMODE, the decoder picker of DIGI) */
 
-static const char *const type_name[W_NTYPE] = { "box", "sep", "label", "freq", "vfotag", "meter", "needle", "scope", "key", "tile", "list", "bar", "deco", "wfall", "aprsl", "map", "level", "axes", "trace", "sky", "snr" };
+static const char *const type_name[W_NTYPE] = { "box", "sep", "label", "freq", "vfotag", "meter", "needle", "scope", "key", "tile", "list", "bar", "deco", "wfall", "aprsl", "map", "level", "axes", "trace", "sky", "snr", "ameter" };
 static const char *const font_name[F_N] = { "small", "label", "big", "dig_l", "dig_m", "dig_s", "huge", "seg_l", "seg_m", "seg_s" };
 static const char *const slot_name[K_N] = { "bg", "text", "dim", "line", "accent", "cyan", "key", "keyb", "scope", "wf", "hz", "barbg", "fill",
                                             "shade", "sel", "wfhi", "keyon", "cur", "txwarn", "txoff" };
@@ -31,7 +32,7 @@ static const char *const act_name[A_N] = { "none", "menu", "screen", "back", "mo
     "entry.digit", "entry.dot", "entry.del", "entry.clr", "entry.unit", "entry.enter", "menu.prev", "menu.next", "xvtr.prev", "xvtr.next",
     "theme.next", "home.next", "na", "freq.entry", "group.open", "edit.dec", "edit.inc", "edit.ok", "edit.cancel", "edit.left", "edit.right",
     "cfg.save", "xvtr.edit", "scope.speed", "tune", "function", "quick", "fn.go", "multi", "dg.mode", "dg.band", "dg.clr", "dg.time",
-    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set", "dg.sub", "dg.page", "fdv", "aprs", "pmr", "datv.sr", "datv.fec", "datv.info", "accel", "gnss" };
+    "kbd.key", "kbd.shift", "kbd.del", "kbd.page", "kbd.space", "kbd.show", "sheet", "mode.set", "fil.set", "dg.set", "dg.sub", "dg.page", "fdv", "aprs", "pmr", "datv.sr", "datv.fec", "datv.info", "accel", "gnss", "meter.peak" };
 static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", "filter", "filter.sub", "agc", "pamp", "flags", "vin", "utc",
     "rx", "vfo", "vfo.sub", "step", "rit", "band", "info", "meter.value", "meter.name", "freq.main", "freq.sub", "scope.lo", "scope.hdr",
     "scope.hi", "page", "entry", "entry.tune", "xvtr.name", "xvtr.rf", "xvtr.if", "xvtr.lo", "xvtr.err", "xvtr.tx", "xvtr.pwr", "xvtr.n",
@@ -39,7 +40,7 @@ static const char *const bind_name[B_N] = { "none", "text", "mode", "mode.sub", 
     "menu.tile", "menu.path", "edit.name", "edit.value", "edit.help", "saved", "dsp.own", "vd", "iin", "knob", "pop.name", "pop.value", "pop.level", "tx",
     "fn.tile", "mpop.title", "mpop.name", "mpop.value", "dg.mode", "dg.freq", "dg.info", "dg.utc",
     "kbd.key", "kbd.text", "kbd.count", "kbd.shift", "kbd.page", "kbd.show",
-    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "fdv", "aprs", "pmr", "datv.freq", "datv.svc", "datv.lock", "datv.sr", "datv.fec", "datv.info", "datv.stat", "rds", "accel", "gnss" };
+    "filter.w", "batt", "txpwr", "scope.tick", "mode.tile", "fil.tile", "band.sheet", "vfo.ind", "dg.tile", "dg.subtile", "xvtr.txd", "dg.page", "fdv", "aprs", "pmr", "datv.freq", "datv.svc", "datv.lock", "datv.sr", "datv.fec", "datv.info", "datv.stat", "rds", "accel", "gnss", "agc.v", "pamp.v", "span.v", "view.v", "meter.line" };
 const char *ui_action_name(int a) { return a >= 0 && a < A_N ? act_name[a] : "?"; }
 
 uint16_t ui_col(int32_t c) { return c & UI_RGB ? (uint16_t)c : c >= 0 && c < K_N ? ui_pal[c] : ui_pal[K_BG]; }
@@ -120,6 +121,7 @@ static int parse_layout(const char *t, struct uiscr *s, char *err, int cap)
         case W_FREQ: w->font = F_DIGL; w->align = 2; w->bind = B_FREQ_MAIN; break;
         case W_VFOTAG: w->bind = B_VFO; break;
         case W_METER: case W_NEEDLE: w->tap = A_METER_NEXT; w->hold = A_METER_STYLE; break;
+        case W_AMETER: w->tap = A_METER_NEXT; w->hold = A_METER_PEAK; break;   /* (20261222v95: the METER screen: hold = the peak needle on / off) */
         case W_LIST: w->font = F_BIG; w->bg = K_SEL; break;
         case W_SCOPE: w->rows = w->h / 3; break;                    /* rows = the spectrum's height (spec=) */
         default: break;
@@ -284,7 +286,7 @@ void ui_go(int s)
     if (s == SC_FIL) rad_sel = rad_fil >= 1 && rad_fil <= 3 ? rad_fil - 1 : 1;
     if (s == SC_DGMODE) rad_sel = dgv_mode_index();
     if (s == SC_DGSUB) rad_sel = dgv_sub_index();                       /* (v27: the Q65 period / submode in use) */                     /* (20261218: the decoder in use) */
-    if (ui_err[0] && (s == SC_MAIN || s == SC_ANALOG || s == SC_DUAL || s == SC_SCOPE)) rad_say("%s", ui_err);
+    if (ui_err[0] && (ui_is_home(s) || s == SC_SCOPE)) rad_say("%s", ui_err);
     rad_ui_fresh();
 }
 
@@ -513,6 +515,7 @@ int ui_bind_text(int b, int arg, char *o, int cap)
     case B_SCOPE_TICK: tick_text(arg, o, cap); return 0;
     case B_MODETILE:                                                                          /* "CW|600 Hz pitch"; state 1 in use, 2 selected */
         if (arg == MIF_NMODES) { snprintf_(o, cap, "PMR|446 MHz, 16 ch"); return arg == rad_sel ? 2 : 0; }   /* 20261218: the PMR446 screen (pmr.c) */
+        if (arg == MIF_NMODES + 1) { snprintf_(o, cap, "METER|analog meter"); return sp && stack[sp - 1] == SC_METER ? 1 : arg == rad_sel ? 2 : 0; }   /* 20261222v95: the METER screen (in use: the sheet opened from it) */
         if (arg < 0 || arg >= MIF_NMODES) return 0;
         {
             int m = sheet_mode[arg];
@@ -576,6 +579,26 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         rad_mpop_row(arg, n, v, sizeof n);
         snprintf_(o, cap, "%s", b == B_MPOP_NAME ? n : v);
         return arg == rad_mpop_sel(); }
+    /* 20261222v95: the value chips of SCOPE (home-screen style: the value, as short as it reads; the chip of a function that is on is
+     * marked by on= in the layout). AGC "AGC F" / "AGC M" / "AGC S" / "AGC off" (state: off); P.AMP "P.AMP1" / "P.AMP2" / "ATT" /
+     * "P1 ATT" / "P.AMP" dimmed (state: either on); the span "48k" / "100k" / "1M"; the view "2D" / "3D" */
+    case B_AGCV: { static const char *const a[4] = { "AGC off", "AGC F", "AGC M", "AGC S" }; snprintf_(o, cap, "%s", a[rad_agc & 3]); return rad_agc == 0; }
+    case B_PAMPV: { int p = rfp_preamp(), at = rfp_att();
+        if (p && at) snprintf_(o, cap, "P%d ATT", p); else if (p) snprintf_(o, cap, "P.AMP%d", p); else snprintf_(o, cap, "%s", at ? "ATT" : "P.AMP");   /* (off: the name, dimmed by view.c) */
+        return p || at; }
+    case B_SPANV: { const char *t = rad_span_text(rad_span); int n = 0, mhz;
+        while (t[n] && t[n] != ' ' && n < cap - 2) { o[n] = t[n]; n++; }
+        mhz = t[n] == ' ' && t[n + 1] == 'M';
+        o[n] = mhz ? 'M' : 'k'; o[n + 1] = 0;
+        return rad_scope; }
+    case B_VIEWV: snprintf_(o, cap, "%s", rad_scope3d ? "3D" : "2D"); return rad_scope3d;
+    case B_METER_LINE:                                              /* the METER screen's bottom line: transmitting = the TX meters, else as home's message line */
+        if (rad_tx_st == 2) {
+            static const uint8_t m[5] = { MT_PO, MT_SWR, MT_ALC, MT_ID, MT_VDPA }; int n = 0;
+            for (int i = 0; i < 5 && n < cap - 1; i++) { char v[24]; rad_meter_text_of(m[i], v, sizeof v); n += snprintf_(o + n, cap - n, "%s%s", i ? "   " : "", v); }
+            return 0;
+        }
+        { int st = ui_bind_text(B_RDS, 1, o, cap); if (!o[0]) { ui_bind_text(B_VFOIND, 0, o, cap); st = 1; } return st; }
     default: return 0;
     }
 }
@@ -620,14 +643,15 @@ int ui_action(int a, int arg, int is_long)
         if (ui_cur == SC_KBD && set_editing()) { set_edit_cancel(); return 1; }   /* (v04: EXIT / BACK on the keyboard = CANCEL) */
         if (set_group_back()) return 1;                             /* 20261216v05: MENU > Bluetooth > Headset -> MENU > Bluetooth */
         int to = sp ? stack[--sp] : ui_home;
-        if (to == SC_MAIN || to == SC_ANALOG || to == SC_DUAL) to = ui_home;
+        if (ui_is_home(to) && to != SC_METER) to = ui_home;         /* (20261222v95: METER opened from the MODE sheet stays the screen to go back to) */
         ui_go(to); if (sp) sp--; return 1; }
     case A_TX: rad_tx_pressed(); return 1;
     case A_TUNE: rad_tune_pressed(); return 1;                      /* v12 */
     case A_NA: rad_say("%s not available yet", ui_na_text); return 1;
     case A_RADIO: if (rad_on) rad_ui_stop(); else rad_ui_start(); return 1;
     case A_THEME_NEXT: ui_theme_set((rad_theme + 1) % 4); rad_backlight(rad_night ? 10 : 60); return 1;
-    case A_HOME_NEXT: ui_home = ui_home == SC_MAIN ? SC_ANALOG : ui_home == SC_ANALOG ? SC_DUAL : SC_MAIN; ui_go(ui_home); return 1;
+    case A_HOME_NEXT: ui_home = ui_home == SC_MAIN ? SC_ANALOG : ui_home == SC_ANALOG ? SC_DUAL : ui_home == SC_DUAL ? SC_METER : SC_MAIN; ui_go(ui_home); return 1;   /* (20261222v95: + METER) */
+    case A_METER_PEAK: am_peak_on = !am_peak_on; rad_say("peak needle %s", am_peak_on ? "on" : "off"); rad_view_meter_reset(); rad_ui_mark(); return 1;   /* 20261222v95 */
     case A_MENU_PREV: case A_MENU_NEXT: {
         int pages = (rad_menu_count() + 4) / 5;
         rad_menu_page = (rad_menu_page + (a == A_MENU_NEXT ? 1 : pages - 1)) % pages;
@@ -703,6 +727,7 @@ int ui_action(int a, int arg, int is_long)
         if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0);
         ui_go(arg); break;
     case A_MODE_SET: if (arg == MIF_NMODES) { pmr_action(0, 0); break; }   /* 20261218: tile 11 = PMR (MULTI push on it) */
+                     if (arg == MIF_NMODES + 1) { if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0); if (ui_cur != SC_METER) ui_go(SC_METER); break; }   /* 20261222v95: tile 12 = the METER screen (from it: the sheet closed) */
                      if (arg >= 0 && arg < MIF_NMODES) { rad_mode_set(sheet_mode[arg]); rad_sel = arg; } if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0); break;
     case A_FIL_SET: for (int k = 0; k < 3 && (rad_fil != arg || rad_width); k++) rad_fil_next(); if (ui_sheet(ui_cur)) ui_action(A_BACK, 0, 0); break;
     case A_PMR: pmr_action(arg, is_long); break;                    /* 20261218: the PMR446 screen (pmr.c) */

@@ -415,7 +415,7 @@ static const int v_apo[] = { 0, 30, 60, 90, 120 }, v_blt[] = { 0, 15, 30, 60, 18
 static const int v_bl[] = { 5, 10, 20, 40, 60, 100 }, v_afl[] = { 32, 64, 128, 255 }, v_step[] = { 10, 100, 1000, 10000, 100000, 1000000 }, v_mstep[] = { 0, 1000, 5000, 10000, 100000 },
                  v_dial[] = { 1, 2, 4, 8 }, v_edge[] = { -1, 0, 4, 8, 16, 32 }, v_mrate[] = { 0, 2, 4, 8, 10 }, v_tmo[] = { 30, 60, 120, 180, 300, 600 };
 static const char *const l_theme[] = { "DAY", "NIGHT", "PHOSPHOR", "AMBER" }, *const k_theme[] = { "day", "night", "phosphor", "amber" };
-static const char *const l_home[] = { "MAIN", "ANALOG", "DUAL" }, *const k_home[] = { "main", "analog", "dual" };
+static const char *const l_home[] = { "MAIN", "ANALOG", "DUAL", "METER" }, *const k_home[] = { "main", "analog", "dual", "meter" };   /* (20261222v95: + METER) */
 static const char *const l_uiset[] = { "built-in only", "SD card first" }, *const k_uiset[] = { "builtin", "sd" };
 static const char *const l_agc[] = { "OFF", "FAST", "MID", "SLOW" }, *const k_agc[] = { "off", "fast", "mid", "slow" };
 static const char *const l_3d[] = { "2D", "3D" }, *const l_rate[] = { "10 /s", "20 /s", "30 /s" };
@@ -438,7 +438,7 @@ static void enum_info(int id, int *n)
     case I_APO: *n = N(v_apo); break;                               /* 20261222v94 */
     case I_BLT: *n = N(v_blt); break;
     case I_THEME: *n = 4; break;
-    case I_HOME: *n = 3; break;
+    case I_HOME: *n = 4; break;
     case I_UISET: case I_3D: case I_MSTYLE: *n = 2; break;
     case I_FIL: *n = 3; break;                                      /* v24: FIL1..3 */
     case I_AFLIMIT: *n = N(v_afl); break;
@@ -519,7 +519,7 @@ static int get(int id)
     case I_APO: return idx_of(v_apo, N(v_apo), idle_apo_min);       /* 20261222v94 */
     case I_BLT: return idx_of(v_blt, N(v_blt), idle_bl_s);
     case I_THEME: return rad_theme;
-    case I_HOME: return ui_home == SC_ANALOG ? 1 : ui_home == SC_DUAL ? 2 : 0;
+    case I_HOME: return ui_home == SC_ANALOG ? 1 : ui_home == SC_DUAL ? 2 : ui_home == SC_METER ? 3 : 0;
     case I_UISET: return rad_uiset;
     case I_KEYS: return rad_keys_on;
     case I_AA: return rad_aa;
@@ -648,7 +648,7 @@ static void put(int id, int v)
     case I_APO: idle_apo_min = v_apo[(v < 0 ? 0 : v) % N(v_apo)]; break;   /* 20261222v94: stored at the menu's commit (key apo) */
     case I_BLT: idle_bl_s = v_blt[(v < 0 ? 0 : v) % N(v_blt)]; break;      /* (key bltimer) */
     case I_THEME: ui_theme_set(v); if (rad_night != was_night) rad_backlight(rad_night ? 10 : 60); break;
-    case I_HOME: ui_home = v == 1 ? SC_ANALOG : v == 2 ? SC_DUAL : SC_MAIN; break;
+    case I_HOME: ui_home = v == 1 ? SC_ANALOG : v == 2 ? SC_DUAL : v == 3 ? SC_METER : SC_MAIN; break;
     case I_UISET: rad_uiset = v; ui_load(); break;
     case I_KEYS: rad_keys_on = v; break;
     case I_AA: rad_aa = v; rad_ui_fresh(); break;
@@ -772,7 +772,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_APO: { int m_ = v_apo[(v < 0 ? 0 : v) % N(v_apo)]; if (m_) snprintf_(o, cap, "%d min", m_); else snprintf_(o, cap, "OFF"); } return;   /* 20261222v94 */
     case I_BLT: { int s_ = v_blt[(v < 0 ? 0 : v) % N(v_blt)]; if (!s_) snprintf_(o, cap, "OFF"); else if (s_ < 60) snprintf_(o, cap, "%d s", s_); else snprintf_(o, cap, "%d min", s_ / 60); } return;
     case I_THEME: snprintf_(o, cap, "%s", l_theme[v & 3]); return;
-    case I_HOME: snprintf_(o, cap, "%s", l_home[v % 3]); return;
+    case I_HOME: snprintf_(o, cap, "%s", l_home[v % 4]); return;
     case I_UISET: snprintf_(o, cap, "%s", l_uiset[v & 1]); return;
     case I_AFLIMIT: snprintf_(o, cap, "%d", v_afl[v % N(v_afl)]); return;
     case I_AGC: snprintf_(o, cap, "%s", l_agc[v & 3]); return;
@@ -1543,7 +1543,7 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     set_loaded++;
     if (streq(k, "bl") && num(v, 1, 100, &x)) rad_backlight(x);
     else if (streq(k, "theme") && (x = pick(v, k_theme, 4)) >= 0) ui_theme_set(x);
-    else if (streq(k, "home") && (x = pick(v, k_home, 3)) >= 0) { ui_home = x == 1 ? SC_ANALOG : x == 2 ? SC_DUAL : SC_MAIN; if (ui_cur == SC_MAIN || ui_cur == SC_ANALOG || ui_cur == SC_DUAL) ui_go(ui_home); }
+    else if (streq(k, "home") && (x = pick(v, k_home, 4)) >= 0) { ui_home = x == 1 ? SC_ANALOG : x == 2 ? SC_DUAL : x == 3 ? SC_METER : SC_MAIN; if (ui_is_home(ui_cur)) ui_go(ui_home); }
     else if (streq(k, "aa") && num(v, 0, 1, &x)) { rad_aa = x; rad_ui_fresh(); }
     else if (streq(k, "bootmute") && num(v, 0, 1, &x)) rad_bootmute = x;
     else if ((streq(k, "af") && num(v, 0, 255, &x)) || (streq(k, "mute") && num(v, 0, 1, &x))) *rad_cfg_int(k) = x;

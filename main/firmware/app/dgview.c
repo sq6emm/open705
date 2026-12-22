@@ -197,7 +197,7 @@ void dgv_screen(int from, int to)
     }
     if ((to == SC_DIGI || to == SC_DGIMG) && !dgv_running) start();
     else if (from == SC_DIGI || dgv_running) {
-        if (dgv_running && (to == SC_MAIN || to == SC_ANALOG || to == SC_DUAL || to == SC_SCOPE)) { dg_stop(); dgv_running = 0; }
+        if (dgv_running && (ui_is_home(to) || to == SC_SCOPE)) { dg_stop(); dgv_running = 0; }
     }
 }
 

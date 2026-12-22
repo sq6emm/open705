@@ -252,14 +252,46 @@ def t_mode_key():
     s = U.session(settle=1.0); bad = []
     U.key(s, U.K_MSCOPE); s.run_for(0.5)
     ok(U.screen(s) == "SCOPE", "M.SCOPE: %s" % U.screen(s), bad)
-    U.tap(s, *U.centre(99, 236, 91, 36))
-    ok(U.screen(s) == "MODE", "SCOPE MODE key: %s (want the MODE sheet)" % U.screen(s), bad)
+    U.tap(s, *U.MAIN_MODE)                                          # (20261222v95: SCOPE has home's header - the mode chip)
+    ok(U.screen(s) == "MODE", "SCOPE mode chip: %s (want the MODE sheet)" % U.screen(s), bad)
     U.tap(s, *U.MODE_TILE[2]); s.run_for(0.2)
     ok(U.screen(s) == "SCOPE" and s.u32("rad_mode") == 2, "a tile: %s mode %d (want SCOPE, CW)" % (U.screen(s), s.u32("rad_mode")), bad)
-    U.tap(s, *U.centre(4, 0, 34, 22))
-    ok(U.screen(s) == "MODE", "SCOPE mode label: %s (want the MODE sheet)" % U.screen(s), bad)
+    U.tap(s, *U.MAIN_FIL)
+    ok(U.screen(s) == "FILTER", "SCOPE filter chip: %s (want the FILTER sheet)" % U.screen(s), bad)
     U.key(s, U.K_EXIT)
     ok(U.screen(s) == "SCOPE", "EXIT on the sheet: %s (want SCOPE)" % U.screen(s), bad)
+    U.tap(s, *U.MAIN_BANDT)
+    ok(U.screen(s) == "BAND", "SCOPE band target: %s (want the BAND sheet)" % U.screen(s), bad)
+    U.key(s, U.K_EXIT)
+    ok(U.screen(s) == "SCOPE", "EXIT on the BAND sheet: %s (want SCOPE)" % U.screen(s), bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_scope_chips():
+    """20261222v95: the value chips of SCOPE (home-screen style, values only): AGC (tap = next, hold = off), P.AMP (tap = the pre-amplifier,
+    hold = ATT; off = the name dimmed), span (tap = next, hold = the history speed), 2D / 3D (tap = the view, hold = REF); the chips' captions
+    follow (row 3), the scope's header row (row 2) too"""
+    s = U.session(settle=1.0); bad = []
+    U.key(s, U.K_MSCOPE); s.run_for(0.5)
+    ok(U.screen(s) == "SCOPE" and U.row(s, 3) == "USB 2.4k AGC M P.AMP 48k 2D", "SCOPE chips: %r" % U.row(s, 3), bad)
+    agc0, r0 = s.u32("rad_agc"), U.row(s, 3)
+    U.tap(s, *U.SCOPE_AGC); s.run_for(0.3)
+    ok(s.u32("rad_agc") != agc0 and U.row(s, 3) != r0 and U.row(s, 3).split()[2] == "AGC", "AGC tap: %d -> %d row %r" % (agc0, s.u32("rad_agc"), U.row(s, 3)), bad)
+    U.long_tap(s, *U.SCOPE_AGC); s.run_for(0.3)
+    ok(s.u32("rad_agc") == 0 and "AGC off" in U.row(s, 3), "AGC hold: %d row %r" % (s.u32("rad_agc"), U.row(s, 3)), bad)
+    U.tap(s, *U.SCOPE_PAMP); s.run_for(0.5)
+    ok("P.AMP1" in U.row(s, 3) or "P.AMP2" in U.row(s, 3), "P.AMP tap: row %r" % U.row(s, 3), bad)
+    U.tap(s, *U.SCOPE_PAMP); s.run_for(0.5)
+    U.tap(s, *U.SCOPE_PAMP); s.run_for(0.5)
+    sp0 = s.u32("rad_span")
+    U.tap(s, *U.SCOPE_SPAN); s.run_for(0.3)
+    ok(s.u32("rad_span") != sp0 and U.row(s, 3).split()[-2] != "48k" and not U.row(s, 2).startswith("SPAN 48 kHz"), "span tap: %d -> %d rows %r %r" % (sp0, s.u32("rad_span"), U.row(s, 2), U.row(s, 3)), bad)
+    U.tap(s, *U.SCOPE_VIEW); s.run_for(0.3)
+    ok(s.u32("rad_scope3d") == 1 and U.row(s, 3).endswith(" 3D"), "view tap: 3d %d row %r" % (s.u32("rad_scope3d"), U.row(s, 3)), bad)
+    ref0 = U.i32(s, "rad_scope_ref")
+    U.long_tap(s, *U.SCOPE_VIEW); s.run_for(0.3)
+    ok(U.i32(s, "rad_scope_ref") != ref0 and s.u32("rad_scope3d") == 1, "view hold: REF %d -> %d" % (ref0, U.i32(s, "rad_scope_ref")), bad)
     return dict(passed=not bad, bad=bad)
 
 

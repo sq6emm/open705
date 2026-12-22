@@ -236,7 +236,7 @@ static void pkey_act(int bit, int is_long)
     else if (bit == 1 && !is_long && ui_cur == SC_DGSUB) ui_action(A_DG_SUB, rad_sel, 0);   /* v27: the Q65 period / submode picker */   /* 20261218: the decoder picker */
     else if (bit == 1 && !is_long && (ui_cur == SC_MODE || ui_cur == SC_FIL)) ui_action(ui_cur == SC_MODE ? A_MODE_SET : A_FIL_SET, ui_cur == SC_MODE ? rad_sel : rad_sel + 1, 0);   /* 20261218: MULTI push on a picker = take the selection */
     else if (bit == 1 && !is_long && ui_cur == SC_FUNC) rad_fn_go(rad_sel);    /* v24: MULTI push on the FUNCTION tiles = the selected one */
-    else if (bit == 1 && !is_long && (ui_cur == ui_home || ui_cur == SC_SCOPE || ui_cur == SC_MAIN || ui_cur == SC_ANALOG || ui_cur == SC_DUAL)) ui_action(A_MPOP, 0, 0);   /* v24: the MULTI pop-up: open / next row / closed after the last */
+    else if (bit == 1 && !is_long && (ui_cur == ui_home || ui_cur == SC_SCOPE || ui_is_home(ui_cur))) ui_action(A_MPOP, 0, 0);   /* v24: the MULTI pop-up: open / next row / closed after the last */
     else if (bit == 1 && !is_long) rad_say("MULTI: nothing to set on this screen");
     else if (bit == 1 && is_long) { if (rad_rit || rad_dtx) rad_shift_set(0); else rad_say("CLR: RIT / dTX are off"); }   /* 20261218: MULTI held = CLR (stock) */
     else if (bit == 2) { if (!rad_on) rad_say("RIT: the receiver is off"); else if (is_long) rad_dtx_set(!rad_dtx); else rad_rit_set(!rad_rit); }   /* 20261218: RIT / held dTX */
@@ -344,14 +344,14 @@ void rad_ui_input(uint32_t t)
             s2 = s2 < 0 ? 0 : s2 >= n ? n - 1 : s2;
             rad_sel = s2; rad_menu_page = s2 / 5; rad_menu_do(s2, 1);
         }
-        else if (ui_cur == SC_MODE) rad_sel = (rad_sel + a % (MIF_NMODES + 1) + MIF_NMODES + 1) % (MIF_NMODES + 1);   /* (20261218: + the PMR tile) */
+        else if (ui_cur == SC_MODE) rad_sel = (rad_sel + a % (MIF_NMODES + 2) + MIF_NMODES + 2) % (MIF_NMODES + 2);   /* (20261218: + the PMR tile; 20261222v95: + the METER tile) */
         else if (ui_cur == SC_PMR) pmr_step(a);                        /* 20261218: MULTI = the channel on the PMR screen */   /* 20261218: the pickers */
         else if (ui_cur == SC_FIL) rad_sel = (rad_sel + a % 3 + 3) % 3;
         else if (ui_cur == SC_DGMODE) { int nd = dgv_ntiles(); rad_sel = (rad_sel + a % nd + nd) % nd; }   /* (20261218: every decoder, paged 10 a page) */
         else if (ui_cur == SC_DGSUB) rad_sel = (rad_sel + a % 12 + 12) % 12;   /* v27: the 12 Q65 period / submodes */   /* 20261218: the decoder picker (7 decoders) */
         else if (ui_cur == SC_FUNC) rad_sel = (rad_sel + a % RAD_FN_N + RAD_FN_N) % RAD_FN_N;   /* v24: the FUNCTION tile selection */
         else if (aprsv_knob(a)) { }                                 /* 20261218: MULTI on the map = zoom */
-        else if (ui_cur == ui_home || ui_cur == SC_SCOPE || ui_cur == SC_MAIN || ui_cur == SC_ANALOG || ui_cur == SC_DUAL) { if (rad_mpop) rad_mpop_turn(a); else rad_multi_tune(a); }   /* v02: pop-up open = its value; closed = tune by the MULTI step (a turn never opens it) */
+        else if (ui_cur == ui_home || ui_cur == SC_SCOPE || ui_is_home(ui_cur)) { if (rad_mpop) rad_mpop_turn(a); else rad_multi_tune(a); }   /* v02: pop-up open = its value; closed = tune by the MULTI step (a turn never opens it) */
         else rad_say("MULTI: nothing to set on this screen");
         fresh = 1;
     }
@@ -392,15 +392,17 @@ void rad_meter_physics(uint32_t t)
     if (n > 20) { n = 20; t_phys = t - 200u; }                     /* after a long stall: at most 0.2 s caught up */
     for (int k = 0; k < n; k++) {
         for (int m = 0; m < MT_N; m++) needle_step(&ndl[m], meter_pos(m, meter_reading(m)), rad_meter_dyn);
+        if (ui_cur == SC_METER) { int m = rad_meter_shown(); am_physics(m, meter_pos(m, meter_reading(m))); }   /* 20261222v95: the METER screen's own movement (ameter.c) */
         t_phys += 10u;
     }
     for (int m = 0; m < MT_N; m++) rad_needle_pm[m] = (int)(((int64_t)ndl[m].th * 1000) >> 16);
 }
 int32_t rad_needle_q16(int m) { return ndl[m].th; }
-void rad_meter_value_text(char *o, int cap)
+void rad_meter_value_text(char *o, int cap) { rad_meter_text_of(rad_meter_shown(), o, cap); }
+void rad_meter_text_of(int m, char *o, int cap)     /* (20261222v95: any meter's text - the METER screen's TX line - not only the one shown) */
 {
-    int32_t v = meter_reading(rad_meter_shown());
-    switch (rad_meter_shown()) {
+    int32_t v = meter_reading(m);
+    switch (m) {
     case MT_PO:   snprintf_(o, cap, "Po %d.%dW%s", v / 10, v % 10, rad_pep ? " PEP" : ""); return;
     case MT_SWR:  snprintf_(o, cap, "SWR %d.%d", v / 10, v % 10); return;
     case MT_ALC:  snprintf_(o, cap, "ALC %d%%", v); return;
@@ -578,6 +580,7 @@ static void text_rows_build(void)
         }
     }
     ui_bind_text(B_INFO, 0, b, sizeof b); snprintf_(rt[5], sizeof rt[5], "%s", rad_on || rad_msg[0] ? b : "");
+    if (ui_cur == SC_METER) { ui_bind_text(B_METER_LINE, 0, b, sizeof b); snprintf_(rt[5], sizeof rt[5], "%s", b); }   /* 20261222v95: row 5 = the METER screen's bottom line */
     {
         const struct meter_def *d = &meter_defs[rad_meter_shown()]; int n = snprintf_(b, sizeof b, "%s ", d->name);
         for (int k = 0; k < d->nt; k++) n += snprintf_(b + n, (int)sizeof b - n, "%s ", d->tl[k]);
@@ -685,7 +688,7 @@ void rad_ui_draw(uint32_t t)
     for (int i = 0; i < s->n; i++) {                                /* each widget whose content changed: drawn, then shown in one copy */
         struct uiw *w = &s->w[i]; uint32_t s0 = w->sig;
         ui_draw_widget(w, 0);
-        if (w->sig != s0 && rad_view_can && w->type != W_METER && w->type != W_NEEDLE && w->type != W_SCOPE) gfx_present(w->x, w->y, w->w, w->h);
+        if (w->sig != s0 && rad_view_can && w->type != W_METER && w->type != W_NEEDLE && w->type != W_SCOPE && w->type != W_AMETER) gfx_present(w->x, w->y, w->w, w->h);
         m_radio_sample();
     }
     text_rows();

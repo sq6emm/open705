@@ -45,7 +45,7 @@ void datv_screen(int from, int to)
 {
     if (to == SC_DATV && !datv_running) start();
     else if (from == SC_DATV || datv_running) {
-        if (datv_running && (to == SC_MAIN || to == SC_ANALOG || to == SC_DUAL || to == SC_SCOPE || to == SC_DIGI || to == SC_DGIMG)) stop();
+        if (datv_running && (ui_is_home(to) || to == SC_SCOPE || to == SC_DIGI || to == SC_DGIMG)) stop();
     }
 }
 int datv_action(int a, int arg)

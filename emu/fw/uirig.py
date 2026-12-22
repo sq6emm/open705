@@ -21,7 +21,7 @@ import test_m_ifdsp as ti
 import test_m_radio as tr
 
 # screens (main/firmware/app/ui.h enum order)
-SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17, DGMODE=18, DGSUB=19, DGIMG=20, FDV=21, APRS=22, MAP=23, PMR=24, DATV=25, MOTION=26, GPS=27)   # (20261219: + APRS, MAP, PMR; 20261220: DATV, MOTION, GPS) (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
+SC = dict(MAIN=0, SCOPE=1, ANALOG=2, DUAL=3, BAND=4, MENU=5, XVTR=6, FREQ=7, GROUP=8, EDIT=9, CHOICE=10, POPUP=11, FUNC=12, MPOP=13, DIGI=14, KBD=15, MODE=16, FILTER=17, DGMODE=18, DGSUB=19, DGIMG=20, FDV=21, APRS=22, MAP=23, PMR=24, DATV=25, MOTION=26, GPS=27, METER=28)   # (20261222v95: + METER) (20261219: + APRS, MAP, PMR; 20261220: DATV, MOTION, GPS) (v24: FUNC, MPOP; M3 DIGI; v04 KBD; 20261218 the pickers of home screen B)
 SC_NAME = {v: k for k, v in SC.items()}
 K_PBT, K_MULTI, K_RIT, K_MENU, K_AFPUSH, K_CALL, K_VOX, K_FUNCTION, K_MSCOPE, K_QUICK, K_EXIT, K_SPEECH, K_AUTOTUNE, K_SCAN, K_MPAD, K_XFC = range(16)
 STATIONS = ((7075000, -73.0), (7080000, -60.0))
@@ -143,7 +143,14 @@ HOME_Y, HOME_H = 226, 44
 def _home_row(ws): return [centre(8 + sum(ws[:i]) + 6 * i, HOME_Y, w, HOME_H) for i, w in enumerate(ws)]
 DUAL4 = _home_row([111, 111, 111, 111])             # DUAL: BAND MODE M<>S XVTR
 ANALOG5 = _home_row([88, 88, 88, 88, 88])           # ANALOG: BAND MODE FILTER XVTR METER
-SCOPE5 = _home_row([88, 88, 88, 88, 88])            # SCOPE: BAND MODE FILTER SPAN MAIN
+# 20261222v95: SCOPE in the home screen's style - no key row; the header as MAIN (MAIN_BANDT / MAIN_MODE / MAIN_FIL / MAIN_FREQ / MAIN_METER
+# hit the same widgets there) and the scope's value chips (64 x 44) right of the S-meter: AGC, P.AMP, span, 2D / 3D
+SCOPE_AGC, SCOPE_PAMP, SCOPE_SPAN, SCOPE_VIEW = (centre(198 + 70 * k, 80, 64, 44) for k in range(4))
+SCOPE_SC = (0, 139, 480, 119)                       # the panorama's rectangle
+SCOPE_TX = centre(130, 80, 62, 44)                  # the TX key (tap = TX, hold 1 s = TUNE): was the header's top right corner (454, 11)
+# 20261222v95: the METER screen (METER.LAY): the header as MAIN, the analog meter (tap = next meter, hold = peak needle), the MODE sheet's METER tile
+METER_FACE = centre(8, 78, 464, 174)
+MODE_METER = centre(290, 210, 88, 57)
 def menu_key(s, **kw): key(s, K_MENU, **kw)         # (the MENU soft key is gone from the home screens: the physical key)
 MENU_TILE = [centre(8 + 117 * (g % 4), 28 + 50 * (g // 4), 111, 44) for g in range(16)]     # (v21: the Equalizer; M4: 13 tiles 4 x 4, WLAN 11, Bluetooth 12; 20261218: Time 13, Spots 14, APRS 15)
 # 20261218 home screen B (main/firmware/ui/MAIN.LAY, BAND.LAY, MODE.LAY, FILTER.LAY): no key row; the amber MHz digits = BAND sheet, two value chips

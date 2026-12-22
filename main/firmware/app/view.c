@@ -210,7 +210,7 @@ static char shown_ml[24];                   /* what the value label shows */
 void rad_view_meter_reset(void)
 {
     peak_px = 0; rad_peak_px = 0; shown_px = shown_pk = -1; shown_np = -1; shown_ml[0] = 0;
-    for (int i = 0; i < ui_scr[ui_cur].n; i++) if (ui_scr[ui_cur].w[i].type == W_METER || ui_scr[ui_cur].w[i].type == W_NEEDLE) ui_scr[ui_cur].w[i].sig = 0;
+    for (int i = 0; i < ui_scr[ui_cur].n; i++) if (ui_scr[ui_cur].w[i].type == W_METER || ui_scr[ui_cur].w[i].type == W_NEEDLE || ui_scr[ui_cur].w[i].type == W_AMETER) ui_scr[ui_cur].w[i].sig = 0;
 }
 static int bar_geo(const struct uiw *w, int *bx, int *bw, int *by, int *bh)     /* 1 = room for the scale labels */
 {
@@ -389,6 +389,7 @@ void ui_view_meter(int full)
     struct uiscr *s = &ui_scr[ui_cur];
     for (int i = 0; i < s->n; i++) {
         struct uiw *w = &s->w[i];
+        if (w->type == W_AMETER) { if (full) am_widget(w, 1); else am_move(w); return; }   /* 20261222v95: the METER screen (ameter.c: it presents its own rectangles) */
         if (w->type != W_METER && w->type != W_NEEDLE) continue;
         if (w->type == W_METER && rad_meter_style && !(w->flags & UIF_STACK)) {
             /* a "meter" widget follows the style (BAR / NEEDLE in the same rectangle); a "needle" widget is always a needle */
@@ -935,6 +936,7 @@ void ui_draw_widget(const struct uiw *cw, int full)
     case W_APRSL: case W_MAP: aprsv_widget(w, full); return;          /* 20261218: the APRS station list, the map (aprsview.c) */
     case W_LEVEL: case W_AXES: case W_TRACE: motion_widget(w, full); return;   /* 20261220: the MOTION screen (motion.c) */
     case W_SKY: case W_SNR: gnssv_widget(w, full); return;          /* 20261220: the GPS screen (gnssview.c) */
+    case W_AMETER: am_widget(w, full); return;                      /* 20261222v95: the METER screen's analog meter (ameter.c) */
     case W_LIST: {
         int n = rad_menu_count(), page = rad_menu_page * w->rows;
         h = hashi(hashi(hashi(h, rad_sel), page), rad_theme);
@@ -1001,7 +1003,7 @@ void ui_draw_widget(const struct uiw *cw, int full)
         }
         gfx_rect(w->x, w->y, w->w, w->h, back(w));
         if (w->bd != UI_NONE) aa_rrect(w->x, w->y, w->w, w->h, UI_R, back(w), PC(w->bd), ui_pal[K_BG]);   /* 20261218: a field (an editable value): rounded as every surface */
-        text_in(w, w->bd != UI_NONE && w->align == 0 ? w->x + 6 : w->x, w->y, w->bd != UI_NONE && w->align == 0 ? w->w - 6 : w->w, w->h, t, (on || ((w->bind == B_INFO || w->bind == B_KNOB || w->bind == B_MPOP_NAME) && st)) ? ui_pal[K_ACCENT] : PC(w->fg), w->font, w->align);
+        text_in(w, w->bd != UI_NONE && w->align == 0 ? w->x + 6 : w->x, w->y, w->bd != UI_NONE && w->align == 0 ? w->w - 6 : w->w, w->h, t, (on || ((w->bind == B_INFO || w->bind == B_KNOB || w->bind == B_MPOP_NAME || w->bind == B_METER_LINE) && st)) ? ui_pal[K_ACCENT] : PC(w->fg), w->font, w->align);
         break;
     case W_FREQ:
         gfx_rect(w->x, w->y, w->w, w->h, back(w));
@@ -1021,6 +1023,7 @@ void ui_draw_widget(const struct uiw *cw, int full)
         int ctx = w->flags & UIF_CTX, f;
         uint16_t fg = on ? ui_pal[K_ACCENT] : ctx ? ui_pal[K_ACCENT] : PC(w->fg);
         if (w->flags & UIF_CHIP ? !rad_on : !rad_on && w->tap != A_MENU && w->tap != A_BACK && !on) fg = ui_pal[K_DIM];
+        if ((w->flags & UIF_CHIP) && w->bind == B_PAMPV && !st) fg = ui_pal[K_DIM];   /* 20261222v95: P.AMP / ATT off = the name dimmed (values only) */
         surface(w, on ? SURF_ON : SURF_NORMAL, PC(w->bg));
         f = w->font != F_BIG ? (w->font == F_LABEL ? F_BOLDL : w->font) : w->flags & UIF_CHIP ? caption_font(t, w->w - 8, 1) : row_caption_font(w, t);
         text_in(w, w->x, w->y, w->w, w->h, t, fg, f, 1);

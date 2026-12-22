@@ -38,7 +38,7 @@ void fdvw_screen(int from, int to)
 {
     if (to == SC_FDV) { if (!fdv_running()) start(); return; }
     if (from == SC_FDV || fdv_running())
-        if (fdv_running() && (to == SC_MAIN || to == SC_ANALOG || to == SC_DUAL || to == SC_SCOPE || to == SC_DIGI)) fdv_stop();
+        if (fdv_running() && (ui_is_home(to) || to == SC_SCOPE || to == SC_DIGI)) fdv_stop();
 }
 
 void fdvw_poll(void)

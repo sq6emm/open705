@@ -9,7 +9,8 @@ by editing a file on the SD card: no recompiling.
 | File on the card | Screen | Template it follows (docs/ui_ref/, drawn at 2x, halved here) |
 |---|---|---|
 | `\OPEN705\UI\MAIN.LAY` | home screen (default) | 01 Main (`Main.dc.html`) |
-| `\OPEN705\UI\SCOPE.LAY` | scope first (SCOPE key) | S1 Scope first (`ScopeMain.dc.html`) |
+| `\OPEN705\UI\SCOPE.LAY` | scope first (M.SCOPE key); 20261222v95: home's header (status row, frequency, mode / filter chips), the S-meter and the value chips AGC / P.AMP / span / 2D-3D, no key row | S1 Scope first (`ScopeMain.dc.html`) |
+| `\OPEN705\UI\METER.LAY` | 20261222v95: the analog moving-needle meter under home's header (MODE sheet tile METER, or the home screen) | own design, `app/ameter.c` |
 | `\OPEN705\UI\ANALOG.LAY` | home screen, needle meter | L1 Analog (`AnalogMain.dc.html`) |
 | `\OPEN705\UI\DUAL.LAY` | home screen, dual watch (SUB = VFO B until dual receive exists) | 02 Dual (`Dual.dc.html`) |
 | `\OPEN705\UI\BAND.LAY` | band select | 03 Band (`Band.dc.html`) |
@@ -62,6 +63,7 @@ screen MAIN                                   (optional; the file name decides t
 | `list` | the open setting group: `rows=` rows of `name ... value >`; in CHOICE the choices | a tap opens the item (its editor, or runs its action) / takes the choice; MULTI selects, MULTI push opens / OK |
 | `bar` | a level bar: rounded track and fill, the bind's state in per mille (`pop.level`) | the knob popup |
 | `level`, `axes`, `trace` | 20261220, the MOTION screen (app/motion.c): the bubble level over an artificial horizon (rings 2 / 5 / 10 deg, 15 deg at the edge); the X / Y / Z bars (+-2 g); the last 5 s of X / Y / Z (+-1.25 g) | binds `accel:N`, actions `accel:N` (ui.h motion_bind / motion_action) |
+| `ameter` | 20261222v95, the METER screen (app/ameter.c): the analog meter - a lit face with the S / Po / SWR / ALC scales (a meter with no printed scale: on the ALC arc), the needle with its own ballistics, the peak-hold ghost needle, the value top left, the meter's name top right | defaults tap=`meter.next`, hold=`meter.peak`; at most 464 x 174 (its face cache) |
 | `sky`, `snr` | 20261220, the GPS screen (app/gnssview.c): the polar sky plot (elevation rings 0 / 30 / 60, north up, colour = the system, filled = used; `tap=gnss:9` selects the nearest satellite); the SNR bars with the systems' legend | binds `gnss:N`, actions `gnss:N` (ui.h gnssv_bind / gnssv_action) |
 
 ### Keys
@@ -116,6 +118,8 @@ screen MAIN                                   (optional; the file name decides t
 | `band.sheet:N`, `mode.tile:N`, `fil.tile:N` | 20261218: the sheets' tiles: "40m\|7.074 USB"; "CW\|600 Hz pitch" (MODE.LAY order LSB USB CW CW-R RTTY RTTY-R AM FM WFM DV); "2.4k\|300 - 2700 Hz" (FIL1..3 of the mode in use); state 1 in use, 2 MULTI selection |
 | `vfo.ind` | 20261218: home screen B - "SPLIT  RIT +0.12  XFC", each part only while on (rad_split, rad_rit_text(), rad_xfc); empty when all are off |
 | `dsp.own` | "DSP own 21D" / "DSP ICOM" (state: our IF-DSP loaded) |
+| `agc.v`, `pamp.v`, `span.v`, `view.v` | 20261222v95, SCOPE's value chips: "AGC F" / "AGC M" / "AGC S" / "AGC off"; "P.AMP1" / "P.AMP2" / "ATT" / "P1 ATT", off = "P.AMP" dimmed (state: either on); "48k" / "100k" / "1M"; "2D" / "3D" |
+| `meter.line` | 20261222v95, METER's bottom line: transmitting = "Po 5.0W   SWR 1.3   ALC 30%   Id 1.45A   Vd 13.8V", else the message line (state 1, accent) or SPLIT / RIT / XFC / RDS |
 | `knob` | the AF/RF-SQL knob: what it sets and the value ("AF 22", "RF 255", "SQL 0"); lit for 3 s after a turn or push (replaces ">AF") |
 | `pop.name`, `pop.value`, `pop.level` | the knob popup (POPUP.LAY): "VOLUME" / "RF GAIN" / "SQUELCH" / "PBT SHIFT" / "PBT WIDTH", the value, its level per mille. Shown over the screen while a knob turns, gone 1.8 s after the last change; the screen under it is untouched (an overlay buffer) |
 
@@ -129,6 +133,8 @@ screen MAIN                                   (optional; the file name decides t
 | `vfo.swap`, `vfo.copy`, `step.next`, `step.prev` | VFO A/B, A=B, tuning step |
 | `scope`, `scope.3d`, `span.next`, `ref.next` | home <-> SCOPE screen (starts the panorama), 2D <-> 3D, span, reference |
 | `meter.next`, `meter.style`, `meter.sel:N` | next meter, BAR <-> NEEDLE, meter N (0 S, 1 Po, 2 SWR, 3 ALC, 4 COMP, 5 Id, 6 Vd) |
+| `meter.peak` | 20261222v95: the METER screen's peak-hold ghost needle on / off (not stored) |
+| `home.next` | MAIN -> ANALOG -> DUAL -> METER -> MAIN (no built-in layout binds it; MENU > Display > Home screen is the choice) |
 | `band.go:N`, `band.next`, `band.prev`, `band.stack` | bands (a tile's `band.go` takes its own band) |
 | `entry.digit:N`, `entry.dot`, `entry.del`, `entry.clr`, `entry.unit:HZ`, `entry.enter`, `freq.entry` | frequency entry (`entry.unit:1000000` = MHz, `:1000` = kHz, enter = MHz) |
 | `menu.prev`, `menu.next`, `xvtr.prev`, `xvtr.next`, `theme.next`, `home.next`, `radio` | pages, profiles, theme, home screen, receiver on/off |
@@ -215,7 +221,7 @@ Every setting can be changed on the screen; RADIO.CFG is only the storage (and a
 
 - `ui list` | `reload` | `check <file>` | `export` | `screen <NAME>` | `theme <NAME>` | `home MAIN|ANALOG|DUAL` | `set sd|builtin`
 - MENU: Theme, Home screen, Layout set (SD card first / built-in only).
-- RADIO.CFG keys: `theme=day|night|phosphor|amber` (`night=1` still works), `home=main|analog|dual`, `uiset=sd|builtin`,
+- RADIO.CFG keys: `theme=day|night|phosphor|amber` (`night=1` still works), `home=main|analog|dual|meter` (20261222v95: meter), `uiset=sd|builtin`,
   `scope3d=0|1`.
 
 ## Example: a minimal home screen

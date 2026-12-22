@@ -107,3 +107,28 @@ The same rules applied to the screens that came with the decoder and transverter
 - **XVTR** (the profile with IF / RF / TX delay, 8 rows): the common header (title at x 8, the profile 11 px dim right), rows of 24 px from
   y 28 (fields: rounded, line ring), the key row y 226..270.
 - **BAND** with the transverter tiles: unchanged (a sheet, already the model).
+
+## 6. SCOPE in the home screen's style; the METER screen (20261222v95)
+
+Owner, 2026-12-22, with a photo of SCOPE in 3D on v93: "this screen is inconsistent with the main one, a lot of data at the top (filters, AGC
+...) - match it". And: "one more screen without the waterfall, with a beautiful analog moving-needle S-meter, like the IC-7610's".
+
+**Decision: SCOPE stays, restyled (not merged into home).** Home screen B already has the 3D waterfall; what SCOPE adds is the scope's controls
+(span, 2D / 3D, REF, the history speed) and the 2D spectrum. The owner removed span and line rate from home on 2026-12-18, so merging them in would
+undo that decision, and the physical M.SCOPE key needs a screen to open. SCOPE is now home's header plus the scope's controls:
+- the header is MAIN's, pixel for pixel (a test compares y 0..75 of both): status row (UTC, supply, RF power, battery), the 1 Hz frequency in
+  groups (amber MHz = BAND sheet, hold = direct entry), the mode and filter value chips. Gone: the status text "USB-D FIL1 3.0k AGC-F P.AMP- MUTE
+  0.4V lin -- [TX]", the VFO tag, the second mode label, the bar meter, the TX tag in the header (home has none) and MUTE (home has no MUTE
+  in the header; its message line says it). The TX KEY stays as a control (62 x 44, left of the chips): it is the touch path to TUNE (held
+  1 s), red while transmitting;
+- the S-meter as home's (the value over a short bar, hold = the next meter) and four value chips 64 x 44: AGC (tap = next, hold = off),
+  P.AMP / ATT (tap = P.AMP, hold = ATT; off = "P.AMP" dimmed), span (tap = next, hold = the history speed), 2D / 3D (hold = REF);
+- home's message row (SPLIT / RIT / XFC / RDS left, the message right), the panorama y 139..258 (2D: 64 px spectrum; 3D: the surface over the
+  waterfall), home's five scale labels;
+- no key row: BAND = the amber digits, MODE / FILTER = the chips, MAIN = M.SCOPE or EXIT (the physical keys are below the screen).
+
+**METER** (new, `ui/METER.LAY`, `app/ameter.c`): home's header over an analog meter of our own design - a back-lit ivory face with a warm
+glow (DAY; NIGHT / PHOSPHOR / AMBER: a dark face in the theme's hue), the scales S (S1..S9, +10..+60 dB, red above S9), Po 0..10 W, SWR 1..inf
+(red from 3) and the ALC zone, a thin needle with a shadow, a peak-hold ghost needle, the value top left, the meter's name top right; the bottom
+line shows Po / SWR / ALC / Id / Vd while transmitting, else home's message line. Reached by the MODE sheet's METER tile, MENU > Display >
+Home screen (METER) and `home.next`. Details: docs/UI_DESIGN.md section 2b.

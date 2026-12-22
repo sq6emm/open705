@@ -1,32 +1,35 @@
-# S1 Scope first - docs/ui_ref/ScopeMain.dc.html halved: one line VFO + frequency, a thin meter, a tall scope
-# 20261218 (UI consistency, docs/UI_CONSISTENCY.md): the status row 11 px on the 8 px margins (x 8..472), rule at y 22; the scope to
-# y 222; the key row y 226..270 (44 px chips, 5 columns x 8 / 102 / 196 / 290 / 384, 88 wide) - as every screen
+# S1 Scope first: the big panorama (M.SCOPE key; M.SCOPE again or EXIT = home)
+# 20261222v95 (owner 2026-12-22: "this screen is inconsistent with the main one, a lot of data at the top"): the home screen's header -
+# the same status row, the 1 Hz frequency in groups (amber MHz = BAND sheet), the mode and filter value chips - instead of the dense
+# status text and the VFO / mode labels; the S-meter as home's (value over a short bar); the scope's own controls as value chips
+# (AGC, P.AMP / ATT, span, 2D / 3D); no key row (the physical keys are below the screen: MENU, M.SCOPE = home, EXIT = home)
 screen SCOPE
-label  mode   8   0  46 22 bind=mode tap=sheet:MODE font=small
-label  fil    56  0  60 22 bind=filter fg=dim tap=fil.next hold=fil.prev font=small
-label  agc    118 0  42 22 bind=agc fg=dim tap=agc.next hold=agc.off font=small
-label  pamp   162 0  62 22 bind=pamp fg=dim on=pre tap=pre hold=att font=small
-label  flags  226 0  52 22 bind=flags on=mute tap=nb hold=nr font=small
-label  vin    280 0  36 22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
-label  iin    318 0  58 22 bind=iin fg=dim align=r tap=meter.sel:8 font=small
-label  utc    378 0  48 22 bind=utc fg=dim align=r font=small
-# v12: the TX key (tap = transmit in the receiver's mode / back to receive, hold = TUNE); red while transmitting
-label  tx     428 0  44 22 bind=tx tap=tx hold=tune font=small
-sep    s1     0   22 480 1
-vfotag vfo    8   25 46 18 bind=vfo tap=vfo.swap hold=vfo.copy
-label  md     58  25 60 18 bind=mode font=small
-freq   f      120 23 352 24 bind=freq.main font=dig_m align=r hold=freq.entry
-meter  m      8   48 464 16
-sep    s2     0   64 480 1
-label  lo     8   65 90 15 bind=scope.lo fg=dim font=small
-label  hdr    98  65 284 15 bind=scope.hdr fg=dim align=c font=small
-label  hi     382 65 90 15 bind=scope.hi fg=dim align=r font=small
-scope  sc     0   80 480 142 spec=64
-# 20261216v04 (owner): no MENU key (the physical MENU key is just below); five keys over the width. MAIN (tap = back home,
-# hold = scope.3d) stays: the screen's own way to the 3D view
-key    k2     8   226 88 44 text=BAND tap=screen:BAND hold=band.stack
-# (owner 2026-12-18) the MODE key shows the mode in use and opens the MODE sheet (as everywhere)
-key    k3     102 226 88 44 text= bind=mode tap=sheet:MODE
-key    k4     196 226 88 44 text=FILTER tap=fil.next hold=fil.prev
-key    k5     290 226 88 44 text=SPAN tap=span.next hold=scope.speed style=ctx
-key    k6     384 226 88 44 text=MAIN tap=scope hold=scope.3d
+# status row (11 px, dim): as MAIN
+label  utc    4   0   90  22 bind=utc fg=dim font=small
+label  vin    250 0   70  22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  txpwr  322 0   60  22 bind=txpwr fg=dim align=r font=small
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+# the frequency and the two value chips: as MAIN
+freq   f      8   22  324 52 bind=freq.main style=groups tap=sheet:BAND hold=freq.entry
+key    mode   336 26  64  44 text= bind=mode bg=sel bd=none style=chip tap=sheet:MODE
+key    fil    404 26  64  44 text= bind=filter.w bg=sel bd=none style=chip tap=sheet:FILTER
+# the S-meter as MAIN's (S units over a short bar; hold = the next meter); the scope's value chips on the same row (64 x 44, 6 px gaps,
+# to x 472): AGC (tap = next, hold = off), P.AMP (tap = P.AMP, hold = ATT), span (tap = next, hold = the history speed), 2D / 3D (hold = REF)
+meter  m      8   78  120 48 style=stack hold=meter.next
+# the TX key (v12; kept as a control, not a header tag: home has no TX tag, but SCOPE's key is the touch path to TUNE - held 1 s):
+# tap = transmit in the receiver's mode / back to receive, hold = TUNE; red while transmitting, dim while TX is not enabled
+label  tx     130 80  62  44 bind=tx tap=tx hold=tune font=label
+key    agc    198 80  64  44 text= bind=agc.v bg=sel bd=none style=chip tap=agc.next hold=agc.off
+key    pamp   268 80  64  44 text= bind=pamp.v on=pamp bg=sel bd=none style=chip tap=pre hold=att
+key    span   338 80  64  44 text= bind=span.v bg=sel bd=none style=chip tap=span.next hold=scope.speed
+key    view   408 80  64  44 text= bind=view.v bg=sel bd=none style=chip tap=scope.3d hold=ref.next
+# the message line and SPLIT / RIT / XFC / RDS: home's two rows on one (left: the indicator, right: the message)
+label  vfo    8   126 200 13 bind=rds:0 fg=accent font=small
+label  msg    208 126 264 13 bind=rds:1 fg=accent align=r font=small
+# the panorama (2D spectrum + waterfall, or the 3D surface over the waterfall: the 2D / 3D chip) and its scale (as MAIN's)
+scope  sc     0   139 480 119 spec=64
+label  t0     2   258 90  14 bind=scope.tick:0 fg=dim font=small
+label  t1     75  258 90  14 bind=scope.tick:1 fg=dim align=c font=small
+label  t2     195 258 90  14 bind=scope.tick:2 fg=accent align=c font=small
+label  t3     315 258 90  14 bind=scope.tick:3 fg=dim align=c font=small
+label  t4     388 258 90  14 bind=scope.tick:4 fg=dim align=r font=small

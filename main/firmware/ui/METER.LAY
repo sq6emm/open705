@@ -1,0 +1,15 @@
+# METER (20261222v95, owner 2026-12-22: "one more screen without the waterfall, with a beautiful analog moving-needle S-meter"):
+# the home screen's header (status row, the 1 Hz frequency, the mode and filter chips) over an analog meter of our own design
+# (app/ameter.c: S / Po / SWR / ALC scales, needle ballistics, a peak-hold ghost needle). Reached from the MODE sheet (tile METER), the
+# home-screen cycle and MENU > Display > Home screen. Tap on the meter = the next meter, hold = the peak needle on / off.
+screen METER
+label  utc    4   0   90  22 bind=utc fg=dim font=small
+label  vin    250 0   70  22 bind=vin fg=dim align=r tap=meter.sel:6 font=small
+label  txpwr  322 0   60  22 bind=txpwr fg=dim align=r font=small
+label  batt   384 0   88  22 bind=batt fg=dim align=r font=small
+freq   f      8   22  324 52 bind=freq.main style=groups tap=sheet:BAND hold=freq.entry
+key    mode   336 26  64  44 text= bind=mode bg=sel bd=none style=chip tap=sheet:MODE
+key    fil    404 26  64  44 text= bind=filter.w bg=sel bd=none style=chip tap=sheet:FILTER
+ameter m      8   78  464 174
+# the bottom line: transmitting = Po, SWR, ALC, Id, Vd; receiving = home's message line (SPLIT / RIT / XFC / RDS when there is none)
+label  line   8   254 464 18 bind=meter.line align=c font=small
