@@ -1,5 +1,40 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# Release v0.7 prepared: fw 20261222v93 + bootloader 0.7 + sub-CPU 2.12, EU + JA (2026-12-22, not tagged)
+
+- **Owner request 2026-12-22:** "wgraj v93 i zrób release v0.7" (v93 was already on the radio).
+- **release.conf:** TAG v0.7, FW / REL 20261222v93 (source id 2b0668fa4b37 = the build on the owner's radio, from fb0ce54), BL_IMAGE / SUB_IMAGE /
+  SUB_VERSION as v0.6 (bootloader 0.7 cacc77cd0dfa, sub 2.12 crc 4d641c8f); v0.6's definition and sums kept as a comment. Installer source id
+  b3022a7c9366 (v0.6: 48092ab5c0ce; the id hashes the bundle inputs, the firmware .FWM among them).
+- **Build (the CI way):** `ICOM_REF=/none ci/build.sh release` with DK_IMAGE = a fresh `docker build --no-cache` of ci/Dockerfile (o705-ci-v07:1).
+  Build 1 (agent worktree of fb0ce54 + the new release.conf, empty sums): NEW, recorded. Builds 2 and 3 in two fresh `git worktree`s of fb0ce54 +
+  the release.conf: all six REPRODUCED, and every file of the release folder identical to build 1. EU A b2d48693.., B 8c4e76bc.., B_BL 35aa47e0..;
+  JA A f4942762.., B ceefc184.., B_BL 965e2db2.. (full sums in release.conf). out/fw/OPEN705_20261222v93.FWM md5 612918eb0db988ef5f090a6fe6807da0
+  = the radio's image; the decoded FWMAIN part of all four package-B files (EU, JA, both WITH_BL07) is byte-identical to it.
+- **Suites:** rel-policy 663/663; rel-regions 10/10 (3 skipped: no 705J140 / 705J141 in inputs/); rel-twostep 22/22 (product fw 20261222v93
+  2b0668fa4b37 in flash at guest 44 s); rel-check 27/27 with inputs/705E140.dat present. ICOM-data scan: firmware-main 1548 B (= the limit, the
+  same count and tables as v0.6), sub-CPU 224 of 256 B, bootloader / installers / notice / package A header 0.
+- **Rehearsal on a private QEMU instance** (container open705-reh07-emu = /qm/live_view.py, state dir /data/claude/open705-reh-v07/state, port
+  127.0.0.1:18299; qemu705-live :8099 and the real radio not touched), logs, screens and driver scripts in out/rehearsal_v07/:
+  - r1: stock ICOM 1.41 (the v0.5 rehearsal's flash written by ICOM's updater + the stock sub flash) -> sdcard/ content on the card -> MENU > SET >
+    SD Card > Firmware Update, OPEN705_20261222v93_EU, hold YES -> step 1 -> step 2 (sub-CPU 120E00101E00 -> O705D1212D01 crc 4d641c8f, 70 blocks;
+    firmware-main 40 blocks, SHA-256 verified; recovery.dat retired) -> fw v93 prompt 57 s after YES. Flash 0..0xEFFFF = the release's bootloader,
+    0x100000.. = the radio's .FWM; sub flash = the v0.6 rehearsal's (same sub image).
+  - r3: Restore ICOM (705E141.dat as recovery.dat, bootloader menu 3: dry run 85 of 256 blocks, then YES): flash = 705E141 end state, 0 of 256
+    blocks differ; ICOM re-flashed its sub-CPU firmware (sub flash md5 2aaab4ad.. = stock). recovery.dat was gone from the card afterwards.
+  - r2: v0.6 (the v0.6 release folder, sums = release.conf v0.6) from that stock state through ICOM's updater -> fw 20261222v92 (prompt 51 s after YES).
+  - r4: update v0.6 -> v0.7. With the radio off, block S of both settings copies (0xF400..0xFBFF of set1 / set3) = what v92 stored in the v0.6
+    rehearsal (the owner's v91 text migrated to 669 B compact + v92's hot ring); v92 then: 10 slots, rstate 70.2 MHz USB-D, 14 band stacks; API
+    SETTINGS_GET of the 125 keys of eepcfg_keys.h + region (USB-B, read only) saved. Package B as recovery.dat, bootloader menu 2 (32 blocks) then 1:
+    sub-CPU decision 0 (already installed), firmware-main 32 blocks written + 8 identical, SHA-256 verified -> fw v93. First start: no commit, block S
+    of both copies byte-identical to v92's, the 125 keys identical, `region=1` (v92: empty), `tx class` 146.5 / 147.0 MHz = 1 (outside), 70.2 MHz = 0
+    (4m); rstate and 10 slots kept; `reboot`: the same, block S still unchanged. The emulator's v92 refused `freq` ("the radio is off"), so no tune
+    was made before the update.
+- **Docs:** docs/releases/v0.7.md (changes since v0.6: band plan MENU > Receiver > Band plan, default R1, warnings only, the README table; English-only
+  messages and the new R1 wording; the transmit limits: fixed 37.000-49.999 and 200-390 MHz no TX, 60-69.99 MHz cap; off by default, switchable in
+  MENU: airband TX 108-137 MHz and PMR446 TX with 0.5 W cap + warning; R2 / R3 edges checked against FCC / IARU secondary sources, not the ITU RR
+  text). docs/TESTER_README.txt for v93 (copied into the zip by ci/build.sh; not covered by the package sums). README not changed.
+
 # Release v0.6 prepared: fw 20261222v92 + bootloader 0.7 + sub-CPU 2.12, EU + JA (2026-12-22, not tagged)
 
 - **release.conf:** TAG v0.6, FW / REL 20261222v92 (source id 2c5ccf484e41), BL_IMAGE / SUB_IMAGE / SUB_VERSION as v0.5 (bootloader 0.7
