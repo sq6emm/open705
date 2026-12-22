@@ -268,13 +268,22 @@ class HostPort:
         while self.h.poll_in(): pass
         d = bytes(self.h.rxbuf[:n]); del self.h.rxbuf[:n]
         return d
-    def write(self, b): self.h.write(self.mangle(bytes(b)) if self.mangle else bytes(b))
+    def write(self, b):
+        """as Host.write, but a PC's host controller retries a NAKed OUT packet for as long as it takes: while the firmware waits for a busy
+        card (up to 250 ms / 500 ms) nobody polls USB - Host.write's default NAK budget (3M instructions) would call that a dead device"""
+        data = self.mangle(bytes(b)) if self.mangle else bytes(b)
+        for i in range(0, len(data), 64):
+            pkt = data[i:i + 64]
+            def tx():
+                self.h.poll_in()
+                return self.h.u.bus_out(1, pkt)
+            self.h.wait(tx, "bulk OUT", insns=2_000_000_000)
 
 
 @test
 def t_sd_put():
     """20261221v89 `sd put2` (rtcore/sdput.c) driven by tools/svcfile.py put: 1.5 MiB + 7 bytes to \\OPEN705\\MAPS\\MAP.PAK on a card (512-byte
-    clusters - the file on the card is the data (SHA-256 verified by the radio), allocated in one piece, the FAT consistent (fsck); the main
+    clusters - the file on the card is the data (SHA-256 verified by the radio), the FAT consistent (fsck); the main
     loop kept running during the transfer (rt_passes); one frame damaged on the way (a byte flipped) -> one 'N', the frame resent, still
     verified; a wrong SHA-256 -> ERR and the file removed; `sd ls`, `sd info`, `sd del`; the WLAN-only refusal is not reachable here.
     Prints the emulated throughput (the USB model moves packets as fast as the firmware takes them: the CPU / card side only)."""
@@ -289,7 +298,7 @@ def t_sd_put():
     res["put"] = l.put(data, "\\OPEN705\\MAPS\\MAP.PAK")
     dt = s.m.t() - t0; passes = s.u32("rt_passes") - p0
     res["emulated_kBps"] = round(len(data) / 1000.0 / dt) if dt else None
-    ok(res["put"].startswith("OK %d bytes, sha256 verified" % len(data)) and "contiguous" in res["put"], "put: %r" % res["put"], bad)
+    ok(res["put"].startswith("OK %d bytes, sha256 verified" % len(data)), "put: %r" % res["put"], bad)
     ok(testlib.sd_read(s.card.img, "OPEN705/MAPS/MAP.PAK") == data, "the file on the card differs", bad)
     ok(passes > 20, "main loop passes during the transfer: %d" % passes, bad)
     # a damaged frame: the third one gets a flipped byte -> 'N', resent from the radio's `next`
@@ -319,6 +328,32 @@ def t_sd_put():
     clean(s, bad)
     res["note"] = "emulated %s kB/s over %d main-loop passes (%.2f s guest)" % (res["emulated_kBps"], passes, dt)
     print("INFO fw-console/sd_put: %s" % res["note"])
+    return dict(passed=not bad, bad=bad, res={k: (v[-300:] if isinstance(v, str) else v) for k, v in res.items()})
+
+
+@test
+def t_sd_put_busy():
+    """20261221v90 (radio, v89: a watchdog reset during a 32 MiB `sd put2`, no feed for 87 ms, PCs in ms_now - an SDHI wait polling the
+    time): a card that stays busy 200 ms after every 4th write command (the SD spec allows 250 ms / 500 ms) -> the upload completes and
+    is verified, NO watchdog reset (sdhi.c waits feed the watchdog in the firmware build), the file on the card is the data, fsck clean;
+    one more single 300 ms busy during a FAT update (f_close) too"""
+    import random as _r
+    from svcfile import Link
+    card = tb.rig.SDCard(testlib.mk_sd({"OPEN705/X.TXT": b"x"}, size_mb=64))
+    card.busy_s = 0.2; card.busy_every = 4
+    s = rxrig.session(card=card); bad = []; res = {}
+    connect(s)
+    data = _r.Random(9).randbytes(1024 * 1024 + 3)
+    try: res["put"] = Link(HostPort(s.h), timeout=600).put(data, "/OPEN705/BUSY.BIN")
+    except Exception as e: res["put"] = "exception %s: %s" % (type(e).__name__, e)
+    ok(s.wdt_reset_at is None, "watchdog reset at %s during the upload (busy card)" % s.wdt_reset_at, bad)
+    ok(str(res["put"]).startswith("OK %d bytes, sha256 verified" % len(data)), "put: %r" % res["put"], bad)
+    ok(testlib.sd_read(s.card.img, "OPEN705/BUSY.BIN") == data, "the file on the card differs", bad)
+    ok(card.mb_writes >= 8, "write commands %d: the busy model was not exercised" % card.mb_writes, bad)
+    fs = testlib.sd_fsck(s.card.img)
+    ok(fs[0] == 0, "fsck: %s" % (fs,), bad)
+    clean(s, bad)
+    res["writes"] = card.mb_writes
     return dict(passed=not bad, bad=bad, res={k: (v[-300:] if isinstance(v, str) else v) for k, v in res.items()})
 
 

@@ -72,7 +72,7 @@ CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -f
           -ffunction-sections -fdata-sections -Wall -Wextra -Wshadow -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
           -I. -Irtcore -Irtcore/drvenv -Iapp -Iapi -I../common -I../drivers -I../probes/dsp_common -I../probes/audio_common -I../bootloader/core/include -I../bootloader/core -I../bootloader/core/usb -I../probes/common -I../probes/panel -I../modules/include -I$(B) -I../../build/fonts_fw \
           -DFW_VERSION='"$(FW_VERSION)"' -DFW_BUILD_ID='"$(BUILD_ID)"' -DEEP_WRITE_ENABLE=$(EEP_WRITE_ENABLE) -DTX_BUILD=$(TX_BUILD) \
-          -DFF_USE_FASTSEEK=1 -DFF_USE_EXPAND=1 -DSDHI_FAST=1
+          -DFF_USE_FASTSEEK=1 -DSDHI_FAST=1
 all: boundary imgcheck $(B)/fw.bin $(B)/fw_full.bin vfpcheck sizecheck
 # static layer check (PRODUCT_FW_PLAN 2.4): app/ includes only api/ headers and its own, and uses no register macros
 boundary:

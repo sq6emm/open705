@@ -1,5 +1,20 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# Watchdog reset during `sd put2` fixed (2026-12-22, fw 20261221v90, RADIO TEST PENDING)
+
+- **Radio (v89, 15 GB card, 32 MiB put2 to \OPEN705\MAPTEST.BIN):** the radio reset during the upload: "watchdog reset (no feed)",
+  no feed for 87 ms, the PCs the tick interrupted all in ms_now / api_cycles / __aeabi_uidivmod = a loop polling the time.
+- **Cause:** the SDHI waits (sdhi.c wait_info1 / wait_info2 / wait_tran: up to 1..3 s, polling ms_now) never fed the watchdog. A card
+  stays busy after a write (programming, DAT0 low) up to 250 ms (SDHC) / 500 ms (SDXC); until v89 the firmware wrote almost nothing to
+  the card, so such a wait never got near the ~126 ms watchdog. Reproduced in the emulator: the Unicorn SD model now keeps a write busy
+  (card.busy_s / busy_every); with 200 ms every 4th write v89 reset already at boot (0.4 s, the \OPEN705\MAPS mkdir).
+- **Fix (firmware build only, SDHI_FAST):** every SD wait feeds the watchdog (as delay_ms / delay_us); the waits keep their own
+  time-outs, and wdt_feed still stops feeding when the 1 kHz tick stands (hang detector). The bootloader (no watchdog) compiles as before.
+  `sd put2` no longer calls f_expand (on a 15 GB card it scanned the FAT before READY2: seconds in one main-loop pass); clusters are
+  allocated while written (consecutive on a card with free space at its end; fast seek takes up to 127 fragments).
+- **Tests:** fw-console `sd_put_busy` (new: 1 MiB put2 with a 200 ms busy every 4th write: RED on v89 - watchdog reset; GREEN on v90),
+  `sd_put`, `sd_highspeed`; fw-aprs, fw-boot, fw-state.
+
 # SD card speed: fast seek, high-speed mode, streamed upload (2026-12-21, fw 20261221v89, RADIO TEST PENDING)
 
 - **Owner:** "optymalizacja predkosci zapisu i odczytu karty? sprawdz na schemacie co jest mozliwe? i zmaksymalizuj".
@@ -14,7 +29,7 @@
   search (16 KiB) and reopens the pack when it changes; sdhi.c `SDHI_FAST` (firmware build only): CMD6 high-speed switch + 32 MHz with a
   read check and a fall-back to 16 MHz, no CMD13 around reads; new `sd info | ls | del | put2` on the USB console (rtcore/sdput.c):
   streamed upload, 32 KiB frames with CRC-32 + offset, 128 KiB window, cumulative acks, go-back on 'N', SHA-256 of the whole file, the file
-  allocated contiguously (f_expand), run in 20 ms slices of the main loop (the radio keeps working). Bootloader image unchanged (the shared
+  clusters allocated while written (v90: no f_expand), run in 20 ms slices of the main loop (the radio keeps working). Bootloader image unchanged (the shared
   sdhi.c / ffconf.h changes are behind build flags; same bytes with the same build id).
 - **Host:** tools/svcfile.py put: `sd put2` when offered, else the bootloader's `sd put` (fallback, `--v1`); reads ask the port only for the
   bytes still missing (fixes (1) for every bootloader too); prints kB/s.

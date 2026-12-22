@@ -47,6 +47,14 @@ int sd_ready, sd_err_step;
 #if SDHI_FAST                        /* (v89: product firmware only - the bootloader's image stays byte for byte what it was) */
 uint32_t sd_clk_khz;                 /* SD clock after sd_init: 16000 (default speed) or 32000 (high speed) */
 static void high_speed(void);
+/* v90 (radio, v89: a watchdog reset during a 32 MiB `sd put2` - no feed for 87 ms, PCs in ms_now): a card may stay busy (programming,
+ * DAT0 low) up to 250 ms (SDHC) / 500 ms (SDXC) after a write, and these waits poll for up to 1..3 s. The firmware's watchdog (~126 ms)
+ * is fed from inside every SD wait, as delay_ms / delay_us do (rtcore/plat.c); the waits stay bounded by their own time-outs, and
+ * wdt_feed itself stops feeding when the 1 kHz tick stands (the hang detector). The bootloader runs no watchdog: no feed there. */
+void wdt_feed(void);
+#define SD_FEED() wdt_feed()
+#else
+#define SD_FEED() ((void)0)
 #endif
 static int sd_hw_on;                 /* SDHI module clock on: the registers may be read */
 uint32_t sd_err_info;
@@ -83,6 +91,7 @@ static int wait_info1(uint16_t bit, uint32_t ms)
         if (SD_INFO2 & I2_ERR) return -1;
         if (SD_INFO1 & bit) { SD_INFO1 = (uint16_t)~bit; return 0; }
         if (ms_now() - t0 > ms || !cap--) return -2;
+        if (!(cap & 0xFFu)) SD_FEED();
     }
 }
 static int wait_info2(uint16_t bit, uint32_t ms)
@@ -93,6 +102,7 @@ static int wait_info2(uint16_t bit, uint32_t ms)
         if (s & I2_ERR) return -1;
         if (s & bit) { SD_INFO2 = (uint16_t)~bit; return 0; }
         if (ms_now() - t0 > ms || !cap--) return -2;
+        if (!(cap & 0xFFu)) SD_FEED();
     }
 }
 static void clear_err(void) { uint16_t e = SD_INFO2 & I2_ERR; SD_INFO2 = (uint16_t)~e; }
@@ -123,6 +133,7 @@ static int wait_tran(void)
     for (;;) {
         if (cmd(0x000D, rca << 16, 100) == 0 && (SD_RESP32 & 0x1E00u) == 0x0800u) return 0;
         if (ms_now() - t0 > 2000) return -1;
+        SD_FEED();
     }
 }
 

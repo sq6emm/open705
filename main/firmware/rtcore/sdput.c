@@ -16,8 +16,9 @@
  *                         until the one at `next` arrives (one 'N' per episode)
  *   radio:  at size bytes: "OK <size> bytes, sha256 verified" (or "ERR ..." - the file is removed), "=DONE", the prompt
  *   15 s without a byte: "ERR transfer aborted ...", the file is removed. The whole file is checked against the SHA-256 given.
- * The file is allocated contiguously first when the card has room in one piece (f_expand): no FAT update while the data is written, and the
- * map's fast-seek table (rtcore/sd.c) is one fragment. A put is refused while transmitting, from the WLAN console and while another runs. */
+ * v90: no f_expand any more (radio, v89: it scanned the FAT of a 15 GB card before READY2 - a main-loop stall of seconds; clusters are
+ * allocated while written, consecutive on a card with free space at its end; the map's fast-seek table, rtcore/sd.c, takes up to 127
+ * fragments). A put is refused while transmitting, from the WLAN console and while another runs. */
 #include "rt.h"
 #include "tx.h"
 #include "fatfs/ff.h"
@@ -37,7 +38,7 @@ void sd_file_changed(void);                 /* rtcore/sd.c: the next size query 
 #define SP_IDLE_MS  15000u
 
 static struct {
-    int on, nak, contig;
+    int on, nak;
     FIL f;
     char path[80];
     uint32_t size, next, t_last, t_start, frames, naks, t_nak;
@@ -80,8 +81,8 @@ static void finish(const char *err)
     } else {
         uint32_t ms = sdput_ms ? sdput_ms : 1;
         snprintf_(t, sizeof t, "OK %u bytes, sha256 verified (%u ms, %u kB/s, %u frames, %u resent%s)", P.size, ms, (uint32_t)((uint64_t)P.size / ms),
-                  P.frames, P.naks, P.contig ? ", contiguous" : "");
-        log_printf("sd put: %s %u bytes in %u ms (%u kB/s), %s", P.path, P.size, ms, (uint32_t)((uint64_t)P.size / ms), P.contig ? "contiguous" : "fragmented allocation");
+                  P.frames, P.naks, "");
+        log_printf("sd put: %s %u bytes in %u ms (%u kB/s)", P.path, P.size, ms, (uint32_t)((uint64_t)P.size / ms));
     }
     P.on = 0;
     sd_file_close(); sd_file_changed();
@@ -198,7 +199,6 @@ int sdput_console(const char *a, int usb, char *o, int cap)
     }
     if (streq(cmd, "put2")) {
         uint32_t size;
-        FRESULT r;
         arg(&a, p, sizeof p); arg(&a, sz, sizeof sz); arg(&a, hx, sizeof hx); fix(p);
         if (!usb) { snprintf_(o, cap, "ERR sd put2 works on the USB console only"); return 0; }
         if (P.on) { snprintf_(o, cap, "ERR a put is running"); return 0; }
@@ -206,16 +206,12 @@ int sdput_console(const char *a, int usb, char *o, int cap)
         if (!p[0] || parse_u32(sz, &size) || !size || hex2bin(hx, P.want, 32)) { snprintf_(o, cap, "ERR sd put2 <path> <size> <sha256>"); return 0; }
         sd_file_close(); sd_file_changed();
         if (f_open(&P.f, p, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) { snprintf_(o, cap, "ERR cannot create %s", p); return 0; }
-        r = f_expand(&P.f, size, 1);        /* contiguous clusters, allocated now (no room in one piece: allocated while written) */
-        P.contig = r == FR_OK;
-        if (r != FR_OK) { f_close(&P.f); f_unlink(p); if (f_open(&P.f, p, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) { snprintf_(o, cap, "ERR cannot create %s", p); return 0; } }
-        else if (f_lseek(&P.f, 0) != FR_OK) { f_close(&P.f); f_unlink(p); snprintf_(o, cap, "ERR seek"); return 0; }
         for (int i = 0; ; i++) { P.path[i] = p[i]; if (!p[i]) break; }
         P.size = size; P.next = 0; P.nak = 0; P.st = 0; P.frames = P.naks = 0;
         sha256_init(&P.sha);
         P.t_start = P.t_last = ms_now();
         P.on = 1;
-        log_printf("sd put: %s, %u bytes, %s", p, size, P.contig ? "allocated contiguously" : "no contiguous room: allocated while written");
+        log_printf("sd put: %s, %u bytes", p, size);
         snprintf_(o, cap, "READY2 %u %u", SP_CHUNK, SP_WINDOW);
         return 1;
     }

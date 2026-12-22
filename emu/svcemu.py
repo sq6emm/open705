@@ -76,6 +76,9 @@ class SDCard:
         self.hs = False                 # (v89) CMD6 SWITCH_FUNC answered, high-speed function offered (False: CMD6 times out, as before)
         self.hs_bad = False             # (v89) high speed accepted, but reads at SD_CLK = P1/2 (SD_CLK_CTRL DIV 0) come back corrupted
         self.hs_on = False              # (v89) the card was switched to high speed
+        self.busy_s = 0.0               # (v90) every busy_every-th write command: the card stays busy (programming) this long - real cards take
+        self.busy_every = 1             #       up to 250 ms (SDHC) / 500 ms (SDXC) now and then (SD spec write timeout)
+        self.mb_writes = 0
 
     def csd(self):
         c_size = len(self.img) // (512 * 1024) - 1
@@ -96,6 +99,7 @@ class SDHI:
         self.wr = None          # (lba, nblocks, buffer)
         self.blocks_left = 0
         self.bre_wait = 0
+        self.acc_at = None               # (v90) emulated time when a write's busy ends (card.busy_s)
         self.cmdlog = []
 
     def eject(self):
@@ -112,7 +116,9 @@ class SDHI:
 
     def read(self, a, size):
         o = a - self.BASE
-        if o == 0x1C: return self.info1
+        if o == 0x1C:
+            if self.acc_at is not None and self.m.t() >= self.acc_at: self.acc_at = None; self.info1 |= 4
+            return self.info1
         if o == 0x1E:
             if self.bre_wait > 0:
                 self.bre_wait -= 1
@@ -150,7 +156,9 @@ class SDHI:
             if len(buf) % 512 == 0:
                 if len(buf) >= n * 512:
                     self.card.img[lba * 512:lba * 512 + len(buf)] = buf
-                    self.card.writes += n; self.wr = None; self.info1 |= 4
+                    self.card.writes += n; self.wr = None; self.card.mb_writes += 1
+                    if self.card.busy_s and self.card.mb_writes % self.card.busy_every == 0: self.acc_at = self.m.t() + self.card.busy_s   # (v90) the card programs: DAT0 busy, access end later
+                    else: self.info1 |= 4
                 else: self.info2 |= 0x200
             return
         self.r[o] = v
