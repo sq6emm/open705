@@ -15,23 +15,28 @@
 - **Tests:** fw-console `sd_put_busy` (new: 1 MiB put2 with a 200 ms busy every 4th write: RED on v89 - watchdog reset; GREEN on v90),
   `sd_put`, `sd_highspeed`; fw-aprs, fw-boot, fw-state.
 
-# Sub-CPU image from main embedded in the diagnostics: release sub image (2026-12-22, diag 0.8 09e53cb40193)
+# Sub-CPU image from main embedded in the diagnostics: release sub image (2026-12-22, diag 0.8 4278029975c9)
 
 - main/diag/sub_diag_image.bin is again the sub/ build of this tree (tools/sync_sub_image.sh --update; sub-image-sync 12/12): it
   carries de61881's sub diag.c change (FD 12 PLL_OFF also clears the R0 shadow). The v0.5 pin of the old image is dropped: the v0.5
   release definition is being redone.
 - Sub image sub/out/open705_sub_diag.bin md5 a2e502a6a9be3769704e3a905e7c0618, crc32 (0x2000-0xffef, as `subflash check`) 4d641c8f.
   The radio runs crc 81ce9749 (built from 5cd7eb1).
-- Diagnostics for the radio (DIAG_SHIP=1 scripts/build_diag.sh, no ICOM code): diag 0.8 09e53cb40193, out/open705_diag_ship.fwm md5
-  4ebdb77d490f6c47885e6b616152a1cd = out/fw/DIAG_subrel_09e53cb40193.FWM in the main checkout.
-- Suites: sub-image-sync 12/12, diag-subdiag, sub boot/stub/diagfw/operate/stock_compare/subprog/update_cycle/tools/safety (with
-  SUB_STOCK_BIN, SUB_DEC_DIR) - results in the commit message.
-- Rehearsal on :8099 (out/rehearsal_subrel/ in the main checkout): fwinstall DIAG -> `subflash check` installed 81ce9749, embedded
-  4d641c8f; `subflash diag REPLACE-SUB-FIRMWARE` SUBPROG_OK, 70 blocks, 224 verified, 0 retries, 23 s, boot block crc32 0f92c1c0 before
-  and after (unchanged); `subflash check` installed 4d641c8f = embedded; fwinstall OPEN705_20261221v89.FWM (md5
-  11f3e08e6a4b089852fa9a9863a2c02b) -> `ver` fw 20261221v89 d8e59afbd502. (`status` rx FAILED: FPGA CONF_DONE low on :8099 - the same
-  as in out/rehearsal_subprime/, an emulator limit.) The emulator now runs v89 with sub crc 4d641c8f.
-- RADIO: not done here. Install = this DIAG, `subflash diag REPLACE-SUB-FIRMWARE`, `subflash check` (4d641c8f), then fw v89.
+- Diagnostics for the radio (DIAG_SHIP=1 scripts/build_diag.sh, no ICOM code) on 2b63105: diag 0.8 4278029975c9, md5
+  e62a0f71ccf1881a0a87723dc7d30204 = out/fw/DIAG_subrel_4278029975c9.FWM in the main checkout. (On c9b1732 the same image gave
+  diag 09e53cb40193, md5 4ebdb77d490f6c47885e6b616152a1cd, DIAG_subrel_09e53cb40193.FWM: v90's sdhi.c / ffconf.h are in the build id.)
+- Suites (on c9b1732, the same sub image): sub-image-sync 12/12, diag-subdiag 13/13, sub boot 10, stub 9, diagfw 44, operate 51,
+  stock_compare 1, subprog 19, update_cycle 16, tools 2, safety 12 - all OK (SUB_STOCK_BIN, SUB_DEC_DIR, inputs/705E140.dat).
+- Rehearsal on :8099 (out/rehearsal_subrel/ in the main checkout; first pass with DIAG 09e53cb40193 + v89 in v89_diag09e53cb40193/):
+  fwinstall DIAG -> `subflash check` installed 81ce9749, embedded 4d641c8f; `subflash diag REPLACE-SUB-FIRMWARE` SUBPROG_OK, 70 blocks,
+  224 verified, 0 retries, 23 s, boot block crc32 0f92c1c0 before and after (unchanged); `subflash check` installed 4d641c8f =
+  embedded. Second pass with DIAG 4278029975c9 the same; then fwinstall OPEN705_20261221v90.FWM (md5 fa178fda079f47734bf9b179f0d7f8c2)
+  -> `ver` fw 20261221v90 acbe5e0bf822. (`status` rx FAILED: FPGA CONF_DONE low on :8099 - as in out/rehearsal_subprime/, an emulator
+  limit.) The emulator now runs v90 with sub crc 4d641c8f.
+- FOUND (emulator, v89 and v90): after an SD eject + insert while the firmware runs, `sd info` still says 32000 kHz and every write
+  fails (`bootmenu`: CMD.TXT could not be written (FatFs 1)); a reset cures it. Looks like the re-mount does not redo the card init /
+  high-speed switch (SDHI_FAST). Not fixed here (rtcore/sd*.c / sdhi.c belong to another task). out/rehearsal_subrel/04_final_state.txt.
+- RADIO: not done here. Install = this DIAG, `subflash diag REPLACE-SUB-FIRMWARE`, `subflash check` (4d641c8f), then the product fw.
 
 # SD card speed: fast seek, high-speed mode, streamed upload (2026-12-21, fw 20261221v89, RADIO TEST PENDING)
 
