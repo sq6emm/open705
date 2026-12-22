@@ -53,7 +53,7 @@ class OpenSubTx(tt.TxSub):
         if self.hold: self.reason = why; self.b.event("sub hold dropped: reason %d" % why); self.drops = getattr(self, "drops", []) + [(round(self.b.t(), 4), why)]
         self.hold = False
     def handle(self, f):
-        if f[0] == 0xFD and f[1] in (0x01, 0x15): return ti.OpenSub2.handle(self, f)
+        if f[0] == 0xFD and f[1] in (0x01, 0x12, 0x15): return ti.OpenSub2.handle(self, f)   # (v88: FD 12 PLL_OFF before the first tune)
         if f[0] == 0xFD and f[1] in (0x30, 0x31, 0x22):
             self.fd_frames.append(f); a = unesc(f[2:-1]); c = f[1]
             self.tx_eval()
