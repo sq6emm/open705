@@ -1,5 +1,26 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# Release v0.5 redefined: fw 20261221v91 + bootloader 0.7 + sub-CPU 2.12, EU + JA (2026-12-22, prepared, not tagged)
+
+- **release.conf:** TAG v0.5, FW / REL 20261221v91 (source id c969ef911e7d; the .FWM md5 1a00f6a76fe207a4adbc19937effc7ea = the image
+  on the owner's radio), BL_IMAGE prebuilt/bootloader/OPEN705_BOOTLOADER_0.7_cacc77cd0dfa.bin, SUB_IMAGE main/diag/sub_diag_image.bin
+  (sub 2.12, crc 4d641c8f = on the radio), NIGHTLY_* unchanged. The first v0.5 definition (fw v85, sums 26b9b13) was never tagged
+  and is replaced. Installer source id 8174a6df3ada.
+- **Build (the CI way):** `ICOM_REF=/none ci/build.sh release` with DK_IMAGE = a fresh `docker build --no-cache` of ci/Dockerfile
+  (what the release workflow builds as svc705-tools:1 on the runner); the font rasterizer image rebuilt fresh from tools/fonttool
+  gives a byte-identical ui_fonts.h. First build: sums printed (NEW), recorded; second build after deleting out/ build/ sub/out/
+  dist/: all six REPRODUCED, and every file of the release folder identical. The build reads no git state, no date and no host
+  path (source ids hash file contents; the tree is mounted at /work), so the tagged CI checkout gives the same packages. The zip
+  itself is not byte-reproducible (file times); only the .dat sums are compared.
+  EU A 66ba315e.., B ca8f5b88.., B_BL 5785159b..; JA A 815abe75.., B 3f83466a.., B_BL 2a5e0853.. (full sums in release.conf).
+- **Suites:** rel-policy 663/663; rel-regions 8/8 (5 skipped: no ICOM files); rel-check 19/27 with ICOM_REF=/none and no inputs/
+  (the 8 failures all open inputs/705E140.dat or dump1.bin); with the ICOM reference files present 24/27: the same 3 as for v85 -
+  the ICOM-data scan finds 1548 B in firmware-main against the reviewed 1280 B (RE / public tables; owner review pending), the
+  packaging tests pass. rel-twostep 22/22 (QEMU: full, nofile, again; product fw 20261221v91 c969ef911e7d in flash at guest 42 s).
+- **Docs:** docs/releases/v0.5.md rewritten for v91 (everything since v0.4, two-step install, EU vs JA, map packs, known issues: SD
+  hot-swap fixed in v91, the hot-state ring has only 2 slots with a long settings text); docs/TESTER_README.txt for v91; README
+  features / reproducibility lines name v0.5.
+
 # SD card swapped while running: re-init and re-mount (2026-12-22, fw 20261221v91)
 
 - **:8099 rehearsal (v89 / v90):** card pulled and pushed in while the product firmware ran -> every write failed ("CMD.TXT could not be

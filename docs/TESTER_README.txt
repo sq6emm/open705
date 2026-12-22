@@ -1,4 +1,4 @@
-open705 20261221v85 (v0.5) - TEST RELEASE for an ICOM IC-705 running ICOM firmware 1.40 or 1.41
+open705 20261221v91 (v0.5) - TEST RELEASE for an ICOM IC-705 running ICOM firmware 1.40 or 1.41
 =====================================================================================
 
 What it is
@@ -30,15 +30,15 @@ Installing (about 4 minutes) - two files, one ICOM update
 ---------------------------------------------------------
 1. Copy the CONTENT of the folder  sdcard/  of this release to the card (Japanese radio: sdcard_JA/ - read README.txt
    first). That puts two files there:
-     recovery.dat                          in the card ROOT (= OPEN705_20261221v85_UPD.dat, the main package)
-     IC-705/OPEN705_20261221v85_EU.dat     in the folder IC-705 (where ICOM's updater looks)
+     recovery.dat                          in the card ROOT (= OPEN705_20261221v91_UPD.dat, the main package)
+     IC-705/OPEN705_20261221v91_EU.dat     in the folder IC-705 (where ICOM's updater looks)
    Replace an older recovery.dat if there is one.
 2. On the radio: MENU > SET > SD Card > Firmware Update.
    Two warning pages: scroll, YES. "Make a backup on the SD Card first?": as you like.
-   In the file list choose  OPEN705_20261221v85_EU , then HOLD the YES button on "Do you want to start updating?"
+   In the file list choose  OPEN705_20261221v91_EU , then HOLD the YES button on "Do you want to start updating?"
    (a short tap does nothing). ICOM's updater shows "Updating MAIN CPU firmware" and restarts.
 3. The radio then continues by itself, LED blinking fast = do NOT switch off:
-   - the small step-1 installer checks recovery.dat ("3 looking for package B", "found: release 20261221v85",
+   - the small step-1 installer checks recovery.dat ("3 looking for package B", "found: release 20261221v91",
      "STEP 1 DONE - restarting");
    - the bootloader installs recovery.dat;
    - the installer screen with steps 1-7 writes the open sub-CPU firmware (about 30 s) and the open705 firmware,
@@ -48,16 +48,25 @@ Installing (about 4 minutes) - two files, one ICOM update
    The installers' log is on the card:  \OPEN705\INSTALL.TXT .
 Tested on the emulator with ICOM 1.41's real updater (E: install, way back to ICOM, install without recovery.dat; J 1.40: install).
 
-New in 20261221v85 (v0.5)
+New in 20261221v91 (v0.5)
 -------------------------
 * Install from ICOM's firmware in two steps (above): the firmware outgrew what ICOM's updater writes in one go.
   Still two files and one ICOM update.
 * Bootloader 0.7: the USB console appears again after `bootmenu` without replugging the cable; one start screen from
   power-on until the receiver runs (the screen stays lit from the bootloader into the firmware).
-* A frequency set over CI-V or the console survives a restart (reboot / bootmenu); the operating state is stored
-  about a minute after the last change and at power-off (POWER key). A power loss without the POWER key keeps what
-  was stored last.
+* The operating state (frequency, mode, filter, MUTE, transverter band, PMR channel) survives power-off and every
+  restart (reboot / bootmenu). Frequency and mode are stored about 2 s after the last change, band stacks after about
+  a minute, and everything at power-off (POWER key). A power loss without the POWER key keeps what was stored last.
 * 4 m: a start on 50-70 MHz with the PLL not locking now restarts the PLL by itself (it stayed "HELD" before).
+* Field use on battery: LOW BATTERY warning and power-off on the pack alone (state saved first), HI VOLTAGE warning
+  for a DC supply above ICOM's window, TX power limit on battery.
+* SD card: faster (4-bit high speed, fast seek), streamed upload over USB (tools/svcfile.py put: about 455 kB/s
+  measured, a 1.06 GB map pack in 41 minutes); a card swapped while the radio runs is mounted again (until v90 it
+  needed a restart); long uploads no longer trigger a watchdog reset.
+* Many more receivers and decoders since v0.4: PMR446 (receive only), WFM with RDS, DATV (DVB-S), FreeDV, APRS /
+  D-PRS with an offline map, RTTY, NAVTEX, ACARS, PSK, SSTV, WEFAX, Olivia, Contestia, MFSK, DSC, POCSAG, AX.25,
+  JS8, JTTY, SELCAL, ALE, a CW skimmer. The full list is in the release notes on GitHub.
+* Known: with a long settings text only 2 EEPROM slots are left for the frequency / mode store (more wear on them).
 
 New in 20261218v24 (v0.4)
 -------------------------
@@ -76,9 +85,9 @@ New in 20261218v24 (v0.4)
 
 Updating from v0.4 (bootloader 0.6) or older
 ---------------------------------------------
-The update package (OPEN705_20261221v85_UPD.dat) refuses a radio on bootloader 0.6 or older before writing anything.
+The update package (OPEN705_20261221v91_UPD.dat) refuses a radio on bootloader 0.6 or older before writing anything.
 Either update the bootloader first with `blupdate` and OPEN705_BOOTLOADER_0.7_cacc77cd0dfa.bin (steps in README.txt),
-then install the update package; or install OPEN705_20261221v85_UPD_WITH_BL07.dat with the token file
+then install the update package; or install OPEN705_20261221v91_UPD_WITH_BL07.dat with the token file
 \OPEN705\ALLOW_BL.TXT on the card (see README.txt). Both rewrite the bootloader, of which there is one copy: DC supply +
 charged battery, and do not switch off while it is written. Installing from stock ICOM firmware (above) needs none of
 this.
@@ -136,8 +145,8 @@ Going back to ICOM's firmware (EU family)
    ICOM's own updater works as before.
 Shortcut instead of 2-3: hold POWER 10 s at power-on, release, press POWER again within 5 s.
 
-Files: sdcard/ (the card for the install from ICOM's firmware: recovery.dat + IC-705/OPEN705_20261221v85_EU.dat),
-OPEN705_20261221v85_EU.dat (step 1, for ICOM's updater), OPEN705_20261221v85_UPD.dat (step 2 = recovery.dat; alone it
+Files: sdcard/ (the card for the install from ICOM's firmware: recovery.dat + IC-705/OPEN705_20261221v91_EU.dat),
+OPEN705_20261221v91_EU.dat (step 1, for ICOM's updater), OPEN705_20261221v91_UPD.dat (step 2 = recovery.dat; alone it
 updates a radio that already runs open705 with bootloader 0.7: card root as recovery.dat, bootloader menu item 2), the
 same for Japanese radios (_JA, sdcard_JA/), MD5SUMS / SHA256SUMS, README.txt (technical details), NOTICE.txt,
 LICENSE-GPL-3.txt.
