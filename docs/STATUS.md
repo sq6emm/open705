@@ -1,5 +1,33 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# Settings text stored compactly: 10 hot ring slots instead of 2 (2026-12-22, fw 20261222v92, installed on the radio)
+
+- **Owner approval 2026-12-22:** shrink the settings text in block S so the v87 hot ring gets more slots; write only what differs from the
+  defaults, shorter keys. On the radio the text was 1652 bytes (7 of 8 pages): 2 slots.
+- **What changed:** only what is STORED (rtcore/eepcfg.c `compact()` / `expand()` / `mig_check()`, tables in rtcore/eepcfg_keys.h): short key codes
+  (`bl` = `Bl`, `rstk4` = `K4`), lines equal to the application's default left out (37 keys of the menu; a missing key = the default),
+  registers `7074000,usbd,1` = `7074000D1`, built-in band-stack registers as empty fields. The RAM text and the API are unchanged. The reader
+  takes the old long form, the compact form and a mix (later line wins). A commit whose compact text equals the stored one writes nothing
+  (MENU "Keep settings" puts every default again). Details, downgrade and what an older image sees: docs/EEPROM_PRODUCT_SETTINGS.md 4.5.
+  Not omitted (their load calls into the RT-core): `cw*`, `eq*`, `ssbbw`, `micgate`, `pmrtx`, `dialdiv`, `widespan` - another ~110 bytes possible
+  after an equivalence test (loading `key=default` = missing in the RT-core).
+- **Real radio:** v91 (md5 1a00f6a7..) -> v92 installed through the bootloader (`fwinst`, 40 blocks, CRC + SHA-256 of the flash verified;
+  .FWM md5 378ef715eb3e468ed9454de4f923b9c0, source id 2c5ccf484e41). First start: the old text (1652 bytes in copy B, sequence 108) was
+  rewritten by two commits (copy A sequence 109, copy B sequence 110): **1652 -> 718 bytes** stored in both copies (header + text = 734 bytes =
+  3 pages; the next tier, 12 slots, needs <= 496), the RAM text 1652 bytes as before; `state`: **hot ring 10 slots usable** (was 2), ring
+  sequence kept (9). The `SETTINGS_GET` dump of all 100 keys before and after the migration is identical (out/settings_keys_before_v92.txt /
+  _after_v92.txt). Three reboots (console `reboot`): 70.200000 MHz USB-D FIL1, AF 26, MUTED each time, no commit at any restart; a tune to
+  14.074 MHz went into ring slot 1, was there after a reboot, and back to 70.2 MHz into slot 2. After every restart `rx mute on` +
+  `tx enable off`; no TX at all; sub-CPU and bootloader not touched; EEPROM outside block S (0x3FD00.. calibration) not touched.
+- **Tests (RED on v91, GREEN on v92):** new fw-state `compact_table`, `compact_defaults`, `compact_stacks`, `compact_migrate`, `compact_v85`,
+  `compact_mixed`, `compact_every_key` (owner's text as a fixture emu/fw/fixtures/settings_long_v91.txt: 1592 -> 669 bytes; both copies equal
+  the Python reference form, every value kept, 10 slots, restart writes nothing, a tune = one slot page). The existing tests' stored-text
+  helper now expands the compact form (`ts.copy` returns the RAM text, `raw` the payload); `old_copy` expects the migration commits;
+  `hot_migrate` / `pmr_keys` start from a compact text; `fw-wlan budget` accepts omitted defaults (worst case 892 of 2032 payload bytes).
+  Results: fw-state 21/21, fw-settings 13/13, fw-wlan 22/22, fw-bt 22/22, fw-civ 19/19, fw-ext 8/8, fw-iq 10/10, fw-tx 67/67, fw-aprs 12/12,
+  fw-api 8/8, fw-console 12/12, fw-power 16/16, fw-boot 12/12, fw-input 15/15.
+- **Release v0.5 note:** docs/releases/v0.5.md (fw v91) still says the ring has only 2 slots with a long settings text; v92 is not part of it.
+
 # Release v0.5 redefined: fw 20261221v91 + bootloader 0.7 + sub-CPU 2.12, EU + JA (2026-12-22, prepared, not tagged)
 
 - **release.conf:** TAG v0.5, FW / REL 20261221v91 (source id c969ef911e7d; the .FWM md5 1a00f6a76fe207a4adbc19937effc7ea = the image
