@@ -542,7 +542,7 @@ public constant table (`PUBLIC_TABLES`: the RFC 1321 MD5 table) are listed as `p
 | Part | Bytes equal to ICOM data | What it is | Status |
 |---|---|---|---|
 | installer code | 0 | - | clean |
-| firmware-main | 784 | `tx_band` + `hamb` (main/firmware/rtcore/tx_tab.c): stock band table data | RE data, allowed (owner rule 2026-12-09) |
+| firmware-main | 1548 (20261221v91, limit 1548 since owner review 2026-12-22) | `cal_default` 388 (rtcore/cal.c), `tx_band` 696 (rtcore/tx_tab.c), CTCSS tone list in 0.1 Hz 2 x 48 (`ctcss_dhz`, `pmr_ct`), DCS codes + PMR tables 308 (`icom_ct`, `pmr_dcs`), `q65_perm` 60 (the byte run 04 05 06 .. 23, WSJT-X, coincidence) | RE / public standard tables, allowed (owner rule 2026-12-09, limit reviewed 2026-12-22) |
 | sub-CPU | 224 | `lo_tab` (sub/subfw): PLL LO register table | RE data, allowed |
 | bootloader (region, body compressed) | 288 | start code RAM part (`main/bootloader/start/cpu.S`, flash 0x808-0x994): 172 bytes ARM's reference `cache_setway` loop, 60 bytes CP15 idioms (`tlb_inval`, `bp_inval`, `icache_inval`), **56 bytes the compiled loop of ICOM's `pwrk_poll`** (copied for identical timing) | **open item for the owner**: the 56 bytes are ICOM's compiled code; the statement in the packages names them. Present since bootloader 0.2 (on the radio since 2026-12-07); replacing them means a new bootloader build + `blupdate` |
 | bootloader body (decompressed) | 0 (+ 212 public) | 212 bytes inside the MD5 T table (`md5.o .rodata.T`, body 0x18dc0-0x18e94): public RFC 1321 constants | clean |

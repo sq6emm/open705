@@ -381,11 +381,14 @@ def scan_icom(windows, data, name):
 #   firmware    RE tables (main/firmware/rtcore/tx_tab.c tx_band, hamb; since 20261217v01 also main/firmware/rtcore/cal.c cal_default 404 B, seen by the
 #               48-byte scan after the layout moved): stock data tables, allowed as RE data (owner rule 2026-12-09); q65_perm (digi,
 #               the public WSJT-X Q65 permutation, 60 B) matching an ICOM index table by coincidence
-#   sub-CPU     lo_tab (sub/subfw): PLL LO register table, RE data
+#               20261222 (owner review, "Tak"): limit 0x500 -> 0x60C = 1548 B, the 20261221v91 (release v0.5) scan: cal_default 388,
+#               tx_band 696, the CTCSS tone list in 0.1 Hz (ctcss_dhz, pmr_ct) 2 x 48, DCS codes + PMR tables (icom_ct, pmr_dcs) 308,
+#               q65_perm 60 (the run 04 05 06 .. 23) - all RE / public standard tables, no code
+#   sub-CPU    lo_tab (sub/subfw): PLL LO register table, RE data
 #   bootloader body (decompressed)  the body is LZSS-compressed inside the region, so "bootloader" alone cannot see it
 #               (review 2026-12-13, 7): scanned decompressed; only public constant tables may match (none counted)
 ICOM_MATCH_LIMITS = {"bootloader": (0, 0, 0), "bootloader body (decompressed)": (0, 0, 0),
-                     "firmware-main": (0x500, 0, 1 << 24), "sub-CPU": (0x100, 0, 1 << 24),
+                     "firmware-main": (0x60C, 0, 1 << 24), "sub-CPU": (0x100, 0, 1 << 24),
                      "installer code": (0, 0, 0), "step-1 installer code": (0, 0, 0), "notice": (0, 0, 0), "package A header": (0x64, 0, 0x64)}
 
 
