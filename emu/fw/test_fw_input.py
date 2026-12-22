@@ -116,7 +116,7 @@ def t_dial_knobs():
 
 @test
 def t_keys_touch():
-    """panel keys: MENU opens MENU, EXIT goes back, M.SCOPE toggles SCOPE, SCAN says "SCAN not available yet", VOX says
+    """panel keys: MENU opens MENU, EXIT goes back, M.SCOPE cycles MAIN -> SCOPE -> METER -> ANALOG -> DUAL -> MAIN (v97), SCAN says "SCAN not available yet", VOX says
     "TX disabled" (rad_tx_presses) and nothing transmits; MULTI outside a list = the MULTI pop-up (v24); POWER short =
     its message, held 2 s = "not in this build" (the radio keeps running); MULTI turns / push in BAND (band change), MENU, GROUP,
     CHOICE (Display > Theme taken at once, push = OK; leaving the menu commits by SETTINGS_PUT); touch: BAND tile, MODE key cycles
@@ -129,9 +129,12 @@ def t_keys_touch():
     ok(U.screen(s) == "MAIN", "EXIT: %s" % U.screen(s), bad)
     U.key(s, U.K_MSCOPE)
     ok(U.screen(s) == "SCOPE" and s.u32("rad_view") == 1, "M.SCOPE: %s" % U.screen(s), bad)
-    U.key(s, U.K_MSCOPE)
-    ok(U.screen(s) == "MAIN" and s.u32("rad_scope") == 1, "M.SCOPE again: %s (scope %d)" % (U.screen(s), s.u32("rad_scope")), bad)
+    U.key(s, U.K_MSCOPE)                                            # (v97: M.SCOPE cycles MAIN -> SCOPE -> METER -> ANALOG -> DUAL -> MAIN)
+    ok(U.screen(s) == "METER" and s.u32("rad_scope") == 1 and U.msg(s) == "METER", "M.SCOPE again: %s msg %r (scope %d)" % (U.screen(s), U.msg(s), s.u32("rad_scope")), bad)
     ok(s.u32("ui_keys_seen") - k0 == 8 and s.u32("input_ev_keys") >= 8, "key edges: app %d, RT-core %d" % (s.u32("ui_keys_seen") - k0, s.u32("input_ev_keys")), bad)
+    for want in ("ANALOG", "DUAL", "MAIN"):
+        U.key(s, U.K_MSCOPE)
+        ok(U.screen(s) == want and U.msg(s) == want, "M.SCOPE cycle: %s msg %r (want %s)" % (U.screen(s), U.msg(s), want), bad)
     U.key(s, U.K_SCAN)
     ok(U.msg(s) == "SCAN not available yet" and U.row(s, 5) == "SCAN not available yet", "SCAN: msg %r row 5 %r" % (U.msg(s), U.row(s, 5)), bad)
     tx0 = s.u32("rad_tx_presses")
@@ -242,6 +245,30 @@ def t_keys_touch():
     ok(s.u32("input_ev_touch") > 20, "EV_TOUCH counted: %d" % s.u32("input_ev_touch"), bad)
     U.sane(s, bad)
     return dict(passed=not bad, bad=bad, res=res, tx_presses=s.u32("rad_tx_presses"), ev_keys=s.u32("input_ev_keys"), ev_touch=s.u32("input_ev_touch"))
+
+
+@test
+def t_mscope_cycle():
+    """v97 (owner 2026-12-22): M.SCOPE short press cycles the view screens; with the panorama off SCOPE is skipped (MAIN -> METER); from a
+    non-view screen (MENU) M.SCOPE opens SCOPE as before (the panorama started); held = DIGI unchanged, again = home; the MODE sheet has
+    no METER tile (12 tiles: m0..m12 without m13)"""
+    s = U.session(settle=1.0); bad = []
+    s.m.call("rad_scope_set", 0); s.run_for(0.5)
+    ok(s.u32("rad_scope") == 0, "panorama not off: %d" % s.u32("rad_scope"), bad)
+    U.key(s, U.K_MSCOPE)
+    ok(U.screen(s) == "METER" and U.msg(s) == "METER", "panorama off, MAIN -> %s msg %r (want METER, SCOPE skipped)" % (U.screen(s), U.msg(s)), bad)
+    U.key(s, U.K_MENU)
+    ok(U.screen(s) == "MENU", "MENU: %s" % U.screen(s), bad)
+    U.key(s, U.K_MSCOPE); s.run_for(0.5)
+    ok(U.screen(s) == "SCOPE" and s.u32("rad_scope") == 1, "from MENU: %s scope %d (want SCOPE, started)" % (U.screen(s), s.u32("rad_scope")), bad)
+    U.key(s, U.K_MSCOPE, hold=1.0)
+    ok(U.screen(s) == "DIGI", "M.SCOPE held: %s (want DIGI)" % U.screen(s), bad)
+    U.key(s, U.K_MSCOPE, hold=1.0)
+    ok(U.screen(s) == "MAIN", "M.SCOPE held again: %s (want home)" % U.screen(s), bad)
+    U.tap(s, *U.MAIN_MODE); s.run_for(0.3)
+    ok(U.screen(s) == "MODE" and not any("METER" in r for r in U.rows(s)), "MODE sheet: %s, METER tile present: %r" % (U.screen(s), [r for r in U.rows(s) if "METER" in r]), bad)
+    U.sane(s, bad)
+    return dict(passed=not bad, bad=bad)
 
 
 @test
@@ -424,13 +451,15 @@ def t_v24_keys():
     ok(s.u32("rad_mpop") == 0 and hz(s) == f1 - f1 % (10 * st) + 3 * 10 * st, "SCOPE: MULTI +3 tunes %d -> %d (step %d) pop-up %d" % (f1, hz(s), st, s.u32("rad_mpop")), bad)
     U.multi(s, -3)
     res["mpop_counters"] = [s.u32(n) for n in ("rad_mpop_opens", "rad_mpop_closes", "rad_mpop_timeouts", "rad_mpop_resets")]
-    U.key(s, U.K_MSCOPE)
+    U.key(s, U.K_EXIT)                                              # (v97: M.SCOPE on SCOPE = METER; EXIT = home)
     # M.SCOPE with the scope off: MENU > Scope > Scope = off
     U.key(s, U.K_MENU); U.multi(s, 3); U.key(s, U.K_MULTI); U.key(s, U.K_MULTI); U.multi(s, -1); U.key(s, U.K_MULTI)
     U.key(s, U.K_EXIT); U.key(s, U.K_EXIT); s.run_for(0.5)
     ok(s.u32("rad_scope") == 0 and U.screen(s) == "MAIN", "scope off through the menu: scope %d %s" % (s.u32("rad_scope"), U.screen(s)), bad)
-    U.key(s, U.K_MSCOPE)
-    ok(s.u32("rad_scope") == 1 and U.screen(s) == "SCOPE", "M.SCOPE with the scope off: scope %d %s (want started + SCOPE)" % (s.u32("rad_scope"), U.screen(s)), bad)
+    U.key(s, U.K_MSCOPE)                                            # (v97: from MAIN with the panorama off: SCOPE skipped)
+    ok(s.u32("rad_scope") == 0 and U.screen(s) == "METER", "M.SCOPE with the scope off on MAIN: scope %d %s (want METER)" % (s.u32("rad_scope"), U.screen(s)), bad)
+    U.key(s, U.K_MENU); U.key(s, U.K_MSCOPE)                       # (from a non-view screen: started + SCOPE, as before)
+    ok(s.u32("rad_scope") == 1 and U.screen(s) == "SCOPE", "M.SCOPE with the scope off from MENU: scope %d %s (want started + SCOPE)" % (s.u32("rad_scope"), U.screen(s)), bad)
     U.sane(s, bad)
     return dict(passed=not bad, bad=bad, res=res)
 

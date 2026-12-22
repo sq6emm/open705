@@ -62,7 +62,7 @@ def main():
             U.tap(s, *U.SCOPE_VIEW); s.run_for(8.0)            # (20261222v95: the 2D / 3D chip)
             shots(s, tag, "scope3d", res)
             U.tap(s, *U.SCOPE_VIEW)
-        U.key(s, U.K_MSCOPE)
+        U.key(s, U.K_EXIT)
     if "dual" in want:
         go_home_screen(s, 2)
         if U.screen(s) != "DUAL": U.key(s, U.K_EXIT)

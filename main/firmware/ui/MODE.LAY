@@ -24,5 +24,3 @@ tile   m9   384  147  88  57 bind=mode.tile:9 bg=sel bd=none style=chip tap=mode
 tile   m10  8    210  88  57 bind=mode.tile:10 bg=sel bd=none style=chip tap=mode.set:10
 tile   m11  102  210  88  57 bind=fdv:9 bg=sel bd=none style=chip tap=fdv:0
 tile   m12  196  210  88  57 bind=mode.tile:11 bg=sel bd=none style=chip tap=mode.set:11
-# 20261222v95: tile 13 = the METER screen (mode.tile / mode.set 12 = MIF_NMODES + 1; in use when the sheet was opened from METER)
-tile   m13  290  210  88  57 bind=mode.tile:12 bg=sel bd=none style=chip tap=mode.set:12

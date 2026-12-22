@@ -219,6 +219,21 @@ static const struct pkey pkeys[16] = {
     { "XFC", A_NONE, A_NONE, 0 },                                   /* 15: held = listen on the transmit frequency (20261218: ui_key_event, PRESS / RELEASE) */
 };
 int rad_pkey_last = -1;                     /* the last physical key acted on (tests) */
+/* v97 (owner 2026-12-22): M.SCOPE short press cycles the view screens MAIN -> SCOPE -> METER -> ANALOG -> DUAL -> MAIN (from the one shown
+ * to the next; SCOPE skipped while the panorama is off), with the screen's name as a message; from any other screen: SCOPE as before
+ * (the panorama started first; the message says why when it cannot be) */
+static void scope_cycle(void)
+{
+    static const uint8_t cyc[5] = { SC_MAIN, SC_SCOPE, SC_METER, SC_ANALOG, SC_DUAL };
+    static const char *const nm[5] = { "MAIN", "SCOPE", "METER", "ANALOG", "DUAL" };
+    int i = 0;
+    while (i < 5 && cyc[i] != ui_cur) i++;
+    if (i == 5) { ui_action(A_SCOPE, 0, 0); if (ui_cur == SC_SCOPE) rad_say("SCOPE"); return; }
+    i = (i + 1) % 5;
+    if (cyc[i] == SC_SCOPE && !rad_scope) i = (i + 1) % 5;
+    ui_go(cyc[i]); ui_stack_clear();
+    rad_say("%s", nm[i]);
+}
 static void pkey_act(int bit, int is_long)
 {
     extern const char *ui_na_text;
@@ -245,6 +260,7 @@ static void pkey_act(int bit, int is_long)
     else if (bit == 4 && is_long) { if (rad_on) rad_set_mute(!rad_muted); rad_say(rad_muted ? "MUTE" : "MUTE off"); rad_ui_mark(); }   /* owner 2026-12-16: AF/RF/SQL held = MUTE on / off */
     else if (bit == 13 && ui_cur == SC_PMR && !is_long) pmr_scan_key();   /* 20261218: SCAN on the PMR screen = the channel scan */
     else if (bit == 8 && is_long) ui_go(ui_cur == SC_DIGI ? ui_home : SC_DIGI);   /* M3: M.SCOPE held = the DIGI screen (FT8 decoder); again = home */
+    else if (bit == 8) scope_cycle();                               /* v97: M.SCOPE short = the next view screen */
     else if (bit == 14) ui_go(is_long ? (ui_cur == SC_MAP ? ui_home : SC_MAP) : (ui_cur == SC_APRS ? ui_home : SC_APRS));   /* 20261218: MPAD = APRS, held = MAP (again = home) */
     else {
         int a = is_long ? k->la : k->a;
@@ -344,7 +360,7 @@ void rad_ui_input(uint32_t t)
             s2 = s2 < 0 ? 0 : s2 >= n ? n - 1 : s2;
             rad_sel = s2; rad_menu_page = s2 / 5; rad_menu_do(s2, 1);
         }
-        else if (ui_cur == SC_MODE) rad_sel = (rad_sel + a % (MIF_NMODES + 2) + MIF_NMODES + 2) % (MIF_NMODES + 2);   /* (20261218: + the PMR tile; 20261222v95: + the METER tile) */
+        else if (ui_cur == SC_MODE) rad_sel = (rad_sel + a % (MIF_NMODES + 1) + MIF_NMODES + 1) % (MIF_NMODES + 1);   /* (20261218: + the PMR tile; v97: the METER tile removed - M.SCOPE cycles the view screens) */
         else if (ui_cur == SC_PMR) pmr_step(a);                        /* 20261218: MULTI = the channel on the PMR screen */   /* 20261218: the pickers */
         else if (ui_cur == SC_FIL) rad_sel = (rad_sel + a % 3 + 3) % 3;
         else if (ui_cur == SC_DGMODE) { int nd = dgv_ntiles(); rad_sel = (rad_sel + a % nd + nd) % nd; }   /* (20261218: every decoder, paged 10 a page) */

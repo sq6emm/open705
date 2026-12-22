@@ -871,8 +871,8 @@ def t_smeter_pavg():
     """v13: PAVG (E0000010, float) extends the S-meter below the raw floor: rx_pavg_db100 = 10 log10 of the float bits (radio words of
     pavg_cal.txt within 0.02 dB); polled at the meter rate; a station inside the raw range: the raw calibration as before, no flag; a weak
     station (raw < 30): EV_METER = P / 0.97 + offset with O705_SM_EXT, within 1 dB of the model's level (-114 dBm: S2 in the application); a dummy
-    load: O705_SM_EXT | O705_SM_LE at the PAVG floor + 3 dB (about -118 dBm), the application shows "<=" and its needle at S1..S2 (was
-    "<=S4"); self-calibration: with the model's PAVG 5 dB off, a station in the overlap (-90 dBm) pulls the offset (row 7 MHz, PRE off)
+    load: O705_SM_EXT only (v97: no O705_SM_LE any more), the PAVG floor itself (about -121 dBm), the application shows it without "<=" (was
+    "<=" the floor + 3 dB, before v13 "<=S4"); self-calibration: with the model's PAVG 5 dB off, a station in the overlap (-90 dBm) pulls the offset (row 7 MHz, PRE off)
     until the weak station reads right again; without answers (another program) the old floor reading stays"""
     bad = []; res = {}
     s = rxrig.session(stations=())
@@ -888,9 +888,9 @@ def t_smeter_pavg():
     raw, ext, le, d = meter(s)
     res["dummy"] = (raw, d)
     ok(s.pv["asked"] >= 8, "E0000010 asked %d times in 1.5 s (meter rate 8 Hz)" % s.pv["asked"], bad)
-    thr = (0.97 * PAVG_FLOOR - 3.7 + 3.0) / 0.97 + 3.7 / 0.97
-    ok(ext and le and abs(d - thr) <= 0.6, "dummy load: ext %d le %d %.1f dBm, want <= %.1f" % (bool(ext), bool(le), d, thr), bad)
-    ok(s.m.call("rad_s_low") == 1 and 13 <= s.m.call("rad_s_scale") <= 30, "dummy load in the app: low %d needle %d (S1 13, S2 27)" % (s.m.call("rad_s_low"), s.m.call("rad_s_scale")), bad)
+    thr = PAVG_FLOOR                            # (v97: the PAVG reading itself, no "<=" - was "<=" the PAVG floor + 3 dB)
+    ok(ext and not le and abs(d - thr) <= 0.6, "dummy load: ext %d le %d %.1f dBm, want %.1f (no <=)" % (bool(ext), bool(le), d, thr), bad)
+    ok(s.m.call("rad_s_low") == 0 and 10 <= s.m.call("rad_s_scale") <= 30, "dummy load in the app: low %d needle %d (S1 13, S2 27)" % (s.m.call("rad_s_low"), s.m.call("rad_s_scale")), bad)
     res["dummy_text"] = s_text(s, int(d * 10))
     b.rxm.stations = [(7075000, ant_of(-114.0))]; s.run_for(1.5)
     raw, ext, le, d = meter(s); lv = s.pv_level()
@@ -925,13 +925,36 @@ def t_smeter_pavg_vhf():
     pavg_model(s)
     s.run_for(1.5)
     raw, ext, le, d7 = meter(s); res["7.074"] = d7
-    thr = (0.97 * PAVG_FLOOR - 3.7 + 3.0) / 0.97 + 3.7 / 0.97
-    ok(ext and le and abs(d7 - thr) <= 0.6, "7.074 MHz floor: ext %d le %d %.1f dBm, want %.1f (unchanged)" % (bool(ext), bool(le), d7, thr), bad)
+    thr = PAVG_FLOOR                            # (v97: the PAVG reading, no "<=")
+    ok(ext and not le and abs(d7 - thr) <= 0.6, "7.074 MHz floor: ext %d le %d %.1f dBm, want %.1f" % (bool(ext), bool(le), d7, thr), bad)
     for hz, tol in ((14074000, 0.5), (144174000, 1.0), (432100000, 1.0), (7074000, 0.3)):
         delta = round(off_at(hz) - off_at(7074000), 1)   # (20261220: the rows' OFF difference of the generated table; v13: -0.4 / -12.9 / -8.1)
         st = p.call(F.SET_FREQ, F.freq(hz), t=0.5)[0]; s.run_for(1.5)
         raw, ext, le, d = meter(s); res["%.3f" % (hz / 1e6)] = d
         ok(st == F.OK and ext and abs(d - (d7 + delta)) <= tol, "%.3f MHz no signal: %s ext %d %.1f dBm, want %.1f (7 MHz floor %+.1f dB)" % (hz / 1e6, st, bool(ext), d, d7 + delta, delta), bad)
+    sane(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+
+@test
+def t_smeter_pavg_pre():
+    """v97 (owner 2026-12-22: 70 MHz below the raw floor stuck at "<=S6"): the P.AMP's gain reaches PAVG as it reaches the raw detector (radio:
+    14.074 MHz PRE1 +10.5 / PRE2 +15.1 dB, 70.2 MHz PRE1 +10 dB, out/mds_70m_1543.txt / mds_v95_main.txt), so below the raw floor the
+    PAVG offset takes the row's PRE / PRE2 term: a weak station (raw detector below its floor) with the model's PAVG raised by the row's
+    PRE / PRE2 dB reads within 1 dB of its level with P.AMP 1 and 2 (v96: 10-15 dB high, PRE1 and PRE2 shared one offset), PRE off
+    unchanged; the reading never carries O705_SM_LE ("<=") and stays a plain value in the application (rad_s_low 0)"""
+    bad = []; res = {}
+    s = rxrig.session(stations=()); p = Port(s); b = s.board
+    b.rxm.floor_dbm = -150.0                      # (the raw detector below its floor: the reading is PAVG's)
+    pavg_model(s)
+    row = next(r for r in smcal_rows() if 7074000 < r[0])
+    b.rxm.stations = [(7075000, ant_of(-125.0))]                # (weak: the raw detector stays below its floor with P.AMP2 too)
+    for pre, gain in ((0, 0.0), (1, row[2] / 10.0), (2, row[3] / 10.0), (0, 0.0)):
+        s.pv["bias"] = 0.97 * gain                # (the model: 10 log10 PAVG = 0.97 x (level + gain) - 3.7)
+        st = p.call(F.SET_PREAMP, F.u8(pre), t=0.5)[0]; s.run_for(1.5)
+        raw, ext, le, d = meter(s); lv = s.pv_level(); res["pre%d" % pre] = (raw, d, round(lv, 2))
+        ok(st == F.OK and raw < 30 and ext and not le and abs(d - lv) <= 1.0, "P.AMP %d (+%.1f dB on PAVG): %s raw %d ext %d le %d %.1f dBm, model %.1f" % (pre, gain, st, raw, bool(ext), bool(le), d, lv), bad)
+        ok(s.m.call("rad_s_low") == 0, "P.AMP %d: the application marks the reading low (<=)" % pre, bad)
     sane(s, bad)
     return dict(passed=not bad, bad=bad, res=res)
 

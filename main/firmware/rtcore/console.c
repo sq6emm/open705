@@ -82,9 +82,11 @@ static void c_ver(void)
 }
 static void c_status(void)
 {
-    char d[160];
+    char d[420], *pv;
     rx_describe(d, sizeof d);
-    say("rx: %s", d);
+    for (pv = d; *pv && !(pv[0] == ';' && pv[1] == ' ' && pv[2] == 'P' && pv[3] == 'A' && pv[4] == 'V' && pv[5] == 'G'); pv++) {}
+    if (*pv) { *pv = 0; say("rx: %s", d); say("rx: %s", pv + 2); }   /* v97: the PAVG part on its own line (was cut at 160) */
+    else say("rx: %s", d);
     { extern int rx_if_describe(char *o, int cap); char f[160]; rx_if_describe(f, sizeof f); say("if: %s", f); }   /* 20261220: the IF plan (sub 2.12) */
     { extern int rx_pll_describe(char *o, int cap); char f[200]; rx_pll_describe(f, sizeof f); say("pll: %s", f); }   /* 20261221: lock waits / relocks since boot */
     { char sc[240]; rx_scope_describe(sc, sizeof sc); say("scope: %s", sc); }

@@ -1,5 +1,55 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# 2026-12-22 fw 20261222v97: ANALOG face labels / needle, the waking dial turn, the S-meter below the raw floor from PAVG, M.SCOPE view cycle
+
+- **Radio**: source id 0f2b191489fe, out/fw/OPEN705_20261222v97.FWM md5 0fb9b827addab8cf44c11797ac4fea6b, installed by the bootloader (29 blocks
+  written, 12 identical, CRC-32 + SHA-256 verified); `rx mute on`, `tx enable off` after every restart; no TX of any kind. The S-meter table
+  below was taken on the first v97 build (19d258c5a0b4: the same S-meter code, before the M.SCOPE change). End state: 70.200 MHz USB-D,
+  AF 26, muted, TX enable off, home MAIN.
+
+- **ANALOG needle meter** (app/view.c arc_scale / needle_line, widget `needle`): the scale numbers sat on the ticks and the needle reached far
+  below the arc (out/ui_mockups_v95/radio_analog.png). Now each number is centred on its tick's radius, clear of the tick: tick length + a gap
+  (h / 24 + 1 px) + half the text's radial extent; the needle covers only the face band (the arc down to just below the numbers, length from
+  the face size), erase the same. Golden analog rewritten after viewing; radio: out/ui_mockups_v95/radio_analog_v97.png (HP -80 dBm, S9+13).
+- **Waking dial turn tuned** (app/idle.c, v94 bug; fw-power idle_bl_wake was red on main): `t_knob_eat = now | 1` made `now - t_knob_eat` = -1
+  (huge unsigned) on an even millisecond, so the turn that woke a dimmed screen was not swallowed. Now a separate flag. Keys / touch were
+  already right (the same test checks them). On the radio not exercised (needs a hand on the dial); emulator only.
+- **S-meter below the raw floor** (rtcore/rx.c pv_level / rx_pv_off0): below raw 30 the reading is PAVG's (P / 0.97 + offset) as a plain value:
+  O705_SM_LE ("<=") is no longer sent (it was "<=" the PAVG floor + 3 dB, and that running-minimum floor crept up 0.08 dB/s under a steady
+  carrier). The P.AMP gain is in PAVG as in the raw detector (14.074 MHz PRE1 +10.5 / PRE2 +15.1 dB, 70.2 MHz PRE1 +10 dB), so the start
+  offset now takes the row's PRE / PRE2 / ATT terms (was: PRE ignored = 10-15 dB high with P.AMP, PRE1 / PRE2 shared one offset, ATT 20 dB
+  fixed); offsets kept per row x P.AMP 0/1/2 x ATT. Continuity with the detector: the start offset at 70.2 MHz (13.41 dB PRE off, 3.01 dB
+  PRE1, from the 7 MHz PAVG calibration + the raw table's row terms) = the overlap fit within 0.2 dB (self-calibration -95..-75 dBm: 13.49-13.59
+  / 2.86-3.19 dB), so the single formula stays (no per-row table). Console `status`: the PAVG part on its own `rx:` line (was cut at 160 chars).
+- **Radio, 70.2015 MHz USB-D, HP 8642B direct on ANT, receive only** (out/smeter_v97_70m.txt; shown = the reading sent to the screen, S per IARU R1):
+
+| HP dBm | PRE off shown | PRE1 shown |
+|---|---|---|
+| none | -111.2 S6 (PAVG) | -121.4 S4 (PAVG) |
+| -125 | -110.8 S6 (PAVG) | -120.0 S5 (PAVG) |
+| -120 | -110.9 S6 (PAVG) | -117.7 S5 (PAVG) |
+| -115 | -109.6 S6 (PAVG) | -114.1 S5 (PAVG) |
+| -110 | -107.8 S7 (PAVG) | -109.8 S6 (PAVG) |
+| -105 | -104.2 S7 (PAVG) | -104.6 S7 (raw) |
+| -100 | -99.7 S8 (PAVG) | -99.7 S8 |
+| -95 | -94.6 S9 (raw 31) | -94.7 S9 |
+| -90 | -89.5 S9+4 | -89.7 S9+3 |
+| -85 | -84.7 S9+8 | -84.7 S9+8 |
+| -80 / -75 | -79.7 S9+13 / -74.7 S9+18 | |
+
+  No "<=" anywhere; the floor screen (out/ui_mockups_v95/radio_main_v97_floor.png) shows "S6" and a normal bar. With PRE off the receiver's own
+  noise at 70 MHz (PAVG -121 dB = about -111 dBm, the B8 / L7 front end, see v95) is what the meter shows below about -112 dBm; with P.AMP1
+  it reads down to about -121 dBm. Readings within ~3 dB of the noise are the signal + noise power (no noise subtraction).
+- **M.SCOPE cycles the view screens** (owner request 2026-12-22, app/input.c scope_cycle): short press MAIN -> SCOPE -> METER -> ANALOG ->
+  DUAL -> MAIN (from the one shown to the next; SCOPE skipped while the panorama is off), the screen's name as a message; from any other
+  screen SCOPE as before; held = DIGI unchanged. The MODE sheet's METER tile (m13) removed (modes only; MULTI selection 12 tiles);
+  MENU > Display > Home screen = METER stays. docs/UI_PHYSICAL_KEYS.md. On the radio: not pressed (no hand on the keys); emulator only.
+- **Tests**: fw-input t_keys_touch (the cycle), new t_mscope_cycle (panorama off, from MENU, held = DIGI, no METER tile); fw-ui t_meter opens
+  METER by M.SCOPE; fw-rx smeter_pavg / smeter_pavg_vhf (floor = the PAVG reading, no LE), new smeter_pavg_pre (P.AMP 0 / 1 / 2 within 1 dB of the model, no LE);
+  fw-power idle_bl_wake green; fw-ui goldens rewritten after viewing: analog, sheet_mode (no METER tile), meter (the needle 1-2 px: METER
+  now opened by M.SCOPE, other timing); fw-ui scope / fw-input v24_keys go back from SCOPE by EXIT. Suites on 0f2b191489fe: fw-rx 29/29,
+  fw-ui 21/23 + meter / home_b 2/2 after the golden update, fw-power 26/26, fw-input 17/17, fw-console 14/14, fw-tx 73/73.
+
 # 2026-12-22 fw 20261222v96: SCOPE in the home screen's style + the new METER screen (analog meter)
 
 - **Owner request 2026-12-22** (photo of SCOPE in 3D on v93): "this screen is inconsistent with the main one, a lot of data at the top

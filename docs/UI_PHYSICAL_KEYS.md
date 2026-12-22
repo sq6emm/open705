@@ -92,7 +92,7 @@ press on HOLD. Since v24 the bindings are:
 | MULTI turn | knob 1 | list screens: selection; FUNCTION: tile selection; home / SCOPE: pop-up open = the selected row's value in place; pop-up closed = tunes the VFO by the MULTI step (20261215v02: Auto = 10 x the VFO step, or 1 / 5 / 10 / 100 kHz in MENU > Receiver > MULTI step; snapped to that grid; a turn never opens the pop-up) | - |
 | MENU | 0x13 | MENU | MENU as well (20261216v05, owner decision 2026-12-16: holding MENU only opens the menu; the v04 hold = receiver off / on is reverted; receiver off / on: MENU > Receiver) |
 | FUNCTION | 0x17 | the FUNCTION tiles (`FUNC.LAY`); FUNCTION again = back | same |
-| M.SCOPE | 0x18 | SCOPE <-> home. If the scope is off, the scope starts AND SCOPE opens (v23 only started it) | the DIGI screen (M3); again = home |
+| M.SCOPE | 0x18 | v97: cycles the view screens MAIN -> SCOPE -> METER -> ANALOG -> DUAL -> MAIN (from the one shown to the next; SCOPE skipped while the panorama is off), the screen's name shown as a message. From any other screen: SCOPE (the panorama started first, as v23; the message says why if it cannot start). Before v97: SCOPE <-> home | the DIGI screen (M3); again = home |
 | QUICK | 0x19 | the QUICK list (the GROUP screen on a fixed list of items); QUICK again = back | same |
 | EXIT | 0x1A | closes the MULTI pop-up, else back | same |
 

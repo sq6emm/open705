@@ -253,6 +253,7 @@ void ui_theme_set(int t)
     memcpy(ui_pal, theme_pal[rad_theme], sizeof ui_pal);
     rad_ui_fresh();
 }
+void ui_stack_clear(void) { sp = 0; }      /* v97: M.SCOPE's view-screen cycle - EXIT from any of them = home */
 void ui_go(int s)
 {
     if (s < 0 || s >= SC_N) return;

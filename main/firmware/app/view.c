@@ -273,6 +273,11 @@ static int32_t qmul(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >>
 static int32_t isin(int32_t x) { int32_t x2 = qmul(x, x); return qmul(x, MQ - qmul(x2 / 6, MQ - qmul(x2 / 20, MQ - x2 / 42))); }
 static int32_t icos(int32_t x) { int32_t x2 = qmul(x, x); return MQ - qmul(x2 / 2, MQ - qmul(x2 / 12, MQ - x2 / 30)); }
 struct arc { int cx, top, r; int32_t a; int x0, y0, x1, y1; };
+/* v97 (owner 2026-12-22: on ANALOG's face the numbers sat on the ticks and the needle reached far below the arc): the tick length, the gap
+ * between a tick and its number, and the needle's length (the arc down to just below the numbers: the face band), all from the face size */
+#define TICK_L(w)  ((w)->h > 60 ? 8 : 4)
+#define LAB_GAP(w) ((w)->h / 24 + 1)
+#define NDL_L(w)   ((w)->h >= 28 ? TICK_L(w) + 2 * LAB_GAP(w) + uf_cap(F_SMALL) + 10 : (w)->h)
 static void arc_geo(const struct uiw *w, struct arc *g)
 {
     static const int32_t A[3] = { 20589, 34315, 51472 };            /* 18, 30, 45 degrees in Q16 rad */
@@ -315,12 +320,15 @@ static void arc_scale(const struct uiw *w, const struct arc *g)
         px = xq; py = yq;
     }
     for (int k = 0; k < d->nt; k++) {
-        int x0, y0, x1, y1, x0q, y0q, x1q, y1q; int32_t q = meter_pos(rad_meter_shown(), d->tick[k]);
-        arc_xy(g, q, g->r, &x0, &y0); arc_xy(g, q, g->r - (w->h > 60 ? 8 : 4), &x1, &y1);
-        arc_q(g, q, g->r, &x0q, &y0q); arc_q(g, q, g->r - (w->h > 60 ? 8 : 4), &x1q, &y1q);
+        int xl, yl, x0q, y0q, x1q, y1q, tw = uf_width(F_SMALL, d->tl[k]), ch = uf_cap(F_SMALL), rl; int32_t q = meter_pos(rad_meter_shown(), d->tick[k]);
+        int32_t sa = isin(qmul(q - MQ / 2, 2 * g->a)); if (sa < 0) sa = -sa;
+        arc_q(g, q, g->r, &x0q, &y0q); arc_q(g, q, g->r - TICK_L(w), &x1q, &y1q);
         aa_line(x0q, y0q, x1q, y1q, ui_pal[K_TEXT]); aa_line(x0q + 10, y0q, x1q + 10, y1q, ui_pal[K_TEXT]);
-        if (w->h >= 28 && y0 + 14 <= g->y1) small_at(x0 - uf_width(F_SMALL, d->tl[k]) / 2, y0 + 5, d->tl[k], ui_pal[K_DIM]);
-        (void)x1; (void)y1;
+        /* v97: the label's centre on the tick's radius, clear of the tick: tick length + a gap scaled to the face + half the text's extent
+         * along the radius (half its cap height, plus half its width times sin of the tick's angle) */
+        rl = g->r - TICK_L(w) - LAB_GAP(w) - ch / 2 - (int)(((int64_t)(tw / 2) * sa) >> 16);
+        arc_xy(g, q, rl, &xl, &yl);
+        if (w->h >= 28 && yl + ch / 2 + 2 <= g->y1) small_at(xl - tw / 2, yl - ch / 2, d->tl[k], ui_pal[K_DIM]);
     }
     aa_clip(0, 0, LCD_W, LCD_H);
     meter_value_label(w, w->x + 2, w->y + 2, w->h > 60 ? 18 : 12, 1);                   /* (the needle: its value top left) */
@@ -329,11 +337,11 @@ static void needle_line(const struct uiw *w, const struct arc *g, int32_t pos, u
 {
     int x0, y0, x1, y1;
     if (erase) {                                                    /* the old needle and its blended fringe: 4 px wide, hard */
-        arc_xy(g, pos, g->r + 3, &x0, &y0); arc_xy(g, pos, g->r - w->h, &x1, &y1);
+        arc_xy(g, pos, g->r + 3, &x0, &y0); arc_xy(g, pos, g->r - NDL_L(w) - 1, &x1, &y1);
         for (int k = -1; k <= 2; k++) line_clip(g, x0 + k, y0, x1 + k, y1, c);
         return;
     }
-    arc_q(g, pos, g->r + 3, &x0, &y0); arc_q(g, pos, g->r - w->h, &x1, &y1);   /* a 2 px anti-aliased needle */
+    arc_q(g, pos, g->r + 3, &x0, &y0); arc_q(g, pos, g->r - NDL_L(w), &x1, &y1);   /* a 2 px anti-aliased needle (v97: the face band only) */
     aa_clip(g->x0, g->y0, g->x1, g->y1);
     aa_line(x0 - 6, y0, x1 - 6, y1, c); aa_line(x0 + 10, y0, x1 + 10, y1, c);
     aa_clip(0, 0, LCD_W, LCD_H);

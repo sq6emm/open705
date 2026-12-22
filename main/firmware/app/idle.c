@@ -41,6 +41,7 @@ uint32_t idle_t_act, idle_t_busy;           /* ms_now() of the last operator act
 int idle_dimmed, idle_warn;                 /* the screen is dimmed / the power-off warning is showing */
 uint32_t idle_eaten, idle_poweroffs;        /* wake events swallowed / power-off requests sent (tests) */
 static uint32_t t_say, t_knob_eat;
+static uint8_t knob_eat;                    /* a knob turn woke the screen at t_knob_eat (v97: was "t_knob_eat = now | 1", which made now - t = -1 on an even ms: the waking turn tuned) */
 static uint16_t eat_keys;                   /* panel keys whose press woke the screen (their HOLD / RELEASE do nothing) */
 static uint8_t eat_touch, touch_dn, started, off_sent;
 
@@ -121,9 +122,10 @@ int idle_knob(const struct o705_knob *k)    /* 1 = swallow */
     uint32_t now = ms_now();
     (void)k;
     if (!started) return 0;
-    if (idle_dimmed) { t_knob_eat = now | 1u; wake(); }
+    if (idle_dimmed) { t_knob_eat = now; knob_eat = 1; wake(); }
     note();
-    if (t_knob_eat && now - t_knob_eat < IDLE_KNOB_EAT_MS) { idle_eaten++; return 1; }
+    if (knob_eat && now - t_knob_eat < IDLE_KNOB_EAT_MS) { idle_eaten++; return 1; }
+    knob_eat = 0;
     return 0;
 }
 void idle_cw(void) { if (started) { if (idle_dimmed) wake(); note(); } }   /* a paddle always keys: wake, never swallow */

@@ -153,7 +153,7 @@ def t_scope():
     s.run_for(11.0)                                                  # (v09: 64 rows + the waterfall under the 3D panel refilled)
     ok(U.row(s, 2) == "SPAN 48 kHz . 3D . REF 0 dB" and U.row(s, 3).endswith(" 3D"), "3D header / chip: %r %r" % (U.row(s, 2), U.row(s, 3)), bad)
     golden(s, "scope_3d", bad, res)
-    U.tap(s, *U.SCOPE_VIEW); U.key(s, U.K_MSCOPE)
+    U.tap(s, *U.SCOPE_VIEW); U.key(s, U.K_EXIT)                     # (v97: M.SCOPE on SCOPE = METER; EXIT = home)
     ok(s.u32("rad_scope3d") == 0 and U.screen(s) == "MAIN" and s.u32("rad_scope") == 1, "back: 3d %d %s scope %d" % (s.u32("rad_scope3d"), U.screen(s), s.u32("rad_scope")), bad)
     common(s, bad)
     return dict(passed=not bad, bad=bad, goldens=res, frames=s.u32("rx_scope_frames"), drawn=s.u32("rad_scope_drawn"), emu_s=round(s.m.t() - t0, 1))
@@ -187,7 +187,7 @@ def w32(s, name, v, off=0): s.m.uc.mem_write(s.syms[name] + off, struct.pack("<i
 @test
 def t_meter():
     """20261222v95 (owner 2026-12-22: "one more screen without the waterfall, with a beautiful analog moving-needle S-meter"): the METER
-    screen (app/ameter.c, ui/METER.LAY) - opened from the MODE sheet's METER tile; MAIN's header pixel for pixel; the analog meter settled
+    screen (app/ameter.c, ui/METER.LAY) - opened by M.SCOPE (v97: MAIN -> SCOPE -> METER; the MODE sheet has no METER tile any more); MAIN's header pixel for pixel; the analog meter settled
     on the station (S9+12, needle 0.55 of the S scale); a tap = the next meter (Po: the face drawn again, its name bold), 8 more = S again;
     hold = the peak needle off / on; a strong signal for 1 s leaves the ghost needle above the needle; the movement's step response
     (fast attack, slight overshoot, slow fall); the cost of a needle move (pixels, microseconds) and of the face; transmitting (the state
@@ -195,9 +195,9 @@ def t_meter():
     METER makes it the home screen. Goldens meter, meter_tx, meter_night"""
     s = U.session(settle=1.0); bad = []; res = {}; t0 = s.m.t()
     s.run_for(MSG_GONE); main = U.grab(s)
-    U.tap(s, *U.MAIN_MODE); s.run_for(0.3)
-    ok(U.screen(s) == "MODE", "the mode chip: %s" % U.screen(s), bad)
-    U.tap(s, *U.MODE_METER); s.run_for(3.0)
+    U.key(s, U.K_MSCOPE); s.run_for(0.3)
+    ok(U.screen(s) == "SCOPE", "M.SCOPE: %s" % U.screen(s), bad)
+    U.key(s, U.K_MSCOPE); s.run_for(3.0)
     r = U.rows(s)
     ok(U.screen(s) == "METER" and r[3] == "USB 2.4k" and r[1] == "7.074.000" and r[7].startswith("S9+12"), "METER tile: %s rows %r" % (U.screen(s), r[:8]), bad)
     n = same_header(main, U.grab(s)); res["header_px_differ"] = n
@@ -1011,7 +1011,7 @@ def t_wfall_perf():
     ok(abs(m["rad_wf_rows"]["per_s"] - m["rad_hist_lines"]["per_s"]) <= 0.67 and 9.0 <= m["rad_wf_rows"]["per_s"] <= 11.0 and steady(m["rad_wf_rows"], 1) and steady(m["rad_hist_lines"], 0) and m["rad_wf_rows"]["dt_ms_max"] <= 210,
        "SCOPE 2D: rows %r lines %r" % (m["rad_wf_rows"], m["rad_hist_lines"]), bad)
     ok(m["pass_us_max"] < 40000, "SCOPE 2D: longest pass %d us" % m["pass_us_max"], bad)
-    U.key(s, U.K_MSCOPE)
+    U.key(s, U.K_EXIT)                                              # (v97: M.SCOPE on SCOPE = METER)
     U.sane(s, bad)
     for k in res: res[k] = {n: v for n, v in res[k].items() if n in ("pass_us_max", "prof_us_max", "rad_3d_frames", "rad_wf_rows", "rad_hist_lines", "rad_scope_drawn", "rad_3d_starts", "depth_steps", "surface_us", "surface_us_max")}
     return dict(passed=not bad, bad=bad, res=res)

@@ -573,8 +573,8 @@ int rx_smeter_dbm10(uint32_t hz, unsigned raw, int pre, int att)        /* tenth
  * 24D, HP 8642B: 10 log10(PAVG) = 0.97 x dBm - 3.7 (PRE off), linear +-0.7 dB from -115 to -80 dBm, floor ~ -121 dBm
  * (out/radio2/pavg_cal.txt; PRE on gave the same PAVG). Level = P / 0.97 + offset, offset self-calibrated where the raw detector is
  * valid too (raw >= 40 and <= -80 dBm: offset += (S_cal - level) / 16 per reading) per band row x PRE / ATT, starting at 3.7 / 0.97 dB
- * (+ the row's ATT dB with the attenuator). Below raw 30 the level is shown down to the PAVG floor + 3 dB (floor = the smoothed
- * PAVG's running minimum, rising 0.08 dB/s), below that "<=" at that value. All integer (no float in this image). */
+ * (+ the row's ATT dB with the attenuator). Below raw 30 the level is shown as PAVG gives it (v97; before: down to the PAVG floor + 3 dB, floor = the smoothed
+ * PAVG's running minimum, rising 0.08 dB/s, below that "<=" at that value). All integer (no float in this image). */
 static const uint32_t l2t[65] = {          /* (v23: uint32_t - l2t[64] = 65536 was 0 in uint16_t: the last mantissa interval read wrong) */
     0, 1466, 2909, 4331, 5732, 7112, 8473, 9814, 11136, 12440, 13727, 14996, 16248, 17484, 18704, 19909, 21098,
     22272, 23433, 24579, 25711, 26830, 27936, 29029, 30109, 31178, 32234, 33279, 34312, 35334, 36346, 37346, 38336, 39316, 40286, 41246,
@@ -590,18 +590,30 @@ int rx_pavg_db100(uint32_t f)               /* 10 log10 of a positive normal IEE
     return (int)((int64_t)l2 * 30103 / (65536 * 100));
 }
 #define PV_OFF0 381                         /* hundredths: 3.7 / 0.97 dB */
-static struct { int ok, p100, floor100, key, d_last, d_prev, cal_prev; uint32_t t_ok, reads, bad, cal_n; int16_t off[SM_ROWS_MAX][4]; uint8_t init; } PV;
+#define PV_ST   6                           /* v97: offset states a row: P.AMP 0 / 1 / 2, the same with ATT */
+static struct { int ok, p100, floor100, key, d_last, d_prev, cal_prev; uint32_t t_ok, reads, bad, cal_n; int16_t off[SM_ROWS_MAX][PV_ST]; uint8_t init; } PV;
 int rx_ext_dbm10, rx_ext_flags;             /* the last reading sent (console, tests) */
 /* M3 (owner report: S6 with no signal on 144 / 432 MHz): the PAVG offset is kept per smcal row (not per band row) and starts at the 7 MHz
  * calibration moved by the row's analog gain difference of the raw-detector table (smcal off, tenths -> hundredths): 144 MHz -12.9 dB,
  * 432 MHz -8.1 dB, HF rows within +-1.5 dB. Before, every row started at the 7 MHz value and self-calibration needs a signal. */
-static int pv_key(void) { return sm_row(S.hz) << 2 | (rfp_preamp() ? 1 : 0) | (rfp_att() ? 2 : 0); }
-int rx_pv_off0(int r, int st) { return PV_OFF0 + (smcal[r].off - smcal[sm_row(7074000u)].off) * 10 + ((st & 2) ? 200 * 10 : 0); }   /* (the 7.074 MHz row: where PV_OFF0 was calibrated) */
+/* v97 (owner 2026-12-22: 70 MHz stuck at "<=S6"): the P.AMP's gain is in PAVG as in the raw detector (radio, out/mds_70m_1543.txt,
+ * mds_v95_main.txt: 14.074 MHz PRE1 +10.5 / PRE2 +15.1 dB, 70.2 MHz PRE1 +10 dB on PAVG), so the offset starts at the row's PRE / PRE2 /
+ * ATT terms of the raw table (was: PRE ignored - P.AMP read 10-15 dB high below the raw floor - and ATT a fixed 20 dB) and is kept per
+ * P.AMP level: st = P.AMP 0 / 1 / 2 (+ 3 with ATT), the key = row << 3 | st */
+static int pv_st(void) { int p = rfp_preamp(); return (p > 2 ? 2 : p < 0 ? 0 : p) + (rfp_att() ? 3 : 0); }
+static int pv_key(void) { return sm_row(S.hz) << 3 | pv_st(); }
+int rx_pv_off0(int r, int st)               /* (the 7.074 MHz row, P.AMP off: where PV_OFF0 was calibrated) */
+{
+    int p = st % 3, o = PV_OFF0 + (smcal[r].off - smcal[sm_row(7074000u)].off) * 10;
+    if (p) o -= (p == 2 ? smcal[r].pre2 : smcal[r].pre) * 10;
+    if (st >= 3) o += smcal[r].att * 10;
+    return o;
+}
 static void pv_poll(uint32_t t)
 {
     uint32_t v; int d, k;
     if (!PV.init) {
-        for (int r = 0; r < SM_ROWS; r++) for (int st = 0; st < 4; st++) PV.off[r][st] = (int16_t)rx_pv_off0(r, st);
+        for (int r = 0; r < SM_ROWS; r++) for (int st = 0; st < PV_ST; st++) PV.off[r][st] = (int16_t)rx_pv_off0(r, st);
         PV.init = 1;
     }
     if (!ifd_dbg_raw(0xE0000010u, &v)) { PV.bad++; return; }
@@ -620,10 +632,10 @@ static void pv_poll(uint32_t t)
 }
 static int pv_level(int raw, int cal10, uint32_t t, int *flags)   /* the reading to send (tenths of a dBm); *flags O705_SM_EXT / LE */
 {
-    int r, st, lvl100, thr;
+    int r, st, lvl100;
     *flags = 0;
     if (!PV.ok || t - PV.t_ok > 600u || R.held) return cal10;
-    r = PV.key >> 2; st = PV.key & 3;
+    r = PV.key >> 3; st = PV.key & 7;
     lvl100 = PV.p100 * 100 / 97 + PV.off[r][st];
     {   int steady = cal10 - PV.cal_prev <= 5 && PV.cal_prev - cal10 <= 5 && PV.d_last - PV.d_prev <= 100 && PV.d_prev - PV.d_last <= 100
                      && PV.d_last - PV.p100 <= 100 && PV.p100 - PV.d_last <= 100;   /* (both readings steady: a level change reaches them at different times) */
@@ -634,9 +646,11 @@ static int pv_level(int raw, int cal10, uint32_t t, int *flags)   /* the reading
         PV.cal_n++; }
     }
     if (raw >= O705_SM_FLOOR_RAW) return cal10;
-    thr = PV.floor100 + 300;
-    if (PV.p100 < thr) { lvl100 = thr * 100 / 97 + PV.off[r][st]; *flags = O705_SM_EXT | O705_SM_LE; }
-    else *flags = O705_SM_EXT;
+    /* v97 (owner 2026-12-22): below the raw floor the reading IS PAVG's (the power in the pass band, noise included), shown as a
+     * plain value: no "<=" (O705_SM_LE is no longer sent; before, "<=" the PAVG floor + 3 dB, and that floor - a running minimum rising
+     * 0.08 dB/s - crept up under a steady carrier until the carrier itself read "<="). Continuous with the raw detector at its floor:
+     * the offset is the one fitted where both are valid, and the reading never exceeds the raw floor's */
+    *flags = O705_SM_EXT;
     r = lvl100 >= 0 ? (lvl100 + 5) / 10 : -((-lvl100 + 5) / 10);
     return r > cal10 ? cal10 : r;                                         /* (never above the raw floor's reading) */
 }
@@ -1099,7 +1113,7 @@ int rx_describe(char *o, int cap)
     if (R.on && n < cap) n += snprintf_(o + n, cap - n, ", SQL %u %s (noise %s%u)", R.sql, R.sq_open ? "open" : "closed",     /* 20261217v12 */
                                         ifd.m.noise_valid ? "" : "-", ifd.m.noise);
     if (R.on && PV.ok && n < cap) {               /* v13 */
-        int r = PV.key >> 2, st2 = PV.key & 3, a = rx_ext_dbm10 < 0 ? -rx_ext_dbm10 : rx_ext_dbm10, oa = PV.off[r][st2] < 0 ? -PV.off[r][st2] : PV.off[r][st2];
+        int r = PV.key >> 3, st2 = PV.key & 7, a = rx_ext_dbm10 < 0 ? -rx_ext_dbm10 : rx_ext_dbm10, oa = PV.off[r][st2] < 0 ? -PV.off[r][st2] : PV.off[r][st2];
         n += snprintf_(o + n, cap - n, "; PAVG %d.%02d dB floor %d.%02d, offset %s%d.%02d dB (smcal row %d st %d, %u cal), shown %s%d.%d dBm%s%s (%u reads, %u not taken)",
                        PV.p100 / 100, (PV.p100 < 0 ? -PV.p100 : PV.p100) % 100, PV.floor100 / 100, (PV.floor100 < 0 ? -PV.floor100 : PV.floor100) % 100,
                        PV.off[r][st2] < 0 ? "-" : "", oa / 100, oa % 100, r, st2, PV.cal_n, rx_ext_dbm10 < 0 ? "-" : "", a / 10, a % 10,

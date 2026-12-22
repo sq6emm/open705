@@ -106,6 +106,7 @@ extern char ui_err[160];                    /* the layout / theme errors of the 
 void ui_load(void);                         /* built-ins, then (rad_uiset) the SD card's files; never fails: a bad file -> built-in + ui_err */
 void ui_theme_set(int t);
 void ui_go(int screen);                     /* show a screen (redrawn whole) */
+void ui_stack_clear(void);                  /* v97: nothing to go back to (EXIT = home) */
 const char *ui_action_name(int a);
 int  ui_action(int a, int arg, int is_long);/* run a named action (also for the physical keys); 1 = done */
 int  ui_bind_text(int b, int arg, char *o, int cap);     /* a bind's text; returns its state (on=) */
