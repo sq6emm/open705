@@ -8,7 +8,7 @@ int sd_mounted;
 int sd_cfg_present;                         /* \OPEN705\RADIO.CFG exists (import offered from M1) */
 static FATFS fs;
 
-int sd_mount(void)
+static int sd_mount_(void)
 {
     FILINFO fi;
     int r = sd_init();
@@ -30,6 +30,48 @@ int sd_mount(void)
         api_file_hook = sd_file_read; }
     return 0;
 }
+int sd_mount(void)
+{
+    int r = sd_mount_();
+    (void)sd_card_poll();                   /* (v91) the card-detect events up to here are not news for sd_poll */
+    return r;
+}
+
+/* v91 (:8099 rehearsal, v89 / v90: a card pulled and pushed in while the firmware ran - every write failed until a reset): the card comes
+ * back unpowered (idle state, default speed), so it needs the whole sd_init (CMD0 .. CMD3, 4-bit, the high-speed switch, the clock) and a
+ * new f_mount; the old volume, the open read file (its fast-seek table) and a running `sd put2` belong to the card that went. As the
+ * bootloader's sd_poll (main/bootloader/core/main.c): any card-detect event or the level gone -> everything dropped WITHOUT card I/O;
+ * inserted -> 300 ms without a new event (contact bounce), then sd_mount again. A card that fails is tried again only after the next
+ * insertion. Main loop only (rtcore_poll), never inside a FatFs call. */
+#define SD_SETTLE_MS 300u
+static int sd_want;
+static uint32_t sd_ins_t;
+uint32_t sd_swaps;                          /* (tests) removals seen */
+void sdput_card_gone(void);                 /* rtcore/sdput.c */
+void sd_file_changed(void);
+static void sd_file_drop(void);
+void sd_poll(void)
+{
+    int ev = sd_card_poll();
+    if ((ev & (SD_EV_REMOVED | SD_EV_INSERTED)) || (sd_ready && !(ev & SD_EV_PRESENT))) {
+        if (sd_ready || sd_mounted) {
+            sdput_card_gone();
+            sd_file_drop();
+            if (sd_mounted) f_mount(0, "", 0);
+            sd_mounted = 0; sd_cfg_present = 0; sd_gone(); sd_swaps++;
+            log_printf("sd: card removed - unmounted");
+        }
+        sd_want = 0;
+    }
+    if (ev & SD_EV_INSERTED) { sd_want = 1; sd_ins_t = ms_now(); }
+    if (sd_want && !(ev & SD_EV_PRESENT)) sd_want = 0;
+    if (sd_want && ms_now() - sd_ins_t >= SD_SETTLE_MS) {
+        sd_want = 0;
+        log_printf("sd: card inserted - mounting");
+        sd_mount();
+        sd_file_changed();                  /* (a reader caching a file - app/map.c - opens it again) */
+    }
+}
 
 /* 20261218 (API 0.9 addition, api.h api_file_read / api_file_size): read-only access for the application (the offline maps). One file is kept
  * open (the map pack is read tile by tile); a different path closes it first. Nothing is ever written. */
@@ -47,6 +89,7 @@ void sd_file_close(void) { if (sd_rf_open) f_close(&sd_rf); sd_rf_open = 0; sd_r
 static int sd_rf_changed;                   /* (v89) a file was written / deleted (rtcore/sdput.c): the next size query answers -4 once, so a
                                              * reader that compares sizes (app/map.c) reopens even when the new file has the same size */
 void sd_file_changed(void) { sd_rf_changed = 1; }
+static void sd_file_drop(void) { sd_rf_open = 0; sd_rf_path[0] = 0; sd_clmt_frags = 0; sd_rf_changed = 1; }   /* (v91) the card is gone: no FatFs call */
 int sd_file_read(const char *path, uint32_t off, void *buf, uint32_t n, uint32_t *size)
 {
     UINT got = 0;

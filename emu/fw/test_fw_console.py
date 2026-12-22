@@ -357,6 +357,60 @@ def t_sd_put_busy():
     return dict(passed=not bad, bad=bad, res={k: (v[-300:] if isinstance(v, str) else v) for k, v in res.items()})
 
 
+PATHBUF = 0x205B0000                        # O705_RXA_AREA (reserved, unused): a path string for direct api_file_read calls
+
+@test
+def t_sd_hotswap():
+    """20261221v91 (:8099 rehearsal, v89 / v90: after the card was pulled and pushed in again while the firmware ran, every write failed -
+    FatFs 1 - until a reset; the card had come back uninitialised and the firmware still had the old volume mounted): with a high-speed
+    card the open map handle (fast seek) is dropped on removal, `sd info` says no card, an `sd put2` running at the removal ends with
+    ERR and the console prompt; a DIFFERENT card pushed in is initialised again (CMD0 .. CMD3, high speed 32 MHz again), mounted, a file
+    on it reads with its own content through the same path (no stale handle), `sd put2` writes and verifies; the same after pulling it
+    and pushing the first card in again; the FAT of both cards consistent (fsck)"""
+    import random as _r
+    from svcfile import Link
+    a = tb.rig.SDCard(testlib.mk_sd({"OPEN705/MAPS/MAP.PAK": b"A" * 70000}, size_mb=64)); a.hs = True
+    b = tb.rig.SDCard(testlib.mk_sd({"OPEN705/MAPS/MAP.PAK": b"B" * 90000}, size_mb=64)); b.hs = True
+    s = rxrig.session(card=a); bad = []; res = {}
+    connect(s)
+    path = b"/OPEN705/MAPS/MAP.PAK\0"; s.m.uc.mem_write(PATHBUF, path); buf = PATHBUF + 0x100
+    def first(): n = s.m.call("api_file_read", PATHBUF, 0, buf, 16); return s.m.mem(buf, 16) if n == 16 else n   # (4 arguments: the rig passes r0..r3 only)
+    ok(first() == b"A" * 16 and s.u32("sd_clmt_frags") >= 1, "card A: map file %r, fast seek %d" % (first(), s.u32("sd_clmt_frags")), bad)
+    # a put2 running when the card goes
+    r = Link(HostPort(s.h), timeout=60).command("sd put2 /OPEN705/P.BIN 100000 " + "00" * 32)
+    ok(r[-1].startswith("READY2"), "put2: %r" % r, bad)
+    hdr = struct.pack("<IHH", 0, 32768, 0); body = b"p" * 32768
+    s.h.write(b"\xa5\x5a" + hdr + body + struct.pack("<I", __import__("zlib").crc32(hdr + body)))
+    s.run_for(0.3)
+    s.m.sdhi.eject()
+    res["put_at_eject"] = s._until("fw> ", 800_000_000, 2000)
+    ok("ERR" in res["put_at_eject"] and "removed" in res["put_at_eject"], "put2 at the removal: %r" % res["put_at_eject"][-300:], bad)
+    s.run_for(0.5)
+    res["info_out"] = cmd(s, "sd info")
+    ok("ERR no SD card mounted" in res["info_out"] and s.u32("sd_clmt_frags") == 0 and s.u32("sd_mounted") == 0,
+       "after removal: %r, fast seek %d, mounted %d" % (res["info_out"], s.u32("sd_clmt_frags"), s.u32("sd_mounted")), bad)
+    for name, card, want in (("B", b, b"B" * 16), ("A again", a, b"A" * 16)):
+        n_cmd = len(s.m.sdhi.cmdlog)
+        if name != "B": s.m.sdhi.eject(); s.run_for(0.5)
+        s.m.sdhi.insert(card); s.run_for(1.5)
+        cmds = [c for c, x in s.m.sdhi.cmdlog[n_cmd:]]
+        info = cmd(s, "sd info")
+        ok("CMD0" in cmds and "CMD3" in cmds and card.ready and card.hs_on and "SD clock 32000 kHz" in info,
+           "card %s: init %s, ready %s, hs %s, %r" % (name, cmds[:12], card.ready, card.hs_on, info[-200:]), bad)
+        ok(first() == want, "card %s: the map file reads %r (want %r: a stale handle?)" % (name, first(), want), bad)
+        data = _r.Random(len(name)).randbytes(70000 + len(name))
+        try: put = Link(HostPort(s.h), timeout=600).put(data, "/OPEN705/H.BIN")
+        except Exception as e: put = "exception %s" % e
+        res["put " + name] = put
+        ok(str(put).startswith("OK %d bytes, sha256 verified" % len(data)) and testlib.sd_read(card.img, "OPEN705/H.BIN") == data, "card %s: put %r" % (name, put), bad)
+        fs = testlib.sd_fsck(card.img)
+        ok(fs[0] == 0, "card %s fsck: %s" % (name, fs), bad)
+    ok(s.wdt_reset_at is None, "watchdog reset at %s" % s.wdt_reset_at, bad)
+    res["log"] = [x for x in s.ram_log().splitlines() if "sd" in x[:20] or "sd:" in x or "sd put" in x][-12:]
+    clean(s, bad)
+    return dict(passed=not bad, bad=bad, res={k: (v[-300:] if isinstance(v, str) else v) for k, v in res.items()})
+
+
 @test
 def t_sd_highspeed():
     """20261221v89 (sdhi.c SDHI_FAST): a card that offers high speed -> CMD6 check + switch, SD_CLK_CTRL 0x0100 (P1/2 = 32 MHz), the log

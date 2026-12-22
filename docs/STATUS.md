@@ -1,5 +1,18 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# SD card swapped while running: re-init and re-mount (2026-12-22, fw 20261221v91)
+
+- **:8099 rehearsal (v89 / v90):** card pulled and pushed in while the product firmware ran -> every write failed ("CMD.TXT could not be
+  written (FatFs 1)") until a reset; `sd info` still showed 32 MHz. Cause: the firmware mounted the card once at boot and never looked at
+  card detect again - the card came back unpowered (idle, default speed) while the old volume stayed mounted.
+- **Fix (rtcore/sd.c sd_poll, called from rtcore_poll; as the bootloader's sd_poll):** a card-detect event or the level gone -> a running
+  `sd put2` ends with "ERR card removed ..." and the prompt (rtcore/sdput.c, no FatFs call), the open read file and its fast-seek table
+  dropped, f_mount(0), sd_gone; inserted -> 300 ms settle, then the whole sd_init (CMD0 .. CMD3, 4-bit, CMD6 high speed or 16 MHz) and
+  f_mount again; app/map.c reopens its pack (the "changed" size answer). A file cut by the removal stays on that card incomplete.
+- **Test:** fw-console `sd_hotswap` (new; the Unicorn SD model now needs the whole init after insert() and is back in default speed):
+  put2 cut by the removal, `sd info` = no card, a different card mounted at 32 MHz with its own file content, put2 verified, then the
+  first card again. RED on v90 (the put on the new card never completed), GREEN on v91.
+
 # Watchdog reset during `sd put2` fixed (2026-12-22, fw 20261221v90, RADIO TEST PENDING)
 
 - **Radio (v89, 15 GB card, 32 MiB put2 to \OPEN705\MAPTEST.BIN):** the radio reset during the upload: "watchdog reset (no feed)",

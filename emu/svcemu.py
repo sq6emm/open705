@@ -79,6 +79,7 @@ class SDCard:
         self.busy_s = 0.0               # (v90) every busy_every-th write command: the card stays busy (programming) this long - real cards take
         self.busy_every = 1             #       up to 250 ms (SDHC) / 500 ms (SDXC) now and then (SD spec write timeout)
         self.mb_writes = 0
+        self.ready = True               # (v91) initialised (CMD3 done since power-up); insert() clears it
 
     def csd(self):
         c_size = len(self.img) // (512 * 1024) - 1
@@ -111,6 +112,7 @@ class SDHI:
     def insert(self, card):
         """a card is pushed in: SD_CD state high, "insertion" latched (SD_INFO1 bit 4)"""
         card.present = True; card.acmd = False; card.ready_polls = 2
+        card.ready = False; card.hs_on = False          # (v91) a card pushed in was unpowered: idle state, default speed, it needs the whole init again
         self.card = self.m.card = card
         self.info1 |= 0x0030
 
@@ -189,7 +191,7 @@ class SDHI:
         elif idx == 8: self.resp = arg & 0xFFF
         elif idx == 55: card.acmd = True; self.resp = R1 | 0x20
         elif idx == 2: self.resp = 0x1234567890ABCDEF1234567890ABCD
-        elif idx == 3: self.resp = card.rca << 16 | 0x500
+        elif idx == 3: self.resp = card.rca << 16 | 0x500; card.ready = True
         elif idx == 9: self.resp = card.csd() >> 8
         elif idx == 6 and card.hs and (c & 0x1C00) == 0x1C00:                  # (v89) CMD6 SWITCH_FUNC, extended mode R1 + 64-byte read
             st = bytearray(64); st[0:2] = b"\x00\x64"; st[13] = 0x03           # max current; group 1 supports functions 0 and 1
@@ -198,11 +200,13 @@ class SDHI:
             st[16] = (fn if fn in (0, 1) else 0xF) & 0xF
             self.rd = (bytes(st), 0); self.resp = R1; self._ready()
         elif idx in (7, 16, 13, 12): self.resp = R1
+        elif idx in (17, 18) and not card.ready: self.info2 |= 0x40; return
         elif idx in (17, 18):
             n = 1 if idx == 17 else self.r.get(0x0A, 1)
             if (arg + n) * 512 > len(card.img): self.info2 |= 0x40; return
             self.rd = (bytes(card.img[arg * 512:(arg + n) * 512]), 0); card.reads += n
             self.resp = R1; self._ready()
+        elif idx in (24, 25) and not card.ready: self.info2 |= 0x40; return    # (v91) a card just pushed in answers nothing before CMD0 / ACMD41 / CMD3
         elif idx in (24, 25):
             n = 1 if idx == 24 else self.r.get(0x0A, 1)
             if (arg + n) * 512 > len(card.img) or card.fail_writes: self.info2 |= 0x40; return

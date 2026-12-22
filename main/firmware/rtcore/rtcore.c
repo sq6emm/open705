@@ -434,6 +434,7 @@ void rtcore_poll(void)
     api_clock_ms = ms_now();
     PROF(RT_P_INPUT, input_poll(); cw_sample(); tx_cw_pump());             /* v12: CW key words of a keyed CW transmission */
     PROF(RT_P_PORTS, port_poll(&api_app, 8); port_poll(&api_aux, 8));
+    { extern void sd_poll(void); sd_poll(); }                              /* v91: SD card pulled / pushed in while running (rtcore/sd.c) */
     PROF(RT_P_CONSOLE, console_poll());
     { static uint8_t cal_pre; if (!cal_pre && boot_confirmed()) { extern const uint8_t *cal_get(void); cal_pre = 1; (void)cal_get(); } }   /* 20261219: ICOM's calibration block read ONCE right after confirm(), on its own pass - never inside the first settings commit's step (its ~20 ms I2C read made eepcfg_poll take 27 ms when a commit came before the receiver had read it: fw-settings) */
     eepcfg_poll();                                                          /* 20261216v03: settings commit deferred while keyed */

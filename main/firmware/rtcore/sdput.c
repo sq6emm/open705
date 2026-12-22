@@ -97,6 +97,17 @@ static void nak(void)
     reply('N', P.next); P.nak = 1; P.t_nak = ms_now(); P.naks++;
 }
 
+/* v91: the card was pulled (rtcore/sd.c sd_poll): the put ends without any FatFs call (the volume is gone); on that card the file is left
+ * as far as it got (its directory entry may say 0 bytes) - `sd del` it or put it again */
+void sdput_card_gone(void)
+{
+    if (!P.on) return;
+    P.on = 0;
+    sdput_frames = P.frames; sdput_naks = P.naks; sdput_bytes = P.next; sdput_ms = ms_now() - P.t_start;
+    log_printf("sd put: card removed at %u of %u bytes", P.next, P.size);
+    line("ERR card removed during the transfer - the file on that card is incomplete"); con_write("=DONE\r\n\r\nfw> ", 13);
+}
+
 static void frame_done(void)
 {
     uint32_t off = get_u32(fb), len = fb[4] | (uint32_t)fb[5] << 8, crc = get_u32(fb + 8 + len);
