@@ -972,6 +972,30 @@ def t_hs_list_raw():
     return dict(passed=not bad, bad=bad, **res)
 
 
+@test
+def t_civ_full():
+    """20261223v04 (owner: the full CI-V set on every interface the stock radio offers it on - here Bluetooth SPP, stock SET > Bluetooth
+    Set > Data Device Set > Serialport Function "CI-V (Echo Back OFF / ON)"): btctrl=1 over SPP - 7F 00 identify, 1A 05 0131 read,
+    the TRV extension 7F 01 read; btecho=1 (MENU > Bluetooth > CI-V echo back) -> each frame comes back before its answer; CI-V
+    transceive: a change of the frequency by the aux port -> FE FE 00 A4 00 <freq> FD over SPP"""
+    import test_fw_civ as TC
+    bad = []
+    s = rx_session(profile(ctrl=1), model=lambda m: m._add_paired(m.find_peer(PH_BD)))
+    ok(wait_ready(s), "not READY: %s" % state(s), bad)
+    link_up(s, bad)
+    r = civ(s, fe(0x7F, 0x00)); ok(TC.ident_ok(r), "7F 00 over SPP: %s" % r.hex(), bad)
+    r = civ(s, fe(0x1A, 0x05, 0x01, 0x31)); ok(r == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0x1A, 0x05, 0x01, 0x31, 0x01, 0xFD]), "0131: %s" % r.hex(), bad)
+    r = civ(s, fe(0x7F, 0x01)); ok(r == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0x7F, 0x01, 0x00, 0xFD]), "7F 01: %s" % r.hex(), bad)
+    s.port.call(F.SET_FREQ, F.freq(7090000)); s.run_for(1.0)
+    r = civ(s, b"", wait=0.5)
+    got = bytes(s.bt.civ_out)
+    ok(bytes([0xFE, 0xFE, 0x00, 0xA4, 0x00]) + bytes(freq_bcd(7090000)) + b"\xfd" in got, "transceive over SPP: %s" % got[-40:].hex(), bad)
+    ok(put(s, "btecho", 1) == F.OK and get(s, "btecho") == "btecho=1", "btecho put / get: %s" % get(s, "btecho"), bad)
+    r = civ(s, fe(0x19, 0x00)); ok(r == fe(0x19, 0x00) + bytes([0xFE, 0xFE, 0xE0, 0xA4, 0x19, 0x00, 0xA4, 0xFD]), "echo over SPP: %s" % r.hex(), bad)
+    stall_ok(s, bad); common(s, bad)
+    return dict(passed=not bad, bad=bad, **stats(s))
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)
     res = {}

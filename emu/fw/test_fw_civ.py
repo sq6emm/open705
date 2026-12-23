@@ -692,6 +692,260 @@ def t_rigctl_net():
     return bad
 
 
+# ---- 20261223v04 (owner: "all CI-V commands of the stock IC-705" + transverter commands; docs/CIV.md) ----
+def bcd6(hz): return bytes(int("%02d" % (hz // 100 ** i % 100), 16) for i in range(6))
+def bcdbe(v, n): return bytes.fromhex(("%0*d" % (2 * n, v)))
+def akey(s, p, k):
+    st, d, a = p.call(F.SETTINGS_GET, F.setting(k))
+    return a[0][2].split(b"\0")[0].decode() if st == F.OK and a else None
+def aput(p, kv): return p.call(F.SETTINGS_PUT, F.setting(kv))[0]
+def u32s(s, n): return struct.unpack("<i", s.m.mem(s.syms[n], 4))[0]
+def xv_mem(s, i):
+    name, ifk, rfk, lo, txd, pwr = struct.unpack("<10s2xIIiHH", s.m.mem(s.syms["ui_xv"] + 28 * i, 28))
+    return name.split(b"\0")[0].decode(), ifk, rfk, lo, txd, pwr
+def ident_ok(r):
+    """7F 00: "open705" + the firmware version (11 ASCII, YYYYMMDDvNN) + protocol 01 + capabilities 0F"""
+    import re
+    d = r[6:-1] if len(r) == 6 + 20 + 1 and r[:6] == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0x7F, 0x00]) else b""
+    return len(d) == 20 and d[:7] == b"open705" and re.fullmatch(rb"\d{8}v\d\d", d[7:18]) is not None and d[18:] == b"\x01\x0f"
+TRV_FIELDS = [(0x00, b"10G      "), (0x01, bcd6(144000000)), (0x02, bcd6(10368000000)), (0x03, bytes([0x50, 0x01, 0x00, 0x00])),
+              (0x04, bcdbe(50, 2)), (0x05, bcdbe(300, 3))]
+TRV_REC = bytes([0x01]) + b"".join(v for _, v in TRV_FIELDS)
+
+
+@test
+def t_stock_reads():
+    """20261223v04: the stock commands newly answered (docs/CIV.md), goldens against the defaults of the receiver rig: 1A 05 0131 CI-V
+    transceive 01 (stock default ON), 0132 USB echo back 00, 1C 02 XFC 00, 1C 03 TX frequency 7.074 MHz, 15 01 / 15 05 squelch open,
+    10 tuning step 01 (100 Hz), 14 09 CW pitch 0128 (600 Hz), 14 0C keying speed 0085 (20 WPM), 14 19 backlight 0153 (60 %), 1A 05
+    0034 APO 00, 0136 backlight 0153, 0142 meter peak 00, 0046 split offset 0, 0249 side tone 0153 (60 %), 0252 ratio 30, 0254 paddle
+    00, 0255 key type 02 (paddle = iambic B), 0038 / 0039 / 0041 / 0042 TX delay 00, 0043 time-out 01 (3 min), 0170 UTC offset +0000,
+    0281 GPS 00, 16 47 BK-IN 00, 7F 00 identify; FA for what open705 does not have (memory 08 / 1A 00, scan 0E, speech 13, power off
+    18 00, DV 1F, scope 27, 1A 05 0001, 0363, 7F 09)"""
+    s, p, a1 = session(); bad = []
+    gold = [
+        (civ(0x1A, 0x05, 0x01, 0x31), ans(0x1A, 0x05, 0x01, 0x31, 0x01)), (civ(0x1A, 0x05, 0x01, 0x32), ans(0x1A, 0x05, 0x01, 0x32, 0x00)),
+        (civ(0x1C, 0x02), ans(0x1C, 0x02, 0x00)), (civ(0x1C, 0x03), ans(0x1C, 0x03, *bcd5(7074000))),
+        (civ(0x15, 0x01), ans(0x15, 0x01, 0x01)), (civ(0x15, 0x05), ans(0x15, 0x05, 0x01)),
+        (civ(0x10), ans(0x10, 0x01)), (civ(0x14, 0x09), ans(0x14, 0x09, 0x01, 0x28)), (civ(0x14, 0x0C), ans(0x14, 0x0C, 0x00, 0x85)),
+        (civ(0x14, 0x19), ans(0x14, 0x19, 0x01, 0x53)),
+        (civ(0x1A, 0x05, 0x00, 0x34), ans(0x1A, 0x05, 0x00, 0x34, 0x00)), (civ(0x1A, 0x05, 0x01, 0x36), ans(0x1A, 0x05, 0x01, 0x36, 0x01, 0x53)),
+        (civ(0x1A, 0x05, 0x01, 0x42), ans(0x1A, 0x05, 0x01, 0x42, 0x00)), (civ(0x1A, 0x05, 0x00, 0x46), ans(0x1A, 0x05, 0x00, 0x46, 0x00, 0x00, 0x00, 0x00)),
+        (civ(0x1A, 0x05, 0x02, 0x49), ans(0x1A, 0x05, 0x02, 0x49, 0x01, 0x53)), (civ(0x1A, 0x05, 0x02, 0x52), ans(0x1A, 0x05, 0x02, 0x52, 0x30)),
+        (civ(0x1A, 0x05, 0x02, 0x54), ans(0x1A, 0x05, 0x02, 0x54, 0x00)), (civ(0x1A, 0x05, 0x02, 0x55), ans(0x1A, 0x05, 0x02, 0x55, 0x02)),
+        (civ(0x1A, 0x05, 0x00, 0x38), ans(0x1A, 0x05, 0x00, 0x38, 0x00)), (civ(0x1A, 0x05, 0x00, 0x39), ans(0x1A, 0x05, 0x00, 0x39, 0x00)),
+        (civ(0x1A, 0x05, 0x00, 0x41), ans(0x1A, 0x05, 0x00, 0x41, 0x00)), (civ(0x1A, 0x05, 0x00, 0x42), ans(0x1A, 0x05, 0x00, 0x42, 0x00)),
+        (civ(0x1A, 0x05, 0x00, 0x43), ans(0x1A, 0x05, 0x00, 0x43, 0x01)), (civ(0x1A, 0x05, 0x01, 0x70), ans(0x1A, 0x05, 0x01, 0x70, 0x00, 0x00, 0x00)),
+        (civ(0x1A, 0x05, 0x02, 0x81), ans(0x1A, 0x05, 0x02, 0x81, 0x00)), (civ(0x16, 0x47), ans(0x16, 0x47, 0x00)),
+        (civ(0x08), FA), (civ(0x1A, 0x00), FA), (civ(0x0E, 0x00), FA), (civ(0x13, 0x00), FA), (civ(0x18, 0x00), FA), (civ(0x1F, 0x00), FA),
+        (civ(0x27, 0x10), FA), (civ(0x1A, 0x05, 0x00, 0x01), FA), (civ(0x1A, 0x05, 0x03, 0x63), FA), (civ(0x7F, 0x09), FA), (civ(0x1A, 0x05, 0x00, 0xAA), FA),
+    ]
+    for f, want in gold:
+        got = q(s, a1, f); ok(got == want, "%s -> %s want %s" % (f.hex(), got.hex(), want.hex()), bad)
+    r = q(s, a1, civ(0x7F, 0x00)); ok(ident_ok(r), "7F 00 identify: %s" % r.hex(), bad)
+    r = q(s, a1, civ(0x1A, 0x0B)); ok(r in (ans(0x1A, 0x0B, 0x00), ans(0x1A, 0x0B, 0x01)), "1A 0B power supply: %s" % r.hex(), bad)
+    r = q(s, a1, civ(0x1A, 0x05, 0x01, 0x65)); ok(len(r) == 13 and r[4:8] == bytes([0x1A, 0x05, 0x01, 0x65]) and r[8] == 0x20, "1A 05 0165 date: %s" % r.hex(), bad)
+    r = q(s, a1, civ(0x1A, 0x05, 0x01, 0x66)); ok(len(r) == 11 and r[4:8] == bytes([0x1A, 0x05, 0x01, 0x66]), "1A 05 0166 time: %s" % r.hex(), bad)
+    r = q(s, a1, civ(0x1A, 0x05, 0x01, 0x68)); ok(r == ans(0x1A, 0x05, 0x01, 0x68, *b"pool.ntp.org"), "1A 05 0168 NTP server: %s" % r.hex(), bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_stock_sets():
+    """20261223v04: sets of the newly answered commands with the effect checked in the application / the RT-core, FA for out of range
+    (never clamped): 10 03 = 1 kHz step, 10 14 FA; 14 09 0255 = pitch 900; 14 0C 0128 = 27 WPM; 14 19 0255 = backlight 100 %, 14 19 0000
+    FA (open705's minimum 1 %); 1A 05 0046 -10 kHz; 1A 05 0038 03 = txdelayhf 20, 06 FA; 0043 03 = txtimeout 600, 05 FA; 0252 45, 46 FA;
+    0034 02 = APO 60; 0254 01 = paddle reverse; 0255 00 = straight; 16 47 01 = semi break-in 300 ms, 02 FA; 1C 02 01 / 00 XFC; 00 / 01
+    from the controller = set frequency / mode without a reply (the stock transceive frames); 0281 02 / 0165 set / 0170 +0100 FA"""
+    s, p, a1 = session(); bad = []
+    for f, want in ((civ(0x1A, 0x05, 0x01, 0x31, 0x00), FB), (civ(0x10, 0x03), FB), (civ(0x10, 0x14), FA), (civ(0x14, 0x09, 0x02, 0x55), FB),
+                    (civ(0x14, 0x0C, 0x01, 0x28), FB), (civ(0x14, 0x19, 0x02, 0x55), FB), (civ(0x14, 0x19, 0x00, 0x00), FA),
+                    (civ(0x1A, 0x05, 0x00, 0x46, 0x00, 0x01, 0x00, 0x01), FB), (civ(0x1A, 0x05, 0x00, 0x46, 0x05, 0x00, 0x00, 0x00), FA),
+                    (civ(0x1A, 0x05, 0x00, 0x38, 0x03), FB), (civ(0x1A, 0x05, 0x00, 0x38, 0x06), FA), (civ(0x1A, 0x05, 0x00, 0x43, 0x03), FB),
+                    (civ(0x1A, 0x05, 0x00, 0x43, 0x05), FA), (civ(0x1A, 0x05, 0x02, 0x52, 0x45), FB), (civ(0x1A, 0x05, 0x02, 0x52, 0x46), FA),
+                    (civ(0x1A, 0x05, 0x00, 0x34, 0x02), FB), (civ(0x1A, 0x05, 0x02, 0x54, 0x01), FB), (civ(0x1A, 0x05, 0x02, 0x55, 0x00), FB),
+                    (civ(0x16, 0x47, 0x01), FB), (civ(0x16, 0x47, 0x02), FA), (civ(0x1A, 0x05, 0x02, 0x81, 0x02), FA),
+                    (civ(0x1A, 0x05, 0x01, 0x65, 0x20, 0x26, 0x01, 0x01), FA), (civ(0x1A, 0x05, 0x01, 0x70, 0x01, 0x00, 0x00), FA)):
+        got = q(s, a1, f); ok(got == want, "%s -> %s want %s" % (f.hex(), got.hex(), want.hex()), bad)
+    s.run_for(0.3)
+    app = dict(step=u32s(s, "rad_step"), bl=u32s(s, "rad_bl"), ofs=u32s(s, "rad_qsplit_khz"), apo=u32s(s, "idle_apo_min"), bkin=u32s(s, "rad_bkin"))
+    cw = struct.unpack("<BBBBBBBxH", s.m.mem(s.syms["app_cwset"], 10))
+    ok(app == dict(step=1000, bl=100, ofs=-10, apo=60, bkin=30), "application: %s" % app, bad)
+    ok(cw[0] == 0 and cw[1] == 27 and cw[3] == 45 and cw[4] == 1 and cw[7] == 900, "CW settings (mode, wpm, weight, ratio, rev, prac, level, pitch) %s" % (cw,), bad)
+    for f, want in ((civ(0x10), ans(0x10, 0x03)), (civ(0x14, 0x09), ans(0x14, 0x09, 0x02, 0x55)), (civ(0x1A, 0x05, 0x00, 0x46), ans(0x1A, 0x05, 0x00, 0x46, 0x00, 0x01, 0x00, 0x01)),
+                    (civ(0x1A, 0x05, 0x00, 0x38), ans(0x1A, 0x05, 0x00, 0x38, 0x03)), (civ(0x1A, 0x05, 0x00, 0x43), ans(0x1A, 0x05, 0x00, 0x43, 0x03)),
+                    (civ(0x16, 0x47), ans(0x16, 0x47, 0x01))):
+        got = q(s, a1, f); ok(got == want, "read back %s -> %s want %s" % (f.hex(), got.hex(), want.hex()), bad)
+    ok(akey(s, p, "txdelayhf") == "txdelayhf=20" and akey(s, p, "txtimeout") == "txtimeout=600", "RT-core: %s %s" % (akey(s, p, "txdelayhf"), akey(s, p, "txtimeout")), bad)
+    ok(q(s, a1, civ(0x1C, 0x02, 0x01)) == FB and vfo_bits(s) is not None, "1C 02 01", bad)
+    s.run_for(0.3); ok(q(s, a1, civ(0x1C, 0x02)) == ans(0x1C, 0x02, 0x01) and s.m.call("vfo_state_bits") & 0x10, "XFC held", bad)
+    ok(q(s, a1, civ(0x1C, 0x02, 0x00)) == FB and q(s, a1, civ(0x1C, 0x02)) == ans(0x1C, 0x02, 0x00), "XFC released", bad)
+    ok(q(s, a1, civ(0x00, *bcd5(7080000)), 0.4) == b"", "00 from the controller answered", bad)
+    s.run_for(0.3); ok(rxrig.app_state(s)["hz"] == 7080000, "00: hz %d" % rxrig.app_state(s)["hz"], bad)
+    ok(q(s, a1, civ(0x01, 0x03, 0x01), 0.4) == b"", "01 from the controller answered", bad)
+    s.run_for(0.3); st = rxrig.app_state(s); ok(st["mode"] == 3 and st["filter"] == 1, "01: %s" % st, bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_transceive():
+    """20261223v04: CI-V transceive (stock default ON, 1A 05 0131, key civtrv): a change by another client (the aux port: SET_FREQ 7.090,
+    SET_MODE CW FIL1) -> FE FE 00 A4 00 <freq> FD and FE FE 00 A4 01 03 01 FD on the CI-V port; the session's own 05 -> only FB (no
+    echo of its own change); 1A 05 0131 00 -> nothing for the next change; SETTINGS_GET civtrv follows"""
+    s, p, a1 = session(); bad = []
+    ok(q(s, a1, civ(0x03)) == ans(0x03, *bcd5(7074000)), "03", bad)
+    p.call(F.SET_FREQ, F.freq(7090000)); got = q(s, a1, b"", 1.0)
+    ok(bytes([0xFE, 0xFE, 0x00, 0xA4, 0x00]) + bcd5(7090000) + b"\xfd" in got, "transceive frequency: %s" % got.hex(), bad)
+    p.call(F.SET_MODE, F.mode(3, 1)); got = q(s, a1, b"", 1.0)
+    ok(bytes([0xFE, 0xFE, 0x00, 0xA4, 0x01, 0x03, 0x01, 0xFD]) in got, "transceive mode: %s" % got.hex(), bad)
+    got = q(s, a1, civ(0x05, *bcd5(7095000)), 1.0); ok(got == FB, "own 05: %s (want FB only)" % got.hex(), bad)
+    ok(akey(s, p, "civtrv") == "civtrv=1", "civtrv %s" % akey(s, p, "civtrv"), bad)
+    ok(q(s, a1, civ(0x1A, 0x05, 0x01, 0x31, 0x00)) == FB, "0131 00", bad)
+    p.call(F.SET_FREQ, F.freq(7091000)); got = q(s, a1, b"", 1.0); ok(got == b"", "transceive off: %s" % got.hex(), bad)
+    ok(akey(s, p, "civtrv") == "civtrv=0", "civtrv after 0131 00: %s" % akey(s, p, "civtrv"), bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_addr_echo():
+    """20261223v04: CI-V USB echo back (1A 05 0132, key civecho): on = every frame comes back before its answer; CI-V address (key
+    civaddr, MENU > System, stock SET > Connectors > CI-V Address): civaddr=148 (94h) -> frames to A4 ignored, frames to 94 answered from
+    94, 19 00 -> 94; civaddr=0 / 224 refused (01..DF)"""
+    s, p, a1 = session(); bad = []
+    ok(q(s, a1, civ(0x1A, 0x05, 0x01, 0x32, 0x01)) == FB, "0132 01", bad)
+    got = q(s, a1, civ(0x19, 0x00), 0.6); ok(got == civ(0x19, 0x00) + ans(0x19, 0x00, 0xA4), "echo: %s" % got.hex(), bad)
+    ok(akey(s, p, "civecho") == "civecho=1", "civecho %s" % akey(s, p, "civecho"), bad)
+    q(s, a1, civ(0x1A, 0x05, 0x01, 0x32, 0x00), 0.6)
+    ok(aput(p, "civaddr=148") == F.OK and aput(p, "civaddr=0") != F.OK and aput(p, "civaddr=224") != F.OK, "civaddr puts", bad)
+    ok(q(s, a1, civ(0x19, 0x00), 0.4) == b"", "A4 still answered after civaddr=148", bad)
+    got = q(s, a1, bytes([0xFE, 0xFE, 0x94, 0xE0, 0x19, 0x00, 0xFD])); ok(got == bytes([0xFE, 0xFE, 0xE0, 0x94, 0x19, 0x00, 0x94, 0xFD]), "19 00 at 94: %s" % got.hex(), bad)
+    aput(p, "civaddr=164")
+    ok(q(s, a1, civ(0x19, 0x00)) == ans(0x19, 0x00, 0xA4), "back at A4", bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_trv_cmds():
+    """20261223v04 open705 transverter extension (command 7F, docs/CIV.md): write profile 1 field by field (7F 04 01 ff: name 10G, IF
+    144 MHz, RF 10368 MHz, LO error +150 Hz, TX delay 50 ms, power 300 mW) -> the application's ui_xv[0]; 7F 05 01 = the whole record
+    golden; FA: IF 471 MHz, RF = IF, TX delay 5 ms, power 10001 mW, a '*' in the name, Hz not a whole kHz, profile 05, field 06 written;
+    7F 01 01 activates (xvtr_act 0), 03 reports the IF (default), 7F 02 = the RF 10368.000150 MHz (6 bytes); 7F 03 01 = RF reporting:
+    03 / 25 00 / 1C 03 give the RF (6 bytes), 05 takes a 6-byte RF (converted to the IF), an RF outside the radio -> FA; 7F 02 sets the
+    RF; key civxvrf follows; 7F 01 00 leaves (xvtr_act -1); 7F 01 02 (no band) / 05 -> FA"""
+    s, p, a1 = session(); bad = []
+    q(s, a1, civ(0x1A, 0x05, 0x01, 0x31, 0x00))                                  # (transceive off: only the answers here)
+    for ff, v in TRV_FIELDS: ok(q(s, a1, civ(0x7F, 0x04, 0x01, ff, *v)) == FB, "7F 04 01 %02x" % ff, bad)
+    s.run_for(0.3)
+    ok(xv_mem(s, 0) == ("10G", 144000, 10368000, 150, 50, 300), "ui_xv[0] %s" % (xv_mem(s, 0),), bad)
+    got = q(s, a1, civ(0x7F, 0x05, 0x01)); ok(got == ans(0x7F, 0x05, 0x01, *TRV_REC), "7F 05 01 %s want %s" % (got.hex(), ans(0x7F, 0x05, 0x01, *TRV_REC).hex()), bad)
+    for ff, v in TRV_FIELDS:
+        got = q(s, a1, civ(0x7F, 0x04, 0x01, ff)); ok(got == ans(0x7F, 0x04, 0x01, ff, *v), "7F 04 01 %02x read %s" % (ff, got.hex()), bad)
+    ok(q(s, a1, civ(0x7F, 0x04, 0x01, 0x06)) == ans(0x7F, 0x04, 0x01, 0x06, 0x01), "valid", bad)
+    for f in (civ(0x7F, 0x04, 0x01, 0x01, *bcd6(471000000)), civ(0x7F, 0x04, 0x01, 0x02, *bcd6(144000000)), civ(0x7F, 0x04, 0x01, 0x04, *bcdbe(5, 2)),
+              civ(0x7F, 0x04, 0x01, 0x05, *bcdbe(10001, 3)), civ(0x7F, 0x04, 0x01, 0x00, *b"10G*     "), civ(0x7F, 0x04, 0x01, 0x01, *bcd6(144000500)),
+              civ(0x7F, 0x04, 0x05, 0x01), civ(0x7F, 0x04, 0x01, 0x06, 0x01), civ(0x7F, 0x02)):
+        got = q(s, a1, f); ok(got == FA, "%s -> %s want FA" % (f.hex(), got.hex()), bad)
+    ok(xv_mem(s, 0) == ("10G", 144000, 10368000, 150, 50, 300), "ui_xv[0] after the refused writes %s" % (xv_mem(s, 0),), bad)
+    ok(q(s, a1, civ(0x7F, 0x01)) == ans(0x7F, 0x01, 0x00), "7F 01 none", bad)
+    ok(q(s, a1, civ(0x7F, 0x01, 0x01)) == FB, "7F 01 01", bad)
+    s.run_for(0.5)
+    ok(u32s(s, "xvtr_act") == 0 and rxrig.app_state(s)["hz"] == 144000000, "active: xvtr_act %d hz %d" % (u32s(s, "xvtr_act"), rxrig.app_state(s)["hz"]), bad)
+    ok(q(s, a1, civ(0x7F, 0x01)) == ans(0x7F, 0x01, 0x01), "7F 01 read 01", bad)
+    ok(q(s, a1, civ(0x03)) == ans(0x03, *bcd5(144000000)), "03 = IF", bad)
+    ok(q(s, a1, civ(0x7F, 0x02)) == ans(0x7F, 0x02, *bcd6(10368000150)), "7F 02 RF", bad)
+    ok(q(s, a1, civ(0x7F, 0x03)) == ans(0x7F, 0x03, 0x00) and q(s, a1, civ(0x7F, 0x03, 0x01)) == FB, "7F 03 01", bad)
+    ok(akey(s, p, "civxvrf") == "civxvrf=1", "civxvrf %s" % akey(s, p, "civxvrf"), bad)
+    ok(q(s, a1, civ(0x03)) == ans(0x03, *bcd6(10368000150)), "03 = RF (6 bytes)", bad)
+    ok(q(s, a1, civ(0x25, 0x00)) == ans(0x25, 0x00, *bcd6(10368000150)), "25 00 = RF", bad)
+    ok(q(s, a1, civ(0x1C, 0x03)) == ans(0x1C, 0x03, *bcd6(10368000150)), "1C 03 = RF", bad)
+    ok(q(s, a1, civ(0x05, *bcd6(10368100150))) == FB, "05 RF", bad)
+    s.run_for(0.5); ok(rxrig.app_state(s)["hz"] == 144100000, "05 RF -> IF %d" % rxrig.app_state(s)["hz"], bad)
+    ok(q(s, a1, civ(0x05, *bcd6(10000000000))) == FA, "05 RF outside", bad)
+    ok(q(s, a1, civ(0x7F, 0x02, *bcd6(10368200150))) == FB, "7F 02 set", bad)
+    s.run_for(0.5); ok(rxrig.app_state(s)["hz"] == 144200000, "7F 02 -> IF %d" % rxrig.app_state(s)["hz"], bad)
+    ok(q(s, a1, civ(0x7F, 0x02, *bcd6(1000))) == FA, "7F 02 outside", bad)
+    ok(q(s, a1, civ(0x7F, 0x01, 0x02)) == FA and q(s, a1, civ(0x7F, 0x01, 0x05)) == FA, "7F 01 02 / 05", bad)
+    ok(q(s, a1, civ(0x7F, 0x01, 0x00)) == FB, "7F 01 00", bad)
+    s.run_for(0.5)
+    ok(u32s(s, "xvtr_act") == -1 and q(s, a1, civ(0x7F, 0x02)) == FA, "left: xvtr_act %d" % u32s(s, "xvtr_act"), bad)
+    r = q(s, a1, civ(0x03)); ok(len(r) == 11 and r != ans(0x03, *bcd5(144200000)), "03 after leaving (the radio's own band): %s" % r.hex(), bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_trv_transceive():
+    """20261223v04: 7F 01 01 with CI-V transceive on and RF reporting on -> FB, then FE FE 00 A4 00 <RF, 6 bytes> FD (the band change
+    is broadcast to every port, the commanding one too)"""
+    s, p, a1 = session(); bad = []
+    for ff, v in TRV_FIELDS: q(s, a1, civ(0x7F, 0x04, 0x01, ff, *v))
+    ok(q(s, a1, civ(0x7F, 0x03, 0x01)) == FB, "7F 03 01", bad)
+    got = q(s, a1, civ(0x7F, 0x01, 0x01), 1.5)
+    ok(got.startswith(FB) and bytes([0xFE, 0xFE, 0x00, 0xA4, 0x00]) + bcd6(10368000150) + b"\xfd" in got, "7F 01 01 + transceive: %s" % got.hex(), bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_trv_ptt():
+    """20261223v04 (transmit rig): a TRV band activated by CI-V (7F 01 01, profile written by 7F 04: power limit 300 mW) -> CI-V PTT at
+    14 0A 0255 is keyed at 3 % (the profile cap, txcapx=3); a profile write while keyed -> FA; 7F 04 01 05 000000 (limit 0) -> txcapx=block,
+    1C 00 01 -> FA, nothing transmitted; 7F 01 00 -> txcapx=0"""
+    import test_fw_tx as T
+    s, p, a1 = session(tx=True); bad = []
+    T.enable(p); s.run_for(0.3)
+    q(s, a1, civ(0x1A, 0x05, 0x01, 0x31, 0x00))
+    for ff, v in TRV_FIELDS: ok(q(s, a1, civ(0x7F, 0x04, 0x01, ff, *v)) == FB, "7F 04 01 %02x" % ff, bad)
+    ok(q(s, a1, civ(0x7F, 0x01, 0x01)) == FB, "7F 01 01", bad)
+    s.run_for(0.8)
+    ok(T.sget(p, "txcapx") == "txcapx=3", "txcapx %s" % T.sget(p, "txcapx"), bad)
+    ok(q(s, a1, civ(0x14, 0x0A, 0x02, 0x55)) == FB, "14 0A 0255", bad)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0)
+    t0 = s.m.t(); s.m.run(until=lambda: T.sctxs(s) or s.m.t() - t0 > 1.5, chunk=20000, max_seconds=600)
+    s.run_for(0.2)
+    on = [l for l in s.ram_log().splitlines() if "tx: ON " in l and " Hz band row" in l]
+    ok(r == FB and T.sctxs(s) and on and " power 3 %" in on[-1], "CI-V key-up on the TRV band: %s SCTXS %s %s" % (r.hex(), T.sctxs(s), on[-1:]), bad)
+    ok(q(s, a1, civ(0x7F, 0x04, 0x01, 0x05, *bcdbe(5000, 3))) == FA, "profile write while keyed", bad)
+    r = q(s, a1, civ(0x1C, 0x00, 0x00), 0.5); s.run_for(1.0)
+    ok(r == FB and not T.sctxs(s), "1C 00 00: %s" % r.hex(), bad)
+    ok(q(s, a1, civ(0x7F, 0x04, 0x01, 0x05, *bcdbe(0, 3))) == FB, "limit 0", bad)
+    s.run_for(0.5)
+    ok(T.sget(p, "txcapx") == "txcapx=block", "limit 0: %s" % T.sget(p, "txcapx"), bad)
+    n = len(s.board.rfbus.ev)
+    r = q(s, a1, civ(0x1C, 0x00, 0x01), 3.0); s.run_for(0.5)
+    ok(r == FA and not T.sctxs(s) and not T.bus_ev(s, n, "SCTXS"), "limit 0: 1C 00 01 %s" % r.hex(), bad)
+    ok(q(s, a1, civ(0x7F, 0x01, 0x00)) == FB, "7F 01 00", bad)
+    s.run_for(0.5); ok(T.sget(p, "txcapx") == "txcapx=0", "left: %s" % T.sget(p, "txcapx"), bad)
+    ok(not s.m.violations, "violations: %s" % s.m.violations[:4], bad)
+    return bad
+
+
+@test
+def t_fm_tones():
+    """20261223v04: FM tones (MENU > Receiver > FM tone mode / FM tone / DTCS code / DTCS polarity): reads 16 42 / 43 / 4B / 5D = 00, 1B 00 and
+    1B 01 = 00 08 85 (88.5 Hz: open705 has ONE tone for TONE and TSQL), 1B 02 = 00 00 23 (023, normal); sets 16 5D 02 (TSQL), 16 43 read 01,
+    16 42 01 (TONE), 1B 00 0010 00 = 100.0 Hz, 100.1 Hz FA (not one of the 50 tones), 1B 02 11 00 54 = 054 inverted, mixed polarities FA,
+    16 5D 06 FA (split tone modes: not in open705) - the application's rad_fmt_* follow"""
+    s, p, a1 = session(); bad = []
+    for f, want in ((civ(0x16, 0x42), ans(0x16, 0x42, 0x00)), (civ(0x16, 0x43), ans(0x16, 0x43, 0x00)), (civ(0x16, 0x4B), ans(0x16, 0x4B, 0x00)),
+                    (civ(0x16, 0x5D), ans(0x16, 0x5D, 0x00)), (civ(0x1B, 0x00), ans(0x1B, 0x00, 0x00, 0x08, 0x85)), (civ(0x1B, 0x01), ans(0x1B, 0x01, 0x00, 0x08, 0x85)),
+                    (civ(0x1B, 0x02), ans(0x1B, 0x02, 0x00, 0x00, 0x23)),
+                    (civ(0x16, 0x5D, 0x02), FB), (civ(0x16, 0x43), ans(0x16, 0x43, 0x01)), (civ(0x16, 0x42, 0x01), FB), (civ(0x16, 0x5D), ans(0x16, 0x5D, 0x01)),
+                    (civ(0x1B, 0x00, 0x00, 0x10, 0x00), FB), (civ(0x1B, 0x00, 0x10, 0x01), FA), (civ(0x1B, 0x02, 0x11, 0x00, 0x54), FB),
+                    (civ(0x1B, 0x02, 0x10, 0x00, 0x23), FA), (civ(0x16, 0x5D, 0x06), FA),
+                    (civ(0x1B, 0x01), ans(0x1B, 0x01, 0x00, 0x10, 0x00)), (civ(0x1B, 0x02), ans(0x1B, 0x02, 0x11, 0x00, 0x54))):
+        got = q(s, a1, f); ok(got == want, "%s -> %s want %s" % (f.hex(), got.hex(), want.hex()), bad)
+    s.run_for(0.3)
+    fm = tuple(u32s(s, n) for n in ("rad_fmt_mode", "rad_fmt_inv"))
+    ok(fm == (1, 1), "application: mode %d inverted %d" % fm, bad)
+    clean(s, bad)
+    return bad
+
+
 if __name__ == "__main__":
     import json
     names = sys.argv[1:] or list(TESTS)

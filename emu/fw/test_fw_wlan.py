@@ -1075,6 +1075,28 @@ def t_scan_off():
     return dict(passed=not bad, bad=bad, **res)
 
 
+@test
+def t_civ_full():
+    """20261223v04 (owner: the full CI-V set on every interface): CI-V over the WLAN TCP port (open705's raw CI-V stream; the stock radio's
+    RS-BA1 UDP protocol is not implemented, docs/CIV.md) - 7F 00 identify, 1A 05 0131 read, 7F 01 read; a change of the frequency by
+    the aux port -> the transceive frame FE FE 00 A4 00 <freq> FD reaches the TCP client; no echo on TCP (the stock radio has no
+    echo setting for the network)"""
+    import test_fw_civ as TC
+    bad = []
+    s = rx_session(profile())
+    ok(wait_up(s), "not UP: %s" % state(s), bad)
+    c = s.w.net_connect(PORT)
+    if c is None: common(s, bad); return dict(passed=False, bad=bad + ["no TCP"])
+    r = civ(s, c, fe(0x7F, 0x00)); ok(TC.ident_ok(r), "7F 00 over TCP: %s" % r.hex(), bad)
+    r = civ(s, c, fe(0x1A, 0x05, 0x01, 0x31)); ok(r == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0x1A, 0x05, 0x01, 0x31, 0x01, 0xFD]), "0131: %s" % r.hex(), bad)
+    r = civ(s, c, fe(0x7F, 0x01)); ok(r == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0x7F, 0x01, 0x00, 0xFD]), "7F 01: %s" % r.hex(), bad)
+    s.port.call(F.SET_FREQ, F.freq(7090000)); s.run_for(1.0)
+    r = c.take()
+    ok(bytes([0xFE, 0xFE, 0x00, 0xA4, 0x00] + freq_bcd(7090000) + [0xFD]) in r, "transceive over TCP: %s" % r.hex(), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or list(TESTS)
     res = {}
