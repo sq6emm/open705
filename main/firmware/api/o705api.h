@@ -295,7 +295,7 @@ struct o705_tx_state   { uint8_t state; uint8_t reason; uint8_t ban; uint8_t fla
 /* o705_tx_state.flags (v19, was rsv = 0): warnings about the TX frequency (while ON: the keyed one, else the tuned one) - NEVER a refusal
  * (owner 2026-12-14: transmit unlocked at any frequency the radio tunes; 20261218v29: except the aviation band 108-137 MHz while txair=0 -
  * refused with O705_TXR_BAND, see o705_tx_freq_class below) */
-#define O705_TXF_OUTBAND 0x01u      /* outside the RT-core's table of standard amateur bands of the chosen region (key region: IARU R1 + Poland default, R2, R3; o705_hamb below) */
+#define O705_TXF_OUTBAND 0x01u      /* outside the RT-core's table of standard amateur bands of the chosen region (key region: IARU R1 + Poland default, R2, R3, Japan; o705_hamb below) */
 #define O705_TXF_NOLPF   0x02u      /* below 1.8 MHz: the radio has no transmit low-pass there (SM p.95) */
 #define O705_TXF_PMR     0x04u      /* 20261218: a PMR446 channel (446.000 .. 446.200 MHz), keyed only with txpmr=1 (O705_TXR_BAND otherwise: the ONE refusal by
                                      * frequency, docs/PMR.md - licence-free PMR446 is for type-approved handhelds only), the power capped at 5 % */
@@ -533,7 +533,7 @@ _Static_assert(sizeof(struct o705_time) == 8, "o705_time");
 #define O705_TXC_OUTSIDE 1          /* TX allowed outside the amateur bands (warned: O705_TXF_OUTBAND) */
 #define O705_TXC_NONE    2          /* TX not possible there: the aviation band while locked, no transmit filter path (200..390 MHz), or outside the radio's range */
 /* 20261222v93 (owner): the band plan is a choice - region 1 (IARU Region 1 + Poland: THE table above, unchanged, the default), 2 (IARU Region 2)
- * or 3 (IARU Region 3), stored key `region` (MENU > Receiver > Band plan). Sources and every edge: docs/BANDPLANS.md. The class rule and the hard limits
+ * or 3 (IARU Region 3) or 4 (Japan, 2026-12-22), stored key `region` (MENU > Receiver > Band plan). Sources and every edge: docs/BANDPLANS.md. The class rule and the hard limits
  * (airband, no transmit filter, the IF notch, the range) do not depend on it - only the warning (O705_TXC_HAM or O705_TXC_OUTSIDE). */
 struct o705_hband { uint32_t lo, hi; const char *name; };
 static const struct o705_hband o705_hamb[] = {
@@ -551,10 +551,25 @@ static const struct o705_hband o705_hamb_r3[] = {      /* IARU Region 3 (Asia, O
     { 7000000u, 7200000u, "40m" }, { 10100000u, 10150000u, "30m" }, { 14000000u, 14350000u, "20m" }, { 18068000u, 18168000u, "17m" },
     { 21000000u, 21450000u, "15m" }, { 24890000u, 24990000u, "12m" }, { 28000000u, 29700000u, "10m" }, { 50000000u, 54000000u, "6m" },
     { 144000000u, 148000000u, "2m" }, { 430000000u, 440000000u, "70cm" } };
-static inline const struct o705_hband *o705_hamtab(int region, unsigned *n)   /* the band table of a region (anything but 2 / 3 = region 1) */
+/* 2026-12-22 (owner): region 4 = Japan, the default on a radio whose bootloader is J-keyed (rtcore/boot.c bl_family, rtcore/tx.c). The MIC
+ * notice on the use of amateur frequencies (Reiwa 5 MIC Notice No. 80, in force 2023-09-25, last amended by Reiwa 7 Notice No. 259 of
+ * 2025-07-17) and the JARL band plan of 2025-07-17: 1.9 MHz and 3.5 / 3.8 MHz are SEGMENTS - the gaps between them are outside (warned).
+ * No 5 MHz and no 4 m allocation in Japan; 4630 kHz is an emergency-only channel, not a band. Sources: docs/BANDPLANS.md. */
+static const struct o705_hband o705_hamb_jp[] = {
+    { 472000u, 479000u, "630m" }, { 1800000u, 1875000u, "160m" }, { 1907500u, 1912500u, "160m" },
+    { 3500000u, 3580000u, "80m" }, { 3599000u, 3612000u, "80m" }, { 3662000u, 3687000u, "80m" },
+    { 3702000u, 3716000u, "80m" }, { 3745000u, 3770000u, "80m" }, { 3791000u, 3805000u, "80m" },
+    { 7000000u, 7200000u, "40m" }, { 10100000u, 10150000u, "30m" }, { 14000000u, 14350000u, "20m" }, { 18068000u, 18168000u, "17m" },
+    { 21000000u, 21450000u, "15m" }, { 24890000u, 24990000u, "12m" }, { 28000000u, 29700000u, "10m" }, { 50000000u, 54000000u, "6m" },
+    { 144000000u, 146000000u, "2m" }, { 430000000u, 440000000u, "70cm" } };
+#define O705_REGION_MAX 4               /* the key region: 1 IARU R1, 2 IARU R2, 3 IARU R3, 4 Japan */
+static inline const char *o705_region_name(int region)   /* the band plan's name in messages: "IARU R1" .. "IARU R3", "Japan" */
+{ return region == 2 ? "IARU R2" : region == 3 ? "IARU R3" : region == 4 ? "Japan" : "IARU R1"; }
+static inline const struct o705_hband *o705_hamtab(int region, unsigned *n)   /* the band table of a region (anything but 2 / 3 / 4 = region 1) */
 {
     if (region == 2) { *n = sizeof o705_hamb_r2 / sizeof o705_hamb_r2[0]; return o705_hamb_r2; }
     if (region == 3) { *n = sizeof o705_hamb_r3 / sizeof o705_hamb_r3[0]; return o705_hamb_r3; }
+    if (region == 4) { *n = sizeof o705_hamb_jp / sizeof o705_hamb_jp[0]; return o705_hamb_jp; }
     *n = sizeof o705_hamb / sizeof o705_hamb[0]; return o705_hamb;
 }
 static inline int o705_ham_of_r(uint32_t hz, int region)  /* index in o705_hamtab(region), -1 = outside every standard band of that region */
@@ -588,7 +603,7 @@ static inline uint32_t o705_rx_clamp(int64_t v)   /* the nearest receivable freq
     if (v > (int64_t)O705_RX_GAP_LO_HZ && v < (int64_t)O705_RX_GAP_HI_HZ) return v < 300000000 ? O705_RX_GAP_LO_HZ : O705_RX_GAP_HI_HZ;
     return (uint32_t)v;
 }
-static inline int o705_tx_freq_class_r(uint32_t hz, int air_unlocked, int region)   /* O705_TXC_*; air_unlocked = the key txair, region = the key region (1..3) */
+static inline int o705_tx_freq_class_r(uint32_t hz, int air_unlocked, int region)   /* O705_TXC_*; air_unlocked = the key txair, region = the key region (1..4) */
 {
     if (hz < 30000u || hz > 470000000u || o705_notxf_of(hz) || (!air_unlocked && o705_air_of(hz))) return O705_TXC_NONE;
     return o705_ham_of_r(hz, region) >= 0 ? O705_TXC_HAM : O705_TXC_OUTSIDE;

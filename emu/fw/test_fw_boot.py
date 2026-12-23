@@ -91,14 +91,31 @@ def eeprom_ok(s, bad):
     if pair is not None and hasattr(pair, "outside"): ok(not pair.outside(), "EEPROM changed outside block S: %s" % pair.outside()[:4], bad)
 
 
-def session(blk=None, code=None, extra=None, crumb=None, txboot=None, **kw):
+BL_IMG = 0x20005000                                 # the bootloader's RAM image (main/bootloader/core/link.ld), still there at the hand-over
+BL_PREBUILT = os.path.join(ROOT, "prebuilt", "bootloader", "OPEN705_BOOTLOADER_0.7_cacc77cd0dfa.bin")
+
+
+def bl_head(family="EU", n=0x80):
+    """2026-12-22: the first n bytes of the bootloader body as the start code puts them at 0x20005000 - the released bootloader 0.7 (E-keyed)
+    or the same build re-keyed for the J family exactly as the JA release does it (tools/blrekey.py): vectors, the ICOM ID block at +0x40
+    (model key + "SX4075 V4.52-x00"), the descriptor "O705BL" at +0x60. The product firmware reads the family from it (rtcore/boot.c)"""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import mkbl, blrekey
+    img = open(BL_PREBUILT, "rb").read()
+    if family != "EU": img = blrekey.rekey(img, family)
+    return bytes(mkbl.body_of(img)[:n])
+
+
+def session(blk=None, code=None, extra=None, crumb=None, txboot=None, blhead=None, **kw):
     """txboot (20261216v03, owner decision 2026-12-16, turn off "TX disabled": the product enables TX at power-on, rad_txboot = 1): the
-    suites run receive-only as validated (rad_txboot forced 0 when the receiver starts) unless txboot=True / FW_TXBOOT=1"""
+    suites run receive-only as validated (rad_txboot forced 0 when the receiver starts) unless txboot=True / FW_TXBOOT=1; blhead (2026-12-22):
+    bytes put at BL_IMG before the start (bl_head(): the bootloader image the firmware reads its family from; None = that RAM stays 0)"""
     if blk is None: blk, code = block()
     if txboot is None: txboot = TXBOOT
     box = {}
     def setup(s):
         w = box["w"] = Watch(s); w.attach(s, blk, code, crumb)
+        if blhead: s.m.uc.mem_write(BL_IMG, blhead)
         gicfw.install(s)
         if not txboot and "rad_txboot" in s.syms:
             # 20261218: the rule is kept on the variable itself, not on radio_rx_started's entry: in the merged build of 2026-12-18 the

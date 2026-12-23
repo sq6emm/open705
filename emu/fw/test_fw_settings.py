@@ -30,7 +30,7 @@ EEPW = (os.environ.get("FW_FWM_EEPW") or os.path.join(ROOT, "out", "open705_fw_e
 RADIO = (os.environ.get("FW_FWM") or os.path.join(ROOT, "out", "open705_fw.fwm"), os.environ.get("FW_BUILD") or os.path.join(ROOT, "build", "fw"))
 
 
-def new(build=EEPW, halves=None, card="fat", files=None, absent=(), run=0.3):
+def new(build=EEPW, halves=None, card="fat", files=None, absent=(), run=0.3, blhead=None):
     """a session of `build` with the GT24C1024 pair (content `halves` or the default image)"""
     rig.FWM, rig.BUILD = build
     box = {}
@@ -41,7 +41,7 @@ def new(build=EEPW, halves=None, card="fat", files=None, absent=(), run=0.3):
     if card == "fat": kw["card"] = SDCard(testlib.mk_sd(files or {}, size_mb=64))
     elif card is None: kw["card"] = None
     else: kw["card"] = card
-    s = tb.session(extra=extra, **kw)
+    s = tb.session(extra=extra, blhead=blhead, **kw)
     s.pair = box["pair"]; s.port = Port(s)
     s.run_for(run)
     for _ in range(60):                             # 20261216v03: the store writes only after confirm() (a crash-looping image never writes)
@@ -486,13 +486,14 @@ def t_send_keys():
 @test
 def t_region_key():
     """20261222v93 (owner): the band plan of the out-of-band TX warning, MENU > Receiver > Band plan: stored key region = 1 (IARU R1, the
-    default) | 2 | 3, short code Zg. GET before any PUT = region=1; a bad value (0, 4, empty, text) ERANGE and nothing written; region=2 stored
-    (the stored payload carries "Zg=2"); a "reboot" gives region=2 back; region=1 PUT again: the key is NOT in the stored text (the default
-    is omitted), a "reboot" = region=1; an old text without the key = region=1; the long form "region=3" (an older image) is read"""
+    default) | 2 | 3 | 4 (Japan, 2026-12-22), short code Zg. GET before any PUT = region=1; a bad value (0, 5, empty, text) ERANGE and nothing
+    written; region=2 stored (the stored payload carries "Zg=2"); a "reboot" gives region=2 back; region=1 PUT again: since 2026-12-22 the
+    key IS stored ("Zg=1": the default depends on the bootloader's family, so an explicit choice must survive), a "reboot" = region=1;
+    region=4 stored as "Zg=4" and back after a reboot"""
     s = new(); bad = []; pair = s.pair
     ok(get(s, "region") == "region=1", "default: %s" % get(s, "region"), bad)
     n = len(pair.txn)
-    for kv in ("region=0", "region=4", "region=", "region=x", "region=22", "region=-1"):
+    for kv in ("region=0", "region=5", "region=", "region=x", "region=22", "region=-1"):
         ok(put(s, kv)[0] == F.ERANGE, "%s: want ERANGE" % kv, bad)
     ok(len(pair.txn) == n, "a refused value was written", bad)
     ok(put(s, "region=2")[0] == F.OK, "PUT region=2", bad)
@@ -502,23 +503,61 @@ def t_region_key():
     ok(get(s2, "region") == "region=2", "after the reboot: %s" % get(s2, "region"), bad)
     ok(put(s2, "region=1")[0] == F.OK, "PUT region=1", bad)
     h, text = cur_copy(s2.pair)
-    ok(h and "Zg" not in h["raw"] and "region" not in h["raw"], "region=1 is a default: not stored, payload %r" % (h and h["raw"][-80:]), bad)
+    ok(h and "Zg=1" in h["raw"] and "region" not in h["raw"], "region=1 is stored (explicit choice), payload %r" % (h and h["raw"][-80:]), bad)
     s3 = new(halves=s2.pair.halves_mem, card=s2.card, run=0.6)
-    ok(get(s3, "region") == "region=1", "after the reboot (default): %s" % get(s3, "region"), bad)
-    ok(put(s3, "region=3")[0] == F.OK and get(s3, "region") == "region=3", "region=3", bad)
-    end(s, bad); end(s2, bad); end(s3, bad)
+    ok(get(s3, "region") == "region=1", "after the reboot: %s" % get(s3, "region"), bad)
+    ok(put(s3, "region=4")[0] == F.OK and get(s3, "region") == "region=4", "region=4", bad)
+    h, text = cur_copy(s3.pair)
+    ok(h and "Zg=4" in h["raw"], "region=4 stored, payload %r" % (h and h["raw"][-80:]), bad)
+    s4 = new(halves=s3.pair.halves_mem, card=s3.card, run=0.6)
+    ok(get(s4, "region") == "region=4", "after the reboot (Japan): %s" % get(s4, "region"), bad)
+    ok(put(s4, "region=3")[0] == F.OK and get(s4, "region") == "region=3", "region=3", bad)
+    end(s, bad); end(s2, bad); end(s3, bad); end(s4, bad)
     return dict(passed=not bad, bad=bad)
+
+
+def _th(text):
+    halves = E.default_image(); halves[1][0xF400:0xFC00] = copy_bytes(text, 7, 1); return halves
 
 
 @test
 def t_region_old_text():
-    """20261222v93: a stored text WITHOUT the key (every image before v93) = region 1; with the long key "region=3" (a mixed text) = region 3"""
+    """20261222v93: a stored text WITHOUT the key (every image before v93; v93..v98 also for an explicit region=1) = the default, region 1
+    under no / an E-keyed bootloader; with the long key "region=3" (a mixed text) = region 3; short codes Zg=2, Zg=4 (Japan)"""
     bad = []
-    def th(text):
-        halves = E.default_image(); halves[1][0xF400:0xFC00] = copy_bytes(text, 7, 1); return halves
-    s = new(halves=th("cfgver=1\ntxair=0\naf=40\n")); ok(get(s, "region") == "region=1", "no key: %s" % get(s, "region"), bad); end(s, bad)
-    s = new(halves=th("cfgver=1\nregion=3\naf=40\n")); ok(get(s, "region") == "region=3", "long key: %s" % get(s, "region"), bad); end(s, bad)
-    s = new(halves=th("cfgver=1\nZg=2\naf=40\n")); ok(get(s, "region") == "region=2", "short code: %s" % get(s, "region"), bad); end(s, bad)
+    for bl in (None, tb.bl_head("EU")):
+        s = new(halves=_th("cfgver=1\ntxair=0\naf=40\n"), blhead=bl); ok(get(s, "region") == "region=1", "no key (%s): %s" % ("E" if bl else "no bootloader", get(s, "region")), bad); end(s, bad)
+    s = new(halves=_th("cfgver=1\nregion=3\naf=40\n")); ok(get(s, "region") == "region=3", "long key: %s" % get(s, "region"), bad); end(s, bad)
+    s = new(halves=_th("cfgver=1\nZg=2\naf=40\n")); ok(get(s, "region") == "region=2", "short code: %s" % get(s, "region"), bad); end(s, bad)
+    s = new(halves=_th("cfgver=1\nZg=4\naf=40\n")); ok(get(s, "region") == "region=4", "short code Japan: %s" % get(s, "region"), bad); end(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
+def t_region_family():
+    """2026-12-22 (owner): the default band plan follows the bootloader that started the image (one firmware for EU and JA): under the
+    released bootloader 0.7 re-keyed for J (as in the JA packages, tools/blrekey.py) a store WITHOUT the key = region=4 (Japan), the log
+    names family J; the same store under the E-keyed 0.7 = region=1. An explicit choice wins on J: a stored Zg=1 (and Zg=2) stays; PUT
+    region=1 on J is stored as "Zg=1" and is region=1 after a reboot; the J model key with a damaged descriptor = unknown = region=1"""
+    bad = []
+    J, EU = tb.bl_head("JA"), tb.bl_head("EU")
+    s = new(halves=_th("cfgver=1\ntxair=0\naf=40\n"), blhead=J)
+    ok(get(s, "region") == "region=4", "J, no key: %s" % get(s, "region"), bad)
+    lg = s.ram_log()
+    ok("boot: bootloader family J (Japan)" in lg and "tx: band plan: Japan (region 4, the default of this radio" in lg, "log: %r" % [l for l in lg.splitlines() if "family" in l or "band plan" in l], bad)
+    ok(put(s, "region=1")[0] == F.OK, "J: PUT region=1", bad)
+    h, text = cur_copy(s.pair)
+    ok(h and "Zg=1" in h["raw"], "J: region=1 stored, payload %r" % (h and h["raw"][-80:]), bad)
+    s2 = new(halves=s.pair.halves_mem, card=s.card, run=0.6, blhead=J)
+    ok(get(s2, "region") == "region=1", "J after the reboot with Zg=1: %s" % get(s2, "region"), bad)
+    end(s, bad); end(s2, bad)
+    for txt, want in (("cfgver=1\nZg=1\naf=40\n", "region=1"), ("cfgver=1\nZg=2\naf=40\n", "region=2"), ("cfgver=1\nZg=4\naf=40\n", "region=4")):
+        s = new(halves=_th(txt), blhead=J); ok(get(s, "region") == want, "J, stored %r: %s (want %s)" % (txt.split()[1], get(s, "region"), want), bad); end(s, bad)
+    s = new(halves=_th("cfgver=1\ntxair=0\naf=40\n"), blhead=EU)
+    ok(get(s, "region") == "region=1" and "boot: bootloader family E (export)" in s.ram_log(), "E, no key: %s" % get(s, "region"), bad); end(s, bad)
+    bad_desc = J[:0x60] + b"X" + J[0x61:]
+    s = new(halves=_th("cfgver=1\ntxair=0\naf=40\n"), blhead=bad_desc)
+    ok(get(s, "region") == "region=1" and "boot: bootloader family unknown" in s.ram_log(), "J key, damaged descriptor: %s" % get(s, "region"), bad); end(s, bad)
     return dict(passed=not bad, bad=bad)
 
 

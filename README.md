@@ -25,33 +25,34 @@ Transmit limits:
   60-69.99 MHz power is capped for the PA's safety.
 - **Off by default, switch on in MENU:** the aviation band 108-137 MHz (MENU > Receiver > Airband TX) and PMR446
   (MENU > Receiver > PMR446 TX; then capped at 0.5 W, with a warning that it is not legal with this radio in the EU).
-- Everywhere else the radio transmits; outside the amateur bands of the selected band plan (default IARU Region 1) it only warns.
+- Everywhere else the radio transmits; outside the amateur bands of the selected band plan (default IARU Region 1; Japan on a radio installed from the JA packages) it only warns.
 
 ### Band plans (transmit warnings)
 
 MENU > Receiver > **Band plan** chooses which amateur bands the out-of-band warning uses (the colour of the main
-frequency and the warning at key-up): **IARU R1** (Europe, Africa; default), **IARU R2** (Americas) or **IARU R3**
-(Asia, Pacific). It is a warning only, nothing is blocked, and the fixed limits and the MENU unlocks above do not depend on it.
+frequency and the warning at key-up): **IARU R1** (Europe, Africa; default), **IARU R2** (Americas), **IARU R3**
+(Asia, Pacific) or **Japan** (the default on a radio installed from the JA packages: the firmware recognises the Japanese-keyed
+bootloader; a band plan chosen in MENU always wins). It is a warning only, nothing is blocked, and the fixed limits and the MENU unlocks above do not depend on it.
 Edges in MHz, as the firmware uses them (sources, national differences and the exact rules: [`docs/BANDPLANS.md`](docs/BANDPLANS.md)):
 
 <!-- bandplans:begin (checked against main/firmware/api/o705api.h by the test fw-state `readme_bandplans`) -->
-| Band | R1 (default) | R2 | R3 |
-|---|---|---|---|
-| 630 m | 0.472-0.479 | 0.472-0.479 | 0.472-0.479 |
-| 160 m | 1.810-2.000 | 1.800-2.000 | 1.800-2.000 |
-| 80 m | 3.500-3.800 | 3.500-4.000 | 3.500-3.900 |
-| 60 m | 5.3515-5.3665 | 5.3515-5.3665 | 5.3515-5.3665 |
-| 40 m | 7.000-7.200 | 7.000-7.300 | 7.000-7.200 |
-| 30 m | 10.100-10.150 | 10.100-10.150 | 10.100-10.150 |
-| 20 m | 14.000-14.350 | 14.000-14.350 | 14.000-14.350 |
-| 17 m | 18.068-18.168 | 18.068-18.168 | 18.068-18.168 |
-| 15 m | 21.000-21.450 | 21.000-21.450 | 21.000-21.450 |
-| 12 m | 24.890-24.990 | 24.890-24.990 | 24.890-24.990 |
-| 10 m | 28.000-29.700 | 28.000-29.700 | 28.000-29.700 |
-| 6 m | 50.000-52.000 | 50.000-54.000 | 50.000-54.000 |
-| 4 m | 70.000-70.300 | - | - |
-| 2 m | 144.000-146.000 | 144.000-148.000 | 144.000-148.000 |
-| 70 cm | 430.000-440.000 | 420.000-450.000 | 430.000-440.000 |
+| Band | R1 (default) | R2 | R3 | Japan |
+|---|---|---|---|---|
+| 630 m | 0.472-0.479 | 0.472-0.479 | 0.472-0.479 | 0.472-0.479 |
+| 160 m | 1.810-2.000 | 1.800-2.000 | 1.800-2.000 | 1.800-1.875, 1.9075-1.9125 |
+| 80 m | 3.500-3.800 | 3.500-4.000 | 3.500-3.900 | 3.500-3.580, 3.599-3.612, 3.662-3.687, 3.702-3.716, 3.745-3.770, 3.791-3.805 |
+| 60 m | 5.3515-5.3665 | 5.3515-5.3665 | 5.3515-5.3665 | - |
+| 40 m | 7.000-7.200 | 7.000-7.300 | 7.000-7.200 | 7.000-7.200 |
+| 30 m | 10.100-10.150 | 10.100-10.150 | 10.100-10.150 | 10.100-10.150 |
+| 20 m | 14.000-14.350 | 14.000-14.350 | 14.000-14.350 | 14.000-14.350 |
+| 17 m | 18.068-18.168 | 18.068-18.168 | 18.068-18.168 | 18.068-18.168 |
+| 15 m | 21.000-21.450 | 21.000-21.450 | 21.000-21.450 | 21.000-21.450 |
+| 12 m | 24.890-24.990 | 24.890-24.990 | 24.890-24.990 | 24.890-24.990 |
+| 10 m | 28.000-29.700 | 28.000-29.700 | 28.000-29.700 | 28.000-29.700 |
+| 6 m | 50.000-52.000 | 50.000-54.000 | 50.000-54.000 | 50.000-54.000 |
+| 4 m | 70.000-70.300 | - | - | - |
+| 2 m | 144.000-146.000 | 144.000-148.000 | 144.000-148.000 | 144.000-146.000 |
+| 70 cm | 430.000-440.000 | 420.000-450.000 | 430.000-440.000 | 430.000-440.000 |
 <!-- bandplans:end -->
 
 National allocations can be wider than these edges (for example 6 m up to 54 MHz or 4 m up to 70.5 MHz in some R1

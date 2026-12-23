@@ -181,7 +181,10 @@ enum { KB_PTT = 0, KB_MIC = 1, KB_BKIN = 2, KB_EXT = 3, KB_BT = 4, KB_SEND = 5 }
 /* 20261218v29 (owner 2026-12-18): ONE exception - the aviation band 108..137 MHz is blocked (ready(): O705_TXR_BAND, every source)
  * unless the stored key txair=1 (MENU > Receiver > Airband TX). */
 /* 20261222v93 (owner): the band plan is the stored key region (1 = IARU R1 + Poland, the default and the table of v19, 2, 3; docs/BANDPLANS.md) */
-static uint8_t tx_reg = 1;                   /* the key region, loaded by tx_send_load (an absent key = 1) */
+static uint8_t tx_reg = 1;                   /* the key region, loaded by tx_send_load (an absent key = tx_reg_def()) */
+/* 2026-12-22 (owner): region 4 = Japan. The default (no stored key) is Japan when the bootloader that started us is J-keyed (boot.c
+ * bl_family: only the JA packages install one), else IARU R1 as before. A stored key - every value the operator chose, also 1 - wins. */
+static uint8_t tx_reg_def(void) { return bl_family == 'J' ? 4u : 1u; }
 static int ham_of(uint32_t hz) { return o705_ham_of_r(hz, tx_reg); }
 static const struct o705_hband *ham_tab(void) { unsigned n; return o705_hamtab(tx_reg, &n); }   /* (ham_of's index is in it) */
 /* 20261218 (PMR446, docs/PMR.md; the coordinator's legal rule): PMR446 (16 channels 446.00625 .. 446.19375 MHz, 12.5 kHz) is licence-free
@@ -214,7 +217,7 @@ static const char *txwarn(unsigned f)   /* the warning text of txflags() ("" ins
 { static char b[200];
   if (f & O705_TXF_PMR) return "PMR446 (txpmr=1): power capped at 0.5 W - NOT legal with this radio in the EU";
   if (!(f & O705_TXF_OUTBAND)) return (f & O705_TXF_NOLPF) ? "below 1.8 MHz: no LPF, 2nd harmonic about -9 dBc (630 m, measured): dummy load or an external LPF only" : "";
-  snprintf_(b, (int)sizeof b, "outside the IARU R%u amateur bands%s", (unsigned)tx_reg, (f & O705_TXF_NOLPF) ? ", below 1.8 MHz: no LPF, 2nd harmonic about -9 dBc: dummy load or an external LPF only" : "");
+  snprintf_(b, (int)sizeof b, "outside the %s amateur bands%s", o705_region_name(tx_reg), (f & O705_TXF_NOLPF) ? ", below 1.8 MHz: no LPF, 2nd harmonic about -9 dBc: dummy load or an external LPF only" : "");
   return b; }   /* (English only, owner 2026-12-22; v19 .. v92 had a Polish suffix and said "standard bands" for region 1) */
 
 enum { HW_IDLE = 0, HW_SETUP, HW_KEYED, HW_DROPPED };
@@ -1919,7 +1922,7 @@ void tx_rx_note(uint16_t type, const uint8_t *p, int status)
 /* 20261218v29: the SEND jack's keys. Stored (block S, checked by tx_send_check, then tx_send_load): sendout 0|1 (default 1), sendin 0|1
  * (default 1), txdelayhf / txdelay50 / txdelay144 / txdelay430 = 0 (OFF, default), 10, 15, 20, 25, 30 ms. RAM only (tx_setting): txdelayx
  * = 0 or 10..500 ms, the active transverter profile's TX delay (the application sets it; 0 = none), used in place of the band's when set */
-static const char *const send_keys[8] = { "sendout", "sendin", "txdelayhf", "txdelay50", "txdelay144", "txdelay430", "txair", "region" };   /* (+ txair: the aviation band unlock; + region 1..3: the band plan of the out-of-band warning, 20261222v93) */
+static const char *const send_keys[8] = { "sendout", "sendin", "txdelayhf", "txdelay50", "txdelay144", "txdelay430", "txair", "region" };   /* (+ txair: the aviation band unlock; + region 1..4 (4 = Japan, 2026-12-22): the band plan of the out-of-band warning, 20261222v93) */
 static int send_key(const char *kv, const char **v)    /* index in send_keys (v -> the value after '=', or "" for a bare key), -1 = none */
 {
     for (int i = 0; i < 8; i++) {
@@ -1933,7 +1936,7 @@ static int send_val(int i, const char *v)               /* the value of key i, -
     int x = 0, n = 0;
     for (; *v; v++, n++) { if (*v < '0' || *v > '9' || n > 3) return -1; x = x * 10 + (*v - '0'); }
     if (!n) return -1;
-    if (i == 7) return x >= 1 && x <= 3 ? x : -1;
+    if (i == 7) return x >= 1 && x <= O705_REGION_MAX ? x : -1;
     if (i < 2 || i == 6) return x <= 1 ? x : -1;
     return (x == 0 || (x >= 10 && x <= 30 && x % 5 == 0)) ? x : -1;
 }
@@ -1950,12 +1953,12 @@ void tx_send_load(void)
         struct o705_setting s; int n = (int)strlen(send_keys[i]), x;
         memset(&s, 0, sizeof s); memcpy(s.kv, send_keys[i], (size_t)n);
         x = eepcfg_get(&s) == O705_OK && s.kv[n] == '=' ? send_val(i, s.kv + n + 1) : -1;
-        if (i == 0) S.out = (uint8_t)(x < 0 ? 1 : x); else if (i == 1) S.in = (uint8_t)(x < 0 ? 1 : x); else if (i == 6) S.air = (uint8_t)(x == 1); else if (i == 7) tx_reg = (uint8_t)(x < 0 ? 1 : x); else S.d[i - 2] = (uint8_t)(x < 0 ? 0 : x);
+        if (i == 0) S.out = (uint8_t)(x < 0 ? 1 : x); else if (i == 1) S.in = (uint8_t)(x < 0 ? 1 : x); else if (i == 6) S.air = (uint8_t)(x == 1); else if (i == 7) tx_reg = (uint8_t)(x < 0 ? tx_reg_def() : x); else S.d[i - 2] = (uint8_t)(x < 0 ? 0 : x);
     }
     if (tx_reg != reg0 && X.hw != HW_KEYED) X.dirty = 1;      /* 20261222v93: the band plan changed - the warning flags of the tuned frequency are sent again */
     if (!S.out && S.pend) send_cancel("SEND output off");
     log_printf("tx: SEND jack: output %s, input %s, TX delay HF %u / 50 MHz %u / 144 MHz %u / 430 MHz %u ms; aviation band 108-137 MHz TX %s", S.out ? "on" : "off", S.in ? "on" : "off", S.d[0], S.d[1], S.d[2], S.d[3], S.air ? "UNLOCKED (txair=1)" : "blocked");
-    log_printf("tx: band plan: IARU region %u (warning only)", (unsigned)tx_reg);
+    log_printf("tx: band plan: %s (region %u%s, warning only)", o705_region_name(tx_reg), (unsigned)tx_reg, tx_reg == tx_reg_def() ? ", the default of this radio" : "");
 }
 int tx_setting(const char *kv, int put_, char *out, int cap)
 {
@@ -2744,7 +2747,7 @@ int tx_describe(char *o, int cap)
     int b = ham_of(X.st == 2 ? X.hz : vfo_tx_hz()); unsigned f = txflags(X.st == 2 ? X.hz : vfo_tx_hz());
     int n = snprintf_(o, cap, "tx: %s, enable %u, hw %u, %u Hz band %s (TX at any frequency: outside = warning only), power %u %%, mode %02x, time-out %u s, keys %u refused %u drops %u, "
                      "last reason %u (%s); POCV %u DRIV %u; FORL %u REFL %u IDL %u VDL %u THML %u; last word 00 %08x",
-                     X.st == 2 ? "ON" : X.st == 1 ? "ARMED" : "off", X.enable, X.hw, X.st == 2 ? X.hz : vfo_tx_hz(), b >= 0 ? ham_tab()[b].name : tx_reg == 2 ? "outside the IARU R2 amateur bands" : tx_reg == 3 ? "outside the IARU R3 amateur bands" : "outside the IARU R1 amateur bands", X.pct, X.mode, X.timeout_s,
+                     X.st == 2 ? "ON" : X.st == 1 ? "ARMED" : "off", X.enable, X.hw, X.st == 2 ? X.hz : vfo_tx_hz(), b >= 0 ? ham_tab()[b].name : txwarn(O705_TXF_OUTBAND), X.pct, X.mode, X.timeout_s,
                      X.keys, X.refused, X.drops, X.reason, X.why[0] ? X.why : "-", X.dac[DM][CH_POCV], X.dac[DM][CH_DRIV],
                      X.forl, X.refl, X.idl, X.vdl, X.thml, tx_w00_last);
     if (n > 0 && n < cap)                                          /* v19: the out-of-band warning and its log */

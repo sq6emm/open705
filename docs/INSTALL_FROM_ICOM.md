@@ -113,10 +113,10 @@ and run ICOM's update once.
 ## Japanese radios (JA)
 
 Status: built and run on the emulator only (ICOM's J firmware 1.40 and 1.41 on a private QEMU instance with a sub-CPU
-that reports `1.20-J00`, `docs/REGIONS.md` sections 6-8). **No J radio has run any part of open705.** Hardware, sub-CPU
-firmware and band plan of the Japanese version are unknown to the project. The out-of-band transmit warning starts with
-the IARU Region 1 band plan; MENU > Receiver > Band plan > IARU R3 selects the Region 3 plan, which is still not the
-Japanese national band plan.
+that reports `1.20-J00`, `docs/REGIONS.md` sections 6-8). **No J radio has run any part of open705.** Hardware and sub-CPU
+firmware of the Japanese version are unknown to the project. The transmit-band warning uses the **Japan** band plan by
+default on a radio installed from the JA packages (2026-12-22: the firmware recognises the J-keyed bootloader; MENU > Receiver
+> Band plan changes it; `docs/BANDPLANS.md`).
 
 ### Why a J radio needs more
 

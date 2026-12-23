@@ -289,7 +289,7 @@ extern int rad_tx_flags;                    /* v19: EV_TX_STATE flags (O705_TXF_
 extern int rad_tx_air;                      /* 20261218v29: the RT-core's stored txair (MENU > Receiver > Airband TX): 1 = 108..137 MHz transmit unlocked */
 int  rad_freq_tx_class(void);              /* 20261219 (owner): the class the main frequency is coloured by - rad_tx_class(rad_tx_hz); on a TRV band the profile: 0 TX possible, 2 not */
 int  rad_tx_class(uint32_t hz);             /* 20261218v29: O705_TXC_HAM / OUTSIDE / NONE of the radio's TX frequency hz (api/o705api.h o705_tx_freq_class): the frequency's colour */
-extern int rad_tx_reg;                      /* 20261222v93: the stored key region (MENU > Receiver > Band plan): 1 = IARU R1 (default), 2 = R2, 3 = R3 */
+extern int rad_tx_reg;                      /* 20261222v93: the stored key region (MENU > Receiver > Band plan): 1 = IARU R1, 2 = R2, 3 = R3, 4 = Japan (default R1; Japan under a J-keyed bootloader) */
 const char *rad_tx_warn_text(void);         /* v19: "TX outside the IARU R<n> amateur bands[ - no LPF]" while ON outside the region's amateur bands, else "" */
 int  rad_pbt(int width, int shift);         /* 0 ok: word 20 edges (SSB / AM); -1 not in this mode */
 void rad_pbt_knob(int counts);              /* DIAL-A: shift 25 Hz / width 50 Hz a count */

@@ -500,7 +500,8 @@ What the model says about the causes (dsp/tools/txcheck.py, 23Q and 23S):
   5351.5-5366.5, 7000-7200, 10100-10150, 14000-14350, 18068-18168, 21000-21450, 24890-24990, 28000-29700 kHz, 50-52 MHz,
   70.0-70.3 MHz (was 70.5), 144-146 MHz, 430-440 MHz.
 - 20261222v93: the table is chosen by the stored key `region` (MENU > Receiver > Band plan): 1 = this table (IARU R1 + Poland, default),
-  2 = IARU R2, 3 = IARU R3 - every edge and source in `docs/BANDPLANS.md`. Everything below follows the chosen region, "R1" = the default.
+  2 = IARU R2, 3 = IARU R3, 4 = Japan (2026-12-22; the default when the starting bootloader is J-keyed) - every edge and source in
+  `docs/BANDPLANS.md`. Everything below follows the chosen region, "R1" = the default.
 - Outside it (any key: PTT, mic PTT, CW break-in, TUNE, console): log `tx: WARNING <Hz>: outside the IARU R1 amateur bands
   - transmitting (no block)`, EV_TX_STATE.flags bit 0 (O705_TXF_OUTBAND, the former rsv byte), `tx status` "band outside
   the IARU R1 amateur bands", "band warning: ...", "keyed outside the amateur bands N times (last <Hz>)", the console `tx tune|key`

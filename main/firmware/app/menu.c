@@ -93,7 +93,7 @@ static void build(void)
     add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, rad_mic_label, 0);   /* (20261219v15: named after the RT-core's current slot, stored there) */ add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */
     add(G_RX, K_ENUM, I_TXTMO, "TX time-out", 0);
     add(G_RX, K_BOOL, I_TXAIR, "Airband TX", 0);                  /* 20261218v29 (owner): the RT-core's stored txair - 108..137 MHz transmit unlocked (default locked) */
-    add(G_RX, K_ENUM, I_TXREG, "Band plan", 0);                   /* 20261222v93 (owner): the RT-core's stored region - which amateur bands the out-of-band TX warning uses (IARU R1 default, R2, R3) */
+    add(G_RX, K_ENUM, I_TXREG, "Band plan", 0);                   /* 20261222v93 (owner): the RT-core's stored region - which amateur bands the out-of-band TX warning uses (IARU R1 default, R2, R3, Japan - the default on a J radio) */
     add(G_RX, K_BOOL, I_TXPMR, "PMR446 TX", "pmrtx");             /* 20261218: the RT-core's txpmr (RAM) - stored here; off = PMR446 blocked (docs/PMR.md); 20261219: next to the airband gate */
     add(G_RX, K_BOOL, I_SENDOUT, "SEND output", 0); add(G_RX, K_BOOL, I_SENDIN, "SEND input", 0);   /* 20261218v29: the [ALC/SEND] jack (the RT-core's sendout / sendin) */
     add(G_RX, K_ENUM, I_TXDHF, "TX delay HF", 0); add(G_RX, K_ENUM, I_TXD50, "TX delay 50 MHz", 0);    /* 20261218v29: txdelayhf .. txdelay430 (stock TX DELAY) */
@@ -473,7 +473,7 @@ static void enum_info(int id, int *n)
     case I_HSPTT: *n = 4; break;
     case I_HSTOT: *n = N(v_hstot); break;
     case I_TXDHF: case I_TXD50: case I_TXD144: case I_TXD430: *n = N(v_txd); break;   /* 20261218v29 */
-    case I_TXREG: *n = 3; break;                                    /* 20261222v93: IARU R1 / R2 / R3 */
+    case I_TXREG: *n = 4; break;                                    /* 20261222v93: IARU R1 / R2 / R3; 2026-12-22: + Japan */
     case I_HSIDLE: *n = N(v_hsidle); break;
     case I_FPGAIMG: *n = img_n[1]; break;
     case I_FMTM: case I_FMTONE: case I_FMDCS: case I_FMDCSP: *n = rad_fmt_n(id - I_FMTM); break;   /* 20261218 */
@@ -626,7 +626,7 @@ static int get(int id)
     case I_SENDOUT: return rad_send_out;                            /* 20261218v29: the SEND jack */
     case I_SENDIN: return rad_send_in;
     case I_TXAIR: return rad_tx_air;                                /* 20261218v29 */
-    case I_TXREG: return rad_tx_reg >= 1 && rad_tx_reg <= 3 ? rad_tx_reg - 1 : 0;   /* 20261222v93 */
+    case I_TXREG: return rad_tx_reg >= 1 && rad_tx_reg <= O705_REGION_MAX ? rad_tx_reg - 1 : 0;   /* 20261222v93 (+ 4 Japan) */
     case I_TXDHF: case I_TXD50: case I_TXD144: case I_TXD430: return idx_of(v_txd, N(v_txd), rad_txd[id - I_TXDHF]);
     case I_HSIDLE: return idx_of(v_hsidle, N(v_hsidle), rad_hs_idle);
     default: return 0;
@@ -758,7 +758,7 @@ static void put(int id, int v)
     case I_SENDOUT: rad_send_out = v != 0; break;                   /* 20261218v29: sent at OK (net_flush) */
     case I_SENDIN: rad_send_in = v != 0; break;
     case I_TXAIR: rad_tx_air = v != 0; break;                       /* 20261218v29: sent at OK (net_flush) */
-    case I_TXREG: rad_tx_reg = v >= 0 && v <= 2 ? v + 1 : 1; break;   /* 20261222v93: sent at OK (net_flush) */
+    case I_TXREG: rad_tx_reg = v >= 0 && v < O705_REGION_MAX ? v + 1 : 1; break;   /* 20261222v93: sent at OK (net_flush); v 3 = Japan */
     case I_TXDHF: case I_TXD50: case I_TXD144: case I_TXD430: rad_txd[id - I_TXDHF] = v_txd[(v < 0 ? 0 : v) % N(v_txd)]; break;
     case I_HSIDLE: rad_hs_idle = v_hsidle[v % N(v_hsidle)]; break;
     default: return;
@@ -834,7 +834,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_HSTOT: snprintf_(o, cap, "%d s", v_hstot[v % N(v_hstot)]); return;
     case I_TXDHF: case I_TXD50: case I_TXD144: case I_TXD430: { int d_ = v_txd[(v < 0 ? 0 : v) % N(v_txd)]; if (d_) snprintf_(o, cap, "%d ms", d_); else snprintf_(o, cap, "OFF"); } return;   /* 20261218v29 */
     case I_TXAIR: snprintf_(o, cap, "%s", v ? "UNLOCKED (108-137 MHz)" : "locked"); return;   /* 20261218v29 */
-    case I_TXREG: snprintf_(o, cap, "%s", v == 1 ? "IARU R2 (Americas)" : v == 2 ? "IARU R3 (Asia, Pacific)" : "IARU R1 (Europe, Africa)"); return;   /* 20261222v93 */
+    case I_TXREG: snprintf_(o, cap, "%s", v == 1 ? "IARU R2 (Americas)" : v == 2 ? "IARU R3 (Asia, Pacific)" : v == 3 ? "Japan" : "IARU R1 (Europe, Africa)"); return;   /* 20261222v93; 2026-12-22: Japan (the default under a J-keyed bootloader) */
     case I_HSIDLE: { int s_ = v_hsidle[v % N(v_hsidle)]; if (s_) snprintf_(o, cap, "%d s", s_); else snprintf_(o, cap, "off"); } return;
     case I_TXPMR: snprintf_(o, cap, "%s", v ? "UNLOCKED 0.5 W - not legal in EU" : "blocked (RX only)"); return;   /* 20261218 */
     case I_FMTM: case I_FMTONE: case I_FMDCS: case I_FMDCSP: rad_fmt_label(id - I_FMTM, v, o, cap); return;

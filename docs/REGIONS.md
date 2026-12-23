@@ -13,8 +13,9 @@ section 5: the installer cannot read the sub-CPU application back).
 
 **Update 2026-12-21:** a J radio cannot be read over SWD (owner's report), so the backup of section 6 does not exist in practice.
 Section 7: install without it by explicit consent, and the boot-block risk that remains. Section 8: what can be restored afterwards.
-**JA is experimental: it has never run on real Japanese hardware, the original sub-CPU firmware cannot be backed up or restored, and
-the TX warning uses an IARU band plan (Region 1 by default, Region 3 selectable since fw 20261222v93), not the Japanese national plan.**
+**JA is experimental: it has never run on real Japanese hardware and the original sub-CPU firmware cannot be backed up or restored.**
+(Until 2026-12-22 the TX warning table was IARU Region 1 on J radios too; since then the firmware reads the family of the bootloader
+that started it and uses the Japan band plan by default under a J-keyed one - `docs/BANDPLANS.md` "Japan".)
 
 ## Short answers
 
@@ -278,7 +279,8 @@ machine model, not on J hardware.
    `705J141.dat` returns to stock). A JA package A run without the dump is also the safe way to read the sub-CPU identity
    (installer log), at the cost of ICOM's updater and Restore ICOM writing the main flash once each.
 3. The three diode-matrix bytes and full dumps of the main flash and the EEPROM before anything is written.
-4. The Japanese amateur band plan for the TX warning table (open705 has the IARU Region 1 / 2 / 3 plans, R1 by default).
+4. ~~The Japanese amateur band plan for the TX warning table~~ done 2026-12-22: band plan 4 = Japan, the default under a J-keyed
+   bootloader (`docs/BANDPLANS.md`).
 
 ## 7. Installing without a sub-CPU backup (2026-12-21)
 

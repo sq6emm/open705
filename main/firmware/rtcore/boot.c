@@ -34,7 +34,35 @@ int boot_block_read(void)
     bl_text[32] = 0;
     bl_version = b->bl_version; bl_attempt = b->attempt; bl_streak = b->streak; confirm_fn = b->confirm;
     log_printf("boot: bootloader %s (%x), start %u, %u unconfirmed before", bl_text, bl_version, bl_attempt, bl_streak);
+    bl_family_read();
     return 1;
+}
+
+/* 2026-12-22 (owner: the Japan band plan is the default on radios installed from the JA packages): the FAMILY of the bootloader that started
+ * this image. The product firmware is one binary for EU and JA; what differs on a J radio is the bootloader: the JA packages carry the
+ * J-keyed build (tools/blrekey.py), whose ICOM ID block (body +0x40, main/bootloader/core/start.S icom_id) holds the J family's model key,
+ * and the bootloader, the installer, blupdate and Restore ICOM all refuse anything keyed for the other family (docs/REGIONS.md 4). The
+ * bootloader runs from its RAM image at 0x20005000 (main/bootloader/core/link.ld) and hands over from there (r1 = the service block), so
+ * its ID block is still in RAM at the hand-over: read ONCE here, at the start, before anything (the module arena 0x20010000.. is above it)
+ * may reuse that RAM; nothing is written. Recognised only when the service block was valid, the descriptor "O705BL" is at +0x60 and the
+ * version text starts "SX4075 V"; then the model key at +0x40 is compared with the two family keys (RE data = format bytes, the same
+ * constants as tools/icom_format.py ID_HDR / ID_HDR_J; no ICOM code). Anything else (no block, another loader, a foreign key, the emulator
+ * without a bootloader image): 0 = unknown, and the default band plan stays IARU R1. */
+char bl_family;                             /* 'E', 'J' or 0 = unknown */
+#define BL_IMG 0x20005000u
+void bl_family_read(void)
+{
+    static const char kE[16] = { 'J','E','B','A','8','8','I','P','1','B','Q','A','Y','3','A','V' };
+    static const char kJ[16] = { 'Q','7','0','R','B','T','X','T','F','U','Z','0','L','T','F','2' };
+    static const char tag[8] = { 'S','X','4','0','7','5',' ','V' }, mg[6] = { 'O','7','0','5','B','L' };
+    const volatile char *b = (const volatile char *)BL_IMG;
+    int e = 1, j = 1, t = 1;
+    bl_family = 0;
+    for (int i = 0; i < 6; i++) if (b[0x60 + i] != mg[i]) t = 0;
+    for (int i = 0; i < 8; i++) if (b[0x50 + i] != tag[i]) t = 0;
+    for (int i = 0; i < 16; i++) { if (b[0x40 + i] != kE[i]) e = 0; if (b[0x40 + i] != kJ[i]) j = 0; }
+    if (t && e) bl_family = 'E'; else if (t && j) bl_family = 'J';
+    log_printf("boot: bootloader family %s (ICOM ID block at %08x)", bl_family == 'J' ? "J (Japan)" : bl_family == 'E' ? "E (export)" : "unknown", BL_IMG + 0x40u);
 }
 
 int boot_confirmed(void) { return called; }

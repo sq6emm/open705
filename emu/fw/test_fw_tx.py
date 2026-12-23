@@ -152,13 +152,13 @@ def setup_tx(s):
     b.ext[(5, 1)] = lambda: 1 if (b.send_sw or b.gpio.driven(5, 0) == 1) else 0
 
 
-def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None, cal=None):
+def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None, cal=None, blhead=None):
     inner = rxrig.setup_rx(stations=stations)
     def setup(s):
         inner(s); setup_tx(s)
         if cal: put_cal(s, cal)                     # 20261220v68: a calibration block at EEPROM 0x3FD00 before the start (t_4m_drive)
     setup.__module__ = "dsprig"
-    s = tb.session(extra=setup, txboot=txboot)
+    s = tb.session(extra=setup, txboot=txboot, blhead=blhead)
     rxrig.wait_rx(s)
     fb = s.board.dspfpga; sh = fb.sharc
     s.wlog = []
@@ -2301,24 +2301,35 @@ def t_region():
     ERANGE; region=2: 144-148 / 420-450 / 7.0-7.3 / 3.5-4.0 / 50-54 in (146.5, 147.9, 425.0, 7.25, 3.95, 53.0 class 0), 70.2 out; region=3:
     144-148 / 430-440 / 7.0-7.2 / 3.5-3.9 / 50-54 in, 425.0 and 7.25 and 3.95 out; the hard limits do not depend on the region (118.1
     locked = 2, 300 MHz = 2, 45 MHz = 2 in all three); `tx class` names the band; EV_TX_STATE flags and `tx status` follow it
-    (R2 146.5: flags 0, 'band 2m'; R1 146.5: flags 1; R2 15.0 MHz: flags 1 and the text names the region); region=1 again = as before"""
+    (R2 146.5: flags 0, 'band 2m'; R1 146.5: flags 1; R2 15.0 MHz: flags 1 and the text names the region); region=1 again = as before. 2026-12-22: region=4 (Japan): 1.9 MHz 1800-1875 + 1907.5-1912.5 kHz, 3.5 / 3.8 MHz six segments (every edge in, every
+    gap out), 144-146 / 430-440 / 50-54 in, 60 m and 4 m out; region=5 ERANGE; Japan 3.64 MHz flags 1 (a gap), 3.67 MHz flags 0"""
     import test_fw_console as C
     s, p = session(); bad = []
     C.connect(s)
     ok(sget(p, "region") == "region=1", "region default: %s" % sget(p, "region"), bad)
     def cls(hz): 
         t = C.cmd(s, "tx class %d" % hz); m = re.search(r"class (\d) at", t); return int(m.group(1)) if m else t[-100:]
-    # (hz, class in R1, R2, R3)
-    rows = ((14074000, 0, 0, 0), (26965000, 1, 1, 1), (145900000, 0, 0, 0), (146500000, 1, 0, 0), (147900000, 1, 0, 0), (148100000, 1, 1, 1),
-            (143900000, 1, 1, 1), (7250000, 1, 0, 1), (7100000, 0, 0, 0), (3950000, 1, 0, 1), (3850000, 1, 0, 0), (3550000, 0, 0, 0),
-            (1950000, 0, 0, 0), (1810000, 0, 0, 0), (1805000, 1, 0, 0), (53000000, 1, 0, 0), (52500000, 1, 0, 0), (50500000, 0, 0, 0), (49500000, 2, 2, 2),
-            (70200000, 0, 1, 1), (425000000, 1, 0, 1), (435000000, 0, 0, 0), (445000000, 1, 0, 1), (450500000, 1, 1, 1), (118100000, 2, 2, 2),
-            (300000000, 2, 2, 2), (45000000, 2, 2, 2), (472500, 0, 0, 0))
-    for reg in (1, 2, 3):
+    # (hz, class in R1, R2, R3, Japan)
+    rows = ((14074000, 0, 0, 0, 0), (26965000, 1, 1, 1, 1), (145900000, 0, 0, 0, 0), (146500000, 1, 0, 0, 1), (147900000, 1, 0, 0, 1), (148100000, 1, 1, 1, 1),
+            (143900000, 1, 1, 1, 1), (7250000, 1, 0, 1, 1), (7100000, 0, 0, 0, 0), (3950000, 1, 0, 1, 1), (3850000, 1, 0, 0, 1), (3550000, 0, 0, 0, 0),
+            (1950000, 0, 0, 0, 1), (1810000, 0, 0, 0, 0), (1805000, 1, 0, 0, 0), (53000000, 1, 0, 0, 0), (52500000, 1, 0, 0, 0), (50500000, 0, 0, 0, 0), (49500000, 2, 2, 2, 2),
+            (70200000, 0, 1, 1, 1), (425000000, 1, 0, 1, 1), (435000000, 0, 0, 0, 0), (445000000, 1, 0, 1, 1), (450500000, 1, 1, 1, 1), (118100000, 2, 2, 2, 2),
+            (300000000, 2, 2, 2, 2), (45000000, 2, 2, 2, 2), (472500, 0, 0, 0, 0),
+            # 2026-12-22 Japan: 1.9 MHz = 1800-1875 + 1907.5-1912.5 kHz; 3.5 / 3.8 MHz = six segments, every gap warns; no 60 m
+            (1875000, 0, 0, 0, 0), (1876000, 0, 0, 0, 1), (1890000, 0, 0, 0, 1), (1907500, 0, 0, 0, 0), (1912500, 0, 0, 0, 0), (1913000, 0, 0, 0, 1),
+            (3580000, 0, 0, 0, 0), (3590000, 0, 0, 0, 1), (3599000, 0, 0, 0, 0), (3612000, 0, 0, 0, 0), (3640000, 0, 0, 0, 1), (3662000, 0, 0, 0, 0),
+            (3687000, 0, 0, 0, 0), (3690000, 0, 0, 0, 1), (3702000, 0, 0, 0, 0), (3716000, 0, 0, 0, 0), (3730000, 0, 0, 0, 1), (3745000, 0, 0, 0, 0),
+            (3770000, 0, 0, 0, 0), (3780000, 0, 0, 0, 1), (3791000, 0, 0, 0, 0), (3800000, 0, 0, 0, 0), (3805000, 1, 0, 0, 0), (3806000, 1, 0, 0, 1),
+            (5357000, 0, 0, 0, 1), (10120000, 0, 0, 0, 0), (28500000, 0, 0, 0, 0), (50050000, 0, 0, 0, 0))
+    for reg in (1, 2, 3, 4):
         if reg > 1: ok(sput(p, "region=%d" % reg) == F.OK and sget(p, "region") == "region=%d" % reg, "region=%d" % reg, bad)
         for r in rows:
             c = cls(r[0]); ok(c == r[reg], "R%d %d Hz: class %s want %d" % (reg, r[0], c, r[reg]), bad)
-    ok(sput(p, "region=0") == F.ERANGE and sput(p, "region=4") == F.ERANGE and sput(p, "region=") == F.ERANGE and sput(p, "region=x") == F.ERANGE and sget(p, "region") == "region=3", "bad values: %s" % sget(p, "region"), bad)
+        if reg == 4:
+            t = C.cmd(s, "tx class 3600000"); ok("amateur band 80m" in t, "Japan 3.6 MHz names the band: %r" % t[-120:], bad)
+            t = C.cmd(s, "tx class 1910000"); ok("amateur band 160m" in t, "Japan 1.91 MHz: %r" % t[-120:], bad)
+            ok(sput(p, "region=3") == F.OK, "region=3", bad)
+    ok(sput(p, "region=0") == F.ERANGE and sput(p, "region=5") == F.ERANGE and sput(p, "region=") == F.ERANGE and sput(p, "region=x") == F.ERANGE and sget(p, "region") == "region=3", "bad values: %s" % sget(p, "region"), bad)
     t = C.cmd(s, "tx class 435000000"); ok("amateur band 70cm" in t, "R3 tx class names the band: %r" % t[-120:], bad)
     t = C.cmd(s, "tx class 7000000"); ok("amateur band 40m" in t, "R3 40m: %r" % t[-120:], bad)
     # EV_TX_STATE flags (the application's rad_tx_flags) follow the region - also when only the region changes (no new frequency)
@@ -2334,6 +2345,12 @@ def t_region():
     ok(i32(s, "rad_tx_flags") == 1, "R3 7.25 MHz flags %d (want 1)" % i32(s, "rad_tx_flags"), bad)
     ok(sput(p, "region=2") == F.OK, "region=2", bad); s.run_for(0.4)
     ok(i32(s, "rad_tx_flags") == 0, "R2 7.25 MHz flags %d (want 0)" % i32(s, "rad_tx_flags"), bad)
+    p.call(F.SET_FREQ, F.freq(3640000)); s.run_for(0.4)
+    ok(i32(s, "rad_tx_flags") == 0, "R2 3.64 MHz flags %d (want 0)" % i32(s, "rad_tx_flags"), bad)
+    ok(sput(p, "region=4") == F.OK, "region=4", bad); s.run_for(0.4)
+    ok(i32(s, "rad_tx_flags") == 1, "Japan 3.64 MHz (between two 3.5 MHz segments) flags %d (want 1)" % i32(s, "rad_tx_flags"), bad)
+    p.call(F.SET_FREQ, F.freq(3670000)); s.run_for(0.4)
+    ok(i32(s, "rad_tx_flags") == 0, "Japan 3.67 MHz flags %d (want 0)" % i32(s, "rad_tx_flags"), bad)
     ok(sput(p, "region=1") == F.OK, "region=1", bad)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     return bad
@@ -2357,7 +2374,8 @@ def t_region_keyed():
         lg = s.ram_log().splitlines()
         return keyed, fl, [l for l in lg if "tx: WARNING %d Hz" % hz in l][-1:], t
     for reg, hz, want_fl, want_txt in ((2, 146500000, 0, None), (1, 146500000, 1, "outside the IARU R1 amateur bands"),
-                                       (2, 15000000, 1, "outside the IARU R2 amateur bands"), (3, 7250000, 1, "outside the IARU R3 amateur bands")):
+                                       (2, 15000000, 1, "outside the IARU R2 amateur bands"), (3, 7250000, 1, "outside the IARU R3 amateur bands"),
+                                       (4, 3730000, 1, "outside the Japan amateur bands"), (4, 3760000, 0, None)):
         ok(sput(p, "region=%d" % reg) == F.OK, "region=%d" % reg, bad)
         keyed, fl, w, t = tune(hz)
         ok(keyed and fl == want_fl and ((want_txt is None and not w) or (want_txt and w and want_txt in w[0])), "R%d %d Hz: keyed %s flags %s warn %s console %r" % (reg, hz, keyed, fl, w, t[-160:]), bad)
@@ -2374,7 +2392,8 @@ def t_app_region():
     s, p = session(); bad = []
     enable(p); s.run_for(0.3)
     U.key(s, U.K_MSCOPE)
-    for reg, hz, flags, msg in ((2, 146500000, 0, None), (2, 15000000, 1, "TX outside the IARU R2 amateur bands"), (3, 7250000, 1, "TX outside the IARU R3 amateur bands"), (1, 146500000, 1, "TX outside the IARU R1 amateur bands")):
+    for reg, hz, flags, msg in ((2, 146500000, 0, None), (2, 15000000, 1, "TX outside the IARU R2 amateur bands"), (3, 7250000, 1, "TX outside the IARU R3 amateur bands"), (1, 146500000, 1, "TX outside the IARU R1 amateur bands"),
+                                (4, 3590000, 1, "TX outside the Japan amateur bands"), (4, 3600000, 0, None)):
         ok(sput(p, "region=%d" % reg) == F.OK, "region=%d" % reg, bad)
         s.m.uc.mem_write(s.syms["rad_tx_reg"], struct.pack("<i", reg))
         p.call(F.SET_FREQ, F.freq(hz)); s.run_for(0.5)
@@ -2449,7 +2468,7 @@ def t_send_breakin():
 def t_region_menu():
     """20261222v93 (owner): MENU > Receiver > Band plan (after Airband TX): reads "IARU R1 (Europe, Africa)" by default; by touch (CHOICE list
     + OK) IARU R2 (Americas) -> the RT-core's stored key region=2 (SETTINGS_GET), rad_tx_reg 2 and the transmit class of the main frequency
-    follows; IARU R3 (Asia, Pacific) -> region=3; back to R1 -> region=1"""
+    follows; IARU R3 (Asia, Pacific) -> region=3; Japan (2026-12-22) -> region=4; back to R1 -> region=1"""
     import uirig as U
     s, p = session(); bad = []
     def find_row():
@@ -2471,11 +2490,51 @@ def t_region_menu():
     U.menu_key(s); U.tap(s, *U.MENU_TILE[2])
     k, row = find_row()
     ok(row == "Band plan IARU R1 (Europe, Africa)" and i32(s, "rad_tx_reg") == 1 and sget(p, "region") == "region=1", "default row %r reg %d key %s" % (row, i32(s, "rad_tx_reg"), sget(p, "region")), bad)
-    for pre, n in (("IARU R2", 2), ("IARU R3", 3), ("IARU R1", 1)):
+    for pre, n in (("IARU R2", 2), ("IARU R3", 3), ("Japan", 4), ("IARU R1", 1)):
         pick(pre)
         ok(sget(p, "region") == "region=%d" % n and i32(s, "rad_tx_reg") == n, "%s: key %s rad_tx_reg %d" % (pre, sget(p, "region"), i32(s, "rad_tx_reg")), bad)
         k, row = find_row(); ok(row and row.startswith("Band plan " + pre), "row after OK %r" % row, bad)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_region_family():
+    """2026-12-22 (owner): one firmware for EU and JA; the default band plan comes from the bootloader that started it (rtcore/boot.c reads
+    the ICOM ID block of its RAM image at 0x20005000). Under the released bootloader 0.7 re-keyed for J (tools/blrekey.py, as in the JA
+    packages), no stored key: the RT-core's region=4, the log names family J and "Japan", the application loads rad_tx_reg 4, MENU >
+    Receiver > Band plan reads "Japan", 3.64 MHz (between two Japanese 3.5 MHz segments) is class 1 for the application and the RT-core and
+    3.67 MHz class 0; the operator picks IARU R1 in the MENU -> region=1 wins (stored). Under the E-keyed 0.7: region=1, row IARU R1"""
+    import uirig as U, test_fw_console as C
+    bad = []
+    def find_row(s):
+        for _ in range(12):
+            r = U.rows(s)
+            k = next((i for i, x in enumerate(r[1:6]) if x.startswith("Band plan ")), None)
+            if k is not None: return k, r[1 + k]
+            U.tap(s, *U.GROUP_NEXT)
+        return None, None
+    for fam, reg, row_want in (("JA", 4, "Band plan Japan"), ("EU", 1, "Band plan IARU R1 (Europe, Africa)")):
+        s, p = session(blhead=tb.bl_head(fam))
+        lg = s.ram_log()
+        ok(("boot: bootloader family %s" % fam[0]) in lg, "%s: family line %r" % (fam, [l for l in lg.splitlines() if "family" in l]), bad)
+        ok(("tx: band plan: %s (region %d, the default of this radio" % ("Japan" if reg == 4 else "IARU R1", reg)) in lg, "%s: band plan line %r" % (fam, [l for l in lg.splitlines() if "band plan" in l]), bad)
+        ok(sget(p, "region") == "region=%d" % reg and i32(s, "rad_tx_reg") == reg, "%s: key %s rad_tx_reg %d" % (fam, sget(p, "region"), i32(s, "rad_tx_reg")), bad)
+        C.connect(s)
+        for hz, want in ((3640000, 1 if reg == 4 else 0), (3670000, 0)):
+            t = C.cmd(s, "tx class %d" % hz); ok("class %d at %d Hz" % (want, hz) in t, "%s: tx class %d: %r (want %d)" % (fam, hz, t[-120:], want), bad)
+            ok(s.m.call("rad_tx_class", hz) == want, "%s: rad_tx_class(%d) = %d (want %d)" % (fam, hz, s.m.call("rad_tx_class", hz), want), bad)
+        U.menu_key(s); U.tap(s, *U.MENU_TILE[2])
+        k, row = find_row(s)
+        ok(row == row_want, "%s: default row %r" % (fam, row), bad)
+        if fam == "JA" and k is not None:
+            U.tap(s, *U.list_row(k))
+            rc = U.rows(s); j = next((i for i, x in enumerate(rc[1:6]) if x.startswith("IARU R1")), None)
+            ok(j is not None, "choice rows %r" % rc, bad)
+            if j is not None: U.tap(s, *U.list_row(j)); U.tap(s, *U.CHOICE_OK)
+            s.run_for(0.5)
+            ok(sget(p, "region") == "region=1" and i32(s, "rad_tx_reg") == 1, "J, IARU R1 picked: key %s rad_tx_reg %d" % (sget(p, "region"), i32(s, "rad_tx_reg")), bad)
+        ok(not s.m.violations, "%s: violations %s" % (fam, s.m.violations[:3]), bad)
     return bad
 
 

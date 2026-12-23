@@ -36,6 +36,8 @@ extern int bl_confirm_result;               /* -100 = not called (yet / no block
 extern uint32_t bl_version, bl_attempt, bl_streak;
 extern char bl_text[33];
 int  boot_block_read(void);                 /* 1 = valid service block at r1 (read only, copied out) */
+extern char bl_family;                      /* 2026-12-22: the starting bootloader's ICOM family from its ID block in RAM: 'E', 'J', 0 unknown (boot.c) */
+void bl_family_read(void);
 void boot_confirm_poll(uint32_t loop_ms);   /* main loop: calls confirm() once, at loop_ms >= CONFIRM_AFTER_MS */
 int  boot_confirmed(void);                  /* 1 = confirm() was called this start */
 

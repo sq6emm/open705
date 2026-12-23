@@ -43,7 +43,10 @@
     K("meterpeak", "Mk")                                       /* 20261222v96: the METER screen's peak-hold ghost needle */
 
 /* the built-in default of a key whose absence is the same as this value (see 2. above). The rows are the application's own defaults
- * (blank store, menu.c set_commit): test fw-state `compact_defaults` */
+ * (blank store, menu.c set_commit): test fw-state `compact_defaults`.
+ * 2026-12-22: the row of `region` (value 1) of 20261222v93..v98 is gone ON PURPOSE: the default of `region` is no longer one value (IARU R1, or
+ * Japan = 4 under a J-keyed bootloader, rtcore/tx.c tx_reg_def), so an operator's explicit region=1 must be STORED ("Zg=1") or a J radio
+ * would fall back to Japan. A text of v92..v98 without the key still means "the default" - on an E radio R1, exactly as before. */
 #define DEF_TABLE(D) \
     D("bl", "60") D("theme", "day") D("home", "main") D("aa", "1") D("bootmute", "0") D("af", "51") D("mute", "0") D("aflimit", "255") \
     D("agc", "mid") D("step", "100") D("mstep", "0") D("scope3d", "0") D("scopeauto", "1") D("wfmap", "classic") D("range", "60") \
@@ -51,7 +54,7 @@
     D("smeterdbm", "0") D("rows3d", "64") D("depth3d", "70") D("amp3d", "50") \
     D("xvtr1", "v2,XVTR1,0,0,0,0,0") D("xvtr2", "v2,XVTR2,0,0,0,0,0") D("xvtr3", "v2,XVTR3,0,0,0,0,0") D("xvtr4", "v2,XVTR4,0,0,0,0,0") \
     D("txpower", "10") D("cwbkin", "0") D("splitofs", "0") D("fmtmode", "0") D("fmtone", "885") D("fmdcs", "023") D("fmdcsp", "n") \
-    D("region", "1") D("apo", "0") D("bltimer", "0") D("cfgver", "1") D("meterpeak", "0")
+    D("apo", "0") D("bltimer", "0") D("cfgver", "1") D("meterpeak", "0")
 
 /* 4. a band stack rstk<N> = "<pos>;<r0>;<r1>;<r2>": a register equal to the band's built-in one is stored empty ("0;7074000D1;;"), a stack that is
  *    the built-in one entirely is not stored. The built-in registers (app/radio.c stack_init: rad_bands[N].def / .mode FIL2, stk_data USB-D FIL1,
