@@ -771,6 +771,58 @@ A row without data stays uncorrected. The correction is display only (the Po met
 or a safety limit allows (test fw-tx/po_table: POCV / DRIV identical to v93). `tx pocorr` lists the coverage. Rows with no data need a TX
 session into the Siglent through the 50 dB pad, with the owner present (procedure in docs/STATUS.md, v94 entry).
 
+**20261222v98: every TX row measured on this radio** (2026-12-22, fw v97, radio ANT -> 50 dB pad -> Siglent SVA1032X, path loss of
+out/pad_path_hp_2026-12-20.txt, lab supply 13.0 V, TUNE 3 s with the PA cold (THML 117-130), `tx status` read 1.6 s into the key; raw data
+out/po_v98_siglent.txt). The v94 table above is replaced. Its source runs read `tx status` after the un-key ("last values"), and today it
+showed 28.5 MHz 6.4 W for 9.10 W and 70.2 MHz 0.2 W for 0.87 W.
+
+- The radio's detector error depends on the power: on most HF rows it reads about 25 % low at 1 W but 40-55 % low at 9 W. So each point has
+  two anchors, the factor at 10 % (k_lo at raw r_lo) and at 100 % (k_hi at raw r_hi). Between them the factor is linear in the raw power,
+  outside them it is held. Between the points of a row it is linear in frequency, and the end points are held to the row's edges.
+- Factor = Siglent W / raw W. The raw value is recomputed from the logged FORL over this radio's calibration Po points (`tx cal`, the exact
+  po_mw()), not from the 0.1 W display. The v94 rule "+ 0.05 W" is no longer needed.
+
+| row | MHz | raw 10 % -> Siglent | k_lo | raw 100 % -> Siglent | k_hi | Id 100 % |
+|---|---|---|---|---|---|---|
+| 0 | 0.475 (630 m, carrier only) | 0.037 -> 0.88 W | 23.865 | 0.343 -> 7.65 W | 22.303 | 604 mA |
+| 1 | 1.85 | 0.564 -> 0.72 | 1.273 | 4.290 -> 8.85 | 2.063 | 1379 |
+| 2 | 2.5 | 0.702 -> 0.54 | 0.769 | 6.326 -> 6.64 | 1.049 | 1944 |
+| 3 | 3.7 | 0.660 -> 0.77 | 1.165 | 5.822 -> 8.69 | 1.493 | 1779 |
+| 4 | 5.36 | 0.681 -> 0.80 | 1.181 | 5.738 -> 8.95 | 1.560 | 1678 |
+| 5 | 6.5 | 0.936 -> 0.86 | 0.922 | 9.748 -> 9.23 | 0.946 | 2338 |
+| 6 | 7.1 | 0.622 -> 0.83 | 1.331 | 5.140 -> 9.08 | 1.766 | 1581 |
+| 7 | 7.6 | 0.803 -> 0.60 | 0.747 | 6.594 -> 7.33 | 1.111 | 1732 |
+| 8 | 10.1 | 0.644 -> 0.81 | 1.262 | 5.207 -> 8.97 | 1.723 | 1405 |
+| 9 | 12.5 | 0.947 -> 0.88 | 0.926 | 8.742 -> 9.23 | 1.055 | 2142 |
+| 10 | 14.2 | 0.713 -> 0.85 | 1.194 | 5.117 -> 9.06 | 1.771 | 1400 |
+| 11 | 14.6 | 0.803 -> 0.86 | 1.072 | 6.225 -> 9.16 | 1.472 | 1616 |
+| 12 | 18.1 | 0.660 -> 0.85 | 1.286 | 4.976 -> 9.20 | 1.850 | 1690 |
+| 13 | 20.5 | 0.697 -> 0.90 | 1.284 | 5.688 -> 9.55 | 1.679 | 1538 |
+| 14 | 21.2 | 0.617 -> 0.86 | 1.399 | 4.785 -> 9.27 | 1.937 | 1393 |
+| 15 | 21.7 | 0.654 -> 0.88 | 1.341 | 5.386 -> 9.40 | 1.745 | 1476 |
+| 16 | 24.9 | 0.559 -> 0.87 | 1.547 | 4.358 -> 9.40 | 2.156 | 1516 |
+| 17 | 25.5 | 0.936 -> 0.89 | 0.948 | 8.758 -> 9.46 | 1.080 | 2119 |
+| 18 | 28.0 / 28.5 / 29.6 | 0.676 / 0.590 / 0.553 -> 0.86 / 0.84 / 0.84 | 1.265 / 1.417 / 1.524 | 5.847 / 4.908 / 4.545 -> 9.29 / 9.10 / 9.23 | 1.589 / 1.854 / 2.030 | 1734 / 1607 / 1476 |
+| 19 | 32.0 | 0.963 -> 0.89 | 0.927 | 9.916 -> 9.25 | 0.933 | **2441** (one key) |
+| 20 | 36.0 | 0.208 -> 0.65 | 3.106 | 0.676 -> 3.18 | 4.700 | 541 |
+| 23 | 50.2 / 54 / 57 | 0.889 / 0.839 / 0.617 -> 0.80 / 0.80 / 0.79 | 0.900 / 0.956 / 1.287 | 6.527 / 6.669 / 5.017 -> 8.73 / 8.81 / 8.83 | 1.338 / 1.321 / 1.760 | 1542 / 1681 / 1697 |
+| 24 | 60 / 62 / 64 / 66 / 68 / 70.2 (4 m cap: 30 / 25 / 25 / 25 / 50 / 100 %) | 0.401 / 0.288 / 0.178 / 0.104 / 0.067 / 0.053 | 1.910 / 2.611 / 3.994 / 4.067 / 3.851 / 3.245 | 0.986 / 0.564 / 0.348 / 0.212 / 0.226 / 0.225 -> 2.42 / 2.01 / 1.77 / 0.91 / 0.91 / 0.87 | 2.449 / 3.562 / 5.075 / 4.283 / 4.013 / 3.858 | 989 / 897 / 807 / 707 / 777 / 748 |
+| 27 | 144.2 | 0.485 -> 0.69 | 1.427 | 5.352 -> 8.81 | 1.646 | 1827 |
+| 28 | 432.2 | 0.801 -> 0.78 | 0.978 | 7.885 -> 8.87 | 1.125 | 1878 (SWR 1.23) |
+| 21, 22, 25, 26 | 40 / 45 (TX refused), 74.8-108, airband (TX blocked by default) | - | no data, x1.000 | | | |
+
+Limits:
+- The points were taken with 3 s keys on a cold PA. After long keying (THML ~150) the 12-20 / 12-21 runs saw about 8 W where today shows about
+  9 W, so the meter may read a few % high on a hot PA.
+- 4 m and 36 MHz have large factors because their detector readings are tiny (0.05-1 W raw). The raw power there resolves in steps of about
+  3-4 mW (one FORL count), so the shown value is good to about 5 %, not 1 %.
+- The display is still truncated to 0.1 W.
+- 630 m has no low-pass below 1.8 MHz (5.2): 2f -8.2 dBc, 3f -19.8, 4f -23.3, 5f -33.9 dBc at 100 %. The factor covers the carrier only.
+
+`tx pocorr` lists each point as x<k_lo>/<k_hi>. The correction is display only: the drive words, APC, 4 m cap, Id guard and SWR use the raw
+FORL. The tests are fw-tx/po_corr (the factor at 10 % / 100 % within the anchors, Po = raw x factor) and fw-tx/po_table (coverage, factor
+range 0.7 .. 5.5, 630 m up to 25, POCV / DRIV the same as v93).
+
 ### 11.4 Bias by hand: `tx bias`, `tx idle` (RAM only)
 SM p.23 (5-3 IDLING ADJUSTMENT): "VDL IDL SET" (reference, receive); for HF, 50M, VHF, UHF the FINAL ID SET / FINAL IDV items are set
 by the radio itself ("Automatically transmits", touch [SET]); the DRIVER IDV is entered: HF DRIVER ID = value "00", note the current

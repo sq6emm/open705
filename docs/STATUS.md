@@ -1,5 +1,71 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# 2026-12-22/23 fw 20261222v98: the Po meter table measured on every TX row (Siglent through the 50 dB pad), two anchors a point
+
+- **Radio**: source id 704cfe87dba0, out/fw/OPEN705_20261222v98.FWM md5 1c63eac3b69821b8e2d47e206b240054. Installed by the bootloader
+  (29 blocks written, 12 identical, CRC-32 + SHA-256 verified). A first v98 build (bc5b3e1887c8, md5 29b4a894..) was on the radio for one
+  `tx pocorr` read: it printed row 28 as "400.000-542.200 MHz", an out-of-bounds read of tx_band[29], fixed below. After every restart:
+  `rx mute on`, `tx enable off`. End state: 70.200 MHz USB-D (receiver mode 11), AF 26, muted, TX enable off, console power 10 %, IARU R1,
+  home MAIN. The Siglent was put back to 1.6 GHz / 3.2 GHz span / RBW 1 MHz, trace WRITE.
+- **Bench**: radio ANT -> 50 dB pad -> Siglent SVA1032X (owner, 2026-12-22 evening; HP 8642B off). TX without the owner present (owner OK).
+  The Siglent was at input att 20 dB auto, preamp off, ref 0 dBm. At 10 W the input is -10.8 dBm, the mixer about -31 dBm. Path loss from
+  out/pad_path_hp_2026-12-20.txt (50.12-50.81 dB, linear in f). TUNE 3 s per key, 15 s between keys, a 10 % key first on every band; the
+  script stopped at Id > 2.4 A, SWR > 2, any fold / refusal or no un-key. Raw data: out/po_v98_siglent.txt (header explains the labels).
+- **What changed** (rtcore/tx.c pocorr / po_k, display only): every point carries two anchors, the factor at 10 % and at 100 %. Between them
+  the factor is linear in the raw power, outside them it is held; between points it is linear in frequency. The radio's detector error depends
+  on the power: on HF it read about 25 % low at 1 W and 40-55 % low at 9 W, so one factor would make 10 % read up to 50 % high.
+  Factor = Siglent / raw, with raw recomputed from the logged FORL over this radio's calibration Po points (exact po_mw, not the 0.1 W
+  display). Coverage went from 5 rows to 25: rows 0-20, 23, 24, 27 and 28. Rows 21 / 22 (TX refused), 25 (74.8-108 MHz) and 26 (airband)
+  stay x1.000. Table and per-row numbers: docs/TX_OWN.md 11.3. `tx pocorr` prints x<10 %>/<100 %> per point. `tx status` says "20261222v98
+  Siglent table". Fixed: the last row (28, 400 MHz up) read tx_band[29] for its top edge (row_top()). Drive words, APC, 4 m cap, Id guard and
+  SWR are untouched (fw-tx po_table: POCV / DRIV the same as v93).
+- **Measured on v97** (100 %, mean of 3 keys unless noted; the "shown" column is what v97 displayed):
+
+| MHz | Siglent W | v97 shown W | factor 10 % / 100 % | Id 100 % |
+|---|---|---|---|---|
+| 0.475 (630 m) | 7.65 | 0.3 | 23.865 / 22.303 | 604 mA |
+| 1.85 | 8.85 | 4.2 | 1.273 / 2.063 | 1379 |
+| 3.7 | 8.69 | 5.8 | 1.165 / 1.493 | 1779 |
+| 7.1 | 9.08 | 5.1 | 1.331 / 1.766 | 1581 |
+| 10.1 | 8.97 | 5.2 | 1.262 / 1.723 | 1405 |
+| 14.2 | 9.06 | 5.1 | 1.194 / 1.771 | 1400 |
+| 18.1 | 9.20 | 4.9 | 1.286 / 1.850 | 1690 |
+| 21.2 | 9.27 | 4.7 | 1.399 / 1.937 | 1393 |
+| 24.9 | 9.40 | 4.3 | 1.547 / 2.156 | 1516 |
+| 28.5 | 9.10 | 6.4 (x1.323 of v94) | 1.417 / 1.854 | 1607 |
+| 50.2 | 8.73 | 8.5 (x1.311; within 3 %, row 23 re-measured anyway, 54 MHz +3.3 %, 57 MHz -23 %) | 0.900 / 1.338 | 1542 |
+| 70.2 | 0.87 | 0.2 (x0.950 of v83) | 3.245 / 3.858 | 748 |
+| 144.2 | 8.81 | 5.3 | 1.427 / 1.646 | 1827 |
+| 432.2 | 8.87 | 7.8 (SWR 1.17-1.23 into the pad) | 0.978 / 1.125 | 1878 |
+
+  Also measured, to fill rows 2, 4, 5, 7, 9, 11, 13, 15, 17 (1 key each): 2.5, 5.36, 6.5, 7.6, 12.5, 14.6, 20.5, 21.7, 25.5 MHz. Re-measured
+  for rows 18-20 / 23 / 24 (2 keys): 28.0, 29.6, 32 (1 key), 36, 54, 57, 60, 62, 64, 66, 68 MHz. The v94 / v83 factors of those rows were
+  20-78 % off today. Their source runs read `tx status` after the un-key ("last values").
+- **630 m harmonics** (100 %, no low-pass below 1.8 MHz, Siglent span 100 kHz centred on n x 475 kHz): carrier +39.2 dBm; 2f 950 kHz +31.0 dBm
+  (-8.2 dBc); 3f 1.425 MHz +19.4 (-19.8 dBc); 4f 1.900 MHz +15.9 (-23.3 dBc); 5f 2.375 MHz +5.3 (-33.9 dBc). The 630 m factor is the carrier only.
+  Id at 630 m is only 600 mA for 7.65 W out (8.2 W with the span-100 kHz reading). The 12-20 run saw the same (0.93 W at 10 %), so the
+  output is real; the drain-current reading at 475 kHz does not add up and was not investigated.
+- **Verification on v98 (FAILED the "within a few %" goal)**: right after the v98 install every band showed 14-22 % below the Siglent at 100 %
+  (1.85 MHz 7.2 W for 8.93; 7.1 7.5 / 9.18; 14.2 7.5 / 9.20; 28.5 7.2 / 9.18; 50.2 7.5 / 8.85; 70.2 0.7 / 0.87; 144.2 7.5 / 9.02; 432.2 7.8 / 9.08).
+  The Siglent output was the same as on v97 (within 0.1 dB), but the radio's FORL read 5-9 % lower (14.2 MHz 584 vs 634, 7.1 MHz 580 vs 634,
+  1.85 MHz 519 vs 566) with Id 4-8 % lower and THML 103-112 against 117-130 in the v97 session. Eight more 14.2 MHz keys over 10 minutes:
+  FORL 600-611, shown 8.0-8.3 W for 9.23-9.25 W (-11..-13 %). A console reboot gave the same (14.2 MHz FORL 595, 7.9 W; 7.1 MHz 579, 7.5 W).
+  The correction itself works: the factor applied matches the table at the measured raw power (e.g. 14.2 MHz x1.689 at raw 4.4 W). What
+  moved is the radio's detector reading between the two sessions. The cause is NOT identified. Candidates: the board / PA temperature (THML
+  lower now), and the lab supply set to exactly 13.00 V by the owner during the session (the earlier setting was not recorded). The table is
+  built from the v97-session state (3 repeats each, consistent to 0.1 dB). Next step: measure Po against THML / supply on one band (cold
+  start, after 1 h of RX, at 12 / 13 / 13.8 V). Then either add a temperature term or re-measure the table in the agreed reference state.
+- **Other anomalies**: 32 MHz at 100 % drew Id 2441 mA (raw 9.9 W for 9.25 W): above this session's own 2.4 A stop. The firmware fold is at
+  2.6 A and did not act. One key only; 32 MHz is outside the amateur bands. 6.5 MHz drew 2338 mA. 36 MHz gives 3.2 W at 100 % (as on 12-20).
+  432.2 MHz SWR 1.17-1.23 into the pad.
+- **Tests** (RED on v97: `tx pocorr` text / the "20261222v98 Siglent table" label / the anchors): fw-tx po_corr rewritten (10 % and 100 % at
+  14.2, 28.5, 52, 144.2, 7.1, 432.2 MHz: the factor within the anchors, not lower at 100 % than at 10 %, Po = raw x factor). fw-tx po_table
+  rewritten (spot points, row 28 "400.000-470.000 MHz", no data only 21 22 25 26, lines < 300 chars, factor range 0.7..5.5, 630 m up to 25;
+  POCV / DRIV the same as v93). The suites were run with the main checkout's inputs/ mounted read-only. fw-tx was split over 10 containers.
+  Results on 704cfe87dba0: fw-tx 73/73, fw-power 26/26, fw-ui 22/23 then 23/23. fw-ui/meter failed by 42 / 29 pixels: the RX needle and the TX
+  ghost were 1 px off. The v97 build passes it (rebuilt from 68949b6: source id 0f2b191489fe, the same as the radio), so the shift comes with
+  the new code, as a needle-timing shift in the emulator. The RX S-needle cannot depend on the Po table, and the TX picture writes rad_mval
+  directly. The goldens meter / meter_tx were rewritten after viewing (out/fw_test/meter_got.png, meter_tx_got.png), then meter PASS.
 # 2026-12-22 fw 20261222v97: ANALOG face labels / needle, the waking dial turn, the S-meter below the raw floor from PAVG, M.SCOPE view cycle
 
 - **Radio**: source id 0f2b191489fe, out/fw/OPEN705_20261222v97.FWM md5 0fb9b827addab8cf44c11797ac4fea6b, installed by the bootloader (29 blocks

@@ -568,51 +568,81 @@ static unsigned pa_pct(uint32_t hz, unsigned pct)   /* the power after the PA pr
     if (P.fold && pct > P.fold) pct = P.fold;
     return pct;
 }
-/* 20261221: the Po meter (radio Po vs the Siglent, out/txtable_v80_100.txt; pad path loss 50.1..50.8 dB, out/pad_path_hp_2026-12-20.txt).
- * The radio's Po = po_mw(FORL) over the Po points of the calibration block (read only, untouched); on these rows of this radio it read
- * 28.0 / 29.6 MHz 6.2 W for 8.15 W, 32 MHz 6.3 for 8.18, 36 MHz 2.6 for 3.15, 50.1 MHz 8.5 for 7.91, 54 MHz 6.0 for 7.96, 57 MHz 5.8 for
- * 8.00, 60 MHz 9.5 for 7.55, 62 MHz 6.1 for 4.97, 64 MHz 3.2 for 3.33, 66 MHz 2.3 for 2.21, 68 MHz 1.0 for 1.48, 70 MHz 0.7 for 0.90 W
- * (TUNE 100 %, 13.0 V). Factor = Siglent / (radio + 0.05 W: the meter cuts to 0.1 W), x 1000, linear in frequency between the points
- * of a band row, the end points held to the row's edges. Measured 2026-12-20 on this radio with a 50 dB pad; display only (the APC and
- * the SWR keep the raw FORL). Rows not measured: factor 1.
- * 20261222v94 (owner: "the set power gives the true output on every band row", built from the EXISTING measurements only, docs/TX_OWN.md 11.3):
- * rows 18 / 19 / 20 / 23 now carry the MEAN of every repeat of the paired runs (out/txtable_v80_100.txt 12-20, txtable_v81tx_100.txt and
- * txtable_v82_100.txt 12-21, same drive on these rows; Siglent / (raw + 0.05 W)): 28.0 MHz 1.304 1.315 -> 1.310; 29.6 MHz 1.304 1.402 -> 1.353;
- * 32 MHz 1.288 1.340 -> 1.314; 36 MHz 1.189 1.267 -> 1.228; 50.1 MHz 1.298 1.322 -> 1.310 (12-20's 8.5 W outlier left out); 54 MHz 1.316
- * 1.423 -> 1.369; 57 MHz 1.368 1.334 1.404 -> 1.368. Row 24 is unchanged (v83: only one run with tbl4m and the caps). Rows 0-17, 21, 22,
- * 25-28 have NO paired measurement: they stay x1.000 (`tx pocorr` lists the coverage). The correction is DISPLAY ONLY: it never touches the
- * drive words, the APC target, the 4 m cap, the Id guard or any other PA safety limit - a factor cannot raise the output. */
-static const struct { uint8_t row, n; struct { uint32_t hz; uint16_t k; } p[6]; } pocorr[5] = {
-    { 18, 2, { { 28000000u, 1310 }, { 29600000u, 1353 } } },     /* 20261222v94: the mean of every paired repeat (comment above the table) */
-    { 19, 1, { { 32000000u, 1314 } } },
-    { 20, 1, { { 36000000u, 1228 } } },
-    { 23, 3, { { 50100000u, 1310 }, { 54000000u, 1369 }, { 57000000u, 1368 } } },   /* (v82: 50.1 MHz 1.31 - radio 2026-12-21, raw 6.1 / 6.2 / 5.6 W for 7.98 W, three repeats; the 8.5 W of 12-20 was an outlier) */
-    { 24, 6, { { 60000000u, 1380 }, { 62000000u, 1420 }, { 64000000u, 1240 }, { 66000000u, 1330 }, { 68000000u, 1390 }, { 70000000u, 950 } } },   /* (v83: with tbl4m,
-         * radio 2026-12-21 on v82, 100 % with the caps: raw 1.6 / 1.3 / 1.4 / 0.7 / 0.7 / 1.0 W for 2.20 / 1.85 / 1.74 / 0.93 / 0.97 / 0.93 W; Id <= 1.68 A) */
+/* 20261222v98: the Po meter per band row, measured on this radio 2026-12-22 (fw v97; radio ANT -> 50 dB pad -> Siglent SVA1032X, path loss
+ * 50.1..50.8 dB of out/pad_path_hp_2026-12-20.txt, lab supply 13.0 V, TUNE 3 s, cold PA; raw data out/po_v98_siglent.txt, docs/TX_OWN.md 11.3).
+ * The radio's raw Po = po_mw(FORL) over the Po points of the calibration block (read only, untouched). It read 33-55 % LOW on most HF / 2 m
+ * rows (14.2 MHz 5.1 W for 9.06 W, 24.9 MHz 4.3 for 9.40), about right on the rows between the bands (6.5 / 12.5 / 25.5 / 32 MHz) and far low at
+ * 630 m (0.34 W for 7.65 W), 36 MHz and in 4 m (70.2 MHz 0.22 W for 0.87 W). The error depends on the power, so every point carries TWO
+ * anchors: the factor at 10 % (k_lo at raw r_lo mW) and at 100 % (k_hi at raw r_hi mW), linear in the raw power between them, held outside;
+ * factor = Siglent W / raw W with raw recomputed from the logged FORL (the exact po_mw, not the 0.1 W display), x 1000. Between the points of
+ * a row linear in frequency, the end points held to the row's edges. 4 m points are at the capped power (60 MHz 30 %, 62-66 MHz 25 %, 68 MHz
+ * 50 %). Rows 21 / 22 (40 / 45 MHz: TX refused), 25 (74.8-108 MHz) and 26 (airband, TX blocked by default) have no data: x1.000.
+ * The v94 table (from the 12-20 / 12-21 runs, whose `tx status` was read after the un-key: "last values") is replaced: today 28.5 MHz showed
+ * 6.4 W for 9.10 W, 70.2 MHz 0.2 W for 0.87 W with it.
+ * DISPLAY ONLY: the drive words, the APC target, the 4 m cap, the Id guard, the SWR and every other PA limit keep the raw FORL - a factor
+ * cannot raise the output. */
+struct pok { uint32_t hz; uint16_t rlo, klo, rhi, khi; };   /* raw mW / factor x 1000 at 10 % and at 100 % */
+static const struct { uint8_t row, n; struct pok p[6]; } pocorr[] = {
+    {  0, 1, { { 475000u, 37, 23865, 343, 22303 } } },      /* 630 m: no LPF below 1.8 MHz - the carrier only (2f -8 dBc, docs/TX_OWN.md 5.2) */
+    {  1, 1, { { 1850000u, 564, 1273, 4290, 2063 } } },
+    {  2, 1, { { 2500000u, 702, 769, 6326, 1049 } } },
+    {  3, 1, { { 3700000u, 660, 1165, 5822, 1493 } } },
+    {  4, 1, { { 5360000u, 681, 1181, 5738, 1560 } } },
+    {  5, 1, { { 6500000u, 936, 922, 9748, 946 } } },
+    {  6, 1, { { 7100000u, 622, 1331, 5140, 1766 } } },
+    {  7, 1, { { 7600000u, 803, 747, 6594, 1111 } } },
+    {  8, 1, { { 10100000u, 644, 1262, 5207, 1723 } } },
+    {  9, 1, { { 12500000u, 947, 926, 8742, 1055 } } },
+    { 10, 1, { { 14200000u, 713, 1194, 5117, 1771 } } },
+    { 11, 1, { { 14600000u, 803, 1072, 6225, 1472 } } },
+    { 12, 1, { { 18100000u, 660, 1286, 4976, 1850 } } },
+    { 13, 1, { { 20500000u, 697, 1284, 5688, 1679 } } },
+    { 14, 1, { { 21200000u, 617, 1399, 4785, 1937 } } },
+    { 15, 1, { { 21700000u, 654, 1341, 5386, 1745 } } },
+    { 16, 1, { { 24900000u, 559, 1547, 4358, 2156 } } },
+    { 17, 1, { { 25500000u, 936, 948, 8758, 1080 } } },
+    { 18, 3, { { 28000000u, 676, 1265, 5847, 1589 }, { 28500000u, 590, 1417, 4908, 1854 }, { 29600000u, 553, 1524, 4545, 2030 } } },
+    { 19, 1, { { 32000000u, 963, 927, 9916, 933 } } },      /* (100 %: Id 2441 mA, one key only) */
+    { 20, 1, { { 36000000u, 208, 3106, 676, 4700 } } },
+    { 23, 3, { { 50200000u, 889, 900, 6527, 1338 }, { 54000000u, 839, 956, 6669, 1321 }, { 57000000u, 617, 1287, 5017, 1760 } } },
+    { 24, 6, { { 60000000u, 401, 1910, 986, 2449 }, { 62000000u, 288, 2611, 564, 3562 }, { 64000000u, 178, 3994, 348, 5075 },
+               { 66000000u, 104, 4067, 212, 4283 }, { 68000000u, 67, 3851, 226, 4013 }, { 70200000u, 53, 3245, 225, 3858 } } },
+    { 27, 1, { { 144200000u, 485, 1427, 5352, 1646 } } },
+    { 28, 1, { { 432200000u, 801, 978, 7885, 1125 } } },
 };
-static unsigned po_k(uint32_t hz)           /* the Po correction x 1000 at hz */
+#define POCORR_N (sizeof pocorr / sizeof pocorr[0])
+static int pok_at(const struct pok *p, unsigned mw)   /* a point's factor x 1000 at raw mw: linear between its 10 % and 100 % anchors, held outside */
 {
-    for (unsigned r = 0; r < sizeof pocorr / sizeof pocorr[0]; r++) {
+    if (mw <= p->rlo || p->rhi <= p->rlo) return p->klo;
+    if (mw >= p->rhi) return p->khi;
+    return p->klo + (int)((int64_t)((int)p->khi - (int)p->klo) * (int32_t)(mw - p->rlo) / (int32_t)(p->rhi - p->rlo));
+}
+static uint32_t row_top(int row) { return row + 1 < TX_NBAND ? tx_band[row + 1].lo : 0xFFFFFFFFu; }   /* v98: the top of a band row (the last row, 28 = 400 MHz up, has none: tx_band[29] does not exist) */
+static unsigned po_k(uint32_t hz, unsigned mw)   /* the Po correction x 1000 at hz for a raw Po of mw */
+{
+    for (unsigned r = 0; r < POCORR_N; r++) {
         int row = pocorr[r].row, n = pocorr[r].n;
-        if (hz < tx_band[row].lo || hz >= tx_band[row + 1].lo) continue;
-        if (hz <= pocorr[r].p[0].hz) return pocorr[r].p[0].k;
+        const struct pok *p = pocorr[r].p;
+        if (hz < tx_band[row].lo || hz >= row_top(row)) continue;
+        if (hz <= p[0].hz) return (unsigned)pok_at(&p[0], mw);
         for (int k = 1; k < n; k++)
-            if (hz < pocorr[r].p[k].hz) { uint32_t x0 = pocorr[r].p[k - 1].hz, dx = pocorr[r].p[k].hz - x0; int y0 = pocorr[r].p[k - 1].k, dy = pocorr[r].p[k].k - y0;
-                                          return (unsigned)(y0 + (int)((int64_t)dy * (int32_t)(hz - x0) / (int32_t)dx)); }
-        return pocorr[r].p[n - 1].k;
+            if (hz < p[k].hz) { uint32_t x0 = p[k - 1].hz, dx = p[k].hz - x0; int y0 = pok_at(&p[k - 1], mw), dy = pok_at(&p[k], mw) - y0;
+                                return (unsigned)(y0 + (int)((int64_t)dy * (int32_t)(hz - x0) / (int32_t)dx)); }
+        return (unsigned)pok_at(&p[n - 1], mw);
     }
     return 1000u;
 }
-static int pocorr_describe(char *o, int cap)   /* 20261222v94 `tx pocorr`: which band rows have Po factors (measured) and which do not (x1.000) */
+static int pocorr_describe(char *o, int cap)   /* 20261222v94 `tx pocorr`: which band rows have Po factors (measured) and which do not (x1.000); v98: two anchors a point */
 {
-    int n = snprintf_(o, cap, "tx: Po meter correction (display only: the drive, the APC, the 4 m cap, every PA guard and the SWR use the raw forward power); factor = Siglent / (radio Po + 0.05 W), measured at about 8 W (100 %%, 13.0 V, 50 dB pad), linear between the points of a row\n");
+    int n = snprintf_(o, cap, "tx: Po meter correction (display only: drive, APC, 4 m cap, PA guards and SWR use the raw power); factor = Siglent / raw Po (2026-12-22, 13.0 V, 50 dB pad, TUNE 3 s), x<at 10 %%>/<at 100 %%> a point, linear in raw power and in frequency\n");
     uint32_t have = 0; int run0 = -1;
-    for (unsigned r = 0; r < sizeof pocorr / sizeof pocorr[0] && n < cap; r++) {
-        int row = pocorr[r].row, k = pocorr[r].n; uint32_t lo = tx_band[row].lo, hi = tx_band[row + 1].lo;
+    for (unsigned r = 0; r < POCORR_N && n < cap; r++) {
+        int row = pocorr[r].row, k = pocorr[r].n; uint32_t lo = tx_band[row].lo, hi = row_top(row) == 0xFFFFFFFFu ? 470000000u : row_top(row);   /* (the last row: printed to the top of the tuning range) */
         have |= 1u << row;
         n += snprintf_(o + n, cap - n, "tx: row %d %u.%03u-%u.%03u MHz: %d point%s", row, lo / 1000000u, lo / 1000u % 1000u, hi / 1000000u, hi / 1000u % 1000u, k, k == 1 ? "" : "s");
         for (int j = 0; j < k && n < cap; j++)
-            n += snprintf_(o + n, cap - n, "%s %u.%03u MHz x%u.%03u", j ? "," : "", pocorr[r].p[j].hz / 1000000u, pocorr[r].p[j].hz / 1000u % 1000u, pocorr[r].p[j].k / 1000u, pocorr[r].p[j].k % 1000u);
+            n += snprintf_(o + n, cap - n, "%s %u.%03u MHz x%u.%03u/%u.%03u", j ? "," : "", pocorr[r].p[j].hz / 1000000u, pocorr[r].p[j].hz / 1000u % 1000u,
+                            pocorr[r].p[j].klo / 1000u, pocorr[r].p[j].klo % 1000u, pocorr[r].p[j].khi / 1000u, pocorr[r].p[j].khi % 1000u);
         if (n < cap) n += snprintf_(o + n, cap - n, "\n");
     }
     if (n < cap) n += snprintf_(o + n, cap - n, "tx: no data (x1.000):");
@@ -626,7 +656,7 @@ static int pocorr_describe(char *o, int cap)   /* 20261222v94 `tx pocorr`: which
             run0 = -1;
         }
     }
-    if (n < cap) n += snprintf_(o + n, cap - n, " (not measured: rows 21 / 22 = 40 / 45 MHz, no TX filter, TX refused; the rest need a TX session into the Siglent, docs/STATUS.md)\n");
+    if (n < cap) n += snprintf_(o + n, cap - n, " (rows 21 / 22 = 40 / 45 MHz: TX refused; 25 = 74.8-108 MHz and 26 = airband: not measured)\n");
     return n;
 }
 struct vals { uint8_t pocv, driv, iccv, fidv, didv, vut1, vut2, trapv, p; };
@@ -684,7 +714,7 @@ static unsigned po_mw(unsigned forl, int g)
     for (int k = 1; k < 7; k++) xs[k] = (uint16_t)c16(C, 0x18 + 14 * g + 2 * k);
     return itp(forl, xs, mw, 7, 1, 0);
 }
-static unsigned po_disp_mw(unsigned forl, int g, uint32_t hz) { return po_mw(forl, g) * po_k(hz) / 1000u; }   /* 20261221: the meter's Po (po_k above) */
+static unsigned po_disp_mw(unsigned forl, int g, uint32_t hz) { unsigned mw = po_mw(forl, g); return (unsigned)((uint64_t)mw * po_k(hz, mw) / 1000u); }   /* 20261221: the meter's Po (po_k above; v98: the factor depends on the raw power too) */
 static unsigned rho10(unsigned f, unsigned r, int g)
 {
     unsigned c0 = c16(C, 0xA5 + 8 * g), c1 = c16(C, 0xA7 + 8 * g), c2 = c16(C, 0xA9 + 8 * g), c3 = c16(C, 0xAB + 8 * g), thr, k256, v;
@@ -2442,9 +2472,9 @@ static int con_status(char *o, int cap)
                   X.st == 2 ? "ON" : X.st == 1 ? "ARMED" : "off", X.hw, X.enable ? "ON" : "off", X.rx_hz, X.rx_mode,
                   K.mode == TXMODE_TUNE ? "tune" : K.mode == O705_MODE_USB ? "usb" : K.mode == O705_MODE_LSB ? "lsb" : K.mode == O705_MODE_CW ? "cw" : K.mode == O705_MODE_AM ? "am" : "fm",
                   K.pct, K.last[0] ? K.last : "-", X.reason, rname(X.reason), X.why[0] ? " - " : "", X.why);
-    if (n < cap) n += snprintf_(o + n, cap - n, "tx: Po %u.%u W (raw %u.%u W x %u.%03u, 20261221 Siglent table), SWR %u.%02u, ALC %u, Id %u mA, Vd %u mV, THML %u (FORL %u REFL %u IDL %u)%s\n",
+    if (n < cap) n += snprintf_(o + n, cap - n, "tx: Po %u.%u W (raw %u.%u W x %u.%03u, 20261222v98 Siglent table), SWR %u.%02u, ALC %u, Id %u mA, Vd %u mV, THML %u (FORL %u REFL %u IDL %u)%s\n",
                                 po_disp_mw(X.forl, tgrp(X.band), X.hz) / 1000u, po_disp_mw(X.forl, tgrp(X.band), X.hz) / 100u % 10u, po_mw(X.forl, tgrp(X.band)) / 1000u, po_mw(X.forl, tgrp(X.band)) / 100u % 10u,
-                                po_k(X.hz) / 1000u, po_k(X.hz) % 1000u, swr100(rho) / 100u, swr100(rho) % 100u, X.alc, X.idl * 1000u / 780u,
+                                po_k(X.hz, po_mw(X.forl, tgrp(X.band))) / 1000u, po_k(X.hz, po_mw(X.forl, tgrp(X.band))) % 1000u, swr100(rho) / 100u, swr100(rho) % 100u, X.alc, X.idl * 1000u / 780u,
                                 X.vdl * 1000u / 53u, X.thml, X.forl, X.refl, X.idl, X.st == 2 ? "" : " (last values)");
     if (n < cap) n += snprintf_(o + n, cap - n, "tx: debug attenuation (tx att) %u dB, 7E 05 00 LL of the last key %d dB\n", att_dbg, att_last == 0xFFFFFFFFu ? -1 : (int)att_last);   /* v03 */
     if (n < cap) n += snprintf_(o + n, cap - n, "tx: PA protection: 4 m cap here %u %%, current fold %s%u %% (at %u Hz), folds %u%s\n", cap4m_pct(X.st == 2 ? X.hz : vfo_tx_hz()),

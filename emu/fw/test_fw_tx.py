@@ -2868,23 +2868,31 @@ def t_id_fold():
 
 @test
 def t_po_corr():
-    """20261221: the Po meter per band row (Siglent / radio Po, measured 2026-12-20 / 21 on this radio, 50 dB pad): `tx status` while keyed shows
-    the corrected Po and the raw one with the factor. 20261222v94: the factors are the mean of every repeat of the paired runs (v80 / v81tx /
-    v82 tables, docs/TX_OWN.md 11.3) - 28.5 MHz (row 18, between 28.0 MHz 1.310 and 29.6 MHz 1.353) x 1.323, 52 MHz (row 23, between 50.1 MHz
-    1.310 and 54 MHz 1.369) x 1.338, 14.1 MHz (not measured) x 1.000"""
+    """20261221: the Po meter per band row: `tx status` while keyed shows the corrected Po and the raw one with the factor. 20261222v98: the table
+    measured on this radio 2026-12-22 (Siglent, 50 dB pad, out/po_v98_siglent.txt) with two anchors a point - the factor at 10 % and at 100 %,
+    linear in the raw power between them (the radio's detector reads ~25 % low at 1 W but 40-55 % low at 9 W on most HF rows). Keyed at 10 % and
+    100 %: the factor lies within the anchors of the row's points around hz, is not lower at 100 % than at 10 % (every point here has
+    k_lo < k_hi), and Po = raw x factor"""
     s, p, C = con_session(); bad = []
     import re
     C.cmd(s, "tx enable on")
-    for hz, k in ((28500000, 1323), (52000000, 1338), (14100000, 1000)):
-        p.drain(); e0 = len(p.events)
-        con_tune(s, p, C, hz, secs=3, pct=50, settle=0.8)
-        t = C.cmd(s, "tx status")
-        m = re.search(r"tx: Po (\d+)\.(\d) W \(raw (\d+)\.(\d) W x (\d)\.(\d{3}),", t)
-        ok(m and int(m.group(5)) * 1000 + int(m.group(6)) == k, "%d Hz: status %r (want x %d)" % (hz, m and m.group(0), k), bad)
-        if m:
-            po, raw = int(m.group(1)) * 10 + int(m.group(2)), int(m.group(3)) * 10 + int(m.group(4))
-            ok(raw > 0 and abs(po - raw * k / 1000.0) <= 1.5, "%d Hz: Po %d raw %d (0.1 W) factor %d" % (hz, po, raw, k), bad)
-        con_off_wait(s, C)
+    # hz -> (lowest, highest) factor x 1000 of the anchors of the points around it (rtcore/tx.c pocorr)
+    for hz, (klo, khi) in ((14200000, (1194, 1771)), (28500000, (1417, 1854)), (52000000, (900, 1338)), (144200000, (1427, 1646)), (7100000, (1331, 1766)), (432200000, (978, 1125))):
+        ks = []
+        for pct in (10, 100):
+            p.drain()
+            con_tune(s, p, C, hz, secs=3, pct=pct, settle=0.8)
+            t = C.cmd(s, "tx status")
+            m = re.search(r"tx: Po (\d+)\.(\d) W \(raw (\d+)\.(\d) W x (\d+)\.(\d{3}), 20261222v98 Siglent table\)", t)
+            ok(m, "%d Hz %d %%: status %r" % (hz, pct, t[:400]), bad)
+            if m:
+                k = int(m.group(5)) * 1000 + int(m.group(6)); ks.append(k)
+                po, raw = int(m.group(1)) * 10 + int(m.group(2)), int(m.group(3)) * 10 + int(m.group(4))
+                ok(klo <= k <= khi, "%d Hz %d %%: factor %d outside the anchors %d..%d" % (hz, pct, k, klo, khi), bad)
+                ok(raw > 0 and abs(po - raw * k / 1000.0) <= 1.0 + k / 1000.0, "%d Hz %d %%: Po %d raw %d (0.1 W) factor %d" % (hz, pct, po, raw, k), bad)
+            con_off_wait(s, C)
+        ok(len(ks) == 2 and ks[0] <= ks[1], "%d Hz: factor at 10 %% %s not <= at 100 %%" % (hz, ks), bad)
+        print("po_corr %d Hz factors 10/100 %%: %s" % (hz, ks))
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     return bad
 
@@ -2914,23 +2922,29 @@ PO_DRIVE_V93 = {"28500000/50": (146, 97, 0, 0), "52000000/50": (146, 96, 0, 0), 
 
 @test
 def t_po_table():
-    """20261222v94: the Po correction table and its coverage, `tx pocorr`: rows with measurements (18, 19, 20, 23, 24) listed with their points
-    and factors (x1.310 / x1.353, x1.314, x1.228, x1.310 / x1.369 / x1.368, row 24 unchanged from v83), every other row named as having NO data
-    (x1.000, uncorrected); the correction is display only: the drive words (POCV, DRIV, FIDV, DIDV) at 28.5 MHz 50 %, 52 MHz 50 %, 14.1 MHz 50 %
-    are those of v93 and the 4 m cap (30 % at 60 MHz) / PA protection still apply (the ON log's power); a correction never exceeds the
-    unit: no factor below 0.5 or above 1.6 in the table (a bad table entry cannot hide a power error)"""
+    """20261222v94: the Po correction table and its coverage, `tx pocorr`. 20261222v98: every TX row measured on this radio 2026-12-22 (Siglent,
+    50 dB pad, out/po_v98_siglent.txt) - each point lists its factor at 10 % / at 100 % (spot checks: 630 m x23.865/22.303, 14.2 MHz x1.194/1.771,
+    the three row 18 points, 50.2 MHz x0.900/1.338, 70.2 MHz x3.245/3.858, 432.2 MHz x0.978/1.125); only rows 21 / 22 (TX refused), 25 and 26 have
+    NO data (x1.000); the correction is display only: the drive words (POCV, DRIV, FIDV, DIDV) at 28.5 MHz 50 %, 52 MHz 50 %, 14.1 MHz 50 % are
+    those of v93 and the 4 m cap (30 % at 60 MHz) / PA protection still apply (the ON log's power); every factor is a plausible reading error of
+    the detector: 0.7 .. 5.5, 630 m (no LPF, the coupler far off at 475 kHz) up to 25 (a bad table entry cannot hide a power error)"""
     import re
     s, p, C = con_session(); bad = []; res = {}
     t = C.cmd(s, "tx pocorr"); res["pocorr"] = t
     ok("Po meter correction" in t and "display only" in t, "header %r" % t[:300], bad)
-    for row, pts in ((18, ("28.000 MHz x1.310", "29.600 MHz x1.353")), (19, ("32.000 MHz x1.314",)), (20, ("36.000 MHz x1.228",)),
-                     (23, ("50.100 MHz x1.310", "54.000 MHz x1.369", "57.000 MHz x1.368")),
-                     (24, ("60.000 MHz x1.380", "62.000 MHz x1.420", "64.000 MHz x1.240", "66.000 MHz x1.330", "68.000 MHz x1.390", "70.000 MHz x0.950"))):
+    for row, pts in ((0, ("0.475 MHz x23.865/22.303",)), (10, ("14.200 MHz x1.194/1.771",)),
+                     (18, ("28.000 MHz x1.265/1.589", "28.500 MHz x1.417/1.854", "29.600 MHz x1.524/2.030")),
+                     (23, ("50.200 MHz x0.900/1.338", "54.000 MHz x0.956/1.321", "57.000 MHz x1.287/1.760")),
+                     (24, ("60.000 MHz x1.910/2.449", "70.200 MHz x3.245/3.858")), (27, ("144.200 MHz x1.427/1.646",)), (28, ("400.000-470.000 MHz", "432.200 MHz x0.978/1.125"))):
         line = [l for l in t.splitlines() if l.startswith("tx: row %d " % row)]
         ok(line and all(x in line[0] for x in pts), "row %d: %r (want %s)" % (row, line, pts), bad)
-    ok("no data (x1.000): 0-17 21 22 25-28" in t, "no-data rows: %r" % [l for l in t.splitlines() if "no data" in l], bad)
-    fs = [int(f) for f in re.findall(r" x(\d)\.(\d{3})", t) for f in [f[0] + f[1]]]
-    ok(fs and all(500 <= f <= 1600 for f in fs), "factors out of 0.5 .. 1.6: %s" % fs, bad)
+    ok("no data (x1.000): 21 22 25 26 " in t, "no-data rows: %r" % [l for l in t.splitlines() if "no data" in l], bad)
+    ok(all(len(l) < 300 for l in t.splitlines()), "a line longer than the console's 320: %s" % [len(l) for l in t.splitlines()], bad)
+    for l in t.splitlines():
+        if not l.startswith("tx: row "): continue
+        fs = [int(a) * 1000 + int(b) for a, b in re.findall(r"x(\d+)\.(\d{3})", l)] + [int(a) * 1000 + int(b) for a, b in re.findall(r"/(\d+)\.(\d{3})", l)]
+        hi = 25000 if l.startswith("tx: row 0 ") else 5500
+        ok(fs and all(700 <= f <= hi for f in fs), "%s: factors out of 0.7 .. %d: %s" % (l[:24], hi / 1000, fs), bad)
     C.cmd(s, "tx enable on")
     for hz, pct in ((28500000, 50), (52000000, 50), (14100000, 50)):
         con_tune(s, p, C, hz, secs=3, pct=pct, settle=0.8)
