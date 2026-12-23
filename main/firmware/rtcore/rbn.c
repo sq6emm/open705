@@ -6,11 +6,11 @@
  * RBN_CLIENTS clients. Login as CW Skimmer's telnet server: "Please enter your callsign: ", the client sends a call (any line), then
  * a greeting and the prompt "<MYCALL>-#>"; lines the client sends afterwards are ignored ("bye" / "quit" ends it). Every new
  * skimmer spot of the CW decoder (dg.h dg_cw_spots: CQ / TEST ... + a callsign repeated, deduplicated for 10 minutes within
- * 300 Hz) goes to every logged-in client as a DX cluster line with CW Skimmer's fields:
- *   DX de SQ6EMM-#:   7025.0  DL1ABC       CW    12 dB  22 WPM  CQ      1234Z
- * (the fields and their order as the RBN / Skimmer telnet parsers take them, e.g. the regex of rbn-lib, docs.rs/crate/rbn-lib
- *  0.1.4 src/packet.rs: "DX de <spotter>-#: <freq kHz> <call> <mode> <snr> dB <speed> WPM <message> <hhmm>Z"; the column widths
- *  follow the DX cluster convention - docs/RBN.md). The spotter = mycall (MENU > Spots); no mycall = the port does not listen.
+ * 300 Hz) goes to every logged-in client as a line in CW Skimmer's native layout (rbn_line below; 20261223: the columns the RBN
+ * Aggregator 6.7 parses, found by decompiling it - until then the line followed rbn-lib's regex, which parses the RBN's OUTPUT with a
+ * mode field and which the Aggregator would have misread):
+ *   DX de SQ6EMM-#:   7025.8  DL1ABC         12 dB  22 WPM CQ             1234Z
+ * The spotter = mycall (MENU > Spots); no mycall = the port does not listen.
  * Main loop (wlansvc_poll), never waiting for the network. */
 #include "rt.h"
 #include "wlan.h"
@@ -68,14 +68,26 @@ static void put(struct rcl *c, const char *s)
     for (; *s && c->tq_w - c->tq_r < RBN_TXQ; s++) c->tq[c->tq_w++ % RBN_TXQ] = (uint8_t)*s;
 }
 
-/* one spot as CW Skimmer's telnet line */
+/* one spot as CW Skimmer's NATIVE telnet line (20261223: the column layout the RBN Aggregator 6.7 parses - docs/RBN.md "Spot line"):
+ *   0         1         2         3         4         5         6         7
+ *   0123456789012345678901234567890123456789012345678901234567890123456789012345
+ *   DX de SQ6EMM-#:   7025.8  DL1ABC         12 dB  22 WPM CQ             1234Z
+ * spotter field 10 wide from column 6 ("<call>-#:" for calls up to 7 characters, the call alone for 8..10, cut at 10); the frequency
+ * in kHz with one decimal, right-aligned in columns 16..23 (the '.' at 22); the call from column 26, 14 wide; the SNR right-aligned
+ * in 40..42, "dB" 44..45, the speed in 47..49, "WPM" 51..53, "CQ" / "DE" at 55..56, "hhmmZ" at 70..74 (the Aggregator takes
+ * "DX de " lines longer than 70 and refuses one with "dB" in columns 50..52). No mode field: "WPM" means CW. */
 int rbn_line(const struct dg_cwspot *p, const char *mycall, char *o, int cap)
 {
-    char sp[24];
+    char sp[12], cs[16];
+    int n = (int)strlen(mycall);
     uint32_t t = p->utc_s % 86400u, d10 = (p->rf_hz + 50u) / 100u;      /* (0.1 kHz) */
-    snprintf_(sp, sizeof sp, "%s-#:", mycall);
-    return snprintf_(o, cap, "DX de %-12s%6u.%u  %-12s CW   %3d dB  %2u WPM  %-6s  %02u%02uZ\r\n", sp, d10 / 10u, d10 % 10u, p->call, p->snr, p->wpm,
-                     p->kw, t / 3600u, t / 60u % 60u);
+    const char *kind = !strcmp(p->kw, "BEACON") || !strcmp(p->kw, "NCDXF") ? "DE" : "CQ";
+    if (n <= 7) snprintf_(sp, sizeof sp, "%s-#:", mycall);
+    else { if (n > 10) n = 10; memcpy(sp, mycall, (size_t)n); sp[n] = 0; }
+    snprintf_(cs, sizeof cs, "%s", p->call);
+    cs[14] = 0;
+    return snprintf_(o, cap, "DX de %-10s%6u.%u  %-14s%3d dB %3u WPM %s             %02u%02uZ\r\n", sp, d10 / 10u, d10 % 10u, cs, p->snr, p->wpm,
+                     kind, t / 3600u, t / 60u % 60u);
 }
 
 static void rx_line(struct rcl *c)

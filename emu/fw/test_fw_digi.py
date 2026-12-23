@@ -721,8 +721,19 @@ def t_cw_rows():
 
 
 # ---- 20261219 (owner): the CW skimmer's spots to the RBN Aggregator over telnet (rtcore/rbn.c, dg/cwnn_rows.c spots; docs/RBN.md)
-RBN_LINE = re.compile(r"DX de (?P<spotter>[A-Z\d\\/-]+)-#:\s*(?P<freq>[\d.]+)\s+(?P<call>[A-Z\d\\/-]+)\s+(?P<mode>[A-Z\d]+)\s+(?P<snr>[\d-]+) dB\s+"
-                      r"(?P<wpm>\d+) WPM\s+(?P<msg>[A-Za-z\d ]+?)\s*(?P<time>[0-9]{4})Z")   # (the regex of rbn-lib 0.1.4 src/packet.rs)
+def agg_parse(ln):
+    """one telnet line read the way the RBN Aggregator 6.7 reads a skimmer line (20261223: its parser, decompiled; docs/RBN.md
+    "Spot line"): None = not taken. Lines longer than 70 starting "DX de ", refused with "dB" in columns 50..52; the frequency ends at
+    column 24 (scanned back from column 20 over digits and '-'), the call = columns 26..38, columns 39..69 split on spaces = SNR,
+    "dB", speed, "WPM" (-> CW); CQ when " CQ " is in columns 39..69; the time "hhmmZ" at 70..74."""
+    if not ln.startswith("DX de ") or len(ln) <= 70 or "dB" in ln[50:53]: return None
+    i = 20
+    while ln[i].isdigit() or ln[i] == "-": i -= 1
+    f = ln[i + 1:25]
+    a = ln[39:70].split()
+    if len(a) < 4: return None
+    return dict(spotter=ln[6:16].strip(), freq=(f[:-3] + "." + f[-2:]).strip(), call=ln[26:39].strip(), snr=a[0], db=a[1], wpm=a[2],
+                mode="CW" if a[3] == "WPM" else a[3], cq=" CQ " in ln[39:70], time=ln[70:74], z=ln[74:75])
 
 
 @test
@@ -730,7 +741,8 @@ def t_rbn():
     """RBN feed (owner 2026-12-19): rbnfeed=1, mycall SQ6EMM, the WLAN station up; a telnet client on tcp 7300 gets "Please enter
     your callsign: ", sends its call, gets the greeting and the prompt "SQ6EMM-#>"; generated CW on the 7.025 MHz dial: 800 Hz
     "CQ CQ DE DL1ABC DL1ABC K" (repeated) and 1300 Hz "SP9XYZ DE OK1AB OK1AB 599 TU" (a QSO, no CQ) -> exactly ONE spot line,
-    as CW Skimmer's (parsed with rbn-lib's regex): spotter SQ6EMM, 7025.8 kHz, DL1ABC, CW, the SNR, the WPM, CQ, the UTC hhmm;
+    in CW Skimmer's native layout, read with the RBN Aggregator 6.7's column rules (agg_parse; 20261223, was rbn-lib's regex):
+    spotter SQ6EMM-#:, 7025.8 kHz, DL1ABC, CW (WPM), the SNR, the WPM, CQ, the UTC hhmm;
     the repeated CQs are not spotted again (10 min), the QSO is not spotted; `rbn` console status"""
     s, W, bad = spot_session([("mycall", MYCALL), ("rbnfeed", "1")], {})
     s, st, bad2 = setup(7, 0, ("cw",), pre_s=0.5, s=s); bad += bad2
@@ -745,14 +757,15 @@ def t_rbn():
     c.send(b"SQ6EMM-1\r\n"); st.run(1.0); g = c.take().decode(errors="replace")
     ok("Hello SQ6EMM-1" in g and "SQ6EMM-#>" in g, "greeting %r" % g, bad)
     st.run(50.0); t = c.take().decode(errors="replace")
-    spots = [m.groupdict() for m in RBN_LINE.finditer(t)]
-    res = dict(lines=[ln for ln in t.splitlines() if ln.startswith("DX de")], spots=spots)
-    ok(len(spots) == 1, "one spot: %s" % res["lines"], bad)
-    if spots:
+    lines = [ln for ln in t.splitlines() if ln.startswith("DX de")]
+    spots = [agg_parse(ln) for ln in lines]
+    res = dict(lines=lines, spots=spots)
+    ok(len(spots) == 1 and spots[0] is not None, "one spot the Aggregator takes: %s" % res["lines"], bad)
+    if spots and spots[0]:
         p = spots[0]
         utc = st.utc_ms() // 1000 % 86400
-        ok(p["spotter"] == MYCALL and p["call"] == "DL1ABC" and p["mode"] == "CW" and abs(float(p["freq"]) - 7025.8) < 0.15 and
-           p["msg"].strip() == "CQ" and 15 <= int(p["wpm"]) <= 30 and -20 < int(p["snr"]) < 40, "spot fields %s" % p, bad)
+        ok(p["spotter"] == MYCALL + "-#:" and p["call"] == "DL1ABC" and p["mode"] == "CW" and p["db"] == "dB" and abs(float(p["freq"]) - 7025.8) < 0.15 and
+           p["cq"] and p["z"] == "Z" and 15 <= int(p["wpm"]) <= 30 and -20 < int(p["snr"]) < 40, "spot fields %s" % p, bad)
         ok(abs((int(p["time"][:2]) * 60 + int(p["time"][2:])) - utc // 60) <= 1, "spot time %s (UTC now %02d%02d)" % (p["time"], utc // 3600, utc // 60 % 60), bad)
     ok("OK1AB" not in t, "the QSO (no CQ) spotted: %r" % t[-300:], bad)
     r = console(s, "rbn")["rbn"]
