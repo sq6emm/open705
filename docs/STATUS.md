@@ -1,5 +1,26 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# 2026-12-23 fw 20261222v99: the METER screen redesigned - black face, bigger dial, TX key on the chip row, readout clear of the S scale
+
+- **Radio**: source id 6f45e40814ef, out/fw/OPEN705_20261222v99.FWM md5 aa0f79ddacd234c75adc1a3e7764c86d. Installed by the bootloader
+  (29 blocks written, 12 identical, CRC-32 + SHA-256 verified). Includes v98 (the Po meter table, below) and the Japan band plan (band plan 4,
+  default under a J-keyed bootloader, commit 27b76bc). `rx mute on`, `tx enable off` after the restart; no TX of any kind (ANT -> 50 dB pad ->
+  Siglent). End state: 70.200 MHz USB-D, AF 26, muted, TX enable off, IARU R1, home MAIN. Screenshots: out/ui_mockups_v99/radio_meter.png,
+  radio_scope.png, radio_analog.png, radio_dual.png, radio_main.png; emulator mock-ups (4 themes, RX, TX, the long readouts, every meter) in
+  the same directory.
+- **METER** (owner feedback on v97; app/ameter.c, ui/METER.LAY): the face is black in every theme (the ivory back-lit panel and its glow are
+  gone; the theme colours the scales, needle and red zone - NIGHT / PHOSPHOR / AMBER keep their tint; no needle shadow on black). The dial is
+  bigger: sweep +-42 degrees (was 38), S arc r 306 (was 300), the S arc 409 px wide of 464 (was 369); scale names left of each arc's start,
+  "dB" inside the S arc's end. The value readout in the top left box (x 18..122, y 84..108; "S9+12" overlapped the S labels 3 and 5): 19 px
+  bold, 14 px bold when wider than 104 px ("Po 10.0W PEP"); "peak hold" under it; no meter name top right (the readout names the meter).
+  The TX key (tap = TX, hold 1 s = TUNE, unchanged) 64 x 44 at (404, 84): the FIL chip's column, SCOPE / DUAL's chip row, top right corner,
+  >= 6 px clear of the dial. Face stages 11 -> 8, a pass stops adding stages after 6 ms; BSS 3 KB smaller (no glow tables).
+- **Measured on the radio** (console `ui`): face 12.1 ms (v97 16.4 ms), longest pass of it 7.1 ms; needle move 0.31 ms (longest 0.33 ms,
+  v97 0.55 ms), ~1000 px. Emulator: face 131 ms, longest pass 27 ms (limit 30, tested).
+- **Tests**: fw-ui t_meter - no scale pixel in the readout / peak boxes of the rendered face and beside the TX key on the panel in all 4
+  themes, the longest readouts ("S9+74" of -10 dBm, "Po 10.0W PEP") fit, face pass < 30 ms; goldens meter, meter_tx, meter_night renewed.
+  Docs: UI_DESIGN.md 2b, UI_CONSISTENCY.md.
+
 # 2026-12-22/23 fw 20261222v98: the Po meter table measured on every TX row (Siglent through the 50 dB pad), two anchors a point
 
 - **Radio**: source id 704cfe87dba0, out/fw/OPEN705_20261222v98.FWM md5 1c63eac3b69821b8e2d47e206b240054. Installed by the bootloader
