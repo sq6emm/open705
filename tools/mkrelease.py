@@ -337,12 +337,15 @@ def cmd_pack(ver, inst_path, bundle_path, inst1_path, bundle1_path, ref_path, ou
 
 def icom_windows(ref):
     """48-byte windows (every 4 bytes) of everything ICOM ships in the reference: decoded main domain (boot stage, main
-    image decompressed, aux table, fonts / images), the sub-CPU group decompressed, both component groups as stored"""
+    image decompressed, aux table, fonts / images), the sub-CPU group decompressed, both component groups as stored.
+    The J family's files (705J140 / 705J141) carry no sub-CPU group (docs/REGIONS.md section 1): their windows are the
+    main domain and the component groups only."""
     import dat_aux
     body, start, da, key = decode_container(ref)
     blobs = [body, lzss_decompress(body[0x10008:], struct.unpack_from("<I", body, 0x10004)[0])[0]]
-    a1, a2 = dat_aux.extract(ref); blobs += [a1, a2]
     s1, d1, s2, d2, lc, _, ld, _ = struct.unpack_from("<8I", ref, 0x44)
+    if s1 and s2:
+        a1, a2 = dat_aux.extract(ref); blobs += [a1, a2]
     o = 0x64 + struct.unpack_from("<I", ref, 0x38)[0] + 16 + s1 + s2 + 16
     blobs += [ref[o:o + lc], ref[o + lc + 16:o + lc + 16 + ld]]
     w = set()
@@ -482,21 +485,37 @@ def cmd_check(a_path, b_path, ref_path=None, allow_bl_update=False):
             assert after[end:0xBF0000] == stock[end:0xBF0000] and after[0xC00000:] == stock[0xC00000:], "A: something else written"
             rep["A"]["model_untagged_over_dump1"] = dict(blocks_written=len(r["blocks_written_range1"]) + len(r["blocks_written_range2"]),
                                                          range1=r["range1"], range2=r["range2"], marker=r["marker_block_0xbf0000"])
-        w = icom_windows(ref)
-        parts = [("bootloader", bl), ("bootloader body (decompressed)", mkbl.body_of(bl)), ("installer code", payload[:k_bundle]), ("step-1 installer code", ps[256:256 + k_s]),
-                 ("firmware-main", fw), ("sub-CPU", b["parts"][T_SUBAPP]["data"]),
-                 ("notice", b["parts"][T_NOTICE]["data"]), ("package A header", pa[:0x64])]
-        scans = []
-        for name, data in parts:
-            r = scan_icom(w, data, name)
-            lim, lo, hi = ICOM_MATCH_LIMITS[name]
-            r["limit"] = lim
-            r["within_limit"] = r["bytes_equal_to_icom"] <= lim and all(lo <= int(a, 16) and int(b_, 16) <= hi for a, b_ in r["ranges"])
-            assert r["within_limit"], "ICOM data found in %s beyond the reviewed matches: %s" % (name, r)
-            scans.append(r)
-        # the package A body = bootloader region + package B: covered by the parts above (package B = installer code + bundle)
-        rep["icom_match_scan"] = scans
+        rep["icom_match_scan"] = icom_scan_packages(a_path, b_path, ref_path)
     return rep
+
+
+def icom_scan_packages(a_path, b_path, ref_path):
+    """the ICOM-data scan alone: every part of package A + B against the windows of one ICOM file (any of 705E140 / E141 /
+    J140 / J141, whatever family the packages are), each within ICOM_MATCH_LIMITS; raises AssertionError beyond them"""
+    pa, pb = open(a_path, "rb").read(), open(b_path, "rb").read()
+    payload = pb[256:]
+    k_bundle, b = find_bundle(payload)
+    assert b is not None, "B: no bundle in the installer"
+    bl = b["parts"][T_BOOTLOADER]["data"].ljust(REGION, b"\xff")
+    body = decode_container(pa)[0]
+    ps = body[REGION:REGION + 256 + struct.unpack_from("<I", body, REGION + 56)[0]]
+    k_s, s = find_bundle(ps[256:])
+    assert s is not None, "A: no step-1 bundle"
+    w = icom_windows(open(ref_path, "rb").read())
+    parts = [("bootloader", bl), ("bootloader body (decompressed)", mkbl.body_of(bl)), ("installer code", payload[:k_bundle]), ("step-1 installer code", ps[256:256 + k_s]),
+             ("firmware-main", b["parts"][T_FWMAIN]["data"]), ("sub-CPU", b["parts"][T_SUBAPP]["data"]),
+             ("notice", b["parts"][T_NOTICE]["data"]), ("package A header", pa[:0x64])]
+    scans = []
+    for name, data in parts:
+        r = scan_icom(w, data, name)
+        lim, lo, hi = ICOM_MATCH_LIMITS[name]
+        r["limit"] = lim
+        r["reference"] = os.path.basename(ref_path)
+        r["within_limit"] = r["bytes_equal_to_icom"] <= lim and all(lo <= int(a, 16) and int(b_, 16) <= hi for a, b_ in r["ranges"])
+        assert r["within_limit"], "ICOM data found in %s beyond the reviewed matches: %s" % (name, r)
+        scans.append(r)
+    # the package A body = bootloader region + the step-1 installer: covered by the parts above
+    return scans
 
 
 if __name__ == "__main__":

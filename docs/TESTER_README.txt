@@ -147,15 +147,15 @@ Japanese radios (version screen ...-J00, packages ..._JA)
   below is for the EU family.
 * The install can stop with an EMPTY sub-CPU (dark screen, unusable radio) if the Japanese sub-CPU boot block differs
   from the European one. Nobody has seen one, and it can only be checked after the erase.
-* The transmit warning starts with IARU Region 1; choose IARU R3 in MENU > Receiver > Band plan (the IARU Region 3
-  plan, not the Japanese national plan).
-* So the installer refuses at step 4 and shows the "Sub-CPU identity". Up to here Restore ICOM with 705J141.dat still
+* Therefore the installer refuses at step 4 and shows the "Sub-CPU identity". Up to here Restore ICOM with 705J141.dat still
   returns the radio to stock. To go on, write the text file \OPEN705\BACKUP\NO_BACKUP.TXT with exactly two lines, the
   second one as shown on YOUR screen, then bootloader menu 1 Start firmware:
      I ACCEPT THAT THE ORIGINAL SUB-CPU FIRMWARE IS LOST FOREVER
      <the 12 characters after "Sub-CPU identity:" on your screen>
 * If the screen says "THE SUB-CPU IS EMPTY NOW": do NOT use Restore ICOM, keep the card and send us
   \OPEN705\BACKUP\SUB_BOOT_*.BIN and \OPEN705\INSTALL.TXT.
+* The transmit warning starts with IARU Region 1; choose IARU R3 in MENU > Receiver > Band plan (the IARU Region 3
+  plan, not the Japanese national plan).
 
 What to test and how to report
 ------------------------------

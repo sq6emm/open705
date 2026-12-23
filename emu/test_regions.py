@@ -182,9 +182,34 @@ def ja_package_b_keyed_j():                   # package B JA: bundle key = J, bo
         assert open(os.path.join(REL, "sdcard" + ("" if region == "EU" else "_" + region), "recovery.dat"), "rb").read() == pb, "sdcard: recovery.dat"
 
 
+def ja_a_header_matches_j141():               # the fields 0x0C..0x37 ICOM's J header check compares are the same in 705J141.dat
+    r = ref("705J141.dat")
+    assert r[0x0C:0x38] == pkg("JA")[0x0C:0x38], "fields 0x0C..0x37 differ from 705J141"
+
+
+def ja_packages_check_and_icom_scan():        # every build rule of the JA pair against 705J140 (as rel-check does for EU with
+    # 705E140), and the ICOM-data scan of the JA parts against both J files (no sub-CPU image in them) and against 705E140
+    # (its sub-CPU image: the JA bundle carries the same sub-CPU part as EU)
+    if not REL: raise Skip("no release dir given")
+    ver = os.path.basename(REL.rstrip("/"))
+    refs = [os.path.join(INP, n) for n in ("705J140.dat", "705J141.dat", "705E140.dat")]
+    for p in refs + [os.path.join(INP, "dump1.bin")]:
+        if not os.path.exists(p): raise Skip("no " + p)
+    for b, allow in (("OPEN705_%s_JA_UPD.dat" % ver, False), ("OPEN705_%s_JA_UPD_WITH_BL07.dat" % ver, True)):
+        pa, pb = os.path.join(REL, "OPEN705_%s_JA.dat" % ver), os.path.join(REL, b)
+        if not os.path.exists(pb): continue   # the WITH_BL variant is built with BL_VARIANT=1 only
+        r = M.cmd_check(pa, pb, refs[0], allow_bl_update=allow)
+        assert r["A"]["model_untagged_over_dump1"]["blocks_written"] == 33 and r["B"]["model_key"] == "Q70RBTXTFUZ0LTF2", r["A"]
+        for rp in refs[1:]:
+            M.icom_scan_packages(pa, pb, rp)
+        print("    %s: rules + scan vs 705J140 / 705J141 / 705E140 within the limits (firmware-main %d B)"
+              % (b, {s["blob"]: s["bytes_equal_to_icom"] for s in r["icom_match_scan"]}["firmware-main"]))
+
+
 for t in (families_defined, known_files_list, known_files_match_refs, e_constants_equal_e140, j_constants_equal_j140,
           j_constants_family_of_j141, rekey_bootloader_j, model_on_official_files, e_updater_eu_yes_ja_no, j_updater_ja_yes_eu_no,
-          packages_carry_family_fields, package_a_names_listed_by_icom, ja_package_b_keyed_j):
+          packages_carry_family_fields, package_a_names_listed_by_icom, ja_package_b_keyed_j, ja_a_header_matches_j141,
+          ja_packages_check_and_icom_scan):
     test(t)
 n = sum(1 for r in res if r[1] == "PASS"); s = sum(1 for r in res if r[1] == "SKIP")
 print("TOTAL regions: %d/%d passed, %d skipped" % (n, len(res) - s, s))

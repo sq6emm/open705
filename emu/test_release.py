@@ -19,6 +19,7 @@ VER = os.path.basename(REL.rstrip("/"))
 A = open(os.path.join(REL, "OPEN705_%s_EU.dat" % VER), "rb").read()
 B = open(os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), "rb").read()
 REF = os.path.join(ROOT, "inputs", "705E140.dat")
+REF141 = os.path.join(ROOT, "inputs", "705E141.dat")
 DUMP = os.path.join(ROOT, "inputs", "dump1.bin")
 res = []
 # two-step install (since v0.5): range 2 of package A = the step-1 installer as a firmware-main package
@@ -232,10 +233,15 @@ def negative_wrong_model():                # the ICOM model key the updater comp
 
 
 def a_header_matches_141():                # the version / layout fields ICOM's header check compares are the same in 705E141.dat
-    p = os.path.join(ROOT, "build", "reltmp", "sd", "705E141.dat")
-    if not os.path.exists(p): return
-    r = open(p, "rb").read()
+    # (until 20261222 this read build/reltmp/sd/705E141.dat, a path nothing writes, and passed without comparing anything)
+    r = open(REF141, "rb").read()
     assert r[0x0C:0x38] == A[0x0C:0x38], "fields 0x0C..0x37 differ from 705E141"
+
+
+def icom_scan_e141():                      # the ICOM-data scan of check_all (705E140) repeated against ICOM's 1.41 file
+    s = {x["blob"]: x["bytes_equal_to_icom"] for x in M.icom_scan_packages(os.path.join(REL, "OPEN705_%s_EU.dat" % VER),
+                                                                           os.path.join(REL, "OPEN705_%s_UPD.dat" % VER), REF141)}
+    print("    vs 705E141.dat: %s" % ", ".join("%s %d" % kv for kv in s.items()))
 
 
 def a_untagged_model_ranges():
@@ -341,7 +347,7 @@ def b_parts_compressed():                  # BOOTLDR + FWMAIN + SUBAPP stored de
 for t in (check_all, consent_never_shipped, sdcard_copy_identical, two_step_layout, stage2_rule_refuses_big_b, readme_two_step, b_is_fwm_for_bootloader, b_parts, installer_text_accurate, bundle_flags_bl_update_off,
           scan_covers_decompressed_body, manifest_bootloader_check, bootloader_no_icom_bytes, bl_variant_package,
           readme_order_blupdate_first, crafted_bundles_python, negative_corrupt_part_b,
-          negative_corrupt_b_outer, negative_corrupt_a, negative_wrong_model, a_header_matches_141, a_untagged_model_ranges,
+          negative_corrupt_b_outer, negative_corrupt_a, negative_wrong_model, a_header_matches_141, icom_scan_e141, a_untagged_model_ranges,
           interrupted_package_a_window, a_layout_verified, size_rule_pack_refuses_oversize_b, size_rule_check_refuses_34_blocks,
           b_parts_compressed):
     test(t)

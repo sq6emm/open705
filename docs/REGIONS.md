@@ -14,7 +14,7 @@ section 5: the installer cannot read the sub-CPU application back).
 **Update 2026-12-21:** a J radio cannot be read over SWD (owner's report), so the backup of section 6 does not exist in practice.
 Section 7: install without it by explicit consent, and the boot-block risk that remains. Section 8: what can be restored afterwards.
 **JA is experimental: it has never run on real Japanese hardware, the original sub-CPU firmware cannot be backed up or restored, and
-the TX warning table is IARU Region 1, not Japan.**
+the TX warning uses an IARU band plan (Region 1 by default, Region 3 selectable since fw 20261222v93), not the Japanese national plan.**
 
 ## Short answers
 
@@ -251,7 +251,7 @@ Runs (no radio, never the live :8099):
 
 | Test | Result |
 |---|---|
-| `emu/test_regions.py` (rel-regions): constants = `705E140` / `705J140` bytes, family fields of `705J141`, rekey round trip, model of the header check (section 2) on the official files and on the packages, names <= 23 characters | 13/13 |
+| `emu/test_regions.py` (rel-regions): constants = `705E140` / `705J140` bytes, family fields of `705J141`, rekey round trip, model of the header check (section 2) on the official files and on the packages, names <= 23 characters | 13/13 (15/15 since 2026-12-22: J header fields of 705J141, the JA pair against every rule and the ICOM-data scan) |
 | `emu/inst/test_policy.c` (rel-policy): classes, backup names and checks, decision table, boot list, restore token | all pass (ASan / UBSan) |
 | `sub/emu/test_subprog.py BootListAndBackup` (real ICOM boot block in the STM32 model): known boot block programmed; unknown -> nothing programmed, application already erased; backup written back over open705 and after a boot refusal | 4/4 |
 | **private QEMU instance, ICOM J 1.40 running** (`live_view.py` profile 705J: `flash_705J.bin`, sub-CPU image reporting `1.20-J00` / identity `120J00101J00`), ICOM's own SD Firmware Update: | |
@@ -278,7 +278,7 @@ machine model, not on J hardware.
    `705J141.dat` returns to stock). A JA package A run without the dump is also the safe way to read the sub-CPU identity
    (installer log), at the cost of ICOM's updater and Restore ICOM writing the main flash once each.
 3. The three diode-matrix bytes and full dumps of the main flash and the EEPROM before anything is written.
-4. The Japanese amateur band plan for the TX warning table (open705's table is IARU Region 1).
+4. The Japanese amateur band plan for the TX warning table (open705 has the IARU Region 1 / 2 / 3 plans, R1 by default).
 
 ## 7. Installing without a sub-CPU backup (2026-12-21)
 
@@ -370,6 +370,26 @@ out), the window stays, the flash is no longer the official image, and it needs 
 no rewriting, but still the window at each start. The window goes away only if the two version texts in the image are changed to `-J00`,
 i.e. a modified ICOM image that pretends to be J; what a J sub-CPU does differently (section 3: TX limits) would still be missing.
 On the evidence so far (b) has no visible advantage over (a), which needs nothing.
+
+### Release v0.8 rehearsal (2026-12-22/23): ICOM J 1.41, the release-candidate packages (fw 20261222v97)
+
+Private QEMU instance `open705-rel08-ja` (`live_view.py` profile 705J, own state dir; never the live :8099, no radio). ICOM J 1.40
+(the profile's image) was first updated to **J 1.41 by ICOM's own updater** with `705J141.dat` (md5 `ed3093d8...`, now in inputs/);
+the sub-CPU reports `1.20-J00` (flash md5 `f55d9dec...`). From that stock J 1.41 state, each run through ICOM's SD Firmware Update:
+
+| Run | Result |
+|---|---|
+| EU package A on J 1.41 | "不正なデータです" (Illegal Data) at selection, nothing written |
+| JA package A + `recovery.dat` (= `sdcard_JA/`), no backup, no consent | step 1 -> step 2 -> stop at step 4: "Sub-CPU identity: 120J00101J00", the consent text in `INSTALL.TXT`, bootloader menu after 20 s; sub-CPU untouched |
+| then Restore ICOM with `705J141.dat` | flash = 705J141 end state (0 of 256 blocks differ), sub-CPU flash = the original (md5 `f55d9dec...`) |
+| JA again, with the backup `SUB_120J00101J00_E4B4435C.BIN` | decision 2 (verified backup), open705 sub-CPU 2.12 (70 blocks, 224 verified), fw 20261222v97 runs; flash 0..0xEFFFF = the JA bootloader image, firmware-main = the release's `.FWM` |
+| restore mode (`RESTORE_SUB.TXT`, JA package B, menu 2 then 1), then Restore ICOM `705J141.dat` | sub-CPU identity back to `120J00101J00`, "firmware missing"; then flash = 705J141 end state (0 of 256), sub-CPU flash identical to the original |
+| JA again, no backup: refusal, then `NO_BACKUP.TXT` (the sentence + `120J00101J00`), menu 1 | consent logged, `SUB_LOST.TXT` written, open705 sub-CPU written (70 blocks, 224 verified), file renamed `NO_BACKUP.OLD`, fw 20261222v97 runs |
+| then Restore ICOM `705J141.dat` (no way back for the sub-CPU) | flash = 705J141 end state (0 of 256); ICOM J 1.41 shows "sub-CPU firmware version differs, redo the update" (section 8 (a)), runs after "close"; sub-CPU = open705 2.12 (not stock, as documented) |
+
+rel-regions has no skips any more with the four ICOM files in inputs/ (15/15, incl. every build rule of the JA pair against `705J140.dat` and
+the ICOM-data scan of the JA parts against both J files and `705E140.dat`). Limits as before: the J sub-CPU image is ICOM's E one with changed
+version texts, so nothing here shows what a real J boot block is.
 
 ## What to test
 

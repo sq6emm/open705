@@ -544,12 +544,20 @@ public constant table (`PUBLIC_TABLES`: the RFC 1321 MD5 table) are listed as `p
 | installer code | 0 | - | clean |
 | firmware-main | 1548 (20261221v91, limit 1548 since owner review 2026-12-22) | `cal_default` 388 (rtcore/cal.c), `tx_band` 696 (rtcore/tx_tab.c), CTCSS tone list in 0.1 Hz 2 x 48 (`ctcss_dhz`, `pmr_ct`), DCS codes + PMR tables 308 (`icom_ct`, `pmr_dcs`), `q65_perm` 60 (the byte run 04 05 06 .. 23, WSJT-X, coincidence) | RE / public standard tables, allowed (owner rule 2026-12-09, limit reviewed 2026-12-22) |
 | sub-CPU | 224 | `lo_tab` (sub/subfw): PLL LO register table | RE data, allowed |
-| bootloader (region, body compressed) | 288 | start code RAM part (`main/bootloader/start/cpu.S`, flash 0x808-0x994): 172 bytes ARM's reference `cache_setway` loop, 60 bytes CP15 idioms (`tlb_inval`, `bp_inval`, `icache_inval`), **56 bytes the compiled loop of ICOM's `pwrk_poll`** (copied for identical timing) | **open item for the owner**: the 56 bytes are ICOM's compiled code; the statement in the packages names them. Present since bootloader 0.2 (on the radio since 2026-12-07); replacing them means a new bootloader build + `blupdate` |
+| bootloader (region, body compressed) | 0 since bootloader 0.3 (limit 0; the releases carry 0.7) | bootloader 0.2 had 288 here: the start code RAM part (`main/bootloader/start/cpu.S`, flash 0x808-0x994): 172 bytes ARM's reference `cache_setway` loop, 60 bytes CP15 idioms, **56 bytes the compiled loop of ICOM's `pwrk_poll`** | clean; a 0.2 bootloader can no longer go into a release |
 | bootloader body (decompressed) | 0 (+ 212 public) | 212 bytes inside the MD5 T table (`md5.o .rodata.T`, body 0x18dc0-0x18e94): public RFC 1321 constants | clean |
 | package A header | 0x38 bytes | ICOM's header format fields (version texts) | format, allowed |
 
 Limits of the scan (review section 7, unchanged): 48-byte windows at 4-byte steps (shorter or unaligned runs pass);
 ICOM's component groups are compared as stored (enciphered), so "no ICOM FPGA / DSP bytes" rests on provenance.
+
+**All four ICOM files, both families (since 2026-12-22, release v0.8):** the scan alone is `mkrelease.icom_scan_packages(A, B, ref)`
+(`cmd_check` calls it with its reference); `icom_windows` takes a J file too (705J140 / 705J141 carry no sub-CPU group: their
+windows are the main domain and the component groups). rel-check scans the EU pair against `705E140.dat` (all rules) and
+`705E141.dat` (`icom_scan_e141`); rel-regions runs every rule of the JA pair against `705J140.dat` and the scan against
+`705J141.dat` and `705E140.dat` (`ja_packages_check_and_icom_scan`). Result on fw 20261222v97 (EU and JA, with and without
+the bootloader variant): firmware-main 1548 B against each of the four files (the same tables), sub-CPU 224 B against the E
+files and 0 against the J files, every other part 0.
 
 **20261213v17** (bootloader 0.3): the 48-byte release scan gives bootloader region **0**, decompressed body **0**
 (+ 212 public MD5 bytes), installer code 0, firmware-main 784 (`tx_band` + `hamb`, RE data), sub-CPU 224 (`lo_tab`,

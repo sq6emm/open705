@@ -140,7 +140,7 @@ EOF
    stock. JA IS EXPERIMENTAL: nothing of open705 has run on a J radio yet, and no such copy could be made so far (a J radio
    cannot be read over SWD). Going on without it needs your written consent on the card (same document) and destroys the
    original sub-CPU firmware FOR GOOD; the radio then never returns to stock, and it can end with an empty sub-CPU.
-   The transmit warning table is IARU Region 1, not Japan.
+   The out-of-band transmit warning starts with IARU Region 1 (MENU > Receiver > Band plan: IARU R3), not the Japanese plan.
 EOF
     fi
     cat <<EOF
