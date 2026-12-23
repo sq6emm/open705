@@ -1,4 +1,4 @@
-/* open705 - CW keyer core: straight key, bug, iambic A / B, paddle reverse, weight, ratio, dot / dash memory.
+/* open705 - CW keyer core: straight key, bug, iambic A / B, ultimatic, paddle reverse, weight, ratio, dot / dash memory.
  * See cw_keyer.h for the timing rules and docs/CW_KEYER.md section 3 for the definitions of the modes.
  *
  * Iambic, as implemented here (one definition, tested in main/diag/host/cw_keyer_test.c):
@@ -11,6 +11,8 @@
  *  - At the end of the space: latched opposite -> opposite; else both closed -> opposite (alternation); else the
  *    paddle that is closed; else idle.
  *  So in mode A a squeeze released during an element ends after that element; in mode B one opposite element follows.
+ * Ultimatic (John Kaye, W6SRY, QST 1953 / 1955): each paddle contact promises one element of its own type, in the
+ * order the contacts happened; with nothing promised, the element just sent repeats while its paddle stays closed.
  * Bug: the dot paddle gives automatic dots, the dash paddle keys by hand (no timing). Straight: the tip line only. */
 #include "cw_keyer.h"
 
@@ -43,7 +45,7 @@ int cw_cfg_check(const struct cw_cfg *c)
 }
 const char *cw_mode_name(int m)
 {
-    static const char *const n[CW_NMODES] = { "straight", "bug", "iambic-a", "iambic-b" };
+    static const char *const n[CW_NMODES] = { "straight", "bug", "iambic-a", "iambic-b", "ultimatic" };
     return m >= 0 && m < CW_NMODES ? n[m] : "?";
 }
 uint32_t cw_unit_us(const struct cw_cfg *c) { return 1200000u / (c->wpm ? c->wpm : 20u); }
@@ -87,8 +89,13 @@ static void start(struct cw_keyer *k, int el, uint32_t t0)
     k->latch[0] = k->latch[1] = 0;
     k->marks++; if (el == CW_DOT) k->dots++; else k->dashes++;
 }
-static void watch(struct cw_keyer *k, const int p[2])  /* the element period: latch the opposite element */
+static void watch(struct cw_keyer *k, const int p[2])  /* the element period: latch the element that comes next */
 {
+    if (k->c.mode == CW_ULTIMATIC) {                    /* ultimatic: a closing paddle promises its element, one promise per type (Kaye's two memories) */
+        if (p[CW_DOT] && !k->prev[CW_DOT] && !(k->nmem && k->mem[k->nmem - 1] == CW_DOT)) k->mem[k->nmem++] = CW_DOT;
+        if (p[CW_DASH] && !k->prev[CW_DASH] && !(k->nmem && k->mem[k->nmem - 1] == CW_DASH)) k->mem[k->nmem++] = CW_DASH;
+        return;
+    }
     int o = !k->el, mem = o == CW_DOT ? k->c.dot_mem : k->c.dash_mem;
     if (p[o] && !k->prev[o] && mem) k->latch[o] = 1;
     if (p[o] && k->c.mode == CW_IAMBIC_B) k->latch[o] = 1;
@@ -96,6 +103,11 @@ static void watch(struct cw_keyer *k, const int p[2])  /* the element period: la
 static int next_el(struct cw_keyer *k, const int p[2])
 {
     int o = !k->el;
+    if (k->c.mode == CW_ULTIMATIC) {
+        if (k->nmem) { int e = k->mem[0]; k->mem[0] = k->mem[1]; k->nmem--; return e; }
+        if (p[0] && p[1]) return k->el;                     /* the element just sent repeats while its paddle is still closed */
+        return p[0] ? CW_DOT : (p[1] ? CW_DASH : -1);      /* one paddle closed, the other released: keep the closed one */
+    }
     if (k->c.mode == CW_BUG) return p[CW_DOT] ? CW_DOT : -1;
     if (k->latch[o]) return o;
     if (p[0] && p[1]) return o;

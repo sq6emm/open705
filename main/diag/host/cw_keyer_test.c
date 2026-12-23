@@ -238,11 +238,47 @@ static void t_decoder(void)
     CHECK(!strcmp(out, "H5 "), "paddles decoded '%s', want 'H5 '", out);
 }
 
+/* 11. ultimatic: a contact promises one element of its own type, in contact order; with nothing promised the element
+ * just sent repeats while its paddle stays closed. dot_mem / dash_mem do not apply.
+ */
+static void t_ultimatic(void)
+{
+    struct cw_cfg c = cfg(CW_ULTIMATIC, 20);
+    uint32_t u = 60000, deb = c.debounce_ms * 1000u;
+    char p[40];
+
+    struct ev e1[] = { { 0, 0, 1 }, { deb + 17 * u, 0, 0 } };
+    run(&c, e1, 2, 20 * u, 1000); pattern(p, sizeof p, u);                    /* one paddle held: its element repeats */
+    CHECK(strcmp(p, "-----") == 0, "held paddle: %s, want -----", p);
+
+    struct ev e2[] = { { 0, 0, 1 }, { deb + u, 1, 1 }, { deb + 2 * u, 0, 1 }, { deb + 7 * u, 0, 0 } };
+    run(&c, e2, 4, 12 * u, 1000); pattern(p, sizeof p, u);                    /* hold dash, flick dot, release dot: -.- */
+    CHECK(strcmp(p, "-.-") == 0, "squeeze then release: %s, want -.-", p);
+    CHECK(near(mk[0].off - mk[0].on, 3 * u, 1000) && near(mk[1].off - mk[1].on, u, 1000), "dash then dot length: %u and %u us", mk[0].off - mk[0].on, mk[1].off - mk[1].on);
+
+    struct ev e3[] = { { 0, 1, 0 }, { deb + u, 1, 1 }, { deb + 2 * u, 0, 1 }, { deb + 3 * u, 1, 1 }, { deb + 4 * u, 0, 1 }, { deb + 9 * u, 0, 0 } };
+    run(&c, e3, 6, 14 * u, 1000); pattern(p, sizeof p, u);                    /* flick dot again while dash is held: .-.- */
+    CHECK(strcmp(p, ".-.-") == 0, "flick seizure: %s, want .-.-", p);
+
+    struct ev e5[] = { { 0, 0, 1 }, { deb + u, 1, 1 }, { deb + 3 * u / 2, 0, 1 }, { deb + 2 * u, 1, 1 }, { deb + 5 * u / 2, 0, 1 }, { deb + 7 * u, 0, 0 } };
+    run(&c, e5, 6, 12 * u, 1000); pattern(p, sizeof p, u);                    /* two flicks of the same paddle promise one element */
+    CHECK(strcmp(p, "-.-") == 0, "double flick: %s, want -.-", p);
+
+    struct ev e4[] = { { 0, 1, 0 }, { deb + u, 1, 1 }, { deb + 20 * u, 0, 0 } };
+    run(&c, e4, 3, 17 * u, 1000); pattern(p, sizeof p, u);                    /* both held: the last one touched keeps sending */
+    CHECK(strcmp(p, ".----") == 0, "both held: %s, want .----", p);
+
+    c.dot_mem = c.dash_mem = 0;                                               /* the memories are the mode, not a setting */
+    run(&c, e2, 4, 12 * u, 1000); pattern(p, sizeof p, u);
+    CHECK(strcmp(p, "-.-") == 0, "memory switches off: %s, want -.-", p);
+}
+
 int main(void)
 {
     struct { const char *n; void (*f)(void); } t[] = {
         { "speeds", t_speeds }, { "squeeze", t_squeeze }, { "memory", t_memory }, { "weight_ratio", t_weight_ratio }, { "bug", t_bug },
-        { "straight", t_straight }, { "reverse_block", t_reverse_block }, { "late", t_late }, { "classes", t_classes }, { "decoder", t_decoder } };
+        { "straight", t_straight }, { "reverse_block", t_reverse_block }, { "late", t_late }, { "classes", t_classes }, { "decoder", t_decoder },
+        { "ultimatic", t_ultimatic } };
     int bad = 0;
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
         int f0 = fails; t[i].f();
