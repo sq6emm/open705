@@ -136,7 +136,7 @@ filter), the message row, a scope strip and the scale labels.
 glow (DAY; NIGHT / PHOSPHOR / AMBER: a dark face in the theme's hue), the scales S (S1..S9, +10..+60 dB, red above S9), Po 0..10 W, SWR 1..inf
 (red from 3) and the ALC zone, a thin needle with a shadow, a peak-hold ghost needle, the value top left, the meter's name top right; the bottom
 line shows Po / SWR / ALC / Id / Vd while transmitting, else home's message line. Reached by the MODE sheet's METER tile, MENU > Display >
-Home screen (METER) and `home.next`. Details: docs/UI_DESIGN.md section 2b. 20261222v99 (owner): the face is black in every theme (the
+Home screen (METER) and `home.next`. Details: docs/UI_DESIGN.md section 2b. 20261222v99 (owner): the face black in every theme - since 20261223v01 the screen's own background, no frame (the
 theme colours the scales and the needle), the dial bigger (+-42 degrees, S arc r 306), no shadow, no name top right (the value top left
 names the meter, clear of the S labels for the longest texts); the TX key in the top right corner on SCOPE / DUAL's chip row, in the FIL
 chip's column (404, 84, 64 x 44).

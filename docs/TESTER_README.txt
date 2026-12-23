@@ -1,4 +1,4 @@
-open705 20261222v99 (v0.8) - TEST RELEASE for an ICOM IC-705 running ICOM firmware 1.40 or 1.41
+open705 20261223v01 (v0.9) - TEST RELEASE for an ICOM IC-705 running ICOM firmware 1.40 or 1.41
 =====================================================================================
 
 What it is
@@ -30,15 +30,15 @@ Installing (about 4 minutes) - two files, one ICOM update
 ---------------------------------------------------------
 1. Copy the CONTENT of the folder  sdcard/  of this release to the card (Japanese radio: sdcard_JA/ - read README.txt
    first). That puts two files there:
-     recovery.dat                          in the card ROOT (= OPEN705_20261222v99_UPD.dat, the main package)
-     IC-705/OPEN705_20261222v99_EU.dat     in the folder IC-705 (where ICOM's updater looks)
+     recovery.dat                          in the card ROOT (= OPEN705_20261223v01_UPD.dat, the main package)
+     IC-705/OPEN705_20261223v01_EU.dat     in the folder IC-705 (where ICOM's updater looks)
    Replace an older recovery.dat if there is one.
 2. On the radio: MENU > SET > SD Card > Firmware Update.
    Two warning pages: scroll, YES. "Make a backup on the SD Card first?": as you like.
-   In the file list choose  OPEN705_20261222v99_EU , then HOLD the YES button on "Do you want to start updating?"
+   In the file list choose  OPEN705_20261223v01_EU , then HOLD the YES button on "Do you want to start updating?"
    (a short tap does nothing). ICOM's updater shows "Updating MAIN CPU firmware" and restarts.
 3. The radio then continues by itself, LED blinking fast = do NOT switch off:
-   - the small step-1 installer checks recovery.dat ("3 looking for package B", "found: release 20261222v99",
+   - the small step-1 installer checks recovery.dat ("3 looking for package B", "found: release 20261223v01",
      "STEP 1 DONE - restarting");
    - the bootloader installs recovery.dat;
    - the installer screen with steps 1-7 writes the open sub-CPU firmware (about 30 s) and the open705 firmware,
@@ -49,8 +49,10 @@ Installing (about 4 minutes) - two files, one ICOM update
 Tested on the emulator with ICOM 1.41's real updater (E: install, way back to ICOM, update from v0.7; install without
 recovery.dat in the automatic tests; J 1.41: install with a sub-CPU backup and with the consent file, way back to ICOM).
 
-New in 20261222v99 (v0.8)
+New in 20261223v01 (v0.9)
 -------------------------
+* METER screen: the face uses the screen's own background colour in every theme, without a frame (v0.8: black face).
+  The other items below came with v0.8 (20261222v99).
 * Auto power off: MENU > System > Auto power off = OFF (default), 30, 60, 90 or 120 min. A minute before the end the
   screen counts down; any key or touch cancels. Never while transmitting or while an APRS beacon is due.
 * Backlight timer: MENU > Display > Backlight timer = OFF (default), 15 s, 30 s, 1, 3 or 5 min; then the backlight dims.
@@ -88,7 +90,7 @@ New in 20261222v92 (v0.6)
 
 Updating from v0.7, v0.6 or v0.5 (bootloader 0.7)
 -------------------------------------------------
-Copy OPEN705_20261222v99_UPD.dat to the card ROOT as  recovery.dat . Switch the radio on while holding POWER for 3 s
+Copy OPEN705_20261223v01_UPD.dat to the card ROOT as  recovery.dat . Switch the radio on while holding POWER for 3 s
 (or console command  bootmenu ) = the open705 bootloader menu; choose  2 Install open705 , then  1 Start firmware .
 The sub-CPU firmware is the same, so only the open705 firmware is written.
 
@@ -130,9 +132,9 @@ New in 20261218v24 (v0.4)
 
 Updating from v0.4 (bootloader 0.6) or older
 ---------------------------------------------
-The update package (OPEN705_20261222v99_UPD.dat) refuses a radio on bootloader 0.6 or older before writing anything.
+The update package (OPEN705_20261223v01_UPD.dat) refuses a radio on bootloader 0.6 or older before writing anything.
 Either update the bootloader first with `blupdate` and OPEN705_BOOTLOADER_0.7_cacc77cd0dfa.bin (steps in README.txt),
-then install the update package; or install OPEN705_20261222v99_UPD_WITH_BL07.dat with the token file
+then install the update package; or install OPEN705_20261223v01_UPD_WITH_BL07.dat with the token file
 \OPEN705\ALLOW_BL.TXT on the card (see README.txt). Both rewrite the bootloader, of which there is one copy: DC supply +
 charged battery, and do not switch off while it is written. Installing from stock ICOM firmware (above) needs none of
 this.
@@ -194,8 +196,8 @@ Going back to ICOM's firmware (EU family)
    ICOM's own updater works as before.
 Shortcut instead of 2-3: hold POWER 10 s at power-on, release, press POWER again within 5 s.
 
-Files: sdcard/ (the card for the install from ICOM's firmware: recovery.dat + IC-705/OPEN705_20261222v99_EU.dat),
-OPEN705_20261222v99_EU.dat (step 1, for ICOM's updater), OPEN705_20261222v99_UPD.dat (step 2 = recovery.dat; alone it
+Files: sdcard/ (the card for the install from ICOM's firmware: recovery.dat + IC-705/OPEN705_20261223v01_EU.dat),
+OPEN705_20261223v01_EU.dat (step 1, for ICOM's updater), OPEN705_20261223v01_UPD.dat (step 2 = recovery.dat; alone it
 updates a radio that already runs open705 with bootloader 0.7: card root as recovery.dat, bootloader menu item 2), the
 same for Japanese radios (_JA, sdcard_JA/), MD5SUMS / SHA256SUMS, README.txt (technical details), NOTICE.txt,
 LICENSE-GPL-3.txt.

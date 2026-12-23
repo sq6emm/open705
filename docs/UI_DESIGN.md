@@ -257,8 +257,8 @@ Four concentric scales, outer to inner:
 | SWR | 254 | 1 1.5 2 3 5 inf (the reflection-coefficient scale of meter.c) | from 3 |
 | ALC | 228 | the ALC zone 0..50 % as a band; COMP / Id / Vd / Vin / Iin (no printed scale) take this arc with their meter_defs scale (end labels pulled 4 % inwards, clear of the bezel) | - |
 
-Each scale's name sits left of its arc's start, the active one bold. **Colours (v99):** the face is black in every theme, inside a 1.5 px
-bezel in the theme's line colour; the ink is the theme's text, the needle its accent, the red zone DAY #FF4A3A / NIGHT its own red / PHOSPHOR
+Each scale's name sits left of its arc's start, the active one bold. **Colours (20261223v01, owner: "the same as the rest of the screen", "why the frame?"):** the face is the screen's own background (K_BG) in every theme, with no frame (v99: black inside a 1.5 px
+bezel in the theme's line colour); the ink is the theme's text, the needle its accent, the red zone DAY #FF4A3A / NIGHT its own red / PHOSPHOR
 and AMBER their TX-warning colour - NIGHT, PHOSPHOR and AMBER keep their tint, no panel ever lights up at night. No needle shadow (none
 would show on black).
 

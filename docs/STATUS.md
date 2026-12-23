@@ -1,5 +1,18 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# Release v0.9 prepared: fw 20261223v01 + bootloader 0.7 + sub-CPU 2.12, EU + JA (2026-12-23, not tagged, not pushed)
+
+- **Owner 2026-12-23:** METER face "the same as the rest of the screen" (background), "why the frame?" -> fw 20261223v01 (c37e547):
+  FACE_BG = ui_pal[K_BG], bezel = background. v99 was the last two-digit NN, so the count restarts with the date. Installed on the
+  radio over USB (CRC-32 + SHA-256 verified, boots, muted, TX enable off); then "Zrób oficjalny Build" -> v0.9.
+- Owner checked on the radio (2026-12-23): the M.SCOPE view cycle, the waking dial turn, the new METER screen work.
+- release.conf: TAG v0.9, FW / REL 20261223v01 (source id 5d2fbf3bb5a7, .FWM md5 d9579b75.. = the radio's image); v0.8 kept as a comment.
+- Two `ci/build.sh release` builds: all six packages identical (EU A 2b3f06dc.., UPD 49bac3a8.., UPD_WITH_BL07 ff4d8d21.., JA A
+  75383408.., JA_UPD 55f6438a.., JA_UPD_WITH_BL07 60f9ef84..; installer source id 73ab24a9cc8a).
+- Suites: rel-policy 663/663, rel-regions 15/15 (0 skipped), rel-check 28/28, rel-twostep 22/22; ICOM scan vs E140/E141/J140/J141:
+  firmware-main 1548 B, sub-CPU 224 B vs E files, rest 0. fw-ui: 22/23 before the golden renewal (meter only), meter PASS after.
+- Not repeated: the EU / JA emulator rehearsals of v0.8 (installer, bootloader and sub-CPU unchanged).
+
 # Release v0.8 prepared: fw 20261222v99 + bootloader 0.7 + sub-CPU 2.12, EU + JA (2026-12-23, not tagged, not pushed)
 
 - **Owner request 2026-12-22:** release v0.8 in the morning "with all possible fixes for E and J". The ICOM J files are now in inputs/
