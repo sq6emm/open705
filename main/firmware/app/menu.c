@@ -59,7 +59,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_WLON, I_WLSSID, I_WLPASS, I_WLSEC, I_WLPORT, I_WLCTRL, I_WLPTT, I_WLSTAT, I_WLSCAN, I_WLAPSSID, I_WLAPPASS, I_WLAPSEC, I_WLAPCH, I_BTON, I_BTNAME, I_BTPIN, I_BTCTRL, I_BTPTT, I_BTSTAT,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
-       I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
+       I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPRBN, I_SPRBNP, I_SPLOC, I_SPSTAT,   /* 20261218: MENU > Spots (20261223: + RBN feed / port) */
        I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_APRS0, I_APRS_END = I_APRS0 + 32, I_NITEMS };   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXREG))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
@@ -169,7 +169,11 @@ static void build(void)
     /* 20261218: MENU > Spots - the RT-core's keys mycall / mygrid / pskrep / wsprnet (rtcore/spot.c: the decodes to PSKReporter and
      * WSPRnet over the WLAN station), the status row = SETTINGS_GET spotstat every second while the group is shown */
     add(G_SPOT, K_STR, I_SPCALL, "My call", 0); add(G_SPOT, K_STR, I_SPGRID, "My locator", 0); add(G_SPOT, K_RO, I_SPLOC, "Locator in use", 0);   /* (owner: auto = GPS) */
-    add(G_SPOT, K_BOOL, I_SPPSK, "PSKReporter", 0); add(G_SPOT, K_BOOL, I_SPWSPR, "WSPRnet (WSPR)", 0); add(G_SPOT, K_RO, I_SPSTAT, "Status", 0);
+    add(G_SPOT, K_BOOL, I_SPPSK, "PSKReporter", 0); add(G_SPOT, K_BOOL, I_SPWSPR, "WSPRnet (WSPR)", 0);
+    /* 20261223 (owner): the RT-core's keys rbnfeed / rbnport (rtcore/rbn.c: CW skimmer spots on a telnet port for the RBN Aggregator,
+     * docs/RBN.md); off by default, applied at once (rbn_poll listens / closes / moves the port) */
+    add(G_SPOT, K_BOOL, I_SPRBN, "RBN feed (CW skimmer)", 0); add(G_SPOT, K_INT, I_SPRBNP, "RBN telnet port", 0);
+    add(G_SPOT, K_RO, I_SPSTAT, "Status", 0);
     for (int k = 0; k < aprs_m_n() && k < 32; k++) add(G_APRS, aprs_m_kind(k), I_APRS0 + k, aprs_m_name(k), 0);   /* 20261218: MENU > APRS (aprs.c: keys aprs*, dprs*) */
 }
 /* v24: the QUICK list (the GROUP screen with set_grp = G_QUICK) and the MULTI pop-up's lists: item ids, looked up in it[] */
@@ -195,6 +199,7 @@ static const char *const tm_keys[5] = { "timestat", "timegps", "timentp", "timed
 int ts_start(int kind); void ts_stop(void); int ts_active(void); void ts_poll(uint32_t now); int ts_text(int kind, char *o, int cap);   /* timesync.c */
 /* 20261218: MENU > Spots (defaults of rtcore/spot.c: no call, no locator, both services off) */
 int rad_sp_psk, rad_sp_wspr;
+int rad_sp_rbn, rad_sp_rbnp = 7300;          /* 20261223: defaults of rtcore/rbn.c (rbnfeed 0, rbnport 7300 = RBN_PORT_DEF) */
 char rad_sp_call[13], rad_sp_grid[7], rad_sp_stat[64] = "?", rad_sp_loc[64] = "?";   /* (rad_sp_grid "" = auto: the GPS fix) */
 /* 20261218v29: the SEND jack (defaults of rtcore/tx.c: output on, input on, TX delay OFF in every band group) */
 int rad_send_out = 1, rad_send_in = 1, rad_txd[4];
@@ -206,6 +211,7 @@ static struct { const char *key; int *v; int sent; } net_int[] = {      /* sent 
     { "bthstot", &rad_hs_tot, 180 }, { "bthsidle", &rad_hs_idle, 0 },
     { "timesrc", &rad_tm_src, 0 }, { "gpson", &rad_tm_gps, 0 },     /* (20261218) */
     { "pskrep", &rad_sp_psk, 0 }, { "wsprnet", &rad_sp_wspr, 0 },  /* (20261218: MENU > Spots) */
+    { "rbnfeed", &rad_sp_rbn, 0 }, { "rbnport", &rad_sp_rbnp, 7300 },   /* (20261223: MENU > Spots, RBN) */
     { "sendout", &rad_send_out, 1 }, { "sendin", &rad_send_in, 1 }, { "txdelayhf", &rad_txd[0], 0 }, { "txdelay50", &rad_txd[1], 0 },
     { "txdelay144", &rad_txd[2], 0 }, { "txdelay430", &rad_txd[3], 0 }, { "txair", &rad_tx_air, 0 }, { "region", &rad_tx_reg, 1 } };   /* (20261218v29: the SEND jack, the airband unlock) */
 static uint32_t net_stat_t;
@@ -366,7 +372,7 @@ static int net_load(const char *k, const char *v)                  /* EV_SETTING
 static const char *const net_keys[] = { "wlan", "wlanssid", "wlanpass", "wlansec", "wlanport", "wlanctrl", "wlanptt", "wlanapssid", "wlanappass", "wlanapsec",
                                         "wlanapch", "bt", "btname", "btpin", "btctrl", "btptt", "wlanstat", "btstat",
                                         "bthsauto", "bthsaf", "bthslvl", "bthsmic", "bthsptt", "bthstot", "bthsidle", "timesrc", "gpson", "ntpsrv",
-                                        "mycall", "mygrid", "pskrep", "wsprnet", "sendout", "sendin", "txdelayhf", "txdelay50", "txdelay144", "txdelay430", "txair", "region" };   /* (20261216v05: the headset; 20261218: MENU > Time, MENU > Spots; 20261218v29: the SEND jack) */
+                                        "mycall", "mygrid", "pskrep", "wsprnet", "rbnfeed", "rbnport", "sendout", "sendin", "txdelayhf", "txdelay50", "txdelay144", "txdelay430", "txair", "region" };   /* (20261216v05: the headset; 20261218: MENU > Time, MENU > Spots; 20261218v29: the SEND jack) */
 static int choosing(void);
 static int e_k = -1;
 static int kbd_ret = -1;                    /* 20261222v94: the screen (SC_GROUP / SC_XVTR) the open keyboard returns to, -1 = the back stack decides */
@@ -493,7 +499,7 @@ static void int_info(int id, int *lo, int *hi, int *digits)        /* digits > 0
     case I_XERR: *lo = -99999; *hi = 99999; break;
     case I_XTXD: *lo = 0; *hi = 500; break;                         /* ms: 0 off, else 10..500 (set_edit_ok refuses 1..9) */
     case I_XPWR: *lo = 0; *hi = 10000; break;
-    case I_WLPORT: *lo = 1; *hi = 65535; *digits = 5; break;
+    case I_WLPORT: case I_SPRBNP: *lo = 1; *hi = 65535; *digits = 5; break;   /* (20261223: + the RBN telnet port) */
     case I_WLAPCH: *lo = 1; *hi = 13; break;
     case I_HSLVL: *lo = 0; *hi = 100; break;                       /* 20261216v05 */
     case I_HSMIC: *lo = 0; *hi = 30; break;                        /* 20261216v07 */
@@ -606,6 +612,8 @@ static int get(int id)
     case I_TMGPS: return rad_tm_gps;
     case I_SPPSK: return rad_sp_psk;                                /* 20261218: MENU > Spots */
     case I_SPWSPR: return rad_sp_wspr;
+    case I_SPRBN: return rad_sp_rbn;                                /* 20261223 */
+    case I_SPRBNP: return rad_sp_rbnp;
     case I_WLAPSEC: return rad_wl_apsec;
     case I_WLAPCH: return rad_wl_apch;
     case I_WLSCAN: return -1;
@@ -737,6 +745,8 @@ static void put(int id, int v)
     case I_TMGPS: rad_tm_gps = v != 0; break;
     case I_SPPSK: rad_sp_psk = v != 0; break;                       /* 20261218: sent at OK (net_flush) */
     case I_SPWSPR: rad_sp_wspr = v != 0; break;
+    case I_SPRBN: rad_sp_rbn = v != 0; break;                       /* 20261223: sent at OK (net_flush) */
+    case I_SPRBNP: rad_sp_rbnp = v; break;
     case I_WLON: rad_wl_on = v >= 0 && v <= 2 ? v : 0; break;      /* M4: sent at OK / when the menu is left (net_flush); v04: 0 off, 1 station, 2 AP */
     case I_WLAPSEC: rad_wl_apsec = v != 0; break;
     case I_WLAPCH: rad_wl_apch = v; break;
@@ -838,7 +848,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_HSIDLE: { int s_ = v_hsidle[v % N(v_hsidle)]; if (s_) snprintf_(o, cap, "%d s", s_); else snprintf_(o, cap, "off"); } return;
     case I_TXPMR: snprintf_(o, cap, "%s", v ? "UNLOCKED 0.5 W - not legal in EU" : "blocked (RX only)"); return;   /* 20261218 */
     case I_FMTM: case I_FMTONE: case I_FMDCS: case I_FMDCSP: rad_fmt_label(id - I_FMTM, v, o, cap); return;
-    case I_WLPORT: snprintf_(o, cap, "%d", v); return;
+    case I_WLPORT: case I_SPRBNP: snprintf_(o, cap, "%d", v); return;   /* (20261223: + the RBN telnet port) */
     case I_WLCTRL: case I_BTCTRL: snprintf_(o, cap, "%s", v ? "allowed (lease)" : "read only"); return;
     case I_WLPTT: case I_BTPTT: snprintf_(o, cap, "%s", v ? "allowed (needs control)" : "off"); return;
     default: snprintf_(o, cap, "%s", v ? "on" : "off"); return;

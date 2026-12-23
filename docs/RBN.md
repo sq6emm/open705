@@ -40,7 +40,8 @@ text. They are unverified, not known to be false.
 
 ## The telnet port (rtcore/rbn.c)
 
-- Settings: `rbnfeed=1` (default 0), `rbnport` (default 7300, CW Skimmer's default). The spotter is
+- Settings: MENU > Spots > "RBN feed (CW skimmer)" (key `rbnfeed`, off by default, can be switched on) and "RBN telnet port"
+  (key `rbnport`, default 7300, CW Skimmer's default); both apply at once. The spotter is
   `mycall` (MENU > Spots); without mycall the port does not listen.
 - Where: the radio's WLAN (station or access point), while the WLAN service runs. Up to 3 clients.
 - Login, as CW Skimmer's telnet server does it:
@@ -70,8 +71,8 @@ Skimmer / Skimmer Server telnet port and forwards the spots; its protocol to the
 and open705 does not try to talk to the RBN servers itself.
 
 1. On the radio: MENU > WLAN joins your network (station mode).
-2. MENU > Spots: set your call. Then `rbnfeed=1` (and `rbnport` if 7300 is not wanted) through the
-   settings / console.
+2. MENU > Spots: set your call, switch "RBN feed (CW skimmer)" on, and change "RBN telnet port" only if 7300 is
+   not wanted.
 3. Check with `rbn` on the console: "listening".
 4. Note the radio's IP address (MENU > WLAN status).
 5. In the RBN Aggregator, set the Skimmer telnet connection to the radio's address and port 7300

@@ -922,7 +922,7 @@ def t_budget():
 @test
 def t_spot_menu():
     """MENU > Spots by touch (tile 15): My call (not set) / My locator auto (GPS) / Locator in use none (no GPS fix: gpson off) / PSKReporter
-    off / WSPRnet (WSPR) off, page 2 Status; the call typed in small letters on the keyboard comes out in capitals (SQ6EMM, stored so); a
+    off / WSPRnet (WSPR) off, page 2 RBN feed (CW skimmer) off / RBN telnet port 7300 / Status (20261223: RBN feed on -> rbnfeed=1, `rbn` on); the call typed in small letters on the keyboard comes out in capitals (SQ6EMM, stored so); a
     3-character locator refused in the menu (the keyboard stays, nothing sent), JO81LC taken, stored JO81lc, Locator in use JO81lc (manual);
     PSKReporter on (CHOICE) -> pskrep=1; the Status row = spotstat (no WLAN link here); the locator emptied on the keyboard -> mygrid=auto;
     the keys through SETTINGS_PUT: a call without a digit / a locator out of range / pskrep=2 ERANGE, spotstat / spotloc read only EDENIED"""
@@ -953,7 +953,14 @@ def t_spot_menu():
     ok(U.row(s, 4) == "PSKReporter on" and get(s, "pskrep") == "pskrep=1", "PSKReporter row %r key %r" % (U.row(s, 4), get(s, "pskrep")), bad)
     U.tap(s, *U.GROUP_NEXT); s.run_for(1.3)
     r2 = U.rows(s)
-    ok(r2[1].startswith("Status PSK no WLAN link") and "WSPRnet off" in r2[1], "Status row %r" % r2[:2], bad)
+    # 20261223 (owner): page 2 = RBN feed (CW skimmer) off / RBN telnet port 7300 / Status
+    ok(r2[1:3] == ["RBN feed (CW skimmer) off", "RBN telnet port 7300"], "RBN rows %r" % r2[:4], bad)
+    ok(r2[3].startswith("Status PSK no WLAN link") and "WSPRnet off" in r2[3], "Status row %r" % r2[:4], bad)
+    choose(s, 0, bad, "RBN feed")
+    U.tap(s, *U.list_row(1)); U.tap(s, *U.CHOICE_OK); s.run_for(0.3)
+    ok(U.row(s, 1) == "RBN feed (CW skimmer) on" and get(s, "rbnfeed") == "rbnfeed=1", "RBN feed row %r key %r" % (U.row(s, 1), get(s, "rbnfeed")), bad)
+    rb = con(s, "rbn")
+    ok("rbn: on, tcp port 7300" in rb, "rbn console after RBN feed on: %r" % rb[-300:], bad)
     t = con(s, "spot stat")
     ok("receiver SQ6EMM, locator JO81lc (manual), mygrid=JO81lc" in t and "PSKReporter: no WLAN link" in t and "WSPRnet: off" in t, "spot stat %r" % t[-500:], bad)
     U.tap(s, *U.GROUP_PREV)
@@ -962,9 +969,11 @@ def t_spot_menu():
     U.tap(s, *U.KBD_OK); s.run_for(1.3)
     ok(U.row(s, 2) == "My locator auto (GPS)" and get(s, "mygrid") == "mygrid=auto" and U.row(s, 3).startswith("Locator in use none: GPS has no fix"),
        "the locator emptied: rows %r key %r" % (U.rows(s)[2:4], get(s, "mygrid")), bad)
-    sts = {kv: put(s, *kv.split("=", 1)) for kv in ("mycall=SPABC", "mycall=JO81", "mygrid=ZZ99", "mygrid=JO81L", "pskrep=2", "spotstat=x", "spotloc=x", "wsprnet=1", "mygrid=AUTO")}
+    sts = {kv: put(s, *kv.split("=", 1)) for kv in ("mycall=SPABC", "mycall=JO81", "mygrid=ZZ99", "mygrid=JO81L", "pskrep=2", "spotstat=x", "spotloc=x", "wsprnet=1", "mygrid=AUTO",
+                                                    "rbnfeed=2", "rbnport=0", "rbnport=65536", "rbnport=7373")}
     ok(sts == {"mycall=SPABC": F.ERANGE, "mycall=JO81": F.ERANGE, "mygrid=ZZ99": F.ERANGE, "mygrid=JO81L": F.ERANGE, "pskrep=2": F.ERANGE,
-               "spotstat=x": F.EDENIED, "spotloc=x": F.EDENIED, "wsprnet=1": F.OK, "mygrid=AUTO": F.OK}, "SETTINGS_PUT %s" % sts, bad)
+               "spotstat=x": F.EDENIED, "spotloc=x": F.EDENIED, "wsprnet=1": F.OK, "mygrid=AUTO": F.OK,
+               "rbnfeed=2": F.ERANGE, "rbnport=0": F.ERANGE, "rbnport=65536": F.ERANGE, "rbnport=7373": F.OK}, "SETTINGS_PUT %s" % sts, bad)
     ok(get(s, "mycall") == "mycall=SQ6EMM" and get(s, "mygrid") == "mygrid=auto", "keys after the refusals: %r %r" % (get(s, "mycall"), get(s, "mygrid")), bad)
     ok("no locator: GPS has no fix" in (get(s, "spotstat") or ""), "spotstat %r" % get(s, "spotstat"), bad)
     stall_ok(s, bad); common(s, bad)
