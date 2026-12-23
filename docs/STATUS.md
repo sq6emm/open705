@@ -1,5 +1,42 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# Release v0.8 prepared: fw 20261222v99 + bootloader 0.7 + sub-CPU 2.12, EU + JA (2026-12-23, not tagged, not pushed)
+
+- **Owner request 2026-12-22:** release v0.8 in the morning "with all possible fixes for E and J". The ICOM J files are now in inputs/
+  (705J140 md5 b6051712.., 705J141 ed3093d8..; never committed).
+- **Release tooling fixes (db78365, before the final fw):** `mkrelease.icom_windows` took no J file (crashed: "no sub-CPU image"); the scan
+  is `icom_scan_packages(A, B, ref)`. rel-check `a_header_matches_141` read a path nothing writes and passed without comparing (now
+  inputs/705E141.dat) + `icom_scan_e141`; rel-regions `ja_a_header_matches_j141`, `ja_packages_check_and_icom_scan`. Stale texts: the J TX
+  warning, bootloader menu texts in INSTALL_FROM_ICOM.md, the bootloader scan row in RELEASE_PACKAGES.md. Then (this commit) the release README /
+  INSTALL / TESTER texts for the Japan band plan (27b76bc).
+- **release.conf:** TAG v0.8, FW / REL 20261222v99 (source id 6f45e40814ef = the owner's radio; out/fw/OPEN705_20261222v99.FWM md5
+  aa0f79ddacd234c75adc1a3e7764c86d = the radio's image), BL / SUB as v0.7; v0.7's definition and sums kept as a comment. Installer id 35fee63ffb50.
+- **Build:** `ICOM_REF=/none ci/build.sh release` with DK_IMAGE = a `docker build --no-cache` of ci/Dockerfile (open705-rel08-ci:1). Build 1
+  (worktree, outputs deleted first): NEW, recorded. Build 2 (a `git archive` export of b97ef9c + release.conf): six REPRODUCED and every
+  file of the release folder identical to build 1. Build 3 (worktree, after the README / TESTER_README text changes, which are not in the
+  sums): six REPRODUCED. EU A 4b2038a2.., B ca234fe0.., B_BL a86a7ec8..; JA A 5de9032e.., B a515e140.., B_BL 900e4890..
+- **Suites (the four ICOM files in inputs/):** rel-policy 663/663; rel-regions 15/15, 0 skipped; rel-check 28/28; rel-twostep 22/22 (product in
+  flash at guest 42 s). ICOM-data scan EU and JA (with and without the BL variant) against 705E140 / E141 / J140 / J141: firmware-main 1548 B
+  each, sub-CPU 224 B (E files) / 0 (J files), the rest 0.
+- **fw-dec3 js8_slow** (coordinator question): 27b76bc (v98 + Japan, rebuilt from a `git archive`, source id a0b61e75c38c) 6/6; b97ef9c (v99)
+  5/6 in 3 of 3 runs, identical each time: js8_slow "N0CALL SNR -12" dt 0.30 against the reference 0.46 (limit 0.15); text, SNR, frequency
+  right. So it comes with the v99 METER commits (01d4a90 / b97ef9c), not before; cause not investigated (emulator; deterministic there).
+- **Rehearsal, private QEMU** (containers open705-rel08-eu / -ja, state /data/claude/open705-rel08/; logs, screens, INSTALL.TXT in
+  eu|ja/ev and eu|ja/out; :8099 and the radio not touched):
+  - EU: stock 1.41 (the v0.5 rehearsal's flash by ICOM's updater + stock sub) -> ICOM's updater with OPEN705_20261222v99_EU -> v99 (fw
+    prompt about 50 s after YES); flash = the release's bootloader + the radio's .FWM; `tx: band plan: IARU R1 (region 1, the default ...)`.
+    Restore ICOM 705E141: 0 of 256 blocks differ, sub flash stock (2aaab4ad..). v0.7 from stock (sums = v0.7's), block S of the v0.7
+    rehearsal (owner text 669 B, 10 slots) put in with the radio off, package B v99 via menu 2 + 1: sub-CPU decision 0, firmware-main 41
+    blocks SHA-verified; 129 API keys identical, block S of both copies byte-identical after the first start and after `reboot`; rstate kept.
+  - JA: J 1.40 -> J 1.41 by ICOM's own updater (stock state saved); EU package A "Illegal Data"; JA without backup / consent: refused at
+    step 4 (identity 120J00101J00); with the backup: decision 2, v99 runs, `tx: band plan: Japan (region 4, the default of this radio,
+    warning only)`, flash = the JA bootloader + the radio's .FWM; restore mode + Restore ICOM 705J141: 0 of 256, sub flash identical
+    (f55d9dec..); consent path: installed, NO_BACKUP.OLD + SUB_LOST.TXT, band plan Japan. (Phase 1 on v97: also Restore ICOM after consent
+    = REGIONS section 8 (a).)
+- **Known limits written into docs/releases/v0.8.md:** Po display about 11-22 % low after v98 (temperature / supply study pending); JA
+  experimental; bootloader 0.7 menu header overlap with a long firmware name (needs a bootloader change); fw-dec3 js8_slow emulator timing.
+- **Docs:** docs/releases/v0.8.md, docs/TESTER_README.txt (v99), REGIONS.md (the v0.8 rehearsal), INSTALL_FROM_ICOM.md, release README text.
+
 # 2026-12-23 fw 20261222v99: the METER screen redesigned - black face, bigger dial, TX key on the chip row, readout clear of the S scale
 
 - **Radio**: source id 6f45e40814ef, out/fw/OPEN705_20261222v99.FWM md5 aa0f79ddacd234c75adc1a3e7764c86d. Installed by the bootloader

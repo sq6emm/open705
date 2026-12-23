@@ -393,6 +393,12 @@ rel-regions has no skips any more with the four ICOM files in inputs/ (15/15, in
 the ICOM-data scan of the JA parts against both J files and `705E140.dat`). Limits as before: the J sub-CPU image is ICOM's E one with changed
 version texts, so nothing here shows what a real J boot block is.
 
+**Repeated with the final v0.8 packages (fw 20261222v99 6f45e40814ef, 2026-12-23)** from the same stock J 1.41 flash and sub-CPU: EU package A
+"Illegal Data"; JA without backup / consent refused at step 4 (identity `120J00101J00`); with the backup: installed, the flash holds the JA
+bootloader image and the radio's v99 `.FWM` (md5 `aa0f79dd...`), and the firmware log says `tx: band plan: Japan (region 4, the default of
+this radio, warning only)`; restore mode + Restore ICOM `705J141.dat`: 0 of 256 blocks differ, sub-CPU flash identical to the original; then
+the consent path (refusal, `NO_BACKUP.TXT`, menu 1): installed, `NO_BACKUP.OLD` + `SUB_LOST.TXT`, v99 runs with band plan Japan.
+
 ## What to test
 
 On the emulator (private instances only):

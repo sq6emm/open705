@@ -162,8 +162,8 @@ say so on the card. **Read this first:**
 - **The install can leave the sub-CPU empty.** Whether open705 may be written is decided by the sub-CPU's boot block, and that can only
   be read after the old firmware has been erased. Nobody has seen a Japanese boot block. If it is not the known one, the installer stops
   with an empty sub-CPU: dark screen, radio unusable until the project has examined the boot block (below).
-- The transmit warning of open705 uses an IARU band plan (Region 1 by default, Region 3 selectable in MENU > Receiver > Band plan),
-  not the Japanese national plan: it does not tell you where you may transmit.
+- The transmit warning uses the Japan band plan by default on a J radio (`docs/BANDPLANS.md`). It only warns; nothing is blocked, and
+  your licence decides where you may transmit.
 
 The steps:
 
