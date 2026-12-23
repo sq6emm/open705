@@ -141,6 +141,13 @@ class Lines:
 def u32(s, name, off=0): return struct.unpack("<I", s.m.mem(s.syms[name] + off, 4))[0]
 
 
+def fw_utc_ms(s):
+    """the image's UTC now (ms, unix): api_utc_base extrapolated with its ms clock, as api_utc_get does"""
+    us, ms, _src, _q, at = struct.unpack("<IHBBI", s.m.mem(s.syms["api_utc_base"], 12))
+    d = (s.m.call("ms_now") - at) & 0xFFFFFFFF
+    return us * 1000 + ms + (d if d < 0x80000000 else d - (1 << 32))
+
+
 def setup(mode=1, sub=0, fixtures=("ft8a",), utc_err_ms=0, pre_s=3.0, boot_settle=2.5, start_at=None, s=None):
     """boot, UTC by TIME_SET (true + utc_err_ms), decoder on, stream from pre_s before a period boundary (s: a session already
     booted, e.g. with the WLAN model: spot_session)"""
@@ -152,6 +159,11 @@ def setup(mode=1, sub=0, fixtures=("ft8a",), utc_err_ms=0, pre_s=3.0, boot_settl
     b = DAY0 * 1000 + 12 * 3600 * 1000 + per * 40
     st = Stream(s, list(fixtures), b - int(pre_s * 1000))
     ok(time_set(s, st.utc_ms() + utc_err_ms) == F.OK, "TIME_SET", bad)
+    # TIME_SET carries no measurement instant: rtcore/utc.c utc_set takes it as UTC at ms_now() of the pass that processes it, up to
+    # a main-loop pass after the send (18..20 ms here, just after boot). The stream's UTC follows the UTC the image took, so the
+    # decodes' dt does not depend on where in a pass the rig happened to send (v99 js8_slow: -19.3 ms against v98's -17.9 ms put
+    # one JS8 Slow frame on the other side of its 0.16 s dt step). A deliberate clock error (utc_err_ms) stays in.
+    st.u0 += int(round(fw_utc_ms(s) - st.utc_ms() - utc_err_ms))
     r = s.m.call("dg_start", mode, sub)
     ok(r == 0, "dg_start %d %d: %d" % (mode, sub, r - (1 << 32) if r >> 31 else r), bad)
     return s, st, bad
