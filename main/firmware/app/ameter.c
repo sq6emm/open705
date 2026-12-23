@@ -118,7 +118,7 @@ static void geo(const struct uiw *w)
 }
 
 /* ---------------------------------------------------------------- colours */
-#define FACE_BG 0x0000                       /* v99 (owner): the face is black in every theme */
+#define FACE_BG (ui_pal[K_BG])               /* v100 (owner 2026-12-23): the face is the screen's own background in every theme (v99: black) */
 struct fpal { uint16_t ink, dim, red, needle, bezel, shield, label; };
 static struct fpal P;
 static void rgb8(uint16_t c, uint8_t *o) { o[0] = (uint8_t)((c >> 11) << 3 | (c >> 13)); o[1] = (uint8_t)(((c >> 5) & 63) << 2 | ((c >> 9) & 3)); o[2] = (uint8_t)((c & 31) << 3 | ((c >> 2) & 7)); }
@@ -126,7 +126,7 @@ static void palette(void)
 {
     /* the ink = the theme's text, the needle = its accent; the red zone: DAY a clear red on black, NIGHT its own red (all is red there),
      * PHOSPHOR / AMBER their TX-warning colour (never a bright panel at night: the face is black in every theme) */
-    P.ink = ui_pal[K_TEXT]; P.dim = ui_pal[K_DIM]; P.needle = ui_pal[K_ACCENT]; P.bezel = ui_pal[K_LINE];
+    P.ink = ui_pal[K_TEXT]; P.dim = ui_pal[K_DIM]; P.needle = ui_pal[K_ACCENT]; P.bezel = ui_pal[K_BG];   /* 20261223v01 (owner: "why the frame?"): no frame - the bezel is the background */
     P.red = rad_theme == 0 ? RGB(0xFF, 0x4A, 0x3A) : rad_theme == 1 ? ui_pal[K_TEXT] : ui_pal[K_TXWARN];
     P.shield = ui_pal[K_SEL]; P.label = ui_pal[K_DIM];
 }
@@ -142,7 +142,7 @@ static void face_fill(int j0, int j1)       /* rows j0 .. j1 - 1 of the face: bl
     for (int j = j0; j < j1; j++) {
         uint16_t *row = gfx_fb + (fy + j) * LCD_W + fx;
         int cj = j < FR ? FR - j : j >= fh - FR ? j - (fh - 1 - FR) : 0, mid = !cj && j >= 4 && j < fh - 4;
-        if (mid) memset(row + 4, 0, (size_t)(fw - 8) * 2);         /* (the inside at once; the 4 px at each side: the bezel, below) */
+        if (mid) for (int i = 4; i < fw - 4; i++) row[i] = FACE_BG;       /* (the inside at once; the 4 px at each side: the bezel, below) */
         for (int i = 0; i < fw; i = mid && i == 3 ? fw - 4 : i + 1) {
             int depth, ci = i < FR ? FR - i : i >= fw - FR ? i - (fw - 1 - FR) : 0, c[3];
             /* depth = how far inside the rounded outline, 1/16 px (16 = the edge pixel fully inside) */
@@ -153,8 +153,8 @@ static void face_fill(int j0, int j1)       /* rows j0 .. j1 - 1 of the face: bl
                 if (depth <= 0) c[k] = bg[k];
                 else if (depth < 16) c[k] = (bz[k] * depth + bg[k] * (16 - depth)) >> 4;
                 else if (depth < 40) c[k] = bz[k];
-                else if (depth < 56) c[k] = (bz[k] * (56 - depth)) >> 4;
-                else c[k] = 0;
+                else if (depth < 56) c[k] = (bz[k] * (56 - depth) + bg[k] * (depth - 40)) >> 4;
+                else c[k] = bg[k];
             }
             row[i] = RGB565(c[0], c[1], c[2]);
         }

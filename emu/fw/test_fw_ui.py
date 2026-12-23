@@ -192,15 +192,18 @@ METER_BOXES = ((18, 84, 122, 108), (18, 109, 98, 122))
 METER_TX_RING = ((398, 84, 404, 134), (398, 128, 469, 134))
 VB_W = 104
 def meter_boxes_ink(s):
-    """pixels that are not black in the readout / peak corners of the face cache and around the TX key on the panel (0 = clear)"""
+    """pixels that are not the face's background in the readout / peak corners of the face cache and around the TX key on the panel
+    (0 = clear). 20261223v01 (owner): the face is the theme's screen background (ui_pal[K_BG]), not black - compared against that."""
     base, n = s.syms["face"], 0
+    bg = s.m.mem(s.syms["ui_pal"], 2)                                  # (K_BG = ui_pal[0], RGB565 as stored)
     for x0, y0, x1, y1 in METER_BOXES:
         for y in range(y0, y1):
             row = s.m.mem(base + ((y - 78) * 464 + (x0 - 8)) * 2, (x1 - x0) * 2)
-            n += sum(1 for k in range(0, len(row), 2) if row[k] or row[k + 1])
+            n += sum(1 for k in range(0, len(row), 2) if row[k:k + 2] != bg)
     g = U.grab(s)
+    sbg = g[2][76][2]                                                  # (the screen's background on the panel, left of the face)
     for x0, y0, x1, y1 in METER_TX_RING:
-        n += sum(1 for y in range(y0, y1) for x in range(x0, x1) if any(g[2][y][x]))
+        n += sum(1 for y in range(y0, y1) for x in range(x0, x1) if g[2][y][x] != sbg)
     return n
 @test
 def t_meter():
