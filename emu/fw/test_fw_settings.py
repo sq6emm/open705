@@ -545,6 +545,7 @@ def t_region_family():
     ok(get(s, "region") == "region=4", "J, no key: %s" % get(s, "region"), bad)
     lg = s.ram_log()
     ok("boot: bootloader family J (Japan)" in lg and "tx: band plan: Japan (region 4, the default of this radio" in lg, "log: %r" % [l for l in lg.splitlines() if "family" in l or "band plan" in l], bad)
+    s.run_for(1.0)                                  # the commit that converts the long-key store first: put() waits for ONE commit and could take that one for its own
     ok(put(s, "region=1")[0] == F.OK, "J: PUT region=1", bad)
     h, text = cur_copy(s.pair)
     ok(h and "Zg=1" in h["raw"], "J: region=1 stored, payload %r" % (h and h["raw"][-80:]), bad)

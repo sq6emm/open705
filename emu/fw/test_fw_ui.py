@@ -230,6 +230,9 @@ def t_meter():
     pm, pk = U.i32(s, "am_pm"), U.i32(s, "am_pk_pm")
     ok(540 <= pm <= 560 and pk == pm, "needle settled: %d per mille (want S9+12 = 553), peak %d" % (pm, pk), bad)
     res["face_us"] = s.u32("am_face_us")
+    # the needle is redrawn from 16 / 65536 of the scale on (ameter.c needles()), so the last one drawn stands up to 15 away from where it rests, by
+    # the main loop's phase: any change of the firmware's timing moved some pixels. Drawn once more at rest = the same picture in every build.
+    s.m.call("rad_ui_fresh"); s.run_for(1.0)
     golden(s, "meter", bad, res)
     n = meter_boxes_ink(s); res["corner_ink_day"] = n
     ok(n == 0 and s.u32("am_val_font") == 7 and 0 < s.u32("am_val_w") <= VB_W, "DAY: %d scale pixels in the readout / TX corners, readout font %d width %d" % (n, s.u32("am_val_font"), s.u32("am_val_w")), bad)
@@ -279,6 +282,7 @@ def t_meter():
     w32(s, "rad_tx_st", 2); s.m.call("rad_ui_fresh"); s.run_for(MSG_GONE)
     r = U.rows(s)
     ok(r[5].startswith("Po 5.0W   SWR 1.3   ALC 30%") and r[7].startswith("Po 5.0W") and 490 <= U.i32(s, "am_pm") <= 510, "TX: rows 5 / 7 %r %r needle %d" % (r[5], r[7], U.i32(s, "am_pm")), bad)
+    s.m.call("rad_ui_fresh"); s.run_for(1.0)        # (drawn at rest, as above)
     golden(s, "meter_tx", bad, res)
     # v99: the longest TX readout "Po 10.0W PEP": UF_LB (12), inside its box
     w32(s, "rad_mval", 100, 4); w32(s, "rad_pep", 1); s.m.call("rad_ui_fresh"); s.run_for(1.0)
