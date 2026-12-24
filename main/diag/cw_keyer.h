@@ -9,7 +9,7 @@
 #define CW_KEYER_H
 #include <stdint.h>
 
-enum { CW_STRAIGHT, CW_BUG, CW_IAMBIC_A, CW_IAMBIC_B, CW_NMODES };
+enum { CW_STRAIGHT, CW_BUG, CW_IAMBIC_A, CW_IAMBIC_B, CW_ULTIMATIC, CW_NMODES };
 enum { CW_DOT = 0, CW_DASH = 1 };
 #define CW_WPM_MIN      5
 #define CW_WPM_MAX      50
@@ -20,7 +20,7 @@ enum { CW_DOT = 0, CW_DASH = 1 };
 #define CW_DEBOUNCE_MAX 10          /* ms */
 
 struct cw_cfg {
-    uint8_t mode;                   /* CW_STRAIGHT .. CW_IAMBIC_B */
+    uint8_t mode;                   /* CW_STRAIGHT .. CW_ULTIMATIC */
     uint8_t wpm;                    /* 5..50 */
     uint8_t weight;                 /* 25..75, 50 = standard */
     uint8_t ratio;                  /* 28..45 = 2.8..4.5 */
@@ -45,6 +45,7 @@ struct cw_keyer {
     uint8_t phase;                  /* 0 idle, 1 mark, 2 space */
     uint8_t el, last;               /* element in progress / last one sent */
     uint8_t latch[2];               /* the element to send next (memory / mode B squeeze) */
+    uint8_t mem[2], nmem;           /* ultimatic: elements already promised, in the order the paddles touched */
     uint8_t prev[2];                /* paddle state at the previous sample (new-press detection) */
     uint8_t key, manual;            /* output; bug mode: the dash paddle keys by hand */
     uint32_t t_end;                 /* end of the current phase, us */

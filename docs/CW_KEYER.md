@@ -92,12 +92,12 @@ processes every phase that ended; no drift; host test `late`: 7 ms sampling, 20t
 
 | Setting | Range | Default | Meaning |
 |---|---|---|---|
-| mode | straight, bug, iambic-a, iambic-b | iambic-b | |
+| mode | straight, bug, iambic-a, iambic-b, ultimatic | iambic-b | |
 | speed | 5..50 WPM, step 1 | 20 | PARIS: dot unit u = 1200 / wpm ms |
 | weight | 25..75 %, step 1 | 50 | dot mark = u × w / 50; every space after an element = 2u − dot mark |
 | ratio | 2.8..4.5, step 0.1 (stored 28..45) | 3.0 | dash mark = u × ratio + (dot mark − u) (ICOM's "dot/dash ratio") |
 | reverse | off / on | off | paddle reverse (paddle modes) |
-| dot memory / dash memory | off / on | on / on | below |
+| dot memory / dash memory | off / on | on / on | below; ultimatic always remembers |
 | debounce | 0..10 ms | 2 | section 2 |
 
 Definitions (tested in `main/diag/host/cw_keyer_test.c`):
@@ -109,6 +109,10 @@ Definitions (tested in `main/diag/host/cw_keyer_test.c`):
   Curtis B). At the end of the space: latched -> opposite; both closed -> opposite (alternation); else the closed
   paddle; else idle. Result: a squeeze released during an element ends after it in **A** (".-"), gives one more
   opposite element in **B** (".-.") - host test `squeeze` at 13 / 20 / 30 / 45 WPM, emulator test `iambic_ab`.
+- **Ultimatic** (John Kaye, W6SRY, QST February 1953 and April 1955): a closing paddle promises one element of its
+  own type, in the order the contacts happened, one promise per type at a time, so the dot / dash memory switches do
+  not apply here (the memories are the mode). With nothing promised the element just sent repeats while its paddle
+  stays closed; releasing one paddle reverts to the other. Host test `ultimatic`, row test `cwkeyer` in `main/diag/m_cw.c`.
 - Character / word spacing is the operator's (no automatic character space; possible later setting).
 - Later: Farnsworth spacing, automatic character space, "key-down limit" (TX: 6).
 
@@ -202,7 +206,7 @@ MENU group **"CW / Keyer"**, editors per the menu's kinds (K_ENUM list, K_INT ra
 
 | Key | Menu label | Editor | Values | Default |
 |---|---|---|---|---|
-| `cwmode` | Key type | enum | `straight` Straight, `bug` Bug, `iambic-a` Paddle iambic A, `iambic-b` Paddle iambic B | iambic-b |
+| `cwmode` | Key type | enum | `straight` Straight, `bug` Bug, `iambic-a` Paddle iambic A, `iambic-b` Paddle iambic B, `ultimatic` Paddle ultimatic | iambic-b |
 | `cwwpm` | Speed | int | 5..50 WPM, step 1 | 20 |
 | `cwweight` | Weight | int | 25..75 %, step 1 | 50 |
 | `cwratio` | Dot/dash ratio | int (shown /10) | 28..45 = 1:1:2.8..1:1:4.5, step 1 | 30 |

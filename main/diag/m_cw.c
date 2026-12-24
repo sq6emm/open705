@@ -185,7 +185,7 @@ static void practice_on(void)
 static void reconfig(void) { if (C.on) { int t = C.tone; cw_init(&C.k, &set.c); if (t && mif_is_on()) tone(0); } }
 
 /* ------------------------------------------------------------------ CW.CFG */
-static const char *const mode_key[CW_NMODES] = { "straight", "bug", "iambic-a", "iambic-b" };
+static const char *const mode_key[CW_NMODES] = { "straight", "bug", "iambic-a", "iambic-b", "ultimatic" };
 static int num(const char *s, int lo, int hi, int *v)
 {
     int x = 0, n = 0;
@@ -205,6 +205,7 @@ static int mode_of(const char *s)
     for (int i = 0; i < CW_NMODES; i++) if (streq(s, mode_key[i])) return i;
     if (streq(s, "a")) return CW_IAMBIC_A;
     if (streq(s, "b")) return CW_IAMBIC_B;
+    if (streq(s, "u")) return CW_ULTIMATIC;
     return -1;
 }
 /* one setting "key value" / "key=value"; 0 ok, -1 unknown key, -2 bad value */
@@ -317,7 +318,7 @@ void m_cw_cmd(char *arg)
     if (!C.loaded) { C.loaded = 1; if (!streq(a, "load")) load(); }  /* \OPEN705\CW.CFG at the first `cw` line (never in the background) */
     if (!*a) {
         dprintf("cw on | off | status | text | adc | save | load");
-        dprintf("cw mode straight|bug|iambic-a|iambic-b | wpm 5..50 | weight 25..75 | ratio 2.8..4.5 | reverse on|off");
+        dprintf("cw mode straight|bug|iambic-a|iambic-b|ultimatic | wpm 5..50 | weight 25..75 | ratio 2.8..4.5 | reverse on|off");
         dprintf("cw mem dot|dash on|off | debounce 0..10 | pitch 300..900 (10 Hz) | level 0..100 | echo on|off | boot on|off");
         dprintf("PRACTICE ONLY: side tone through the receiver's IF-DSP; nothing transmits (TX ban). docs/CW_KEYER.md");
         return;
@@ -361,7 +362,7 @@ int t_cwkeyer(struct tctx *c)
 {
     static const uint8_t wpm[] = { 5, 20, 50 };
     struct cw_cfg g; struct cw_keyer k; int marks, key, prev;
-    for (int m = CW_IAMBIC_A; m <= CW_IAMBIC_B; m++)
+    for (int m = CW_IAMBIC_A; m <= CW_ULTIMATIC; m++)
         for (unsigned i = 0; i < sizeof wpm; i++) {
             uint32_t u = 1200000u / wpm[i], t_on = 0, first = 0;
             cw_cfg_default(&g); g.mode = (uint8_t)m; g.wpm = wpm[i];
@@ -377,13 +378,13 @@ int t_cwkeyer(struct tctx *c)
             if (marks != 10) return t_fail(c, "%s %u wpm: %d dots, want 10", cw_mode_name(m), wpm[i], marks);
             if (t_on - first + 1000u < 18u * u || t_on - first > 18u * u + 1000u) return t_fail(c, "%s %u wpm: drift %u us", cw_mode_name(m), wpm[i], t_on - first);
         }
-    for (int m = CW_IAMBIC_A; m <= CW_IAMBIC_B; m++) {                  /* squeeze released in the dash: A ".-", B ".-." */
+    for (int m = CW_IAMBIC_A; m <= CW_ULTIMATIC; m++) {                  /* squeeze released in the dash: A ".-", B ".-.", ultimatic ".-" */
         uint32_t u = 60000;
         cw_cfg_default(&g); g.mode = (uint8_t)m;
         cw_init(&k, &g); cw_step(&k, (uint32_t)-10000, 0, 0);
         marks = 0; prev = 0;
         for (uint32_t t = 0; t < 20u * u; t += 1000u) { int s = t < 2000u + 3u * u; key = cw_step(&k, t, s, s); if (key && !prev) marks++; prev = key; }
-        if (marks != (m == CW_IAMBIC_A ? 2 : 3)) return t_fail(c, "%s squeeze: %d elements, want %d", cw_mode_name(m), marks, m == CW_IAMBIC_A ? 2 : 3);
+        if (marks != (m == CW_IAMBIC_B ? 3 : 2)) return t_fail(c, "%s squeeze: %d elements, want %d", cw_mode_name(m), marks, m == CW_IAMBIC_B ? 3 : 2);
     }
-    return t_pass(c, "keyer: A/B 5, 20, 50 wpm dot length, no drift; squeeze A=2 B=3");
+    return t_pass(c, "keyer: A/B/ultimatic 5, 20, 50 wpm dot length, no drift; squeeze A=2 B=3 U=2");
 }

@@ -458,7 +458,7 @@ static void enum_info(int id, int *n)
     case I_MDYN: *n = MDYN_N; break;
     case I_MRATE: *n = N(v_mrate); break;
     case I_XPROF: *n = 4; break;
-    case I_CWMODE: *n = 4; break;
+    case I_CWMODE: *n = 5; break;
     case I_TXTMO: *n = N(v_tmo); break;
     case I_3DROWS: *n = N(v_rows3d); break;                       /* 20261219v11: up to 192 (owner: density in depth) */
     case I_3DDEPTH: case I_3DAMP: *n = 4; break;
@@ -805,7 +805,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_XTXD: if (v) snprintf_(o, cap, "%d ms", v); else snprintf_(o, cap, "0 (off)"); return;
     case I_XPWR: if (v) snprintf_(o, cap, "%d mW", v); else snprintf_(o, cap, "0 (TX inhibited)"); return;
     case I_AFSTART: snprintf_(o, cap, "%d", v); return;
-    case I_CWMODE: { static const char *const m[4] = { "straight", "bug", "iambic A", "iambic B" }; snprintf_(o, cap, "%s", m[v & 3]); } return;
+    case I_CWMODE: { static const char *const m[5] = { "straight", "bug", "iambic A", "iambic B", "ultimatic" }; snprintf_(o, cap, "%s", m[(unsigned)v < 5 ? v : 3]); } return;
     case I_CWWPM: snprintf_(o, cap, "%d wpm", v); return;
     case I_3DROWS: snprintf_(o, cap, "%d lines", v_rows3d[v >= 0 && v < N(v_rows3d) ? v : 2]); return;
     case I_3DDEPTH: case I_3DAMP: snprintf_(o, cap, "%d %%", id == I_3DDEPTH ? v_depth3d[v & 3] : v_amp3d[v & 3]); return;
@@ -1574,7 +1574,7 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     else if (streq(k, "amp3d") && num(v, 20, 90, &x)) rad_3d_amp = x;
     else if (k[0] == 'x' && k[1] == 'v' && k[2] == 't' && k[3] == 'r' && k[4] >= '1' && k[4] <= '4' && !k[5]) set_xvtr_parse(k[4] - '1', v);
     else if (streq(k, "cwprac") && num(v, 0, 1, &x)) { app_cwset.practice = (uint8_t)x; cw_send(); }
-    else if (streq(k, "cwmode") && num(v, 0, 3, &x)) { app_cwset.mode = (uint8_t)x; cw_send(); }
+    else if (streq(k, "cwmode") && num(v, 0, 4, &x)) { app_cwset.mode = (uint8_t)x; cw_send(); }
     else if (streq(k, "cwwpm") && num(v, 5, 50, &x)) { app_cwset.wpm = (uint8_t)x; cw_send(); }
     else if (streq(k, "cwweight") && num(v, 25, 75, &x)) { app_cwset.weight = (uint8_t)x; cw_send(); }
     else if (streq(k, "cwratio") && num(v, 28, 45, &x)) { app_cwset.ratio = (uint8_t)x; cw_send(); }
