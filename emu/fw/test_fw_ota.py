@@ -83,20 +83,28 @@ def releases(fw):
                       date="2026-12-22T07:45:03Z")]
 
 
-def session(family="EU", rels=None, utc=True, dc=True, an7=870, files=None, gh_setup=None):
-    """the image booted with the module model + the simulated GitHub, the station joined, the UTC set (TIME_SET manual)"""
+def session(family="EU", rels=None, utc=True, dc=True, an7=870, files=None, gh_setup=None, rx=False):
+    """the image booted with the module model + the simulated GitHub, the station joined, the UTC set (TIME_SET manual); rx: the receiver
+    rig too (the receiver running, as on the radio: the reset at the end of an install then has a receive path to switch off)"""
     fw = image_fw()
     gh = G.FakeGitHub(rels if rels is not None else releases(fw))
     if gh_setup: gh_setup(gh)
     def model(w):
         w.passphrase = W.FIX_PASS
         gh.attach(w)
+    inner = None
+    if rx:
+        import rxrig
+        inner = rxrig.setup_rx()
     def extra(s_):
+        if inner: inner(s_)
         W.attach_net(s_, model)
         b = s_.board
         b.adc.an[7] = an7
         b.pins[(7, 8)] = 0 if dc else 1; b.pins[(3, 9)] = 1; b.pins[(5, 9)] = 0
+    if rx: extra.__module__ = "dsprig"
     s = tb.session(extra=extra, card=W.card(files or {}), blhead=tb.bl_head(family) if family else None)
+    if rx: rxrig.wait_rx(s)
     s.net = s.w = s.board.wlan; s.port = F.Port(s); s.gh = gh; gh.clock = s.m.t; s.fw = fw
     run_t(s, 2.5)
     bad = []
@@ -156,7 +164,9 @@ def common(s, bad):
     W.eeprom_ok(s, bad)
     ok(not s.net.errors, "module protocol errors: %s" % s.net.errors[:4], bad)
     no_insecure(s, bad)
-    ok("ota_poll_us_max" in s.syms and s.u32("ota_poll_us_max") < 20000, "ota_poll() took %s us" % (s.u32("ota_poll_us_max") if "ota_poll_us_max" in s.syms else None), bad)
+    us = s.u32("ota_poll_us_max") if "ota_poll_us_max" in s.syms else None
+    per = (struct.unpack("<8I", s.m.mem(s.syms["ota_us_st"], 32)), struct.unpack("<8I", s.m.mem(s.syms["ota_us_hst"], 32))) if "ota_us_st" in s.syms else None
+    ok(us is not None and us < 20000, "ota_poll() took %s us (per job state %s, per HTTP state %s)" % (us, per and per[0], per and per[1]), bad)
 
 
 def reqs(s, host=None): return [r for r in s.gh.log if host is None or r["host"] == host]
@@ -253,9 +263,8 @@ def t_list():
 
 @test
 def t_install():
-    s = session(); bad = list(s.bad0); res = {}
+    s = session(rx=True); bad = list(s.bad0); res = {}
     ok(check_list(s)[2] == "5", "list %r" % get(s, "otalist"), bad)
-    put(s, "txenable", "1")
     def arm_try():                          # the transmitter while the download runs: TX_ARM refused because of the update
         st, d, _ = s.port.call(F.TX_ARM, struct.pack("<IIBBBB", 14000000, 14350000, 10, 0xFE, 0, 0))
         res["arm"] = st
@@ -301,7 +310,7 @@ def t_install():
 
 @test
 def t_ja():
-    s = session(family="JA", files={"recovery.dat": b"ICOM-FILE-PLACEHOLDER" * 10}); bad = list(s.bad0); res = {}
+    s = session(family="JA", files={"recovery.dat": b"ICOM-FILE-PLACEHOLDER" * 10}, rx=True); bad = list(s.bad0); res = {}
     ok(check_list(s)[2] == "5", "list %r" % get(s, "otalist"), bad)
     rr = rels_of(s, 5); res["rels"] = rr
     ok([x[3] if x else None for x in rr] == ["NB", "NP", "I", "O", "OB"], "JA flags %s" % rr, bad)
@@ -377,7 +386,7 @@ def t_refuse():
 def t_resume():
     fw = image_fw(); name1 = "OPEN705_%s_UPD.dat" % fw_plus(fw, 1)
     def g(gh): gh.cut_after = (name1, 30000); gh.stall_after = (name1, 20000)
-    s = session(gh_setup=g); bad = list(s.bad0); res = {}
+    s = session(gh_setup=g, rx=True); bad = list(s.bad0); res = {}
     ok(check_list(s)[2] == "5", "list %r" % get(s, "otalist"), bad)
     (a, b, c), seen = install(s, 0, limit=150.0)
     res["seen"] = seen
@@ -389,7 +398,7 @@ def t_resume():
     common(s, bad)
     # a CDN without Range: from byte 0 again
     def g2(gh): gh.cut_after = (name1, 30000); gh.no_range = True
-    s2 = session(gh_setup=g2)
+    s2 = session(gh_setup=g2, rx=True)
     bad += s2.bad0
     ok(check_list(s2)[2] == "5", "s2 list", bad)
     (a, b, c), seen2 = install(s2, 0, limit=150.0)
@@ -403,11 +412,14 @@ def t_resume():
 @test
 def t_preconds():
     bad = []; res = {}
-    s = session(utc=False); bad += s.bad0
-    res["no_utc"] = check_list(s)[2]
-    ok("time is not known" in (res["no_utc"] or "") and not s.net.tls_log, "the list without the UTC: %r, TLS %s" % (res["no_utc"], s.net.tls_log[:1]), bad)
-    s = None
     s = session(); bad += s.bad0
+    from unicorn import UC_HOOK_MEM_READ           # (the rig's RTC gives a time at every start: the UTC base reads as "none" while hooked)
+    a = s.syms["api_utc_base"]
+    hk = s.m.uc.hook_add(UC_HOOK_MEM_READ, lambda uc, acc, addr, size, val, u: uc.mem_write(a, bytes(12)), None, a, a + 11)
+    res["no_utc"] = check_list(s)[2]
+    s.m.uc.hook_del(hk)
+    s.port.call(F.TIME_SET, struct.pack("<IHBx", T_UNIX + 60, 0, 2), t=0.01)    # (the zeros stay in RAM: the time set again)
+    ok("time is not known" in (res["no_utc"] or "") and not s.net.tls_log, "the list without the UTC: %r, TLS %s" % (res["no_utc"], s.net.tls_log[:1]), bad)
     ok(check_list(s)[2] == "5", "list %r" % get(s, "otalist"), bad)
     fw = image_fw(); name1 = "OPEN705_%s_UPD.dat" % fw_plus(fw, 1)
     s.gh.stall_after = (name1, 20000)
@@ -437,7 +449,7 @@ def t_preconds():
 @test
 def t_menu():
     import uirig as U
-    s = session(); bad = list(s.bad0); res = {}
+    s = session(rx=True); bad = list(s.bad0); res = {}
     U.menu_key(s); U.tap(s, *U.MENU_TILE[8]); run_t(s, 1.0)
     pages = []
     for _ in range(4):
@@ -457,7 +469,7 @@ def t_menu():
     run_t(s, 1.5)
     U.tap(s, *U.list_row(1)); run_t(s, 1.2)
     lst = U.rows(s); res["list"] = lst
-    ok(U.screen(s) == "CHOICE" and lst[1].startswith("v1.0 ") and "newer" in lst[1] and lst[3].startswith("v0.10 ") and "installed" in lst[3]
+    ok(U.screen(s) == "CHOICE" and lst[0] == "CHOOSE Firmware update > Release (1/1)" and lst[1].startswith("v1.0 ") and "newer" in lst[1] and lst[3].startswith("v0.10 ") and "installed" in lst[3]
        and "pre-release" in lst[2] and "no package" in lst[4], "release list %r" % lst, bad)
     U.tap(s, *U.list_row(0)); U.tap(s, *U.CHOICE_OK); run_t(s, 0.6)
     ok(get(s, "otapick") == "0" and U.rows(s)[2].startswith("Release v1.0"), "picked: %r %r" % (get(s, "otapick"), U.rows(s)[2]), bad)
@@ -468,10 +480,21 @@ def t_menu():
     ok(get(s, "otavar") == "upd", "otavar %r after CANCEL" % get(s, "otavar"), bad)
     U.tap(s, *U.list_row(3)); run_t(s, 0.8)
     cf = U.rows(s); res["confirm"] = cf; res["confirm_msg"] = U.msg(s)
-    ok(U.screen(s) == "CHOICE" and cf[1].startswith("Cancel") and cf[2].startswith("Install v1.0") and "kB" in cf[2], "confirmation %r" % cf, bad)
+    import test_fw_ui as UI
+    gres = {}; UI.golden(s, "ota_confirm", bad, gres); res["golden"] = gres  # (MENU > System > Firmware update > Install: the confirmation, its warning line)
+    ok(U.screen(s) == "CHOICE" and cf[1].startswith("Cancel") and cf[2].startswith("Install v1.0 Update, 96 kB") and cf[3].startswith("SHA-256 checked, then the radio restarts")
+       and not cf[4].strip(), "confirmation %r" % cf, bad)
     ok("restarts" in U.msg(s) or "restart" in U.msg(s), "confirmation message %r" % U.msg(s), bad)
     U.tap(s, *U.list_row(0)); U.tap(s, *U.CHOICE_OK); run_t(s, 0.6)
     ok(not reqs(s, "github.com"), "Cancel started a download", bad)
+    U.tap(s, *U.list_row(2)); run_t(s, 0.6); U.tap(s, *U.list_row(1)); U.tap(s, *U.CHOICE_OK); run_t(s, 0.6)     # Package: with the bootloader
+    ok(get(s, "otavar") == "bl", "otavar %r after picking the bootloader package" % get(s, "otavar"), bad)
+    U.tap(s, *U.list_row(3)); run_t(s, 0.8)
+    cb = U.rows(s); res["confirm_bl"] = cb
+    ok(cb[2].startswith("Install v1.0 + bootloader, 96 kB") and cb[3].startswith("WARNING: rewrites the bootloader too") and cb[4].startswith("(power cut = flash programmer needed)")
+       and cb[5].startswith("SHA-256 checked"), "bootloader confirmation %r" % cb, bad)
+    U.tap(s, *U.list_row(3)); U.tap(s, *U.CHOICE_OK); run_t(s, 0.6)                 # (a note row + OK = nothing)
+    ok(not reqs(s, "github.com") and get(s, "otastat").startswith("5 releases"), "a note row started something: %r" % get(s, "otastat"), bad)
     stat = U.rows(s)[5]; res["status"] = stat
     ok(stat.startswith("Status 5 releases"), "Status row %r" % stat, bad)
     common(s, bad)

@@ -91,6 +91,7 @@ void wli_scan_abort(void);      /* forget a running scan (the module went down) 
 int  wli_listen(uint16_t port); /* socket + bind + listen: the listening socket or error */
 int  wli_accept(int lsd, uint32_t *ip, uint16_t *port);     /* a new socket, WL_E_AGAIN (-30008) = none yet, other < 0 = error */
 int  wli_recv(int sd, void *buf, int max);                  /* bytes, 0 = closed by the peer, WL_E_AGAIN = none yet, < 0 error */
+int  wli_recv_n(int sd, void *buf, int max);                /* 20261224: the same, the module asked for at most max bytes (shorter SPI messages) */
 int  wli_send_room(void);       /* 1 = the module has transmit buffers (a send does not wait) */
 int  wli_send(int sd, const void *buf, int n);              /* n or error (call only after wli_send_room()) */
 int  wli_close(int sd);
@@ -107,6 +108,17 @@ int  wlansvc_sta_up(void);      /* 20261218 (wlansvc.c): 1 = station mode, joine
 int  wli_tcp_open(void);                                    /* a TCP socket or error (station with an address only) */
 int  wli_connect_start(int sd, uint32_t ip, uint16_t port); /* sl_Connect sent: 0 or error (no wait for the peer) */
 int  wli_connect_poll(int sd);                              /* WLI_AGAIN = not yet, 0 = connected, < 0 = refused / failed */
+/* 20261224: the online update (rtcore/ota.c, docs/OTA.md) - TLS done by the module, the CA files on its serial flash, its date */
+struct wli_tls { const char *ca, *host; uint32_t suites; int sd; uint8_t st, opt, no_store; };
+int  wli_tls_step(struct wli_tls *t);   /* a TLS 1.2 socket in steps (one module command a call; st = 0 to start): WLI_AGAIN, 0 = ready in
+                                         * t->sd (CA file + domain verification set, the certificate store off - refused by an older
+                                         * service pack: no_store = 1), < 0 = failed (t->opt). Then wli_connect_start / _poll: 0 = verified,
+                                         * anything else (also -453 / -461 / -468 "connected, but") = refused */
+struct wli_fsw { const char *name; const uint8_t *data; int len, st, off, err; uint32_t h; };
+int  wli_fs_step(struct wli_fsw *w);    /* create / overwrite a (non-secure) file on the module in steps (st = 0 to start): WLI_AGAIN, 0, < 0 */
+int  wli_fs_size(const char *name);                        /* its length, < 0 = not there / error */
+int  wli_fs_del(const char *name);                         /* 0 or the module's status */
+int  wli_date_set(const uint32_t ymdhms[6]);               /* the module's clock (certificate dates): year, month, day, hour, min, sec */
 #define WLI_E_TIMEOUT (-30001)          /* (main/diag/m_wlan.h WL_E_*) */
 #define WLI_E_DEVICE (-30007)
 #define WLI_E_AGAIN (-30008)

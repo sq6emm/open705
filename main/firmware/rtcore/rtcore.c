@@ -18,6 +18,7 @@
 #include "timesrc.h"                        /* 20261218: GPS / NTP / the selector */
 #include "spot.h"                           /* 20261218: the spot reporter (PSKReporter / WSPRnet) */
 #include "rbn.h"                            /* 20261219: the CW skimmer telnet spot server (rbn.c) */
+#include "ota.h"                            /* 20261224: the online update from GitHub Releases (ota.c, docs/OTA.md) */
 
 /* ---- state the tests read */
 uint32_t rt_cmds, rt_bad, rt_acks, rt_ev_drops, rt_ring_resets, rt_freq_coalesced;
@@ -192,7 +193,7 @@ static int h_settings_get(struct cmd *c)
     if (tx_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }
     if (rx_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }   /* v21: rxeq */
     if (vfo_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }  /* 0.9: "vfo" (read only) */
-    if (wlancfg_get(s.kv, O705_SETTING_MAX) || btcfg_get(s.kv, O705_SETTING_MAX) || utc_cfg_get(s.kv, O705_SETTING_MAX) || spot_cfg_get(s.kv, O705_SETTING_MAX)) {     /* (20261218: timestat .., spotstat) M4: wlanpass / btpin masked "***", wlanstat / btstat live */
+    if (wlancfg_get(s.kv, O705_SETTING_MAX) || btcfg_get(s.kv, O705_SETTING_MAX) || utc_cfg_get(s.kv, O705_SETTING_MAX) || spot_cfg_get(s.kv, O705_SETTING_MAX) || ota_get(s.kv, O705_SETTING_MAX)) {   /* (20261224: otalist, otarel<n>, otastat .. live) */     /* (20261218: timestat .., spotstat) M4: wlanpass / btpin masked "***", wlanstat / btstat live */
         s.kv[O705_SETTING_MAX - 1] = 0; put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK;
     }
     r = eepcfg_get(&s);
@@ -207,6 +208,8 @@ static int h_settings_put(struct cmd *c)
     t = q->kv[O705_SETTING_MAX - 1] ? 0 : rx_setting(q->kv, 1, tb, sizeof tb);       /* v21: rxeq (RT-core, RAM only; the application stores eqrx*) */
     if (t) return t > 0 ? O705_OK : -t;
     t = q->kv[O705_SETTING_MAX - 1] ? 0 : vfo_setting(q->kv, 1, tb, sizeof tb);      /* 0.9: "vfo" is read only (EDENIED) */
+    if (t) return t > 0 ? O705_OK : -t;
+    t = q->kv[O705_SETTING_MAX - 1] ? 0 : ota_put(q->kv);                           /* 20261224: otacheck / otapick / otavar / otaget (actions, RAM; nothing stored) */
     if (t) return t > 0 ? O705_OK : -t;
     int sd = q->kv[O705_SETTING_MAX - 1] ? 0 : tx_send_check(q->kv);               /* 20261218v29: sendout / sendin / txdelayhf .. txdelay430 (stored) */
     if (sd < 0) return -sd;
@@ -449,6 +452,6 @@ void rtcore_poll(void)
     PROF(RT_P_CW, cw_poll());
     PROF(RT_P_POWER, power_poll());
     dvdsp_poll();                                                          /* 20261219v02: a BUSY reply of the DV-DSP, its reset by a receiver restart */
-    PROF(RT_P_IQ, { iq_poll(); iqw_poll(); datv_poll(); vplay_poll(); apath_poll(); }); PROF(RT_P_UTC, { utc_poll(); gps_poll(); gps_ev_poll(); ntp_poll(); spot_poll(); imgsave_poll(); }); { extern void accel_poll(void); accel_poll(); }   /* (20261220: the accelerometer, rtcore/accel.c) */   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
+    PROF(RT_P_IQ, { iq_poll(); iqw_poll(); datv_poll(); vplay_poll(); apath_poll(); }); PROF(RT_P_UTC, { utc_poll(); gps_poll(); gps_ev_poll(); ntp_poll(); spot_poll(); ota_poll(); imgsave_poll(); }); { extern void accel_poll(void); accel_poll(); }   /* (20261220: the accelerometer, rtcore/accel.c) */   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */
     api_clock_ms = ms_now();
 }

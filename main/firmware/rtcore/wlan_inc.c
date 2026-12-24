@@ -502,3 +502,168 @@ static int x_connect_poll(int sd)
     return k->conn_status;                              /* 0 = connected, < 0 = the module's error (-111 refused, ...) */
 }
 int wli_connect_poll(int sd) { API(x_connect_poll(sd)); }
+
+/* ---- 20261224: TLS client sockets, the module's file system and its date - for the online update (rtcore/ota.c, docs/OTA.md).
+ * Everything TLS is done by the CC3120 itself (its NWP has the TLS stack; the host only sends commands, as the stock firmware does):
+ * the socket is opened with protocol 100 (SL_SEC_SOCKET), then before sl_Connect the socket options (TI host driver socket.h):
+ *   SL_SO_SECMETHOD (25) = SL_SO_SEC_METHOD_TLSV1_2 (3)   TLS 1.2 only (GitHub refuses less; the NWP has no TLS 1.3)
+ *   SL_SO_SECURE_MASK (26) = the cipher suites GitHub's hosts accept, RSA chains only (OTA_SUITES below; checked 2026-12-24)
+ *   SL_SO_SECURE_FILES_CA_FILE_NAME (32) = the pinned root on the module's serial flash (wli_fs_write)
+ *   SL_SO_SECURE_DISABLE_CERTIFICATE_STORE (38) = 1: the chain is checked against that one file, not the module's own root catalog
+ *   SL_SO_SECURE_DOMAIN_NAME_VERIFICATION (42) = the host name: the server certificate must carry it
+ * sl_Connect's outcome (the 0x1006 event) is then 0 = verified. -453 (connected WITHOUT verification), -461 (connected with a date
+ * error), -467 (a certificate revoked), -468 (root unknown) all leave the socket connected on a real NWP: the caller treats every
+ * status but 0 as a failure (ota.c). Wire layouts: setsockopt {u8 Sd, u8 Level, u8 OptionName, u8 OptionLen} + value (opcode 0x9408);
+ * sl_FsOpen 0xA43C {u32 Mode, u32 Token} + name (NUL, padded to 4) -> {i32 Handle, u32 Token}; sl_FsWrite 0xA441 {u32 Handle,
+ * u32 Offset, u16 Len, u16 pad} + data (<= 1456 a command) -> {i16 written}; sl_FsClose 0xA43D {u32 Handle, u32 0, u32 0} -> {i16};
+ * sl_FsGetInfo 0xA442 {u32 Token} + name -> {i16 Status, u16 Flags, u32 Len, ...}; sl_FsDel 0xA443 {u32 Token} + name -> {i16};
+ * sl_DeviceSet 0x84B7 {u16 0, u16 SetId 1 = GENERAL, u16 Option 11 = DATE_TIME, u16 Len 44} + SlDateTime_t {u32 sec, min, hour,
+ * day 1-31, month 1-12, year, 5 x u32 0}. Each call is one command round trip (a few ms), never a wait for the network. */
+#define SO_SECMETHOD 25
+#define SO_SECURE_MASK 26
+#define SO_CA_FILE 32
+#define SO_NO_CERT_STORE 38
+#define SO_DOMAIN 42
+static int x_setsockopt(int sd, int opt, const void *v, int n)
+{
+    uint8_t d[4];
+    int r, e;
+    if (!sk_live(sd, &e)) return e;
+    if (n < 1 || n > 128) return WL_E_PARAM;
+    d[0] = (uint8_t)sd; d[1] = 1; d[2] = (uint8_t)opt; d[3] = (uint8_t)n;       /* SL_SOL_SOCKET */
+    { uint8_t rs[8]; r = wl_cmd(0x9408, d, 4, v, n, rs, sizeof rs, 5000); if (r >= 0) r = r >= 2 ? st16(rs) : WL_E_SYNC; }
+    return r;
+}
+/* the TLS socket in steps, ONE module command a call: sl_Socket(protocol 100), then the options SECMETHOD, SECURE_MASK, CA file,
+ * DISABLE_CERTIFICATE_STORE (an older service pack refuses it: t->no_store = 1, carried on), DOMAIN_NAME_VERIFICATION. WLI_AGAIN =
+ * call again, 0 = ready (the socket in t->sd: then wli_connect_start / _poll), < 0 = failed (t->opt = the option refused; closed). */
+static int x_tls_step(struct wli_tls *t)
+{
+    uint8_t d[4] = { 2, WL_TCP, 100, 0 }, rs[4], v[4];
+    int r;
+    if (!wl.up || !wl.ip_ok) return WL_E_STATE;
+    if (t->st == 0) {
+        r = wl_basic(0x9401, d, 4, rs, 4);                      /* sl_Socket {Domain AF_INET, Type STREAM, Protocol SL_SEC_SOCKET} */
+        if (r < 0) return r;
+        t->sd = rs[2];
+        if (t->sd >= WL_NSOCK || socks[t->sd].used) return WL_E_SYNC;
+        memset(&socks[t->sd], 0, sizeof socks[t->sd]);
+        socks[t->sd].used = 1; socks[t->sd].type = WL_TCP;
+        t->st = 1; t->no_store = 0; t->opt = 0;
+        return WLI_AGAIN;
+    }
+    switch (t->st) {
+    case 1: v[0] = 3; r = x_setsockopt(t->sd, SO_SECMETHOD, v, 1); t->opt = SO_SECMETHOD; break;     /* SL_SO_SEC_METHOD_TLSV1_2 */
+    case 2: p32(v, t->suites); r = x_setsockopt(t->sd, SO_SECURE_MASK, v, 4); t->opt = SO_SECURE_MASK; break;
+    case 3: r = x_setsockopt(t->sd, SO_CA_FILE, t->ca, (int)strlen(t->ca)); t->opt = SO_CA_FILE; break;
+    case 4: p32(v, 1); r = x_setsockopt(t->sd, SO_NO_CERT_STORE, v, 4); t->opt = SO_NO_CERT_STORE; if (r < 0) { t->no_store = 1; r = 0; } break;
+    default: r = x_setsockopt(t->sd, SO_DOMAIN, t->host, (int)strlen(t->host)); t->opt = SO_DOMAIN; break;
+    }
+    if (r < 0) { x_close_nowait(t->sd); t->st = 0; return r; }
+    if (t->st++ < 5) return WLI_AGAIN;
+    t->st = 0;
+    return 0;                                                   /* (the socket: t->sd) */
+}
+int wli_tls_step(struct wli_tls *t) { API(x_tls_step(t)); }
+static int fs_name(uint8_t *b, int cap, const char *name)                       /* the name with its NUL, padded to 4: the length */
+{
+    int l = (int)strlen(name), n = (l + 4) & ~3;
+    if (l < 1 || n > cap) return WL_E_PARAM;
+    memset(b, 0, (size_t)n); memcpy(b, name, (size_t)l);
+    return n;
+}
+static int x_fs_size(const char *name)
+{
+    uint8_t d[4] = { 0, 0, 0, 0 }, nm[128], rs[40];
+    int n = fs_name(nm, sizeof nm, name), r;
+    if (n < 0) return n;
+    if (!wl.up) return WL_E_STATE;
+    r = wl_cmd(0xA442, d, 4, nm, n, rs, sizeof rs, 5000);
+    if (r < 0) return r;
+    if (r < 8) return WL_E_SYNC;
+    if (st16(rs) < 0) return st16(rs);
+    return (int)g32(rs + 4);
+}
+int wli_fs_size(const char *name) { API(x_fs_size(name)); }
+static int x_fs_del(const char *name)
+{
+    uint8_t d[4] = { 0, 0, 0, 0 }, nm[128], rs[8];
+    int n = fs_name(nm, sizeof nm, name), r;
+    if (n < 0) return n;
+    if (!wl.up) return WL_E_STATE;
+    r = wl_cmd(0xA443, d, 4, nm, n, rs, sizeof rs, 5000);
+    if (r < 0) return r;
+    return r >= 2 ? st16(rs) : WL_E_SYNC;
+}
+int wli_fs_del(const char *name) { API(x_fs_del(name)); }
+/* the file written in steps, ONE module command a call (an sl_FsWrite of 1 kB to the serial flash may take long on the module): open
+ * (create / overwrite, the maximum size = len), the data 1 kB a call, close. WLI_AGAIN = call again, 0 = written, < 0 = failed (the
+ * handle is closed by the next call if it was open). */
+static int x_fs_step(struct wli_fsw *w)
+{
+    uint8_t d[12], nm[128], rs[8];
+    int n, r;
+    if (!wl.up) return WL_E_STATE;
+    switch (w->st) {
+    case 0: {
+        uint32_t gran = w->len <= 255 * 256 ? 0u : 1u, num;
+        if (w->len < 1 || w->len > 255 * 1024) return WL_E_PARAM;
+        if ((n = fs_name(nm, sizeof nm, w->name)) < 0) return n;
+        num = ((uint32_t)w->len + (gran ? 1023u : 255u)) / (gran ? 1024u : 256u);
+        p32(d, (3u << 12) | (gran << 8) | num); p32(d + 4, 0);     /* FS_MODE(OPEN_WRITE_CREATE_IF_NOT_EXIST, granularity, count, no flags) */
+        r = wl_cmd(0xA43C, d, 8, nm, n, rs, sizeof rs, 5000);
+        if (r < 0) return r;
+        if (r < 4) return WL_E_SYNC;
+        if ((int32_t)g32(rs) < 0) return (int32_t)g32(rs);
+        w->h = g32(rs); w->off = 0; w->err = 0; w->st = 1;
+        return WLI_AGAIN; }
+    case 1: {
+        int c = w->len - w->off > 512 ? 512 : w->len - w->off;    /* (TI: at most 1456 bytes a command; 512 keeps the SPI message short) */
+        p32(d, w->h); p32(d + 4, (uint32_t)w->off); p16(d + 8, (uint32_t)c); p16(d + 10, 0);
+        r = wl_cmd(0xA441, d, 12, w->data + w->off, c, rs, sizeof rs, 5000);
+        if (r >= 0) r = r >= 2 ? st16(rs) : WL_E_SYNC;
+        if (r != c) { w->err = r < 0 ? r : WL_E_SYNC; w->st = 2; return WLI_AGAIN; }
+        w->off += c;
+        if (w->off >= w->len) w->st = 2;
+        return WLI_AGAIN; }
+    default:
+        p32(d, w->h); p32(d + 4, 0); p32(d + 8, 0);
+        r = wl_cmd(0xA43D, d, 12, 0, 0, rs, sizeof rs, 5000);
+        if (r >= 0) r = r >= 2 ? st16(rs) : WL_E_SYNC;
+        w->st = 0;
+        if (w->err) return w->err;
+        return r < 0 ? r : 0;
+    }
+}
+int wli_fs_step(struct wli_fsw *w) { API(x_fs_step(w)); }
+static int x_date_set(const uint32_t ymdhms[6])
+{
+    uint8_t v[44];
+    if (!wl.up) return WL_E_STATE;
+    memset(v, 0, sizeof v);
+    p32(v, ymdhms[5]); p32(v + 4, ymdhms[4]); p32(v + 8, ymdhms[3]);          /* sec, min, hour */
+    p32(v + 12, ymdhms[2]); p32(v + 16, ymdhms[1]); p32(v + 20, ymdhms[0]);   /* day, month, year */
+    return wl_set(0x84B7, 1, 11, v, 44);
+}
+int wli_date_set(const uint32_t ymdhms[6]) { API(x_date_set(ymdhms)); }
+/* 20261224: a receive that asks the module for at most `max` bytes (diag's x_recvfrom always asks for WL_RXMAX = 1400): one SPI message of
+ * ~1.4 kB takes ~15 ms on RSPI1, a smaller one keeps every main-loop pass of the download short (ota.c asks for 512). The answer lands in
+ * the socket's buffer as before; then the same non-blocking read. */
+static int x_recv_n(int sd, void *buf, int max)
+{
+    struct wsock *k = sk_get(sd);
+    if (!wl.up) return WL_E_STATE;
+    if (!k) return WL_E_CLOSED;
+    if (max < 1) return WL_E_PARAM;
+    if (max > WL_RXMAX) max = WL_RXMAX;
+    if (!k->rx_have && !k->eof && !k->rx_err && !k->dead && !k->recv_pending) {
+        uint8_t d[4] = { 0, 0, (uint8_t)sd, 0 };
+        int e;
+        p16(d, (uint32_t)max);                          /* sl_Recv {u16 max, Sd, FamilyAndFlags}: answered by the 0x100A event */
+        k->rx_ready = 0;
+        if ((e = wl_cmd(0x940A, d, 4, 0, 0, 0, 0, 0)) < 0) return e;
+        k->recv_pending = 1;
+    }
+    return x_recvfrom(sd, buf, max, 0, 0, 0, 0);
+}
+int wli_recv_n(int sd, void *buf, int max) { API(x_recv_n(sd, buf, max)); }

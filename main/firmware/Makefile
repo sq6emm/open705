@@ -37,6 +37,8 @@ RT    += rtcore/gps_inc.c rtcore/ntp.c
 RT    += rtcore/accel.c
 # 20261218: the spot reporter - the radio's own decodes to PSKReporter (UDP) and WSPRnet (HTTP) over the WLAN station
 RT    += rtcore/spot.c rtcore/rbn.c rtcore/tone.c          # (20261219: rbn.c the RBN telnet port of the CW skimmer, docs/RBN.md)
+# 20261224: the online update from GitHub Releases over the WLAN station (TLS by the CC3120, pinned roots ota_ca.inc; docs/OTA.md)
+RT    += rtcore/ota.c
 # 20261218: the pictures of the image decoders (SSTV, WEFAX) to the SD card (O705_MSG_IMG_SAVE)
 RT    += rtcore/imgsave.c
 # 20261219: the module manager (docs/MODULES.md): loadable modules from the module directory in the flash (main/modules)

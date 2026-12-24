@@ -12,7 +12,7 @@ The release list is built from dicts in GitHub's own JSON shape (author / upload
 asset field), so the radio's streaming parser sees what it would see. Faults on demand: rate limit (403 + X-RateLimit-Remaining 0),
 a connection cut after N body bytes, a corrupted byte, a wrong size, a stall, a redirect to a host that is not GitHub's.
 
-Shared with the bootloader cross-check (emu/test_ota_handoff.py): cmd_txt() = the \\OPEN705\\CMD.TXT the radio must write."""
+cmd_txt() = the \\OPEN705\\CMD.TXT the radio must write (test_fw_ota `install` then runs the real bootloader on that card)."""
 import hashlib, json, os, random, struct
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -27,9 +27,9 @@ SUITES_GITHUB = (1 << 16) | (1 << 17) | (1 << 8) | (1 << 12) | (1 << 13) | (1 <<
 REPO = "sq6emm/open705"
 
 
-def cmd_txt(nonce, tag, variant, fw):
+def cmd_txt(nonce, tag, asset, fw):
     """\\OPEN705\\CMD.TXT exactly as rtcore/ota.c writes it (the bootloader runs it once: install \\recovery.dat, then start it)"""
-    return ("# open705 online update: %s %s, written by fw %s\r\nnonce %s\r\nrecovery\r\nboot\r\n" % (tag, variant, fw, nonce)).encode()
+    return ("# open705 online update: %s %s, written by fw %s\r\nnonce %s\r\nrecovery\r\nboot\r\n" % (tag, asset, fw, nonce)).encode()
 
 
 def asset(rid, name, data, tag, label=""):
@@ -149,7 +149,7 @@ class FakeGitHub:
             h.append("Transfer-Encoding: chunked")
             out, i, k = [], 0, 0
             while i < len(body):
-                n = self.chunk_sizes[k % len(self.chunk_sizes)]; k += 1
+                n = min(self.chunk_sizes[k % len(self.chunk_sizes)], len(body) - i); k += 1
                 out.append(b"%x\r\n" % n + body[i:i + n] + b"\r\n"); i += n
             out.append(b"0\r\n\r\n")
             data = b"".join(out)

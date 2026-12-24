@@ -115,3 +115,14 @@ int sd_file_read(const char *path, uint32_t off, void *buf, uint32_t n, uint32_t
     sd_file_reads++; sd_file_bytes += got;
     return (int)got;
 }
+
+/* 20261224 (rtcore/ota.c): the card's free space WITHOUT scanning the FAT - f_getfree counts the whole FAT when the volume's free count is
+ * not known (seconds on a big card: a main-loop stall, as f_expand in v89). 1 = *kb is the FSINFO / running count, 0 = not known (the
+ * download then finds a full card by its write failing), -1 = no card. */
+int sd_free_kb(uint32_t *kb)
+{
+    if (!sd_mounted) return -1;
+    if (fs.free_clst == 0xFFFFFFFFu || fs.free_clst > fs.n_fatent - 2u) return 0;
+    *kb = (uint32_t)((uint64_t)fs.free_clst * fs.csize / 2u);
+    return 1;
+}
