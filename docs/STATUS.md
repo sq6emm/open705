@@ -4826,3 +4826,41 @@ other agent's; this goes into the next image).
 - Suites: rel-policy 647/647 (RED first: missing functions), rel-regions 13/13, rel-twostep 22/22, sub test_subprog 19/19, rel-check 24/27
   (the known ICOM-data limit, 1548 B against 1280 B, only with inputs/705E140.dat). Installer sources changed: a rebuild of v0.5 does not
   reproduce the sums recorded in release.conf.
+
+## 2026-12-23: fw 20261223v04 (branch civ-full) - the complete CI-V set of the stock IC-705, the transverter and decodes extension 7F
+
+- **Inventory:** docs/CIV.md lists every command / subcommand of the IC-705 CI-V Reference Guide (pp. 3-15) and all 360 `1A 05` items with
+  a status. Section 4 has 34 rows supported, 13 read only, 46 FA (NOMAP 14, NOFN 15, DV 7, MEM 4, DUP 2, SCAN 1, SPEECH 1, SCOPE 1, API 1).
+  `1A 05` has 21 items supported (19 read / write, 2 read only), 339 FA. Every FA has its reason. Nothing is silently ignored, and refused values get FA (no clamping;
+  `14 0A` above 0255 was clamped before).
+- **New stock commands** (rtcore/civ.c): `00` / `01` from the controller (set, no reply); transceive `00` / `01` broadcast on a change
+  (key `civtrv`, stock default ON; not sent back to the session that made the change); `10` tuning step; `14 09` / `0C` / `19` CW pitch, keying speed,
+  backlight; `15 01` / `05` / `13` / `16` squelch, ALC, Id; `16 42` / `43` / `4B` / `5D` and `1B 00` / `01` / `02` FM tones; `16 47` BK-IN;
+  `1A 05` 0034 0038 0039 0041 0042 0043 0046 0116 0131 0132 0136 0142 0165 0166 0168 0170 0249 0252 0254 0255 0281; `1A 0B`; `1C 02` XFC;
+  `1C 03` the transmit frequency; `23 01`. The address (`civaddr`) and echo back (`civecho` USB, `btecho` Bluetooth) are settings.
+  Application settings are reached through api/civhook.h (weak hooks, the pattern of app_state_save): `app_civ_key` reads and sets a managed key
+  as a MENU change (stored). RT-core keys go through the new `rt_setting_get` / `rt_setting_put` (the SETTINGS_GET / PUT handlers without a port),
+  and the application is told with EV_SETTING.
+- **Interfaces:** one engine for USB (usb1, the console fallback), Bluetooth SPP and the WLAN TCP port, with per-session state; a transceive frame goes
+  to every open CI-V session. The stock WLAN CI-V (the RS-BA1 UDP protocol, ports 50001..50003) is NOT implemented (docs/CIV.md section 1).
+- **TRV extension `7F`** (api/civhook.h, docs/CIV.md 6): `7F 00` identify ("open705" + version + protocol 01 + capabilities 1F; a stock
+  radio answers FA = the probe), `7F 01` active TRV band (BCD 00 / 01..04; activate / leave like the BAND sheet; broadcast), `7F 02` the RF
+  frequency (6 bytes LE BCD; converted with xvtr_rf_to_if), `7F 03` CI-V frequency IF / RF (key `civxvrf`, MENU > Transverters > CI-V
+  frequency: with RF, `00` / `03` / `05` / `25` / `1C 03` use the transverter RF, 6 bytes from 10 GHz), `7F 04 pp ff` one profile field, `7F 05 pp`
+  the whole profile. On a TRV band CI-V PTT is capped by the profile limit through txcapx at every key-up; limit 0 = FA. The stale
+  "CI-V PTT uses the RT-core's own power" note in app/xvtr.c is corrected.
+- **Decodes extension `7F 10..13`** (docs/CIV.md 6.4): decoder status; decode lines after a sequence number (one frame per line + an end
+  frame; FA when overwritten); CW skimmer spots; RDS. `7F 14` APRS FA (single-consumer frames). Push of new lines with key `civdgpush`
+  (MENU > System > CI-V decode push, off by default, can be switched on). Text is printable ASCII only (other bytes are sent as '?'), and the longest frame is 70 bytes.
+- **MENU:** System > CI-V address, CI-V transceive, CI-V USB echo back, CI-V decode push; Bluetooth > CI-V echo back (last row);
+  Transverters > CI-V frequency (last row, page 3). Keys in the settings store: civaddr Va, civtrv Vt, civecho Ve, btecho Vb,
+  civxvrf Vx, civdgpush Vp. They are also in menu.c net_int / net_keys.
+- **Tests** (RED first: commits 575260d and the decodes RED commit): fw-civ 29/29 on the final image (rigctl / rigctl_net skip in svc705-tools; new: stock_reads, stock_sets, fm_tones, stock_meters, transceive,
+  addr_echo, trv_cmds, trv_transceive, trv_ptt, dg_cmds); real hamlib `rigctl` 4.5.4 (open705-m4core-hamlib:1) and 4.6.2 over TCP
+  (hamlib-new:1) pass with transceive on. fw-digi civ_decodes (18 real FT8 lines pushed and fetched, field by field against =DIGI) and
+  civ_spots pass. fw-bt civ_full, menu and hs_menu pass, as do fw-wlan civ_full, fw-settings 17/17, fw-input 17/17 and fw-state 22/22. fw-ui kbd_return and xvtr_kbd pass: the
+  Transverters header is now "(1/3)", an intended change.
+- **Open:** fw-ui `meter` differs from its golden by 42 pixels. This is one anti-aliasing step of the needle at the same reading, S9+12. The golden was NOT renewed (not an intended change).
+  With the same rig the main loop runs 190.9 passes/s on the METER screen against 193.4 for v01, and the ghost needle 0.5 s after the
+  strong signal stands at 681 against 654 per mille. The cause is not found yet. fw-console bootmenu needs build/svc.sym (a diag build), which is missing in this
+  worktree, and is not related to this change.
