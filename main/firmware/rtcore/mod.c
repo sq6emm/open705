@@ -21,7 +21,7 @@
 #define MOD_ARENA_LO  0x20010000u
 #define MOD_ARENA_HI  0x20100000u
 #define MOD_XIP_FWM   0x18100000u           /* the firmware-main package in the XIP window (flash 0x100000) */
-#define MOD_MAX       8u                    /* manifest entries handled */
+#define MOD_MAX       12u                   /* manifest entries handled (20261224: 8 -> 12, the ninth module RADEB) */
 #define MOD_NBLK      24u
 #define MOD_SLICE_US  6000u                 /* one pass of the loader at most (the watchdog's late-feed limit is 80 ms) */
 #define MOD_FAULTS    3u                    /* faults before a module is refused until the next start */

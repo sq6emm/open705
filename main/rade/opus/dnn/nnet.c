@@ -119,7 +119,8 @@ void compute_glu(const LinearLayer *layer, float *output, const float *input, in
    }
 }
 
-#define MAX_CONV_INPUTS_ALL IMAX(DRED_MAX_CONV_INPUTS, 1024)
+/* open705 (as rade_c cmake/PatchOpus.cmake): raised for RADE, whose decoders take up to 1792 conv inputs. */
+#define MAX_CONV_INPUTS_ALL 2048
 
 void compute_generic_conv1d(const LinearLayer *layer, float *output, float *mem, const float *input, int input_size, int activation, int arch)
 {

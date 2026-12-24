@@ -52,5 +52,13 @@ void fdv_set_clip(int on);                  /* re-opens the engine */
 void fdv_status(struct fdv_status *st);
 int  fdv_console(const char *args, char *o, int cap);   /* `fdv ...` service console */
 void fdv_fault(void);                       /* forget the engine (no library call): re-opened 0.5 s later */
+/* 20261224 (docs/FREEDV_RADE.md): `fdv bench rade` - the RADE cost benchmark (fdv/fdvbench.c, module RADEB); it takes the decoder arena
+ * like FreeDV: fdv_start / fdv_stop (and so dg_start) end it; it runs inside fdv_poll, one timed call a pass */
+int  fdvb_start(uint32_t n, int int8);      /* 0, -1 running, -3 the transmitter is in use */
+void fdvb_stop(const char *why);
+int  fdvb_running(void);
+void fdvb_poll(void);
+void fdvb_fault(void);
+int  fdvb_console(const char *args, char *o, int cap);
 extern volatile uint8_t fdv_in_poll;        /* 1 while fdv_poll runs (rtcore/fault.c) */
 #endif

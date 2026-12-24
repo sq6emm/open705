@@ -151,6 +151,7 @@ static uint32_t fdv_heap_kb(void) { struct c2p_heap_stats hs; c2p_heap_stats(&hs
 int fdv_start(int mode)
 {
     if (mode < 0 || mode >= FDV_NMODES) return -1;
+    fdvb_stop("FreeDV started");                       /* (20261224: the RADE benchmark holds the arena) */
     if (F.state != FDV_ST_OFF) fdv_stop();
     dg_stop(); dg_lf_stop();                            /* (the IQ ring's one consumer, the arena's one user) */
     F.mode = (uint8_t)mode; F.sql = 1; F.sql_db10 = sql_default[mode];
@@ -173,6 +174,7 @@ int fdv_start(int mode)
 
 void fdv_stop(void)
 {
+    fdvb_stop("FreeDV / a decoder took the arena");     /* (20261224; dg_start comes here too) */
     if (F.state == FDV_ST_OFF) return;
     if (F.inited) fdv_eng_close(&F.w->eng);
     F.inited = 0; F.state = FDV_ST_OFF; F.tx = 0;
@@ -187,6 +189,7 @@ int fdv_running(void) { return F.state != FDV_ST_OFF; }
 void fdv_fault(void)                                    /* no library call: its state is undefined after a fault */
 {
     F.faults++; F.inited = 0; fdv_in_poll = 0;
+    fdvb_fault();                                       /* (20261224: a fault inside module RADEB during `fdv bench`) */
     mod_release();                                      /* (20261219: a fault inside the module itself: the manager drops it, this put is void) */
     if (F.state != FDV_ST_OFF) F.state = FDV_ST_FAULT;
     F.fault_ms = api_time_ms();
@@ -313,6 +316,7 @@ static void transmit(void)                              /* microphone -> engine 
 
 void fdv_poll(void)
 {
+    fdvb_poll();                                        /* (20261224: `fdv bench rade`, one timed call a pass; FreeDV is off meanwhile) */
     if (F.state == FDV_ST_OFF) return;
     if (F.state == FDV_ST_FAULT || !F.inited) {
         int rc;
@@ -392,6 +396,7 @@ int fdv_console(const char *a, char *o, int cap)
         return snprintf_(o, cap, fdv_start(m) ? "fdv: %s refused" : "fdv: %s on", fdv_mode_name(m));
     }
     if (streq(w, "off") || streq(w, "stop")) { fdv_stop(); return snprintf_(o, cap, "fdv: off"); }
+    if (streq(w, "bench")) return fdvb_console(a, o, cap);   /* (20261224: docs/FREEDV_RADE.md) */
     if (streq(w, "sql")) {
         if (streq(a, "on") || streq(a, "off")) fdv_set_squelch(streq(a, "on"), F.sql_db10);
         else if (!num(a, &v)) fdv_set_squelch(1, v);

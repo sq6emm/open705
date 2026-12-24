@@ -4901,3 +4901,18 @@ other agent's; this goes into the next image).
   With the same rig the main loop runs 190.9 passes/s on the METER screen against 193.4 for v01, and the ghost needle 0.5 s after the
   strong signal stands at 681 against 654 per mille. The cause is not found yet. fw-console bootmenu needs build/svc.sym (a diag build), which is missing in this
   worktree, and is not related to this change.
+
+## 2026-12-24: FreeDV RADE - feasibility and a radio benchmark (fw 20261224v03, branch freedv-rade; emulator only)
+
+- GitHub issue #6 (a FreeDV maintainer: integrate RADE V1 / V2 instead of the legacy modes). Phase 1 done, docs/FREEDV_RADE.md:
+  rade_c 9d7a950 + Opus 1.6.1 built bare-metal for the A9 (tools/rade/arm, Unicorn; not cycle-accurate). Per second of signal at the
+  convention's 2 cycles an instruction: **V1 TX 30.5 %, V2 TX ~34 %** (int8 weights); **V2 RX in sync ~154 %, V1 RX in sync 178 %,
+  V1 RX searching 664 %**. FARGAN (the vocoder) alone is 305 MMAC/s = 2.2 M instructions a 10 ms frame = 114 %.
+- Memory: float weights (rade_c's default) cannot fit the 10 MiB; the int8 copies (Opus's own build) fit TX and, just short, RX. Loss
+  (upstream's procedure, `tools/rade/loss.sh`, AWGN clean .. -2 dB): int8 within 3 % of float (V1 0.113 = 0.113, V2 0.081 vs 0.079).
+- `fdv bench rade [N] [float]` (main/firmware/fdv/fdvbench.c, module RADEB = rade_c + Opus vocoders vendored in main/rade, no weights,
+  real-shaped pseudo-random arrays in the decoder arena, every call on its own 96 KiB stack - Opus needs 60 KB, the SVC stack has 44):
+  the cycle counter decides RX on the radio. Test fw-fdv bench_rade (RED first: no `fdv bench`; then the SVC-stack overflow caught by
+  the same test's stack pattern). MOD_MAX 8 -> 12 (rtcore/mod.c), fw-mod list knows RADEB.
+- Verdict: TX go, RX no-go by the convention and open until the radio's numbers; phase 2 (the RADE mode) not started; the legacy
+  700D / 700E / 1600 modes stay (owner: removed only after RADE works). Draft reply to the issue: docs/FREEDV_RADE.md section 10.

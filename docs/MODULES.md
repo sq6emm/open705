@@ -19,6 +19,7 @@ Modules of this build (`sizecheck` prints this table):
 | `JS8` | JS8 decoder core (main/modules/js8) | 95 112 | 63 646 | 100 K | 184 | ~83 ms |
 | `JTTY` | JTTY decoder core (main/modules/jtty) | 32 792 | 22 409 | 36 K | 154 | ~33 ms |
 | `H264` | DATV video: the vendored FFmpeg 7.1.3 H.264 subset + vdec / vdraw / vlibc (main/modules/h264, main/h264; 20261220) | 560 084 | 286 848 | 612 K | 4307 | - |
+| `RADEB` | the RADE cost benchmark (`fdv bench rade`, docs/FREEDV_RADE.md): rade_c + the Opus 1.6.1 vocoders from main/rade, no weights (20261224; manifest limit MOD_MAX 8 -> 12 for the ninth module) | 88 072 | 44 064 | 88 K | 1130 | - |
 | `MODTEST` | the module system's test module | 696 | 546 | 4 K | 22 | 5 ms |
 | `MODDEP` | dependency test (needs MODTEST) | 216 | 211 | 4 K | 4 | - |
 

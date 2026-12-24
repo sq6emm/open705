@@ -36,6 +36,7 @@ modem samples that are not sent.
 | 700E | OFDM, 21 carriers, 80 ms frames, for fast fading | Codec 2 700C | LDPC (112,56) | ~1.5 kHz | yes |
 | 1600 | FDMDV, 16 + 1 DQPSK carriers, 20 ms frames | Codec 2 1300 | Golay on part of the bits | ~1.25 kHz | yes |
 | 2020 / 2020B | OFDM + LPCNet | LPCNet (neural vocoder, 16 kS/s) | LDPC | ~1.6 kHz | **no** |
+| RADE V1 / V2 | OFDM + neural encoder / decoder + FARGAN | FARGAN (Opus 1.6.1) | none (the autoencoder) | ~1.5 kHz (V1) | **not yet**: docs/FREEDV_RADE.md (TX fits the CPU; RX needs the radio benchmark `fdv bench rade`) |
 
 2020 is not possible on this CPU: LPCNet's synthesis takes about 3 GFLOPS (Valin and Skoglund, ICASSP 2019, the figure for the
 16 kHz model FreeDV 2020 uses), while the A9's NEON peaks at 4 single-precision FLOPs a cycle, 1.5 GFLOPS at 384 MHz; and codec2 1.1+
