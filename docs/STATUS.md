@@ -1,5 +1,42 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# fw 20261224v01: the online update from GitHub Releases (branch ota-releases, 2026-12-24, emulator only, not on the radio)
+
+- **Owner 2026-12-24:** "Repo git już jest otwarte, dorób aktualizacje ota na bazie releases żeby dało się wybrać z listy która
+  chcemy wgrać" (the repository is public: an OTA update from the releases, picked from a list). Decisions of 2026-12-17 kept: in the
+  radio over WLAN, the package without the bootloader by default, no token, the region's packages only. docs/OTA.md.
+- **rtcore/ota.c** (new): release list `GET api.github.com/repos/sq6emm/open705/releases?per_page=10` parsed as it streams (chunked
+  or not), the family's assets only (bl_family E / J), installed / newer / older / pre-release / "no package for this radio"; the
+  `.sha256` file and the package via github.com -> 302 -> release-assets.githubusercontent.com (redirects to GitHub's hosts only),
+  into `\OPEN705\OTA.PRT`, resumed with Range (5 times; a 200 = from byte 0 again); size + SHA-256 (+ the API's digest) checked, a
+  mismatch deletes it; staged as `\recovery.dat` (an old one kept as `\recovery.sav`) + `\OPEN705\CMD.TXT` (`nonce`, `recovery`, `boot`)
+  + `ALLOW_BL.TXT` for the bootloader variant; reset. The bootloader is unchanged. TX refused (ARM / PTT) while it runs; battery
+  rule power.c `power_ota_ok` (a supply, or >= 50 % and not low); card free space from the FAT's cached count (sd.c `sd_free_kb`).
+- **TLS in the CC3120** (wlan_inc.c, one module command a pass): protocol 100, TLS 1.2, RSA suites GitHub accepts, CA file = a pinned
+  root (USERTrust RSA for github.com / api.github.com, ISRG Root X1 for *.githubusercontent.com, on the module's flash, written once
+  per module power-up), certificate store off, domain verification, the module's date from our UTC; only status 0 counts (no
+  "accept any"). Chains and suites checked from Docker with openssl on 2026-12-24 (docs/OTA.md table). Option / opcode values from TI's
+  host driver headers (Zephyr hal_ti mirror).
+- MENU > System > **Firmware update** (no tile; BACK -> System): Check for releases, Release (list), Package (Update default /
+  with bootloader), Install (confirmation: Cancel first, the note / warning rows), Status. Keys otacheck / otalist / otarel<n> /
+  otapick / otavar / otaget / otastat / otafam (none stored, docs/API.md 32). Console `ota [stat] | check | list | get <tag> [bl] | cancel | ca [del]`.
+  Fixed on the way: the CHOICE header of a group without a tile read past `grp_name[]` (Headset showed "theme >").
+- The job's ~31 kB of state lives in .rings (strongly ordered, room left), and the idle `ota_poll()` returns at once: with the state in
+  .bss / a timed idle pass the emulator's main loop on the METER screen ran 6 % fewer passes (183 vs 194 /s); now 195 /s.
+- **Tests:** new suite **fw-ota** (`emu/fw/test_fw_ota.py`, fake GitHub `emu/fw/ghfake.py`; `cc3120_net.py` got secure sockets, the
+  verification outcome of sl_Connect, sl_Fs* and sl_DeviceSet). RED on fw 20261223v01: `list` 0/1. GREEN on 20261224v01: see the list
+  below. `install` ends with the REAL bootloader on the card the radio left: it runs CMD.TXT, installs `\recovery.dat` (a ~100 kB
+  firmware-main package from the fake GitHub), renames it `recovery.done`, consumes the nonce, starts it.
+- Final image (`out/fw/OPEN705_20261224v01.FWM`, source id d7f6c5cf025c, md5 94c0384889adc67313d3bea0279a5538): fw-ota 8/8, fw-ui 23/23, fw-wlan 22/22,
+  fw-console 14/14, fw-power 26/26, diag-m_wlan 16/16. On the branch image before the last three changes (OTA state into .rings,
+  the idle poll, the note rows / header fix): fw-tx 74/74, fw-settings 17/17, fw-time 10/10, fw-boot 12/12, fw-noicom 5/5,
+  fw-state 22/22, fw-civ 19/19 (tx.c / power.c / sd.c unchanged since). fw-ui: the `meter` golden renewed (91 pixels inside the
+  needle box: the needle's position at the grab depends on the main-loop timing; the build of main passes the old one), new golden
+  `ota_confirm`.
+- **Version:** 20261224v01 (branch civ-full uses 20261223v04: whichever merges second is renumbered).
+- **Hardware test (owner):** docs/OTA.md "Hardware test" - first `ota check` + `ota list` + `log` (does the CC3120 complete TLS to
+  GitHub with these settings?), then `ota ca`, then one `ota get <tag>`.
+
 # Release v0.9 prepared: fw 20261223v01 + bootloader 0.7 + sub-CPU 2.12, EU + JA (2026-12-23, not tagged, not pushed)
 
 - **Owner 2026-12-23:** METER face "the same as the rest of the screen" (background), "why the frame?" -> fw 20261223v01 (c37e547):

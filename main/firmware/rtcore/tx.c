@@ -76,6 +76,7 @@
 #include "ifdsp.h"
 #include "drvenv/diag.h"
 #include "rfpath.h"
+#include "ota.h"                            /* 20261224: no transmit while a firmware update runs */
 #include "images.h"
 #include "tx.h"
 #include "../../../sub/subfw/ifplan.h"      /* 20261219v13: the first-LO plan (TRAPV follows the IF) */
@@ -1836,6 +1837,7 @@ int tx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
     case O705_MSG_TX_ARM: {
         const struct o705_tx_arm *a = (const void *)p;
         if (a->power_max_pct > 100 || a->band_lo_hz > a->band_hi_hz) return O705_EINVAL;
+        if (ota_busy()) { *detail = O705_TXR_STATE; log_printf("tx: ARM refused: a firmware update is running"); return O705_EDENIED; }   /* 20261224 (ota.c): before every other check */
         if (!X.enable) { *detail = O705_TXR_BAN; X.reason = O705_TXR_BAN; X.dirty = 1; return O705_EDENIED; }
         if (a->mode != TXMODE_TUNE && mode_code(a->mode, 0) < 0) { *detail = O705_TXR_STATE; return O705_ERANGE; }    /* v12: TUNE, USB, LSB, CW, CW-R, AM, FM */
         if (X.st == 2) {                                            /* while transmitting: the power (and the break-in delay) only */
@@ -1855,6 +1857,7 @@ int tx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
         if (q->on > 1 || q->heartbeat_ms > 1000u || (q->on && !q->heartbeat_ms) || q->rsv > O705_PTT_SRC_SEND) return O705_EINVAL;   /* (M4: EXT; 20261216v05: BT; 20261218v29: SEND) */
         if (!q->on) { if (X.st == 2) unkey(0, 0); return O705_OK; }     /* (20261218v29: also a key-up waiting for its TX delay: unkey cancels it) */
         if (!X.enable) { *detail = O705_TXR_BAN; return O705_EDENIED; }
+        if (ota_busy() && X.st != 2) { *detail = O705_TXR_STATE; log_printf("tx: PTT refused: a firmware update is running"); return O705_EDENIED; }   /* 20261224 (ota.c) */
         if (X.st == 0) { *detail = O705_TXR_STATE; return O705_EDENIED; }
         if (q->rsv == O705_PTT_SRC_MIC && !(mic_ok && mic_st)) { *detail = O705_TXR_STATE; return O705_EDENIED; }   /* v12: the mic PTT is not pressed */
         if (q->rsv == O705_PTT_SRC_BT && !(tx_bt_link && bt_lat)) { *detail = O705_TXR_STATE; return O705_EDENIED; }   /* 20261216v05: the headset PTT does not ask */

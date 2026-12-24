@@ -718,3 +718,16 @@ void power_off(const char *why)
     (void)REG8(0xFCFE0020u);
     for (;;) __asm__ volatile("wfi");
 }
+
+/* 20261224: may a firmware update run now (rtcore/ota.c, docs/OTA.md)? A supply (DC jack or USB VBUS) = yes; on the pack alone only when
+ * the reading is a pack at >= OTA_MIN_PCT and not LOW BATTERY (the bootloader and the installer then write the flash for about a minute:
+ * a power-off in the middle leaves firmware-main to be installed again from \recovery.dat). 1 = yes, 0 = no with the reason in why. */
+#define OTA_MIN_PCT 50u
+int power_ota_ok(char *why, int cap)
+{
+    if (!P.sensed) { snprintf_(why, cap, "the supply is not known yet"); return 0; }
+    if (P.dc || P.vbus) return 1;
+    if (P.bat_type != BAT_PACK) { snprintf_(why, cap, "no battery pack and no supply"); return 0; }
+    if (P.low || P.bat_pct < OTA_MIN_PCT) { snprintf_(why, cap, "battery %u %% (%u mV): connect the DC supply or charge to %u %% first", P.bat_pct, P.bat_mv, OTA_MIN_PCT); return 0; }
+    return 1;
+}

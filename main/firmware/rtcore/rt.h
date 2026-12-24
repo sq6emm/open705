@@ -169,6 +169,7 @@ void state_flush(void);                  /* 20261221v85: a transmission given ba
 void power_off(const char *why);           /* v08: deep standby, wake by the POWER key; the charger left inhibited first; never returns */
 int  pw_on_pack(void);                      /* 20261223v04 (CI-V 1A 0B): 1 = running on the battery pack alone (no DC jack, no USB supply) */
 int  pw_describe(char *o, int cap);         /* the console's `charger` lines ('\n' separated) */
+int  power_ota_ok(char *why, int cap);       /* 20261224 (ota.c): 1 = a supply, or the pack at >= 50 % and not low; 0 = why not */
 int  pw_console(const char *arg, char *o, int cap);     /* `charger [status] | events | on | off | tick <min>` */
 extern uint32_t pw_cycles, pw_poll_us_max;
 void power_sub_seen(const uint8_t *rep, int n);     /* panel.c: a sub-CPU report it read (the analog one the power module waits for goes to it) */

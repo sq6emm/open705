@@ -27,6 +27,9 @@ next install is package B, where only firmware-main differs.
 ## Everyday use after installation
 
 - Update: package B as `\recovery.dat`, menu item 2 + item 1, or POWER 10 s at power-on.
+- Update over WLAN (fw 20261224v01 and later): MENU > System > Firmware update - Check for releases, pick the Release, Install. The
+  radio downloads its family's package B from GitHub Releases, checks SHA-256 and size, writes it as `\recovery.dat` + a
+  `\OPEN705\CMD.TXT` and restarts into the bootloader, which installs it as above (docs/OTA.md; emulator-verified only).
 - A single firmware-main (`.fwm`, e.g. the diagnostics image): `\recovery.dat` the same way, or `fwinstall <file>` on
   the bootloader console. This does not touch the sub-CPU or the bootloader.
 - Force the menu: hold POWER 3 s at power-on (LED goes from solid to fast), or `bootmenu` on the product console.

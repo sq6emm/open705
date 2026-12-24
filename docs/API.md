@@ -785,3 +785,23 @@ at `O705_TXA_AREA`, formats AUDIO / FMFREQ, `7E 02 01 00` / `7E 02 02 00`) is me
 | `tx pocorr` | read only: the Po meter correction table (display only), each point as x<factor at 10 %>/<factor at 100 %> (v98: two anchors, linear in the raw power), and which band rows have no measurement (x1.000). |
 
 Voltmeter rule (20261222v94, application): the "Vin" meter / `B_VD` value shows the supply that feeds the radio. EV_POWER `source` 5 (DC at the jack) = the jack (`vin_mv`, label "Vin"); otherwise (pack alone, USB) the pack: `pack_mv` (BTVIN, main ADC AN7, 8.986 mV a count, stock FUN_2000df34), else the charger ADC `vbat_mv`, label "Vbat". `EV_POWER.vin_mv` itself stays the raw DC-jack reading (the sub-CPU's VIN residue, about 0.5 V on the pack alone). CI-V 15 15 and `EV_METER.vd_mv` are the PA supply VDL, which on the pack IS the battery voltage: unchanged. The ~4 % VIN scale is untouched (docs/STATUS.md v94, part C).
+
+## 32. Product 20261224v01 (API version unchanged 0.9, additions): the online update from GitHub Releases (main/firmware/rtcore/ota.c, wlan_inc.c, power.c, sd.c, tx.c, rtcore.c, console.c; main/firmware/app/menu.c MENU > System > Firmware update; docs/OTA.md; tests emu/fw/test_fw_ota.py suite fw-ota)
+
+The radio reads the release list of `sq6emm/open705` over the WLAN station (HTTPS, TLS by the CC3120 with pinned roots), downloads
+the picked release's package B for its own family, verifies size and SHA-256 and installs it through the bootloader's recovery path
+(`\recovery.dat` + `\OPEN705\CMD.TXT`, then a reset). No key is stored; all are the RT-core's:
+
+| key | access | values |
+|---|---|---|
+| `otacheck` | PUT | `1` = read the release list (ESTATE while a download runs, EDENIED the family unknown) |
+| `otalist` | GET | `busy`, the number of releases (<= 10), "" never checked, or why not (text) |
+| `otarel<n>` | GET | `<tag>,<fw>,<date>,<flags>,<update bytes>,<bootloader bytes>,<bl x.y>`; flags `I` installed, `N` newer, `O` older, `P` pre-release, `X` no package for this radio, `B` a package with the bootloader |
+| `otapick` | PUT / GET | the release index; `-1` none; ERANGE without a list / out of range; a pick sets `otavar=upd` |
+| `otavar` | PUT / GET | `upd` (default) / `bl` (EDENIED: the release has no bootloader package of this family) |
+| `otaget` | PUT | `1` = download + install (EDENIED: a precondition, `otastat` says which); `0` = cancel the download |
+| `otastat` | GET | one line: `downloading 45 % (930 of 2017 kB)`, `failed: SHA-256 mismatch: refused, file deleted`, ... |
+| `otafam` | GET | `EU`, `JA`, `unknown` (the family of the starting bootloader, boot.c) |
+
+While a download / the install runs the transmitter refuses TX_ARM and PTT (EDENIED, detail TXR_STATE, log "a firmware update is
+running"). Console: `ota [stat] | check | list | get <tag> [bl] | cancel | ca [del]`.

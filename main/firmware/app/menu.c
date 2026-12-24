@@ -40,7 +40,7 @@ struct xvtr ui_xv[4];
 int ui_xv_cur;
 
 enum { K_ENUM, K_INT, K_BOOL, K_ACT, K_RO, K_STR, K_IMG, K_NUM };   /* (20261218v30: K_NUM = a number typed on the keyboard, int_info's range) */
-enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_APRS, G_N, G_QUICK = G_N, G_BTHS, G_HIDE = 250 };   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
+enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_APRS, G_N, G_QUICK = G_N, G_BTHS, G_OTA, G_HIDE = 250 };   /* (20261224: G_OTA = MENU > System > Firmware update, no tile) */   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
 static const char *const grp_name[G_N] = { "Display", "Audio", "Receiver", "Scope", "Meters", "Bands / Stacks", "Transverters", "Calibration",
                                            "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth", "Time", "Spots", "APRS" };   /* (20261218: Time, Spots) */
 #define MENU_CAL_ROWS 64                                            /* 20261220: the S-meter rows MENU > Calibration lists (= rtcore/rx.c SM_ROWS_MAX) */
@@ -61,7 +61,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
-       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_CIVADDR, I_CIVTRV, I_CIVECHO, I_CIVDGPUSH, I_BTECHO, I_CIVXVRF, I_APRS0, I_APRS_END = I_APRS0 + 32, I_NITEMS };   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_CIVADDR, I_CIVTRV, I_CIVECHO, I_CIVDGPUSH, I_BTECHO, I_CIVXVRF, I_APRS0, I_APRS_END = I_APRS0 + 32, I_OTA, I_OTACHK, I_OTAREL, I_OTAVAR, I_OTAGET, I_OTASTAT, I_NITEMS };   /* (20261224: the online update) */   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_CIVADDR && (id) <= I_CIVXVRF) || ((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXREG))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
@@ -135,6 +135,9 @@ static void build(void)
     add(G_SYSTEM, K_ENUM, I_APO, "Auto power off", "apo");         /* 20261222v94 (owner): OFF | 30 | 60 | 90 | 120 min of no operator activity (ICOM's list; idle.c) */
     add(G_SYSTEM, K_INT, I_CIVADDR, "CI-V address", 0); add(G_SYSTEM, K_BOOL, I_CIVTRV, "CI-V transceive", 0);   /* 20261223v04: the RT-core's civaddr / civtrv / civecho (stock SET > Connectors > CI-V) */
     add(G_SYSTEM, K_BOOL, I_CIVECHO, "CI-V USB echo back", 0); add(G_SYSTEM, K_BOOL, I_CIVDGPUSH, "CI-V decode push", 0);   /* (civdgpush: new decode lines sent unsolicited, 7F 11) */
+    add(G_SYSTEM, K_ACT, I_OTA, "Firmware update", 0);            /* 20261224: MENU > System > Firmware update (rtcore/ota.c: the GitHub releases, docs/OTA.md) */
+    add(G_OTA, K_ACT, I_OTACHK, "Check for releases", 0); add(G_OTA, K_ENUM, I_OTAREL, "Release", 0); add(G_OTA, K_ENUM, I_OTAVAR, "Package", 0);
+    add(G_OTA, K_ENUM, I_OTAGET, "Install", 0); add(G_OTA, K_RO, I_OTASTAT, "Status", 0);
     add(G_DIAG, K_BOOL, I_CWPRAC, "Practice (side tone)", "cwprac"); add(G_DIAG, K_ENUM, I_CWMODE, "Keyer mode", "cwmode");
     add(G_DIAG, K_INT, I_CWWPM, "Speed (wpm)", "cwwpm"); add(G_DIAG, K_INT, I_CWWT, "Weight", "cwweight"); add(G_DIAG, K_INT, I_CWRATIO, "Dot / dash ratio", "cwratio");
     add(G_DIAG, K_BOOL, I_CWREV, "Paddle reverse", "cwrev"); add(G_DIAG, K_INT, I_CWPITCH, "Pitch (Hz)", "cwpitch"); add(G_DIAG, K_INT, I_CWLVL, "Level (%)", "cwlevel");
@@ -339,9 +342,103 @@ static int hs_scan_load(const char *k, const char *v)              /* EV_SETTING
     if (++hs_scan_got >= hs_scan_n) { hs_scan_st = 3; rad_ui_mark(); }
     return 1;
 }
+/* 20261224: MENU > System > Firmware update (rtcore/ota.c, docs/OTA.md) - the RT-core's keys, none stored: otacheck=1 reads the GitHub
+ * release list; SETTINGS_GET otalist ("busy" / the count / why not) and otastat every second while the group is shown, then otarel0..
+ * ("tag,fw,date,flags,update bytes,bootloader bytes,bl x.y"; flags I installed, N newer, O older, P pre-release, X no package for this
+ * radio, B a package with the bootloader); a pick = otapick=<n> at once, Package = otavar=upd|bl (upd after every pick), Install = a
+ * confirmation list (Cancel first) and otaget=1 at OK. The RT-core restarts into the bootloader once the package is verified. */
+static int choosing(void);
+#define OTA_N 10
+static struct { char tag[24], fw[12], fl[8], bl[6]; uint32_t sz, blsz; } ota_rel[OTA_N];
+static int ota_n, ota_st, ota_got, ota_pick = -1, ota_var;         /* st: 0 none, 1 busy, 2 the entries asked, 3 in, 4 failed */
+static char ota_stat[64] = "?", ota_why[48];
+static int ota_rows(void) { return ota_st == 3 && ota_n > 0 ? ota_n : 1; }
+static int ota_fl(int i, char c) { for (const char *q = ota_rel[i].fl; *q; q++) if (*q == c) return 1; return 0; }
+static int ota_notes(int i, char *o, int cap)                       /* the confirmation's note rows (i < 0: their count) */
+{
+    const char *t[6]; int n = 0, p = ota_pick;
+    if (p < 0 || p >= ota_n) return 0;
+    if (ota_var) { t[n++] = "WARNING: rewrites the bootloader too"; t[n++] = "(power cut = flash programmer needed)"; }
+    if (ota_fl(p, 'O')) t[n++] = "WARNING: older than installed (downgrade)";
+    if (ota_fl(p, 'P')) t[n++] = "WARNING: a pre-release (nightly) build";
+    if (ota_fl(p, 'I')) t[n++] = "note: this version is installed already";
+    t[n++] = "SHA-256 checked, then the radio restarts";
+    if (i >= 0 && i < n && o) snprintf_(o, cap, "%s", t[i]);
+    return n;
+}
+static void ota_label(int id, int v, char *o, int cap)
+{
+    int p = ota_pick >= 0 && ota_pick < ota_n && ota_st == 3 ? ota_pick : -1;
+    if (id == I_OTAREL) {
+        if (ota_st == 3 && v >= 0 && v < ota_n) {
+            if (ota_fl(v, 'X')) { snprintf_(o, cap, "%s - no package for this radio", ota_rel[v].tag); return; }
+            snprintf_(o, cap, "%s %s %s%s", ota_rel[v].tag, ota_rel[v].fw, ota_fl(v, 'I') ? "installed" : ota_fl(v, 'N') ? "newer" : "older", ota_fl(v, 'P') ? ", pre-release" : "");
+        } else if (!choosing() && p < 0) snprintf_(o, cap, "%s", ota_st == 3 ? "pick one" : ota_st == 1 || ota_st == 2 ? "reading ..." : ota_st == 4 ? ota_why : "Check for releases first");
+        else snprintf_(o, cap, "%s", ota_st == 1 || ota_st == 2 ? "reading the list ..." : ota_st == 4 ? ota_why : "no list: Check for releases first");
+        return;
+    }
+    if (id == I_OTAVAR) {
+        if (v == 0) snprintf_(o, cap, "Update (no bootloader)");
+        else snprintf_(o, cap, "Update with bootloader %s", p >= 0 && ota_rel[p].bl[0] ? ota_rel[p].bl : "(none here)");
+        return;
+    }
+    if (v == 0 || p < 0) { snprintf_(o, cap, "%s", v == 0 ? "Cancel" : "pick a release first"); return; }
+    if (v >= 2) { ota_notes(v - 2, o, cap); return; }
+    snprintf_(o, cap, "Install %s %s, %u kB", ota_rel[p].tag, ota_var ? "+ bootloader" : "Update", (ota_var ? ota_rel[p].blsz : ota_rel[p].sz) / 1024u);
+}
+static void ota_say(void)                                           /* the warning of the confirmation (the message line: 40 characters) */
+{
+    int p = ota_pick;
+    if (p < 0 || p >= ota_n) return;
+    if (ota_var) rad_say("WARNING: rewrites the bootloader too!");
+    else if (ota_fl(p, 'O')) rad_say("WARNING: older firmware (downgrade)");
+    else if (ota_fl(p, 'P')) rad_say("WARNING: a pre-release (nightly) build");
+    else if (ota_fl(p, 'I')) rad_say("this version is installed already");
+    else rad_say("verified, then the radio restarts");
+}
+static int ota_load(const char *k, const char *v)                  /* EV_SETTING otalist / otarel<n> / otastat / otapick / otavar: 1 = taken */
+{
+    int i = 0;
+    if (k[0] != 'o' || k[1] != 't' || k[2] != 'a') return 0;
+    if (streq(k, "otastat")) { if (!streq(ota_stat, v)) { snprintf_(ota_stat, sizeof ota_stat, "%s", v); rad_ui_mark(); } return 1; }
+    if (streq(k, "otapick")) { int neg = v[0] == '-'; for (const char *q = v + neg; *q >= '0' && *q <= '9'; q++) i = i * 10 + (*q - '0'); ota_pick = neg ? -1 : i; return 1; }
+    if (streq(k, "otavar")) { ota_var = streq(v, "bl"); return 1; }
+    if (streq(k, "otalist")) {
+        if (streq(v, "busy")) { if (ota_st != 1) { ota_st = 1; ota_n = 0; ota_pick = -1; ota_var = 0; rad_ui_mark(); } return 1; }
+        if (!v[0]) return 1;
+        if (v[0] >= '0' && v[0] <= '9') {
+            for (const char *q = v; *q >= '0' && *q <= '9'; q++) i = i * 10 + (*q - '0');
+            if (ota_st == 2 || ota_st == 3) return 1;                   /* (asked / in already: a new Check makes it "busy" first) */
+            ota_n = i > OTA_N ? OTA_N : i; ota_got = 0;
+            if (!ota_n) { ota_st = 3; rad_ui_mark(); return 1; }
+            ota_st = 2;
+            for (int j = 0; j < ota_n; j++) { char kk[12]; snprintf_(kk, sizeof kk, "otarel%d", j); net_cmd(0, kk, 0); }
+        } else if (ota_st != 4 || !streq(ota_why, v)) { ota_st = 4; snprintf_(ota_why, sizeof ota_why, "%s", v); rad_ui_mark(); }
+        return 1;
+    }
+    if (k[3] == 'r' && k[4] == 'e' && k[5] == 'l') {
+        const char *q = v; char *f[7]; char b[96]; int n = 0;
+        for (const char *d = k + 6; *d; d++) { if (*d < '0' || *d > '9') return 1; i = i * 10 + (*d - '0'); }
+        if (ota_st != 2 || i >= ota_n || (ota_got >> i & 1) || !v[0]) return 1;
+        snprintf_(b, sizeof b, "%s", q);
+        f[n++] = b;
+        for (char *c = b; *c && n < 7; c++) if (*c == ',') { *c = 0; f[n++] = c + 1; }
+        if (n < 7) return 1;
+        snprintf_(ota_rel[i].tag, sizeof ota_rel[i].tag, "%s", f[0]); snprintf_(ota_rel[i].fw, sizeof ota_rel[i].fw, "%s", f[1]);
+        snprintf_(ota_rel[i].fl, sizeof ota_rel[i].fl, "%s", f[3]);
+        ota_rel[i].sz = 0; for (const char *d = f[4]; *d >= '0' && *d <= '9'; d++) ota_rel[i].sz = ota_rel[i].sz * 10u + (uint32_t)(*d - '0');
+        ota_rel[i].blsz = 0; for (const char *d = f[5]; *d >= '0' && *d <= '9'; d++) ota_rel[i].blsz = ota_rel[i].blsz * 10u + (uint32_t)(*d - '0');
+        snprintf_(ota_rel[i].bl, sizeof ota_rel[i].bl, "%s", ota_fl(i, 'B') ? f[6] : "");
+        ota_got |= 1 << i;
+        if (__builtin_popcount((unsigned)ota_got) >= ota_n) { ota_st = 3; rad_ui_mark(); }
+        return 1;
+    }
+    return 1;
+}
 static int net_load(const char *k, const char *v)                  /* EV_SETTING of a WLAN / Bluetooth key: 1 = taken */
 {
     int x = 0;
+    if (ota_load(k, v)) return 1;                                   /* 20261224 */
     if (streq(k, "wlanstat") || streq(k, "btstat")) { char *d = k[0] == 'w' ? rad_wl_stat : rad_bt_stat; if (!streq(d, v)) { snprintf_(d, 64, "%s", v); rad_ui_mark(); } return 1; }
     if (streq(k, "bthsstat")) { if (!streq(rad_hs_stat, v)) { snprintf_(rad_hs_stat, sizeof rad_hs_stat, "%s", v); rad_ui_mark(); } return 1; }   /* 20261216v05 */
     if (hs_scan_load(k, v)) return 1;
@@ -391,6 +488,12 @@ void set_poll(uint32_t t)                   /* (app_poll) the Status row of the 
         if (net_stat_t && t - net_stat_t < 1000u) return;
         net_stat_t = t | 1u;
         net_cmd(0, "spotloc", 0); net_cmd(0, "spotstat", 0);
+        return;
+    }
+    if (set_grp == G_OTA && (ui_cur == SC_GROUP || (choosing() && it[e_k].id == I_OTAREL))) {   /* 20261224: Firmware update - the state every second */
+        if (net_stat_t && t - net_stat_t < 1000u) return;
+        net_stat_t = t | 1u;
+        net_cmd(0, "otastat", 0); net_cmd(0, "otalist", 0); net_cmd(0, "otapick", 0); net_cmd(0, "otavar", 0);
         return;
     }
     if (choosing() && it[e_k].id == I_WLSCAN) {                     /* v04: the scan's state every 0.5 s until the list is in */
@@ -477,6 +580,9 @@ static void enum_info(int id, int *n)
     case I_TMSRC: *n = 6; break;                                    /* 20261218: auto / gps / ntp / dcf77 / eczas / rtc */
     case I_WLAPSEC: *n = 2; break;
     case I_WLSCAN: *n = scan_rows(); break;
+    case I_OTAREL: *n = ota_rows(); break;                        /* 20261224: the release list (MENU > System > Firmware update) */
+    case I_OTAVAR: *n = 2; break;
+    case I_OTAGET: *n = 2 + ota_notes(-1, 0, 0); break;              /* 20261224: Cancel, Install, then the notes / warnings (rows that install nothing) */
     case I_HSSCAN: *n = hs_scan_rows(); break;                     /* 20261216v05 */
     case I_HSAF: *n = 3; break;
     case I_HSPTT: *n = 4; break;
@@ -619,6 +725,7 @@ static int get(int id)
     case I_WLAPSEC: return rad_wl_apsec;
     case I_WLAPCH: return rad_wl_apch;
     case I_WLSCAN: return -1;
+    case I_OTAREL: return ota_pick; case I_OTAVAR: return ota_var; case I_OTAGET: return 0;   /* 20261224 */
     case I_WLSEC: return rad_wl_sec;
     case I_WLPORT: return rad_wl_port;
     case I_WLCTRL: return rad_wl_ctrl;
@@ -753,6 +860,9 @@ static void put(int id, int v)
     case I_WLAPSEC: rad_wl_apsec = v != 0; break;
     case I_WLAPCH: rad_wl_apch = v; break;
     case I_WLSCAN: return;
+    case I_OTAREL: if (v >= 0 && v < ota_n) { char b[6]; snprintf_(b, sizeof b, "%d", v); ota_pick = v; ota_var = 0; net_put("otapick", b); } return;   /* 20261224: RAM in the RT-core */
+    case I_OTAVAR: if (v == 0 || (v == 1 && ota_pick >= 0 && ota_rel[ota_pick].bl[0])) { ota_var = v; net_put("otavar", v ? "bl" : "upd"); } return;
+    case I_OTAGET: return;                                          /* (only at OK: set_edit_ok) */
     case I_WLSEC: rad_wl_sec = v % 3; break;
     case I_WLPORT: rad_wl_port = v; break;
     case I_WLCTRL: rad_wl_ctrl = v != 0; break;
@@ -840,6 +950,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_WLAPSEC: snprintf_(o, cap, "%s", v ? "WPA2" : "open"); return;
     case I_WLAPCH: snprintf_(o, cap, "%d", v); return;
     case I_WLSCAN: scan_label(v, o, cap); return;
+    case I_OTAREL: case I_OTAVAR: case I_OTAGET: ota_label(id, v, o, cap); return;   /* 20261224 */
     case I_HSSCAN: hs_scan_label(v, o, cap); return;               /* 20261216v05 */
     case I_HSAF: snprintf_(o, cap, "%s", v == 1 ? "headset only" : v == 2 ? "headset + speaker" : "off (speaker)"); return;
     case I_HSLVL: snprintf_(o, cap, "%d %%", v); return;
@@ -902,6 +1013,7 @@ static void ro_text(int id, char *o, int cap)
     case I_DSPRUN: ui_bind_text(B_DSP_OWN, 0, o, cap); return;
     case I_UIERR: snprintf_(o, cap, "%s", ui_err[0] ? ui_err : "none"); return;
     case I_WLSTAT: snprintf_(o, cap, "%s", rad_wl_stat); return;
+    case I_OTASTAT: snprintf_(o, cap, "%s", ota_stat); return;       /* 20261224 */
     case I_BTSTAT: snprintf_(o, cap, "%s", rad_bt_stat); return;
     case I_HSSTAT: snprintf_(o, cap, "%s", rad_hs_stat); return;   /* 20261216v05 */
     case I_TMSTAT: case I_TMSGPS: case I_TMSNTP: snprintf_(o, cap, "%s", rad_tm_stat[id == I_TMSTAT ? 0 : id == I_TMSGPS ? 1 : 2]); return;   /* 20261218 */
@@ -1091,10 +1203,11 @@ void rad_menu_val(int i, char *o, int cap)
     case K_RO: ro_text(it[k].id, o, cap); return;
     case K_ACT: if (it[k].id == I_TMDCF || it[k].id == I_TMECZ) { int kd = it[k].id == I_TMDCF ? 1 : 2; snprintf_(o, cap, "%s", ts_active() == kd ? "receiving - tap: stop" : kd == 1 ? "tap: start (2-5 min)" : "tap: start (10 s - 2 min)"); return; }   /* 20261218 */
                 if (it[k].id == I_TMNTPSYNC) { snprintf_(o, cap, "tap: request now"); return; }
-                snprintf_(o, cap, "%s", it[k].id == I_RX ? (rad_on ? "ON - tap: off" : "off - tap: on") : it[k].id == I_HSCONN ? "tap: paired / last headset" : it[k].id == I_HSDISC ? "tap" : "open"); return;
+                snprintf_(o, cap, "%s", it[k].id == I_RX ? (rad_on ? "ON - tap: off" : "off - tap: on") : it[k].id == I_HSCONN ? "tap: paired / last headset" : it[k].id == I_HSDISC ? "tap" : it[k].id == I_OTACHK ? "tap: check now" : "open"); return;
     case K_STR: str_shown(it[k].id, o, cap); return;
     case K_INT: case K_NUM: case K_ENUM: case K_BOOL: case K_IMG:
         if (it[k].id == I_WLSCAN || it[k].id == I_HSSCAN) { snprintf_(o, cap, "tap: search"); return; }       /* v04 (20261216v05: the headset) */
+        if (it[k].id == I_OTAGET) { snprintf_(o, cap, "%s", ota_pick >= 0 && ota_st == 3 ? "tap: confirm" : "pick a release first"); return; }   /* 20261224 */
         label(it[k].id, get(it[k].id), o, cap); return;
     }
 }
@@ -1106,6 +1219,7 @@ void set_group_text(int g, char *o, int cap)
     build();
     if (g == G_QUICK) { snprintf_(o, cap, "QUICK|common settings"); return; }   /* v24 */
     if (g == G_BTHS) { snprintf_(o, cap, "Bluetooth > Headset|HFP / HSP headset"); return; }   /* 20261216v05 */
+    if (g == G_OTA) { snprintf_(o, cap, "System > Firmware update|GitHub releases"); return; }   /* 20261224 */
     snprintf_(o, cap, "%s|%s", g >= 0 && g < G_N ? grp_name[g] : "?", g >= 0 && g < G_N ? sum[g] : "");
 }
 
@@ -1203,6 +1317,8 @@ void rad_menu_do(int i, int dir)
         case I_BOOTMENU: app_cmd(O705_MSG_REBOOT_BL, 0, 0, 0); rad_say("restart into the boot menu ..."); break;
         case I_UIRELOAD: ui_load(); rad_say("layouts reloaded%s", ui_err[0] ? " (errors: see Layout errors)" : ""); break;
         case I_BTHS: set_grp = G_BTHS; rad_sel = 0; rad_menu_page = 0; net_stat_t = 0; break;     /* 20261216v05: MENU > Bluetooth > Headset */
+        case I_OTA: set_grp = G_OTA; rad_sel = 0; rad_menu_page = 0; net_stat_t = 0; break;         /* 20261224: MENU > System > Firmware update */
+        case I_OTACHK: net_put("otacheck", "1"); ota_st = 1; ota_n = 0; ota_pick = -1; ota_var = 0; rad_say("reading the GitHub release list ..."); break;
         case I_HSCONN: net_put("bthsconn", "1"); rad_say("headset: connecting"); break;
         case I_HSDISC: net_put("bthsdisc", "1"); rad_say("headset: disconnecting"); break;
         case I_TMNTPSYNC: net_put("ntpsync", "1"); rad_say("NTP: request sent (MENU > WLAN must be a joined station)"); break;   /* 20261218 */
@@ -1229,7 +1345,10 @@ void rad_menu_do(int i, int dir)
     }
     else if (id == I_WLSCAN) { scan_start(); ui_go(SC_CHOICE); e_val = e_old = -1; rad_sel = 0; rad_menu_page = 0; rad_ui_mark(); return; }   /* v04: the scan list */
     else if (id == I_HSSCAN) { hs_scan_start(); ui_go(SC_CHOICE); e_val = e_old = -1; rad_sel = 0; rad_menu_page = 0; rad_ui_mark(); return; }   /* 20261216v05: the headset list */
+    else if (id == I_OTAGET && (ota_pick < 0 || ota_st != 3)) { e_k = -1; rad_say("pick a release first"); rad_ui_mark(); return; }   /* 20261224 */
     else e_val = e_old = get(id);
+    if (id == I_OTAGET) ota_say();                                 /* 20261224: the confirmation's warning (the message line) */
+    if (id == I_OTAREL && e_val < 0) { ui_go(SC_CHOICE); rad_sel = 0; rad_menu_page = 0; rad_ui_mark(); return; }   /* 20261224: nothing picked yet */
     if (it[k].kind == K_ENUM || it[k].kind == K_BOOL || it[k].kind == K_IMG) {   /* a list of the choices, the current one marked */
         ui_go(SC_CHOICE);
         rad_sel = e_val; rad_menu_page = e_val / 5;
@@ -1286,6 +1405,15 @@ void set_edit_ok(void)
             if (!ok) { put(it[e_k].id, e_old); rad_say("refused: %s", why); }
             else rad_say("%s checked (allow-list), used from the next start", p);
         } else if (e_val) rad_say("taken; checked by CRC at the next start");
+    }
+    if (e_k >= 0 && it[e_k].id == I_OTAGET) {                       /* 20261224: the confirmation - row 1 = install, anything else = nothing */
+        int i = e_val;
+        e_k = -1;
+        back_to_group();
+        if (i != 1 || ota_pick < 0) { rad_say("firmware update: cancelled"); return; }
+        net_put("otaget", "1");
+        rad_say("downloading %s - see Status", ota_rel[ota_pick].tag);
+        return;
     }
     if (e_k >= 0 && it[e_k].id == I_HSSCAN) {                       /* 20261216v05: a headset picked: pair + connect (the RT-core) */
         int i = e_val; char v[8];
@@ -1395,7 +1523,7 @@ void set_edit_texts(char *name, char *val, char *help, int cap)
     int lo, hi, dg;
     name[0] = val[0] = help[0] = 0;
     if (e_k < 0) return;
-    snprintf_(name, cap, "%s > %s", grp_name[it[e_k].g], it[e_k].name);
+    snprintf_(name, cap, "%s > %s", it[e_k].g < G_N ? grp_name[it[e_k].g] : it[e_k].g == G_BTHS ? "Headset" : it[e_k].g == G_OTA ? "Firmware update" : "", it[e_k].name);   /* (20261224: the groups without a tile were read past grp_name[]) */
     switch (it[e_k].kind) {
     case K_STR: case K_NUM: kbd_bind(B_KBD_TEXT, 0, val, cap); kbd_bind(B_KBD_COUNT, 0, help, cap); return;   /* (v04: the keyboard's; masked unless SHOW) */
     case K_INT:
@@ -1659,6 +1787,13 @@ int app_civ_key(const char *k, int put, int *v)
 int set_group_back(void)                    /* 20261216v05: BACK / EXIT on MENU > Bluetooth > Headset = MENU > Bluetooth (its Headset row): 1 = done */
 {
     int n = 0, k = 0;
+    if (ui_cur == SC_GROUP && set_grp == G_OTA) {                   /* 20261224: Firmware update -> MENU > System (its row) */
+        set_grp = G_SYSTEM;
+        for (int j = 0; j < n_it; j++) if (it[j].g == G_SYSTEM) { if (it[j].id == I_OTA) k = n; n++; }
+        rad_sel = k; rad_menu_page = k / 5; net_stat_t = 0;
+        rad_ui_mark();
+        return 1;
+    }
     if (ui_cur != SC_GROUP || set_grp != G_BTHS) return 0;
     set_grp = G_BT;
     for (int j = 0; j < n_it; j++) if (it[j].g == G_BT && wl_shown(j)) { if (it[j].id == I_BTHS) k = n; n++; }

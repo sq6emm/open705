@@ -15,6 +15,17 @@ sequence that passes here is expected to pass on the shared emulator. Difference
    answers SL_ERROR_WLAN_GET_NETWORK_LIST_EAGAIN n times), txpool (TxPoolCnt of the next messages),
    sync_seq (N2H sync word carries a sequence number), sync_noise (bytes before the sync word),
    double_sync (the sync word twice), close_event (False = older service pack without 0x1010).
+ * 20261224 (rtcore/ota.c, docs/OTA.md): TLS client sockets (sl_Socket protocol 100 = SL_SEC_SOCKET, the secure socket options
+   25 SECMETHOD / 26 SECURE_MASK / 32 CA file name / 38 disable the certificate store / 42 domain name verification), the module's
+   file system (sl_FsOpen / Write / Read / Close / GetInfo / Del: the CA files) and sl_DeviceSet date + time. The TLS layer itself
+   is not modelled: after a successful handshake the bytes pass in the clear between the socket and the harness's handler. What IS
+   modelled is the verification outcome of sl_Connect, from the server's `tls` attribute {roots: [DER bytes of the roots its chain
+   ends at], names: [certificate names, '*.' wildcards], suites: cipher bit mask, min_method: lowest SL_SO_SEC_METHOD_* accepted,
+   years: (first, last) of the validity, catalog_unknown: True = the root is not in the module's own certificate catalog}:
+   no CA file set -> -453 (connected WITHOUT verification), CA file not on the module -> -454, CA does not sign the chain -> -688,
+   name mismatch -> -722, no common cipher -> -340, an old protocol -> -370, no date set or the date outside the validity -> -461
+   (connected, date error), root not in the catalog -> -468 (connected), a plain (non-TLS) server -> -340. The -453 / -461 / -468
+   cases leave the socket connected, as a real NWP does ("connected, but ..."): the host must treat them as a failure itself.
 """
 import struct
 from cc3120 import Cc3120, MAC, VERSION
@@ -24,7 +35,21 @@ SL_ERROR_DNS_FAIL = -161
 SL_ERROR_WLAN_GET_NETWORK_LIST_EAGAIN = -2073
 KNOWN = {0x8473, 0x8466, 0x8433, 0x8CB6, 0x9C27, 0x8432, 0x8CB5, 0x9C0B, 0x9C0A, 0x9C61, 0x8CB4, 0x8C86, 0x8C80,
          0x8C81, 0x8C83, 0x8C85, 0x8C84, 0x8C8C, 0x8CAF, 0x9C20, 0x9401, 0x9402, 0x9403, 0x9404, 0x9405, 0x9406,
-         0x9407, 0x9408, 0x9409, 0x940A, 0x940B, 0x940C, 0x940D, 0x8464, 0x8465}
+         0x9407, 0x9408, 0x9409, 0x940A, 0x940B, 0x940C, 0x940D, 0x8464, 0x8465,
+         0x84B7, 0xA43C, 0xA43D, 0xA440, 0xA441, 0xA442, 0xA443}           # (20261224: sl_DeviceSet, the file system)
+SL_SEC_SOCKET = 100
+SO_SECMETHOD, SO_SECURE_MASK, SO_CA_FILE, SO_NO_CERT_STORE, SO_DOMAIN = 25, 26, 32, 38, 42
+SEC_SOFT = (-453, -461, -467, -468)    # "connected, but ...": the socket stays connected
+SL_ERROR_FS_FILE_NOT_EXISTS = -10341
+
+
+def name_match(domain, names):
+    d = domain.lower()
+    for n in names:
+        n = n.lower()
+        if n == d or (n.startswith('*.') and d.endswith(n[1:]) and '.' not in d[:-len(n) + 1]):
+            return True
+    return False
 
 
 def ip_u32(s):
@@ -73,6 +98,7 @@ class Sock:
         self.accept_pending = self.recv_pending = False
         self.recv_op, self.recv_max, self.rcvtimeo, self.recv_deadline = 0, 0, 0.0, None
         self.udp_peer = None
+        self.secure, self.sec, self.tls_status = False, {}, None     # (20261224) protocol 100; the secure options set; sl_Connect's outcome
 
 
 class Cc3120Net(Cc3120):
@@ -91,6 +117,7 @@ class Cc3120Net(Cc3120):
         self.scan_lie, self.accept_lie, self.recv_lie = 0, None, False     # a module that sends wrong counts / numbers
         self._seq = 0
         self.conns, self.udp_sent, self.scan_policy, self._init_msg = [], [], None, None
+        self.tls_log = []               # (20261224) every TLS sl_Connect: (peer, CA file name, domain, status)
         self.nvm_defaults()
         Cc3120.__init__(self, board, present)
 
@@ -104,6 +131,9 @@ class Cc3120Net(Cc3120):
         self.ap_gw = self.ap_dns = self.ap_ip
         self.dhcp_lease, self.dhcp_start, self.dhcp_end = 0, 0x0A7B2D02, 0x0A7B2DFE
         self.profiles, self.cfg = [], {}
+        self.fs = {}                    # (20261224) the module's serial-flash files: name -> bytes (kept over restarts, like the flash)
+        self.date = None                # sl_DeviceSet date: (sec, min, hour, day, mon, year), None = never set since power-up
+        self.fs_writes = 0
 
     # ---- transport overrides --------------------------------------------------------------
     def _flush(self):
@@ -117,6 +147,8 @@ class Cc3120Net(Cc3120):
         self.cur_ssid, self.ipcfg = '', (0, 0, 0, 0)
         self.scan_calls = 0
         self._init_msg = None
+        self.date = None                # (20261224: the date set by sl_DeviceSet lives until the module is powered down)
+        self.fs_open = {}
 
     def _build(self, op, body):
         plen = (len(body) + 3) & ~3
@@ -321,6 +353,14 @@ class Cc3120Net(Cc3120):
         rop = op & 0x7FFF
         if (op & 0xFF00) == 0x9400:
             return self._sock_cmd(op, p, length)
+        if (op & 0xFF00) == 0xA400:
+            return self._fs_cmd(op, p, length)
+        if op == 0x84B7:                # sl_DeviceSet {u16 Status, u16 SetId, u16 Option, u16 Len} + value
+            ident, opt, n = struct.unpack_from('<HHH', p, 2)
+            if ident == 1 and opt == 11 and n >= 24 and length >= 8 + 24:
+                self.date = struct.unpack_from('<6I', p, 8)
+            self._send(rop, bytes(4))
+            return
         if op == 0x8473:                # sl_Stop (drops a pending role change: seen on the radio 2026-12-16)
             self.role_pending = None
             self._send(0x0473, bytes(4))
@@ -449,7 +489,12 @@ class Cc3120Net(Cc3120):
             free = [i for i in range(16) if i not in self.socks]
             if not free or length < 4 or p[0] != 2:
                 return self._resp(rop, SL_ENSOCK if not free else SL_EINVAL, 0)
+            if p[2] == SL_SEC_SOCKET and p[1] != 1:
+                return self._resp(rop, -94, 0)                      # SL_ERROR_BSD_ESOCKTNOSUPPORT: TLS over a stream socket only
+            if p[2] == SL_SEC_SOCKET and sum(1 for o in self.socks.values() if o.secure) >= 6:
+                return self._resp(rop, -460, 0)                     # SL_ERROR_BSD_ESECT00MANYSSLOPENED (the module's 6 TLS sockets)
             self.socks[free[0]] = Sock(1 if p[1] == 1 else 2)
+            self.socks[free[0]].secure = p[2] == SL_SEC_SOCKET
             return self._resp(rop, free[0], free[0])
         sd = p[2] if op in (0x9404, 0x9406, 0x940A, 0x940B, 0x940C, 0x940D) else p[0]
         k = self.socks.get(sd)
@@ -516,9 +561,18 @@ class Cc3120Net(Cc3120):
                 if h is None:
                     self._resp(0x1006, SL_ECONNREFUSED, sd)
                     return False
+                st = self._tls_check(k, h) if k.secure else 0
+                k.tls_status = st
+                if st and st not in SEC_SOFT:              # the handshake failed: nothing connected
+                    self.tls_log.append((dst, k.sec.get(SO_CA_FILE), k.sec.get(SO_DOMAIN), st))
+                    self._resp(0x1006, st, sd)
+                    return False
+                if k.secure:
+                    self.tls_log.append((dst, k.sec.get(SO_CA_FILE), k.sec.get(SO_DOMAIN), st))
                 k.conn, k.connected = Conn(self, dst, h), True
+                k.conn.secure, k.conn.tls_status = k.secure, st
                 self.conns.append(k.conn)
-                self._resp(0x1006, 0, sd)
+                self._resp(0x1006, st, sd)
                 return False
             self.delayed.append((self.b.t() + 0.030, 0, b'', done))
             self.delayed.sort(key=lambda d: d[0])
@@ -538,6 +592,16 @@ class Cc3120Net(Cc3120):
                 k.nonblock = struct.unpack_from('<I', p, 4)[0] != 0
             if p[1] == 1 and p[2] == 20 and length >= 12:
                 k.rcvtimeo = struct.unpack_from('<I', p, 4)[0] + struct.unpack_from('<I', p, 8)[0] / 1e6
+            if p[1] == 1 and p[2] in (SO_SECMETHOD, SO_SECURE_MASK, SO_CA_FILE, SO_NO_CERT_STORE, SO_DOMAIN):   # (20261224) the secure options
+                n = p[3]
+                if length < 4 + n:
+                    self._err('setsockopt %d: value beyond the command' % p[2])
+                    return self._resp(rop, SL_EINVAL, sd)
+                if not k.secure:
+                    return self._resp(rop, -94, sd)                 # (not a secure socket)
+                if k.connected:
+                    return self._resp(rop, -465, sd)                # (after the handshake: refused)
+                k.sec[p[2]] = bytes(p[4:4 + n])
             return self._resp(rop, 0, sd)
         if op == 0x9409:
             return self._send(rop, bytes((0, sd, 4, 0)) + struct.pack('<I', int(k.nonblock) if p[2] == 24 else 0))
@@ -585,6 +649,102 @@ class Cc3120Net(Cc3120):
                 if k.recv_op == 0x0B:
                     r += struct.pack('>HHI', frm[1], 0, ip_u32(frm[0])) if frm else bytes(8)
                 self._send(0x100B if k.recv_op == 0x0B else 0x100A, r + (b'' if self.recv_lie else data))
+
+    # ---- 20261224: TLS verification outcome, the file system ------------------------------
+    def _tls_check(self, k, h):
+        """sl_Connect of a secure socket: the status the NWP reports (0 = verified; SEC_SOFT = connected anyway; else refused)"""
+        tls = getattr(h, 'tls', None)
+        if not tls:
+            return -340                                         # a server that does not speak TLS: handshake failure
+        meth = k.sec.get(SO_SECMETHOD)
+        if meth is not None and meth[0] != 4 and meth[0] < tls.get('min_method', 3):
+            return -370                                         # protocol version (GitHub: TLS 1.2 at least)
+        mask = k.sec.get(SO_SECURE_MASK)
+        if mask is not None and len(mask) >= 4 and not (struct.unpack_from('<I', mask)[0] & tls.get('suites', 0xFFFFFFFF)):
+            return -340
+        ca = k.sec.get(SO_CA_FILE)
+        if ca is None:
+            return -453                                         # connected without server verification
+        ca = ca.rstrip(b'\0').decode('latin1')
+        if ca not in self.fs:
+            return -454
+        if bytes(self.fs[ca]) not in [bytes(r) for r in tls.get('roots', [])]:
+            return -688                                         # ASN no signer: the CA does not sign the chain
+        dom = k.sec.get(SO_DOMAIN)
+        if dom is not None and not name_match(dom.rstrip(b'\0').decode('latin1'), tls.get('names', [])):
+            return -722
+        y0, y1 = tls.get('years', (2025, 2027))
+        if self.date is None or not (y0 <= self.date[5] <= y1):
+            return -461                                         # connected, date verification error
+        if tls.get('catalog_unknown') and SO_NO_CERT_STORE not in k.sec:
+            return -468                                         # connected, root not in the module's catalog
+        return 0
+
+    def _fs_cmd(self, op, p, length):
+        rop = op & 0x7FFF
+        def name_at(o):
+            b = bytes(p[o:length])
+            return b.split(b'\0')[0].decode('latin1')
+        if op == 0xA43C:                # sl_FsOpen {u32 Mode, u32 Token} + name (NUL, padded)
+            mode, = struct.unpack_from('<I', p, 0)
+            name, acc = name_at(8), (mode >> 12) & 0xF
+            if not name or len(name) >= 180:
+                return self._send(rop, struct.pack('<iI', -10287, 0))
+            if acc == 0 and name not in self.fs:
+                return self._send(rop, struct.pack('<iI', SL_ERROR_FS_FILE_NOT_EXISTS, 0))
+            if acc == 2 and name in self.fs:
+                return self._send(rop, struct.pack('<iI', -10254, 0))     # (create: the file exists)
+            if acc in (2, 3):
+                gran = (256, 1024, 4096, 16384, 65536)[(mode >> 8) & 0xF if ((mode >> 8) & 0xF) < 5 else 0]
+                maxsz = gran * (mode & 0xFF)
+                if maxsz <= 0:
+                    self._err('fs open %s: no maximum size' % name)
+            else:
+                maxsz = len(self.fs.get(name, b''))
+            h = 0x100 + len(self.fs_open) + self.fs_writes
+            self.fs_open[h] = dict(name=name, acc=acc, buf=bytearray() if acc in (2, 3) else bytearray(self.fs.get(name, b'')), max=maxsz)
+            return self._send(rop, struct.pack('<iI', h, 0))
+        if op == 0xA441:                # sl_FsWrite {u32 Handle, u32 Offset, u16 Len, u16 pad} + data
+            h, off, n = struct.unpack_from('<IIH', p, 0)
+            f = self.fs_open.get(h)
+            if not f or f['acc'] == 0:
+                return self._send(rop, struct.pack('<hH', -10273, 0))
+            if n > 1456 or length < 12 + n:
+                self._err('fs write: %d bytes (more than a chunk, or beyond the command)' % n)
+            if off + n > f['max']:
+                return self._send(rop, struct.pack('<hH', -10283, 0))       # beyond the size given at the creation
+            buf = f['buf']
+            if len(buf) < off:
+                buf += bytes(off - len(buf))
+            buf[off:off + n] = bytes(p[12:12 + n])
+            return self._send(rop, struct.pack('<hH', n, 0))
+        if op == 0xA440:                # sl_FsRead {u32 Handle, u32 Offset, u16 Len, u16 pad} -> {i16 len, u16} + data
+            h, off, n = struct.unpack_from('<IIH', p, 0)
+            f = self.fs_open.get(h)
+            if not f:
+                return self._send(rop, struct.pack('<hH', -10273, 0))
+            d = bytes(f['buf'][off:off + n])
+            return self._send(rop, struct.pack('<hH', len(d), 0) + d)
+        if op == 0xA43D:                # sl_FsClose {u32 Handle, u32 CertNameLen, u32 SigLen}
+            h, = struct.unpack_from('<I', p, 0)
+            f = self.fs_open.pop(h, None)
+            if not f:
+                return self._send(rop, struct.pack('<hH', -10273, 0))
+            if f['acc'] != 0:
+                self.fs[f['name']] = bytes(f['buf'])
+                self.fs_writes += 1
+            return self._send(rop, struct.pack('<hH', 0, 0))
+        if op == 0xA442:                # sl_FsGetInfo {u32 Token} + name
+            name = name_at(4)
+            if name not in self.fs:
+                return self._send(rop, struct.pack('<hH', SL_ERROR_FS_FILE_NOT_EXISTS, 0) + bytes(32))
+            n = len(self.fs[name])
+            return self._send(rop, struct.pack('<hHII4III', 0, 0, n, n, 0, 0, 0, 0, n, self.fs_writes))
+        if op == 0xA443:                # sl_FsDel {u32 Token} + name
+            name = name_at(4)
+            st = 0 if self.fs.pop(name, None) is not None else SL_ERROR_FS_FILE_NOT_EXISTS
+            return self._send(rop, struct.pack('<hH', st, 0))
+        self._send(rop, struct.pack('<hH', SL_EINVAL, 0))
 
     # ---- the harness side of the network --------------------------------------------------
     def net_connect(self, port, peer=('192.168.1.50', 40000)):
