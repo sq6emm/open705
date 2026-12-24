@@ -273,7 +273,7 @@ def t_boundary():
         if not f.endswith((".c", ".h")): continue
         t = open(os.path.join(app, f)).read()
         for inc in re.findall(r'^\s*#\s*include\s*([<"][^>"]+[>"])', t, re.M):
-            ok(inc in ('"app.h"', '"ui.h"', '"api.h"', '"o705api.h"', '"ui_fonts.h"', '"ui_builtin.h"', "<stdint.h>", "<stdarg.h>", '"dg.h"', '"fdv.h"', '"aprs.h"', '"dstar.h"', '"map.h"', '"splash.h"'), "%s includes %s" % (f, inc), bad)   # (20261218: + the APRS / D-STAR interface of dg/, the app's map.h; 20261220v77: main/common/splash.h, the start screen shared with the bootloader - data + drawing into the canvas)
+            ok(inc in ('"app.h"', '"ui.h"', '"api.h"', '"o705api.h"', '"ui_fonts.h"', '"ui_builtin.h"', "<stdint.h>", "<stdarg.h>", '"dg.h"', '"fdv.h"', '"aprs.h"', '"dstar.h"', '"map.h"', '"splash.h"', '"civhook.h"'), "%s includes %s" % (f, inc), bad)   # (20261218: + the APRS / D-STAR interface of dg/, the app's map.h; 20261220v77: main/common/splash.h, the start screen shared with the bootloader - data + drawing into the canvas)
         ok(not re.search(r"\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}", t), "%s uses a register macro / address" % f, bad)
     # M1.5: the app is many files: what the app objects together leave undefined must be the API and libgcc / mem* only
     objs = [os.path.join(os.environ.get("FW_BUILD") or os.path.join(ROOT, "build", "fw"), f[:-2] + ".o") for f in sorted(os.listdir(app)) if f.endswith(".c")]

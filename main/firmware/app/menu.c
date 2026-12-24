@@ -430,7 +430,8 @@ static int ota_load(const char *k, const char *v)                  /* EV_SETTING
         ota_rel[i].blsz = 0; for (const char *d = f[5]; *d >= '0' && *d <= '9'; d++) ota_rel[i].blsz = ota_rel[i].blsz * 10u + (uint32_t)(*d - '0');
         snprintf_(ota_rel[i].bl, sizeof ota_rel[i].bl, "%s", ota_fl(i, 'B') ? f[6] : "");
         ota_got |= 1 << i;
-        if (__builtin_popcount((unsigned)ota_got) >= ota_n) { ota_st = 3; rad_ui_mark(); }
+        int got = 0; for (unsigned m = (unsigned)ota_got; m; m &= m - 1u) got++;   /* (no __builtin_popcount: app/ links no libgcc helper, fw-api boundary) */
+        if (got >= ota_n) { ota_st = 3; rad_ui_mark(); }
         return 1;
     }
     return 1;

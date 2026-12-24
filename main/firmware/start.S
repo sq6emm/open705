@@ -279,3 +279,20 @@ svc_longjmp:
     moveq r0, #1
     bx    lr
     .ltorg
+
+/* 20261224v02: the code labels above typed as ARM functions. rtcore/ota.c is built Thumb-2 (Makefile); the linker turns a Thumb BL
+ * into BLX only for a symbol of type FUNC - an untyped (NOTYPE) label was called as Thumb code (data abort at ccnt_read's caller,
+ * fw-ota list). The types change nothing for ARM callers. */
+    .type ccnt_read, %function
+    .type ccnt_ret, %function
+    .type api_cycles, %function
+    .type pmu_read, %function
+    .type icache_flush, %function
+    .type read_dfsr, %function
+    .type read_dfar, %function
+    .type read_ifsr, %function
+    .type read_ifar, %function
+    .type irq_entry, %function
+    .type exc_resume, %function
+    .type svc_setjmp, %function
+    .type svc_longjmp, %function

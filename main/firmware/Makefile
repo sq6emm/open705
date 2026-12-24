@@ -87,6 +87,12 @@ boundary:
 $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
 	@mkdir -p $(B)
 	@echo CC $<; $(CROSS)gcc $(CFLAGS) $(if $(findstring fatfs,$<),-Wno-unused-parameter) -c $< -o $@
+# 20261224v02: the online update (rtcore/ota.c) in Thumb-2: about 30 % less code than ARM for the same C, so the merged CI-V + OTA image
+# stays under the 90 % IMAGE guard of sizecheck. ota.c runs only in the main loop (no IRQ, no VFP, no asm); calls between ARM and Thumb
+# code interwork (BL/BLX, ARMv7). The rest of the firmware stays -marm.
+$(B)/ota.o: rtcore/ota.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
+	@mkdir -p $(B)
+	@echo CC $< "(thumb)"; $(CROSS)gcc $(CFLAGS) -mthumb -c $< -o $@
 $(B)/start.o: start.S
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
