@@ -79,6 +79,7 @@ fw-usb2|scripts/dk.sh t-fw-usb2 python3 -u emu/fw/test_fw_usb2.py
 fw-civ|scripts/dk.sh t-fw-civ python3 -u emu/fw/test_fw_civ.py
 fw-ext|scripts/dk.sh t-fw-ext python3 -u emu/fw/test_fw_ext.py
 fw-wlan|scripts/dk.sh t-fw-wlan python3 -u emu/fw/test_fw_wlan.py
+fw-ota|scripts/dk.sh t-fw-ota python3 -u emu/fw/test_fw_ota.py
 fw-bt|scripts/dk.sh t-fw-bt python3 -u emu/fw/test_fw_bt.py
 fw-apath|scripts/dk.sh t-fw-apath python3 -u emu/fw/test_fw_apath.py
 fw-datv|main/datv/video_tools/streams.sh && scripts/dk.sh t-fw-datv python3 -u emu/fw/test_fw_datv.py
