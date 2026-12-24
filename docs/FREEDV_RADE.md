@@ -105,9 +105,12 @@ The firmware's own benchmark (section 7) measured in the fw rig (2 cycles an ins
 These agree with the harness (FARGAN 2.19 M vs 2.26 M instructions a frame; the int8 decoder is cheaper than the float one).
 The emulator cannot say how many cycles an instruction really takes. For the scalar codec2 code the project's 2 is its working
 figure; for streaming NEON code on the A9 it may be between ~1 and ~2 (NEON issues one instruction a cycle beside the integer
-pipe; `vpadal.s16 q` and quad loads take two; the weights come from on-chip SRAM through the L2 at a bus clock of 128 MHz).
-**Break-even:** V2 RX needs about 385 M instructions a second, so it runs in real time at all only below ~1.0 cycle an instruction
-with nothing else running; with the UI, the IQ path and the waterfall it needs ~0.7 - unlikely, but only the radio can say. That
+pipe; `vpadal.s16 q` and quad loads take two; the weights come from on-chip SRAM through the L2, on a bus clocked at a third of the
+CPU by the RZ/A1H clock plan - not measured here).
+**Break-even:** V2 RX with int8 weights needs about 300 M instructions a second (154 % x 192 M), so it runs in real time at all only
+below ~1.3 cycles an instruction
+with nothing else running; with ~70 % of the CPU left over by the UI, the IQ path and the waterfall it needs ~0.9 - unlikely, but
+only the radio can say. That
 is the go/no-go measurement (section 7).
 
 ## 4. Memory
@@ -203,7 +206,7 @@ Firmware 20261224v03 (this branch) has module **RADEB** (main/modules/radeb: rad
 
 It stops FreeDV and the decoders (it takes their arena), refuses / stops when the transmitter is in use, keys nothing, and runs
 one timed call per main-loop pass, each on a 96 KiB stack of its own (section 4; the longest call, the V1 modem frame, ~23 M cycles
-in the emulator = 60 ms at 384 MHz; the watchdog
+in the emulator = 60 ms at 384 MHz; an item's set-up - weights filled, state - is one pass too, at most 10.1 M cycles = 26 ms; the watchdog
 allows 80 ms). Weights: arrays of the real shapes with pseudo-random values in the decoder arena - the kernels have no
 data-dependent branches, so the time is the real model's (with FZ + DN; the values are not speech, the output is not). Per item it
 logs `avg / max cycles` (the CPU cycle counter, 384 MHz) and the share of the CPU at the item's real-time rate, then the five chains.
@@ -223,7 +226,7 @@ logs `avg / max cycles` (the CPU cycle counter, 384 MHz) and the share of the CP
 |---|---|---|---|
 | **RADE V1 TX** | **GO** (plausible) | 30.5 % at the convention's 2 cycles an instruction (int8, bench); 1.46 MB fits the decoder arena | - (needs the 16 kS/s mic path and a TX module) |
 | **RADE V2 TX** | **GO** (plausible) | ~34 % with its band-pass; 1.33 MB | as V1 |
-| **RADE V2 RX** | **NO-GO by the convention, open on the radio** | ~154 % at 2 cycles / insn, 86 % of it FARGAN; real time only below ~1.0 cycle / insn with nothing else running; memory only with work (2.88 MB + ~60 KB stack split over both arenas, ~30 KB over) | the radio's `fdv bench` <= ~70 %; or a lighter vocoder (section 10) |
+| **RADE V2 RX** | **NO-GO by the convention, open on the radio** | ~154 % at 2 cycles / insn, three quarters of it FARGAN; real time only below ~1.3 cycles / insn with nothing else running (~0.9 with the UI); memory only with work (2.88 MB + ~60 KB stack split over both arenas, ~30 KB over) | the radio's `fdv bench` <= ~70 %; or a lighter vocoder (section 10) |
 | **RADE V1 RX** | **NO-GO** | as V2 in sync (178 %) plus a search of ~664 % (every 120 ms frame while no signal is there - the normal state) and 30 KB over the arena | an FFT-based acquisition (the 40 frequency offsets as circular shifts of one 3200-point FFT: ~8 M flops a frame instead of 98 M), the radio's FARGAN number, the grids shrunk |
 
 TX without RX is of limited use on the air (one hears nobody), so the owner's order (RX first) is not met by any RADE mode on the
@@ -248,9 +251,9 @@ the legacy modes' removal as its own commit (owner decision 2026-12-24).
 > - RX is the problem, and it is FARGAN: ~305 MMAC/s, 2.2 M instructions per 10 ms frame with Opus's NEON int8 kernel, i.e. more
 >   than the whole CPU by our estimate; RADE V2 RX in sync totals ~154 %, V1 more (its acquisition search alone is ~49 M MACs every
 >   120 ms while searching). We have a cycle-counter benchmark ready to run on the radio to replace the estimate with a measurement.
-> - RAM: the radio has 10 MiB on chip, ~3 MB of it free for a mode. Float weights don't fit; the int8 copies Opus's build keeps
->   (DISABLE_DEBUG_FLOAT) do, and with radae's loss.py on wav/all.wav they score within 3 % of float (V1 0.113 vs 0.113, V2 0.081 vs
->   0.079 clean; same at 0 dB SNR).
+> - RAM: the radio has 10 MiB on chip, ~3 MB of it free for a mode. Float weights don't fit; the int8 copies (what remains with
+>   Opus's DISABLE_DEBUG_FLOAT) do, and with radae's loss.py on wav/all.wav they score within 3 % of float (V1 0.113 vs 0.113, V2 0.081 vs
+>   0.079 clean; 0.211 vs 0.211 and 0.188 vs 0.186 at 0 dB SNR in AWGN).
 >
 > Questions: (1) Do you consider RADE with the int8 decoder/encoder weights the same mode on the air (interoperable), or would you
 > want it validated another way? (2) Is a lighter vocoder for RADE's features planned or possible (FARGAN with smaller GRUs, or

@@ -462,6 +462,8 @@ def t_bench_rade():
     stk = STK_TOP - (STK_LO + low)
     ok(stk <= 40 * 1024, "SVC stack used %d of 45056 bytes during the bench (the module runs its calls on its own stack)" % stk, bad)
     log = s.ram_log()
+    for g in re.finditer(r"bench: ([^:]+): avg \d+ cycles, max \d+, set-up (\d+) cycles", log):
+        ok(int(g[2]) < 25_000_000, "%s: set-up %s cycles in one main-loop pass (65 ms at 384 MHz; the watchdog allows 80 ms)" % (g[1], g[2]), bad)
     for g in re.finditer(r"bench: ([^:]+): \d+ calls.*?, stack (\d+)", log):
         ok(int(g[2]) < 96 * 1024 - 8192, "%s: its own stack %s of 98304 bytes" % (g[1], g[2]), bad)
     for it in BENCH_ITEMS:
@@ -492,6 +494,7 @@ def t_bench_rade():
     res = {it: (re.search(re.escape(it) + r"[^:]*: \d+ calls, avg (\d+) cyc", log) or [None, None])[1] for it in BENCH_ITEMS}
     res.update({ch: (re.search(r"= " + re.escape(ch) + r"[^:]*: (?:INCOMPLETE )?([\d.]+) %", log) or [None, None])[1] for ch in BENCH_CHAINS})
     res.update({"stack " + g[1]: g[2] for g in re.finditer(r"bench: ([^:]+): \d+ calls.*?, stack (\d+)", log)})
+    res.update({"setup " + g[1]: g[2] for g in re.finditer(r"bench: ([^:]+): avg \d+ cycles, max \d+, set-up (\d+) cycles", log)})
     return dict(passed=not bad, bad=bad, bench=res, svc_stack=stk)
 
 

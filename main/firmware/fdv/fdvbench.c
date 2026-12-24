@@ -29,7 +29,7 @@ static struct {
     uint8_t  state, item, int8;
     uint32_t n, k;
     uint64_t sum[RADEB_NITEMS];
-    uint32_t max[RADEB_NITEMS], calls[RADEB_NITEMS], need[RADEB_NITEMS], used[RADEB_NITEMS], chk[RADEB_NITEMS], rate[RADEB_NITEMS], stk[RADEB_NITEMS];
+    uint32_t max[RADEB_NITEMS], calls[RADEB_NITEMS], need[RADEB_NITEMS], used[RADEB_NITEMS], chk[RADEB_NITEMS], rate[RADEB_NITEMS], stk[RADEB_NITEMS], setup[RADEB_NITEMS];
     int8_t   rc[RADEB_NITEMS];                          /* 0 measured, -1 does not fit, -2 failed, 1 not run */
     char     why[64];
 } B;
@@ -114,7 +114,9 @@ void fdvb_poll(void)
         return;
     case B_OPEN: {
         uintptr_t a0 = ((uintptr_t)__dg_arena_start + 63u) & ~(uintptr_t)63u;
+        uint32_t t0 = api_cycles();
         int rc = X->open(B.item, B.int8, (void *)a0, (uint32_t)((uintptr_t)__dg_arena_end - a0), &B.need[B.item]);
+        B.setup[B.item] = api_cycles() - t0;              /* (one pass: weights filled, state set up - must stay far below the watchdog's 80 ms) */
         B.rc[B.item] = (int8_t)rc;
         if (rc) { log_printf("fdv bench: %s: %s (needs %u K)", X->name(B.item), rc == -1 ? "does not fit" : "set-up failed", B.need[B.item] / 1024u); goto next; }
         B.used[B.item] = B.need[B.item]; B.rc[B.item] = 1; B.k = 0; B.state = B_WARM;
@@ -127,7 +129,7 @@ void fdvb_poll(void)
         B.sum[B.item] += dt; B.calls[B.item]++; if (dt > B.max[B.item]) B.max[B.item] = dt;
         if (++B.k < B.n) return;
         B.rc[B.item] = 0; B.chk[B.item] = X->check(); B.stk[B.item] = X->stack_used();
-        log_printf("fdv bench: %s: avg %u cycles, max %u", X->name(B.item), avg(B.item), B.max[B.item]);
+        log_printf("fdv bench: %s: avg %u cycles, max %u, set-up %u cycles", X->name(B.item), avg(B.item), B.max[B.item], B.setup[B.item]);
     next:
         if (++B.item < RADEB_NITEMS) { B.state = B_OPEN; return; }
         B.state = B_DONE; snprintf_(B.why, sizeof B.why, "done");

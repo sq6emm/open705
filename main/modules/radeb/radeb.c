@@ -59,7 +59,12 @@ static const WeightArray *weights(const struct rade_shape *s, int n, int int8)
         uint8_t *d;
         if (int8 && s[i].debug_float) continue;
         if (!(d = take((uint32_t)s[i].bytes))) return 0;
-        if (s[i].type == WEIGHT_TYPE_int8) for (int j = 0; j < s[i].bytes; j++) d[j] = (uint8_t)((int)(rnd() >> 25) - 64);
+        if (s[i].type == WEIGHT_TYPE_int8) {                        /* (a word at a time: the set-up of 1.4 MB must stay well inside one
+                                                                       main-loop pass, the watchdog allows 80 ms; values 0..63 a byte) */
+            uint32_t *q = (uint32_t *)d; int j;
+            for (j = 0; j < s[i].bytes / 4; j++) q[j] = rnd() & 0x3F3F3F3Fu;
+            for (j *= 4; j < s[i].bytes; j++) d[j] = (uint8_t)(rnd() & 0x3Fu);
+        }
         else if (s[i].type == WEIGHT_TYPE_float) {
             size_t L = strlen(s[i].name);
             float *f = (float *)d, a = L > 6 && !strcmp(s[i].name + L - 6, "_scale") ? 0.002f : 0.05f;
