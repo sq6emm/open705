@@ -182,26 +182,38 @@ static int h_stream_open(struct cmd *c)
     if (s->kind == O705_STREAM_TX_AUDIO) { int txa_open(const struct o705_stream_open *o); return txa_open(s); }   /* 20261218 (API 0.9 addition): rtcore/txa.c */
     return rx_running() ? O705_ENOTIMPL : O705_ESTATE;
 }
-static int h_settings_get(struct cmd *c)
+int rt_setting_get(struct o705_setting *sp)            /* 20261223v04: SETTINGS_GET without the port (CI-V 1A 05 reads too): sp->kv "key" -> "key=value" */
 {
     struct o705_setting s;
-    const struct o705_setting *q = (const void *)c->p;
+    struct o705_setting *q = sp;
     int r;
     for (int i = 0; i < O705_SETTING_MAX; i++) s.kv[i] = q->kv[i];
     if (s.kv[O705_SETTING_MAX - 1]) return O705_EINVAL;                             /* not NUL terminated */
-    if (tx_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }
-    if (rx_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }   /* v21: rxeq */
-    if (vfo_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK; }  /* 0.9: "vfo" (read only) */
+    if (tx_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { *sp = s; return O705_OK; }
+    if (rx_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { *sp = s; return O705_OK; }   /* v21: rxeq */
+    if (vfo_setting(s.kv, 0, s.kv, O705_SETTING_MAX) > 0) { *sp = s; return O705_OK; }  /* 0.9: "vfo" (read only) */
+    if (civ_cfg_get(s.kv, O705_SETTING_MAX)) { *sp = s; return O705_OK; }        /* 20261223v04: civaddr / civtrv / civecho / btecho / civxvrf (civ.c, the live values) */
     if (wlancfg_get(s.kv, O705_SETTING_MAX) || btcfg_get(s.kv, O705_SETTING_MAX) || utc_cfg_get(s.kv, O705_SETTING_MAX) || spot_cfg_get(s.kv, O705_SETTING_MAX)) {     /* (20261218: timestat .., spotstat) M4: wlanpass / btpin masked "***", wlanstat / btstat live */
-        s.kv[O705_SETTING_MAX - 1] = 0; put(c->port, O705_EV_SETTING, &s, sizeof s); return O705_OK;
+        s.kv[O705_SETTING_MAX - 1] = 0; *sp = s; return O705_OK;
     }
     r = eepcfg_get(&s);
+    if (r == O705_OK) *sp = s;
+    return r;
+}
+static int h_settings_get(struct cmd *c)
+{
+    struct o705_setting s; int r;
+    memcpy(&s, c->p, sizeof s);
+    r = rt_setting_get(&s);
     if (r == O705_OK) put(c->port, O705_EV_SETTING, &s, sizeof s);
     return r;
 }
-static int h_settings_put(struct cmd *c)
+int rt_setting_put(const char *kv, int *detail)        /* 20261223v04: SETTINGS_PUT without the port (CI-V 1A 05 writes too); kv = O705_SETTING_MAX bytes */
 {
-    const struct o705_setting *q = (const void *)c->p;
+    const struct o705_setting *q = (const void *)kv;
+    int cv = q->kv[O705_SETTING_MAX - 1] ? 0 : civ_cfg_check(q->kv);               /* 20261223v04: the CI-V keys (stored, civ.c) */
+    if (cv < 0) return -cv;
+    if (cv) { int r0 = eepcfg_put(q->kv, detail); civ_cfg_load(); return r0; }
     char tb[8]; int t = q->kv[O705_SETTING_MAX - 1] ? 0 : tx_setting(q->kv, 1, tb, sizeof tb);      /* M2: txenable / txtimeout (RT-core, RAM only) */
     if (t) return t > 0 ? O705_OK : -t;
     t = q->kv[O705_SETTING_MAX - 1] ? 0 : rx_setting(q->kv, 1, tb, sizeof tb);       /* v21: rxeq (RT-core, RAM only; the application stores eqrx*) */
@@ -210,10 +222,10 @@ static int h_settings_put(struct cmd *c)
     if (t) return t > 0 ? O705_OK : -t;
     int sd = q->kv[O705_SETTING_MAX - 1] ? 0 : tx_send_check(q->kv);               /* 20261218v29: sendout / sendin / txdelayhf .. txdelay430 (stored) */
     if (sd < 0) return -sd;
-    if (sd) { int r0 = eepcfg_put(q->kv, &c->detail); tx_send_load(); return r0; }
+    if (sd) { int r0 = eepcfg_put(q->kv, detail); tx_send_load(); return r0; }
     int mg = q->kv[O705_SETTING_MAX - 1] ? 0 : tx_mic_check(q->kv);                /* 20261219v15: micssb .. micbtfm, the MIC gain slots (stored) */
     if (mg < 0) return -mg;
-    if (mg) { int r0 = eepcfg_put(q->kv, &c->detail); tx_mic_load(); return r0; }
+    if (mg) { int r0 = eepcfg_put(q->kv, detail); tx_mic_load(); return r0; }
     int net = wlancfg_check(q->kv), bt = net ? 0 : btcfg_check(q->kv);             /* M4: MENU > WLAN / Bluetooth keys (checked first) */
     if (net < 0) return -net;
     if (net == 2) return wlansvc_scan_start();          /* 20261216v04: wlanscan=1 - an action, not stored */
@@ -228,7 +240,7 @@ static int h_settings_put(struct cmd *c)
     if (rb < 0) return -rb;
     char nk[O705_SETTING_MAX];
     if (sp) { memcpy(nk, q->kv, sizeof nk); spot_cfg_norm(nk); }  /* (stored as used: the call in capitals, the locator AA00aa) */
-    int r = eepcfg_put(sp ? nk : q->kv, &c->detail);
+    int r = eepcfg_put(sp ? nk : q->kv, detail);
     if (tm) utc_cfg_load();
     if (sp) spot_cfg_load();
     if (rb) rbn_cfg_load();
@@ -238,6 +250,7 @@ static int h_settings_put(struct cmd *c)
     if (r == O705_OK && q->kv[0] == 'd' && q->kv[1] == 'i' && q->kv[2] == 'a' && q->kv[3] == 'l' && q->kv[4] == 'd' && q->kv[5] == 'i' && q->kv[6] == 'v' && q->kv[7] == '=') input_dialdiv_set(q->kv[8] - '0');   /* the RT-core's key: the main dial */
     return r;
 }
+static int h_settings_put(struct cmd *c) { return rt_setting_put((const char *)c->p, &c->detail); }
 static int h_notimpl(struct cmd *c) { (void)c; return O705_ENOTIMPL; }
 static int h_power_off(struct cmd *c)
 {

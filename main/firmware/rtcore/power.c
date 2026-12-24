@@ -587,6 +587,7 @@ void power_poll(void)
 }
 
 /* ---------------------------------------------------------------- console `charger`, status line */
+int pw_on_pack(void) { return !P.dc && !P.vbus && P.bat_type != BAT_NONE; }
 int pw_describe(char *o, int cap)
 {
     char hb[48]; int n;

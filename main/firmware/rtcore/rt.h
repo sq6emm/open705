@@ -79,6 +79,11 @@ int  rtcore_boot_event(void);               /* EV_BOOT: once the card and the se
 void rt_fault_take(void);                   /* previous start's fault record -> EV_FAULT, record cleared */
 int  rt_event(uint16_t type, const void *payload, uint16_t n);     /* to the application's event ring; 0 = ring full (counted) */
 int  rt_app_event(uint16_t type, const void *payload, uint16_t n); /* 20261219v15: to the application only (not to the external sessions) */
+int  rt_setting_get(struct o705_setting *s);  /* 20261223v04: SETTINGS_GET without a port (s->kv "key" -> "key=value"): an O705_* status */
+int  rt_setting_put(const char *kv, int *detail);   /* 20261223v04: SETTINGS_PUT without a port (kv: O705_SETTING_MAX bytes): an O705_* status */
+int  civ_cfg_check(const char *kv);         /* 20261223v04 (civ.c): 1 = a CI-V key with a valid value, -O705_ERANGE bad, 0 not one */
+void civ_cfg_load(void);                    /* the CI-V keys from the store (start, after a put) */
+int  civ_cfg_get(char *kv, int cap);        /* "key" -> "key=value" of a CI-V key (the live value): 1 = taken */
 const char *rt_version(void);               /* "fw <YYYYMMDDvNN> <id>" */
 extern uint32_t rt_cmds, rt_bad, rt_acks, rt_ev_drops;
 
@@ -162,6 +167,7 @@ void power_poll(void);                      /* main loop: sub-CPU analog report 
 void state_flush(void);                  /* 20261221v85: a transmission given back, the application's state put, every change not yet committed
                                          * written (bounded 1 s): before power-off AND before every reset of our own (console reboot / bootmenu, REBOOT_BL) */
 void power_off(const char *why);           /* v08: deep standby, wake by the POWER key; the charger left inhibited first; never returns */
+int  pw_on_pack(void);                      /* 20261223v04 (CI-V 1A 0B): 1 = running on the battery pack alone (no DC jack, no USB supply) */
 int  pw_describe(char *o, int cap);         /* the console's `charger` lines ('\n' separated) */
 int  pw_console(const char *arg, char *o, int cap);     /* `charger [status] | events | on | off | tick <min>` */
 extern uint32_t pw_cycles, pw_poll_us_max;

@@ -43,7 +43,7 @@ enum { EXT_P_NONE = 0, EXT_P_CIV, EXT_P_API, EXT_P_REFUSED };
 
 /* ---- the CI-V engine's state of one session (civ.c; here only so that struct ext_sess has a fixed size) */
 struct civ_st {
-    uint8_t  f[48];                             /* the frame being received (FE FE .. FD) */
+    uint8_t  f[64];                             /* the frame being received (FE FE .. FD) */
     uint8_t  n;                                 /* bytes in f */
     uint8_t  ptt_want;                          /* 1 = 1C 00 01 taken and not yet 1C 00 00 / dropped */
     uint8_t  rfpwr;                             /* 14 0A: 0..255 (RAM, default 26 = 10 %) */
@@ -51,6 +51,16 @@ struct civ_st {
     uint32_t t_hb;                              /* last TX_HEARTBEAT sent (ms) */
     uint32_t t_abort;                           /* != 0: TX_ABORT due at this time (200 ms after 1C 00 00) */
     uint32_t frames, bad, fa;                   /* counters (`ext status`, tests) */
+    /* 20261223v04: CI-V transceive (00 / 01 sent on a change, civ_cfg.trv): the last frequency / mode reported, a quiet window after
+     * this session's own change (its own command is never echoed back as a transceive frame) */
+    uint64_t tv_hz;
+    uint8_t  tv_mode, tv_fil, tv_ok;
+    int8_t   tv_act;                            /* the TRV band seen at the last pass (-1 none): a change holds the report until the dial moved (1 s at most) */
+    uint32_t tv_hold_hz, t_hold;                /* the dial when the TRV band changed; the hold's end (0 = none) */
+    uint32_t t_quiet;                           /* != 0: changes until this time are this session's own (no transceive frame) */
+    uint32_t tv_sent;                           /* transceive frames sent (tests, `ext status`) */
+    uint32_t dg_seq;                            /* 20261223v04 (civdgpush): the last decode line pushed to this session */
+    uint8_t  dg_on;                             /* 1 = dg_seq is set (push on since then) */
 };
 
 /* ---- one session (extport.c owns the table; a transport keeps only the pointer ext_open gave) */
@@ -111,8 +121,14 @@ uint16_t ext_last_detail(void);                                 /* detail of the
 int  ext_describe(char *o, int cap);                            /* `ext status` lines ('\n' separated) */
 int  ext_console(const char *arg, char *o, int cap);            /* `ext ...` */
 
-/* ---- civ.c: the CI-V engine (address A4; any controller address; no echo; transceive off) */
-#define CIV_ADDR 0xA4u
+/* ---- civ.c: the CI-V engine (address civaddr, default A4; any controller address; echo back civecho / btecho; transceive civtrv;
+ *      the open705 extension 7F: identify, TRV, decodes - docs/CIV.md) */
+#define CIV_ADDR 0xA4u                          /* the default (stock SET > Connectors > CI-V > CI-V Address); the live one: civ_cfg.addr */
+/* 20261223v04: the CI-V keys (settings store, MENU > System / Bluetooth / Transverters): civaddr 1..223 (default 164 = A4h), civtrv 0 / 1
+ * (transceive, default 1 = stock ON), civecho 0 / 1 (USB echo back, default 0), btecho 0 / 1 (Bluetooth SPP echo back, default 0), civxvrf
+ * 0 / 1 (the frequency CI-V reports on an active TRV band: 0 IF = the radio dial, default; 1 RF = the transverter frequency) */
+struct civ_cfg { uint8_t addr, trv, echo, btecho, xvrf, dgpush; };   /* (dgpush: civdgpush 0 / 1, default 0 - new decode lines sent unsolicited) */
+extern struct civ_cfg civ_cfg;
 void civ_start(struct ext_sess *s);                             /* a CI-V session begins (defaults) */
 void civ_rx(struct ext_sess *s, const uint8_t *b, int n);       /* bytes of the session */
 void civ_poll(struct ext_sess *s);                              /* every pass: the PTT heartbeat (150 ms), the delayed TX_ABORT */

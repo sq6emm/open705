@@ -19,12 +19,15 @@
  * min(MENU > RF power, limit_mw / 100) - the IC-705's power setting is % of 10 W (1 % = 100 mW nominal, the calibration's curve;
  * on the battery's 5 W the real power is lower still, never higher). A limit of 0 = TX inhibited (a new profile's default); below
  * XVTR_MIN_MW (100 mW = 1 %, the lowest step) = refused too: the radio cannot go lower. The TX delay goes to the RT-core as txdelayx
- * (0 or 10..500 ms, live; 0 when no TRV band is active). Limits: a transmission keyed by the RT-core itself (CI-V / USB PTT of a PC
- * program) uses the RT-core's own power setting, not this cap; CI-V reports the radio's own (IF) frequency.
+ * (0 or 10..500 ms, live; 0 when no TRV band is active). A transmission keyed by the RT-core itself (CI-V / USB / BT / WLAN PTT of a PC
+ * program) is capped too: the RT-core applies txcapx (sent here with the band) at EVERY key-up, limit 0 = txcapx=block = refused
+ * (fw-civ ptt_xvtr_cap / trv_ptt). CI-V reports the radio's own (IF) frequency by default, the RF with MENU > Transverters > CI-V
+ * frequency = RF (key civxvrf); the CI-V extension 7F reads / writes the profiles and picks the band (app_civ_xv_* below, docs/CIV.md).
  *
  * Persistence: xvtr_active() / xvtr_activate() are the hooks for the radio state persistence (rstate, another change): store
  * xvtr_active() with the state, call xvtr_activate(p) after the profiles are loaded at start. */
 #include "ui.h"
+#include "civhook.h"                       /* 20261223v04: the CI-V extension 7F (api/civhook.h) */
 
 int xvtr_act = -1, xvtr_txd_sent = -1;
 static struct rad_vfo reg[4];              /* the TRV bands' registers (hz = the IF dial; 0 = never used) */
@@ -156,3 +159,53 @@ int xvtr_tx_pct(int pct)
     cap = ui_xv[xvtr_act].pwr_mw / 100;     /* (% of 10 W: 1 % = 100 mW, rounded down - never above the limit) */
     return pct < cap ? pct : cap;
 }
+
+/* 20261223v04 (api/civhook.h): the transverter profiles and bands for the CI-V extension 7F (docs/CIV.md). A field is checked as MENU >
+ * Transverters checks it (menu.c int_info / set_edit_ok: IF 0..470000 kHz, RF 0..300000000 kHz, IF != RF, LO error -99999..99999 Hz,
+ * TX delay 0 or 10..500 ms, power limit 0..10000 mW, the name's characters), then the active band follows (xvtr_sync) and the profile is
+ * stored like a MENU change (set_put_key). A band is picked / left as with the BAND sheet (rad_band_pick: the register of the band left
+ * is kept; leaving = the radio's own band stack). */
+int app_civ_xv_get(int p, struct civ_xv *o)
+{
+    if (p < 0 || p > 3) return -1;
+    memset(o, 0, sizeof *o);
+    memcpy(o->name, ui_xv[p].name, sizeof o->name); o->name[sizeof o->name - 1] = 0;
+    o->if_khz = ui_xv[p].if_khz; o->rf_khz = ui_xv[p].rf_khz; o->lo_err_hz = ui_xv[p].lo_err_hz;
+    o->txdelay_ms = ui_xv[p].txdelay_ms; o->pwr_mw = ui_xv[p].pwr_mw; o->valid = (uint8_t)xvtr_ok(p);
+    return 0;
+}
+int app_civ_xv_set(int p, int field, const struct civ_xv *v)
+{
+    static const char ok_ch[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-/.";   /* (menu.c cs_xvtr) */
+    struct xvtr *x;
+    char key[6] = "xvtr1";
+    if (p < 0 || p > 3) return -1;
+    x = &ui_xv[p];
+    switch (field) {
+    case CIV_XF_NAME:
+        for (int i = 0; v->name[i]; i++) { int f = 0; for (const char *c = ok_ch; *c; c++) if (*c == v->name[i]) f = 1; if (!f) return -1; }
+        snprintf_(x->name, sizeof x->name, "%s", v->name); break;
+    case CIV_XF_IF: if (v->if_khz > 470000u || (v->if_khz && v->if_khz == x->rf_khz)) return -1; x->if_khz = v->if_khz; break;
+    case CIV_XF_RF: if (v->rf_khz > 300000000u || (v->rf_khz && v->rf_khz == x->if_khz)) return -1; x->rf_khz = v->rf_khz; break;
+    case CIV_XF_LOERR: if (v->lo_err_hz < -99999 || v->lo_err_hz > 99999) return -1; x->lo_err_hz = v->lo_err_hz; break;
+    case CIV_XF_TXD: if (v->txdelay_ms > 500u || (v->txdelay_ms && v->txdelay_ms < 10u)) return -1; x->txdelay_ms = v->txdelay_ms; break;
+    case CIV_XF_PWR: if (v->pwr_mw > 10000u) return -1; x->pwr_mw = v->pwr_mw; break;
+    default: return -1;
+    }
+    xvtr_sync();
+    key[4] = (char)('1' + p); set_put_key(key);
+    log_printf("xvtr: CI-V: profile %d field %d set", p + 1, field);
+    rad_ui_mark();
+    return 0;
+}
+int app_civ_xv_active(void) { return xvtr_act; }
+int app_civ_xv_activate(int p)
+{
+    if (p >= 0) { if (!xvtr_ok(p) || !rad_on) return -1; rad_band_pick(XVTR_BAND0 + p); return xvtr_act == p ? 0 : -1; }
+    if (xvtr_act < 0) return 0;
+    if (!rad_on) return -1;
+    rad_band_pick(rad_band);                /* (the radio's own band last used: its register) */
+    return xvtr_act < 0 ? 0 : -1;
+}
+int64_t app_civ_xv_offset(void) { return xvtr_act >= 0 ? xvtr_offset_hz(xvtr_act) : 0; }
+int app_civ_xv_rf_to_if(uint64_t rf, uint32_t *if_hz) { return xvtr_rf_to_if(rf, if_hz); }

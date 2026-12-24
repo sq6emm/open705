@@ -181,6 +181,7 @@ struct xvtr { char name[10]; uint32_t if_khz, rf_khz; int32_t lo_err_hz; uint16_
 extern struct xvtr ui_xv[4];
 extern int ui_xv_cur;
 void set_xvtr_reset(void);
+void set_put_key(const char *k);            /* 20261223v04: one managed key to the store (SETTINGS_PUT of its line, menu.c) */
 int  set_xvtr_parse(int n, const char *v);  /* the stored line (either format); 0 ok */
 /* touch log (m_touchlog.c): `touch log on|off`, raw x / y / pen (+ z1 z2 if IC41 answers ADS7846 0xB0 / 0xC0) at 25 Hz */
 void m_touch_cmd(char *arg);

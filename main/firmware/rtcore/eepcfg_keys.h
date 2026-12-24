@@ -40,7 +40,8 @@
     K("txmicslot", "Tm") K("micssb", "M1") K("micam", "M2") K("micfm", "M3") K("micbtssb", "M4") K("micbtam", "M5") K("micbtfm", "M6") \
     K("rbnfeed", "Rf") K("rbnport", "Rn") K("rstate", "Rs") K("eeporig", "Eo") K("cfgver", "Cf") \
     K("apo", "Ap") K("bltimer", "Bb")                          /* 20261222v94: auto power off (min), backlight timer (s) */ \
-    K("meterpeak", "Mk")                                       /* 20261222v96: the METER screen's peak-hold ghost needle */
+    K("meterpeak", "Mk")                                       /* 20261222v96: the METER screen's peak-hold ghost needle */\
+    K("civaddr", "Va") K("civtrv", "Vt") K("civecho", "Ve") K("btecho", "Vb") K("civxvrf", "Vx") K("civdgpush", "Vp")   /* 20261223v04: CI-V address, transceive, USB / BT echo back, the frequency on a TRV band (rtcore/civ.c) */
 
 /* the built-in default of a key whose absence is the same as this value (see 2. above). The rows are the application's own defaults
  * (blank store, menu.c set_commit): test fw-state `compact_defaults`.

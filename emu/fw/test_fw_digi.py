@@ -1399,7 +1399,10 @@ def civ_usb(s):
 def civ_drain(s, a1, t):
     """pump the USB host for t s of virtual time: every frame the radio sent (FE FE .. FD) -> list of bytes"""
     t_end = s.m.t() + t
-    s.h.pump(lambda: s.m.t() >= t_end, insns=4_000_000_000, chunk=2000)
+    def c():
+        while a1.poll_in(): pass                                            # (the host takes the IN data while it runs)
+        return s.m.t() >= t_end
+    s.h.pump(c, insns=4_000_000_000, chunk=2000)
     while a1.poll_in(): pass
     raw = bytes(a1.rxbuf); a1.rxbuf.clear()
     return [f + b"\xfd" for f in raw.split(b"\xfd") if f.startswith(b"\xfe\xfe")]
@@ -1421,13 +1424,14 @@ def line_of(f):
 
 @test
 def t_civ_decodes():
-    """FT8 decodes (fixtures ft8a + ft8b, 2 periods, dial 14.074 MHz) read over CI-V: civdgpush=1 -> every new line arrives unsolicited as
+    """FT8 decodes (fixtures ft8a + ft8b, 2 periods, dial 14.074 MHz) read over CI-V (the stream stops while the host reads: 7F 10 state 03
+    running or 01 waiting for IQ): civdgpush=1 -> every new line arrives unsolicited as
     FE FE 00 A4 7F 11 01 ... FD (to address 00); 7F 10 = running FT8, newest = the line count, oldest 1; 7F 11 00000000 16 = one frame per
     line in seq order (1..N) + the end frame 7F 11 00 <count> <newest> <oldest>: text, SNR, dt, audio frequency, RF = dial + audio and the
     period's hhmmss exactly as the image's own =DIGI lines; 7F 11 <N-1> 01 = the last line only"""
     import test_fw_civ as TC
     s, st, bad = setup(1, 0, ("ft8a", "ft8b"), pre_s=3.0)
-    s.m.call("dg_servo", 0); s.m.call("dg_set_dial", 14074000)
+    s.m.call("dg_servo", 0); s.m.call("dg_set_dial", 14074000, 0)            # (uint64: r0 = low, r1 = high word)
     a1 = civ_usb(s); p = F.Port(s)
     ok(p.call(F.SETTINGS_PUT, F.setting("civdgpush=1"))[0] == F.OK, "civdgpush=1", bad)
     a1.write(TC.civ(0x7F, 0x10)); civ_drain(s, a1, 0.2)                     # (the CI-V session; the push starts from the newest line now)
@@ -1442,6 +1446,7 @@ def t_civ_decodes():
     a1.write(TC.civ(0x7F, 0x10)); fr = civ_drain(s, a1, 0.3)
     n = len(seen)
     want = TC.ans(0x7F, 0x10, 0x03, 0x01, 0x00, *TC.bcdbe(n, 4), *TC.bcdbe(1, 4), *TC.bcdbe(n, 1))
+    if fr and len(fr[0]) > 7 and fr[0][6] == 0x01: want = want[:6] + b"\x01" + want[7:]        # (state 01 = waiting for IQ: the rig stops the stream while the host reads)
     ok(len(fr) == 1 and fr[0][:len(want) - 1] == want[:-1] and fr[0][-9:-1] == b"ft8     ", "7F 10 %s want %s.. ft8" % ([f.hex() for f in fr], want[:-1].hex()), bad)
     got = []
     since = 0
@@ -1470,7 +1475,7 @@ def t_civ_spots():
     FD + the end frame 7F 12 00 01 <newest 1> <oldest 1>; RF within 150 Hz of 7025.8 kHz, WPM 15..30"""
     import test_fw_civ as TC
     s, st, bad = setup(7, 0, ("cw",), pre_s=0.5)
-    s.m.call("dg_set_dial", 7025000)
+    s.m.call("dg_set_dial", 7025000, 0)
     sig = [(800, 22, "CQ CQ DE DL1ABC DL1ABC K", 0.5, 60.0), (1300, 20, "SP9XYZ DE OK1AB OK1AB 599 TU", 1.0, 60.0)]
     st.pairs["cw"] = G.iq12(cw_rows_audio(seed=5, sig=sig))
     a1 = civ_usb(s)

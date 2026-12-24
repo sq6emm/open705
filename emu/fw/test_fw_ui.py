@@ -937,7 +937,7 @@ def t_xvtr_kbd():
         ok(x2 == dict(name="OLD", if_khz=144000, rf_khz=1296000, err=-150, txd=0, pwr=500), "the old 6-field line loaded as %r" % x2, bad)
         U.menu_key(s); U.tap(s, *U.MENU_TILE[6])
         r = U.rows(s)
-        ok(U.screen(s) == "GROUP" and r[0] == "MENU > Transverters (1/2)" and r[3] == "Radio IF (kHz) 0 kHz" and r[4] == "Transverter RF (kHz) 0 kHz",
+        ok(U.screen(s) == "GROUP" and r[0] == "MENU > Transverters (1/3)" and r[3] == "Radio IF (kHz) 0 kHz" and r[4] == "Transverter RF (kHz) 0 kHz",
            "Transverters rows %r" % r[:6], bad)
         # Radio IF: the keyboard on the digits page with the current value
         U.tap(s, *U.list_row(2))

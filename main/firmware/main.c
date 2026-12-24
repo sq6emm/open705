@@ -73,6 +73,7 @@ void fw_entry(uint32_t r0)
     eepcfg_init();
     wlancfg_load();                                     /* M4: MENU > WLAN / Bluetooth from the settings store (no card files) */
     btcfg_load();
+    civ_cfg_load();                                     /* 20261223v04: the CI-V keys civaddr / civtrv / civecho / btecho / civxvrf (rtcore/civ.c) */
     { extern void utc_cfg_load(void); utc_cfg_load(); }   /* 20261218: MENU > Time (timesrc / gpson / ntpsrv) */
     { extern void spot_cfg_load(void); spot_cfg_load(); } /* 20261218: MENU > Spots (mycall / mygrid / pskrep / wsprnet) */
     tx_send_load();                                     /* 20261218v29: MENU > Receiver SEND output / input / TX delay (rtcore/tx.c) */
