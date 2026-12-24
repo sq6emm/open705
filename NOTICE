@@ -61,6 +61,19 @@ Third-party code in this repository, under its own licence:
 - main/codec2/port/glibc/
                                  sinf, cosf, exp10f, log10f, atan2f, atanf, acosf from the GNU C Library 2.36
                                  (sysdeps/ieee754/flt-32) - LGPL-2.1-or-later (main/codec2/port/glibc/COPYING.LIB).
+- main/rade/rade_c/
+                                 rade_c (FreeDV RADE), github.com/freedv/rade_c commit 9d7a950dd6139d3a054a57a98aa19fae52471f6c,
+                                 Copyright (c) 2026 Peter B Marks; rade_dec.c / rade_enc.c / rade_core.h Copyright (c) 2022 Amazon
+                                 - BSD-2-Clause / BSD-style (main/rade/rade_c/LICENSE and the file headers). Part of it, unchanged
+                                 (provenance: main/rade/PROVENANCE.md); in the firmware's module RADEB (the RADE benchmark).
+- main/rade/opus/
+                                 Opus 1.6.1 (opus-codec.org), Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin,
+                                 Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla,
+                                 Amazon - BSD-3-Clause (main/rade/opus/COPYING). The FARGAN / LPCNet vocoder parts, one change
+                                 (main/rade/PROVENANCE.md); in module RADEB.
+- main/rade/gen/
+                                 weight-array shapes and init functions taken from the generated model data files of rade_c and
+                                 Opus 1.6.1 (no weights) - BSD-2-Clause / BSD-3-Clause as their sources.
 - main/fonts/nunito/
                                  Nunito, Copyright 2014 The Nunito Project Authors - SIL Open Font License 1.1
                                  (main/fonts/nunito/OFL.txt). Rasterized glyphs of it are in the product firmware
