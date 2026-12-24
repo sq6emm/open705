@@ -89,11 +89,15 @@ static void start(struct cw_keyer *k, int el, uint32_t t0)
     k->latch[0] = k->latch[1] = 0;
     k->marks++; if (el == CW_DOT) k->dots++; else k->dashes++;
 }
+static int promised(struct cw_keyer *k, int el)         /* ultimatic: this type is already in the queue */
+{
+    return (k->nmem > 0 && k->mem[0] == el) || (k->nmem > 1 && k->mem[1] == el);
+}
 static void watch(struct cw_keyer *k, const int p[2])  /* the element period: latch the element that comes next */
 {
     if (k->c.mode == CW_ULTIMATIC) {                    /* ultimatic: a closing paddle promises its element, one promise per type (Kaye's two memories) */
-        if (p[CW_DOT] && !k->prev[CW_DOT] && !(k->nmem && k->mem[k->nmem - 1] == CW_DOT)) k->mem[k->nmem++] = CW_DOT;
-        if (p[CW_DASH] && !k->prev[CW_DASH] && !(k->nmem && k->mem[k->nmem - 1] == CW_DASH)) k->mem[k->nmem++] = CW_DASH;
+        if (p[CW_DOT] && !k->prev[CW_DOT] && !promised(k, CW_DOT)) k->mem[k->nmem++] = CW_DOT;
+        if (p[CW_DASH] && !k->prev[CW_DASH] && !promised(k, CW_DASH)) k->mem[k->nmem++] = CW_DASH;
         return;
     }
     int o = !k->el, mem = o == CW_DOT ? k->c.dot_mem : k->c.dash_mem;

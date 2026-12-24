@@ -268,6 +268,14 @@ static void t_ultimatic(void)
     run(&c, e4, 3, 17 * u, 1000); pattern(p, sizeof p, u);                    /* both held: the last one touched keeps sending */
     CHECK(strcmp(p, ".----") == 0, "both held: %s, want .----", p);
 
+    /* three contacts inside one element: dot, dash, dot promise only two elements */
+    struct cw_cfg c10 = cfg(CW_ULTIMATIC, 10);
+    uint32_t u10 = 120000, d10 = c10.debounce_ms * 1000u;
+    struct ev e6[] = { { 0, 0, 1 }, { d10 + u10, 1, 1 }, { d10 + 3 * u10 / 2, 0, 1 }, { d10 + 2 * u10, 1, 1 }, { d10 + 5 * u10 / 2, 1, 0 },
+                       { d10 + 11 * u10 / 4, 1, 1 }, { d10 + 23 * u10 / 8, 0, 1 }, { d10 + 47 * u10 / 16, 1, 1 }, { d10 + 12 * u10, 0, 0 } };
+    run(&c10, e6, 9, 16 * u10, 1000); pattern(p, sizeof p, u10);
+    CHECK(strcmp(p, "-.--") == 0, "three contacts in one element: %s, want -.--", p);
+
     c.dot_mem = c.dash_mem = 0;                                               /* the memories are the mode, not a setting */
     run(&c, e2, 4, 12 * u, 1000); pattern(p, sizeof p, u);
     CHECK(strcmp(p, "-.-") == 0, "memory switches off: %s, want -.-", p);

@@ -805,7 +805,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_XTXD: if (v) snprintf_(o, cap, "%d ms", v); else snprintf_(o, cap, "0 (off)"); return;
     case I_XPWR: if (v) snprintf_(o, cap, "%d mW", v); else snprintf_(o, cap, "0 (TX inhibited)"); return;
     case I_AFSTART: snprintf_(o, cap, "%d", v); return;
-    case I_CWMODE: { static const char *const m[5] = { "straight", "bug", "iambic A", "iambic B", "ultimatic" }; snprintf_(o, cap, "%s", m[v < 5 ? v : 3]); } return;
+    case I_CWMODE: { static const char *const m[5] = { "straight", "bug", "iambic A", "iambic B", "ultimatic" }; snprintf_(o, cap, "%s", m[(unsigned)v < 5 ? v : 3]); } return;
     case I_CWWPM: snprintf_(o, cap, "%d wpm", v); return;
     case I_3DROWS: snprintf_(o, cap, "%d lines", v_rows3d[v >= 0 && v < N(v_rows3d) ? v : 2]); return;
     case I_3DDEPTH: case I_3DAMP: snprintf_(o, cap, "%d %%", id == I_3DDEPTH ? v_depth3d[v & 3] : v_amp3d[v & 3]); return;
