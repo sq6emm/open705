@@ -428,6 +428,73 @@ def t_ui():
     return dict(passed=not bad, bad=bad, rows=r0)
 
 
+BENCH_ITEMS = ("FARGAN synthesis", "RADE V1 decoder", "RADE V1 modem RX in sync", "RADE V1 acquisition", "RADE V2 decoder",
+               "LPCNet analysis", "RADE V1 encoder", "RADE V1 OFDM modulator", "RADE V2 encoder")
+BENCH_CHAINS = ("RADE V1 RX in sync", "RADE V1 RX searching", "RADE V2 RX in sync", "RADE V1 TX", "RADE V2 TX")
+
+
+def bench_wait(s, limit):
+    t_end = s.m.t() + limit
+    while s.m.t() < t_end:
+        if "fdv bench: = RADE V2 TX" in s.ram_log()[-6000:] or "fdv bench: stopped" in s.ram_log()[-3000:]: return True
+        s.run_for(0.1)
+    return False
+
+
+@test
+def t_bench_rade():
+    """`fdv bench rade 3` (docs/FREEDV_RADE.md "Benchmark on the radio"): module RADEB loads, every item of the RADE chains runs on its
+    real code with real-shaped int8 weights in the decoder arena, timed with the cycle counter; the report has all nine items and the
+    five chains; the main loop keeps running (no fault, no watchdog). The figures at the rig's 2 cycles an instruction agree with the
+    instruction counts of the A9 harness (tools/rade/arm, docs/FREEDV_RADE.md): FARGAN 2.26 M instructions a frame -> 4.5 M cycles."""
+    s = setup(); bad = []
+    from unicorn.arm_const import UC_ARM_REG_SP
+    STK_LO, STK_TOP = 0x209F0000, 0x209FB000           # main/firmware/link.ld: the SVC stack, 44 KiB (the main loop runs on it)
+    fdv(s, "")
+
+    fill_to = STK_LO + 24 * 1024                       # (the bottom 24 KiB: deeper than the main loop ever goes - FreeDV 18-21 KB, docs/FREEDV.md)
+    s.m.uc.mem_write(STK_LO, b"\x5a\xa5\x5a\xa5" * ((fill_to - STK_LO) // 4))
+    r = fdv(s, "bench rade 3")
+    ok("RADE started" in r, "start: %r" % r[-300:], bad)
+    ok(bench_wait(s, 60.0), "the bench did not finish: %s" % s.ram_log()[-800:], bad)
+    raw = s.m.mem(STK_LO, fill_to - STK_LO)
+    low = next((i for i in range(0, len(raw), 4) if raw[i:i + 4] != b"\x5a\xa5\x5a\xa5"), len(raw))
+    stk = STK_TOP - (STK_LO + low)
+    ok(stk <= 40 * 1024, "SVC stack used %d of 45056 bytes during the bench (the module runs its calls on its own stack)" % stk, bad)
+    log = s.ram_log()
+    for g in re.finditer(r"bench: ([^:]+): \d+ calls.*?, stack (\d+)", log):
+        ok(int(g[2]) < 96 * 1024 - 8192, "%s: its own stack %s of 98304 bytes" % (g[1], g[2]), bad)
+    for it in BENCH_ITEMS:
+        g = re.search(re.escape(it) + r"[^:]*: (\d+) calls, avg (\d+) cyc", log)
+        ok(g is not None and int(g[1]) == 3 and int(g[2]) > 0, "item %s: %s" % (it, g.group(0) if g else "missing"), bad)
+    for ch in BENCH_CHAINS:
+        g = re.search(r"fdv bench: = " + re.escape(ch) + r"[^:]*: (INCOMPLETE )?(\d+)\.(\d) %", log)
+        ok(g is not None and not g[1], "chain %s: %s" % (ch, g.group(0) if g else "missing"), bad)
+    g = re.search(r"FARGAN synthesis[^:]*: \d+ calls, avg (\d+) cyc", log)
+    fg = int(g[1]) if g else 0
+    ok(3_400_000 <= fg <= 5_700_000, "FARGAN frame %d cycles at 2 cycles / insn, harness 2.26 M insn = 4.52 M cycles (+-25 %%)" % fg, bad)
+    g = re.search(r"fdv bench: = RADE V1 RX in sync[^:]*: (\d+)\.(\d) %", log)
+    v1 = int(g[1]) if g else 0
+    ok(120 <= v1 <= 300, "V1 RX in sync %d %% at 2 cycles / insn (harness: 202 %% with float weights and the port's byte memcpy)" % v1, bad)
+    ok("fault" not in log.lower().split("fdv bench: rade")[-1], "a fault during the bench: %s" % log[-600:], bad)
+    st = fdv(s, "bench")
+    ok("done" in st and "FAILED" not in st, "status %r" % st[-400:], bad)
+    ok(s.m.call("fdvb_running") == 0 and s.wdt_reset_at is None, "still running / watchdog", bad)
+    # exclusive with FreeDV: fdv_start stops a running bench; `fdv bench stop` stops it
+    fdv(s, "bench rade 50"); s.run_for(0.5)
+    ok(s.m.call("fdvb_running") == 1, "second bench not running", bad)
+    ok(s.m.call("fdv_start", 0) == 0 and s.m.call("fdvb_running") == 0 and s.m.call("fdv_running") == 1, "fdv_start did not stop the bench", bad)
+    s.m.call("fdv_stop")
+    fdv(s, "bench rade 50"); s.run_for(0.3)
+    r = fdv(s, "bench stop")
+    ok("stopped" in r and s.m.call("fdvb_running") == 0, "bench stop: %r" % r[-200:], bad)
+    tc.clean(s, bad); tb.common(s, bad)
+    res = {it: (re.search(re.escape(it) + r"[^:]*: \d+ calls, avg (\d+) cyc", log) or [None, None])[1] for it in BENCH_ITEMS}
+    res.update({ch: (re.search(r"= " + re.escape(ch) + r"[^:]*: (?:INCOMPLETE )?([\d.]+) %", log) or [None, None])[1] for ch in BENCH_CHAINS})
+    res.update({"stack " + g[1]: g[2] for g in re.finditer(r"bench: ([^:]+): \d+ calls.*?, stack (\d+)", log)})
+    return dict(passed=not bad, bad=bad, bench=res, svc_stack=stk)
+
+
 def main():
     names = sys.argv[1:] or list(TESTS)
     res = {}; failed = 0
