@@ -62,6 +62,7 @@ void app_init(void)
  * palette and in the fonts the bootloader's info lines use (F_BIG / F_LABEL = its BF_BIG / BF_LABEL): the firmware line in the
  * bootloader's form ("firmware" + the .fwm header's version text) and the progress line. Independent of the theme (ui_pal). */
 #include "splash.h"                         /* main/common (the Makefile allows it in app/: data + drawing into the canvas, no registers) */
+#include "rade.h"
 _Static_assert(O705_LCD_W == SPLASH_W && O705_LCD_H == SPLASH_H, "the shared start screen is 480 x 272");
 #ifndef FW_VERSION
 #define FW_VERSION "unversioned"
@@ -239,6 +240,7 @@ void app_poll(void)
     events();
     if (!rad_state_wait() && rx_want) { rx_want = 0; if (!app_m.rx_seq) start_rx(); }   /* 20261218v25: on the restored state (radio.c) */
     if (!app_home_shown) splash_poll();
+    if (app_home_shown) { static uint32_t rade_seen; if (rade_seq != rade_seen) { rade_seen = rade_seq; rad_ui_mark(); } }   /* 20261224: MENU > System, the RADE rows */
     if (app_home_shown) { idle_poll(ms_now()); rad_ui_poll(ms_now()); set_poll(ms_now()); fdvw_poll(); pmr_poll(ms_now()); motion_poll(ms_now()); gnssv_poll(ms_now()); }   /* (20261220: the MOTION / GPS screens) */   /* (20261218: + the PMR scan)   /* (20261218: fdvw_poll - FreeDV's TX state, fdview.c) */
     aprs_poll(ms_now());                                            /* 20261218: APRS / D-PRS (aprs.c) */
     app_cmd_flush();

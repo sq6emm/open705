@@ -10,6 +10,7 @@
 #include "digi_deframe.h"
 #include "c2_port.h"
 #include "fdv_mod.h"
+#include "rade.h"
 #include "mod.h"
 int  log_printf(const char *fmt, ...);                  /* rtcore/log.c */
 
@@ -152,6 +153,7 @@ int fdv_start(int mode)
 {
     if (mode < 0 || mode >= FDV_NMODES) return -1;
     if (F.state != FDV_ST_OFF) fdv_stop();
+    rade_stop("FreeDV was started");                    /* (20261224: the RADE speed test uses the arena) */
     dg_stop(); dg_lf_stop();                            /* (the IQ ring's one consumer, the arena's one user) */
     F.mode = (uint8_t)mode; F.sql = 1; F.sql_db10 = sql_default[mode];
     F.clip = mode != FDV_1600;                          /* (700D / 700E: clipper + TX BPF on, as freedv-gui sends them) */

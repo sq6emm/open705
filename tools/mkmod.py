@@ -4,6 +4,7 @@
     mkmod.py module   <mod.elf> <out.MOD>                 ELF linked at 0 with -q -> raw image + relocations -> "O705MODZ"
     mkmod.py manifest <out.c> <a.MOD> ...                  the manifest compiled into the resident image (name, sizes, SHA-256)
     mkmod.py payload  <fw.bin> <out.bin> <a.MOD> ...       firmware-main payload = resident image, 4 KiB pad, "O705MDIR"
+    mkmod.py data     <NAME> <file> <out.MOD>              a data pack (no code, not in the manifest): "O705MODZ" around the bytes
     mkmod.py info     <file.MOD | payload.bin | file.fwm>
 
 Everything is deterministic (no time stamps): the same ELF gives the same bytes. Relocation rule: R_ARM_ABS32 / TARGET1 /
@@ -217,6 +218,9 @@ def main(a):
         open(a[2], "wb").write(out)
         print("mkmod: %s %s: image %d + bss %d bytes, %d relocations, RAM %d, stored %d (%.0f %%)" % (h["name"], h["version"], h["image"], h["bss"],
               h["relocs"], h["ram"], len(out), 100.0 * len(out) / len(raw)))
+    elif len(a) == 4 and a[0] == "data":
+        raw = open(a[2], "rb").read(); out = pack_modz(raw, a[1]); open(a[3], "wb").write(out)
+        print("mkmod: data %s: %d bytes, stored %d" % (a[1], len(raw), len(out)))
     elif len(a) >= 2 and a[0] == "manifest":
         open(a[1], "w").write(manifest_c(a[2:]))
     elif len(a) >= 3 and a[0] == "payload":
@@ -227,14 +231,16 @@ def main(a):
     elif len(a) == 2 and a[0] == "info":
         d = open(a[1], "rb").read()
         if d[:8] == MODZ_MAGIC:
-            name, raw = unpack_modz(d); print(name, parse_hdr(raw), hashlib.sha256(raw).hexdigest())
+            name, raw = unpack_modz(d); print(name, parse_hdr(raw) if raw[:8] == MOD_MAGIC else "data %d bytes" % len(raw), hashlib.sha256(raw).hexdigest())
         else:
             if d[:8] == b"O705FWM1": d = d[256:]
             o = find_mdir(d)
             if o < 0: raise SystemExit("no module directory")
             print("module directory at payload +0x%x" % o)
             for name, off, ln in parse_mdir(d[o:]):
-                n2, raw = unpack_modz(d[o + off:o + off + ln]); h = parse_hdr(raw)
+                n2, raw = unpack_modz(d[o + off:o + off + ln])
+                if raw[:8] != MOD_MAGIC: print("  %-11s %-20s stored %7d raw %7d" % (name, "(data)", ln, len(raw))); continue
+                h = parse_hdr(raw)
                 print("  %-11s %-20s stored %7d raw %7d RAM %7d relocs %5d sha256 %s" % (name, h["version"], ln, len(raw), h["ram"], h["relocs"], hashlib.sha256(raw).hexdigest()[:16]))
     else:
         raise SystemExit(__doc__)

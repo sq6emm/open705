@@ -199,6 +199,7 @@ void apath_rx_fill(uint32_t *b, uint32_t n)                    /* txa.c: n DCR_P
         b[2u * k] = (uint32_t)v << 16; b[2u * k + 1u] = 0;
     }
 }
+uint32_t apath_rx_underruns(void) { return P.rx_under; }
 void apath_rx_mute(int on) { P.mute = (uint8_t)(on != 0); used = 1; sync0d(); }   /* (FreeDV calls it first: the IF-DSP is asked in receive) */
 void apath_cap_reset(void) { cap_ap = -1; }                     /* (tests, console: ask again) */
 void apath_rx_started(void) { if (P.w0d_sent != W0D || P.mute) P.w0d_sent = 0xFFFFFFFFu; }   /* (a fresh program: its default is 7E 0D 00 00) */

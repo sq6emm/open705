@@ -10,6 +10,7 @@ static const char *const names[] = { "?", "undefined instruction", "svc", "prefe
 const char *exc_name(int kind) { return (kind >= 1 && kind <= 11) ? names[kind] : names[0]; }
 
 int fault_dg_recover(struct regs *r, int kind);     /* M3: below */
+int fault_rade_recover(struct regs *r, int kind);   /* 20261224: the RADE speed test, below */
 int fault_fdv_recover(struct regs *r, int kind);    /* 20261218: FreeDV, below */
 int mod_fault_recover(struct regs *r, int kind);    /* 20261219: rtcore/mod.c (a guarded call into a module) */
 int mod_fault_note(uint32_t pc, uint32_t lr);
@@ -18,6 +19,7 @@ void fault_c(struct regs *r, int kind)
     if (mod_fault_recover(r, kind)) return;                         /* 20261219: a module's init / fini / test call faulted: the module only */
     mod_fault_note(r->pc, r->lr);                                   /* 20261219: inside a loaded module: it is dropped (no fini) at the next mod_poll */
     if (fault_dg_recover(r, kind)) return;                         /* M3: a fault of the decoders only (never returns when taken) */
+    if (fault_rade_recover(r, kind)) return;                        /* 20261224: the RADE speed test only (never returns when taken) */
     if (fault_fdv_recover(r, kind)) return;                         /* 20261218: a fault of FreeDV only (never returns when taken) */
     volatile struct fw_crumb *c = FW_CRUMB;
     c->magic = FW_CRUMB_MAGIC; c->kind = (uint32_t)kind; c->pc = r->pc; c->lr = r->lr;
@@ -72,5 +74,23 @@ int fault_fdv_recover(struct regs *r, int kind)
                kind == EXC_DABT ? read_dfar() : kind == EXC_PABT ? read_ifar() : 0u, fdv_faults);
     fdv_fault();
     svc_longjmp(fdv_jb, 1);
+    return 1;                                                       /* (not reached) */
+}
+
+/* 20261224: the same for the RADE speed test (main/firmware/fdv/rade.c, docs/RADE.md): a fault inside it ends the test only */
+#include "rade.h"
+static uint32_t rade_jb[12];
+void rade_poll_guarded(void)
+{
+    if (svc_setjmp(rade_jb)) { rade_in_poll = 0; return; }
+    rade_poll();
+}
+int fault_rade_recover(struct regs *r, int kind)
+{
+    if (!rade_in_poll || (r->cpsr & 0x1Fu) != 0x13u || (kind != EXC_DABT && kind != EXC_PABT && kind != EXC_UNDEF)) return 0;
+    rade_in_poll = 0;
+    log_printf("FAULT in the RADE speed test: %s pc=%08x lr=%08x - the test ends, main loop continues", exc_name(kind), r->pc, r->lr);
+    rade_fault();
+    svc_longjmp(rade_jb, 1);
     return 1;                                                       /* (not reached) */
 }

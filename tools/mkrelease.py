@@ -188,6 +188,21 @@ def bundle_rules(b, allow_bl_update=False):
         "package allows a bootloader update (PKG_F_BL_UPDATE) - not in a normal release (--allow-bl-update)"
 
 
+# 20261224: the full installer decompresses the firmware-main and sub-CPU parts into the RAM behind its own image (main/installer/main.c:
+# image from 0x20100000 = installer code + this bundle, free up to FREE_END 0x20600000). A firmware too big for that is stored as it is
+# (used in place, no RAM needed); a package that fits neither way is refused here, not on the radio.
+INST_RAM, INST_CODE_MAX = 0x500000, 0x20000                   # FREE_END - 0x20100000; the installer's own code + data (v0.9: ~80 KB)
+
+
+def ram_need(blobs):
+    """installer code + the stored parts + the decompressed FWMAIN / SUBAPP; blobs = [(type incl. compression flag, stored, raw length)]"""
+    n = INST_CODE_MAX + PKG_HDR_LEN
+    for typ, stored, raw in blobs:
+        n += len(stored) + 32
+        if typ & PKG_T_COMP and typ & ~PKG_T_COMP != T_BOOTLOADER: n += raw + 16
+    return n
+
+
 def cmd_bundle(ver, fwm_path, bl_path, sub_path, sub_ver, out, allow_bl_update=False):
     rd = lambda p: open(p, "rb").read()
     fwm, bl, sub = rd(fwm_path), rd(bl_path), rd(sub_path)
@@ -212,8 +227,12 @@ def cmd_bundle(ver, fwm_path, bl_path, sub_path, sub_ver, out, allow_bl_update=F
     blobs = [("BOOTLDR", T_BOOTLOADER, trimmed, REGION, 0, 0x200), ("FWMAIN", T_FWMAIN, fwm, 0, 0, 0),
              ("SUBAPP", T_SUBAPP, sub, 0x2000, sub_crc, sub_ver), ("NOTICE", T_NOTICE, notice, 0, 0, 0)]
     off, data, parts = PKG_HDR_LEN, b"", []
+    pack = lambda raw_fw: [(t, b, len(b)) if t not in LZ_TYPES or (t == T_FWMAIN and raw_fw) else (t | PKG_T_DEFL, df_encode(b), len(b)) for _, t, b, *_ in blobs]
+    raw_fw = len(fwm) > PKG_PART_MAX or ram_need(pack(False)) > INST_RAM
+    if ram_need(pack(raw_fw)) > INST_RAM: raise SystemExit("the package needs %d bytes of the installer's RAM, it has %d" % (ram_need(pack(raw_fw)), INST_RAM))
+    if raw_fw: print("firmware-main stored uncompressed: the installer has no RAM to decompress %d bytes" % len(fwm))
     for name, typ, blob, a0, a1, a2 in blobs:
-        if typ in LZ_TYPES: blob, typ = df_encode(blob), typ | PKG_T_DEFL   # (compressed since 20261215v06, deflate since 20261218: package B within ICOM_AUX_LEN)
+        if typ in LZ_TYPES and not (typ == T_FWMAIN and raw_fw): blob, typ = df_encode(blob), typ | PKG_T_DEFL   # (compressed since 20261215v06, deflate since 20261218: package B within ICOM_AUX_LEN)
         parts.append((name, typ, off, blob, a0, a1, a2))
         pad = blob + b"\0" * (-len(blob) % 16)
         data += pad; off += len(pad)

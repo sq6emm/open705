@@ -412,6 +412,7 @@ static void run(char *l)
         for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; } }
     else if (streq(l, "apath")) { static char d[700]; char *s0 = d; apath_describe(d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261219v12: the CPU audio paths (rtcore/apath.c, txa.c) */
     else if (streq(l, "rds")) { static char d[900]; char *s0 = d; dg_rds_console(a, d, sizeof d); for (char *q = d; ; q++) if (*q == '\n' || !*q) { char ch = *q; *q = 0; if (*s0) say("%s", s0); if (!ch) break; s0 = q + 1; } }   /* 20261218v33: RDS in WFM (main/firmware/dg/dg_rds.c) */
+    else if (streq(l, "rade")) { static char d[900]; extern int rade_console(const char *a, char *o, int cap); rade_console(a, d, sizeof d); say("%s", d); }   /* 20261224: the RADE speed test */
     else if (streq(l, "fdv")) { static char d[1200]; extern int fdv_console(const char *a, char *o, int cap); fdv_console(a, d, sizeof d); say("%s", d); }   /* 20261218: FreeDV (main/firmware/fdv) */
     else if (streq(l, "time")) {                                  /* 20261218: the UTC sources (rtcore/utc.c) + `time lf dcf77|eczas|stop|status` (app/timesync.c) */
         static char d[2400]; char *s0 = d; int n;

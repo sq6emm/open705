@@ -67,7 +67,7 @@ DATV_OBJS := $(B)/datv/ts.o     # main/datv: the transport-stream demultiplexer 
 H264_DIR := ../h264
 include ../h264/h264.mk
 DGOBJS += $(B)/dg/dg_rds.o     # 20261218v33: the RDS decoder (WFM)
-FDVOBJS := $(B)/fdv/fdv.o
+FDVOBJS := $(B)/fdv/fdv.o $(B)/fdv/rade.o
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(B)/mod_manifest.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
 VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel ../installer
@@ -79,7 +79,7 @@ CFLAGS := -mcpu=cortex-a9 -marm -mfloat-abi=soft -mno-unaligned-access -Os -g -f
 all: boundary imgcheck $(B)/fw.bin $(B)/fw_full.bin vfpcheck sizecheck
 # static layer check (PRODUCT_FW_PLAN 2.4): app/ includes only api/ headers and its own, and uses no register macros
 boundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' app/*.c app/*.h | grep -vE '"(app\.h|ui\.h|api\.h|o705api\.h|ui_fonts\.h|ui_builtin\.h|dg\.h|fdv\.h|aprs\.h|dstar\.h|map\.h|splash\.h)"|<std(int|arg)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' app/*.c app/*.h | grep -vE '"(app\.h|ui\.h|api\.h|o705api\.h|ui_fonts\.h|ui_builtin\.h|dg\.h|fdv\.h|rade\.h|aprs\.h|dstar\.h|map\.h|splash\.h)"|<std(int|arg)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' app/*.c app/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: app/ reaches past main/firmware/api:"; echo "$$bad"; exit 1; fi
 $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
@@ -178,11 +178,11 @@ sizecheck: $(B)/fw.elf $(B)/fw_full.bin
 # fdvboundary: fdv.c includes only api/, rtcore/apath.h, the engine's and the module's headers, digi and the port's c2_port.h.
 C2DIR := ../codec2
 include ../codec2/codec2.mk
-FDVFLAGS := $(DIGIBASE) -isystem ../codec2/port/include -Ifdv -I../modules/fdv -I../modules/include -Iapi -Irtcore -I../digi/include -I../codec2/src -I../codec2/gen -I../codec2/port $(C2_DEFS)
+FDVFLAGS := $(DIGIBASE) -isystem ../codec2/port/include -Ifdv -I../modules/fdv -I../modules/rade -I../modules/include -Iapi -Irtcore -I../digi/include -I../codec2/src -I../codec2/gen -I../codec2/port $(C2_DEFS)
 $(FDVOBJS): $(B)/fdv/%.o: fdv/%.c $(wildcard fdv/*.h api/*.h rtcore/apath.h ../digi/include/*.h ../codec2/src/*.h ../codec2/port/*.h)
 	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(FDVFLAGS) -c $< -o $@
 fdvboundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' fdv/fdv.c fdv/fdv.h | grep -vE '"(fdv\.h|fdv_eng\.h|api\.h|o705api\.h|apath\.h|digi\.h|digi_deframe\.h|c2_port\.h|fdv_mod\.h|mod\.h)"|<(stdint|string)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' fdv/*.c fdv/*.h | grep -vE '"(fdv\.h|rade\.h|rade_mod\.h|fdv_eng\.h|api\.h|o705api\.h|apath\.h|digi\.h|digi_deframe\.h|c2_port\.h|fdv_mod\.h|mod\.h)"|<(stdint|string)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' fdv/*.c fdv/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: main/firmware/fdv reaches past api/ + apath.h + the engine:"; echo "$$bad"; exit 1; fi
 boundary: fdvboundary

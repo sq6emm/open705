@@ -74,6 +74,11 @@ Third-party code in this repository, under its own licence:
                                  (gat3way/gr-ale e1dfcd92, Milen Rangelov; after LinuxALE).
 - tools/ref/ale/                 builds gr-ale (gat3way/gr-ale e1dfcd92, Milen Rangelov; after LinuxALE, GPL-3.0-or-later)
                                  decode_ff_impl.cc unchanged in a container for the ALE 2G cross-check only: not part of any image.
+- main/rade/                     RADE V2 receiver: rade_c by Peter B Marks (github.com/freedv/rade_c 23c3746) - BSD 2-Clause
+                                 (main/rade/rade_v2/LICENSE); FARGAN and the DNN code from Opus (940d4e5a) - BSD 3-Clause
+                                 (main/rade/opus_dnn/COPYING); both with the changes, the int8 weights and the quarter-width
+                                 FARGAN of ezDV (github.com/tmiw/ezDV, PR 62, 4b93260, Mooneer Salem; firmware GPL-3.0).
+                                 data/RADESIG.bin: made from wav/brian_g8sez.wav of github.com/drowe67/radae - BSD 2-Clause.
 
 Vendor datasheets and the IC-705 service manual are not included (docs/DATASHEETS.md).
 

@@ -46,7 +46,8 @@ static void stream_close(void)
 static int others(void)                         /* the period decoders or a long-wave sync have the ring */
 {
     struct dg_lf_status lf;
-    return dg_g.mode != DG_OFF || dg_lf_status(&lf);
+    int rade_running(void);                     /* (20261224: or the RADE speed test the arena) */
+    return rade_running() || dg_g.mode != DG_OFF || dg_lf_status(&lf);
 }
 static void start(void)
 {

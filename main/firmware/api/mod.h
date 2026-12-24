@@ -29,6 +29,10 @@ void mod_put(const char *name);                         /* users - 1; at 0 the m
 int  mod_state(const char *name);                       /* MOD_READY, MOD_PENDING, 0 > error of the last attempt; MOD_ENOENT = idle / not loaded */
 const char *mod_why(const char *name);                  /* the reason of the last refusal ("" = none) */
 void mod_poll(void);                                    /* main loop: the sliced load (never while transmitting) */
+/* a data pack of the module directory (main/modules/DATA), unpacked to dst (RAM), 8 KiB a call: *d zeroed before the first call.
+ * 1 = more, 0 = done and its CRC-32 is right (d->done = its bytes), < 0 = MOD_E* */
+struct mod_data { const uint8_t *c; uint32_t raw, n, ci, zpos, crc, done; };
+int  mod_data_step(const char *name, void *dst, uint32_t cap, struct mod_data *d);
 int  mod_console(const char *args, char *o, int cap);   /* `mod ...` */
 int  mod_fault_note(uint32_t pc, uint32_t lr);          /* rtcore/fault.c: 1 = pc / lr inside a loaded module (marked faulted, dropped next pass) */
 #endif

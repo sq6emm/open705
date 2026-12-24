@@ -132,6 +132,7 @@ int vplay_open(void)
 {
     uintptr_t a0 = ((uintptr_t)__dg_arena_start + 63u) & ~(uintptr_t)63u;
     if (P.on) return O705_EBUSY;
+    { void rade_stop(const char *why); rade_stop("the DATV player was started"); }   /* (20261224) */
     dg_stop();
     memset(&P, 0, sizeof P);
     P.ring = es_ring;

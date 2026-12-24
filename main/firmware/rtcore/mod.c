@@ -21,7 +21,7 @@
 #define MOD_ARENA_LO  0x20010000u
 #define MOD_ARENA_HI  0x20100000u
 #define MOD_XIP_FWM   0x18100000u           /* the firmware-main package in the XIP window (flash 0x100000) */
-#define MOD_MAX       8u                    /* manifest entries handled */
+#define MOD_MAX       12u                   /* manifest entries handled */
 #define MOD_NBLK      24u
 #define MOD_SLICE_US  6000u                 /* one pass of the loader at most (the watchdog's late-feed limit is 80 ms) */
 #define MOD_FAULTS    3u                    /* faults before a module is refused until the next start */
@@ -293,6 +293,32 @@ static int step_chunk(void)
         J.phase = P_CHECK;
     }
     return 0;
+}
+int mod_data_step(const char *name, void *dst, uint32_t cap, struct mod_data *d)      /* (mod.h; the staging buffer is only used inside one call) */
+{
+    uint32_t cs, want, used = 0;
+    if (!d->c) {
+        uint32_t clen = 0, h[20];
+        const uint8_t *c = container(name, &clen);
+        if (!c) return MOD_ENOENT;
+        memcpy(h, c, 80);
+        if (memcmp(h, O705_MODZ_MAGIC, 8) || crc32_upd(0, h, 76) != h[19]) return MOD_EBAD;
+        d->raw = h[5]; d->n = h[7]; d->crc = 0;
+        if (h[6] != O705_MOD_CHUNK || !d->raw || d->n != (d->raw + O705_MOD_CHUNK - 1u) / O705_MOD_CHUNK || h[8] > clen - 80u || 4u * d->n > h[8]) return MOD_EBAD;
+        if (d->raw > cap) return MOD_ENOMEM;
+        d->ci = 0; d->zpos = 80u + 4u * d->n; d->done = 0; d->c = c;
+        for (uint32_t k = 0; k < d->n; k++) { uint32_t w = rd32(c + 80u + 4u * k); d->crc = crc32_upd(d->crc, &w, 4); }
+        return 1;
+    }
+    cs = rd32(d->c + 80u + 4u * d->ci);
+    want = d->ci + 1u < d->n ? O705_MOD_CHUNK : d->raw - d->ci * O705_MOD_CHUNK;
+    if (cs > sizeof zbuf || d->zpos + cs > 80u + rd32(d->c + 32)) return MOD_EBAD;
+    memcpy(zbuf, d->c + d->zpos, cs);
+    d->crc = crc32_upd(d->crc, zbuf, cs);
+    if (inflate_dec((uint8_t *)dst + d->ci * O705_MOD_CHUNK, want, zbuf, cs, &used) != (int32_t)want) return MOD_EBAD;
+    d->zpos += cs; d->done += want;
+    if (++d->ci < d->n) return 1;
+    return d->crc == rd32(d->c + 36) ? 0 : MOD_EBAD;
 }
 static int check_image(void)
 {

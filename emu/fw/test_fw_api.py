@@ -273,7 +273,7 @@ def t_boundary():
         if not f.endswith((".c", ".h")): continue
         t = open(os.path.join(app, f)).read()
         for inc in re.findall(r'^\s*#\s*include\s*([<"][^>"]+[>"])', t, re.M):
-            ok(inc in ('"app.h"', '"ui.h"', '"api.h"', '"o705api.h"', '"ui_fonts.h"', '"ui_builtin.h"', "<stdint.h>", "<stdarg.h>", '"dg.h"', '"fdv.h"', '"aprs.h"', '"dstar.h"', '"map.h"', '"splash.h"'), "%s includes %s" % (f, inc), bad)   # (20261218: + the APRS / D-STAR interface of dg/, the app's map.h; 20261220v77: main/common/splash.h, the start screen shared with the bootloader - data + drawing into the canvas)
+            ok(inc in ('"app.h"', '"ui.h"', '"api.h"', '"o705api.h"', '"ui_fonts.h"', '"ui_builtin.h"', "<stdint.h>", "<stdarg.h>", '"dg.h"', '"fdv.h"', '"rade.h"', '"aprs.h"', '"dstar.h"', '"map.h"', '"splash.h"'), "%s includes %s" % (f, inc), bad)   # (20261218: + the APRS / D-STAR interface of dg/, the app's map.h; 20261220v77: main/common/splash.h, the start screen shared with the bootloader - data + drawing into the canvas)
         ok(not re.search(r"\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}", t), "%s uses a register macro / address" % f, bad)
     # M1.5: the app is many files: what the app objects together leave undefined must be the API and libgcc / mem* only
     objs = [os.path.join(os.environ.get("FW_BUILD") or os.path.join(ROOT, "build", "fw"), f[:-2] + ".o") for f in sorted(os.listdir(app)) if f.endswith(".c")]
@@ -282,7 +282,7 @@ def t_boundary():
     own = set(l.split()[-1] for l in dfn.splitlines() if len(l.split()) == 3)
     syms = sorted(set(l.split()[-1] for l in und.splitlines() if l.strip().startswith("U")) - own)
     allowed = {"api_cmd", "api_event", "api_stream_get", "api_time_ms", "api_sample", "api_lcd_back", "memcpy", "memset", "memmove",
-               "api_utc_get", "api_iq_ring", "api_time_us", "api_cycles", "api_file_read", "api_file_size", "inflate_dec", "memcmp", "strcmp", "strlen"} | {x for x in syms if x.startswith(("dg_", "fdv_", "api_datv_", "api_accel_", "api_gnss_", "aprs_", "ax25_", "hdlc_", "afsk_", "gmsk_", "dstar_", "dprs_"))}     # (M3: main/firmware/dg/dg.h is the decoders' interface of the app; 20261218: aprs.h / dstar.h, the read-only file call, the shared inflate; 20261220: the MOTION / GPS screens' direct reads api_accel_* / api_gnss_*)
+               "api_utc_get", "api_iq_ring", "api_time_us", "api_cycles", "api_file_read", "api_file_size", "inflate_dec", "memcmp", "strcmp", "strlen"} | {x for x in syms if x.startswith(("dg_", "fdv_", "rade_", "api_datv_", "api_accel_", "api_gnss_", "aprs_", "ax25_", "hdlc_", "afsk_", "gmsk_", "dstar_", "dprs_"))}     # (M3: main/firmware/dg/dg.h is the decoders' interface of the app; 20261218: aprs.h / dstar.h, the read-only file call, the shared inflate; 20261220: the MOTION / GPS screens' direct reads api_accel_* / api_gnss_*)
     syms_bad = [x for x in syms if x not in allowed and not x.startswith("__aeabi_")]
     res["undefined"] = syms
     ok(syms and not syms_bad, "app objects reference %s" % syms_bad, bad)

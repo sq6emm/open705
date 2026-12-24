@@ -180,6 +180,10 @@ distance base tables are derived from the RFC rule at run time. `PKG_T_LZSS` par
 part are refused. Why: the LZSS of the bootloader body format (4 KiB window, matches up to 18 bytes) left package B
 53248 bytes over the limit on 20261218; deflate stores the firmware in 810611 instead of 986711 bytes.
 
+The installer decompresses FWMAIN and SUBAPP into the RAM behind its own image (up to 0x20600000). When a firmware is too large for
+that, `mkrelease.py bundle` stores FWMAIN as it is (`ram_need`; the installer uses such a part in place); a package that fits neither
+way is refused at build time.
+
 ## Release 20261213v17: files and the owner's order
 
 | File | md5 | For |

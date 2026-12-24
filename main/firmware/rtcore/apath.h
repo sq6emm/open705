@@ -29,6 +29,7 @@ int  apath_mic_inject(const int16_t *s, int n);   /* 20261220 (tests / bench): s
 int  apath_mic_room(void);
 int  apath_mic_ok(void);
 int  apath_rx_play(const int16_t *s, int n, int rate);
+uint32_t apath_rx_underruns(void);                       /* 20261224: samples (at the playback rate) the speaker asked for and did not get, since power-on */
 void apath_rx_mute(int on);
 
 /* stub only (rtcore/apath_stub.c; emu/fw/test_fw_fdv.py): every ring is power-of-two samples, head / tail count samples for ever */

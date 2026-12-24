@@ -67,6 +67,7 @@ int aprs_rx_start(int dstar)
 {
     uintptr_t a0 = ((uintptr_t)__dg_arena_start + 63u) & ~(uintptr_t)63u;
     if (R.on) { R.dstar = (uint8_t)(dstar != 0); return 0; }
+    { int rade_running(void); if (rade_running()) return -2; }  /* (20261224: the RADE speed test has the arena) */
     if (dg_g.mode != DG_OFF) return -2;                      /* the DIGI decoders have the ring and the arena */
     { struct dg_lf_status ls; if (dg_lf_status(&ls)) return -2; }
     if (a0 + sizeof(struct aprs_work) > (uintptr_t)__dg_arena_end) return -3;

@@ -73,6 +73,10 @@ firmware-main payload  = fw.bin (resident image, __image_end) | zero pad to 4 Ki
 `align4k(__image_end - 0x20100000)` after the `.fwm` header in the XIP window (`0x18100100`), checks magic, version, sizes
 against the header's payload length and the directory CRC.
 
+Data packs (`main/modules/DATA`: name, file) stand in the directory behind the modules, in the same container, without code and
+without a manifest entry: `mod_data_step()` (api/mod.h) unpacks one, a chunk per call, into memory the caller owns, and checks its
+CRC-32. For tables too large for the module arena (the RADE weights, docs/RADE.md).
+
 ### 2.4 The manifest
 
 `tools/mkmod.py manifest` writes `build/fw/mod_manifest.c` (name, version, raw bytes, RAM bytes, heap bytes, SHA-256,

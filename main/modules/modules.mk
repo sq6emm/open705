@@ -29,9 +29,17 @@ $(B)/mod/$(1).MOD: $(B)/mod/$(1)/mod.elf ../../tools/mkmod.py
 endef
 $(foreach m,$(MOD_LIST),$(eval $(call MOD_RULES,$(m))))
 MOD_FILES := $(foreach m,$(MOD_LIST),$(B)/mod/$(m).MOD)
+# data packs (main/modules/DATA: NAME path-from-main/firmware): in the directory behind the modules, not in the manifest (no code)
+MOD_DATA_N := $(shell awk 'NF == 2 && $$1 !~ /^\#/ { print $$1 }' $(MODDIR)/DATA)
+define MOD_DATA_RULE
+$(B)/mod/$(1).DAT: $(shell awk '$$1 == "$(1)" { print $$2 }' $(MODDIR)/DATA) ../../tools/mkmod.py
+	@mkdir -p $$(dir $$@); python3 ../../tools/mkmod.py data $(1) $$< $$@
+endef
+$(foreach m,$(MOD_DATA_N),$(eval $(call MOD_DATA_RULE,$(m))))
+MOD_DATA := $(foreach m,$(MOD_DATA_N),$(B)/mod/$(m).DAT)
 $(B)/mod_manifest.c: $(MOD_FILES) ../../tools/mkmod.py
 	@python3 ../../tools/mkmod.py manifest $@ $(MOD_FILES)
 $(B)/mod_manifest.o: $(B)/mod_manifest.c api/mod.h
 	@echo CC $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
-$(B)/fw_full.bin: $(B)/fw.bin $(MOD_FILES) ../../tools/mkmod.py
-	@python3 ../../tools/mkmod.py payload $(B)/fw.bin $@ $(MOD_FILES)
+$(B)/fw_full.bin: $(B)/fw.bin $(MOD_FILES) $(MOD_DATA) ../../tools/mkmod.py
+	@python3 ../../tools/mkmod.py payload $(B)/fw.bin $@ $(MOD_FILES) $(MOD_DATA)

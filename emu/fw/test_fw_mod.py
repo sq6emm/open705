@@ -103,6 +103,9 @@ def t_format():
     ok(o > 0 and o % 4096 == 0, "directory offset %d" % o, bad)
     names = [e[0] for e in ents]
     want = [l.strip().upper() for l in open(os.path.join(ROOT, "main", "modules", "MODULES")) if l.strip()]
+    data = [l.split()[0] for l in open(os.path.join(ROOT, "main", "modules", "DATA")) if l.strip() and l[0] != "#"]     # (20261224: data packs, no modules)
+    ok([n for n in names if n in data] == data, "data packs %s, list %s" % (names, data), bad)
+    ents = [e for e in ents if e[0] not in data]; names = [e[0] for e in ents]
     ok(sorted(names) == sorted(want), "modules %s, list %s" % (names, want), bad)
     man = open(os.path.join(rig.BUILD, "mod_manifest.c")).read()
     res = {}
@@ -121,7 +124,7 @@ def t_list():
     s = session(); bad = []
     d, hd, out = mlist(s)
     ok(hd and hd[1] == "1" and hd[2] == "0" and hd[3] == "20010000" and hd[4] == "20100000" and hd[6] == "ok", "header %r" % out[:300], bad)
-    ok(set(d) == {"MODTEST", "MODDEP", "CWNN", "FDV", "JS8", "JTTY", "H264", "DVBS"}, "modules %s" % list(d), bad)   # (20261219 v55: + JS8, JTTY, decoders group 3)
+    ok(set(d) == {"MODTEST", "MODDEP", "CWNN", "FDV", "JS8", "JTTY", "H264", "DVBS", "RADE"}, "modules %s" % list(d), bad)   # (20261219 v55: + JS8, JTTY, decoders group 3)
     ok(all(v["state"] == "idle" and v["users"] == 0 and v["stored"] > 0 for v in d.values()), "states %s" % d, bad)
     alive(s, bad); tc.clean(s, bad); tb.common(s, bad)
     return dict(passed=not bad, bad=bad, free_k=int(hd[5]) if hd else None)

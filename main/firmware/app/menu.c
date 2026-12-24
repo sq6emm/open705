@@ -29,6 +29,7 @@
  * txdelayhf / txdelay50 / txdelay144 / txdelay430, sent at OK as the WLAN keys: the [ALC/SEND] jack, docs/API.md 24). */
 #include "ui.h"
 #include "map.h"                                   /* 20261218: MENU > APRS (aprs.c) */
+#include "rade.h"                                  /* 20261224: MENU > System, the RADE speed test */
 
 int *rad_cfg_int(const char *k);            /* m_radio.c: start values without a live variable */
 void m_ui_cmd(char *arg);
@@ -61,7 +62,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
        I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_APRS0, I_APRS_END = I_APRS0 + 32, I_NITEMS };   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
-enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
+enum { I_CHG = I_NITEMS + 1, I_RADE, I_RADE1, I_RADE2, I_RADE3, I_RADE4 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXREG))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
 #define EQ_B(id) (((id) - I_EQTXL) % 4)                             /* v21: band of I_EQTXL..H / I_EQRXL..H (0 low, 1 mid, 2 high) */   /* (v12: transmit; v15: mic gain; v17 had I_TX630, the 630 m cap: gone in v19; v20: TX bandwidth) */
@@ -131,6 +132,9 @@ static void build(void)
     add(G_SYSTEM, K_RO, I_RESTORE, "Restore ICOM", 0); add(G_SYSTEM, K_ACT, I_UIRELOAD, "Reload layouts", 0); add(G_SYSTEM, K_RO, I_UIERR, "Layout errors", 0);
     add(G_SYSTEM, K_RO, I_CHG, "Charger", 0);                      /* 20261216: the charge manager's state (EV_POWER, radio.c) */
     add(G_SYSTEM, K_ENUM, I_APO, "Auto power off", "apo");         /* 20261222v94 (owner): OFF | 30 | 60 | 90 | 120 min of no operator activity (ICOM's list; idle.c) */
+    /* 20261224: the RADE receive speed test (main/firmware/fdv/rade.c, docs/RADE.md) */
+    add(G_SYSTEM, K_ACT, I_RADE, "RADE speed test", 0); add(G_SYSTEM, K_RO, I_RADE1, "RADE CPU load", 0); add(G_SYSTEM, K_RO, I_RADE2, "RADE parts", 0);
+    add(G_SYSTEM, K_RO, I_RADE3, "RADE memory", 0); add(G_SYSTEM, K_RO, I_RADE4, "RADE voice", 0);
     add(G_DIAG, K_BOOL, I_CWPRAC, "Practice (side tone)", "cwprac"); add(G_DIAG, K_ENUM, I_CWMODE, "Keyer mode", "cwmode");
     add(G_DIAG, K_INT, I_CWWPM, "Speed (wpm)", "cwwpm"); add(G_DIAG, K_INT, I_CWWT, "Weight", "cwweight"); add(G_DIAG, K_INT, I_CWRATIO, "Dot / dash ratio", "cwratio");
     add(G_DIAG, K_BOOL, I_CWREV, "Paddle reverse", "cwrev"); add(G_DIAG, K_INT, I_CWPITCH, "Pitch (Hz)", "cwpitch"); add(G_DIAG, K_INT, I_CWLVL, "Level (%)", "cwlevel");
@@ -890,6 +894,7 @@ static void ro_text(int id, char *o, int cap)
     case I_HSSTAT: snprintf_(o, cap, "%s", rad_hs_stat); return;   /* 20261216v05 */
     case I_TMSTAT: case I_TMSGPS: case I_TMSNTP: snprintf_(o, cap, "%s", rad_tm_stat[id == I_TMSTAT ? 0 : id == I_TMSGPS ? 1 : 2]); return;   /* 20261218 */
     case I_TMSDCF: case I_TMSECZ: if (!ts_text(id == I_TMSDCF ? 1 : 2, o, cap)) snprintf_(o, cap, "%s", rad_tm_stat[id == I_TMSDCF ? 3 : 4]); return;
+    case I_RADE1: case I_RADE2: case I_RADE3: case I_RADE4: rade_text(id - I_RADE, o, cap); return;   /* 20261224 */
     case I_CHG: rad_charger_text(o, cap); return;                  /* 20261216 */
     case I_SPSTAT: snprintf_(o, cap, "%s", rad_sp_stat); return;   /* 20261218 */
     case I_SPLOC: snprintf_(o, cap, "%s", rad_sp_loc); return;
@@ -1074,6 +1079,7 @@ void rad_menu_val(int i, char *o, int cap)
     switch (it[k].kind) {
     case K_RO: ro_text(it[k].id, o, cap); return;
     case K_ACT: if (it[k].id == I_TMDCF || it[k].id == I_TMECZ) { int kd = it[k].id == I_TMDCF ? 1 : 2; snprintf_(o, cap, "%s", ts_active() == kd ? "receiving - tap: stop" : kd == 1 ? "tap: start (2-5 min)" : "tap: start (10 s - 2 min)"); return; }   /* 20261218 */
+                if (it[k].id == I_RADE) { rade_text(0, o, cap); return; }   /* 20261224 */
                 if (it[k].id == I_TMNTPSYNC) { snprintf_(o, cap, "tap: request now"); return; }
                 snprintf_(o, cap, "%s", it[k].id == I_RX ? (rad_on ? "ON - tap: off" : "off - tap: on") : it[k].id == I_HSCONN ? "tap: paired / last headset" : it[k].id == I_HSDISC ? "tap" : "open"); return;
     case K_STR: str_shown(it[k].id, o, cap); return;
@@ -1184,6 +1190,7 @@ void rad_menu_do(int i, int dir)
         case I_MOTION: ui_go(SC_MOTION); break;                    /* 20261220 */
         case I_GPSSCR: ui_go(SC_GPS); break;                       /* 20261220 */
         case I_SAVE: ui_action(A_CFG_SAVE, 0, 0); break;
+        case I_RADE: if (rade_running()) rade_stop("stopped"); else if (rade_start()) rad_say("RADE speed test: not started (transmitting or DATV)"); break;   /* 20261224 */
         case I_BOOTMENU: app_cmd(O705_MSG_REBOOT_BL, 0, 0, 0); rad_say("restart into the boot menu ..."); break;
         case I_UIRELOAD: ui_load(); rad_say("layouts reloaded%s", ui_err[0] ? " (errors: see Layout errors)" : ""); break;
         case I_BTHS: set_grp = G_BTHS; rad_sel = 0; rad_menu_page = 0; net_stat_t = 0; break;     /* 20261216v05: MENU > Bluetooth > Headset */

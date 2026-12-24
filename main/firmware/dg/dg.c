@@ -245,6 +245,7 @@ int dg_start(int mode, int sub)
     if (mode == DG_WEFAX && (sub & ~(DGX_WEFAX_LSB | 1))) return -1;   /* 0 IOC 576, 1 IOC 288; | LSB */
     if (vplay_arena_busy()) { log_printf("digi: %s refused: the DATV picture player has the arena", dg_mode_name(mode)); return -3; }   /* (20261219, rtcore/vplay.c) */
     dg_lf_stop();                                        /* (20261218: a long-wave sync gives the ring and the arena back) */
+    { void rade_stop(const char *why); rade_stop("a decoder was started"); }   /* (20261224: the RADE speed test uses the arena) */
     { void fdv_stop(void); fdv_stop(); }                 /* (20261218: so does FreeDV, main/firmware/fdv) */
     aprs_rx_stop();                                      /* (20261218: so does the APRS / D-PRS receiver) */
     if (dg_g.mode != DG_OFF) dg_stop();
