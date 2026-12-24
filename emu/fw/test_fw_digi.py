@@ -1389,6 +1389,105 @@ def t_spot_wspr():
                 stat=out[-500:])
 
 
+# ---- 20261223v04: the CI-V decodes extension (7F 10..12, docs/CIV.md 6.4) on real decodes, through the USB data port (ACM1)
+def civ_usb(s):
+    from usbmodel.host import Host, CdcPort
+    s.h = Host(s.m); s.h.enumerate(); a1 = CdcPort(s.h); a1.open()
+    return a1
+
+
+def civ_drain(s, a1, t):
+    """pump the USB host for t s of virtual time: every frame the radio sent (FE FE .. FD) -> list of bytes"""
+    t_end = s.m.t() + t
+    s.h.pump(lambda: s.m.t() >= t_end, insns=4_000_000_000, chunk=2000)
+    while a1.poll_in(): pass
+    raw = bytes(a1.rxbuf); a1.rxbuf.clear()
+    return [f + b"\xfd" for f in raw.split(b"\xfd") if f.startswith(b"\xfe\xfe")]
+
+
+def bcdv(b, le=False):
+    b = bytes(reversed(b)) if le else bytes(b)
+    return int(b.hex())
+
+
+def line_of(f):
+    """FE FE to A4 7F 11 01 <seq 4> <hhmmss 3> <mode> <snr> <sign> <dt 2> <sign> <audio 2> <rf 6 LE> <len> <text> FD -> dict"""
+    d = f[4:-1]
+    if len(d) < 25 or d[:3] != b"\x7f\x11\x01": return None
+    n = bcdv(d[24:25])
+    return dict(to=f[2], seq=bcdv(d[3:7]), t=d[7:10].hex(), mode=bcdv(d[10:11]), snr=bcdv(d[11:12]) * (-1 if d[12] else 1),
+                dt=bcdv(d[13:15]) * (-1 if d[15] else 1) / 100.0, audio=bcdv(d[16:18]), rf=bcdv(d[18:24], le=True), text=d[25:25 + n].decode(), ok=len(d) == 25 + n)
+
+
+@test
+def t_civ_decodes():
+    """FT8 decodes (fixtures ft8a + ft8b, 2 periods, dial 14.074 MHz) read over CI-V: civdgpush=1 -> every new line arrives unsolicited as
+    FE FE 00 A4 7F 11 01 ... FD (to address 00); 7F 10 = running FT8, newest = the line count, oldest 1; 7F 11 00000000 16 = one frame per
+    line in seq order (1..N) + the end frame 7F 11 00 <count> <newest> <oldest>: text, SNR, dt, audio frequency, RF = dial + audio and the
+    period's hhmmss exactly as the image's own =DIGI lines; 7F 11 <N-1> 01 = the last line only"""
+    import test_fw_civ as TC
+    s, st, bad = setup(1, 0, ("ft8a", "ft8b"), pre_s=3.0)
+    s.m.call("dg_servo", 0); s.m.call("dg_set_dial", 14074000)
+    a1 = civ_usb(s); p = F.Port(s)
+    ok(p.call(F.SETTINGS_PUT, F.setting("civdgpush=1"))[0] == F.OK, "civdgpush=1", bad)
+    a1.write(TC.civ(0x7F, 0x10)); civ_drain(s, a1, 0.2)                     # (the CI-V session; the push starts from the newest line now)
+    L = Lines(s)
+    st.run(3.0 + 15.0 * 2 + 14.85, every=lambda x: None)
+    seen = L.poll()
+    pushed = [line_of(f) for f in civ_drain(s, a1, 1.5)]
+    pushed = [x for x in pushed if x and x["to"] == 0x00]
+    ok(len(seen) >= 2, "decodes %d" % len(seen), bad)
+    ok([x["text"] for x in pushed] == [x["text"] for x in seen], "pushed %s want %s" % ([x["text"] for x in pushed], [x["text"] for x in seen]), bad)
+    p.call(F.SETTINGS_PUT, F.setting("civdgpush=0"))
+    a1.write(TC.civ(0x7F, 0x10)); fr = civ_drain(s, a1, 0.3)
+    n = len(seen)
+    want = TC.ans(0x7F, 0x10, 0x03, 0x01, 0x00, *TC.bcdbe(n, 4), *TC.bcdbe(1, 4), *TC.bcdbe(n, 1))
+    ok(len(fr) == 1 and fr[0][:len(want) - 1] == want[:-1] and fr[0][-9:-1] == b"ft8     ", "7F 10 %s want %s.. ft8" % ([f.hex() for f in fr], want[:-1].hex()), bad)
+    got = []
+    since = 0
+    while since < n:
+        a1.write(TC.civ(0x7F, 0x11, *TC.bcdbe(since, 4), 0x16)); fr = civ_drain(s, a1, 0.5)
+        ls = [line_of(f) for f in fr]; end = [f for f in fr if f[4:7] == b"\x7f\x11\x00"]
+        ok(end and bcdv(end[0][7:8]) == len([x for x in ls if x]) and bcdv(end[0][8:12]) == n and bcdv(end[0][12:16]) == 1, "end frame %s" % [f.hex() for f in end], bad)
+        ls = [x for x in ls if x]
+        if not ls: break
+        got += ls; since = ls[-1]["seq"]
+    ok([x["seq"] for x in got] == list(range(1, n + 1)), "seq %s" % [x["seq"] for x in got], bad)
+    for x, y in zip(got, seen):
+        ok(x["ok"] and x["to"] == 0xE0 and x["mode"] == 1 and x["text"] == y["text"] and x["snr"] == y["snr"] and abs(x["dt"] - y["dt"]) < 0.006
+           and abs(x["audio"] - y["freq"]) <= 0.5 and x["rf"] == 14074000 + x["audio"] and x["t"] == y["t"], "line %s vs =DIGI %s" % (x, y), bad)
+    a1.write(TC.civ(0x7F, 0x11, *TC.bcdbe(n - 1, 4), 0x01)); fr = civ_drain(s, a1, 0.5)
+    ls = [line_of(f) for f in fr]; ls = [x for x in ls if x]
+    ok(len(ls) == 1 and ls[0]["seq"] == n and ls[0]["text"] == seen[-1]["text"], "since N-1: %s" % ls, bad)
+    tb.common(s, bad)
+    return dict(passed=not bad, bad=bad, lines=n, texts=[x["text"] for x in seen])
+
+
+@test
+def t_civ_spots():
+    """CW skimmer spot over CI-V: generated CW on the 7.025 MHz dial (800 Hz "CQ CQ DE DL1ABC DL1ABC K" and a QSO at 1300 Hz, as t_rbn) ->
+    7F 12 00000000 08 = one spot frame FE FE E0 A4 7F 12 01 <seq 00000001> <hhmmss> <rf 6 LE> <snr> <sign> <wpm> "CQ      " "DL1ABC      "
+    FD + the end frame 7F 12 00 01 <newest 1> <oldest 1>; RF within 150 Hz of 7025.8 kHz, WPM 15..30"""
+    import test_fw_civ as TC
+    s, st, bad = setup(7, 0, ("cw",), pre_s=0.5)
+    s.m.call("dg_set_dial", 7025000)
+    sig = [(800, 22, "CQ CQ DE DL1ABC DL1ABC K", 0.5, 60.0), (1300, 20, "SP9XYZ DE OK1AB OK1AB 599 TU", 1.0, 60.0)]
+    st.pairs["cw"] = G.iq12(cw_rows_audio(seed=5, sig=sig))
+    a1 = civ_usb(s)
+    st.run(52.0)
+    a1.write(TC.civ(0x7F, 0x12, 0, 0, 0, 0, 0x08)); fr = civ_drain(s, a1, 0.5)
+    sp = [f for f in fr if f[4:7] == b"\x7f\x12\x01"]; end = [f for f in fr if f[4:7] == b"\x7f\x12\x00"]
+    ok(len(sp) == 1 and len(sp[0]) == 4 + 39 + 1, "spot frames %s" % [f.hex() for f in fr], bad)
+    if sp:
+        d = sp[0][4:-1]
+        rf = bcdv(d[10:16], le=True)
+        ok(bcdv(d[3:7]) == 1 and d[19:27] == b"CQ      " and d[27:39] == b"DL1ABC      " and abs(rf - 7025800) <= 150 and 15 <= bcdv(d[18:19]) <= 30,
+           "spot %s (rf %d)" % (d.hex(), rf), bad)
+    ok(end and end[0][7:16] == bytes([0x01, 0, 0, 0, 1, 0, 0, 0, 1]), "end frame %s" % [f.hex() for f in end], bad)
+    tb.common(s, bad)
+    return dict(passed=not bad, bad=bad)
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or [n for n in TESTS if n not in ("soak", "wspr", "jt4", "pi4")] + (["soak"] if os.environ.get("DIGI_SOAK") else [])
     res = {}

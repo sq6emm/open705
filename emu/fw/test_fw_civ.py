@@ -704,10 +704,10 @@ def xv_mem(s, i):
     name, ifk, rfk, lo, txd, pwr = struct.unpack("<10s2xIIiHH", s.m.mem(s.syms["ui_xv"] + 28 * i, 28))
     return name.split(b"\0")[0].decode(), ifk, rfk, lo, txd, pwr
 def ident_ok(r):
-    """7F 00: "open705" + the firmware version (11 ASCII, YYYYMMDDvNN) + protocol 01 + capabilities 0F"""
+    """7F 00: "open705" + the firmware version (11 ASCII, YYYYMMDDvNN) + protocol 01 + capabilities 1F (bit 4 = the decodes)"""
     import re
     d = r[6:-1] if len(r) == 6 + 20 + 1 and r[:6] == bytes([0xFE, 0xFE, 0xE0, 0xA4, 0x7F, 0x00]) else b""
-    return len(d) == 20 and d[:7] == b"open705" and re.fullmatch(rb"\d{8}v\d\d", d[7:18]) is not None and d[18:] == b"\x01\x0f"
+    return len(d) == 20 and d[:7] == b"open705" and re.fullmatch(rb"\d{8}v\d\d", d[7:18]) is not None and d[18:] == b"\x01\x1f"
 TRV_FIELDS = [(0x00, b"10G      "), (0x01, bcd6(144000000)), (0x02, bcd6(10368000000)), (0x03, bytes([0x50, 0x01, 0x00, 0x00])),
               (0x04, bcdbe(50, 2)), (0x05, bcdbe(300, 3))]
 TRV_REC = bytes([0x01]) + b"".join(v for _, v in TRV_FIELDS)
@@ -884,7 +884,7 @@ def t_trv_transceive():
     s, p, a1 = session(); bad = []
     for ff, v in TRV_FIELDS: q(s, a1, civ(0x7F, 0x04, 0x01, ff, *v))
     ok(q(s, a1, civ(0x7F, 0x03, 0x01)) == FB, "7F 03 01", bad)
-    got = q(s, a1, civ(0x7F, 0x01, 0x01), 1.5)
+    got = q(s, a1, civ(0x7F, 0x01, 0x01), 1.5); got += q(s, a1, b"", 1.5)       # (q returns at the first complete frame: the broadcast comes after the retune)
     ok(got.startswith(FB) and bytes([0xFE, 0xFE, 0x00, 0xA4, 0x00]) + bcd6(10368000150) + b"\xfd" in got, "7F 01 01 + transceive: %s" % got.hex(), bad)
     clean(s, bad)
     return bad
@@ -942,6 +942,39 @@ def t_fm_tones():
     s.run_for(0.3)
     fm = tuple(u32s(s, n) for n in ("rad_fmt_mode", "rad_fmt_inv"))
     ok(fm == (1, 1), "application: mode %d inverted %d" % fm, bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_stock_meters():
+    """20261223v04: 15 13 ALC = 0000 in receive (0000..0120 while keyed), 15 16 Id (0000..0241 = 0..4 A) answered with 2 BCD bytes, 1A 05 0116
+    USB MOD level 0128 (txusbmod 50 %), set 0255 -> txusbmod=100 (RAM), 23 01 GPS select 00, 23 01 03 (Manual) FA"""
+    s, p, a1 = session(); bad = []
+    for f, want in ((civ(0x15, 0x13), ans(0x15, 0x13, 0x00, 0x00)), (civ(0x1A, 0x05, 0x01, 0x16), ans(0x1A, 0x05, 0x01, 0x16, 0x01, 0x28)),
+                    (civ(0x1A, 0x05, 0x01, 0x16, 0x02, 0x55), FB), (civ(0x23, 0x01), ans(0x23, 0x01, 0x00)), (civ(0x23, 0x01, 0x03), FA)):
+        got = q(s, a1, f); ok(got == want, "%s -> %s want %s" % (f.hex(), got.hex(), want.hex()), bad)
+    r = q(s, a1, civ(0x15, 0x16)); ok(len(r) == 9 and r[4:6] == b"\x15\x16" and int(r[6:8].hex()) <= 241, "15 16 Id: %s" % r.hex(), bad)
+    ok(akey(s, p, "txusbmod") == "txusbmod=100", "txusbmod %s" % akey(s, p, "txusbmod"), bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_dg_cmds():
+    """20261223v04 decodes extension (7F 10..13, docs/CIV.md 6.4) with no decoder running: 7F 10 status = state 00, mode 00, sub 00, newest
+    and oldest 00000000, 00 held, IQ lost 00000000, "off     "; 7F 11 / 7F 12 <since 00000000> <max 01> = only the end frame (count 00,
+    newest 0, oldest 0); max 00 / 17 / a short request FA; 7F 13 RDS = not decoding, PI "----", PS and RT spaces; 7F 14 (APRS) FA;
+    key civdgpush default 0"""
+    s, p, a1 = session(); bad = []
+    gold = [(civ(0x7F, 0x10), ans(0x7F, 0x10, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0, 0, 0, 0, *b"off     ")),
+            (civ(0x7F, 0x11, 0, 0, 0, 0, 0x01), ans(0x7F, 0x11, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0)),
+            (civ(0x7F, 0x12, 0, 0, 0, 0, 0x01), ans(0x7F, 0x12, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0)),
+            (civ(0x7F, 0x11, 0, 0, 0, 0, 0x00), FA), (civ(0x7F, 0x11, 0, 0, 0, 0, 0x17), FA), (civ(0x7F, 0x11, 0, 0, 0, 0), FA),
+            (civ(0x7F, 0x13), ans(0x7F, 0x13, 0x00, 0x00, *b"----", *(b" " * 72))), (civ(0x7F, 0x14), FA)]
+    for f, want in gold:
+        got = q(s, a1, f); ok(got == want, "%s -> %s want %s" % (f.hex(), got.hex(), want.hex()), bad)
+    ok(akey(s, p, "civdgpush") == "civdgpush=0", "civdgpush %s" % akey(s, p, "civdgpush"), bad)
     clean(s, bad)
     return bad
 
