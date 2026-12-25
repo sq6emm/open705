@@ -429,14 +429,16 @@ def t_ui():
 
 
 BENCH_ITEMS = ("FARGAN synthesis", "RADE V1 decoder", "RADE V1 modem RX in sync", "RADE V1 acquisition", "RADE V2 decoder",
-               "LPCNet analysis", "RADE V1 encoder", "RADE V1 OFDM modulator", "RADE V2 encoder")
-BENCH_CHAINS = ("RADE V1 RX in sync", "RADE V1 RX searching", "RADE V2 RX in sync", "RADE V1 TX", "RADE V2 TX")
+               "LPCNet analysis", "RADE V1 encoder", "RADE V1 OFDM modulator", "RADE V2 encoder",
+               "FARGAN mini", "RADE V2 receiver in sync", "RADE V2 receiver searching", "RADE V2 transmitter")   # (20261225: + phase 2)
+BENCH_CHAINS = ("RADE V1 RX in sync", "RADE V1 RX searching", "RADE V2 RX in sync, full FARGAN", "RADE V2 RX in sync, mini-FARGAN",
+                "RADE V2 RX searching", "RADE V1 TX", "RADE V2 TX")
 
 
 def bench_wait(s, limit):
     t_end = s.m.t() + limit
     while s.m.t() < t_end:
-        if "fdv bench: = RADE V2 TX" in s.ram_log()[-6000:] or "fdv bench: stopped" in s.ram_log()[-3000:]: return True
+        if "fdv bench: end" in s.ram_log()[-3000:] or "fdv bench: stopped" in s.ram_log()[-3000:]: return True
         s.run_for(0.1)
     return False
 
@@ -478,6 +480,15 @@ def t_bench_rade():
     g = re.search(r"fdv bench: = RADE V1 RX in sync[^:]*: (\d+)\.(\d) %", log)
     v1 = int(g[1]) if g else 0
     ok(120 <= v1 <= 300, "V1 RX in sync %d %% at 2 cycles / insn (harness: 202 %% with float weights and the port's byte memcpy)" % v1, bad)
+    # 20261225 (phase 2): the mini-FARGAN of ezDV PR #62 on its real int8 weights - 38.9 MMAC/s against the full model's 305, so between
+    # 5 and 35 % of the full model's cycles; the V2 receiver reached sync on the module's own V2 signal (else the item fails: not ready);
+    # the complete V2 RX chain with the mini-FARGAN below the one with the full model
+    g = re.search(r"FARGAN mini[^:]*: \d+ calls, avg (\d+) cyc", log)
+    fm = int(g[1]) if g else 0
+    ok(0.05 * fg <= fm <= 0.35 * fg, "mini-FARGAN frame %d cycles vs the full model's %d" % (fm, fg), bad)
+    ok(re.search(r"RADE V2 receiver in sync[^:]*: in sync after \d+ symbols", log) is not None, "V2 receiver: no sync: %s" % log[-800:], bad)
+    pm = re.search(r"= RADE V2 RX in sync, mini-FARGAN: (\d+)\.\d %", log); pf = re.search(r"= RADE V2 RX in sync, full FARGAN: (\d+)\.\d %", log)
+    ok(pm and pf and int(pm[1]) < int(pf[1]), "V2 RX mini %s vs full %s" % (pm and pm[0], pf and pf[0]), bad)
     ok("fault" not in log.lower().split("fdv bench: rade")[-1], "a fault during the bench: %s" % log[-600:], bad)
     st = fdv(s, "bench")
     ok("done" in st and "FAILED" not in st, "status %r" % st[-400:], bad)
