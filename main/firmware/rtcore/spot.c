@@ -31,6 +31,7 @@
  * name looked up again; another status: that spot dropped (counted as a failure). One connection at a time, connect / send / answer
  * each in steps of the main loop. No wsprstat ("no spot this period") reports. */
 #include "rt.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #include "api.h"
 #include "wlan.h"
 #include "spot.h"
@@ -283,7 +284,7 @@ static void dd_put(const char *call, uint32_t mhz, uint32_t now)
         if (!x->t || age(now, x->t) >= 3600000u) { e = x; break; }
         if (age(now, x->t) > age(now, e->t)) e = x;
     }
-    snprintf_(e->call, sizeof e->call, "%s", call); e->mhz = mhz; e->t = now | 1u;
+    snprintf_(e->call, sizeof e->call, "%s", call); e->mhz = mhz; e->t = ms_stamp_of(now);
 }
 static void psk_take(const struct dg_line *l, const char *call, const char *grid, uint32_t now)
 {
@@ -397,7 +398,7 @@ static void psk_send(uint32_t now)
     len = psk_build(u.unix_s, desc, &k);
     r = wli_sendto(S.p_sd, dgram, len, S.p_ip, PSK_PORT);
     if (r < 0) { p_sock_drop(); p_fail("send failed", now); return; }
-    S.p_seq += (uint32_t)k; S.p_sent += (uint32_t)k; S.p_dgrams++; S.p_fails = 0; S.p_why = 0; S.p_t_last = now | 1u; S.p_st = P_IDLE;
+    S.p_seq += (uint32_t)k; S.p_sent += (uint32_t)k; S.p_dgrams++; S.p_fails = 0; S.p_why = 0; S.p_t_last = ms_stamp_of(now); S.p_st = P_IDLE;
     if (desc) { S.p_t_desc = now; if (S.p_ndesc < 3) S.p_ndesc++; }
     S.p_n -= k; memmove(S.pq, S.pq + k, (size_t)S.p_n * sizeof S.pq[0]);
     S.p_next = now + PSK_EVERY_MS;
@@ -488,7 +489,7 @@ static void wn_answer(uint32_t now)                                 /* the statu
         code = (S.w_rx[9] - '0') * 100 + (S.w_rx[10] - '0') * 10 + (S.w_rx[11] - '0');
     if (code == 200) {
         w_close();
-        S.w_sent++; S.w_fails = 0; S.w_why = 0; S.w_t_last = now | 1u; S.w_st = W_IDLE; S.w_next = now;
+        S.w_sent++; S.w_fails = 0; S.w_why = 0; S.w_t_last = ms_stamp_of(now); S.w_st = W_IDLE; S.w_next = now;
         log_printf("spot: WSPRnet: %s sent (%d queued)", S.wq[0].call, S.w_n - 1);
         S.w_n--; memmove(S.wq, S.wq + 1, (size_t)S.w_n * sizeof S.wq[0]);
         return;

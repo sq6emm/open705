@@ -28,7 +28,7 @@ int  rad_sel, rad_menu_page;                /* selection in the BAND / MENU scre
 int  rad_bar_px, rad_peak_px;               /* meter bar / peak hold in pixels (tests) */
 uint32_t rad_knob_t;                        /* the AF/RF/SQL knob last turned or pushed (bind knob: highlighted for 3 s) */
 int rad_pop_kind; uint32_t rad_pop_t;       /* the knob popup (POPUP.LAY over the screen, 1.8 s after the last change) */
-void rad_pop(int kind) { rad_pop_kind = kind; rad_pop_t = ms_now() | 1; }
+void rad_pop(int kind) { rad_pop_kind = kind; rad_pop_t = ms_stamp_of(ms_now()); }
 static int kfn_pop(void) { return rad_kfn == RAD_KF_RF ? 2 : rad_kfn == RAD_KF_SQL ? 3 : 1; }
 void rad_meter_label(char *o, int cap)      /* the meter's value as its left label: "S9+20" / "-53 dBm" (dBm setting) / "Po 5.0W" */
 {
@@ -346,7 +346,7 @@ void rad_ui_input(uint32_t t)
         if (!rad_overlay && rad_on) rad_tune_by(steps);             /* (the dial tunes on the home / SCOPE screens only) */
         else if (ui_cur == SC_PMR && rad_on) pmr_step(steps);   /* 20261218: the PMR screen: one channel a step (no free tuning) */
     }
-    if (knob_b) { int a = knob_b; knob_b = 0; if (rad_on) { rad_knob(a); t_kfn = t; rad_knob_t = t | 1; rad_pop(kfn_pop()); } fresh = 1; }
+    if (knob_b) { int a = knob_b; knob_b = 0; if (rad_on) { rad_knob(a); t_kfn = t; rad_knob_t = ms_stamp_of(t); rad_pop(kfn_pop()); } fresh = 1; }
     if (knob_a) { int a = knob_a; knob_a = 0; if (!rad_overlay && rad_on) { rad_pbt_knob(a); rad_pop(rad_pbt_fn ? 5 : 4); } fresh = 1; }   /* TWIN PBT: shift / width */
     if (knob_c) {                                                   /* MULTI: the selection of a list; elsewhere its pop-up (v24) */
         int a = knob_c;

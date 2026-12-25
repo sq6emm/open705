@@ -215,7 +215,7 @@ void fmr_menu_poll(uint32_t t, int shown)   /* MENU > Receiver > FM / repeater /
 {
     if (!shown) return;
     if (t_stat && t - t_stat < 1000u) return;
-    t_stat = t | 1u;
+    t_stat = ms_stamp_of(t);
     get_k("memstat");
 }
 int fmr_load_key(const char *k, const char *v)              /* EV_SETTING (before the "empty = not stored" check of menu.c): 1 = taken */

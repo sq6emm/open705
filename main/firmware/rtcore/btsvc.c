@@ -22,6 +22,7 @@
  * request and no data link is in the way, a new control / PTT choice = the session's new policy. Never logged or printed: the
  * PIN. Never sent: 10 (erase pairings), 0D (delete a pairing), module flash / firmware updates. No SD access, no EEPROM. */
 #include "rt.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #include "ext.h"
 #include "bt.h"
 #include "tx.h"                             /* 20261216v05: the headset's PTT (tx_bt_set) and audio route (rx_bt_route) */
@@ -310,7 +311,7 @@ static void hs_step(void)                   /* READY, no request awaited: the he
     case H_CONNECT: {
         int r = bti_conn_result();
         if (!H.t) {                                                 /* (the request not sent yet) */
-            if (hs_send(bti_hs_connect(H.prof, H.bd, H.tail))) { H.t = now | 1u; log_printf("bt: connecting headset %s (07 %02X %s %02X: %s)", H.name, H.prof, hs_bds(H.bd), H.tail, H.prof ? "HSP" : "HFP"); }
+            if (hs_send(bti_hs_connect(H.prof, H.bd, H.tail))) { H.t = ms_stamp_of(now); log_printf("bt: connecting headset %s (07 %02X %s %02X: %s)", H.name, H.prof, hs_bds(H.bd), H.tail, H.prof ? "HSP" : "HFP"); }
             return;
         }
         if ((r > 0) || now - H.t >= HS_CONNECT_MS) {
@@ -481,7 +482,7 @@ static void step(void)
         }
         return;
     case S_WAIT:
-        if (boot_confirmed() && !V.t_confirm) V.t_confirm = ms_now() | 1u;
+        if (boot_confirmed() && !V.t_confirm) V.t_confirm = ms_stamp_of(ms_now());
         if (rx_running() || (V.t_confirm && ms_now() - V.t_confirm >= WAIT_NORX_MS)) { V.powerups++; go(S_POWER); }
         return;
     case S_POWER:

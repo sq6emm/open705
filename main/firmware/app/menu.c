@@ -491,33 +491,33 @@ void set_poll(uint32_t t)                   /* (app_poll) the Status row of the 
     rec_ui_poll(t, ui_cur == SC_GROUP && set_grp == G_RECL);        /* 20261225: the recorder's state (the indicator), its list */
     if (ui_cur == SC_GROUP && set_grp == G_TIME) {                  /* 20261218: MENU > Time - the five status rows every second */
         if (net_stat_t && t - net_stat_t < 1000u) return;
-        net_stat_t = t | 1u;
+        net_stat_t = ms_stamp_of(t);
         for (int i = 0; i < 5; i++) net_cmd(0, tm_keys[i], 0);
         return;
     }
     if (ui_cur == SC_GROUP && set_grp == G_SPOT) {                  /* 20261218: MENU > Spots - the status row every second */
         if (net_stat_t && t - net_stat_t < 1000u) return;
-        net_stat_t = t | 1u;
+        net_stat_t = ms_stamp_of(t);
         net_cmd(0, "spotloc", 0); net_cmd(0, "spotstat", 0);
         return;
     }
     if (set_grp == G_OTA && (ui_cur == SC_GROUP || (choosing() && it[e_k].id == I_OTAREL))) {   /* 20261224: Firmware update - the state every second */
         if (net_stat_t && t - net_stat_t < 1000u) return;
-        net_stat_t = t | 1u;
+        net_stat_t = ms_stamp_of(t);
         net_cmd(0, "otastat", 0); net_cmd(0, "otalist", 0); net_cmd(0, "otapick", 0); net_cmd(0, "otavar", 0);
         return;
     }
     if (choosing() && it[e_k].id == I_WLSCAN) {                     /* v04: the scan's state every 0.5 s until the list is in */
-        if (scan_st == 1 && (!scan_t || t - scan_t >= 500u)) { scan_t = t | 1u; net_cmd(0, "wlanscan", 0); }
+        if (scan_st == 1 && (!scan_t || t - scan_t >= 500u)) { scan_t = ms_stamp_of(t); net_cmd(0, "wlanscan", 0); }
         return;
     }
     if (choosing() && it[e_k].id == I_HSSCAN) {                     /* 20261216v05: the headset search the same way */
-        if (hs_scan_st == 1 && (!hs_scan_t || t - hs_scan_t >= 500u)) { hs_scan_t = t | 1u; net_cmd(0, "bthsscan", 0); }
+        if (hs_scan_st == 1 && (!hs_scan_t || t - hs_scan_t >= 500u)) { hs_scan_t = ms_stamp_of(t); net_cmd(0, "bthsscan", 0); }
         return;
     }
     if (ui_cur != SC_GROUP || (set_grp != G_WLAN && set_grp != G_BT && set_grp != G_BTHS)) return;
     if (net_stat_t && t - net_stat_t < 1000u) return;
-    net_stat_t = t | 1u;
+    net_stat_t = ms_stamp_of(t);
     net_cmd(0, set_grp == G_WLAN ? "wlanstat" : set_grp == G_BTHS ? "bthsstat" : "btstat", 0);
 }
 static int wl_shown(int k)                  /* v04: MENU > WLAN shows the rows of the mode only */
@@ -1284,7 +1284,7 @@ static void mp_open(void)
 {
     build();
     if (ui_cur == SC_SCOPE) { mp_ids = mp_scope; mp_n = N(mp_scope); } else { mp_ids = mp_home; mp_n = N(mp_home); }
-    mp_sel = 0; rad_mpop = 1; rad_mpop_t = ms_now() | 1; rad_mpop_opens++;
+    mp_sel = 0; rad_mpop = 1; rad_mpop_t = ms_stamp_of(ms_now()); rad_mpop_opens++;
     rad_ui_mark();
 }
 void rad_mpop_close(void)
@@ -1300,14 +1300,14 @@ void rad_mpop_close(void)
 void rad_mpop_push(void)                    /* MULTI push: open; then the next row; after the last row closed */
 {
     if (!rad_mpop) { mp_open(); return; }
-    rad_mpop_t = ms_now() | 1; rad_mpop_resets++;
+    rad_mpop_t = ms_stamp_of(ms_now()); rad_mpop_resets++;
     if (++mp_sel >= mp_n) rad_mpop_close(); else rad_ui_mark();
 }
 void rad_mpop_turn(int d)                   /* MULTI turn with the pop-up open: the selected row's value +- d (v02: a turn never opens it) */
 {
     int k, id, v, lo, hi, dg;
     if (!rad_mpop || !d) return;            /* (v02: closed = the caller tunes; a zero turn is no activity) */
-    rad_mpop_t = ms_now() | 1; rad_mpop_resets++;
+    rad_mpop_t = ms_stamp_of(ms_now()); rad_mpop_resets++;
     if ((k = mp_sel < mp_n ? k_of(mp_ids[mp_sel]) : -1) < 0) return;
     id = it[k].id; v = get(id) + d;
     if (it[k].kind == K_INT) { int_info(id, &lo, &hi, &dg); (void)dg; }

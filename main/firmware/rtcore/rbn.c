@@ -13,6 +13,7 @@
  *  follow the DX cluster convention - docs/RBN.md). The spotter = mycall (MENU > Spots); no mycall = the port does not listen.
  * Main loop (wlansvc_poll), never waiting for the network. */
 #include "rt.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #include "wlan.h"
 #include "spot.h"
 #include "dg.h"
@@ -104,7 +105,7 @@ void rbn_poll(void)
     if (R.lsd >= 0 && R.port != rbn_cfg.port) rbn_reset("rbnport changed", 1);
     if (R.lsd < 0) {
         if (R.t_try && ms_now() - R.t_try < RBN_RETRY) return;
-        R.t_try = ms_now() | 1u;
+        R.t_try = ms_stamp_of(ms_now());
         r = wli_listen(rbn_cfg.port);
         if (r < 0) { if (!R.failed) log_printf("rbn: listen on tcp %u failed (%d %s): again every 1 s", rbn_cfg.port, r, wli_errstr(r)); R.failed = 1; return; }
         R.lsd = r; R.failed = 0; R.port = rbn_cfg.port;

@@ -24,6 +24,7 @@
  * console `rx eq L M H|on|off`; sent at every receiver start when on, and at once on a change (after the transmitter gives the IF-DSP
  * back if it holds it). */
 #include "rt.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #include "tx.h"
 #include "rails.h"
 #include "subcpu.h"
@@ -1054,7 +1055,7 @@ static int nsql_thr(void) { return 81 - (int)R.sql * 80 / 255; }
 #define RX_SETTLE_MS 300u
 static uint32_t rx_t_settle;                /* ms_now() | 1 when the window started, 0 = none */
 uint32_t rx_settles;                        /* windows completed (tests) */
-void rx_after_tx(void) { rx_t_settle = ms_now() | 1u; PV.ok = 0; }
+void rx_after_tx(void) { rx_t_settle = ms_stamp_of(ms_now()); PV.ok = 0; }
 void rx_poll(void)
 {
     uint32_t t = ms_now();

@@ -31,6 +31,7 @@
  * link call ext_close() at once: the lease is gone and, when that session keyed the transmitter, TX_ABORT goes out (extport.c).
  * Never logged or printed: the passphrases. */
 #include "rt.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #include "ext.h"
 #include "wlan.h"
 #include "rbn.h"                            /* 20261219: the CW skimmer's telnet spot server (rbn.c), served beside the console */
@@ -194,7 +195,7 @@ static void wcon_poll(void)
     int r;
     if (C.lsd < 0) {
         if (C.t_try && ms_now() - C.t_try < LISTEN_RETRY_MS) return;
-        C.t_try = ms_now() | 1u;
+        C.t_try = ms_stamp_of(ms_now());
         r = wli_listen(CON_PORT);
         if (r < 0) { if (!C.failed) log_printf("wlan: console listen on tcp %u failed (%d %s): again every 1 s", CON_PORT, r, wli_errstr(r)); C.failed = 1; return; }
         C.lsd = r; C.failed = 0;
@@ -378,7 +379,7 @@ static void step(void)
         if (W.inited && SCN.req && wlan_cfg.mode == WLAN_STA) { W.powerups++; go(S_POWER); }     /* powered for the scan only */
         return;
     case S_WAIT:
-        if (boot_confirmed() && !W.t_confirm) W.t_confirm = ms_now() | 1u;
+        if (boot_confirmed() && !W.t_confirm) W.t_confirm = ms_stamp_of(ms_now());
         if (rx_running() || (W.t_confirm && ms_now() - W.t_confirm >= WAIT_NORX_MS)) { W.powerups++; go(S_POWER); }
         return;
     case S_POWER:

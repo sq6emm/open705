@@ -12,6 +12,7 @@
  * its include guard (DIAG_H, the same as main/diag/diag.h) keeps diag's own header out. Emulator-verified only (cc3120_net); on the
  * radio only power-up and the version read have run (docs/M4_PLAN.md facts). */
 #include "drvenv/diag.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #define BF_QUICK 2u                         /* (diag.h's: r0 bit 1, only shortens the power-down wait) */
 extern uint32_t boot_flags;
 #include "../../diag/m_wlan.c"
@@ -453,7 +454,7 @@ static int x_dns_start(const char *name, uint32_t *ip)
     memcpy(d + 4, name, (size_t)l);
     dns_done = 0; dns_status = 0; dns_ip = 0;
     r = wl_basic(0x9C20, d, 4 + l, 0, 0);
-    dns_t0 = r < 0 ? 0 : ms_now() | 1u;
+    dns_t0 = r < 0 ? 0 : ms_stamp_of(ms_now());
     return r;
 }
 int wli_dns_start(const char *name, uint32_t *ip) { API(x_dns_start(name, ip)); }

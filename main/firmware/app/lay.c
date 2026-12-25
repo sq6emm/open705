@@ -704,7 +704,7 @@ int ui_action(int a, int arg, int is_long)
     case A_NB: rad_nb_toggle(); break;
     case A_NR: rad_nr_toggle(); break;
     case A_MUTE: rad_set_mute(!rad_muted); break;
-    case A_KNOB_NEXT: rad_kfn = (rad_kfn + 1) % RAD_KF_N; rad_knob_t = ms_now() | 1; rad_pop(rad_kfn == RAD_KF_RF ? 2 : rad_kfn == RAD_KF_SQL ? 3 : 1); break;
+    case A_KNOB_NEXT: rad_kfn = (rad_kfn + 1) % RAD_KF_N; rad_knob_t = ms_stamp_of(ms_now()); rad_pop(rad_kfn == RAD_KF_RF ? 2 : rad_kfn == RAD_KF_SQL ? 3 : 1); break;
     case A_VFO_SWAP: rad_vfo_swap(); break;
     case A_VFO_COPY: rad_vfo_copy(); break;
     case A_STEP_NEXT: rad_step_next(); break;
@@ -779,7 +779,7 @@ static void fonts_sheet(int n)              /* `ui fonts [n]`: every character o
 {
     char s[100]; int y = 4;
     if (!ui_lcd_ok) { dprintf("ui: no LCD"); return; }
-    ui_sheet_t = ms_now() | 1;
+    ui_sheet_t = ms_stamp_of(ms_now());
     gfx_fill(ui_pal[K_BG]);
     uf_clip(0, 0, LCD_W, LCD_H);
     if (n >= 0 && n < uf_nfonts()) {

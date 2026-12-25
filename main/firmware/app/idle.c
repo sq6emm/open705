@@ -164,7 +164,7 @@ void idle_poll(uint32_t now)                /* app_poll, once the home screen is
     if (lim - idle <= IDLE_WARN_MS) {
         if (!idle_warn) { idle_warn = 1; t_say = 0; wake(); log_printf("idle: auto power off in %u s unless the operator acts", (lim - idle + 999u) / 1000u); }
         if (!t_say || now - t_say >= 1000u) {
-            t_say = now | 1u;
+            t_say = ms_stamp_of(now);
             snprintf_(rad_msg, sizeof rad_msg, "Auto power off in %u s - touch to cancel", (lim - idle + 999u) / 1000u);
             rad_msg_t = now; rad_ui_mark();
         }

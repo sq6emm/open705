@@ -27,6 +27,10 @@
 #define FASTFB  __attribute__((section(".fastfb")))    /* 20261220v17: the gfx canvas (link.ld .fastfb 0x205C0000, cached, 256 KiB) */
 #define LCD_COLS 40
 uint32_t ms_now(void);                      /* the RT-core's millisecond clock (api_time_ms) */
+#ifndef MSTAMP_H                            /* 20261225: = rtcore/mstamp.h (app/ includes only api/ and its own headers) */
+#define MSTAMP_H
+static inline uint32_t ms_stamp_of(uint32_t now) { return now ? now : 1u; }   /* a timestamp, 0 = none: never later than now */
+#endif
 int  snprintf_(char *b, int cap, const char *fmt, ...);
 int  vsnprintf_(char *b, int cap, const char *fmt, va_list ap);
 int  streq(const char *a, const char *b);

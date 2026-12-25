@@ -28,6 +28,7 @@
  * refused while the job runs: ota_busy, tx.c), a supply or the pack at >= 50 % (power.c power_ota_ok). Nothing here is stored in the
  * settings store: otavar is back to "upd" at every start and after every pick. */
 #include "rt.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #include "api.h"
 #include "wlan.h"
 #include "tx.h"
@@ -430,7 +431,7 @@ static void h_step(void)
             r = wli_dns_start(H.host, &H.ip);
             if (r == WLI_E_BUSY) return;
             if (r < 0) { log_printf("ota: DNS lookup: %s (%d)", wli_errstr(r), r); h_fail("DNS lookup not sent", 1); return; }
-            H.t = now | 1u;
+            H.t = ms_stamp_of(now);
             if (r == 1) { H.st = H_CONN; H.t = 0; }
             return;
         }
@@ -438,7 +439,7 @@ static void h_step(void)
         if (r == WLI_AGAIN) { if (now - H.t > DNS_MS) h_fail("DNS: no answer", 1); return; }
         if (r < 0) {
             if (H.dns_try < 2) {            /* 20261225 (the radio): a lookup fails now and then and the next one answers */
-                H.dns_try++; H.t = 0; H.t_retry = now | 1u;
+                H.dns_try++; H.t = 0; H.t_retry = ms_stamp_of(now);
                 log_printf("ota: DNS lookup of %s: %s (%d), again in 2 s", H.host, wli_errstr(r), r);
                 return;
             }
@@ -475,7 +476,7 @@ static void h_step(void)
             H.sd = H.ts.sd;
             if (H.ts.no_store) log_printf("ota: the module refused SL_SO_SECURE_DISABLE_CERTIFICATE_STORE (older service pack): its catalog is checked too");
             if ((r = wli_connect_start(H.sd, H.ip, 443)) < 0) { h_fail("connect not sent", 1); return; }
-            H.t = now | 1u; H.cs = 3;
+            H.t = ms_stamp_of(now); H.cs = 3;
             return;
         }
         r = wli_connect_poll(H.sd);

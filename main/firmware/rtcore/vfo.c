@@ -25,6 +25,7 @@
  * transmitter asks vfo_tx_hz() at every key-up, so every guard of tx.c (enable, power, the airband / PMR446 locks, the receive gap,
  * the out-of-band warning) judges the frequency it really keys on. */
 #include "rt.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #include "tx.h"
 
 #define DUP_MAX_HZ 99999999
@@ -212,7 +213,7 @@ void vfo_poll(void)
     if (rx_running() && !tx_rx_busy() && (!t_fail || ms_now() - t_fail >= 250u)) {   /* (a retune the receiver refused: again 250 ms later) */
         uint32_t d = rx_dial_hz(), want = clamp_hz((int64_t)d + vfo_rx_offset(d));
         t_fail = 0;
-        if (want != rx_tuned_hz()) { V.retunes++; if (rx_vfo_retune() != O705_OK || want != rx_tuned_hz()) t_fail = ms_now() | 1u; }
+        if (want != rx_tuned_hz()) { V.retunes++; if (rx_vfo_retune() != O705_OK || want != rx_tuned_hz()) t_fail = ms_stamp_of(ms_now()); }
     }
     if (V.dirty) {
         struct o705_vfo v;

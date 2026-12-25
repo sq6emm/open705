@@ -75,7 +75,7 @@ static void request_step(uint32_t now)
 {
     struct o705_setting s;
     if (!rad_on) { req_on = 0; return; }
-    if (!req_on) req_on = now | 1u;
+    if (!req_on) req_on = ms_stamp_of(now);
     if (req_i < 0 || req_i >= NE(keys) || now - req_on < 20000u || now - req_t < 100u) return;   /* (20 s after the receiver started: not in the start-up rush of RX_START, the state, the scope) */
     req_t = now;
     memset(&s, 0, sizeof s); snprintf_(s.kv, (int)sizeof s.kv, "%s", keys[req_i]);

@@ -64,9 +64,9 @@ int rec_ui_load(const char *k, const char *v)                       /* EV_SETTIN
 }
 void rec_ui_poll(uint32_t t, int list_shown)                        /* (menu.c set_poll, every app pass) */
 {
-    if (t_act == 1u) t_act = t | 1u;                                  /* (an action from here: its time) */
-    if (!t_stat || t - t_stat >= (rec_ui_on || (t_act && t - t_act < 5000u) ? 1000u : 3000u)) { t_stat = t | 1u; cmd(0, "recstat", 0); }
-    if (list_shown && (!t_list || t - t_list >= 5000u)) { t_list = t | 1u; cmd(0, "reclist", 0); }
+    if (t_act == 1u) t_act = ms_stamp_of(t);                                  /* (an action from here: its time) */
+    if (!t_stat || t - t_stat >= (rec_ui_on || (t_act && t - t_act < 5000u) ? 1000u : 3000u)) { t_stat = ms_stamp_of(t); cmd(0, "recstat", 0); }
+    if (list_shown && (!t_list || t - t_list >= 5000u)) { t_list = ms_stamp_of(t); cmd(0, "reclist", 0); }
 }
 void rec_ui_list(void) { cmd(1, "reclist", "1"); t_list = 0; rec_ui_n = -1; }   /* (the list screen opened: read the card again) */
 void rec_ui_toggle(void)

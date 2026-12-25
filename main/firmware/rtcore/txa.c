@@ -26,6 +26,7 @@
  * microphone, txa_src_word 0); a stream opened during it (FreeDV joining) takes the running link over without a restart. Every
  * finished DCX_REC set goes to rec_feed (receive / keyed). */
 #include "rt.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #include "api.h"
 #include "tx.h"
 void apath_mic_set(const uint32_t *frames, uint32_t n);        /* apath.c: the DCX_REC frames of a finished set */
@@ -257,7 +258,7 @@ static int rxlink_start(void)
 {
     if (PL.on) return 0;
     if (T.on || T.capo || tx_rx_busy()) return -1;  /* (the transmitter owns SSIF0) */
-    if (play_hw_start()) { PL.fails++; PL.t_fail = ms_now() | 1u; return -1; }
+    if (play_hw_start()) { PL.fails++; PL.t_fail = ms_stamp_of(ms_now()); return -1; }
     PL.on = 1; PL.sets = 0; PL.starts++; PL.t_fail = 0;
     return 0;
 }
@@ -300,7 +301,7 @@ static void play_pump(void)
     if (lost) {
         play_hw_stop(); PL.restarts++;
         if (PL.restarts < 1000u && !play_hw_start()) return;
-        PL.on = 0; PL.play = 0; PL.t_fail = ms_now() | 1u;
+        PL.on = 0; PL.play = 0; PL.t_fail = ms_stamp_of(ms_now());
         log_printf("txa: receive playback: DCR_PLAY stopped and could not be restarted");
     }
 }

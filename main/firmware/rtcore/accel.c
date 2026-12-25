@@ -25,6 +25,7 @@
  * the two more than 40 mg apart, SHAKEN = a sample more than 300 mg from the fast one; each held 2 s. The zero (ZERO) is the fast vector
  * at that moment, stored as accelzero=x,y,z (mg) in the settings store (EEPROM block S); the angles are relative to it. */
 #include "rt.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #include "hw.h"
 #include "plat.h"
 
@@ -242,8 +243,8 @@ static void sample(const uint8_t *b)
     }
     if (now - A.t_shake_pk > 1000u) { A.shake_pk = 0; A.t_shake_pk = now; }
     if ((uint32_t)hp > A.shake_pk) A.shake_pk = (uint32_t)hp;
-    if (hp > 300) { if (!(A.t_shaken && now - A.t_shaken < 2000u)) A.shakes++; A.t_shaken = now | 1u; }
-    if (mv > 40) { if (!(A.t_moved && now - A.t_moved < 2000u)) A.moves++; A.t_moved = now | 1u; }
+    if (hp > 300) { if (!(A.t_shaken && now - A.t_shaken < 2000u)) A.shakes++; A.t_shaken = ms_stamp_of(now); }
+    if (mv > 40) { if (!(A.t_moved && now - A.t_moved < 2000u)) A.moves++; A.t_moved = ms_stamp_of(now); }
     A.samples++; A.seq++;
     if (!A.rate_armed) { A.rate_armed = 1; A.t_rate = now; A.n_rate = 0; }   /* (20261220v79: the window from the first sample, not from `accel on`:
                                                                      * the sensor's start-up before its first DRDY read 47.7 Hz for 50) */

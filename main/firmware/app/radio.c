@@ -1312,7 +1312,7 @@ void ui_cw_event(const struct o705_cw_ev *e)
     static uint32_t t_note;
     cw_key_down = e->key; cw_tone_kind = e->tone;
     if (e->ch) { int n = ustrlen(cw_text); if (n >= (int)sizeof cw_text - 1) { memmove(cw_text, cw_text + 8, sizeof cw_text - 8); n -= 8; } cw_text[n] = (char)e->ch; cw_text[n + 1] = 0; }
-    if (e->key && e->practice && rad_tx_st != 2 && (!t_note || ms_now() - t_note >= 4000u)) { t_note = ms_now() | 1; rad_say(rad_tx_en ? "practice %s" : "TX disabled - practice %s", cw_text); }
+    if (e->key && e->practice && rad_tx_st != 2 && (!t_note || ms_now() - t_note >= 4000u)) { t_note = ms_stamp_of(ms_now()); rad_say(rad_tx_en ? "practice %s" : "TX disabled - practice %s", cw_text); }
 }
 
 /* ------------------------------------------------------------------ the page: every pass */

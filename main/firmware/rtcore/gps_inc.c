@@ -16,6 +16,7 @@
  * > GPS receiver off (gpson=0, the default) nothing here touches a pin.
  * No rt.h here (the drivers' diag.h comes from rtcore/drvenv, whose include guard DIAG_H keeps main/diag/diag.h out). */
 #include "drvenv/diag.h"
+#include "mstamp.h"                     /* 20261225: ms_stamp_of (no timestamp in the future) */
 #include "../../diag/m_gps_nmea.c"
 #include "o705api.h"
 #include "timesrc.h"
@@ -222,7 +223,7 @@ void gps_poll(void)
     uint32_t now = ms_now();
     int want = utc_cfg.gps_on || G.hold;            /* (20261220: or held by the GPS screen / an external client) */
     if (!boot_confirmed()) return;
-    if (!G.t_conf) G.t_conf = now | 1u;
+    if (!G.t_conf) G.t_conf = ms_stamp_of(now);
     if (G.st != GS_OFF && G.st != GS_FAIL) g_lines();
     if (!want && G.st != GS_OFF && G.st != GS_DOWN) {            /* switched off: @GSTP @BUP when it ran, then the supply */
         if (G.st == GS_RUN) { G.st = GS_DOWN; G.down_i = 0; G.waiting = 0; }

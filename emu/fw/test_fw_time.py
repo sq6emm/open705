@@ -463,6 +463,27 @@ def t_menu():
     return dict(passed=not bad, bad=bad, page1=r[:6], page2=r2[:6])
 
 
+
+
+@test
+def t_no_future_stamps():
+    """20261225 (the radio, OTA download of v0.10: "DNS: no answer" at once, then "module status (-8)" five times in 2 ms): a
+    timestamp written as `now | 1` (0 = none) lies 1 ms in the future on an even millisecond, so `now - t` is about 4e9 on a
+    pass in the same millisecond - a 6 s timeout expires at once and the one-lookup-at-a-time guard lets a second DNS query go
+    to the module while the first is in flight. Every stamp is ms_stamp_of(now) (rtcore/mstamp.h: never later than now)."""
+    import re
+    pat = re.compile(r"(ms_now\(\)|\bnow|\bt)\s*\|\s*1u?\b")
+    hits = []
+    for sub in ("rtcore", "app"):
+        d = os.path.join(ROOT, "main", "firmware", sub)
+        for fn in sorted(os.listdir(d)):
+            if not fn.endswith((".c", ".h")): continue
+            src = open(os.path.join(d, fn), encoding="latin-1").read()
+            # comments out of the whole file (a /* */ block spans lines), newlines kept so the line numbers stay right
+            src = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), src, flags=re.S)
+            for i, line in enumerate(src.split("\n"), 1):
+                if pat.search(line.split("//")[0]): hits.append("%s/%s:%d" % (sub, fn, i))
+    return dict(passed=not hits, bad=["timestamps that can lie in the future: %s" % hits] if hits else [], hits=hits)
 def main(names):
     names = names or list(TESTS)
     results = {}; t0 = time.time()
