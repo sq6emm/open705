@@ -159,8 +159,9 @@ After the installation - good to know
 * Transmit limits: no transmit at 37.000-49.999 MHz and 200-390 MHz (hardware; cannot be changed); 60-69.99 MHz power
   capped for the PA's safety. Off by default, can be unlocked in MENU: airband 108-137 MHz (MENU > Receiver > Airband TX)
   and PMR446 (MENU > Receiver > PMR446 TX; then capped at 0.5 W with a warning).
-* Battery charging (so far tested on the emulator only): while the radio is switched ON;
-  MENU > System > Charger shows the state. It does not charge while the radio is off.
+* Battery charging (so far tested on the emulator only): while the radio is switched ON, and (from fw 20261225v60) also
+  while it is OFF with DC or USB connected (screen dark, CHARGE LED on while charging; a short POWER press starts the
+  radio, POWER held 2 s switches it off without charging). MENU > System > Charger shows the state while on.
 
 Japanese radios (version screen ...-J00, packages ..._JA)
 ---------------------------------------------------------

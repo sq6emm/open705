@@ -1,5 +1,41 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# fw 20261225v60: charging while off (branch charge-off, 2026-12-25, emulator only, not on the radio)
+
+- **Owner 2026-12-25 (important bug):** after switching off with the POWER key the radio does not charge the battery - and it should
+  (the stock radio charges while off). The
+  deferral of 2026-12-16 (below: "Charge-while-off ... is NOT ported") is done, ported from main/diag/m_power.c (charge_off_enter /
+  charge_off_poll / deep_standby). Design in the header of `main/firmware/rtcore/power.c` (3. and 4.).
+- **Power-off** with a supply (DC, or USB classed / still being classed) + a pack, the manager not switched off by `charger off`, the
+  pack not FULL / TIMEOUT, no chip fault and no hold a wait cannot clear (vin / sense / chip / chgok) = **charging while off**: the
+  operating state flushed, receiver stopped, safe_state as before; then backlight 0, touch / LCD / LCD rail off, power LED off, every
+  port-mode pin released as in deep standby except the sub-CPU link (SCTXD P5_3, SCTRG P7_11 - needed for the TEMP report) and the
+  CHARGE LED (BATTDS P10_5). Only power_poll() runs (its own loop; watchdog fed, hang detector's pass count). Otherwise deep standby.
+- **Profile**: ICOM's OFF profile from the existing table (0x202d7cf2 block 2, main/diag/M_POWER.md 4 "off" column: DC 960 mA,
+  USB1..4 192 / 448 / 704 / 960 mA, the off time limits, e.g. DC + AN7 < 0x338 = 660 min). No new register value: the gate and
+  `power_charger_write_allowed` are unchanged (<= 960 mA was already allowed). A charge running at the power-off restarts on the off
+  profile (its limits then are the off ones). Every guard stays (no temperature report = no charge; hot / cold / notemp = WAIT).
+- **End** (-> charger inhibited, deep standby): supply removed / not usable, pack gone, FULL, TIMEOUT, a non-transient hold for 1 s,
+  a chip fault after 30 s of the LED's 1 Hz. hot / cold / no temperature: it waits (as diag). No periodic re-check after FULL with the
+  supply still there (diag / stock have no timer wake); the next start recharges below count 879.
+- **Wake arming** (DSSSR, falling edges): POWER always; DCIN / VBUS each only when that supply is absent at the entry, BTDET only with a
+  supply and no pack (subset of stock 2418, so a supply present at the entry cannot wake it again at once); `charger off` = POWER only.
+  Off on the pack alone (incl. low battery) = POWER + DC + USB (2408): plugging DC / USB wakes into the charge-only start, which now
+  CHARGES (dark) instead of the old "not in this build" screen (app_charge_screen / app_charge_poll removed).
+- **POWER while charging off**: the key that switched off is ignored until released; a press < 2 s = charger inhibited, DSFR flags
+  cleared, watchdog reset into the normal start; held 2 s = charger inhibited, deep standby.
+- **Tests** (fw-power, RED on the unchanged source built as 20261225v60, all 8 failing: no charge-off, DSSSR 0400, charge-only manager
+  off / screen lit, no restart on a press): off_charge, off_charge_ends, off_nosupply, wake_charge (DC and USB), wake_unplug, wake_key,
+  wake_notemp + lowbat_off (DSSSR 2408 now). fw-boot charge_only rewritten (dark, back to standby when it cannot charge).
+  GREEN on source id 9f917408f3c2 (`out/fw/OPEN705_20261225v60.FWM`, md5 4e4c8c32c4e06e6c8b2f60e2799b738a): fw-power 33/33, fw-boot
+  12/12, fw-state 22/22, fw-input 17/17, fw-console 14/14 (bootmenu needs out/open705_bootloader.bin copied in), fw-ui 23/24 then 24/24:
+  the `meter` golden renewed after viewing (the RX needle 1 px off, 133 px - the known needle-timing artefact of a code-layout shift,
+  as 2026-12-22 v98; power.c does not draw).
+- **Not verified on the radio (check there):** charge current while off (expect up to 960 mA on DC; Iin on the bench supply), the
+  CHARGE LED while off, the TEMP report while off (backlight 0, sub-CPU awake), wake on DC / USB plug (DSFR survives boot ROM +
+  bootloader, M_POWER 10.2), no wake on unplug / with the supply present at the entry (edge logic), the POWER short press / 2 s hold
+  while charging off, the bootloader's boot screen lights briefly on a supply wake (bootloader, unchanged), standby current.
+
 # fw 20261224v01: the online update from GitHub Releases (branch ota-releases, 2026-12-24, emulator only, not on the radio)
 
 - **Owner 2026-12-24:** "Repo git już jest otwarte, dorób aktualizacje ota na bazie releases żeby dało się wybrać z listy która
@@ -3433,7 +3469,8 @@ other agent's; this goes into the next image).
   dropped only after 3 misses). Emulator: power_poll() longest pass 1.6 ms (sub step 1.5 ms, charger step 1.04 ms).
 - **Power-off**: unchanged wake source (POWER key only); with the manager on the charger is first left inhibited (060F) - no charge
   while the radio is off. Charge-while-off (diag: DSSSR 2418, display dark, off profile up to 960 mA) is NOT ported (follow-up: it needs
-  the off profile, the wake arming and a dark-screen mode); a charge-only start keeps the manager off as before.
+  the off profile, the wake arming and a dark-screen mode); a charge-only start keeps the manager off as before. [2026-12-25: done,
+  see the entry "fw 20261225v60: charging while off" at the top.]
 - **API 0.8**: o705_power 8 -> 32 bytes (iin_ma, ibat_ma, ichg_ma, ichg_set_ma, pack_mv, vbat_mv, temp_raw, hold, chg_min, limit_min,
   temp_state), enum o705_charge, O705_PWH_* (docs/API.md 18). App: power_iin_ma() / power_ibat_ma() real ("Iin 0.25A" / "Ibat~0.3A"),
   MENU > System > Charger (radio.c rad_charger_text). No battery symbol exists on the home layouts (not added). Console `charger

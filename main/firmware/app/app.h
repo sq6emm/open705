@@ -11,8 +11,6 @@
 void settings_defaults(void);               /* (main.c: before the RT-core starts) */
 void app_init(void);                        /* HELLO, CAPS */
 void app_splash(const char *step);          /* boot screen: "open705 <release>" + progress line */
-void app_charge_screen(const char *wake);   /* charge-only start (no charger manager yet) */
-void app_charge_poll(void);                 /* charge-only start: POWER held 2 s -> REBOOT_BL */
 void app_home_draw(void);                   /* the home screen (layout MAIN / ANALOG / DUAL) */
 void app_poll(void);                        /* main loop: events in, screen, commands out */
 

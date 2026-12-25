@@ -85,20 +85,6 @@ void app_splash(const char *step)
     drawn = 1;
     app_cmd_flush(); gfx_flush();
 }
-void app_charge_screen(const char *wake)
-{
-    char l[64];
-    ensure_ui();
-    app_m.charge = 1;
-    gfx_fill(ui_pal[K_BG]);
-    uf_text(F_BIG, 12, 30, ui_pal[K_ACCENT], UF_BLEND, "open705 - charge-only start");
-    snprintf_(l, sizeof l, "Woken by %s (not by POWER).", wake);
-    uf_text(F_LABEL, 12, 70, ui_pal[K_TEXT], UF_BLEND, l);
-    uf_text(F_LABEL, 12, 100, ui_pal[K_DIM], UF_BLEND, "Charging while off is not in this build: nothing is switched on.");
-    uf_text(F_LABEL, 12, 140, ui_pal[K_TEXT], UF_BLEND, "Hold POWER 2 s to start the radio.");
-    gfx_present(0, 0, LCD_W, LCD_H);
-    app_cmd_flush(); gfx_flush();
-}
 void app_home_draw(void)
 {
     ensure_ui();
@@ -207,8 +193,7 @@ static void event(const uint8_t *m, int n)
         if (pn >= (int)sizeof(struct o705_key)) {
             const struct o705_key *k = p;
             app_m.keys++;
-            if (app_m.charge) { if (k->code == O705_KEY_POWER && k->action == O705_KEY_HOLD) app_cmd(O705_MSG_REBOOT_BL, 0, 0, 0); }   /* charge-only: POWER held 2 s = start */
-            else if (app_home_shown || k->code == O705_KEY_POWER) { if (!app_home_shown || !idle_key(k)) ui_key_event(k); }   /* (the splash: POWER only; 20261222v94: idle.c - the key that woke a dimmed screen only wakes it) */
+            if (app_home_shown || k->code == O705_KEY_POWER) { if (!app_home_shown || !idle_key(k)) ui_key_event(k); }   /* (the splash: POWER only; 20261222v94: idle.c - the key that woke a dimmed screen only wakes it) */
         }
         break;
     case O705_EV_KNOB:
@@ -233,7 +218,6 @@ static void events(void)
     uint8_t m[O705_MSG_MAX]; int n, k = 0;
     while (k++ < 64 && (n = api_event(m, sizeof m)) > 0) event(m, n);
 }
-void app_charge_poll(void) { events(); app_cmd_flush(); }
 void app_poll(void)
 {
     events();

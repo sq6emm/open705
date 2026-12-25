@@ -65,6 +65,7 @@ extern const char *volatile fw_step;        /* boot step running now (fault reco
 #define WAKE_KEY 0x0400u
 extern uint16_t wake_flags;
 int  power_wake_read(void);                 /* 1 = woken by a supply source and not by the key: charge-only start */
+void power_charge_only(void);               /* 20261225: the charge-only start = charging while off (power.c 4.); never returns */
 const char *power_wake_name(void);
 
 /* ---- hmi.c: LCD + backlight ---- */

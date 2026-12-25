@@ -2,15 +2,16 @@
  * power-off into deep standby.
  *
  * 1. Wake (PRODUCT_FW_PLAN 4.1 step 3; main/diag/M_POWER.md 6, main/diag/m_power.c power_init()): DSFR is read once and its flags cleared;
- *    woken by DC / USB / pack and not by the POWER key = a charge-only start (main.c: the charge-only screen, nothing else started -
- *    the charge manager does NOT run there: charging while "off" is a follow-up, see docs/STATUS.md 2026-12-16 late).
+ *    woken by DC / USB / pack and not by the POWER key = a charge-only start (main.c -> power_charge_only(): charging while off, 4. below;
+ *    nothing else started).
  *
  * 2. The charge manager, ported from main/diag/m_power.c (owner decision 2026-12-16: port the charge manager). Same state machine
  *    (IDLE / WAIT / PRE / FAST / FULL / TIMEOUT + the chip fault), same guards, and ONLY ICOM's register values (stock 705E 1.40,
  *    main/diag/M_POWER.md, the function / table addresses below) - nothing new is written to the charger:
  *     - it starts by itself once confirm() has returned (boot_confirmed(), as the EEPROM commits and utc.c: no RIIC access before),
- *       when a supply (DC jack, or USB once the MAX14656 classed it) and a pack are there - not in a charge-only start;
- *       the console `charger off` stops it (charge inhibited, the charger left alone from then on, RAM only), `charger on` again;
+ *       when a supply (DC jack, or USB once the MAX14656 classed it) and a pack are there (profile radio on; charging while off: profile
+ *       off, 4.); the console `charger off` stops it (charge inhibited, the charger left alone from then on, no charging while off
+ *       either, RAM only), `charger on` again;
  *     - guards (each one keeps the charge off, diag holds()): no source, no pack (BTVIN AN7 below count 0x28B and no BTSENC),
  *       temperature hot / cold / not fed / no fresh sub-CPU report (below), DC outside ICOM's VIN window, BTVIN against BTSENC
  *       (sense), the charger not answering with id 40/78, CHG_OK low with a source; three failed writes in a row or five losses of
@@ -35,9 +36,34 @@
  *       ADC, settings 00..07, 08..0F, decide, the writes one register a pass, the ADC start) or one sub-CPU step (request, report),
  *       each opened and closed in its pass: utc.c's RTC read (RIIC1, its own pass) never meets it. pw_poll_us_max = the longest pass.
  *
- * 3. Power-off = deep standby (v08, main/diag/m_power.c deep_standby): the wake source stays the POWER key only; with the manager on the
- *    charger is first left INHIBITED (ChargeOption0 bit 0, ICOM's image for "not charging", profile off) - no charge without the
- *    temperature watch while the radio is off (diag arms DC / USB / pack as wake sources and charges while off: not ported). */
+ * 3. Power-off (power_off(): POWER held 2 s, POWER_OFF, console `poweroff`, low battery, auto power-off). The operating state is flushed,
+ *    the receiver stopped, safe_state(); then, as diag's power_off(why, 0):
+ *     - a supply (DC, or USB classed or still being classed) + a pack + the manager not switched off by `charger off` + the pack not FULL /
+ *       TIMEOUT, no chip fault and no hold that a wait cannot clear (vin / sense / chip / chgok) = CHARGING WHILE OFF (4.);
+ *     - otherwise deep standby (v08, main/diag/m_power.c deep_standby): the charger left INHIBITED first (ChargeOption0 bit 0, ICOM's image
+ *       for "not charging", profile off), every port-mode pin an input, DSSSR / DSESR / DSFR, STBCR1 = STBY | DEEP, WFI.
+ *    Wake sources (DSSSR, falling edges in DSESR; stock FUN_20078278 / diag arm 2418 = /VBUS 2000, POWER 0400, BTDET 0010, DCIN 0008):
+ *    the POWER key always; DCIN only when the DC jack is NOT powered at the entry, /VBUS only when no USB supply is there, BTDET only
+ *    when no pack is fitted and a supply is (a line already low at the entry is not armed: no wake again at once, whatever the edge
+ *    logic does); `charger off` = the POWER key only. So: off on the pack alone -> plugging DC / USB in wakes the radio to charge; off
+ *    with the pack full and DC still there -> only POWER (and USB) wake it: no periodic re-check (diag / stock have no timer wake
+ *    either; ICOM's "again below count 879" happens at the next start). A low-battery power-off is one with no supply: DC / USB armed,
+ *    the charge-only start after such a wake charges, and with the supply gone it is back in standby within ~2 s (no loop: nothing
+ *    present re-arms a wake).
+ *
+ * 4. CHARGING WHILE OFF (20261225, owner: "after switching off with the POWER key the radio does not charge the battery... and it
+ *    should"; main/diag/m_power.c charge_off_enter / charge_off_poll; entered by power_off() as above, or by a charge-only start):
+ *    the radio is off - backlight 0 (sub-CPU), touch / LCD / LCD rail off, power LED off, receiver / PWRS / transmitter off (safe_state),
+ *    every port-mode pin released as in deep standby EXCEPT the sub-CPU link (SCTXD P5_3, SCTRG P7_11: the TEMP report) and the CHARGE
+ *    LED (BATTDS P10_5) - the board's pull-downs drop the LCD, USB hub, SD, WLAN / BT / GPS, audio rails. Only power_poll() runs (its
+ *    own loop: the watchdog fed, confirm() for a charge-only start, the hang detector's pass count): the manager on ICOM's OFF profile
+ *    (table 0x202d7cf2 block 2 = the "off" column of main/diag/M_POWER.md 4: DC 960 mA, USB1..4 192 / 448 / 704 / 960 mA, the off time
+ *    limits; a charge in progress at the power-off starts again on that profile so its limits are the off ones), every guard and the gate
+ *    unchanged - no temperature report = no charge; the CHARGE LED as when on. It ends in deep standby (3.) when: the supply is removed
+ *    (or the USB source is not usable), the pack is gone, FULL, TIMEOUT, a hold that waiting cannot clear (vin / sense / chip / chgok,
+ *    1 s), a chip fault (after 30 s of the LED's 1 Hz). hot / cold / no temperature = WAIT, it stays (as diag). POWER: the key that
+ *    switched off is ignored until released; then a press shorter than 2 s = the radio starts (charger inhibited, DSFR flags cleared,
+ *    watchdog reset = the normal start through the bootloader); held 2 s = off (charger inhibited, deep standby). */
 #include "rt.h"
 #include "subcpu.h"
 #include "i2c.h"
@@ -46,11 +72,16 @@
 #include "touch.h"
 
 void bg_poll(void);
+void plat_reset(void);
 extern int panel_off;
 
 /* ---------------------------------------------------------------- wake */
 uint16_t wake_flags;
-static uint8_t charge_only;
+static uint8_t co;                          /* 20261225: charging while off (4.): the radio is off, only the charge manager runs */
+static uint8_t user_off;                    /* console `charger off`: no charging while off either (RAM) */
+#define WAKE_DC   0x0008u                   /* DSSSR / DSFR bits (stock FUN_20078278, main/diag/M_POWER.md 2) */
+#define WAKE_PACK 0x0010u
+#define WAKE_USB  0x2000u
 
 int power_wake_read(void)
 {
@@ -58,8 +89,7 @@ int power_wake_read(void)
     wake_flags = d & WAKE_ALL;
     if (d & 0x7FFFu) REG16(DSFR) = d & 0x8000u;                 /* flags: cleared by writing 0 after reading 1 */
     log_printf("power: start %s (DSFR %04x)", wake_flags ? "after a wake from deep standby" : "from reset / power-on", d);
-    charge_only = wake_flags && !(wake_flags & WAKE_KEY);
-    return charge_only;
+    return wake_flags && !(wake_flags & WAKE_KEY);
 }
 
 const char *power_wake_name(void)
@@ -500,12 +530,12 @@ static void mgr_step(uint32_t now)
     }
 }
 
-static void manager_on(const char *who)
+static void manager_on(const char *who, int profile)
 {
     if (P.mgr_on) { P.stopping = 0; return; }
     P.mgr_on = 1; P.stopping = 0; P.shadow_ok = 0; P.chip_fault = 0; P.chip_errs = 0; P.lost_n = 0; P.adc_fresh = 0; P.t_adc = 0;
-    P.chg = CHG_IDLE; P.profile = PROF_OPERATE; P.t_step = P.t_verify = ms_now(); P.temp_fed = 0; P.op = OP_IDLE; P.t_cycle = ms_now() - 500u;
-    event("manager on (%s): ICOM's limits, profile radio on", who);
+    P.chg = CHG_IDLE; P.profile = (uint8_t)profile; P.t_step = P.t_verify = ms_now(); P.temp_fed = 0; P.op = OP_IDLE; P.t_cycle = ms_now() - 500u;
+    event("manager on (%s): ICOM's limits, profile %s", who, profile == PROF_OFF ? "off (charging while off)" : "radio on");
 }
 
 static void leds(uint32_t now)                                  /* CHARGE LED, BATTDS P10_5 (FUN_200613c0, diag leds) */
@@ -574,9 +604,9 @@ void power_poll(void)
     { uint32_t a0 = rt_us_now(), d; sub_step(t); d = rt_us_now() - a0; if (d > pw_sub_us_max) pw_sub_us_max = d; }   /* Vin / Vd / BTSENC / TEMP: every 2 s, in steps (also before confirm, as M1.5) */
     if (confirmed) {
         if (!P.sensed || t - t_pins >= 250u) { t_pins = t; sense_pins(); source_update(); }
-        if (!P.sensed || t - t_bat >= 1000u) { t_bat = t; sense_battery(); if (!charge_only) lowbat_step(t); }
-        /* [diag, own] automatic start once per session: a source and a pack, not in a charge-only start; `charger off` keeps it off */
-        if (!P.auto_done && !P.mgr_on && !charge_only && P.sensed && (P.dc || P.vbus) && P.bat_type == BAT_PACK) { P.auto_done = 1; manager_on("automatic: source and pack present"); }
+        if (!P.sensed || t - t_bat >= 1000u) { t_bat = t; sense_battery(); if (!co) lowbat_step(t); }
+        /* [diag, own] automatic start once per session: a source and a pack (charging while off starts it itself); `charger off` keeps it off */
+        if (!P.auto_done && !P.mgr_on && !co && P.sensed && (P.dc || P.vbus) && P.bat_type == BAT_PACK) { P.auto_done = 1; manager_on("automatic: source and pack present", PROF_OPERATE); }
         if (P.op == OP_IDLE) bus = sense_usb(t);               /* (the detector between two manager cycles: one transaction a pass) */
         if (!bus) { uint32_t a0 = rt_us_now(), d; mgr_step(t); d = rt_us_now() - a0; if (d > pw_mgr_us_max) pw_mgr_us_max = d; }
         leds(t);
@@ -625,12 +655,11 @@ int pw_console(const char *a, char *o, int cap)
         return n;
     }
     if (streq(a, "on")) {
-        P.auto_done = 1;
-        if (charge_only) return snprintf_(o, cap, "charger: not in a charge-only start");
-        manager_on("console"); return snprintf_(o, cap, "charger: manager on (ICOM's values; it charges when every guard allows)");
+        P.auto_done = 1; user_off = 0;
+        manager_on("console", co ? PROF_OFF : PROF_OPERATE); return snprintf_(o, cap, "charger: manager on (ICOM's values; it charges when every guard allows)");
     }
     if (streq(a, "off")) {
-        P.auto_done = 1;
+        P.auto_done = 1; user_off = 1;
         if (!P.mgr_on) return snprintf_(o, cap, "charger: manager already off");
         P.stopping = 1;
         return snprintf_(o, cap, "charger: manager stops: charge inhibited at its next cycle, then the charger is left alone (RAM only; `charger on` or a restart)");
@@ -655,6 +684,7 @@ static void inhibit_now(void)                                   /* power-off: IC
 {
     uint8_t id[2];
     if (!P.mgr_on) return;
+    if (!boot_confirmed()) { P.mgr_on = 0; return; }            /* (no RIIC before confirm(): nothing was written to the charger yet) */
     if (charging()) chg_state(CHG_IDLE, "power off");
     P.chg = CHG_IDLE; P.profile = PROF_OFF; P.stopping = 0;
     if (!chg_rd(0x2E, id, 2) && id[0] == 0x40 && id[1] == 0x78 && !P.chip_fault) {
@@ -665,7 +695,25 @@ static void inhibit_now(void)                                   /* power-off: IC
         }
     }
     P.mgr_on = 0;
-    log_printf("power: charger left inhibited (ChargeOption0 %04x) - no charge while off", P.want[0]);
+    log_printf("power: charger left inhibited (ChargeOption0 %04x)", P.want[0]);
+}
+
+/* 20261225: the wake sources for the deep standby now (3. above): the POWER key; each supply line / BTDET only while it is inactive */
+static uint16_t wake_arm(void)
+{
+    uint16_t w = WAKE_KEY;
+    if (user_off) return w;
+    sense_pins();
+    if (!P.dc) w |= WAKE_DC;
+    if (!P.vbus) w |= WAKE_USB;
+    if (!P.btdet && (P.dc || P.vbus)) w |= WAKE_PACK;
+    return w;
+}
+static const char *wake_text(uint16_t w)
+{
+    static char b[32];
+    snprintf_(b, sizeof b, "POWER key%s%s%s", (w & WAKE_DC) ? ", DC" : "", (w & WAKE_USB) ? ", USB" : "", (w & WAKE_PACK) ? ", pack" : "");
+    return b;
 }
 
 /* ---- v08: power off = deep standby (main/diag/m_power.c deep_standby). Order as diag: the log line, (20261218v25) the operating state
@@ -673,7 +721,7 @@ static void inhibit_now(void)                                   /* power-off: IC
  * safe_state (receive path idle, PWRS off, LED off), the charger inhibited (20261216, manager on), the watchdog stopped (it would reset
  * the radio out of standby), the sub-CPU's backlight 0 + standby frame, SCIF3 / touch / LCD off, every port-mode output back to an
  * input (IOKEEP keeps the pins as they are in deep standby; the board's pull-downs hold UPWS / SDPWS / LCD_PWS / PWRS off; the CHARGE
- * LED dark), then DSCTR / DSSSR / DSESR / DSFR and STBCR1 = STBY | DEEP, WFI (stock FUN_20078278). Wake: the POWER key only. */
+ * LED dark), then DSCTR / DSSSR / DSESR / DSFR and STBCR1 = STBY | DEEP, WFI (stock FUN_20078278). Wake: wake_arm() (20261225). */
 int rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail);
 uint32_t power_off_requests;
 static void wdt_stop(void) { REG16(WDT_WTCSR) = 0xA55F; REG16(WDT_WRCSR) = 0x5A1F; }
@@ -688,21 +736,11 @@ void state_flush(void)
     app_state_save(eepcfg_lazy_put);
     eepcfg_flush(1000u);
 }
-void power_off(const char *why)
+static void deep_standby(void)                                  /* (the radio already stopped: safe_state) never returns */
 {
-    int d0 = 0;
-    uint16_t d;
-    power_off_requests++;
-    { extern volatile uint8_t wdt_quiet; wdt_quiet = 1; }   /* (v21) no late-feed record (tick.c) */
-    log_printf("power: off (%s) - deep standby; wake: POWER key", why);
-    delay_ms(30);                                               /* (the console line out first) */
-    /* 20261218v25 (owner: "it should remember its state"): the operating state into the settings store before anything is switched
-     * off - a transmission given back first (a commit never runs keyed), then the application's state now (app_state_save: even a
-     * tune a moment ago), then every change not yet committed, synchronously (eepcfg_flush: bounded, the watchdog fed) */
-    state_flush();
-    rx_command(O705_MSG_RX_STOP, 0, 0, &d0);
-    safe_state();
+    uint16_t d, wake;
     inhibit_now();
+    wake = wake_arm();                                          /* (after the charger: the pins as they are now) */
     wdt_stop();
     if (hmi_sub_ok && !sub_link_dead()) { sub_backlight(0); sub_standby(); }
     sub_close();
@@ -711,13 +749,119 @@ void power_off(const char *why)
     led_set(0);
     for (unsigned n = 1; n <= 11; n++) REG16(GPIO_PM(n)) = REG16(GPIO_PM(n)) | (uint16_t)~REG16(GPIO_PMC(n));     /* port-mode pins only */
     REG8(0xFCFF1802u) = REG8(0xFCFF1802u) & 0x3Fu;
-    REG16(0xFCFF1804u) = WAKE_KEY;
+    REG16(0xFCFF1804u) = wake;
     REG16(0xFCFF1806u) = REG16(0xFCFF1806u) & (uint16_t)~WAKE_ALL;
     d = REG16(DSFR); REG16(DSFR) = d & 0x8000u;
     REG8(0xFCFE0020u) = REG8(0xFCFE0020u) | 0x80u;
     REG8(0xFCFE0020u) = REG8(0xFCFE0020u) | 0x40u;
     (void)REG8(0xFCFE0020u);
     for (;;) __asm__ volatile("wfi");
+}
+
+/* ---- 20261225: charging while off (4. above) */
+#define HOLD_TRANSIENT 0x001Cu                  /* hot, cold, notemp: waiting can clear them (WAIT, stays); the rest of P.hold cannot */
+static uint32_t co_cyc0, co_t_end, co_t_key;
+static uint8_t co_key;                          /* 0 = the key still down from the power-off (ignored until released), 1 = up, 2 = pressed */
+static int co_possible(void)                    /* power_off(): charge while off, or deep standby at once */
+{
+    if (user_off || !boot_confirmed() || !P.sensed) return 0;
+    if (P.bat_type != BAT_PACK || P.chip_fault) return 0;
+    if (!P.src && !(P.vbus && !P.usb_done)) return 0;
+    if (P.mgr_on && (P.chg == CHG_FULL || P.chg == CHG_TIMEOUT || (P.hold & ~HOLD_TRANSIENT & ~0x0003u))) return 0;
+    return 1;
+}
+static void co_stop(const char *why)
+{
+    log_printf("power: charging while off ends (%s) - deep standby; wake: %s", why, wake_text(wake_arm()));
+    delay_ms(30);
+    deep_standby();
+}
+static void co_restart(void)                    /* POWER pressed: the radio starts - the normal start through the bootloader */
+{
+    uint16_t d;
+    log_printf("power: POWER pressed while charging off - restart into the normal start");
+    inhibit_now();
+    d = REG16(DSFR); if (d & 0x7FFFu) REG16(DSFR) = d & 0x8000u;      /* (no wake flag left: the next start is a normal one) */
+    delay_ms(30);
+    safe_state();
+    plat_reset();
+}
+static const char *co_end(void)                 /* why charging while off is over (NULL = go on) */
+{
+    static char b[64];
+    if (!boot_confirmed() || !P.sensed || !P.mgr_on || pw_cycles - co_cyc0 < 2u) return 0;       /* (a decision on the off profile first) */
+    if (!P.dc && P.vbus && !P.usb_done) return 0;                       /* (the USB source still being classed) */
+    if (!P.src) return (P.dc || P.vbus) ? "no usable supply" : "supply removed";
+    if (P.bat_type != BAT_PACK) return "no pack";
+    if (P.chg == CHG_FULL) return "pack full";
+    if (P.chg == CHG_TIMEOUT) return "time limit";
+    if (P.chip_fault) return "charger fault";
+    if (P.hold & ~HOLD_TRANSIENT) { char hb[48]; hold_text(hb, sizeof hb); snprintf_(b, sizeof b, "cannot charge: %s", hb); return b; }
+    return 0;
+}
+static void co_step(void)
+{
+    uint32_t t = ms_now();
+    int k = pwrk_pressed();
+    const char *why;
+    if (co_key == 0) { if (!k) co_key = 1; }
+    else if (co_key == 1) { if (k) { co_key = 2; co_t_key = t; } }
+    else if (!k) { if (t - co_t_key >= 30u) co_restart(); co_key = 1; }  /* (shorter than 30 ms: a glitch) */
+    else if (t - co_t_key >= 2000u) co_stop("POWER held 2 s");
+    why = co_end();
+    if (!why) { co_t_end = 0; return; }
+    if (!co_t_end) co_t_end = t ? t : 1;
+    if (t - co_t_end >= (P.chip_fault ? 30000u : 1000u)) co_stop(why);    /* (a chip fault: 30 s of the CHARGE LED's 1 Hz first) */
+}
+static void charge_off(void)                    /* never returns: deep standby or a restart */
+{
+    extern uint32_t main_loop_t0;
+    co = 1;
+    if (hmi_sub_ok && !sub_link_dead()) sub_backlight(0);
+    if (hmi_lcd_ok) { touch_close(); lcd_stop(); }
+    lcd_power(0); hmi_lcd_ok = 0;
+    led_set(0);
+    for (unsigned n = 1; n <= 11; n++) {        /* as deep_standby, but the sub-CPU link (TEMP) and the CHARGE LED stay */
+        uint16_t keep = n == 5 ? 0x0008u : n == 7 ? 0x0800u : n == 10 ? 0x0020u : 0u;   /* SCTXD P5_3, SCTRG P7_11 (subcpu.c), BATTDS P10_5 */
+        REG16(GPIO_PM(n)) = REG16(GPIO_PM(n)) | (uint16_t)(~REG16(GPIO_PMC(n)) & ~keep);
+    }
+    if (!user_off) {
+        if (!P.mgr_on) manager_on("charging while off", PROF_OFF);
+        else if (P.profile != PROF_OFF) {
+            P.profile = PROF_OFF; P.stopping = 0;
+            if (P.chg != CHG_IDLE) chg_state(CHG_IDLE, "radio off: a new charge on ICOM's off profile");
+            event("profile off (charging while off)");
+        }
+        P.auto_done = 1;
+    }
+    co_cyc0 = pw_cycles; co_t_end = 0; co_key = pwrk_pressed() ? 0 : 1;
+    for (;;) {
+        rt_passes++;                            /* (the hang detector, tick.c) */
+        wdt_feed();
+        boot_confirm_poll(ms_now() - main_loop_t0);     /* (a charge-only start: confirm() after 2 s, as the main loop) */
+        power_poll();
+        co_step();
+    }
+}
+void power_charge_only(void) { charge_off(); }  /* main.c: woken by a supply, not by the key */
+
+void power_off(const char *why)
+{
+    int d0 = 0, c;
+    power_off_requests++;
+    { extern volatile uint8_t wdt_quiet; wdt_quiet = 1; }   /* (v21) no late-feed record (tick.c) */
+    c = co_possible();
+    if (c) log_printf("power: off (%s) - charging while off (source %s): display dark; POWER = start, POWER held 2 s = off", why, src_name(P.src));
+    else log_printf("power: off (%s) - deep standby; wake: %s", why, wake_text(wake_arm()));
+    delay_ms(30);                                               /* (the console line out first) */
+    /* 20261218v25 (owner: "it should remember its state"): the operating state into the settings store before anything is switched
+     * off - a transmission given back first (a commit never runs keyed), then the application's state now (app_state_save: even a
+     * tune a moment ago), then every change not yet committed, synchronously (eepcfg_flush: bounded, the watchdog fed) */
+    state_flush();
+    rx_command(O705_MSG_RX_STOP, 0, 0, &d0);
+    safe_state();
+    if (c) charge_off();
+    deep_standby();
 }
 
 /* 20261224: may a firmware update run now (rtcore/ota.c, docs/OTA.md)? A supply (DC jack or USB VBUS) = yes; on the pack alone only when

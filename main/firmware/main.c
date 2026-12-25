@@ -2,7 +2,7 @@
  *
  *  1 start.S        stacks, vectors, bss, IRQ/FIQ off (MMU map: M3)
  *  2 plat           time base, LED, watchdog on (fed by the main loop and every bounded wait)
- *  3 power          DSFR: woken by a supply source and not by the key -> charge-only screen, nothing else started
+ *  3 power          DSFR: woken by a supply source and not by the key -> charging while off (dark), nothing else started
  *  4 hmi            LCD + backlight; API rings; splash "open705 <release>" with a progress line
  *  5 sd + settings  card mounted (read only); settings store (EEPROM block S, eepcfg.c)
  *  6 main loop      rtcore_poll() (commands, events, receiver) + app_poll() (events, screen); the splash stays
@@ -59,10 +59,9 @@ void fw_entry(uint32_t r0)
 
     if (charge_only) {
         fw_step = "charge-only";
-        log_printf("power: woken by %s, not by the key: charge-only start (nothing started; the charge manager does not run in a charge-only start)", power_wake_name());
-        app_charge_screen(power_wake_name());
+        log_printf("power: woken by %s, not by the key: charge-only start (charging while off: display dark, nothing else started)", power_wake_name());
         main_loop_t0 = ms_now(); main_loop_running = 1;
-        for (;;) { loop_pass(); app_charge_poll(); }
+        power_charge_only();                /* 20261225: never returns (rtcore/power.c 4.: deep standby, or POWER = restart) */
     }
 
     app_splash("SD card ...");

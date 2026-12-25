@@ -8,9 +8,11 @@ group `fw`, suite `fw-power`.
 
 Power-off cases: POWER held 2 s with the receiver running = orderly power-off into deep standby (the end state of diag's `power off`,
 checked as emu/diag/test_m_power.py dead_end does: every port-mode pin an input, PWRS off, watchdog stopped, sub-CPU in standby with the
-backlight 0, DSSSR 0400 = POWER key the only wake source, DSESR falling edges, DSCTR, STBCR1 = C0); a short POWER press does not switch
+backlight 0, DSSSR 0400 = POWER key the only wake source (the default rig has DC and USB present and cannot charge: BTSENC 0 = hold sense), DSESR falling edges, DSCTR, STBCR1 = C0); a short POWER press does not switch
 off; POWER_OFF from a client (the aux ring) and the console `poweroff` do the same. Every charger write is one of ICOM's values and the
-charger is left INHIBITED at the deep-standby entry (no charge without the manager's temperature watch).
+charger is left INHIBITED at the deep-standby entry.
+Charging while off (20261225, owner: "after switching off with the POWER key the radio does not charge the battery... and it should"):
+off_charge, off_charge_ends, off_nosupply, wake_charge, wake_unplug, wake_key, wake_notemp (power.c header 3. + 4.).
 Charge-manager cases (the charger / USB detector models of emu/diag/models, the sub-CPU's analog report patched as in test_m_power mk();
 TEMP reads full scale 1023 while command byte 02 bit 2 = TEMP_PWS is clear, as the divider of SM p86 does): DC + pack -> PRE (64 mA)
 below count 0x28B, FAST 192 mA (operate profile, DC) with ICOM's register set, FULL at 8.32 V / < 65 mA, again below count 879; Iin in
@@ -154,12 +156,13 @@ def t_console_off():
 
 
 # ---------------------------------------------------------------- the charge manager (20261216, ported from main/diag/m_power.c)
-def chg(an7=870, bts=None, temp=420, vin=612, dc=True, usb=False, usb_type=3, bat=True, vbat=8100, chg_ok=1, eep=False, run=3.0, ds=False, rx=False, **kw):
+def chg(an7=870, bts=None, temp=420, vin=612, dc=True, usb=False, usb_type=3, bat=True, vbat=8100, chg_ok=1, eep=False, run=3.0, ds=False, rx=False, dsfr=0, **kw):
     """a product session with the supply situation given (diag test_m_power mk(): an7 = BTVIN count, vin / temp / bts = the sub-CPU's
     10-bit values, bts None = consistent with an7); TEMP reads 1023 while command byte 02 bit 2 (TEMP_PWS) is clear (SM p86 divider);
-    eep: the GT24C1024 pair on RIIC0 (settings store) and a card; ds: the deep-standby registers as storage (s.ds, for a power-off)"""
+    eep: the GT24C1024 pair on RIIC0 (settings store) and a card; ds: the deep-standby registers as storage (s.ds, for a power-off);
+    dsfr (20261225): DSFR at the start = the wake flags of a start out of deep standby (0008 DC, 2000 USB: a charge-only start)"""
     box = {}
-    dso = tb.Ds(0) if ds else None
+    dso = tb.Ds(dsfr) if (ds or dsfr) else None
     rxi = rxrig.setup_rx() if rx else None      # rx: the receiver rig (RX running, as session()) - the low-battery power-off as on the radio
     def extra(s_):
         if rxi is not None: rxi(s_)
@@ -211,14 +214,14 @@ def until(s, states, limit=10.0):
     """run until the manager's state is one of `states` (at most `limit` s) -> (dict, text)"""
     t_end = s.m.t() + limit
     d, t = pw(s)
-    while d.get("state") not in states and s.m.t() < t_end:
+    while d.get("state") not in states and s.m.t() < t_end and not standby(s):
         s.run_for(0.25); d, t = pw(s)
     return d, t
 def settle(s, limit=1.0):
     """let the manager cycle that changed the state finish its register writes (one I2C transaction per power_poll pass: the
     decision and the writes are separate passes, a few ms apart) -> (dict, text); pw_cycles moves at the cycle's end"""
     a = s.syms["pw_cycles"]; c0 = s.m.mem(a, 4); t_end = s.m.t() + limit
-    while s.m.mem(a, 4) == c0 and s.m.t() < t_end: s.run_for(0.01)
+    while s.m.mem(a, 4) == c0 and s.m.t() < t_end and not standby(s): s.run_for(0.01)
     return pw(s)
 def led(s): return s.board.gpio.driven(10, 5)          # BATTDS P10_5 (SM p85 pin N20 -> p78 CHARGE LED)
 def app_i32(s, fn):
@@ -464,7 +467,7 @@ def t_lowbat_off():
     """on the pack alone (no DC, no USB) above count 0x2AB: no warning; BTVIN below it (660 = 5.93 V): LOW BATTERY (EV_POWER flag 1 with
     the seconds left, the message line "LOW BATTERY 5.93V OFF IN ..s" again while it holds, the log), still on 20 s later; 30 s after the
     first low reading: power-off into deep standby (stock FUN_2000ca3c: 300 ticks), the charger left alone (no source: never started),
-    the operating state flushed first (power_off), the POWER key the only wake source"""
+    the operating state flushed first (power_off), the POWER key + DC + USB armed as wake sources (20261225: no supply left, plugging one in wakes the radio to charge)"""
     bad = []; res = {}
     s = chg(an7=760, bts=790, dc=False, run=4.0, ds=True, rx=True); b = s.board
     ok(rxrig.app_state(s)["rx"] == F.RX_RUNNING, "RX not running: %s" % rxrig.app_state(s), bad)
@@ -481,7 +484,7 @@ def t_lowbat_off():
     ok(to_standby(s, 12), "no power-off 30 s after LOW BATTERY (STBCR1 %02x)" % s.board.cpg.r.get(STBCR1, 0), bad)
     log = s.ram_log()
     ok("power: LOW BATTERY: 5930 mV (AN7 660) on the pack alone - power-off in 30 s" in log and "power: off (low battery) - deep standby" in log, "log: %s" % log[-600:], bad)
-    ok(s.ds.r.get(DSSSR, 0) == 0x0400 and not b.pwrs_on and not b.bq.writes, "deep standby: DSSSR %04x PWRS %s charger writes %d" % (s.ds.r.get(DSSSR, 0), b.pwrs_on, len(b.bq.writes)), bad)
+    ok(s.ds.r.get(DSSSR, 0) == 0x2408 and not b.pwrs_on and not b.bq.writes, "deep standby: DSSSR %04x (want 2408: POWER key + DC + USB, 20261225) PWRS %s charger writes %d" % (s.ds.r.get(DSSSR, 0), b.pwrs_on, len(b.bq.writes)), bad)
     ok(not s.m.violations and s.wdt_reset_at is None, "violations %s / watchdog" % s.m.violations[:3], bad)
     return dict(passed=not bad, bad=bad, res=res)
 
@@ -738,6 +741,192 @@ def t_apo_remote():
     ok(s.u32("rad_hz") == 7080000 and age_ms(s, "idle_t_busy") < 5000, "SET_FREQ: Hz %d, power-off stamp %d ms old (want < 5000)" % (s.u32("rad_hz"), age_ms(s, "idle_t_busy")), bad)
     ok(bl(s) == 1 and age_ms(s) >= APO30 - 90000, "a remote change is no operator activity for the screen: backlight %d, operator stamp %d ms old" % (bl(s), age_ms(s)), bad)
     ok(not standby(s) and s.u32("idle_warn") == 0, "warning / power-off after the remote change: standby %s warn %d" % (standby(s), s.u32("idle_warn")), bad)
+    return dict(passed=not bad, bad=bad)
+
+# ---------------------------------------------------------------- 20261225 charging while off (owner: "after switching off with the POWER key
+# the radio does not charge the battery... and it should"; ported from main/diag/m_power.c charge_off_enter / charge_off_poll / deep_standby)
+CO_PINS = {(5, 3), (7, 11), (10, 5)}       # still driven while charging off: SCTXD idle + SCTRG (the sub-CPU link = TEMP), BATTDS (CHARGE LED)
+OFF_ICHG = {"DC": 960, "USB1": 192, "USB2": 448, "USB3": 704, "USB4": 960}  # ICOM's off profile (table 0x202d7cf2, main/diag/M_POWER.md 4)
+WK_KEY, WK_DC, WK_USB, WK_PACK = 0x0400, 0x0008, 0x2000, 0x0010
+
+def driven_pins(s):
+    g = s.board.gpio
+    return {(n, i) for n in range(1, 12) for i in range(16) if g.driven(n, i) in (0, 1)}
+def hold_key(press, s, secs=2.6): press.append((s.m.t() + 0.1, s.m.t() + 0.1 + secs))
+def tap_key(press, s): press.append((s.m.t() + 0.1, s.m.t() + 0.4))
+def keyfn(press): return lambda t: 0 if any(a <= t < z for a, z in press) else 1
+
+def dark(s, bad, what):
+    """charging while off: display and backlight dark, power LED off, receiver / PWRS off, every other pin released as in deep standby"""
+    b = s.board
+    ok(b.sub.backlight == 0 and s.u32("hmi_lcd_ok") == 0 and b.gpio.driven(8, 15) != 1,
+       "%s: display not dark (backlight %s, hmi_lcd_ok %d, LCD_PWS %s)" % (what, b.sub.backlight, s.u32("hmi_lcd_ok"), b.gpio.driven(8, 15)), bad)
+    ok(not b.pwrs_on and not s.m.led(), "%s: PWRS %s power LED %s" % (what, b.pwrs_on, s.m.led()), bad)
+    extra = sorted(driven_pins(s) - CO_PINS)
+    ok(not extra, "%s: pins still driven while off: %s" % (what, extra[:8]), bad)
+    ok(not standby(s), "%s: in deep standby (STBCR1 %02x) - it must charge" % (what, s.board.cpg.r.get(STBCR1, 0)), bad)
+
+def off_end(s, bad, wake, what):
+    """the deep-standby entry after charging while off: diag's end state, the charger inhibited, wake sources `wake`"""
+    b = s.board
+    ok(standby(s), "%s: no deep standby" % what, bad)
+    ok(s.ds.r.get(DSSSR, 0) == wake, "%s: DSSSR %04x, want %04x" % (what, s.ds.r.get(DSSSR, 0), wake), bad)
+    ok(s.ds.r.get(DSESR, 0) & 0x2418 == 0, "%s: DSESR %04x: wake edges must be falling" % (what, s.ds.r.get(DSESR, 0)), bad)
+    ok(not driven_pins(s), "%s: pins driven in deep standby: %s" % (what, sorted(driven_pins(s))[:8]), bad)
+    ok(not b.wdt.running() and b.sub.mode == 1 and b.sub.backlight == 0, "%s: watchdog %s sub mode %d backlight %d" % (what, b.wdt.running(), b.sub.mode, b.sub.backlight), bad)
+    charger_ok(s, bad)
+    ok(not b.sub.txs and not b.tx_seen and not s.m.violations, "%s: transmit / violations %s" % (what, s.m.violations[:3]), bad)
+
+def run_off(s, secs):
+    """run secs, stopping at a deep-standby entry (a machine in its WFI loop runs very slowly)"""
+    t_end = s.m.t() + secs
+    s.m.run(until=lambda: standby(s) or s.m.t() >= t_end, chunk=2000, max_seconds=600)
+
+def to_charge(s, limit=12.0):
+    d, t = until(s, ("FAST",), limit); return settle(s)
+
+@test
+def t_off_charge():
+    """POWER held 2 s with the receiver running, DC + a pack: the radio goes off but CHARGES - display + backlight dark, power LED off, the
+    receiver and PWRS off, every pin but the sub-CPU link and the CHARGE LED released; the manager on ICOM's OFF profile (DC: 960 mA, the
+    off time limits: AN7 800 < 0x338 = 660 min), ChargeOption0 060E, the CHARGE LED on; the temperature watch stays (TEMP_PWS fed; hot ->
+    WAIT, inhibited, LED off, still charging-off; back in range -> FAST); never a transmission"""
+    bad = []; res = {}; press = []
+    s = chg(an7=800, rx=True, ds=True, pwrk=keyfn(press), run=1.0); b = s.board
+    ok(rxrig.app_state(s)["rx"] == F.RX_RUNNING and b.pwrs_on, "RX not running before", bad)
+    to_charge(s)
+    hold_key(press, s); run_off(s, 5.0)
+    if standby(s): ok(False, "POWER held with DC + pack: deep standby, no charging while off", bad); return dict(passed=False, bad=bad)
+    log = s.ram_log()
+    ok("power: off (POWER_OFF (application: POWER held 2 s)) - charging while off" in log and "rx: off" in log, "log: %s" % log[-600:], bad)
+    d, t = to_charge(s); res["off"] = t[:400]
+    ok(d.get("state") == "FAST" and d.get("profile") == "off" and d.get("ichg_set") == "960" and d.get("src") == "DC", "charging while off: %s" % t[:500], bad)
+    ok(dm.reg16(s, 0x02) == 960 and dm.reg16(s, 0x00) == 0x060E and dm.reg16(s, 0x04) == 0x20C0 and dm.reg16(s, 0x0E) == 0x3800,
+       "registers: ichg %d opt0 %04x vchg %04x iin %04x" % (dm.reg16(s, 2), dm.reg16(s, 0), dm.reg16(s, 4), dm.reg16(s, 0xE)), bad)
+    ok(d.get("limit_min") == "660", "off-profile time limit (DC, AN7 < 0x338): %s" % d.get("limit_min"), bad)
+    s.run_for(0.6); ok(led(s) == 1, "CHARGE LED while charging off: %s" % led(s), bad)
+    dark(s, bad, "charging off")
+    n0 = len(b.sub.frames_all)
+    b.ana["temp"] = 940
+    d, t = until(s, ("WAIT",), 8.0); d, t = settle(s)
+    ok(d.get("state") == "WAIT" and "hot" in d.get("hold", "") and dm.reg16(s, 0) & 1, "hot while off: %s opt0 %04x" % (t[:300], dm.reg16(s, 0)), bad)
+    s.run_for(2.0); ok(led(s) in (0, None), "hot: CHARGE LED %s" % led(s), bad)
+    dark(s, bad, "hot")
+    b.ana["temp"] = 420
+    d, t = to_charge(s)
+    ok(d.get("state") == "FAST" and not dm.reg16(s, 0) & 1, "back in range: %s" % t[:300], bad)
+    ok(any(f in ("fc0204fe", "fc0205fe") for f in b.sub.frames_all) or b.sub.cmd[2] & 4, "TEMP_PWS not fed while off", bad)
+    ok(not b.sub.txs and not b.tx_seen and not s.m.violations, "transmit / violations %s" % s.m.violations[:3], bad)
+    dm.limits(s, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+@test
+def t_off_charge_ends():
+    """charging while off ends in deep standby: the DC supply unplugged -> charger inhibited, deep standby with the POWER key + DC + USB armed
+    (no supply left: plugging one in wakes the radio to charge); the pack FULL with DC still there -> inhibited, deep standby with the POWER
+    key + USB armed (DC present: not armed, it would not give a falling edge anyway)"""
+    bad = []; press = []
+    s = chg(an7=800, ds=True, rx=True, pwrk=keyfn(press)); b = s.board
+    to_charge(s); hold_key(press, s); run_off(s, 5.0)
+    if standby(s): ok(False, "POWER held with DC + pack: deep standby, no charging while off", bad); return dict(passed=False, bad=bad)
+    d, t = to_charge(s); ok(d.get("profile") == "off" and d.get("state") == "FAST", "not charging off: %s" % t[:300], bad)
+    b.pins[(7, 8)] = 1; b.pins[(9, 0)] = 0; b.ana["vin"] = 0; b.bq.vbus_mv = 0
+    ok(to_standby(s, 6), "DC unplugged while charging off: no deep standby", bad)
+    off_end(s, bad, WK_KEY | WK_DC | WK_USB, "DC unplugged")
+    ok("power: charging while off ends (supply removed) - deep standby; wake: POWER key, DC, USB" in s.ram_log(), "log: %s" % s.ram_log()[-500:], bad)
+    press2 = []
+    s2 = chg(an7=800, ds=True, rx=True, pwrk=keyfn(press2)); b2 = s2.board
+    to_charge(s2); hold_key(press2, s2); run_off(s2, 5.0); to_charge(s2)
+    b2.bq.vbat_mv = 8400; b2.adc.an[7] = 885; b2.ana["bts"] = 920
+    pwc(s2, "tick 1")
+    ok(to_standby(s2, 10), "FULL while charging off: no deep standby (%s)" % pw(s2)[1][:300], bad)
+    off_end(s2, bad, WK_KEY | WK_USB, "full")
+    ok("FAST -> FULL" in s2.ram_log() and "charging while off ends (pack full)" in s2.ram_log(), "log: %s" % s2.ram_log()[-500:], bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_off_nosupply():
+    """POWER held on the pack alone (no DC, no USB): deep standby at once (nothing to charge from), the charger never written, the POWER key
+    + DC + USB armed as wake sources (falling edges) - a supply plugged in later wakes the radio into the charge-only start"""
+    bad = []; press = []
+    s = chg(an7=800, dc=False, usb=False, ds=True, rx=True, pwrk=keyfn(press))
+    hold_key(press, s)
+    ok(to_standby(s, 8), "no deep standby", bad)
+    off_end(s, bad, WK_KEY | WK_DC | WK_USB, "pack alone")
+    ok(not s.board.bq.writes, "charger written without a supply: %s" % s.board.bq.writes[:4], bad)
+    ok("power: off (POWER_OFF (application: POWER held 2 s)) - deep standby; wake: POWER key, DC, USB" in s.ram_log(), "log: %s" % s.ram_log()[-400:], bad)
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_wake_charge():
+    """woken out of deep standby by DC (DSFR 0008) with a pack: the charge-only start CHARGES - dark (no screen, no backlight), nothing else
+    started (no SD, no receiver), confirmed after 2 s, then the manager with ICOM's off profile (DC 960 mA), the CHARGE LED on; the same for a
+    wake by USB (DSFR 2000): the off-profile current of the detected class"""
+    bad = []; res = {}
+    s = chg(an7=800, dsfr=WK_DC, run=1.0)
+    log = s.ram_log()
+    ok("charge-only start" in log and "woken by DC" in log and "sd:" not in log, "not a charge-only start: %s" % log[-400:], bad)
+    d, t = to_charge(s); res["dc"] = t[:300]
+    ok(d.get("state") == "FAST" and d.get("profile") == "off" and d.get("ichg_set") == "960" and dm.reg16(s, 0x02) == 960, "DC wake: %s" % t[:400], bad)
+    ok(s.w.count() == 1, "charge-only start not confirmed (%d)" % s.w.count(), bad)
+    s.run_for(0.6); ok(led(s) == 1, "CHARGE LED: %s" % led(s), bad)
+    dark(s, bad, "DC wake")
+    ok(s.u32("app_home_shown") == 0 and not s.board.pwrs_on, "something else started", bad)
+    end(s, bad)
+    u = chg(an7=800, dc=False, usb=True, dsfr=WK_USB, run=1.0)
+    d, t = to_charge(u, 15.0); res["usb"] = t[:300]
+    ok(d.get("state") == "FAST" and d.get("profile") == "off" and d.get("src") in OFF_ICHG and d.get("ichg_set") == str(OFF_ICHG.get(d.get("src"))), "USB wake: %s" % t[:400], bad)
+    dark(u, bad, "USB wake")
+    end(u, bad)
+    return dict(passed=not bad, bad=bad, res=res)
+
+@test
+def t_wake_unplug():
+    """charge-only start (DC wake), then DC unplugged: back to deep standby, charger inhibited, POWER key + DC + USB armed (no loop: nothing
+    present that wakes it again)"""
+    bad = []
+    s = chg(an7=800, dsfr=WK_DC, run=1.0); b = s.board
+    to_charge(s)
+    b.pins[(7, 8)] = 1; b.pins[(9, 0)] = 0; b.ana["vin"] = 0; b.bq.vbus_mv = 0
+    ok(to_standby(s, 6), "unplugged in a charge-only start: no deep standby", bad)
+    off_end(s, bad, WK_KEY | WK_DC | WK_USB, "unplugged")
+    return dict(passed=not bad, bad=bad)
+
+@test
+def t_wake_key():
+    """POWER in a charge-only start (DC wake, charging): a short press = the radio starts (charger inhibited, then a clean restart into the
+    normal start: watchdog reset into the bootloader, DSFR flags cleared so the next start is a normal one); POWER held 2 s = off: charger
+    inhibited, deep standby (POWER key + USB armed: DC is present)"""
+    bad = []; res = {}; press = []
+    s = chg(an7=800, dsfr=WK_DC, run=1.0, pwrk=keyfn(press))
+    to_charge(s)
+    tap_key(press, s)
+    s.m.run(until=lambda: s.wdt_reset_at is not None or s.m.t() > press[-1][1] + 3.0, chunk=20000, max_seconds=600)
+    ok(s.wdt_reset_at is not None, "short POWER press in charge-only: no restart", bad)
+    ok(dm.reg16(s, 0) & 1, "charger not inhibited before the restart: opt0 %04x" % dm.reg16(s, 0), bad)
+    ok("power: POWER pressed while charging off - restart into the normal start" in s.ram_log(), "log: %s" % s.ram_log()[-400:], bad)
+    ok(s.ds.r.get(DSFR, 0) & 0x7FFF == 0, "DSFR flags left before the restart: %04x" % s.ds.r.get(DSFR, 0), bad)
+    dm.limits(s, bad)
+    press2 = []
+    k = chg(an7=800, dsfr=WK_DC, run=1.0, pwrk=keyfn(press2))
+    to_charge(k)
+    hold_key(press2, k)
+    ok(to_standby(k, 8), "POWER held 2 s in charge-only: no deep standby", bad)
+    ok(k.wdt_reset_at is None, "POWER held: restarted instead of off", bad)
+    off_end(k, bad, WK_KEY | WK_USB, "POWER held")
+    return dict(passed=not bad, bad=bad, res=res)
+
+@test
+def t_wake_notemp():
+    """no temperature = no charge, also while off: a charge-only start (DC wake) with the sub-CPU silent (no TEMP report) never charges
+    (hold notemp, the charger left inhibited), stays dark and waits (a late report could still come); the CHARGE LED stays off"""
+    bad = []
+    s = chg(an7=800, dsfr=WK_DC, sub_dead=True, run=1.0)
+    s.run_for(10.0)
+    d, t = pw(s)
+    ok(d.get("state") not in ("PRE", "FAST") and "notemp" in d.get("hold", "") and (not s.board.bq.writes or dm.reg16(s, 0) & 1), "no temperature: %s" % t[:400], bad)
+    ok(not standby(s) and led(s) in (0, None), "standby %s LED %s" % (standby(s), led(s)), bad)
+    dm.limits(s, bad)
     return dict(passed=not bad, bad=bad)
 
 if __name__ == "__main__":
