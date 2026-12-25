@@ -118,7 +118,7 @@ void irq_c(void)
 {
     uint32_t ack = REG32(GICC + 0x0C), id = ack & 0x3FFu;
     if (id == 1023u) { tick_spurious++; return; }
-    if (id == ID_OSTM0) { tick_advance(); late_tick(); hang_tick(); input_irq(); cw_irq(tick_ms); tx_irq(tick_ms); bti_irq(); gps_irq(); }     /* (20261218: SCIF2 = the GPS receiver, as SCIF4) (v12: the KEY jack, then the interlocks + mic PTT; 20261216v07: the Bluetooth module's receive FIFO into its ring) */
+    if (id == ID_OSTM0) { tick_advance(); late_tick(); hang_tick(); input_irq(); cw_irq(tick_ms); { extern void mickey_irq(uint32_t); mickey_irq(tick_ms); } tx_irq(tick_ms); bti_irq(); gps_irq(); }     /* (20261218: SCIF2 = the GPS receiver, as SCIF4) (v12: the KEY jack, then the interlocks + mic PTT; 20261216v07: the Bluetooth module's receive FIFO into its ring) */
     else tick_other++;
     REG32(GICC + 0x10) = ack;
 }

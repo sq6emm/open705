@@ -257,6 +257,7 @@ int rt_setting_put(const char *kv, int *detail)        /* 20261223v04: SETTINGS_
     if (bt) { btcfg_load(); btsvc_apply(); }
     if (r == O705_OK && q->kv[0] == 'w' && q->kv[1] == 'i' && q->kv[2] == 'd' && q->kv[3] == 'e' && q->kv[4] == 's' && q->kv[5] == 'p' && q->kv[6] == 'a' && q->kv[7] == 'n' && q->kv[8] == '=') { extern int rx_wide_ok; rx_wide_ok = q->kv[9] == '1'; }   /* v08 */
     if (r == O705_OK && q->kv[0] == 'd' && q->kv[1] == 'i' && q->kv[2] == 'a' && q->kv[3] == 'l' && q->kv[4] == 'd' && q->kv[5] == 'i' && q->kv[6] == 'v' && q->kv[7] == '=') input_dialdiv_set(q->kv[8] - '0');   /* the RT-core's key: the main dial */
+    if (r == O705_OK && q->kv[0] == 'm' && q->kv[1] == 'i' && q->kv[2] == 'c' && q->kv[3] == 'u' && q->kv[4] == 'd' && q->kv[5] == '=') { extern void mickey_cfg(const char *v); mickey_cfg(q->kv + 6); }   /* 20261225: HM-243 UP/DN speed */
     return r;
 }
 static int h_settings_put(struct cmd *c) { return rt_setting_put((const char *)c->p, &c->detail); }
@@ -469,6 +470,7 @@ void rtcore_poll(void)
     vfo_poll();                                                            /* 0.9: RIT / XFC retune (not while keyed), EV_VFO */
     PROF(RT_P_TX, tx_poll());
     PROF(RT_P_CW, cw_poll());
+    { extern void mickey_poll(void); mickey_poll(); }                    /* 20261225: the HM-243 keys A / B / UP / DN (AN6 ladder) */
     PROF(RT_P_POWER, power_poll());
     dvdsp_poll();                                                          /* 20261219v02: a BUSY reply of the DV-DSP, its reset by a receiver restart */
     PROF(RT_P_IQ, { iq_poll(); iqw_poll(); datv_poll(); vplay_poll(); apath_poll(); }); PROF(RT_P_UTC, { utc_poll(); gps_poll(); gps_ev_poll(); ntp_poll(); spot_poll(); ota_poll(); imgsave_poll(); memch_poll(); rec_poll(); }); { extern void accel_poll(void); accel_poll(); }   /* (20261220: the accelerometer, rtcore/accel.c) */   /* M3: IQ DMA sets -> ring; UTC 1 Hz (20261218: + the GPS receiver, the NTP client, the spot reporter) */

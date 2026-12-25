@@ -291,6 +291,13 @@ void ui_key_event(const struct o705_key *k)
     if (k->code == O705_KEY_MICPTT) { if (k->action != O705_KEY_HOLD) rad_mic_ptt(k->action == O705_KEY_PRESS); fresh = 1; return; }   /* v12 */
     if (k->code == O705_KEY_BTPTT) { if (k->action != O705_KEY_HOLD) rad_hs_ptt(k->action == O705_KEY_PRESS); fresh = 1; return; }   /* 20261216v05: the Bluetooth headset PTT */
     if (k->code == O705_KEY_SEND) { if (k->action != O705_KEY_HOLD) rad_send_ptt(k->action == O705_KEY_PRESS); fresh = 1; return; }   /* 20261218v29: the SEND jack input */
+    if (k->code >= O705_KEY_MICUP && k->code <= O705_KEY_MICB) {   /* 20261225: the HM-243 keys (rtcore/mickey.c; never sent while transmitting) */
+        if (rad_tx_st == 2) return;
+        if (k->code <= O705_KEY_MICDN) { if (k->action != O705_KEY_RELEASE) { int n = k->action == O705_KEY_HOLD && k->rsv ? k->rsv : 1; rad_tune_by(k->code == O705_KEY_MICUP ? n : -n); } }   /* PRESS = a step, HOLD = rsv steps (the repeats due) */
+        else if (k->action == O705_KEY_PRESS) rad_mic_fn(k->code == O705_KEY_MICA ? rad_mica : rad_micb);
+        fresh = 1;
+        return;
+    }
     if (k->code < O705_KEY_PANEL || k->code >= O705_KEY_PANEL + 16u) return;
     {
         int bit = (int)(k->code - O705_KEY_PANEL);

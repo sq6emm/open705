@@ -176,7 +176,12 @@ enum o705_tx_reason {
                                      * since power-up, sendin=1), un-keyed by the RT-core when it opens; TRAS is not driven for it */
 #define O705_KEY_SEND    0x32u      /* 20261218v29: EV_KEY of the SEND input (SENI P5_1 HIGH = TXIO pulled to ground, SM p80 / p85 / p88): PRESS when an
                                      * external switch closes it (20 ms; not while our own TRAS holds the line), RELEASE when it opens (50 ms) */
-#define O705_KEY_BTPTT   0x31u     /* 0.7: EV_KEY of the headset PTT (BTPTT P5_6 = IC1131 PIO[6], HIGH = pressed, SM p85 / p87): PRESS when it asks for
+#define O705_KEY_MICUP   0x33u      /* 20261225: EV_KEY of the HM-243 keys (the MUDL ladder on AN6, rtcore/mickey.c: 30 ms debounce): UP / DN = PRESS, then */
+#define O705_KEY_MICDN   0x34u      /* HOLD after 500 ms and again every 20 ms (micud=1, fast) or 40 ms (micud=0, slow) while held, RELEASE; A / B = PRESS, */
+#define O705_KEY_MICA    0x35u      /* HOLD once at O705_KEY_HOLD_MS, RELEASE. None of them while the transmitter holds the radio or the mic PTT is pressed; */
+#define O705_KEY_MICB    0x36u      /* a key down at power-on is ignored until the line was seen open. UP / DN HOLD: o705_key.rsv = the steps it stands
+                                     * for (1..100: the repeats due since the last one, when a main-loop pass took longer than the repeat time) */
+#define O705_KEY_BTPTT   0x31u    /* 0.7: EV_KEY of the headset PTT (BTPTT P5_6 = IC1131 PIO[6], HIGH = pressed, SM p85 / p87): PRESS when it asks for
                                      * transmit (held in level mode / toggled on in one-touch mode), RELEASE when it stops asking */
 
 /* ---- enums used in payloads ------------------------------------------------------------------------------------- */

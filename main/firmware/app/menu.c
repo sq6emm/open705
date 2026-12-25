@@ -61,7 +61,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
-       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_CIVADDR, I_CIVTRV, I_CIVECHO, I_CIVDGPUSH, I_BTECHO, I_CIVXVRF, I_APRS0, I_APRS_END = I_APRS0 + 32, I_OTA, I_OTACHK, I_OTAREL, I_OTAVAR, I_OTAGET, I_OTASTAT, I_FMR, I_FM0, I_FM_END = I_FM0 + 24, I_RECG, I_REC, I_RECSTAT, I_RECTX, I_RECSPLIT, I_RECLIST, I_RECSTOP, I_RECF0, I_RECF_END = I_RECF0 + 12, I_NITEMS };   /* (20261225: FM / repeater / memories, fmrep.c) */   /* (20261224: the online update) */   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_CIVADDR, I_CIVTRV, I_CIVECHO, I_CIVDGPUSH, I_BTECHO, I_CIVXVRF, I_APRS0, I_APRS_END = I_APRS0 + 32, I_OTA, I_OTACHK, I_OTAREL, I_OTAVAR, I_OTAGET, I_OTASTAT, I_FMR, I_FM0, I_FM_END = I_FM0 + 24, I_RECG, I_REC, I_RECSTAT, I_RECTX, I_RECSPLIT, I_RECLIST, I_RECSTOP, I_RECF0, I_RECF_END = I_RECF0 + 12, I_MICUD, I_MICA, I_MICB, I_NITEMS };   /* (20261225: FM / repeater / memories, fmrep.c) */   /* (20261224: the online update) */   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_CIVADDR && (id) <= I_CIVXVRF) || ((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXREG))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
@@ -89,6 +89,7 @@ static void build(void)
     add(G_RECL, K_ACT, I_RECSTOP, "Stop playback", 0);
     for (int r = 0; r < 12; r++) add(G_RECL, K_ACT, I_RECF0 + r, rec_ui_name[r], 0);
     add(G_RX, K_ENUM, I_AGC, "AGC", "agc"); add(G_RX, K_ENUM, I_STEP, "Tuning step", "step"); add(G_RX, K_ENUM, I_MSTEP, "MULTI step", "mstep"); add(G_RX, K_ENUM, I_DIAL, "Dial speed", "dialdiv");
+    add(G_RX, K_ENUM, I_MICUD, "Mic UP/DN speed", "micud"); add(G_RX, K_ENUM, I_MICA, "Mic key A", "mica"); add(G_RX, K_ENUM, I_MICB, "Mic key B", "micb");   /* 20261225: the HM-243 keys (rtcore/mickey.c) */
     add(G_RX, K_BOOL, I_PRE, "P.AMP", 0); add(G_RX, K_BOOL, I_ATT, "ATT", 0); add(G_RX, K_BOOL, I_NB, "NB", 0); add(G_RX, K_BOOL, I_NR, "NR", 0);
     add(G_RX, K_ACT, I_VFO, "VFO A <-> B", 0); add(G_RX, K_ACT, I_VFOCOPY, "A = B", 0); add(G_RX, K_ACT, I_RX, "Receiver", 0);
     add(G_RX, K_BOOL, I_SPLIT, "SPLIT", 0); add(G_RX, K_ACT, I_QSPLIT, "Quick split", 0); add(G_RX, K_INT, I_SPLITOFS, "SPLIT offset", "splitofs");   /* 20261218 */
@@ -572,6 +573,8 @@ static void enum_info(int id, int *n)
     case I_STEP: *n = N(v_step); break;
     case I_MSTEP: *n = N(v_mstep); break;
     case I_DIAL: *n = N(v_dial); break;
+    case I_MICUD: *n = 2; break;
+    case I_MICA: case I_MICB: *n = RAD_MICFN_N; break;
     case I_SPAN: *n = RAD_NSPAN; break;                             /* (the value: the zoom level, 0 = 2 MHz .. 8 = 6 kHz) */
     case I_WFSPEED: case I_3DSPEED: *n = 6; break;
     case I_SMOOTH: *n = 5; break;
@@ -666,6 +669,9 @@ static int get(int id)
     case I_STEP: return idx_of(v_step, N(v_step), rad_step);
     case I_MSTEP: return idx_of(v_mstep, N(v_mstep), rad_mstep);
     case I_DIAL: return idx_of(v_dial, N(v_dial), rad_dialdiv);
+    case I_MICUD: return rad_micud != 0;
+    case I_MICA: return rad_mica;
+    case I_MICB: return rad_micb;
     case I_PRE: return rfp_preamp() != 0;
     case I_ATT: return rfp_att() != 0;
     case I_NB: return rad_nb;
@@ -801,6 +807,9 @@ static void put(int id, int v)
     case I_STEP: rad_step = v_step[v]; break;
     case I_MSTEP: rad_mstep = v_mstep[v]; break;
     case I_DIAL: rad_dialdiv = v_dial[v]; break;
+    case I_MICUD: rad_micud = v != 0; break;
+    case I_MICA: rad_mica = v; break;
+    case I_MICB: rad_micb = v; break;
     case I_PRE: if (rad_on && (rfp_preamp() != 0) != v) rad_pre_toggle(); break;
     case I_ATT: if (rad_on && (rfp_att() != 0) != v) rad_att_toggle(); break;
     case I_NB: if (rad_on && rad_nb != v) rad_nb_toggle(); break;
@@ -928,6 +937,8 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_STEP: snprintf_(o, cap, "%s", rad_step_text(v_step[v % N(v_step)])); return;
     case I_MSTEP: if (v_mstep[v % N(v_mstep)]) snprintf_(o, cap, "%s", rad_step_text(v_mstep[v % N(v_mstep)])); else snprintf_(o, cap, "Auto (10x step)"); return;
     case I_DIAL: snprintf_(o, cap, "1/%d", v_dial[v % N(v_dial)]); return;
+    case I_MICUD: snprintf_(o, cap, "%s", v ? "Fast" : "Slow"); return;
+    case I_MICA: case I_MICB: snprintf_(o, cap, "%s", rad_mic_fn_name[v % RAD_MICFN_N]); return;
     case I_3D: snprintf_(o, cap, "%s", l_3d[v & 1]); return;
     case I_SPAN: snprintf_(o, cap, "%s", rad_span_text(rad_span_of_level(v))); return;
     case I_WFSPEED: case I_3DSPEED: snprintf_(o, cap, "%s lines", rad_speed_text(v)); return;
@@ -1639,7 +1650,7 @@ int set_xvtr_parse(int n, const char *v)    /* 20261218v30: "v2,name,if,rf,loerr
 static const char *const managed[] = { "bl", "theme", "home", "aa", "bootmute", "af", "mute", "aflimit", "agc", "step", "mstep", "dialdiv",
                                        "scope3d", "scopeauto", "wfmap", "range", "wfspeed", "speed3d", "scopeacc", "smooth", "meterstyle", "meterdyn", "pep",
                                        "smeterdbm", "widespan", "rows3d", "depth3d", "amp3d", "xvtr1", "xvtr2", "xvtr3", "xvtr4", "cwprac", "cwmode", "cwwpm", "cwweight", "cwratio", "cwrev", "cwpitch", "cwlevel", "txpower", "cwbkin", "ssbbw",
-                                       "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate", "splitofs", "pmrtx", "fmtmode", "fmtone", "fmdcs", "fmdcsp", "apo", "bltimer", "meterpeak" };   /* (20261222v96: meterpeak) */   /* (20261218: PMR446 TX, FM tones; 20261222v94: auto power off, backlight timer) */   /* (v21: the Equalizer group; 20261218: splitofs) */
+                                       "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate", "splitofs", "pmrtx", "fmtmode", "fmtone", "fmdcs", "fmdcsp", "apo", "bltimer", "meterpeak", "micud", "mica", "micb" };   /* (20261222v96: meterpeak) */   /* (20261218: PMR446 TX, FM tones; 20261222v94: auto power off, backlight timer) */   /* (v21: the Equalizer group; 20261218: splitofs) */
 static const char *const eq_keys[8] = { "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh" };   /* v21: k = 4 x rx + 0 on / 1..3 band */
 static int eq_key(const char *k) { for (int i = 0; i < 8; i++) if (streq(k, eq_keys[i])) return i; return -1; }
 #define NMAN (int)(sizeof managed / sizeof managed[0])
@@ -1668,7 +1679,7 @@ static int line_of(int m, char *o, int cap)                         /* "key=valu
               : streq(k, "smeterdbm") ? rad_dbm : streq(k, "widespan") ? rad_widespan : streq(k, "rows3d") ? rad_3d_rows : streq(k, "depth3d") ? rad_3d_depth : streq(k, "amp3d") ? rad_3d_amp : streq(k, "cwprac") ? app_cwset.practice : streq(k, "cwmode") ? app_cwset.mode : streq(k, "cwwpm") ? app_cwset.wpm
               : streq(k, "cwweight") ? app_cwset.weight : streq(k, "cwratio") ? app_cwset.ratio : streq(k, "cwrev") ? app_cwset.reverse
               : streq(k, "cwpitch") ? app_cwset.pitch : streq(k, "cwlevel") ? app_cwset.level : streq(k, "txpower") ? rad_tx_pct : streq(k, "cwbkin") ? rad_bkin : streq(k, "ssbbw") ? rad_tx_bw
-              : streq(k, "splitofs") ? rad_qsplit_khz : streq(k, "pmrtx") ? rad_txpmr : streq(k, "apo") ? idle_apo_min : streq(k, "bltimer") ? idle_bl_s : streq(k, "meterpeak") ? am_peak_on : *rad_cfg_int(k);
+              : streq(k, "splitofs") ? rad_qsplit_khz : streq(k, "pmrtx") ? rad_txpmr : streq(k, "apo") ? idle_apo_min : streq(k, "bltimer") ? idle_bl_s : streq(k, "meterpeak") ? am_peak_on : streq(k, "micud") ? rad_micud : streq(k, "mica") ? rad_mica : streq(k, "micb") ? rad_micb :*rad_cfg_int(k);
         return snprintf_(o, cap, "%s=%d", k, v);
     }
 }
@@ -1751,6 +1762,9 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     else if (streq(k, "step") && num(v, 10, 1000000, &x)) rad_step = x;
     else if (streq(k, "mstep") && num(v, 0, 100000, &x) && (x == 0 || x == 1000 || x == 5000 || x == 10000 || x == 100000)) rad_mstep = x;
     else if (streq(k, "dialdiv") && num(v, 1, 8, &x)) rad_dialdiv = x;
+    else if (streq(k, "micud") && num(v, 0, 1, &x)) rad_micud = x;
+    else if (streq(k, "mica") && num(v, 0, RAD_MICFN_N - 1, &x)) rad_mica = x;
+    else if (streq(k, "micb") && num(v, 0, RAD_MICFN_N - 1, &x)) rad_micb = x;
     else if (streq(k, "scope3d") && num(v, 0, 1, &x)) rad_scope3d = x;
     else if (streq(k, "scopeauto") && num(v, 0, 1, &x)) rad_scopeauto = x;
     else if (streq(k, "wfmap") && (x = pick(v, (const char *const[]){ "classic", "mono", "theme" }, 3)) >= 0) rad_wfmap = x;

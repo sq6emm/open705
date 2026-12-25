@@ -240,6 +240,12 @@ int  rad_s_floor(void);                     /* v09: 1 = the reading is at or bel
 int  rad_s_scale(void);                     /* 0..255 for the needle; 0 when there is no valid reading */   /* 08F: REF offset dB, computed floor (bin units), left-edge bins clipped */
 extern int rad_width, rad_shift, rad_pbt_fn;      /* pass band: width (0 = the filter's), shift Hz; DIAL-A adjusts shift (0) or width (1) */    /* phase 2: panorama view on (our IF-DSP only), span code 0..3, rate code 1..3 */
 extern int rad_night, rad_bl, rad_aflimit, rad_dialdiv, rad_meter_hz, rad_keys_on;
+/* 20261225: the HM-243 keys (rtcore/mickey.c, EV_KEY MICUP / MICDN / MICA / MICB): UP/DN speed (micud: 0 slow, 1 fast; the RT-core's
+ * key) and the functions of A / B (mica / micb: an index of rad_mic_fn_name) */
+#define RAD_MICFN_N 13
+extern int rad_micud, rad_mica, rad_micb;
+extern const char *const rad_mic_fn_name[RAD_MICFN_N];
+void rad_mic_fn(int f);
 extern int rad_stack_pos[RAD_NBAND];        /* the band stack register in use, per band */
 extern struct rad_vfo rad_stack[RAD_NBAND][RAD_NSTACK];   /* hz 0 = empty */
 extern char rad_msg[41]; extern uint32_t rad_msg_t;

@@ -8,7 +8,7 @@ struct app_model app_m = { .rx_status = -1 };
 int app_home_shown;
 
 /* ---- the command queue: a pass may want more commands than the ring has slots (16; the menu's commit alone is 35) */
-#define NQ 112                              /* (M4: + 14 WLAN / Bluetooth keys asked for at start; 20261219 v58: + 8 PMR / FM tone keys - 96 dropped the last 5, the operating state among them) */
+#define NQ 128                              /* (20261225: + 3 HM-243 keys micud / mica / micb - 112 dropped 2; M4: + 14 WLAN / Bluetooth keys asked for at start; 20261219 v58: + 8 PMR / FM tone keys - 96 dropped the last 5, the operating state among them) */
 static struct { uint16_t type, n; uint32_t *seq_out; uint8_t p[O705_PAYLOAD_MAX]; } q[NQ];
 static int q_head, q_n;
 uint32_t app_cmd_drops, app_cmd_sent;
