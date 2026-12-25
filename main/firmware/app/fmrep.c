@@ -50,9 +50,9 @@ static int num_of(const char *v, int lo, int hi, int *x)
 void fmr_send(void)                         /* duplex / duprev / fmsql to the RT-core, each when it changed */
 {
     char kv[24], v[16];
-    if (fmr_dup && fmr_cur_hz > 0) snprintf_(v, sizeof v, "%c%d", fmr_dup == 1 ? '-' : '+', (int)fmr_cur_hz); else snprintf_(v, sizeof v, "0");
+    if (fmr_dup && fmr_cur_hz > 0 && !pmr_on) snprintf_(v, sizeof v, "%c%d", fmr_dup == 1 ? '-' : '+', (int)fmr_cur_hz); else snprintf_(v, sizeof v, "0");   /* (the PMR screen: always simplex) */
     if (!streq(v, sent_dup)) { snprintf_(kv, sizeof kv, "duplex=%s", v); put_kv(kv); snprintf_(sent_dup, sizeof sent_dup, "%s", v); }
-    snprintf_(v, sizeof v, "%d", fmr_rev != 0);
+    snprintf_(v, sizeof v, "%d", fmr_rev && !pmr_on);
     if (!streq(v, sent_rev)) { snprintf_(kv, sizeof kv, "duprev=%s", v); put_kv(kv); snprintf_(sent_rev, sizeof sent_rev, "%s", v); }
     snprintf_(v, sizeof v, "%d", fmr_sqltype != 0);
     if (!streq(v, sent_sql)) { snprintf_(kv, sizeof kv, "fmsql=%s", v); put_kv(kv); snprintf_(sent_sql, sizeof sent_sql, "%s", v); }

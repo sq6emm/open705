@@ -29,6 +29,7 @@ All the settings are in **MENU > Receiver > FM / repeater / memories** (the last
 - With DUP- the radio transmits on dial - offset, with DUP+ on dial + offset. It receives on the dial.
   With Reverse ON it receives on the repeater input (dial -/+ offset) and transmits on the dial.
 - XFC held listens on the transmit frequency, as for split (the stock "check the repeater input").
+- The PMR446 screen is always simplex (no duplex, no reverse on the PMR channels); the duplex comes back when the screen is left.
 - **TX safety:** the transmitter takes the transmit frequency at every key-up (`vfo_tx_hz()`), so every guard judges the
   frequency it really transmits on: TX enable, the power setting, the airband lock (108 .. 137 MHz), the PMR446 lock, the receive
   gap, the out-of-band warning. Example (tested): 137.300 MHz FM with DUP- 600 kHz would transmit on 136.700 MHz = airband, so

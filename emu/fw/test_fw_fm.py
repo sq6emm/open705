@@ -165,6 +165,22 @@ def t_duplex_tx():
 
 
 @test
+def t_duplex_pmr():
+    """the PMR446 screen is always simplex: DUP- set at 145.000 FM (duplex -600000), the PMR screen shown -> duplex=0 / duprev=0 sent (a
+    PMR channel never transmits on a repeater input), back to the home screen -> duplex -600000 again"""
+    s, p, a1 = fsess(); bad = []
+    ok(q(s, a1, civ(0x05, *V.bcd5(145000000))) == FB and q(s, a1, civ(0x06, 0x05, 0x01)) == FB and q(s, a1, civ(0x0F, 0x11)) == FB, "145.000 FM DUP-", bad)
+    s.run_for(0.5); ok(rkey(s, p, "duplex") == "duplex=-600000", "before: %s" % rkey(s, p, "duplex"), bad)
+    s.m.call("fmr_m_put", 2, 1); s.run_for(0.3)                     # (Reverse ON too)
+    s.m.call("ui_go", 24); s.run_for(0.8)                           # SC_PMR
+    ok(s.u32("pmr_on") == 1 and rkey(s, p, "duplex") == "duplex=0" and rkey(s, p, "duprev") == "duprev=0", "PMR: on %d %s %s" % (s.u32("pmr_on"), rkey(s, p, "duplex"), rkey(s, p, "duprev")), bad)
+    s.m.call("ui_go", 0); s.run_for(0.8)                            # SC_MAIN
+    ok(s.u32("pmr_on") == 0 and rkey(s, p, "duplex") == "duplex=-600000" and rkey(s, p, "duprev") == "duprev=1", "back: %s %s" % (rkey(s, p, "duplex"), rkey(s, p, "duprev")), bad)
+    clean(s, bad)
+    return bad
+
+
+@test
 def t_noise_sql():
     """FM noise squelch (MENU > ... > FM squelch = noise -> fmsql=1): 145.000 FM, SQL 128, a weak quieting station (-110 dBm: the S-meter
     squelch stays CLOSED) - with fmsql=0 the squelch is closed, with fmsql=1 it opens on the noise word (2); the station gone (noise 81):

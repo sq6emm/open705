@@ -199,6 +199,7 @@ void pmr_screen(int from, int to)           /* ui_go: entering / leaving SC_PMR 
         if (!before.ok) {                                          /* (back from the MENU: the state of before the PMR screen stays) */ before.hz = rad_hz; before.mode = rad_mode; before.fil = rad_fil; before.sql = rad_sql; before.ok = 1; }
         pmr_on = 1; pmr_scan = 0;
         rad_mode_fil(MIF_FM, 2);            /* FM narrow: FIL2, the FM-N deviation of the RT-core's FM code 0B */
+        fmr_send();                         /* 20261225: no repeater duplex / reverse on the PMR channels (fmrep.c: simplex while pmr_on) */
         rad_set_sql(pmr_sql);
         go_channel(pmr_ch, 0);
         rad_say("PMR446 CH %d - RX only (TX blocked)", pmr_ch);
@@ -207,6 +208,7 @@ void pmr_screen(int from, int to)           /* ui_go: entering / leaving SC_PMR 
         store_int("pmrch", pmr_ch);
         if (before.ok) { rad_mode_fil(before.mode, before.fil); rad_set_freq(before.hz); rad_set_sql(before.sql); before.ok = 0; }
         rad_fmt_apply();                    /* the FM tones of the normal screens back */
+        fmr_send();                         /* 20261225: the duplex of the normal screens back */
     }
 }
 void pmr_request(void)                      /* menu.c set_request_all: the stored PMR keys */
