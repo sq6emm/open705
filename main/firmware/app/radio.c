@@ -147,7 +147,26 @@ void radio_levels_event(const struct o705_state_lv *l)
     if (l->rf != lv_sent[1] && now - lv_t[1] >= LV_OWN_MS) { rad_rf = l->rf; lv_sent[1] = l->rf; rad_levels_taken++; idle_note_remote(); rad_ui_mark(); }
     if (l->sql != lv_sent[2] && now - lv_t[2] >= LV_OWN_MS) { rad_sql = l->sql; lv_sent[2] = l->sql; rad_levels_taken++; idle_note_remote(); rad_ui_mark(); }
 }
-static void freq_cmd(uint32_t hz) { struct o705_set_freq f = { 0, { 0, 0, 0 }, hz }; app_cmd(O705_MSG_SET_FREQ, &f, sizeof f, 0); }
+/* 20261225 (fw-mic hold_repeat: 50 steps sent, 44 kept): SET_FREQ commands in quick succession (a held mic key, a fast dial) are each
+ * answered by an EV_STATE with THAT frequency; one that arrives after the next step took rad_hz back to the older value and the steps
+ * between were lost. The frequencies sent in the last FQ_MS are kept: an EV_STATE with one of them that is not the newest is the
+ * echo of our own older command - not taken. A change from outside (CI-V, WLAN, a memory) is another frequency and is taken. */
+#define FQ_N  8
+#define FQ_MS 500u
+static uint32_t fq_hz[FQ_N], fq_t[FQ_N]; static int fq_i;
+static void freq_cmd(uint32_t hz)
+{
+    struct o705_set_freq f = { 0, { 0, 0, 0 }, hz };
+    fq_i = (fq_i + 1) % FQ_N; fq_hz[fq_i] = hz; fq_t[fq_i] = ms_now();
+    app_cmd(O705_MSG_SET_FREQ, &f, sizeof f, 0);
+}
+static int freq_stale_echo(uint32_t hz)     /* 1 = hz is an older frequency of ours, sent less than FQ_MS ago */
+{
+    uint32_t now = ms_now();
+    if (fq_hz[fq_i] == hz) return 0;
+    for (int i = 0; i < FQ_N; i++) if (i != fq_i && fq_hz[i] == hz && now - fq_t[i] < FQ_MS) return 1;
+    return 0;
+}
 static void mode_cmd(int mode, int fil) { struct o705_set_mode m = { to_api[mode % MIF_NMODES], (uint8_t)fil, { 0, 0 } }; app_cmd(O705_MSG_SET_MODE, &m, sizeof m, 0); }
 static uint8_t switching;                   /* band_go between its mode and frequency change: the band left keeps its memory */
 static void note_band(void)
@@ -684,6 +703,29 @@ static void vfo_op(int op, int v, int32_t val) { struct o705_vfo_op o; memset(&o
 static void vfo_ask(void) { struct o705_setting q; memset(&q, 0, sizeof q); q.kv[0] = 'v'; q.kv[1] = 'f'; q.kv[2] = 'o'; app_cmd(O705_MSG_SETTINGS_GET, &q, sizeof q, 0); }
 static void tx_hz_guess(void) { rad_tx_hz = (rad_split ? rad_other.hz : rad_hz) + (rad_dtx ? (uint32_t)rad_rit_hz : 0u); }
 static int vfo_busy(void) { if (rad_tx_st == 2) { rad_say("not while transmitting"); return 1; } return 0; }
+/* 20261225: the HM-243 keys A / B - one function each, MENU > Receiver > Mic key A / Mic key B (defaults: A = VFO A/B, B = MUTE).
+ * None of them transmits; while transmitting the RT-core sends no mic key at all (mickey.c). */
+int rad_micud = 1, rad_mica = 1, rad_micb = 2;
+const char *const rad_mic_fn_name[RAD_MICFN_N] = { "Off", "VFO A/B", "MUTE", "Band up", "Band down", "Mode", "Filter", "Tuning step",
+                                                    "P.AMP", "ATT", "NB", "NR", "AGC" };
+void rad_mic_fn(int f)
+{
+    switch (f) {
+    case 1: rad_vfo_swap(); break;
+    case 2: rad_set_mute(!rad_muted); break;
+    case 3: rad_band_go(1); break;
+    case 4: rad_band_go(-1); break;
+    case 5: rad_mode_next(); break;
+    case 6: rad_fil_next(); break;
+    case 7: rad_step_next(); rad_say("Tuning step %s", rad_step_text(rad_step)); break;
+    case 8: rad_pre_toggle(); break;
+    case 9: rad_att_toggle(); break;
+    case 10: rad_nb_toggle(); break;
+    case 11: rad_nr_toggle(); break;
+    case 12: rad_agc_next(); break;
+    default: break;
+    }
+}
 void rad_vfo_swap(void)                     /* the selected VFO A <-> B (the FUNCTION tile, MENU): the receiver takes the other VFO */
 {
     struct rad_vfo was = { rad_hz, (uint8_t)rad_mode, (uint8_t)rad_fil };
@@ -1151,7 +1193,7 @@ void radio_state_event(const struct o705_state *s)
     if (on != rad_on) { rad_on = on; if (!on) rad_scope = 0; rad_ui_fresh(); }
     held = s->rx == O705_RX_HELD;
     tuned = (s->flags & O705_ST_TUNED) != 0;
-    if (s->hz && s->hz != rad_hz) { rad_hz = s->hz; note_band(); }
+    if (s->hz && s->hz != rad_hz && !freq_stale_echo(s->hz)) { rad_hz = s->hz; note_band(); }   /* (20261225: not the echo of an older step of ours) */
     rad_band = rad_band_of(rad_hz);
     if (s->mode < 14 && from_api(s->mode) != rad_mode && s->rx != O705_RX_STARTING) { rad_mode = from_api(s->mode); }
     if (s->filter >= 1 && s->filter <= 3) rad_fil = s->filter;

@@ -100,6 +100,7 @@ fw-fdv|scripts/dk.sh t-fw-fdv python3 -u emu/fw/test_fw_fdv.py
 fw-mod|scripts/dk.sh t-fw-mod python3 -u emu/fw/test_fw_mod.py
 fw-dec3|scripts/dk.sh t-fw-dec3 python3 -u emu/fw/test_fw_dec3.py
 fw-jtty|scripts/dk.sh t-fw-jtty python3 -u emu/fw/test_fw_jtty.py
+fw-mic|scripts/dk.sh t-fw-mic python3 -u emu/fw/test_fw_mic.py
 fw-aprs|scripts/dk.sh t-fw-aprs python3 -u emu/fw/test_fw_aprs.py
 fw-aprs-host|sh emu/fw/aprs_host/run.sh host
 fw-aprs-ref|APRS_OUT=out/aprs_ref sh emu/fw/aprs_host/run.sh host >/dev/null && APRS_OUT=out/aprs_ref sh emu/fw/aprs_host/run.sh ref

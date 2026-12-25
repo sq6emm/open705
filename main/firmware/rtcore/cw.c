@@ -36,6 +36,20 @@ static int adc_read(int ch)                 /* 10-bit value, -1 = the conversion
     irq_restore(irq);
     return v;
 }
+/* 20261225: AN6 (MUDL, the HM-243 keys, mickey.c) sampled in the 1 kHz interrupt every 5 ms, after the KEY jack (as cw_irq: a
+ * conversion of the interrupt never meets one of the main loop - those mask the interrupts). Not from the main loop: 200 main-loop
+ * conversions a second with the interrupts masked held the tick back (fw-input keys_touch: a scope tap's touch samples were lost).
+ * mickey_an6_start() opens the converter once (main loop); mickey_an6() = the last value and the count of samples taken. */
+static volatile int an6_on, an6_v = -1;
+static volatile uint32_t an6_n, an6_t;
+void mickey_an6_start(void) { if (!an6_on) { uint32_t j = irq_save(); adc_open(); irq_restore(j); an6_on = 1; } }
+int mickey_an6(uint32_t *n, uint32_t *t) { uint32_t j = irq_save(); int v = an6_v; *n = an6_n; *t = an6_t; irq_restore(j); return v; }   /* (t: tick_ms of the sample) */
+static int adc_irq(int ch);
+void mickey_irq(uint32_t now_ms)            /* tick.c, every millisecond */
+{
+    if (!an6_on || now_ms % 5u) return;
+    an6_v = adc_irq(6); an6_t = now_ms; an6_n = an6_n + 1u;
+}
 
 #define NQ 64                               /* key edges queued for the transmitter (power of two) */
 static struct {

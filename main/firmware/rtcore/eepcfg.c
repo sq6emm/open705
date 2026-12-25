@@ -968,6 +968,7 @@ int eepcfg_put(const char *kv, int *detail)
     if (kn + 1 + vn >= O705_SETTING_MAX) return O705_EINVAL;
     for (unsigned i = 0; i < sizeof ro_keys / sizeof ro_keys[0]; i++) if (is(kv, kn, ro_keys[i])) return O705_EDENIED;
     if (is(kv, kn, "dialdiv") && !(vn == 1 && kv[kn + 1] >= '1' && kv[kn + 1] <= '8')) return O705_ERANGE;     /* RT-core owned: 1..8 */
+    if (is(kv, kn, "micud") && !(vn == 1 && (kv[kn + 1] == '0' || kv[kn + 1] == '1'))) return O705_ERANGE;     /* 20261225: HM-243 UP/DN speed 0 slow, 1 fast */
     o = find(kv, kn);                                   /* unchanged: nothing to do (no commit) */
     if (o >= 0) { e = line_end(o); same = e - o == kn + 1 + vn; for (int i = 0; same && i < vn; i++) same = text[o + kn + 1 + i] == kv[kn + 1 + i]; if (same) return O705_OK; }
     if ((r = set_line(kv, kn, kv + kn + 1, vn)) != O705_OK) return r;
