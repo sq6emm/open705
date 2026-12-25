@@ -86,9 +86,9 @@ Status: **S** = supported (read and write where the stock radio has both), **R**
 
 FA reasons:
 
-- **MEM**: open705 has no memory channels, call channels or memory groups. It has band stacks (3 registers per band) and the VFO pair instead.
+- **MEM**: open705 has 100 memory channels 00..99 (memory group 00 only, rtcore/memch.c, `\OPEN705\MEMORY.CSV`; docs/FM_REPEATERS.md), but no memory MODE (a channel is recalled into the VFO), no call channels, no other memory groups and no memory scan.
 - **SCAN**: open705 has no scan functions.
-- **DUP**: open705 has no repeater duplex (DUP+ / DUP- / offset frequency) and no auto repeater.
+- **DUP**: open705 has repeater duplex (DUP- / DUP+ / the offset, FM only; 20261225, docs/FM_REPEATERS.md), but no auto repeater and no DV repeater simplex (RPS).
 - **SPEECH**: open705 has no voice synthesizer.
 - **DV**: open705 decodes D-STAR voice headers for display, but it has no D-STAR operation. There is no DV transmit, call-sign memory, repeater list, DR, auto reply, DV data, D-PRS transmit or GPS logger.
 - **NOFN**: the stock function does not exist in open705 (for example VOX, speech compressor, monitor, manual / auto notch, twin peak filter, IF filter shape, voice TX memory, keyer memories, antenna tuner, SD recorder).
@@ -109,14 +109,14 @@ FA reasons:
 | 07 | 00 / 01 | select VFO A / B [3] | S | VFO_OP SELECT |
 | 07 | A0 | equalize VFO A and B [3] | S | VFO_OP EQUAL |
 | 07 | B0 | exchange VFO A and B [3] | S | VFO_OP SWAP |
-| 08 | (none), 0000..0099, A0 xxxx | memory mode, channel, group [3] | FA | MEM |
-| 09 / 0A / 0B | - | memory write / copy to VFO / clear [3] | FA | MEM |
-| 0C / 0D | - | read / send the duplex offset [3, 16] | FA | DUP |
+| 08 | (none), 0000..0099, A0 xxxx | memory mode, channel, group [3] | S | 20261225: 08 alone FB (open705 stays in VFO mode); 08 0000..0099 selects the channel and recalls a used one into the VFO (frequency, mode, duplex, tones); 08 A0 0000 FB (group 00), other groups FA |
+| 09 / 0A / 0B | - | memory write / copy to VFO / clear [3] | S | 20261225: 09 = the VFO (frequency, mode, filter, duplex + offset, tone mode, tone, DTCS) into the selected channel, its name kept; 0A recalls it; 0B clears it; saved to MEMORY.CSV 2 s later |
+| 0C / 0D | - | read / send the duplex offset [3, 16] | S | 20261225: the offset in use (MENU > Receiver > FM / repeater > Offset now), 3 bytes 0.0001..9.9999 MHz; a write is stored as the band group's offset; open705 keeps kHz (a 100 Hz digit != 0 FA) |
 | 0E | 00, 01, 02, 03, 12, 13, 22, 23, 24, A1..A7, D0, D3 | scan control, dF span, scan resume [3] | FA | SCAN |
-| 0E | B0, B1, B2 | select channels [3] | FA | MEM |
-| 0F | (none) | read split [3] | R | 00 / 01 |
+| 0E | B0, B1, B2 | select channels [3] | FA | SCAN (no memory scan) |
+| 0F | (none) | read split / duplex [3] | R | 01 split on, else 11 DUP- / 12 DUP+ while a duplex is set, else 00 |
 | 0F | 00 / 01 | split OFF / ON [3] | S | VFO_OP SPLIT |
-| 0F | 10 / 11 / 12 | simplex / DUP- / DUP+ [3] | FA | DUP |
+| 0F | 10 / 11 / 12 | simplex / DUP- / DUP+ [3] | S | 20261225: MENU > Receiver > FM / repeater > Duplex (stored); split goes off; applied in FM / FM-D only (rtcore/vfo.c) |
 | 10 | 00..13 | tuning step [3] | S | MENU > Receiver > Tuning step. Codes 00 (10 Hz), 01 (100 Hz), 03 (1 kHz), 08 (10 kHz) and 13 (100 kHz) are open705 steps. The other codes get FA: open705 has no 500 Hz, 5 / 6.25 / 8.33 / 9 / 12.5 / 20 / 25 / 50 kHz steps. Its 1 MHz step has no stock code (the read gets FA). |
 | 11 | (none), 00, 20 | attenuator [3] | S | FA above 74.8 MHz (no attenuator there, as stock) |
 | 13 | 00 / 01 / 02 | speech [3] | FA | SPEECH |
@@ -147,7 +147,7 @@ FA reasons:
 | 16 | 12 | AGC [4] | S | 01 FAST / 02 MID / 03 SLOW; 00 = AGC OFF is an open705 extension |
 | 16 | 22 / 40 | NB / NR [4] | S | on = the UI key's levels (NB 5, NR 8) |
 | 16 | 41 | auto notch [4] | FA | NOFN |
-| 16 | 42 / 43 / 4B | repeater tone / TSQL / DTCS [4] | S | MENU > Receiver > FM tone mode (01 = that mode, 00 = off if it was that mode). The tone squelch decode needs the new IF-DSP (the application says so). |
+| 16 | 42 / 43 / 4B | repeater tone / TSQL / DTCS [4] | S | MENU > Receiver > FM tone mode (01 = that mode, 00 = off if it was that mode). The tone squelch decode is the IF-DSP's (27A, 7E 0B). |
 | 16 | 44 / 45 / 46 | compressor / monitor / VOX [4] | FA | NOFN |
 | 16 | 47 | BK-IN [4] | S | 00 off / 01 semi (MENU > CW keyer > Break-in; on = 300 ms); 02 full break-in FA (NOFN) |
 | 16 | 48 / 4F / 56 / 57 | manual notch, twin peak, filter shape, notch width [4] | FA | NOFN |
@@ -159,7 +159,7 @@ FA reasons:
 | 17 | - | send CW messages [4, 16] | FA | NOFN: the RT-core keyer has no text sender in this version |
 | 18 | 00 / 01 | power OFF / ON [4] | FA | API: power off is the application's action only. Power on cannot be received with the CPU off. |
 | 19 | 00 | transceiver ID [5] | R | `civaddr` |
-| 1A | 00 | memory contents [5, 17] | FA | MEM |
+| 1A | 00 | memory contents [5, 17] | S | 20261225: group 0000, channels 0000..0099; read = the RG layout (115 bytes: split / select 00, the receive block twice, the name), blank = FF; write the same (split ON FA, the second block not kept, no call signs / DV squelch), FF = clear |
 | 1A | 01 | band stacking register [5, 18] | FA | NOMAP: open705's band stacks (3 registers per band) use another band list (15 bands incl. 630 m and 4 m) and hold no memory-content fields; not mapped in this version |
 | 1A | 02 | keyer memory [5, 19] | FA | NOFN (no keyer memories) |
 | 1A | 03 | IF filter width [5, 19] | FA | NOMAP: FIL1..3 have fixed widths per mode; there is no per-filter width setting over the API |
