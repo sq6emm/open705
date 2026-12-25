@@ -29,17 +29,23 @@ static uint8_t fdv_mod_wait;                            /* eng_open said 1: the 
 #define c2p_heap_stats(...)      E->heap_stats(__VA_ARGS__)
 #define c2p_set_fail_hook(...)   E->set_fail_hook(__VA_ARGS__)
 #define c2p_assert_fail(...)     E->assert_fail(__VA_ARGS__)
-static const char *const fdv_names[FDV_NMODES] = { "700D", "700E", "1600" };     /* (resident copies of fdv_eng.c's two helpers) */
-const char *fdv_mode_name(int m) { return m >= 0 && m < FDV_NMODES ? fdv_names[m] : "?"; }
-int fdv_mode_parse(const char *s) { for (int m = 0; m < FDV_NMODES; m++) if (s && !strcmp(s, fdv_names[m])) return m; return -1; }
-static void mod_release(void) { if (E) { mod_put("FDV"); E = 0; } fdv_mod_wait = 0; }
+static const char *const fdv_names[FDV_MODES] = { "700D", "700E", "1600", "RADEV2" };   /* (resident copies of fdv_eng.c's two helpers) */
+const char *fdv_mode_name(int m) { return m >= 0 && m < FDV_MODES ? fdv_names[m] : "?"; }
+int fdv_mode_parse(const char *s) { for (int m = 0; m < FDV_MODES; m++) if (s && !strcmp(s, fdv_names[m])) return m; return -1; }
+/* 20261225: RADE V2 is module RADE (main/modules/rade), the same engine table as FDV; 16 kS/s speech both ways, 8 kS/s modem audio */
+static const char *E_mod;                              /* the module E came from */
+static uint8_t mode_now;                               /* (F is declared below) */
+#define RADE_ON   (mode_now == FDV_RADE2)
+#define SPK_RATE  (RADE_ON ? 16000 : RATE)
+static void mod_release(void) { if (E) { mod_put(E_mod); E = 0; } fdv_mod_wait = 0; }
 static int mod_take(void)                               /* 0 = the module is there, 1 = loading, < 0 refused */
 {
     int st;
     if (E) return 0;
-    E = mod_get("FDV", &st);
-    if (!E) { if (st == MOD_PENDING) return 1; log_printf("fdv: FreeDV not available: %s", mod_why("FDV")); return -2; }
-    if (E->ver != FDV_EXPORTS_VER) { mod_put("FDV"); E = 0; log_printf("fdv: module FDV: wrong exports version"); return -2; }
+    E_mod = RADE_ON ? "RADE" : "FDV";
+    E = mod_get(E_mod, &st);
+    if (!E) { if (st == MOD_PENDING) return 1; log_printf("fdv: FreeDV not available: %s", mod_why(E_mod)); return -2; }
+    if (E->ver != FDV_EXPORTS_VER) { mod_put(E_mod); E = 0; log_printf("fdv: module %s: wrong exports version", E_mod); return -2; }
     return 0;
 }
 
@@ -81,7 +87,7 @@ static struct {
 } F;
 volatile uint8_t fdv_in_poll;
 
-static const int16_t sql_default[FDV_NMODES] = { -20, 0, 20 };   /* 700D -2 dB, 700E 0 dB, 1600 +2 dB (upstream 0 / 0 / 2) */
+static const int16_t sql_default[FDV_MODES] = { -20, 0, 20, 0 };   /* 700D -2 dB, 700E 0 dB, 1600 +2 dB (upstream 0 / 0 / 2); RADE V2: none */
 
 static uint32_t ff_n(const struct fifo *f) { return f->h - f->t; }
 static void ff_put(struct fifo *f, const int16_t *s, int n) { for (int i = 0; i < n && ff_n(f) < FIFO; i++) f->s[f->h++ & (FIFO - 1u)] = s[i]; }
@@ -130,7 +136,7 @@ static int eng_open(void)                               /* the arena -> work blo
     if ((rc = mod_take())) return rc;                   /* (20261219: 1 = the module FDV is being loaded) */
     h0 = (a0 + sizeof *w + 63u) & ~(uintptr_t)63u;
     if (h0 + 512u * 1024u > (uintptr_t)__dg_arena_end) return -2;
-    hb = (uint32_t)((uintptr_t)__dg_arena_end - h0); if (hb > HEAP_MAX) hb = HEAP_MAX;
+    hb = (uint32_t)((uintptr_t)__dg_arena_end - h0); if (hb > HEAP_MAX && !RADE_ON) hb = HEAP_MAX;   /* (RADE V2: all of it, 1.9 MB of weights) */
     memset(w, 0, sizeof *w);
     F.w = w;
     c2p_heap_init((void *)h0, hb);
@@ -150,11 +156,11 @@ static uint32_t fdv_heap_kb(void) { struct c2p_heap_stats hs; c2p_heap_stats(&hs
 
 int fdv_start(int mode)
 {
-    if (mode < 0 || mode >= FDV_NMODES) return -1;
+    if (mode < 0 || mode >= FDV_MODES) return -1;
     fdvb_stop("FreeDV started");                       /* (20261224: the RADE benchmark holds the arena) */
     if (F.state != FDV_ST_OFF) fdv_stop();
     dg_stop(); dg_lf_stop();                            /* (the IQ ring's one consumer, the arena's one user) */
-    F.mode = (uint8_t)mode; F.sql = 1; F.sql_db10 = sql_default[mode];
+    F.mode = (uint8_t)mode; mode_now = F.mode; F.sql = mode != FDV_RADE2; F.sql_db10 = sql_default[mode];
     F.clip = mode != FDV_1600;                          /* (700D / 700E: clipper + TX BPF on, as freedv-gui sends them) */
     if (!F.tx_text[0]) snprintf_(F.tx_text, sizeof F.tx_text, "open705");
     snprintf_(F.tx_text_cr, sizeof F.tx_text_cr, "%s\r", F.tx_text);
@@ -210,7 +216,7 @@ void fdv_tx(int on)
     if (!F.inited) return;
     fdv_eng_tx_reset(&F.w->eng);
     F.w->mod.h = F.w->mod.t = 0;
-    if (on) { int16_t d[64]; while (apath_mic_read(d, 64, RATE) > 0) { } F.state = FDV_ST_TX; }   /* (speech from before the key: dropped) */
+    if (on) { int16_t d[64]; while (apath_mic_read(d, 64, SPK_RATE) > 0) { } F.state = FDV_ST_TX; }   /* (speech from before the key: dropped) */
     else { F.state = FDV_ST_RX; digi_dfr_reset(&F.w->dfr); }
     log_printf("fdv: TX %s (%u modem frames so far)", on ? "ON" : "off", F.w->eng.st.tx_frames);
 }
@@ -226,7 +232,7 @@ void fdv_set_text(const char *t)
     snprintf_(F.tx_text_cr, sizeof F.tx_text_cr, F.tx_text[0] ? "%s\r" : "", F.tx_text);
     if (F.inited) fdv_eng_set_text(&F.w->eng, F.tx_text_cr[0] ? F.tx_text_cr : 0);
 }
-void fdv_set_testframes(int on) { F.testframes = on != 0; reopen(); }
+void fdv_set_testframes(int on) { if (RADE_ON) return; F.testframes = on != 0; reopen(); }   /* (RADE V2: no test frames) */
 void fdv_set_clip(int on) { F.clip = on != 0; reopen(); }
 
 /* ---- the pump: ring sets -> deframer -> front end -> demodulator */
@@ -271,6 +277,7 @@ static void pump(void)
         r->tail_set = t + 1u;
         F.sets++; n++; F.last_set_ms = now;
     }
+    if (RADE_ON && F.inited && !F.tx) rx_audio(0, 0);   /* (RADE V2: the sets above only queue; one bounded work call a pass) */
     if (n) { if (F.state == FDV_ST_WAIT_IQ) F.state = F.tx ? FDV_ST_TX : FDV_ST_RX; }
     else if (now - F.last_set_ms > 1000u && !F.tx) {
         F.state = FDV_ST_WAIT_IQ;
@@ -284,7 +291,7 @@ static void speaker(void)                               /* the speech fifo -> ap
     while (ff_n(f)) {
         uint32_t i = f->t & (FIFO - 1u), k = ff_n(f), m;
         if (k > FIFO - i) k = FIFO - i;
-        m = (uint32_t)apath_rx_play(&f->s[i], (int)k, RATE);
+        m = (uint32_t)apath_rx_play(&f->s[i], (int)k, SPK_RATE);
         f->t += m;
         if (m < k) break;
     }
@@ -295,8 +302,8 @@ static void transmit(void)                              /* microphone -> engine 
     struct fdv_work *w = F.w;
     struct fifo *f = &w->mod;
     int nom = fdv_eng_n_nom_modem(&w->eng);
-    for (int k = 0; k < TXCF_PASS && FIFO - ff_n(f) >= (uint32_t)nom; k++) {
-        int n = apath_mic_read(w->mic, w->eng.cf_samples - (w->eng.tx_have % w->eng.cf_samples), RATE);
+    for (int k = 0; k < (RADE_ON ? 4 : TXCF_PASS) && FIFO - ff_n(f) >= (uint32_t)nom; k++) {   /* (RADE V2: 10 ms speech frames) */
+        int n = apath_mic_read(w->mic, w->eng.cf_samples - (w->eng.tx_have % w->eng.cf_samples), SPK_RATE);
         uint32_t t0, dt;
         if (n <= 0) break;
         F.mic_in += (uint32_t)n;
@@ -326,7 +333,7 @@ void fdv_poll(void)
         fdv_in_poll = 0;
         if (rc == 1) return;                            /* (20261219: module FDV still loading) */
         if (rc) { fdv_mod_wait = 0; F.fault_ms = api_time_ms(); F.state = FDV_ST_FAULT; return; }
-        if (fdv_mod_wait) log_printf("fdv: FreeDV %s on (module FDV loaded): heap %u K", fdv_mode_name(F.mode), fdv_heap_kb());
+        if (fdv_mod_wait) log_printf("fdv: FreeDV %s on (module %s loaded): heap %u K", fdv_mode_name(F.mode), E_mod, fdv_heap_kb());
         else log_printf("fdv: engine re-opened after a fault (%u)", F.faults);
         if (!fdv_mod_wait) api_iq_ring()->tail_set = api_iq_ring()->head_set;   /* (after a fault: from now; after the module load: the sets since fdv_start are kept) */
         fdv_mod_wait = 0;
@@ -392,7 +399,7 @@ int fdv_console(const char *a, char *o, int cap)
     w[i] = 0; a += i; while (*a == ' ') a++;
     if (streq(w, "on") || streq(w, "start")) {
         int m = fdv_mode_parse(*a ? a : "700D");
-        if (m < 0) return snprintf_(o, cap, "fdv: modes 700D 700E 1600");
+        if (m < 0) return snprintf_(o, cap, "fdv: modes 700D 700E 1600 RADEV2");
         return snprintf_(o, cap, fdv_start(m) ? "fdv: %s refused" : "fdv: %s on", fdv_mode_name(m));
     }
     if (streq(w, "off") || streq(w, "stop")) { fdv_stop(); return snprintf_(o, cap, "fdv: off"); }

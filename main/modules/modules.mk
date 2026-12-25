@@ -33,5 +33,8 @@ $(B)/mod_manifest.c: $(MOD_FILES) ../../tools/mkmod.py
 	@python3 ../../tools/mkmod.py manifest $@ $(MOD_FILES)
 $(B)/mod_manifest.o: $(B)/mod_manifest.c api/mod.h
 	@echo CC $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
-$(B)/fw_full.bin: $(B)/fw.bin $(MOD_FILES) ../../tools/mkmod.py
-	@python3 ../../tools/mkmod.py payload $(B)/fw.bin $@ $(MOD_FILES)
+# 20261225: data entries of the directory (MOD_<m>_DATA := NAME=file ..., paths from main/firmware): e.g. module RADE's model
+# weights, read by the module itself from the XIP window (api->blob, minor 1) and checked against the SHA-256 compiled into it
+MOD_DATA := $(foreach m,$(MOD_LIST),$(MOD_$(m)_DATA))
+$(B)/fw_full.bin: $(B)/fw.bin $(MOD_FILES) $(foreach d,$(MOD_DATA),$(lastword $(subst =, ,$(d)))) ../../tools/mkmod.py
+	@python3 ../../tools/mkmod.py payload $(B)/fw.bin $@ $(MOD_FILES) $(MOD_DATA)

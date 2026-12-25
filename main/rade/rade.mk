@@ -24,3 +24,12 @@ RADE_SRCS  := $(addprefix $(RADE_DIR)/rade_c/src/,rade_acq.c rade_bpf.c rade_dec
               $(addprefix $(C2P)/glibc/,s_sinf.c s_cosf.c s_sincosf_data.c e_exp10f.c e_log10f.c e_atan2f.c s_atanf.c e_acosf.c)
 RADE_FILEFLAGS = $(if $(findstring port/libm/,$<),-I$(C2P)/libm) \
                  $(if $(findstring port/glibc/,$<),-include $(C2P)/glibc/glibc_shim.h -I$(C2P)/glibc/inc -I$(C2P)/glibc)
+# 20261225 (phase 2): the product's RADE V2 (module RADE, main/modules/rade): the V2 receiver / transmitter, the mini-FARGAN, the LPCNet
+# feature analysis with its pitch DNN, the network layers; no V1, no full FARGAN, no shape tables beyond the init functions they carry
+RADE2_SRCS := $(addprefix $(RADE_DIR)/rade_c/src/,rade_bpf.c rade_dec_v2.c rade_dsp.c rade_enc_v2.c rade_rx_v2.c rade_tx_v2.c rade_v2_ofdm.c rade_sync.c) \
+              $(addprefix $(RADE_DIR)/opus/dnn/,burg.c freq.c lpcnet_enc.c lpcnet_tables.c nnet.c nnet_default.c parse_lpcnet_weights.c pitchdnn.c) \
+              $(addprefix $(RADE_DIR)/opus/celt/,celt_lpc.c entcode.c kiss_fft.c mathops.c pitch.c) \
+              $(addprefix $(RADE_DIR)/gen/,pitchdnn_shapes.c radedec_v2_shapes.c radeenc_v2_shapes.c radesync_shapes.c) \
+              $(RADE_DIR)/mini/fargan_mini.c $(RADE_DIR)/mini/fargan_mini_blob.S \
+              $(RADE_DIR)/port/rade_rt.c $(C2P)/c2_port.c $(sort $(wildcard $(C2P)/libm/*.c)) \
+              $(addprefix $(C2P)/glibc/,s_sinf.c s_cosf.c s_sincosf_data.c e_exp10f.c e_log10f.c e_atan2f.c s_atanf.c e_acosf.c)

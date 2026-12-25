@@ -118,9 +118,10 @@ static void *api_alloc(uint32_t n)
 static void api_free(void *p) { for (uint32_t k = 0; k < nblk; k++) if (B[k].a == (uint32_t)p && B[k].owner >= 0 && (uint32_t)p != M[B[k].owner].base) { blk_free_at(k); return; } }
 static void api_sha(const void *p, uint32_t n, uint8_t out[32]) { sha256_t c; sha256_init(&c); sha256_update(&c, p, n); sha256_final(&c, out); }
 static void *api_iq(void) { return api_iq_ring(); }
+static const void *api_blob(const char *name, uint32_t *bytes);   /* (minor 1, below: the directory) */
 static const struct o705_modapi API = {
     O705_MODAPI_ABI, O705_MODAPI_MINOR, sizeof(struct o705_modapi),
-    log_printf, snprintf_, api_time_ms, api_time_us, api_alloc, api_free, crc32_upd, inflate_dec, api_sha, api_cmd, api_iq,
+    log_printf, snprintf_, api_time_ms, api_time_us, api_alloc, api_free, crc32_upd, inflate_dec, api_sha, api_cmd, api_iq, api_blob,
 };
 
 /* ---- the directory in the flash */
@@ -154,6 +155,15 @@ static const uint8_t *container(const char *name, uint32_t *clen)
         return d + off;
     }
     return 0;
+}
+
+static const void *api_blob(const char *name, uint32_t *bytes)   /* 20261225 (minor 1): a data entry "O705DAT1" (tools/mkmod.py) */
+{
+    uint32_t cl, n;
+    const uint8_t *c = container(name, &cl);
+    if (!c || memcmp(c, "O705DAT1", 8) || (n = rd32(c + 20)) > cl - 64u) return 0;
+    *bytes = n;
+    return c + 64;
 }
 
 /* ---- guarded calls into a module: a fault there drops the module, the main loop goes on */

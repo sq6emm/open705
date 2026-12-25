@@ -53,3 +53,14 @@ that no compiled-in weight table is referenced).
 The mini-FARGAN is Opus's `dnn/fargan.c` compiled a second time (`mini/fargan_mini.c` includes it unchanged) with the smaller sizes and
 renamed global functions. rade_c's V2 receiver / transmitter read their weight tables through pointers (`rade.mk` RADE_WDEFS: the
 names `radedecv2_arrays`, `radesync_arrays`, `radeencv2_arrays` are defined to `(*o705_*_w)`), so those files stay unchanged too.
+
+### The product module RADE (20261225, docs/FREEDV_RADE.md section 12)
+
+| What | Where from | Licence |
+|---|---|---|
+| `weights/radedec_v2.bin` (sha256 `39b472c1...28f7`), `weights/radeenc_v2.bin` (`2308a92d...4521`), `weights/radesync.bin` (`dfea864c...5e36`) | rade_c `9d7a950` `src/rade_dec_v2_data.c`, `rade_enc_v2_data.c`, `rade_sync_data.c` as Opus weight blobs, int8 build (the float copies of the quantised layers left out, as Opus's DISABLE_DEBUG_FLOAT build): `tools/rade/fargan_q8.py blob <data.c> <out.bin> --int8` - deterministic | BSD-2-Clause (rade_c README "Licence": the trained models are David Rowe's, the weight files under rade_c's licence) |
+| `weights/pitchdnn.bin` (`b4603d51...9dda8`) | Opus 1.6.1 `dnn/pitchdnn_data.c`, the same way | BSD-3-Clause |
+| `mini/fargan_mini_core.c` | Opus 1.6.1 `dnn/fargan.c` with one change: `skip_cat` sized to the layers instead of 10000 floats (40 KB of stack; ezDV PR #62 makes the same change) | BSD-3-Clause |
+
+radedec_v2.bin and radeenc_v2.bin are data entries RADEDEC / RADEENC of the module directory (tools/mkmod.py payload NAME=file);
+module RADE checks the SHA-256 of what it copies against the values compiled into it (tools/mkmod.py sha-h from the same files).

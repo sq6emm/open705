@@ -20,7 +20,9 @@ exact samples counted; the receiver's own audio muted), ber_700d / ber_700e / be
 tx_700e / tx_1600 (PTT by the application's TX key: the modem samples handed to apath_tx_write == upstream's freedv_tx output
 bit for bit; un-keyed = no more samples), tx_gate (TX not enabled: the key refused, no modem sample), fault (a codec2 assertion
 inside the engine: dropped, re-opened, the radio keeps running), ui (the MODE sheet's FreeDV tile -> the FDV screen, USB, the
-submode label, back home = FreeDV off)."""
+submode label, back home = FreeDV off; 20261225: the cycle reaches RADE V2); rx_radev2 / tx_radev2 (RADE V2, module RADE,
+fixtures from the A9 harness emu/fw/radegen.sh: sync, SNR, the speech envelope against the harness, bounded passes, own stacks / the modem
+samples bit for bit the harness's); bench_rade (`fdv bench rade`, docs/FREEDV_RADE.md)."""
 import gzip, json, os, re, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); EMU = os.path.dirname(HERE); ROOT = os.path.dirname(EMU)
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -36,7 +38,7 @@ def test(f): TESTS[f.__name__[2:]] = f; return f
 ok = tb.ok
 FIX = os.path.join(HERE, "fixtures", "fdv")
 META = json.load(open(os.path.join(FIX, "fdv.json")))
-MODES = {"700D": 0, "700E": 1, "1600": 2}
+MODES = {"700D": 0, "700E": 1, "1600": 2, "RADEV2": 3}        # (20261225: RADE V2 = fdv.h FDV_RADE2, module RADE)
 SC_FDV = 21                                        # main/firmware/app/ui.h: the screen after DGIMG (20261219 merge: DGSUB 19, DGIMG 20, FDV 21)
 IQ = 0x20600000
 CHUNK = 200000
@@ -226,12 +228,12 @@ def env_match(want, got, blk=160):
     return best
 
 
-def engine_open(s, limit=2.0):
+def engine_open(s, limit=2.0, mod="FDV"):
     """20261219 (docs/MODULES.md): codec2 + the engine are the loadable module FDV - fdv_start returns at once and the engine opens
     when the module is loaded (~0.2 s at 192 MIPS), as the operator sees it on the FDV screen; the signal starts after that"""
     t_end = s.m.t() + limit
     while s.m.t() < t_end:
-        if "module FDV loaded" in s.ram_log()[-4000:]: return True
+        if "module %s loaded" % mod in s.ram_log()[-4000:]: return True
         s.run_for(0.02)
     return False
 
@@ -250,13 +252,16 @@ def t_interface():
     FreeDV: one IQ ring consumer, one arena); fdv_stop un-mutes"""
     s = setup(); bad = []; c = s.m.call; st = Stub(s)
     ok("apath_tx_write" in s.syms and "apath_stub" not in s.syms, "the real PCM paths (rtcore/apath.c) are in the image", bad)
-    ok(c("fdv_start", 7) != 0 and c("fdv_start", 0xFFFFFFFF) != 0, "fdv_start bad mode", bad)
+    ok(c("fdv_start", 7) != 0 and c("fdv_start", 4) != 0 and c("fdv_start", 0xFFFFFFFF) != 0, "fdv_start bad mode", bad)
     ok(c("fdv_start", 0) == 0 and c("fdv_running") == 1 and st.u(A_MUTE) == 1, "fdv_start 700D: running %d mute %d" % (c("fdv_running"), st.u(A_MUTE)), bad)
     tc.connect(s)
     res = {k: fdv(s, k) for k in ("status", "sql -3.5", "sql off", "text SQ6EMM open705", "test on", "test off")}
     ok("fdv: 700D" in res["status"] and "=DONE" in res["status"], "status %r" % res["status"][-300:], bad)
     ok("squelch on -3.5 dB" in res["sql -3.5"] and "squelch off" in res["sql off"] and "TX text 'SQ6EMM open705'" in res["text SQ6EMM open705"], "console %s" % res, bad)
     ok("test frames on" in res["test on"] and "test frames off" in res["test off"], "test %s" % res, bad)
+    r = fdv(s, "on RADEV2")                          # (20261225: RADE V2 from the console; the modes list names it)
+    ok("fdv: RADEV2 on" in r and c("fdv_running") == 1 and "RADEV2" in fdv(s, "on X"), "fdv on RADEV2: %r" % r[-200:], bad)
+    c("fdv_start", 0)
     ok(c("dg_start", 1, 0) == 0 and c("fdv_running") == 0, "dg_start did not stop FreeDV: running %d" % c("fdv_running"), bad)
     ok(c("fdv_start", 1) == 0 and c("fdv_running") == 1, "fdv_start 700E after DIGI", bad)
     d = tc.cmd(s, "digi stat")
@@ -323,6 +328,61 @@ def t_ber_700e(): return rx_case("700E", True)
 def t_ber_1600(): return rx_case("1600", True)
 
 
+def rade_weights(s, what, limit=6.0):
+    """module RADE copies the decoder's / the encoder's int8 weights (1.9 / 1.2 MB, data entries RADEDEC / RADEENC of the module
+    directory) from the flash a slice a pass, SHA-256 checked: until then the receiver drops the audio / the transmitter queues"""
+    t_end = s.m.t() + limit
+    while s.m.t() < t_end:
+        if "RADE V2 %s weights loaded" % what in s.ram_log()[-4000:]: return True
+        s.run_for(0.05)
+    return False
+
+
+@test
+def t_rx_radev2():
+    """RADE V2 (docs/FREEDV_RADE.md section 12): fdv_start(FDV_RADE2) loads module RADE, its decoder weights come in from the
+    module directory (SHA-256 checked); the modem signal of tx_RADEV2 (6 s of speech, made by rade_c's V2 transmitter on the A9 harness,
+    emu/fw/radegen.sh) played as USB audio through the IQ stream: the receiver syncs, reports an SNR, the mini-FARGAN's 16 kS/s speech
+    goes to apath_rx_play and matches the harness's decode of the same signal (rx_RADEV2) in its 20 ms energy envelope; the work stays
+    bounded per main-loop pass (the glue's one work call: rx us max) and the SVC stack is not used for it (own stacks)"""
+    s = setup(); bad = []; st = Stub(s)
+    from unicorn.arm_const import UC_ARM_REG_SP
+    STK_LO = 0x209F0000                                # main/firmware/link.ld: the SVC stack (44 KiB)
+    fill_to = STK_LO + 24 * 1024
+    s.m.uc.mem_write(STK_LO, b"\x5a\xa5\x5a\xa5" * ((fill_to - STK_LO) // 4))
+    ok(s.m.call("fdv_start", 3) == 0, "fdv_start RADEV2", bad)
+    ok(engine_open(s, 4.0, "RADE"), "module RADE not loaded: %s" % s.ram_log()[-500:], bad)
+    ok(rade_weights(s, "decoder"), "decoder weights not loaded: %s" % s.ram_log()[-500:], bad)
+    ld = re.search(r"RADE V2 decoder weights loaded, (\d+) bytes in (\d+) ms", s.ram_log())
+    audio = [0] * 800 + load("tx_RADEV2") + [0] * 8000
+    p = IqPlayer(s, audio)
+    w0 = time.time()
+    p.run(4.0, every=st.poll)                        # (the SNR in the middle of the signal: rade_rx_v2 estimates it every symbol)
+    mid = status(s)
+    p.run(len(audio) / 8000.0 - 4.0 + 0.3, every=st.poll)
+    s.run_for(0.2); st.poll()
+    d = status(s)
+    raw = s.m.mem(STK_LO, fill_to - STK_LO)
+    low = next((i for i in range(0, len(raw), 4) if raw[i:i + 4] != b"\x5a\xa5\x5a\xa5"), len(raw))
+    stk = 0x209FB000 - (STK_LO + low)
+    fr = d.get("frames", ("0", "0", "0")); rxus = d.get("rxus", ("0", "0"))
+    snr = re.search(r"snr (-?[\d.]+) dB", mid.get("raw", ""))
+    want = load("rx_RADEV2")
+    lag, r = env_match(want, st.rx, blk=320)
+    out = dict(wall_s=round(time.time() - w0, 1), status=d.get("raw", "")[-600:], speech=len(st.rx), want=len(want), envelope_lag=lag,
+               envelope_r=round(r, 4), snr=snr and snr[1], rx_us=rxus, svc_stack=stk, weights=ld and ld.groups())
+    ok(int(fr[1]) >= 200, "sync symbols %s (the harness: 285 of 299 on the complex signal): %s" % (fr, d.get("raw", "")[-500:]), bad)
+    ok(snr is not None and float(snr[1]) >= 10.0, "SNR %s on a clean signal" % (snr and snr[1]), bad)
+    ok(len(st.rx) >= 0.8 * len(want), "speech samples %d (harness %d)" % (len(st.rx), len(want)), bad)
+    ok(r >= 0.9, "RADE V2 speech: envelope r %.3f (lag %d) against the harness's decode" % (r, lag), bad)
+    ok(int(rxus[0]) <= 30000, "longest work call %s us (one main-loop pass; the watchdog allows 80 ms)" % rxus[0], bad)
+    ok(stk <= 40 * 1024, "SVC stack used %d of 45056 bytes (the module runs its calls on its own stacks)" % stk, bad)
+    ok(st.u(A_MUTE) == 1, "receiver audio not muted", bad)
+    tc.clean(s, bad); tb.common(s, bad)
+    out.update(passed=not bad, bad=bad)
+    return out
+
+
 def tx_session():
     import test_fw_tx as tt
     s, p = tt.session(); return s, p, tt
@@ -334,8 +394,9 @@ def tx_case(mode, enable=True):
     import uirig as U
     p.call(F.SET_FREQ, F.freq(14236000)); s.run_for(0.3)
     if enable: tt.enable(p); s.run_for(0.3)
+    rade = mode == "RADEV2"                            # (20261225: module RADE, 16 kS/s speech; the encoder's weights come in at the key)
     ok(s.m.call("fdv_start", MODES[mode]) == 0, "fdv_start", bad)
-    ok(engine_open(s), "module FDV not loaded", bad)
+    ok(engine_open(s, 4.0 if rade else 2.0, "RADE" if rade else "FDV"), "module not loaded", bad)
     tc.connect(s)
     fdv(s, "text cq cq cq hello world")
     s.m.call("ui_go", SC_FDV)                       # the FDV screen: its TX label is SCOPE's (tap = TX, the normal path)
@@ -345,11 +406,11 @@ def tx_case(mode, enable=True):
     t0 = s.m.t()
     s.m.run(until=lambda: (tt.sctxs(s) and tt.i32(s, "rad_tx_st") == 2) or s.m.t() - t0 > 4.0, chunk=20000, max_seconds=600)
     if enable: s.run_for(0.2)                          # (the application tells the glue at its next pass: fdv_tx(1) drops older microphone samples)
-    sp = load("speech")
+    sp = load("speech16" if rade else "speech")
     k = 0
     if enable:
         ok(tt.sctxs(s) and tt.i32(s, "rad_tx_st") == 2, "TX key: not keyed (msg %r)" % U.msg(s), bad)
-        t_end = s.m.t() + len(sp) / 8000.0 + 1.0
+        t_end = s.m.t() + len(sp) / (16000.0 if rade else 8000.0) + (2.0 if rade else 1.0)
         while s.m.t() < t_end:
             room = st.mic_room()
             if room > 512 and k < len(sp): n = min(room - 256, len(sp) - k, 2048); st.mic_put(sp[k:k + n]); k += n
@@ -361,7 +422,12 @@ def tx_case(mode, enable=True):
         want = [max(-32768, min(32767, 2 * v)) for v in load("tx_" + mode)]   # (20261219: as rtcore/apath.c puts them in the ring: x2, saturating)
         got = st.tx[:len(want)]
         diff = sum(1 for a, b in zip(want, got) if a != b)
-        ok(len(got) == len(want) and diff == 0, "%s: %d modem samples handed to apath_tx_write, %d of upstream's %d, %d differ" % (mode, len(st.tx), len(got), len(want), diff), bad)
+        if rade:                                   # (the A9 harness's transmitter = the same code: the same samples expected; the
+            ok(len(got) == len(want) and diff == 0, "%s: %d modem samples handed to apath_tx_write, %d of the harness's %d, %d differ" %   #  firmware sends no EOO frame at un-keying)
+               (mode, len(st.tx), len(got), len(want), diff), bad)
+            ok("RADE V2 encoder weights loaded" in s.ram_log(), "encoder weights: %s" % s.ram_log()[-400:], bad)
+        else:
+            ok(len(got) == len(want) and diff == 0, "%s: %d modem samples handed to apath_tx_write, %d of upstream's %d, %d differ" % (mode, len(st.tx), len(got), len(want), diff), bad)
         d = status(s)
         out = dict(mode=mode, modem=len(st.tx), want=len(want), differ=diff, tx_us=d.get("txus"), tx=d.get("tx"))
     else:
@@ -380,6 +446,8 @@ def t_tx_700d(): return tx_case("700D")
 def t_tx_700e(): return tx_case("700E")
 @test
 def t_tx_1600(): return tx_case("1600")
+@test
+def t_tx_radev2(): return tx_case("RADEV2")
 @test
 def t_tx_gate(): return tx_case("700D", enable=False)
 
@@ -423,6 +491,10 @@ def t_ui():
     U.tap(s, *U.centre(290, 226, 88, 44), after=0.5)  # SQL: toggled off (20261222: five keys of 88, no MENU softkey)
     tc.connect(s)
     ok("squelch off" in fdv(s, "status"), "SQL key: %s" % fdv(s, "status")[-300:], bad)
+    U.tap(s, 46, 11, after=0.8); U.tap(s, 46, 11, after=1.5)   # (20261225) 1600, then RADE V2: module RADE, no text channel
+    rr = U.rows(s)
+    st2 = fdv(s, "status")
+    ok(any("RADE V2" in x for x in rr) and "fdv: RADEV2" in st2 and s.m.call("fdv_running") == 1, "RADE V2 submode: rows %r status %r" % (rr, st2[-200:]), bad)
     U.tap(s, *U.KEYS6[0], after=0.8)                 # BACK
     ok(scr(s) in ("MAIN", "ANALOG", "DUAL") and s.m.call("fdv_running") == 0, "BACK: screen %s running %d" % (scr(s), s.m.call("fdv_running")), bad)
     return dict(passed=not bad, bad=bad, rows=r0)

@@ -11,11 +11,11 @@
 #include "ui.h"
 #include "fdv.h"
 
-static int mode_cur;                        /* enum fdv_mode: 0 700D (FreeDV's HF default), 1 700E, 2 1600 */
+static int mode_cur;                        /* the submode: 0 700D (FreeDV's HF default), 1 700E, 2 1600, 3 RADE V2 (fdv.h FDV_RADE2) */
 static int last_tx = -1;
 uint32_t fdvw_starts;                       /* (tests) */
 extern char rad_sp_call[13];                /* menu.c: MENU > Spots "mycall" */
-static const char *const mname[3] = { "700D", "700E", "1600" };
+static const char *const mname[FDV_MODES] = { "700D", "700E", "1600", "RADE V2" };
 
 static void tx_text(void)                   /* the text channel: "<CALL> open705", or "open705" without a call */
 {
@@ -60,7 +60,7 @@ int fdvw_action(int a, int arg)
         ui_go(SC_FDV);
         return 1;
     case 1:                                 /* the next submode */
-        mode_cur = (mode_cur + 1) % 3;
+        mode_cur = (mode_cur + 1) % FDV_MODES;
         if (fdv_running()) start();
         return 1;
     case 2: fdv_status(&s); fdv_set_squelch(!s.squelch, s.squelch_db10); return 1;
@@ -94,7 +94,7 @@ int fdvw_bind(int b, int arg, char *o, int cap)
         if (s.testframes) snprintf_(o, cap, "BER %u.%02u %% (%u of %u bits)", s.ber_ppm / 10000u, s.ber_ppm / 100u % 100u, s.errs, s.bits);
         else snprintf_(o, cap, "frames %u  sync %u  FEC failed %u", s.frames, s.sync_frames, s.bad_frames);
         return 0;
-    case 5: snprintf_(o, cap, "%s", s.text[0] ? s.text : "(no text yet)"); return s.text[0] != 0;
+    case 5: snprintf_(o, cap, "%s", s.text[0] ? s.text : s.mode == FDV_RADE2 ? "(RADE V2: no text channel)" : "(no text yet)"); return s.text[0] != 0;
     case 6: if (s.squelch) db10(o, cap, "SQL", s.squelch_db10); else snprintf_(o, cap, "SQL off"); return s.squelch;
     case 7: snprintf_(o, cap, "TX text: %s", s.tx_text); return 0;
     case 8: snprintf_(o, cap, "CPU rx %u.%u ms / tx %u.%u ms a frame", s.rx_us_avg / 1000u, s.rx_us_avg / 100u % 10u, s.tx_us_avg / 1000u, s.tx_us_avg / 100u % 10u); return 0;

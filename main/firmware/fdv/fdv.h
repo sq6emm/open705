@@ -16,9 +16,13 @@
 #include <stdint.h>
 
 enum fdv_st { FDV_ST_OFF = 0, FDV_ST_WAIT_IQ, FDV_ST_RX, FDV_ST_TX, FDV_ST_FAULT };
+/* 20261225 (docs/FREEDV_RADE.md section 12): the submodes the glue knows - the codec2 engine's three (fdv_eng.h FDV_700D .. FDV_1600,
+ * module FDV) and RADE V2 (module RADE, the same engine table): FDV_RADE2 = 3 */
+#define FDV_RADE2 3
+#define FDV_MODES 4
 
 struct fdv_status {
-    uint8_t  state, mode;           /* enum fdv_st; enum fdv_mode (fdv_eng.h: 0 700D, 1 700E, 2 1600) */
+    uint8_t  state, mode;           /* enum fdv_st; the submode (0 700D, 1 700E, 2 1600, 3 RADE V2) */
     uint8_t  sync, squelch;         /* demodulator in sync; squelch on */
     uint8_t  testframes, clip;      /* test frames (BER) instead of speech; TX clipper (700D / 700E) */
     int16_t  snr_db10;              /* SNR estimate, 0.1 dB (3 kHz) */

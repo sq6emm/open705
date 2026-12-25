@@ -6,7 +6,7 @@
 The image runs as handed over by the bootloader with its .fwm in the flash model at 0x100000 (emu/diag/rig.py): the module
 directory is read through the XIP window as on the radio. Cases:
   format       the payload's module directory (tools/mkmod.py): every manifest module present, the SHA-256 in the image = the stored one
-  list         `mod list`: API 1.0, the directory found, every module idle, the arena 0x20010000-0x20100000
+  list         `mod list`: API 1.1, the directory found, every module idle, the arena 0x20010000-0x20100000
   load_unload  MODTEST: load (sliced: no pass longer than 8 ms), code / data relocations / .bss / API / api->alloc checked through
                its exports, unload (fini, arena free again), reload (a second load)
   latency      CWNN and FDV: activation latency (ms of virtual time) and the longest loader pass, both loaded at once, unloaded
@@ -101,12 +101,23 @@ def t_format():
     fwm = fwm_bytes()
     p, o, ents = payload_dir(fwm)
     ok(o > 0 and o % 4096 == 0, "directory offset %d" % o, bad)
-    names = [e[0] for e in ents]
+    # 20261225: + the data entries "O705DAT1" (module RADE's model weights, tools/mkmod.py payload NAME=file): 64-byte aligned, their
+    # size and SHA-256 in the header = the files'; not in the manifest (the module that reads one checks it)
+    dat = {e[0]: e for e in ents if p[o + e[1]:o + e[1] + 8] == b"O705DAT1"}
+    names = [e[0] for e in ents if e[0] not in dat]
     want = [l.strip().upper() for l in open(os.path.join(ROOT, "main", "modules", "MODULES")) if l.strip()]
     ok(sorted(names) == sorted(want), "modules %s, list %s" % (names, want), bad)
+    files = {"RADEDEC": "radedec_v2.bin", "RADEENC": "radeenc_v2.bin"}
+    ok(sorted(dat) == sorted(files), "data entries %s" % sorted(dat), bad)
+    for name, off, ln in dat.values():
+        c = p[o + off:o + off + ln]; data = open(os.path.join(ROOT, "main", "rade", "weights", files.get(name, "?")), "rb").read()
+        n = struct.unpack_from("<I", c, 20)[0]
+        ok((o + off) % 64 == 0 and n == len(data) == ln - 64 and c[24:56] == hashlib.sha256(data).digest() and c[64:] == data,
+           "%s: data entry (offset %d, %d bytes)" % (name, o + off, n), bad)
     man = open(os.path.join(rig.BUILD, "mod_manifest.c")).read()
     res = {}
     for name, off, ln in ents:
+        if name in dat: continue
         n2, raw = mkmod.unpack_modz(p[o + off:o + off + ln])
         h = mkmod.parse_hdr(raw)
         sha = hashlib.sha256(raw).digest()
@@ -117,11 +128,11 @@ def t_format():
 
 @test
 def t_list():
-    """`mod list`: API 1.0, directory ok, the arena 0x20010000-0x20100000, every module idle with 0 users"""
+    """`mod list`: API 1.1 (20261225: minor 1 = api->blob), directory ok, the arena 0x20010000-0x20100000, every module idle with 0 users"""
     s = session(); bad = []
     d, hd, out = mlist(s)
-    ok(hd and hd[1] == "1" and hd[2] == "0" and hd[3] == "20010000" and hd[4] == "20100000" and hd[6] == "ok", "header %r" % out[:300], bad)
-    ok(set(d) == {"MODTEST", "MODDEP", "CWNN", "FDV", "JS8", "JTTY", "H264", "DVBS", "RADEB"}, "modules %s" % list(d), bad)   # (20261219 v55: + JS8, JTTY, decoders group 3; 20261224: + RADEB, the RADE benchmark)
+    ok(hd and hd[1] == "1" and hd[2] == "1" and hd[3] == "20010000" and hd[4] == "20100000" and hd[6] == "ok", "header %r" % out[:300], bad)
+    ok(set(d) == {"MODTEST", "MODDEP", "CWNN", "FDV", "JS8", "JTTY", "H264", "DVBS", "RADEB", "RADE"}, "modules %s" % list(d), bad)   # (20261219 v55: + JS8, JTTY, decoders group 3; 20261224: + RADEB, the RADE benchmark; 20261225: + RADE, FreeDV RADE V2)
     ok(all(v["state"] == "idle" and v["users"] == 0 and v["stored"] > 0 for v in d.values()), "states %s" % d, bad)
     alive(s, bad); tc.clean(s, bad); tb.common(s, bad)
     return dict(passed=not bad, bad=bad, free_k=int(hd[5]) if hd else None)
@@ -137,7 +148,7 @@ def t_load_unload():
     r = {k: mod(s, "call MODTEST " + k) for k in ("add", "sum", "hello")}
     ok("add = 42" in r["add"], "add %r" % r["add"], bad)
     ok("sum = 1234" in r["sum"], "sum %r" % r["sum"], bad)
-    ok("hello 'modtest 1.0 t=1'" in r["hello"], "hello %r" % r["hello"], bad)
+    ok("hello 'modtest 1.1 t=1'" in r["hello"], "hello %r" % r["hello"], bad)   # (the API's abi.minor: 1.1 since 20261225)
     m = d.get("MODTEST", {})
     ok(0x20010000 <= m.get("base", 0) < 0x20100000 and m.get("base", 1) % 4096 == 0, "base %s" % m, bad)
     ok(m.get("slice_us", 99999) <= SLICE_LIMIT_US, "longest pass %s us" % m.get("slice_us"), bad)
