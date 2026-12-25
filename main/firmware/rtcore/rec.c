@@ -321,9 +321,11 @@ int rec_stop(void)
 }
 void rec_poll(void)
 {
-    uint32_t t0 = rt_us_now();
+    uint32_t t0;
     static uint8_t loaded;
     if (!loaded) { loaded = 1; rec_cfg_load(); }            /* (as rtcore/rbn.c: the stored keys at the first pass) */
+    if (R.st == S_IDLE && !R.want) return;                  /* (20261225: idle = no clock read: this runs every main-loop pass) */
+    t0 = rt_us_now();
     if (R.st == S_IDLE && R.want) rec_start_poll();
     else if (R.st == S_REC) rec_run();
     else if (R.st == S_PLAY) play_run();

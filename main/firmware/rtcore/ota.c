@@ -60,7 +60,7 @@ int  sd_free_kb(uint32_t *kb);              /* rtcore/sd.c */
 void sd_file_close(void);
 void sd_file_changed(void);
 extern int sd_mounted;
-uint32_t ota_poll_us_max, ota_us_st[8], ota_us_hst[8];   /* (tests: the longest ota_poll() pass, per job state / per HTTP state) */
+uint32_t ota_poll_us_max, ota_us_st[8], ota_us_hst[8], ota_us_cs[4];   /* (tests: the longest ota_poll() pass, per job state / per HTTP state) */
 
 static int up(char c) { return c >= 'A' && c <= 'Z'; }
 static int lo(char c) { return c >= 'a' && c <= 'z'; }
@@ -818,20 +818,21 @@ void ota_poll(void)
 {
     static uint8_t link;
     uint32_t c0, us;
-    uint8_t st0, h0;
+    uint8_t st0, h0, cs0;
     int up_ = wlansvc_sta_up();
     if (link && !up_) { ca_written = 0; caw.name = 0; ca_i = 0; if (inited && H.sd >= 0) H.sd = -1; }   /* (the module went down: it forgot the sockets;
                                                              * the CA files stay on its flash - written again anyway) */
     link = (uint8_t)up_;
     if (!ota_active) return;                /* (idle: nothing else - this runs every main-loop pass) */
     c0 = ccnt_read();
-    st0 = O.st; h0 = H.st;
+    st0 = O.st; h0 = H.st; cs0 = H.cs;
     job();
     if (O.st == O_IDLE || O.st == O_DONE || O.st == O_FAIL) ota_active = 0;
     us = (ccnt_read() - c0) / (CPU_HZ / 1000000u);
     if (us > ota_poll_us_max) ota_poll_us_max = us;
     if (st0 < 8 && us > ota_us_st[st0]) ota_us_st[st0] = us;      /* (tests: the longest pass per job state / HTTP state before it) */
     if (h0 < 8 && us > ota_us_hst[h0]) ota_us_hst[h0] = us;
+    if (h0 == H_CONN && cs0 < 4 && us > ota_us_cs[cs0]) ota_us_cs[cs0] = us;   /* (20261225: the connect steps: date, roots, socket, handshake) */
 }
 
 /* ================================================================ settings keys (none stored) and the console */
@@ -939,8 +940,10 @@ int ota_console(const char *a, char *o, int cap)
     w[i] = 0; a += i; while (*a == ' ') a++;
     if (!w[0] || streq(w, "stat") || streq(w, "status")) {
         stat_text(b, sizeof b);
-        return snprintf_(o, cap, "ota: %s\nota: family %s, installed %s, TLS roots on the module: %s, poll max %u us", b,
-                         bl_family == 'J' ? "JA" : bl_family == 'E' ? "EU" : "unknown", FW_VERSION, ca_written ? "written" : "not yet", ota_poll_us_max);
+        return snprintf_(o, cap, "ota: %s\nota: family %s, installed %s, TLS roots on the module: %s, poll max %u us"
+                         "\nota: longest pass (us): DNS %u, module date %u, roots to the module %u, TLS socket %u, handshake %u, request %u, header %u, body %u", b,
+                         bl_family == 'J' ? "JA" : bl_family == 'E' ? "EU" : "unknown", FW_VERSION, ca_written ? "written" : "not yet", ota_poll_us_max,
+                         ota_us_hst[H_DNS], ota_us_cs[0], ota_us_cs[1], ota_us_cs[2], ota_us_cs[3], ota_us_hst[H_SEND], ota_us_hst[H_HEAD], ota_us_hst[H_BODY]);   /* (20261225: where the longest main-loop pass goes) */
     }
     if (streq(w, "check")) { int r = list_start(); return snprintf_(o, cap, r == O705_OK ? "ota: reading the release list - `ota list` in a few seconds" : "ota: refused (%d): %s", r, O.list_why); }
     if (streq(w, "list")) {
