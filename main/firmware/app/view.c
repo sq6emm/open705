@@ -207,6 +207,8 @@ int ui_freq_digit_step(const struct uiw *w, int x)
 static int shown_px = -1, shown_pk = -1, peak_px; static int32_t shown_np = -1; static uint32_t t_pk;
 #define ML_W 62                             /* the meter's value label (left of the bar / top left of the needle) */
 static char shown_ml[24];                   /* what the value label shows */
+static int ml_bw = ML_W;                    /* issue #9: the label box's width on a needle face (clear of the arc), ML_W beside a bar */
+int rad_ml_box[6];                          /* the label's box x, y, w, h, the text's width and font (tests) */
 void rad_view_meter_reset(void)
 {
     peak_px = 0; rad_peak_px = 0; shown_px = shown_pk = -1; shown_np = -1; shown_ml[0] = 0;
@@ -221,14 +223,16 @@ static int bar_geo(const struct uiw *w, int *bx, int *bw, int *by, int *bh)     
 }
 /* 08L: the meter's VALUE as its left label ("S9+20" / "-53 dBm" / "Po 5.0W"), a fixed box ML_W wide (tabular digits): the bar does
  * not move; redrawn only when the text changes */
-static void meter_value_label(const struct uiw *w, int x, int y, int h, int full)
+static void meter_value_label(const struct uiw *w, int x, int y, int h, int bw, int full)
 {
-    char t[24]; int f = h >= 14 ? F_LABEL : F_SMALL;
+    char t[24]; int f = h >= 14 ? F_LABEL : F_SMALL, tw;
     rad_meter_label(t, sizeof t);
     if (!full && streq(t, shown_ml)) return;
     snprintf_(shown_ml, sizeof shown_ml, "%s", t);
-    gfx_rect(x, y, ML_W, h, back(w));
-    uf_clip(x, y, x + ML_W, y + h);
+    if ((tw = uf_width(f, t)) > bw - 2 && f != F_SMALL) tw = uf_width(f = F_SMALL, t);   /* (issue #9: too wide for its box: the small font) */
+    rad_ml_box[0] = x; rad_ml_box[1] = y; rad_ml_box[2] = bw; rad_ml_box[3] = h; rad_ml_box[4] = tw; rad_ml_box[5] = f;
+    gfx_rect(x, y, bw, h, back(w));
+    uf_clip(x, y, x + bw, y + h);
     uf_text(f, x + 2, y + (h - uf_cap(f)) / 2 + uf_cap(f), rad_meter_shown() == MT_S ? (rad_s_floor() ? ui_pal[K_DIM] : ui_pal[K_TEXT]) : ui_pal[K_ACCENT], UF_BLEND, t);
     uf_clip(0, 0, LCD_W, LCD_H);
 }
@@ -237,7 +241,7 @@ static void bar_scale(const struct uiw *w)
     const struct meter_def *d = &meter_defs[rad_meter_shown()];
     int bx, bw, by, bh, lab = bar_geo(w, &bx, &bw, &by, &bh);
     gfx_rect(w->x, w->y, w->w, w->h, back(w));
-    meter_value_label(w, w->x, w->y, bh + 4 > 18 ? 18 : bh + 4, 1);
+    meter_value_label(w, w->x, w->y, bh + 4 > 18 ? 18 : bh + 4, ML_W, 1);
     frame(bx - 1, by - 1, bw + 2, bh + 2, ui_pal[K_LINE]);
     gfx_rect(bx, by, bw, bh, ui_pal[K_BARBG]);
     if (!lab) return;
@@ -253,7 +257,7 @@ static void bar_move(const struct uiw *w, int px, int pk)
 {
     int bx, bw, by, bh, from, to;
     bar_geo(w, &bx, &bw, &by, &bh);
-    meter_value_label(w, w->x, w->y, bh + 4 > 18 ? 18 : bh + 4, 0);
+    meter_value_label(w, w->x, w->y, bh + 4 > 18 ? 18 : bh + 4, ML_W, 0);
     { static int shown_fl = -1; int fl = rad_meter_shown() == MT_S && rad_s_floor(); if (fl != shown_fl) { shown_fl = fl; shown_px = 0; shown_pk = -1; gfx_rect(bx, by, bw, bh, ui_pal[K_BARBG]); } }   /* (v09: the floor colour changed: all again) */
     if (px == shown_px && pk == shown_pk) return;
     if (shown_px < 0) shown_px = 0;
@@ -278,6 +282,7 @@ struct arc { int cx, top, r; int32_t a; int x0, y0, x1, y1; };
 #define TICK_L(w)  ((w)->h > 60 ? 8 : 4)
 #define LAB_GAP(w) ((w)->h / 24 + 1)
 #define NDL_L(w)   ((w)->h >= 28 ? TICK_L(w) + 2 * LAB_GAP(w) + uf_cap(F_SMALL) + 10 : (w)->h)
+static int arc_dy;                          /* issue #9: the arc moved down this far below the value label (arc_fit, on a full redraw) */
 static void arc_geo(const struct uiw *w, struct arc *g)
 {
     static const int32_t A[3] = { 20589, 34315, 51472 };            /* 18, 30, 45 degrees in Q16 rad */
@@ -286,7 +291,7 @@ static void arc_geo(const struct uiw *w, struct arc *g)
     r1 = (int)(((int64_t)(w->w / 2 - 14) << 16) / isin(g->a));
     r2 = (int)(((int64_t)hh << 16) / (MQ - icos(g->a)));
     g->r = r1 < r2 ? r1 : r2;
-    g->cx = w->x + w->w / 2; g->top = w->y + 3;
+    g->cx = w->x + w->w / 2; g->top = w->y + 3 + arc_dy;
     g->x0 = w->x; g->y0 = w->y; g->x1 = w->x + w->w; g->y1 = w->y + w->h;
 }
 static void arc_xy(const struct arc *g, int32_t pos, int r, int *x, int *y)
@@ -331,7 +336,7 @@ static void arc_scale(const struct uiw *w, const struct arc *g)
         if (w->h >= 28 && yl + ch / 2 + 2 <= g->y1) small_at(xl - tw / 2, yl - ch / 2, d->tl[k], ui_pal[K_DIM]);
     }
     aa_clip(0, 0, LCD_W, LCD_H);
-    meter_value_label(w, w->x + 2, w->y + 2, w->h > 60 ? 18 : 12, 1);                   /* (the needle: its value top left) */
+    meter_value_label(w, w->x + 2, w->y + 2, w->h > 60 ? 18 : 12, ml_bw, 1);               /* (the needle: its value top left) */
 }
 static void needle_line(const struct uiw *w, const struct arc *g, int32_t pos, uint16_t c, int erase)
 {
@@ -346,11 +351,37 @@ static void needle_line(const struct uiw *w, const struct arc *g, int32_t pos, u
     aa_line(x0 - 6, y0, x1 - 6, y1, c); aa_line(x0 + 10, y0, x1 + 10, y1, c);
     aa_clip(0, 0, LCD_W, LCD_H);
 }
+/* issue #9 (owner: "s-meter text is partially covering s-meter"): the value label's box (ML_W x 18 in the face's top left corner) reached
+ * into the arc - blanking it cut the arc, its ticks and the needle's tip between S3 and S5, a long reading ("S9+NN", "-104 dBm") was drawn
+ * up to the arc and clipped. Now the box ends 2 px short of the arc band (r - 2 .. r + 4: the arc's 2 px, the needle's tip r + 3 and its
+ * blended fringe), and the arc moves down (arc_dy, while the face has room below it: ANALOG's) until the box is ML_NW wide - the widest
+ * reading in the label font; a face without the room (a 40 px "meter" in the NEEDLE style) keeps its arc and the label takes the small font
+ * when it is wider than its box (still clipped to the box: never on the arc) */
+#define ML_NW 80
+static int arc_label_w(const struct arc *g, int x0, int y0, int h)
+{
+    int bw = ML_NW;
+    for (int k = 0; k <= 64; k++)                                   /* (the left half in 128ths: ~2 px steps on the largest face) */
+        for (int rr = g->r + 4; rr >= g->r - 2; rr -= 3) {
+            int x, y; arc_xy(g, (int32_t)((int64_t)k * MQ / 128), rr, &x, &y);
+            if (y + 1 >= y0 && y - 1 < y0 + h && x - 2 - x0 < bw) bw = x - 2 - x0;
+        }
+    return bw < 0 ? 0 : bw;
+}
+static void arc_fit(const struct uiw *w)                            /* (a full redraw: arc_dy and ml_bw for this face) */
+{
+    struct arc g; int lh = w->h > 60 ? 18 : 12, spare;
+    arc_dy = 0; arc_geo(w, &g);
+    spare = w->h - (w->h >= 28 ? 14 : 4) - (int)(((int64_t)g.r * (MQ - icos(g.a))) >> 16);   /* (the rows below the arc the r2 limit leaves) */
+    while ((ml_bw = arc_label_w(&g, w->x + 2, w->y + 2, lh)) < ML_NW && arc_dy < spare) { arc_dy++; g.top++; }
+}
 static void needle_move(const struct uiw *w, int32_t pos, int full)
 {
-    struct arc g; arc_geo(w, &g);
+    struct arc g;
+    if (full || shown_np < 0) arc_fit(w);
+    arc_geo(w, &g);
     if (full || shown_np < 0) { gfx_rect(w->x, w->y, w->w, w->h, back(w)); arc_scale(w, &g); shown_np = -1; }
-    meter_value_label(w, w->x + 2, w->y + 2, w->h > 60 ? 18 : 12, 0);
+    meter_value_label(w, w->x + 2, w->y + 2, w->h > 60 ? 18 : 12, ml_bw, 0);
     if (shown_np >= 0 && pos / 164 == shown_np / 164) return;      /* (1/400 of the scale: no visible change) */
     if (shown_np >= 0) { needle_line(w, &g, shown_np, back(w), 1); arc_scale(w, &g); }
     needle_line(w, &g, pos, (rad_meter_shown() == MT_S && rad_s_floor() ? ui_pal[K_DIM] : ui_pal[K_ACCENT]), 0);

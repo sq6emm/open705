@@ -1079,6 +1079,80 @@ def t_pmr():
 
 
 
+def arc_trace(g, wr):
+    """issue #9: the needle face's arc traced from right of its centre leftwards along its top edge in the picture g (wr = the widget's
+    x, y, w, h): {x: y of the arc's top pixel}; the trace stops at the first column without the arc's continuation (a gap or its end)"""
+    x0, y0, w, h = wr; px = g[2]
+    bg = px[y0 + h - 2][x0 + 2]                                       # (the face's background: the bottom left corner, below the arc's end)
+    xs = x0 + w // 2 + 30; y = next((y for y in range(y0, y0 + h) if px[y][xs] != bg), None)
+    tr = {}
+    if y is None: return tr, bg
+    tr[xs] = y
+    for x in range(xs - 1, x0 - 1, -1):
+        y = next((yy for yy in range(max(y0, y - 1), min(y0 + h, y + 4)) if px[yy][x] != bg), None)
+        if y is None: break
+        tr[x] = y
+    return tr, bg
+
+
+def label_vs_arc(s, wr, what, bad, res, fits=1):
+    """issue #9: the meter's value label on a needle face (ANALOG; any "meter" widget in NEEDLE style) never covers the arc: the arc is
+    unbroken from right of its centre to its left end (the label's box used to blank it between S3 and S5), every column of the label's box
+    (rad_ml_box: x, y, w, h, the text's width, its font) lies above the arc with a clear row and holds the label's ink; on a face with room
+    (fits=1: ANALOG's 98 px) the text keeps the label font (F_LABEL = 1) and fits its box (not clipped)"""
+    g = U.grab(s); tr, bg = arc_trace(g, wr)
+    end = min(tr) if tr else None
+    r = dict(text=U.row(s, 7).split("|")[0], arc_end=end)
+    ok(end is not None and end <= wr[0] + 24, "%s: the arc is broken at x %s (traced from x %d to %s; label %r)" % (what, None if end is None else end - 1, wr[0] + wr[2] // 2 + 30, end, r["text"]), bad)
+    if "rad_ml_box" in s.syms:
+        bx, by, bw, bh, tw, f = (U.i32(s, "rad_ml_box", 4 * k) for k in range(6)); r["box"] = (bx, by, bw, bh, tw, f)
+        hit = [x for x in range(bx, bx + bw) if x in tr and tr[x] <= by + bh]
+        ok(not hit, "%s: the label box %s reaches the arc at x %s" % (what, (bx, by, bw, bh), hit[:3]), bad)
+        if fits: ok(0 < tw <= bw - 2 and f == 1, "%s: label %r %d px wide (font %d) in a %d px box (clipped / not the label font)" % (what, r["text"], tw, f, bw), bad)
+        ink = sum(1 for y in range(by, by + bh) for x in range(bx, bx + bw) if g[2][y][x] != bg)
+        ok(ink > 20, "%s: label %r: %d pixels of ink in its box" % (what, r["text"], ink), bad)
+    else: bad.append("%s: no rad_ml_box (the value label's box) in the image" % what)
+    res[what] = r
+
+
+SM_LEVELS = (("S1", -138.0), ("S3", -126.0), ("S4", -120.0), ("S5", -114.0), ("S9", -85.0), ("S9+40", -44.0), ("S9+74", -10.0), ("S9+95", 11.0))
+@test
+def t_smeter_label():
+    """issue #9 (owner: "s-meter text is partially covering s-meter"): the value label of the NEEDLE meter (ANALOG home screen; PMR's meter
+    in the NEEDLE style) at S1 / S3 / S4 / S5 / S9 / S9+40 / S9+74 / S9+95, in S units and in dBm (the longest label, "-104 dBm"), DAY and
+    NIGHT: the label never covers the arc, its ticks or its numbers (label_vs_arc)"""
+    s = U.session(settle=4.0); bad = []; res = {}; t0 = s.m.t()
+    st = list(s.board.rxm.stations)
+    go_home_screen(s, 1)
+    if U.screen(s) != "ANALOG": U.key(s, U.K_EXIT)                 # (the known back-stack issue of t_home)
+    s.run_for(MSG_GONE)
+    ok(U.screen(s) == "ANALOG", "ANALOG: %s" % U.screen(s), bad)
+    for th in (0, 1):
+        if th: U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0]); s.run_for(MSG_GONE)
+        for dbm in (0, 1):
+            w32(s, "rad_dbm", dbm); s.m.call("rad_ui_fresh")
+            for name, lv in SM_LEVELS:
+                if th and name not in ("S3", "S5", "S9+95"): continue
+                s.board.rxm.stations = [(7075000, lv)] + st[1:]; s.run_for(3.0)
+                label_vs_arc(s, (8, 78, 290, 98), "ANALOG %s%s%s" % (name, " dBm" if dbm else "", " NIGHT" if th else ""), bad, res)
+    U.menu_key(s); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[2]); U.tap(s, *U.KEYS6[0])   # NIGHT -> DAY
+    ok(s.u32("rad_theme") == 0, "theme back to DAY: %d" % s.u32("rad_theme"), bad)
+    s.board.rxm.stations = st; w32(s, "rad_dbm", 0)
+    # PMR's "meter" widget (348 x 40) in the NEEDLE style (MENU > Meters > Style)
+    go_home_screen(s, 0)
+    if U.screen(s) != "MAIN": U.key(s, U.K_EXIT)
+    U.tap(s, *U.MAIN_MODE); U.tap(s, *U.MODE_TILE[12], after=0.8)
+    ok(U.screen(s) == "PMR", "PMR tile: %s" % U.screen(s), bad)
+    w32(s, "rad_meter_style", 1); s.m.call("rad_view_meter_reset"); s.m.call("rad_ui_fresh")
+    for dbm in (0, 1):
+        w32(s, "rad_dbm", dbm); s.m.call("rad_ui_fresh"); s.run_for(3.0)
+        label_vs_arc(s, (124, 90, 348, 40), "PMR needle%s" % (" dBm" if dbm else ""), bad, res, fits=0)
+    w32(s, "rad_meter_style", 0); w32(s, "rad_dbm", 0); s.m.call("rad_view_meter_reset"); s.m.call("rad_ui_fresh")
+    U.key(s, U.K_EXIT)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, goldens=res, emu_s=round(s.m.t() - t0, 1))
+
+
 @test
 def t_motion():
     """20261220: the MOTION / LEVEL screen (ui/MOTION.LAY, app/motion.c) from MENU > Display > Motion / level screen: the KX123 model at a fixed
