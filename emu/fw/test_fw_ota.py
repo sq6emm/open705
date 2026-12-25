@@ -447,6 +447,29 @@ def t_preconds():
 
 
 @test
+def t_dns_retry():
+    """20261225 (the radio, fw v45: `ota list` -> "DNS: name not found", NTP's lookup failed in the same second, both fine a minute later):
+    a lookup that fails is tried again (2 s apart, twice) with the module's code in the log; the module's date is set once per
+    power-up of the module, not before every connection (sl_DeviceSet date held the main loop ~86 ms on the radio)"""
+    s = session(); bad = list(s.bad0); res = {}
+    s.net.dns_fail_n = 2
+    ok(put(s, "otacheck", "1") == F.OK, "otacheck=1", bad)
+    ok(until(s, lambda: get(s, "otalist") not in ("busy", None, ""), 60.0), "the list did not come: %r / %r" % (get(s, "otalist"), get(s, "otastat")), bad)
+    res["otalist"] = get(s, "otalist")
+    ok(res["otalist"] == "5", "otalist %r after 2 failed lookups (want 5 releases)" % res["otalist"], bad)
+    lg = [l for l in W.con(s, "log").splitlines() if "ota: DNS lookup of api.github.com" in l]; res["log"] = lg
+    ok(lg and "again in 2 s" in lg[0] and "(-" in lg[0], "the retry is not logged with the module's code: %s" % lg, bad)
+    d1 = s.net.date_sets
+    ok(put(s, "otacheck", "1") == F.OK, "otacheck=1 (second)", bad)
+    run_t(s, 1.0)
+    ok(until(s, lambda: get(s, "otalist") not in ("busy", None, ""), 60.0), "the second list did not come: %r" % get(s, "otastat"), bad)
+    res["date_sets"] = (d1, s.net.date_sets)
+    ok(d1 == 1 and s.net.date_sets == 1, "module date set %s times (want once per module power-up)" % (res["date_sets"],), bad)
+    common(s, bad)
+    return dict(passed=not bad, bad=bad, **res)
+
+
+@test
 def t_menu():
     import uirig as U
     s = session(rx=True); bad = list(s.bad0); res = {}

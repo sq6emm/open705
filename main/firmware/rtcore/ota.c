@@ -236,6 +236,7 @@ static struct {
     char loc[1600]; uint8_t has_loc;
     int rl_remaining; uint32_t rl_reset;
     int tls;                                /* sl_Connect's status of the last connection */
+    uint8_t dns_try; uint32_t t_retry;      /* 20261225: the DNS lookup tried again (a failed one, twice, 2 s apart) */
     uint8_t cs;                             /* H_CONN's step: 0 the date, 1 the CA files, 2 the TLS socket, 3 sl_Connect awaited */
     struct wli_tls ts;
     const char *why;
@@ -246,6 +247,7 @@ static struct {
 static uint8_t rb[RX_ASK] OTA_RAM;
 static uint8_t fbuf[FB_FLUSH + 1024] OTA_RAM;
 static int fbn;
+static uint8_t date_set; static uint32_t date_t;   /* 20261225: the module's date set since its power-up, when (again after 6 h) */
 static uint8_t ca_written;                  /* both CA files on the module since it was powered up (wlansvc_sta_up dropped = again) */
 
 static int host_ok(const char *h)           /* where a request / a redirect may go: GitHub's own hosts only */
@@ -272,7 +274,7 @@ static int h_start(const char *host, const char *path, uint32_t range, sink_fn s
     h_close();
     cpy(H.host, sizeof H.host, host); cpy(H.path, sizeof H.path, path);
     H.range = range; H.sink = sink; H.redirs = 0; H.ca_alt = 0; H.why = 0; H.net_err = 0; H.api = streq(host, GH_API);
-    H.st = H_DNS; H.t = 0; H.ip = 0; H.cs = 0;
+    H.st = H_DNS; H.t = 0; H.ip = 0; H.cs = 0; H.dns_try = 0; H.t_retry = 0;
     return 0;
 }
 static struct wli_fsw caw;                  /* the CA file being written, one module command a pass */
@@ -398,7 +400,7 @@ static void redirect(void)
     if (strlen(s) >= sizeof H.path) { h_fail("redirect: the address is too long", 0); return; }
     cpy(H.path, sizeof H.path, s);
     H.api = 0; H.ca_alt = 0; H.cs = 0;
-    H.st = H_DNS; H.t = 0;
+    H.st = H_DNS; H.t = 0; H.dns_try = 0; H.t_retry = 0;
 }
 static int cert_err(int st) { return st == -688 || st == -342 || st == -343 || st == -346 || st == -468 || st == -454 || st == -456; }
 static const char *tls_text(int st)
@@ -423,6 +425,8 @@ static void h_step(void)
     switch (H.st) {
     case H_DNS:
         if (!H.t) {
+            if (H.t_retry && now - H.t_retry < 2000u) return;     /* (a failed lookup: the next try 2 s later) */
+            H.t_retry = 0;
             r = wli_dns_start(H.host, &H.ip);
             if (r == WLI_E_BUSY) return;
             if (r < 0) { log_printf("ota: DNS lookup: %s (%d)", wli_errstr(r), r); h_fail("DNS lookup not sent", 1); return; }
@@ -432,15 +436,26 @@ static void h_step(void)
         }
         r = wli_dns_poll(&H.ip);
         if (r == WLI_AGAIN) { if (now - H.t > DNS_MS) h_fail("DNS: no answer", 1); return; }
-        if (r < 0) { h_fail("DNS: name not found", 1); return; }
+        if (r < 0) {
+            if (H.dns_try < 2) {            /* 20261225 (the radio): a lookup fails now and then and the next one answers */
+                H.dns_try++; H.t = 0; H.t_retry = now | 1u;
+                log_printf("ota: DNS lookup of %s: %s (%d), again in 2 s", H.host, wli_errstr(r), r);
+                return;
+            }
+            log_printf("ota: DNS lookup of %s: %s (%d)", H.host, wli_errstr(r), r);
+            h_fail("DNS: name not found", 1); return;
+        }
         H.st = H_CONN; H.t = 0;
         return;
     case H_CONN:
         if (H.cs == 0) {                    /* the module's date (certificate validity), one command */
             struct o705_utc u; uint32_t v[6];
             if (!api_utc_get(&u)) { h_fail("the time is not known (GPS / NTP): certificates cannot be checked", 0); return; }
+            if (date_set && now - date_t < 6u * 3600u * 1000u) { H.cs = 1; return; }   /* 20261225: the module keeps its date while powered:
+                                                             * set once per power-up (and every 6 h), not before every connection (~86 ms a time) */
             civil(u.unix_s, v);
             if ((r = wli_date_set(v)) < 0) { log_printf("ota: module date not set: %s (%d)", wli_errstr(r), r); h_fail("the module's date could not be set", 1); return; }
+            date_set = 1; date_t = now;
             H.cs = 1;
             return;
         }
@@ -820,7 +835,7 @@ void ota_poll(void)
     uint32_t c0, us;
     uint8_t st0, h0, cs0;
     int up_ = wlansvc_sta_up();
-    if (link && !up_) { ca_written = 0; caw.name = 0; ca_i = 0; if (inited && H.sd >= 0) H.sd = -1; }   /* (the module went down: it forgot the sockets;
+    if (link && !up_) { ca_written = 0; date_set = 0; caw.name = 0; ca_i = 0; if (inited && H.sd >= 0) H.sd = -1; }   /* (the module went down: it forgot the sockets;
                                                              * the CA files stay on its flash - written again anyway) */
     link = (uint8_t)up_;
     if (!ota_active) return;                /* (idle: nothing else - this runs every main-loop pass) */

@@ -113,6 +113,8 @@ class Cc3120Net(Cc3120):
         # real-NWP options, protocol log
         self.strict, self.errors, self.cmdlog = True, [], []
         self.scan_eagain, self.txpool, self.sync_seq, self.sync_noise, self.double_sync = 0, 12, False, b'', False
+        self.dns_fail_n = 0             # (20261225: the radio: a lookup now and then answers SL_ERROR_DNS_FAIL - the next N lookups fail)
+        self.date_sets = 0              # (20261225: sl_DeviceSet date commands seen)
         self.sync_repeat = 0            # (20261225, the radio: the sync word with its sequence number 6+ times before the header) 0 = double_sync rule
         self.close_event = True
         self.sd_hi = 0                  # (20261224) bits 4..7 of every socket byte the NWP sends; it reads only bits 0..3 (TI BSD_SOCKET_ID_MASK)
@@ -369,7 +371,7 @@ class Cc3120Net(Cc3120):
         if op == 0x84B7:                # sl_DeviceSet {u16 Status, u16 SetId, u16 Option, u16 Len} + value
             ident, opt, n = struct.unpack_from('<HHH', p, 2)
             if ident == 1 and opt == 11 and n >= 24 and length >= 8 + 24:
-                self.date = struct.unpack_from('<6I', p, 8)
+                self.date = struct.unpack_from('<6I', p, 8); self.date_sets += 1
             self._send(rop, bytes(4))
             return
         if op == 0x8473:                # sl_Stop (drops a pending role change: seen on the radio 2026-12-16)
@@ -471,7 +473,8 @@ class Cc3120Net(Cc3120):
             name = bytes(p[4:4 + nl]).decode('latin1')
             self._send(0x1C20, bytes(4))
             ip = 0
-            if self.ip_acquired:
+            if self.dns_fail_n > 0: self.dns_fail_n -= 1
+            elif self.ip_acquired:
                 if name.lower() in self.hosts:
                     ip = ip_u32(self.hosts[name.lower()])
                 elif name.count('.') == 3 and name.replace('.', '').isdigit():

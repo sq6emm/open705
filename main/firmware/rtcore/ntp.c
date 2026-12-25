@@ -119,7 +119,7 @@ void ntp_poll(void)
     case N_DNS: {
         int r = wli_dns_poll(&N.ip);
         if (r == WLI_AGAIN) { if (now - N.t > NTP_DNS_MS) { N.dns_fail++; fail("DNS: no answer"); } return; }
-        if (r < 0) { N.dns_fail++; fail("DNS: name not found"); return; }
+        if (r < 0) { N.dns_fail++; log_printf("ntp: DNS lookup of %s: %s (%d)", utc_cfg.ntp_server, wli_errstr(r), r); fail("DNS: name not found"); return; }   /* (20261225: the module's code) */
         send_req();                                 /* (stays N_DNS when the module had no buffer: again next pass) */
         return; }
     case N_WAIT: {
