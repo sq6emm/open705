@@ -102,6 +102,8 @@ $(B)/fw.bin: $(B)/fw.elf
 	$(CROSS)objcopy -O binary $< $@
 	$(CROSS)size $<
 	$(CROSS)nm -n $< > $(B)/fw.sym
+	@# the Thumb-2 functions with their odd ELF value (nm clears bit 0): the emulator rig enters them in Thumb state (emu/fw/test_fw_boot.py)
+	$(CROSS)readelf -sW $< | grep ' FUNC ' | sed -n 's/^ *[0-9]*: \([0-9a-f]*[13579bdf]\) .* \([^ ]*\)$$/\1 \2/p' > $(B)/fw.thumb
 clean:
 	rm -rf $(B)
 .PHONY: all boundary clean
@@ -188,7 +190,7 @@ C2DIR := ../codec2
 include ../codec2/codec2.mk
 FDVFLAGS := $(DIGIBASE) -isystem ../codec2/port/include -Ifdv -I../modules/fdv -I../modules/radeb -I../modules/include -Iapi -Irtcore -I../digi/include -I../codec2/src -I../codec2/gen -I../codec2/port $(C2_DEFS)
 $(FDVOBJS): $(B)/fdv/%.o: fdv/%.c $(wildcard fdv/*.h api/*.h rtcore/apath.h ../digi/include/*.h ../codec2/src/*.h ../codec2/port/*.h)
-	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(FDVFLAGS) -c $< -o $@
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(FDVFLAGS) $(if $(filter fdv/fdvbench.c,$<),-mthumb) -c $< -o $@
 fdvboundary:
 	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' fdv/fdv.c fdv/fdv.h fdv/fdvbench.c | grep -vE '"(fdv\.h|fdv_eng\.h|api\.h|o705api\.h|apath\.h|digi\.h|digi_deframe\.h|c2_port\.h|fdv_mod\.h|mod\.h|radeb_mod\.h)"|<(stdint|string)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' fdv/*.c fdv/*.h); \

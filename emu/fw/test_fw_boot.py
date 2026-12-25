@@ -26,7 +26,19 @@ import gicfw                                        # M2: the 1 kHz OSTM0 interr
 sys.path.insert(0, os.path.join(EMU, "splash"))
 import splashlib                                    # 20261220v77: the start screen shared with the bootloader (main/common/splash.h)
 _load_syms = svcemu.load_syms                       # the rig reads <BUILD>/diag.sym: give it the product's symbol file
-svcemu.load_syms = lambda p: _load_syms(os.path.join(rig.BUILD, "fw.sym") if p.endswith("diag.sym") else p)
+def _fw_syms(p):
+    """fw.sym (nm -n) + fw.thumb (20261225: the Thumb-2 functions with their odd ELF value, main/firmware/Makefile): nm prints a Thumb
+    function's address with bit 0 cleared, and the rig's call() runs a callee in ARM state for an even address - fdvb_running() of the
+    Thumb-built fdv/fdvbench.c ran as ARM code and faulted. With bit 0 set, call() enters it in Thumb state."""
+    if not p.endswith("diag.sym"): return _load_syms(p)
+    s = _load_syms(os.path.join(rig.BUILD, "fw.sym"))
+    th = os.path.join(rig.BUILD, "fw.thumb")
+    if os.path.exists(th):
+        for ln in open(th):
+            q = ln.split()
+            if len(q) == 2 and q[1] in s and int(q[0], 16) & 1: s[q[1]] = int(q[0], 16)
+    return s
+svcemu.load_syms = _fw_syms
 
 OUT = os.path.join(ROOT, "out", "fw_test")
 TESTS = {}
