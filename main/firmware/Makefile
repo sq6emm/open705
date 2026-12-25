@@ -69,7 +69,7 @@ DATV_OBJS := $(B)/datv/ts.o     # main/datv: the transport-stream demultiplexer 
 H264_DIR := ../h264
 include ../h264/h264.mk
 DGOBJS += $(B)/dg/dg_rds.o     # 20261218v33: the RDS decoder (WFM)
-FDVOBJS := $(B)/fdv/fdv.o
+FDVOBJS := $(B)/fdv/fdv.o $(B)/fdv/fdvbench.o             # (20261224: fdvbench.c = `fdv bench rade`, docs/FREEDV_RADE.md)
 SRCS  := $(TOP) $(RT) $(APP) $(API) $(DRV) $(SVC) $(PRB)
 OBJS  := $(B)/start.o $(B)/imgdata.o $(B)/mod_manifest.o $(patsubst %.c,$(B)/%.o,$(notdir $(SRCS)))
 VPATH := . rtcore app api ../drivers ../bootloader/core ../bootloader/core/fatfs ../probes/common ../probes/panel ../installer
@@ -102,6 +102,8 @@ $(B)/fw.bin: $(B)/fw.elf
 	$(CROSS)objcopy -O binary $< $@
 	$(CROSS)size $<
 	$(CROSS)nm -n $< > $(B)/fw.sym
+	@# the Thumb-2 functions with their odd ELF value (nm clears bit 0): the emulator rig enters them in Thumb state (emu/fw/test_fw_boot.py)
+	$(CROSS)readelf -sW $< | grep ' FUNC ' | sed -n 's/^ *[0-9]*: \([0-9a-f]*[13579bdf]\) .* \([^ ]*\)$$/\1 \2/p' > $(B)/fw.thumb
 clean:
 	rm -rf $(B)
 .PHONY: all boundary clean
@@ -186,11 +188,11 @@ sizecheck: $(B)/fw.elf $(B)/fw_full.bin
 # fdvboundary: fdv.c includes only api/, rtcore/apath.h, the engine's and the module's headers, digi and the port's c2_port.h.
 C2DIR := ../codec2
 include ../codec2/codec2.mk
-FDVFLAGS := $(DIGIBASE) -isystem ../codec2/port/include -Ifdv -I../modules/fdv -I../modules/include -Iapi -Irtcore -I../digi/include -I../codec2/src -I../codec2/gen -I../codec2/port $(C2_DEFS)
+FDVFLAGS := $(DIGIBASE) -isystem ../codec2/port/include -Ifdv -I../modules/fdv -I../modules/radeb -I../modules/include -Iapi -Irtcore -I../digi/include -I../codec2/src -I../codec2/gen -I../codec2/port $(C2_DEFS)
 $(FDVOBJS): $(B)/fdv/%.o: fdv/%.c $(wildcard fdv/*.h api/*.h rtcore/apath.h ../digi/include/*.h ../codec2/src/*.h ../codec2/port/*.h)
-	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(FDVFLAGS) -c $< -o $@
+	@mkdir -p $(dir $@); echo CC $<; $(CROSS)gcc $(FDVFLAGS) $(if $(filter fdv/fdvbench.c,$<),-mthumb) -c $< -o $@
 fdvboundary:
-	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' fdv/fdv.c fdv/fdv.h | grep -vE '"(fdv\.h|fdv_eng\.h|api\.h|o705api\.h|apath\.h|digi\.h|digi_deframe\.h|c2_port\.h|fdv_mod\.h|mod\.h)"|<(stdint|string)\.h>'; \
+	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' fdv/fdv.c fdv/fdv.h fdv/fdvbench.c | grep -vE '"(fdv\.h|fdv_eng\.h|api\.h|o705api\.h|apath\.h|digi\.h|digi_deframe\.h|c2_port\.h|fdv_mod\.h|mod\.h|radeb_mod\.h)"|<(stdint|string)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' fdv/*.c fdv/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: main/firmware/fdv reaches past api/ + apath.h + the engine:"; echo "$$bad"; exit 1; fi
 boundary: fdvboundary

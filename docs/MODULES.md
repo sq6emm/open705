@@ -19,6 +19,8 @@ Modules of this build (`sizecheck` prints this table):
 | `JS8` | JS8 decoder core (main/modules/js8) | 95 112 | 63 646 | 100 K | 184 | ~83 ms |
 | `JTTY` | JTTY decoder core (main/modules/jtty) | 32 792 | 22 409 | 36 K | 154 | ~33 ms |
 | `H264` | DATV video: the vendored FFmpeg 7.1.3 H.264 subset + vdec / vdraw / vlibc (main/modules/h264, main/h264; 20261220) | 560 084 | 286 848 | 612 K | 4307 | - |
+| `RADEB` | the RADE cost benchmark (`fdv bench rade`, docs/FREEDV_RADE.md): rade_c + the Opus 1.6.1 vocoders from main/rade, weight arrays of the real shapes; b2 (20261225): + the mini-FARGAN on its real weights, the complete V2 receiver / transmitter (manifest limit MOD_MAX 8 -> 12 for the ninth module) | 289 276 | 214 900 | 284 K | 1311 | - |
+| `RADE` | FreeDV RADE V2 (20261225, docs/FREEDV_RADE.md section 12): rade_c's V2 receiver / transmitter, the mini-FARGAN, the LPCNet analysis, the small weights; the FDV engine table. Its decoder / encoder weights are the data entries `RADEDEC` (1 883 392 B) / `RADEENC` (1 155 648 B), below | 360 308 | 296 718 | 352 K | 451 | - |
 | `MODTEST` | the module system's test module | 696 | 546 | 4 K | 22 | 5 ms |
 | `MODDEP` | dependency test (needs MODTEST) | 216 | 211 | 4 K | 4 | - |
 
@@ -151,14 +153,20 @@ module WITHOUT `fini` (its state is undefined), counts it and reports the reason
 calls `mod_put` as usual - for a faulted module that put is void; the client calls `mod_get` again when it restarts and gets
 a fresh copy. A fault in a module called from somewhere without a recovery path keeps the general rule (record, reset).
 
-## 6 The API table (struct o705_modapi, ABI 1, minor 0)
+## 6 The API table (struct o705_modapi, ABI 1, minor 1)
 
 `abi, minor, size`, then `log`, `snprintf`, `time_ms`, `time_us`, `alloc`, `free`, `crc32`, `inflate`, `sha256`,
 `api_cmd` (any command message of main/firmware/api/o705api.h: settings get / put, streams, UI-visible state), `iq_ring`.
 Rules: the module keeps the pointer it gets in `init` (`o705_api`); main-loop context only; `alloc` only inside `init`
 (the owner is the module being initialised). Growth: new fields are APPENDED and `O705_MODAPI_MINOR` grows (a module sets
 `api_min` to the minor it needs and may look at `api->size`); changing or removing a field, or the header layout, bumps
-`O705_MODAPI_ABI` (every module is then refused until rebuilt). Planned minor-1 fields: UI hooks (a text line for the info
+`O705_MODAPI_ABI` (every module is then refused until rebuilt). **Minor 1 (20261225): `blob(name, &bytes)`** - a DATA entry of the
+module directory: container "O705DAT1" (64 bytes: magic, name[12], bytes, the data's SHA-256, 8 reserved; then the data, stored,
+64-byte aligned), made by `tools/mkmod.py payload ... NAME=file` from a module's `MOD_<m>_DATA` (main/modules/modules.mk); `blob`
+returns the data's address in the XIP window (strongly ordered, read only) or 0, and checks nothing else: the module that reads an
+entry copies it itself (a slice a call) and checks it against the SHA-256 compiled into it (`tools/mkmod.py sha-h`), so the chain
+stays manifest -> module -> data. Data entries are not modules (not in the manifest: `mod_get` refuses the name); `mkmod.py info`
+lists them. First user: module RADE's model weights (docs/FREEDV_RADE.md section 12), 3.04 MB of the payload. Planned minor-2 fields: UI hooks (a text line for the info
 area, a screen draw callback), settings helpers, a read-only file API for data packs on the card (data, not code).
 
 The resident side calls a module only through its header (`init`, `fini`) and its export table (`exports`, a struct of

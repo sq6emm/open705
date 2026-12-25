@@ -16,9 +16,13 @@
 #include <stdint.h>
 
 enum fdv_st { FDV_ST_OFF = 0, FDV_ST_WAIT_IQ, FDV_ST_RX, FDV_ST_TX, FDV_ST_FAULT };
+/* 20261225 (docs/FREEDV_RADE.md section 12): the submodes the glue knows - the codec2 engine's three (fdv_eng.h FDV_700D .. FDV_1600,
+ * module FDV) and RADE V2 (module RADE, the same engine table): FDV_RADE2 = 3 */
+#define FDV_RADE2 3
+#define FDV_MODES 4
 
 struct fdv_status {
-    uint8_t  state, mode;           /* enum fdv_st; enum fdv_mode (fdv_eng.h: 0 700D, 1 700E, 2 1600) */
+    uint8_t  state, mode;           /* enum fdv_st; the submode (0 700D, 1 700E, 2 1600, 3 RADE V2) */
     uint8_t  sync, squelch;         /* demodulator in sync; squelch on */
     uint8_t  testframes, clip;      /* test frames (BER) instead of speech; TX clipper (700D / 700E) */
     int16_t  snr_db10;              /* SNR estimate, 0.1 dB (3 kHz) */
@@ -52,5 +56,13 @@ void fdv_set_clip(int on);                  /* re-opens the engine */
 void fdv_status(struct fdv_status *st);
 int  fdv_console(const char *args, char *o, int cap);   /* `fdv ...` service console */
 void fdv_fault(void);                       /* forget the engine (no library call): re-opened 0.5 s later */
+/* 20261224 (docs/FREEDV_RADE.md): `fdv bench rade` - the RADE cost benchmark (fdv/fdvbench.c, module RADEB); it takes the decoder arena
+ * like FreeDV: fdv_start / fdv_stop (and so dg_start) end it; it runs inside fdv_poll, one timed call a pass */
+int  fdvb_start(uint32_t n, int int8);      /* 0, -1 running, -3 the transmitter is in use */
+void fdvb_stop(const char *why);
+int  fdvb_running(void);
+void fdvb_poll(void);
+void fdvb_fault(void);
+int  fdvb_console(const char *args, char *o, int cap);
 extern volatile uint8_t fdv_in_poll;        /* 1 while fdv_poll runs (rtcore/fault.c) */
 #endif

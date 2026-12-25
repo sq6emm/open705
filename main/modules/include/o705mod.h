@@ -24,7 +24,7 @@
 #define O705_MODZ_MAGIC   "O705MODZ"
 #define O705_MDIR_MAGIC   "O705MDIR"
 #define O705_MODAPI_ABI   1u
-#define O705_MODAPI_MINOR 0u
+#define O705_MODAPI_MINOR 1u                  /* 1 (20261225): blob() */
 #define O705_MOD_CHUNK    8192u           /* raw bytes per deflate chunk (the last one shorter): ~3 ms to unpack + hash at 192 MIPS */
 #define O705_MOD_NAME     12              /* name field: up to 11 characters + NUL, upper case, no blanks */
 
@@ -72,7 +72,11 @@ struct o705_modapi {
     /* the RT-core: the in-chip API (main/firmware/api/o705api.h), as the application uses it */
     uint32_t (*api_cmd)(uint16_t type, const void *payload, uint16_t n);   /* a command message (settings, streams, ...): its seq, 0 = not sent */
     void    *(*iq_ring)(void);                                  /* struct o705_iqring * (read head_set / data, write tail_set) */
-    /* (minor 1+: UI hooks, settings helpers, file reads of data packs - appended here, docs/MODULES.md "API growth") */
+    /* minor 1 (20261225): a data entry "O705DAT1" of the module directory (tools/mkmod.py payload NAME=file): its data in the XIP
+       window (strongly ordered, read-only), 64-byte aligned, *bytes long; 0 = none. Not checked here: the module checks the SHA-256
+       of what it copies against its own constant (the manifest pins the module, the module pins its data). */
+    const void *(*blob)(const char *name, uint32_t *bytes);
+    /* (minor 2+: UI hooks, settings helpers, file reads of data packs - appended here, docs/MODULES.md "API growth") */
 };
 
 /* "O705MODZ": a compressed module (in the module directory). 80 bytes, then u32 csize[n_chunks], then the chunks. */
