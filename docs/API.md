@@ -805,3 +805,30 @@ the picked release's package B for its own family, verifies size and SHA-256 and
 
 While a download / the install runs the transmitter refuses TX_ARM and PTT (EDENIED, detail TXR_STATE, log "a firmware update is
 running"). Console: `ota [stat] | check | list | get <tag> [bl] | cancel | ca [del]`.
+
+## 33. Product 20261225v31 (API version unchanged 0.9, additions): the tape recorder, GitHub issue 7 (main/firmware/rtcore/rec.c, txa.c, apath.c, rx.c, iq.c, sd.c, power.c, rtcore.c, console.c, utc.c, eepcfg_keys.h; main/firmware/app/recui.c, menu.c, lay.c; IF-DSP 27C, dsp/CONTRACT.md 7.2; tests emu/fw/test_fw_rec.py suite fw-rec, dsp/tools/apathcheck.py group recorder)
+
+The heard and the sent audio into WAV files on the SD card, and their playback to the speaker. Source: DCX_REC with the IF-DSP 27C
+recorder bit (7E 0C 00 02): receiving the receive audio the speaker mixer gets BEFORE the AF level (the AF knob and MUTE do not change
+the recording), keyed the modulation (the microphone after its gain, USB MOD, the CPU's stream of DIGI / FreeDV; CW keyed = silence).
+`\OPEN705\REC\YYYYMMDD_HHMMSS.WAV` (the radio's UTC at the start; `REC_nnnn.WAV` while the time is unknown), PCM 16-bit MONO 12000 Hz
+(the 48 kHz frame / 4; the IF-DSP's class-33 low pass, -35 dB at 7.5 kHz, is the anti-alias filter; 24 kB/s = 86 MB an hour), receive
+and transmit in one file in time order; every key-up / un-key is a `cue ` point with a LIST / adtl label `TX` / `RX` after the data
+(at most 64 a file). The header is rewritten and the file synced every 5 s, so a file cut short by a pulled card or a dead battery is
+valid up to then; every power-off and every reset of our own closes it completely (power.c state_flush). Playback: a mono 16-bit PCM
+WAV (8 / 12 / 16 / 24 / 48 kHz) from `\OPEN705\REC` to the speaker / phones / BT headset (apath_rx_play: the volume follows AF), the
+receiver muted meanwhile, receive only (a key-up stops it). There is NO transmission of a recording.
+
+| key | access | values |
+|---|---|---|
+| `rec` | PUT | `1` = start (ESTATE no card; the state then says why it did not start: no card, card full (< 4 MiB free), receiver off, the IF-DSP has no recorder), `0` = stop (the rest written, the file closed) |
+| `recstat` | GET | one line: `REC 0:01:23 20261225_101112.WAV`, `PLAY 0:00:12 / 0:01:00 <name>`, `idle: <why>` (`stopped`, `SD card removed`, `SD card full or write error`, `done`, ...) |
+| `recsplit` | PUT / GET, stored | `0` (one file), `10`, `30` (default), `60`: a new file every so many minutes, seamless (also before 2 GiB) |
+| `rectx` | PUT / GET, stored | `1` (default) transmissions recorded, `0` left out (RX only; the cue pair marks the join) |
+| `play` | PUT | `<name>` in `\OPEN705\REC` = play it (EBUSY recording / playing, ESTATE no card / receiver off / keyed, ERANGE no such file, EINVAL not a mono 16-bit PCM WAV at those rates), `0` = stop |
+| `reclist` | PUT / GET | PUT `1` = read the directory again; GET = the number listed (the 12 newest by name) |
+| `recfile<n>` | GET | `<name>,<bytes>`, "" past the list |
+
+MENU > Audio > Recorder: Record (tap: start / stop; also the last row of the QUICK list), Status, Record TX, Split files, Recordings (the
+list: Stop playback, then the files - a tap plays one, a tap on the one playing stops it). While recording / playing the home screens'
+indicator row shows `REC 0:01:23` / `PLAY 0:00:12` first. Console: `rec [stat] | start | stop | ls`, `play <name> | stop`.

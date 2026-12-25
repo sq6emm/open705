@@ -150,6 +150,13 @@ extern int set_grp, set_dirty;              /* the open group; 1 = a stored sett
  * settings of the screen shown, drawn over it: MULTI turns change the selected one in place, MULTI push = the next one (after the last:
  * closed), EXIT / a touch / 10 s idle close it; a change is kept like a menu change (RADIO.CFG when it closes) */
 void rad_quick_open(void);
+/* 20261225 (GitHub issue 7): the tape recorder's operator side (app/recui.c; the recorder is the RT-core's rtcore/rec.c) */
+extern int rec_ui_on, rec_ui_n, rec_ui_split, rec_ui_tx;
+extern char rec_ui_stat[64], rec_ui_name[12][24];
+int  rec_ui_load(const char *k, const char *v);
+void rec_ui_poll(uint32_t t, int list_shown);
+void rec_ui_list(void), rec_ui_toggle(void), rec_ui_stop_play(void), rec_ui_play(int i), rec_ui_set(int split, int tx), rec_ui_row(int i, char *o, int cap);
+int  rec_ui_ind(char *o, int cap);
 extern int rad_mpop;                        /* 1 = the MULTI pop-up is shown */
 extern uint32_t rad_mpop_t;                 /* its last activity (ms) */
 extern uint32_t rad_mpop_opens, rad_mpop_closes, rad_mpop_timeouts, rad_mpop_resets;   /* v02 */

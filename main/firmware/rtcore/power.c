@@ -683,6 +683,7 @@ static void wdt_stop(void) { REG16(WDT_WTCSR) = 0xA55F; REG16(WDT_WRCSR) = 0x5A1
  * (a knob change followed by a POWER-key power-off was kept). Now every reset of our own runs this first. */
 void state_flush(void)
 {
+    rec_finish();                                   /* (issue 7) a recording closed first: the rest of its ring, its header */
     if (tx_rx_busy()) { int d1 = 0; tx_command(O705_MSG_TX_ABORT, 0, 0, &d1); }   /* (a commit never runs keyed) */
     app_state_save(eepcfg_lazy_put);
     eepcfg_flush(1000u);

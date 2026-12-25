@@ -1840,9 +1840,9 @@ tr_nbl:
     CALL tx_pstep               # (25D) the PTT-step detector on the raw codec sample (before the line: its 30 ms are the lookahead)
     CALL tx_mdly                # (25C) the mic delay line (25D: 30 ms), then the mic-release mute on its output
     CALL tx_mmute
-    R4 = DM(AP_MR)              # (27A) the microphone term -> DCX_REC (7E 0C); 0 for the modulator unless the source is the mic mix
-    COMP(R4, R13)
-    IF NE CALL ap_tap
+    R4 = DM(AP_MQ)              # (27A) the microphone term -> DCX_REC (7E 0C); 0 for the modulator unless the source is the mic mix;
+    COMP(R4, R13)               #   (27C) or the recorder: the modulation sum (src/apath.inc ap_tsel; both off: the 3 instructions of 27A)
+    IF NE CALL ap_tsel
     F2 = DM(IN_USB)
     F3 = DM(GU)
     F2 = F2 * F3

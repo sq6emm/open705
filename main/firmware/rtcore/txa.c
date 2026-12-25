@@ -20,10 +20,19 @@
  * SSIPMD write, P2_8 / P2_9 and the clock left as iq.c set them); iq.c in turn leaves them on while the playback runs
  * (txa_play_running). A key-up stops the playback first (txa_key(1)): the transmitter's stream owns SSIF0 while keyed.
  * Integer only (this is soft-float RT-core code). */
+/* 20261225 (GitHub issue 7, rtcore/rec.c): the RECORDER takes DCX_REC from SSIF0 too (txa_cap): in receive the playback's link runs
+ * for it alone (DCR_PLAY zeros, 7E 0D bit 0 off: the IF-DSP does not read it), and while keyed without a transmit stream SSIF0 runs
+ * "capture only" (T.capo: zeros on DCR_PLAY - the microphone mix adds DCR_PLAY R x word 58 byte 1 = 0; the IF-DSP's source stays the
+ * microphone, txa_src_word 0); a stream opened during it (FreeDV joining) takes the running link over without a restart. Every
+ * finished DCX_REC set goes to rec_feed (receive / keyed). */
 #include "rt.h"
 #include "api.h"
 #include "tx.h"
 void apath_mic_set(const uint32_t *frames, uint32_t n);        /* apath.c: the DCX_REC frames of a finished set */
+void rec_feed(const uint32_t *f, uint32_t n, int tx);          /* rec.c: the recorder */
+static uint8_t cap_want;                                        /* rec.c wants DCX_REC (txa_cap) */
+int txa_rxlink_on(void);
+static void rxlink_stop(void);
 
 /* main/probes/audio_common/aud.c (linked through main/drivers/dsp_aud_inc.c; its header is the probes' environment, so declared here) */
 int  aud_ssif_start(int src, int tx);
@@ -53,7 +62,7 @@ static const int16_t sin_q[257] = {                 /* sin(2 pi i / 256) x 32767
 #include "txa_sin.inc"
 };
 static struct {
-    uint8_t open, fmt, on, done, div;
+    uint8_t open, fmt, on, done, div, capo;          /* capo: keyed, SSIF0 for the recorder only (no stream) */
     uint32_t rate;
     uint32_t ph;                                    /* FM phase */
     int32_t s0, s1; uint32_t sub;                   /* interpolation: the two samples, the frame within */
@@ -118,6 +127,7 @@ static int next(int32_t *v)
 static void fill(int h)
 {
     uint32_t *b = txb[h];
+    if (T.capo) { memset(b, 0, sizeof txb[0]); return; }   /* (the recorder alone: silence on DCR_PLAY) */
     for (uint32_t k = 0; k < SETF; k++) {
         int32_t v;
         next(&v);
@@ -165,14 +175,25 @@ void txa_key(int on)
     struct o705_txaring *r = ring();
     if (on) {
         if (txa_play_running()) txa_play_stop();       /* (20261219v12) the receive playback gives SSIF0 to the transmitter first */
-        if (!T.open || T.on) return;
+        if (txa_rxlink_on()) rxlink_stop();             /* (issue 7) and the recorder's receive link */
+        if (T.on || (T.capo && !T.open)) return;
+        if (T.capo) {                                   /* (issue 7) a stream joins the recorder's running link: no restart */
+            T.ph = 0; T.s0 = T.s1 = 0; T.sub = 0; T.done = 0; T.dmark = 0; T.keys++; T.capo = 0;
+            T.on = 1; r->keyed = 1;
+            log_printf("txa: streaming to the IF-DSP on the recorder's link (%u S/s)", T.rate);
+            return;
+        }
+        if (!T.open && !cap_want) return;
         iq_poll();                                  /* (tx_rx_busy() is 1 now: the IQ stream's SSIF3 / DMA are paused first) */
-        T.ph = 0; T.s0 = T.s1 = 0; T.sub = 0; T.done = 0; T.dmark = 0; T.sets = 0; T.keys++;
-        if (hw_start()) { log_printf("txa: DCR_PLAY did not start (no frame clock from the IF-DSP): transmitting without the stream"); return; }
+        T.ph = 0; T.s0 = T.s1 = 0; T.sub = 0; T.done = 0; T.dmark = 0; T.sets = 0;
+        if (T.open) T.keys++; else T.capo = 1;
+        if (hw_start()) { T.capo = 0; log_printf("txa: DCR_PLAY did not start (no frame clock from the IF-DSP): transmitting without the stream"); return; }
+        if (T.capo) { log_printf("txa: DCX_REC received while keyed (the recorder)"); return; }
         T.on = 1; r->keyed = 1;
         log_printf("txa: streaming to the IF-DSP (%s, %u S/s, %u samples waiting)", T.fmt == O705_TXA_FMT_AUDIO ? "audio" : "FM frequency", T.rate, r->head - r->tail);
     } else {
         apath_key_end();                            /* (20261219v12) every un-key: the microphone tap's word is cleared after it */
+        if (T.capo) { T.capo = 0; hw_stop(); }
         if (!T.on) return;
         T.on = 0; r->keyed = 0;
         hw_stop();
@@ -180,10 +201,12 @@ void txa_key(int on)
         log_printf("txa: stream stopped: %u samples played, %u underruns, %u sets, %u restarts", r->played, r->underruns, T.sets, T.restarts);
     }
 }
+/* (issue 7) tx.c at the modulation-on word of a key-up WITHOUT the CPU's stream: the recorder's capture-only link (nothing without it) */
+void txa_key_cap(void) { if (cap_want && !T.open) txa_key(1); }
 /* ---- 20261219v12: receive playback (head of this file) ---------------------------------------------------------------------- */
 #define PSETF 2400u                                 /* frames a register set in receive playback: 50 ms */
 int iq_hw_running(void);                            /* iq.c: its SSIF3 DMA runs (it owns P2_8 / P2_9, the SSIF0 clock, SCUX) */
-static struct { uint8_t on, light, last_rx, last_tx; uint32_t t_alive, sets, starts, restarts, fails; } PL;
+static struct { uint8_t on, play, light, last_rx, last_tx; uint32_t t_alive, sets, starts, restarts, fails, t_fail; } PL;   /* (issue 7) on = SSIF0 runs in receive, play = for the playback (else the recorder alone) */
 #define SSIF0_CR    REG32(0xE820B000u)
 #define SSIF0_SR    REG32(0xE820B004u)
 #define SSIF0_FCR   REG32(0xE820B010u)
@@ -196,7 +219,7 @@ static int frm_wait(int level)                      /* P2_9 = FRM (the IF-DSP's 
     while (((REG16(GPIO_PPR(2)) >> 9) & 1u) != (unsigned)level) if (rt_us_now() - t0 > 2000u) return -1;
     return 0;
 }
-static void pfill(int h) { apath_rx_fill(txb[h], PSETF); }
+static void pfill(int h) { if (PL.play) apath_rx_fill(txb[h], PSETF); else memset(txb[h], 0, PSETF * 8u); }   /* (issue 7: the recorder's link alone: zeros) */
 static void play_hw_stop(void)
 {
     aud_dma_stop(CH_TX); aud_dma_stop(CH_RX);
@@ -228,27 +251,46 @@ static int play_hw_start(void)
     PL.t_alive = ms_now();
     return 0;
 }
-int txa_play_running(void) { return PL.on; }
-int txa_play_start(void)
+int txa_play_running(void) { return PL.on && PL.play; }
+int txa_rxlink_on(void) { return PL.on; }          /* (issue 7) SSIF0 runs in receive (the playback and / or the recorder): iq.c keeps its clock */
+static int rxlink_start(void)
 {
     if (PL.on) return 0;
-    if (T.on || tx_rx_busy()) return -1;            /* (the transmitter owns SSIF0) */
-    if (play_hw_start()) { PL.fails++; return -1; }
-    PL.on = 1; PL.sets = 0; PL.starts++;
+    if (T.on || T.capo || tx_rx_busy()) return -1;  /* (the transmitter owns SSIF0) */
+    if (play_hw_start()) { PL.fails++; PL.t_fail = ms_now() | 1u; return -1; }
+    PL.on = 1; PL.sets = 0; PL.starts++; PL.t_fail = 0;
+    return 0;
+}
+static void rxlink_stop(void) { if (!PL.on) return; PL.on = 0; PL.play = 0; play_hw_stop(); }
+int txa_play_start(void)
+{
+    if (PL.play) return 0;
+    if (rxlink_start()) return -1;
+    PL.play = 1;
     log_printf("txa: receive playback on DCR_PLAY (%s)", PL.light ? "beside the IQ stream: SSIF0 alone" : "SSIF0 with its pins");
     return 0;
 }
 void txa_play_stop(void)
 {
-    if (!PL.on) return;
-    PL.on = 0;
-    play_hw_stop();
+    if (!PL.play) return;
+    PL.play = 0;
+    if (!cap_want) rxlink_stop();                   /* (issue 7: the recorder keeps the link) */
     log_printf("txa: receive playback stopped (%u sets, %u restarts)", PL.sets, PL.restarts);
+}
+/* (issue 7, rtcore/rec.c every pass) the recorder wants DCX_REC: in receive the link starts now (a failed start again after 500 ms);
+ * keyed, txa_key starts the capture with the key-up */
+void txa_cap(int on)
+{
+    cap_want = (uint8_t)(on != 0);
+    if (!on) { if (PL.on && !PL.play) rxlink_stop(); return; }
+    if (!PL.on && !T.on && !T.capo && !tx_rx_busy() && rx_running() && (!PL.t_fail || ms_now() - PL.t_fail > 500u)) {
+        if (!rxlink_start()) log_printf("txa: DCX_REC received in receive (the recorder; %s)", PL.light ? "beside the IQ stream" : "SSIF0 with its pins");
+    }
 }
 static void play_pump(void)
 {
     int h, lost = 0;
-    if ((h = pump1(CH_RX, &PL.last_rx)) >= 0) PL.t_alive = ms_now();
+    if ((h = pump1(CH_RX, &PL.last_rx)) >= 0) { PL.t_alive = ms_now(); rec_feed(rxb[h], PSETF, 0); }
     else if (h == -2 || ms_now() - PL.t_alive > 300u) lost = 1;
     if (!lost) {
         h = pump1(CH_TX, &PL.last_tx);
@@ -258,7 +300,7 @@ static void play_pump(void)
     if (lost) {
         play_hw_stop(); PL.restarts++;
         if (PL.restarts < 1000u && !play_hw_start()) return;
-        PL.on = 0;
+        PL.on = 0; PL.play = 0; PL.t_fail = ms_now() | 1u;
         log_printf("txa: receive playback: DCR_PLAY stopped and could not be restarted");
     }
 }
@@ -269,17 +311,18 @@ void *volatile const txa_apath_entries[] = { (void *)apath_tx_write, (void *)apa
 void txa_pump(void)
 {
     int h, lost = 0;
-    if (!T.on) { (void)txa_apath_entries[0]; if (PL.on) play_pump(); return; }   /* (20261219v12) the receive playback between transmissions */
-    if ((h = pump1(CH_RX, &T.last_rx)) >= 0) { T.t_alive = ms_now(); apath_mic_set(rxb[h], SETF); }
+    if (!T.on && !T.capo) { (void)txa_apath_entries[0]; if (PL.on) play_pump(); return; }   /* (20261219v12) the receive playback between transmissions */
+    if ((h = pump1(CH_RX, &T.last_rx)) >= 0) { T.t_alive = ms_now(); if (T.on) apath_mic_set(rxb[h], SETF); rec_feed(rxb[h], SETF, 1); }
     else if (h == -2 || ms_now() - T.t_alive > 300u) lost = 1;
     if (!lost) {
         h = pump1(CH_TX, &T.last_tx);
-        if (h >= 0) { fill(h); T.sets++; ring()->sets = T.sets; }
+        if (h >= 0) { fill(h); T.sets++; if (T.on) ring()->sets = T.sets; }
         else if (h == -2) lost = 1;
     }
     if (lost) {                                     /* a set missed or the clocks went: the channel stopped by itself */
         hw_stop(); T.restarts++; ring()->restarts = T.restarts;
         if (T.restarts < 20u && !hw_start()) return;
+        if (T.capo) { T.capo = 0; log_printf("txa: DCX_REC while keyed stopped (the recorder misses the rest of this transmission)"); return; }
         T.on = 0; ring()->keyed = 0; T.done = 1;
         log_printf("txa: DCR_PLAY stopped and could not be restarted: the stream ends");
     }

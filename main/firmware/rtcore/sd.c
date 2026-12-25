@@ -55,7 +55,7 @@ void sd_poll(void)
     int ev = sd_card_poll();
     if ((ev & (SD_EV_REMOVED | SD_EV_INSERTED)) || (sd_ready && !(ev & SD_EV_PRESENT))) {
         if (sd_ready || sd_mounted) {
-            sdput_card_gone();
+            sdput_card_gone(); rec_card_gone();   /* (issue 7: the recorder drops its file, no I/O) */
             sd_file_drop();
             if (sd_mounted) f_mount(0, "", 0);
             sd_mounted = 0; sd_cfg_present = 0; sd_gone(); sd_swaps++;

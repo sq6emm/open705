@@ -135,7 +135,7 @@ for g in boot probe8 probe9 probe10 probe14 scope txscope txclean txpoll txw00 t
     $PY "$HERE/tools/cosim.py" --group $g --run "$OUT/sharc_run_iq" --rx "$RX/dsp_rx_ic553.bin" --variant dsp_trx="$RX/dsp_trx_ic553.bin" \
         --variant dsp_probe="$RX/dsp_probe_ic553.bin" --variant dsp_probe8="$RX/dsp_probe8_ic553.bin" --variant dsp_probe9="$RX/dsp_probe9_ic553.bin" --variant dsp_probe10="$RX/dsp_probe10_ic553.bin" --variant dsp_probe14="$RX/dsp_probe14_ic553.bin" \
         --variant dsp_conv="$RX/dsp_conv_ic553.bin" --variant dsp_trxconv="$RX/dsp_trxconv_ic553.bin" --ldrdir "$RX" \
-        --radio "$OUT/radio/O705RX27B.LDR" --radiob "$OUT/radio/O705RX27A.LDR" --radio-var dsp_trx --radiob-var dsp_trxconv; step cosim_$g $?
+        --radio "$OUT/radio/O705RX27D.LDR" --radiob "$OUT/radio/O705RX27C.LDR" --radio-var dsp_trx --radiob-var dsp_trxconv; step cosim_$g $?
 done
 
 echo "== 14 command-link fuzz (tools/fuzzcheck.py, src/fz_hook.h): random and malformed words / lengths over the CPU link, simulated minutes per variant"
@@ -162,7 +162,7 @@ echo "== 17 wide IQ pass-through (src/wide.inc, docs/BANDWIDTH.md): words AB / A
 $PY "$HERE/tools/widecheck.py" --run "$OUT/sharc_run_iq" --image "$RX/dsp_rx_ic553.bin" --trx "$RX/dsp_trx_ic553.bin"; step wide $?
 
 echo "== 18 (27A) the CPU audio paths (src/apath.inc, CONTRACT.md 7.2): 7E 0C microphone -> DCX_REC, 7E 0D DCR_PLAY -> speaker / phones / BT, the receiver muted (tools/apathcheck.py)"
-for g in mic rec play exact budget; do
+for g in mic rec play exact budget recorder; do
     $PY "$HERE/tools/apathcheck.py" --group $g --run "$OUT/sharc_run_iq" --image "$RX/dsp_trx_ic553.bin" --rximage "$RX/dsp_rx_ic553.bin" \
         --convimage "$RX/dsp_trxconv_ic553.bin"; step apath_$g $?
 done

@@ -264,7 +264,7 @@ int rx_allowed(uint32_t w)
         if (sub == 0x57u) return mm <= 3u && !(w & 0xFFu);          /* wide IQ: the IF-DSP route word 7E 57 0m 00 (never 7E 58 = the transmit route) */
         if (sub == 0x0Au) return mm == 0u && (w & 0xFFu) <= 30u;      /* 20261216v07: 7E 0A 00 gg, the BT MOD (headset mic) gain 0..30 dB (25Q) */
         if (sub == 0x0Bu) return (w & 0x0E00u) == 0u && ((w >> 12) & 0xFu) <= 3u;   /* 20261218: 7E 0B the receive tone squelch (kind 0..3, bits 8..0) */
-        if (sub == 0x0Cu) return mm == 0u && (w & 0xFFu) <= 1u;       /* 20261219v12: 7E 0C 00 0m, the microphone to DCX_REC (IF-DSP 27A; rtcore/apath.c) */
+        if (sub == 0x0Cu) return mm == 0u && (w & 0xFFu) <= 3u;       /* 20261219v12: 7E 0C 00 0m, the microphone to DCX_REC (IF-DSP 27A; rtcore/apath.c); 20261225 bit 1 the recorder (27C, rec.c) */
         if (sub == 0x0Du) return mm == 0u && (w & 0xFFu) <= 3u;       /* 20261219v12: 7E 0D 00 vv, DCR_PLAY to the speaker / the demodulator muted (27A; apath.c) */
         return sub == 0x00u || sub == 0x03u || sub == 0x09u;
     }

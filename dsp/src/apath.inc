@@ -18,6 +18,16 @@
 #                 0 for the modulator, as before; with 7E 02 00 the modulator gets the same microphone term as without the tap.
 #                 m = 0: SPORT7 B off (SPCTL7 = 0). The IQ stream on DCX_REC (7E 01 mm 02) has the line: while it runs, 7E 0C does
 #                 not touch SPORT7 and sends nothing. Latency mic -> DCX_REC: the 30 ms delay line + 1 frame (+ ~0.3 ms group delay).
+#   (27C) 7E 0C 00 0m, m bit 1 = the RECORDER (the main CPU's rtcore/rec.c, GitHub issue 7): DCX_REC on as with bit 0 (both slots the same
+#                 24-bit word, one frame per 48 kHz frame), but the word is: receiving - the RECEIVE AUDIO the speaker mixer gets (bt_ap's F0:
+#                 the demodulator after the AF gate / squelch, the RX equalizer, the tone vector when word 01 bit 12; before the CPU
+#                 playback, the 7E 0D mute, the fixed factor and level law B: the AF knob does not change it); transmitting - the
+#                 MODULATION the voice chain takes (the microphone term + USB MOD + DCR_PLAY, the 7E 02 03 test tone, i.e. at tr_ntt:
+#                 before the soft start, compressor, band pass, limiter and modulator; CW: 0). Both through the receiver's low-pass class 33
+#                 (8th-order Butterworth, -3 dB 4497 Hz, -6 dB 4817 Hz, -20 dB at 6 kHz, -35 dB at 7.5 kHz, -40 dB at 8 kHz: the CPU takes
+#                 every 4th frame = 12 kS/s), receive and transmit with their own filter states; full scale 1.0 (clipped at +-0.999).
+#                 Bit 1 replaces the microphone tap of bit 0 (bit 1 set: no ap_gmc / ap_tap, the modulator exactly as without 7E 0C).
+#                 Capability: E000007C bit 30 (27C / 27D; 27A answers 0 there).
 #   7E 0D 00 vv   CPU -> SPEAKER / PHONES / BT HEADSET in receive. vv bit 0 = PLAY: DCR_PLAY L (SPORT5 B, the CPU's SSITxD0) x 0.5 (int16
 #                 full scale = the receiver's own nominal level 0.50 of a steady SSB tone, ICOM's AGC level) is ADDED to the receive
 #                 audio after the AF gate (word 01 bit 11; the CPU audio is not squelched) after the receive equalizer and the
@@ -46,15 +56,20 @@
 .equ AP_DROP, AP + 10           # DCX_REC frames not written (buffer full) since power-up (E000007D)
 .equ AP_ALL, AP + 11            # AP_MR OR AP_ON: bt_ap works every frame (s_tone calls it while BTIDLE is 0)
 .equ AP_F1, AP + 12             # the tone vector of the frame (F1 at bt_ap)
-.equ AP_LPS, AP + 0x10          # the low pass's 4 x (s1, s2), 0xB7710..0xB7717
+.equ AP_RC, AP + 13             # (27C) 7E 0C bit 1: the recorder (AP_MR is then 0: bit 1 replaces the microphone tap)
+.equ AP_MQ, AP + 14             # (27C) DCX_REC on: 7E 0C bit 0 OR bit 1 (ap_rec every frame)
+.equ AP_LPS, AP + 0x10          # the low pass's 4 x (s1, s2), 0xB7710..0xB7717 (the transmit taps)
+.equ AP_RLS, AP + 0x18          # (27C) the recorder's receive low pass: 4 x (s1, s2), 0xB7718..0xB771F
 .equ AP_SPCTL7, 0x4801          # [D HWR appendix A]: SPCTL7 / TXSP7B (as src/iqout.inc IQSTAB row 2)
 .equ AP_TXSP7B, 0x4866
 .equ AP_SP7ON, 0x038189F0       # SPEN_B, SPTRAN, SLEN 32, I2S, BHD (src/iqout.inc IQSTAB row 2: the same control word)
 .equ AP_LPF, BQC + 30 * 20      # the receiver's low-pass class 30 (-6 dB half width 3212 Hz; src/gen_rx_tables.py HALFW)
+.equ AP_RLF, BQC + 33 * 20      # (27C) the recorder's low pass: class 33 (-6 dB half width 4817 Hz, -3 dB 4497 Hz)
+.equ AP_CAPB, TX_ENABLE * 3     # (27C) E000007C bits 31 / 30 (board.inc dm43): the CPU audio paths, the recorder (TX_ENABLE = 1 images only)
 
-ap_init:                        # every variant, from tx_init (block-1 RAM is not zero at power-up)
+ap_init:                        # every variant, from tx_init (block-1 RAM is not zero at power-up): AP + 0 .. AP + 0x1F
     I4 = AP
-    LCNTR = 12, DO api_z UNTIL LCE
+    LCNTR = 16, DO api_z UNTIL LCE
     DM(I4, M1) = R13
 api_z:
     DM(I4, M1) = R13
@@ -65,9 +80,17 @@ ap_cmd:                         # from tc_ext (src/tx.inc, TX_ENABLE = 1 only): 
     COMP(R4, R5)
     IF NE JUMP apc_d
     DM(AP_W0C) = R3
-    R5 = 1
+    R5 = 3                      # (27C) bit 0 the microphone tap, bit 1 the recorder: DCX_REC on with either (R5 kept for SPCTL7 below)
     R5 = R3 AND R5
-    DM(AP_MR) = R5
+    DM(AP_MQ) = R5
+    R7 = 2
+    R7 = R3 AND R7
+    DM(AP_RC) = R7
+    R8 = 1
+    R8 = R3 AND R8
+    COMP(R7, R13)               # the recorder replaces the microphone tap (no ap_gmc / ap_tap: the modulator as without 7E 0C)
+    IF NE R8 = PASS R13
+    DM(AP_MR) = R8
     CALL ap_any
     R7 = DM(IQM)                # the IQ stream on DCX_REC (7E 01 mm 02) has the line: SPORT7 is not touched
     COMP(R7, R13)
@@ -108,8 +131,8 @@ apc_d:
     DM(T_SPCTL5) = R13
     RTS
 
-ap_any:                         # AP_ALL = AP_MR OR AP_ON; while it is set, BTIDLE is held 0 so that s_tone calls bt_ap every frame.
-    R9 = DM(AP_MR)              #   Uses R9, R10
+ap_any:                         # AP_ALL = AP_MQ OR AP_ON; while it is set, BTIDLE is held 0 so that s_tone calls bt_ap every frame.
+    R9 = DM(AP_MQ)              #   Uses R9, R10 ((27C) AP_MQ: the microphone tap or the recorder)
     R10 = DM(AP_ON)
     R9 = R9 OR R10
     DM(AP_ALL) = R9
@@ -143,6 +166,10 @@ apr_w:
     IF EQ JUMP apr_dr
     DM(AP_TXSP7B) = R4          # L
     DM(AP_TXSP7B) = R4          # R: the same sample
+    R4 = DM(AP_RC)              # (27C) the recorder: every frame's word is that frame's tap (a keyed frame without one - CW - sends 0)
+    COMP(R4, R13)
+    IF EQ RTS
+    DM(AP_TAPW) = R13
     RTS
 apr_dr:
     R8 = DM(AP_DROP)
@@ -189,27 +216,27 @@ ap_gmc:                         # F1 = GM in -> F1 = the mic mix's gain while th
     RTS
 ap_tap:                         # F0 = the microphone term in -> AP_TAPW = it through the low pass; F0 out: unchanged with 7E 02 00, else 0.
     DM(AP_SV) = F0              # Uses R4, R5, F4..F9, I1, I2, M4
-    I1 = AP_LPF
+    I1 = AP_LPF                 # ((27C) the loop of ap_lp in line here: the 27A microphone tap instruction for instruction as delivered)
     I2 = AP_LPS
-    M4 = -1                     # 4 sections in dsp_rx.asm bq3's form (parallel moves, 11 instructions a section; bq4's arithmetic)
+    M4 = -1
     LCNTR = 4, DO apt_e UNTIL LCE
-    F4 = DM(I1, M1)                         # b0
-    F5 = F4 * F0, F6 = DM(I2, M1)           # b0 x; s1 (I2 -> s2)
-    F7 = F5 + F6, F4 = DM(I1, M1)           # y = b0 x + s1; b1
-    F5 = F4 * F0, F6 = DM(I2, M4)           # b1 x; s2 (I2 -> s1)
-    F5 = F5 + F6, F4 = DM(I1, M1)           # b1 x + s2; b2
-    F8 = F4 * F0, F4 = DM(I1, M1)           # b2 x; a1
-    F9 = F4 * F7, F4 = DM(I1, M1)           # a1 y; a2
-    F5 = F5 - F9                            # s1 = b1 x + s2 - a1 y
-    F9 = F4 * F7, DM(I2, M1) = F5           # a2 y; s1 stored (I2 -> s2)
-    F8 = F8 - F9                            # s2 = b2 x - a2 y
+    F4 = DM(I1, M1)
+    F5 = F4 * F0, F6 = DM(I2, M1)
+    F7 = F5 + F6, F4 = DM(I1, M1)
+    F5 = F4 * F0, F6 = DM(I2, M4)
+    F5 = F5 + F6, F4 = DM(I1, M1)
+    F8 = F4 * F0, F4 = DM(I1, M1)
+    F9 = F4 * F7, F4 = DM(I1, M1)
+    F5 = F5 - F9
+    F9 = F4 * F7, DM(I2, M1) = F5
+    F8 = F8 - F9
 apt_e:
-    F0 = PASS F7, DM(I2, M1) = F8           # the next section's input; s2 stored (I2 -> the next s1)
+    F0 = PASS F7, DM(I2, M1) = F8
     F4 = 0.999
     F0 = CLIP F0 BY F4
     R5 = 31
     R4 = FIX F0 BY R5
-    R5 = 0xFFFFFF00             # 24-bit word, low byte 0
+    R5 = 0xFFFFFF00
     R4 = R4 AND R5
     DM(AP_TAPW) = R4
     DM(AP_LPD) = M1
@@ -218,7 +245,6 @@ apt_e:
     COMP(R4, R13)
     IF NE F0 = PASS F13
     RTS
-
 # ---- receiving, 7E 0D on: from bt_ap (s_tone, after the AF gate and the tone vector), F0 = the speaker sample in / out, F1 = tones -
 bt_ap:                          # (dsp_rx.asm s_tone, while BTIDLE = 0) F0 = the speaker sample so far (receiver audio after the AF gate + the
     R4 = DM(AP_ALL)             #   tone vector when word 01 bit 12), F1 = the tone vector. Nothing of ours on: straight on to bt_out
@@ -227,11 +253,14 @@ bt_ap:                          # (dsp_rx.asm s_tone, while BTIDLE = 0) F0 = the
     R4 = DM(TXF)                # receive frames only: the playback / the mute (transmitting: the monitor as before)
     COMP(R4, R13)
     IF NE JUMP bta_r
+    R4 = DM(AP_RC)              # (27C) the recorder: the receive audio of this frame, before the playback / the mute / the AF law
+    COMP(R4, R13)
+    IF NE CALL ap_rrx
     R4 = DM(AP_ON)
     COMP(R4, R13)
     IF NE CALL ap_rx
 bta_r:
-    R4 = DM(AP_MR)              # every frame: one DCX_REC frame
+    R4 = DM(AP_MQ)              # every frame: one DCX_REC frame ((27C) the microphone tap or the recorder)
     COMP(R4, R13)
     IF NE CALL ap_rec
     CALL bt_out                 # (the BT headset's slot from BTRX, which ap_rx set; bt_out may set BTIDLE when the headset is idle:
@@ -293,3 +322,71 @@ apx_m:
     F5 = F5 + F4
     DM(BTRX) = F5
     RTS
+
+# ---- (27C) the recorder's routines, after the 27A code (its hot paths keep their places)
+ap_tsel:                        # (27C, from tx_run while 7E 0C is on) the recorder's tap (ap_rtx) or the microphone tap (ap_tap)
+    R4 = DM(AP_RC)
+    COMP(R4, R13)
+    IF EQ JUMP ap_tap
+ap_rtx:                         # (27C) keyed, the recorder (from ap_tsel at the tap's place in tx_run): F0 = the microphone term (0 unless the mic
+    DM(AP_SV) = F0              #   mix: GM) -> the modulation sum tx_run forms next (+ USB MOD x GU + DCR_PLAY L x GD + R x GP; the 7E 02 03 test tone
+    F4 = DM(IN_USB)             #   is not in it) -> AP_TAPW through the class-33 low pass (the transmit state AP_LPS, from rest at every key:
+    F5 = DM(GU)                 #   apr_k / ap_rrx); F0 kept. Uses R4, R5, F4..F9, I1, I2, M4
+    F4 = F4 * F5
+    F0 = F0 + F4
+    F4 = DM(IN_PL)
+    F5 = DM(GD)
+    F4 = F4 * F5
+    F0 = F0 + F4
+    F4 = DM(IN_PR)
+    F5 = DM(GP)
+    F4 = F4 * F5
+    F0 = F0 + F4
+    I1 = AP_RLF
+    I2 = AP_LPS
+    CALL ap_lp
+    DM(AP_TAPW) = R4
+    DM(AP_LPD) = M1
+    F0 = DM(AP_SV)
+    RTS
+ap_rrx:                         # (27C) receiving, the recorder (from bt_ap): F0 = the speaker sample so far -> AP_TAPW through the class-33 low
+    R4 = DM(AP_LPD)             #   pass (its own state AP_RLS); F0 and F1 kept. Uses R4, R5, F4..F9, I1, I2, I4, M4.
+    COMP(R4, R13)               #   The first receive frame after a key: the transmit tap's state from rest (apr_k's job, done here first)
+    IF EQ JUMP apq_f
+    DM(AP_LPD) = R13
+    I4 = AP_LPS
+    LCNTR = 4, DO apq_c UNTIL LCE
+    DM(I4, M1) = R13
+apq_c:
+    DM(I4, M1) = R13
+apq_f:
+    DM(AP_SV) = F0
+    I1 = AP_RLF
+    I2 = AP_RLS
+    CALL ap_lp
+    DM(AP_TAPW) = R4
+    F0 = DM(AP_SV)
+    RTS
+ap_lp:                          # F0 in -> R4 = the 24-bit DCX_REC word (low byte 0) of F0 through 4 biquad sections (coefficients at I1, states at I2),
+    M4 = -1                     #   clipped at +-0.999. Uses R5, F4..F9, I1, I2, M4. 4 sections in dsp_rx.asm bq3's form (parallel moves, 11 instructions a section; bq4's arithmetic)
+    LCNTR = 4, DO apl_e UNTIL LCE
+    F4 = DM(I1, M1)                         # b0
+    F5 = F4 * F0, F6 = DM(I2, M1)           # b0 x; s1 (I2 -> s2)
+    F7 = F5 + F6, F4 = DM(I1, M1)           # y = b0 x + s1; b1
+    F5 = F4 * F0, F6 = DM(I2, M4)           # b1 x; s2 (I2 -> s1)
+    F5 = F5 + F6, F4 = DM(I1, M1)           # b1 x + s2; b2
+    F8 = F4 * F0, F4 = DM(I1, M1)           # b2 x; a1
+    F9 = F4 * F7, F4 = DM(I1, M1)           # a1 y; a2
+    F5 = F5 - F9                            # s1 = b1 x + s2 - a1 y
+    F9 = F4 * F7, DM(I2, M1) = F5           # a2 y; s1 stored (I2 -> s2)
+    F8 = F8 - F9                            # s2 = b2 x - a2 y
+apl_e:
+    F0 = PASS F7, DM(I2, M1) = F8           # the next section's input; s2 stored (I2 -> the next s1)
+    F4 = 0.999
+    F0 = CLIP F0 BY F4
+    R5 = 31
+    R4 = FIX F0 BY R5
+    R5 = 0xFFFFFF00             # 24-bit word, low byte 0
+    R4 = R4 AND R5
+    RTS
+

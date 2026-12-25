@@ -46,6 +46,9 @@ RT    += rtcore/mod.c
 # 20261219v12: the transmit sample stream (CPU samples -> DCR_PLAY -> the IF-DSP modulator; the APRS branch 15f22c8) + the CPU audio paths of
 # rtcore/apath.h (FreeDV: microphone -> CPU over DCX_REC, CPU -> speaker over DCR_PLAY in receive; IF-DSP 27A words 7E 0C / 7E 0D)
 RT    += rtcore/txa.c rtcore/apath.c
+# 20261225 (GitHub issue 7): the tape recorder - RX / TX audio to \OPEN705\REC\*.WAV, playback (rtcore/rec.c; MENU > Audio > Recorder: app/recui.c)
+RT    += rtcore/rec.c
+APP   += app/recui.c
 # 20261218: FreeDV (docs/FREEDV.md): the screen app/fdview.c, the glue main/firmware/fdv; the engine + codec2 are module FDV
 APP   += app/fdview.c
 # 20261220: the MOTION / LEVEL screen (the accelerometer) and the GPS screen (sky plot, SNR bars, fix)
@@ -93,6 +96,15 @@ $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common
 $(B)/ota.o: rtcore/ota.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
 	@mkdir -p $(B)
 	@echo CC $< "(thumb)"; $(CROSS)gcc $(CFLAGS) -mthumb -c $< -o $@
+# 20261225 (GitHub issue 7): the tape recorder (rtcore/rec.c) and its MENU / list / indicator (app/recui.c) in Thumb-2 as ota.c (main loop
+# only, no IRQ, no VFP, no asm), the IMAGE guard of sizecheck
+THUMB_OBJS := $(B)/rec.o $(B)/recui.o
+# (and two main-loop-only RT-core files no emulator suite calls by symbol - the console and the CI-V engine: ~28 % of their 38 kB ARM code,
+# the room the recorder needs under the guard; no IRQ / VFP / asm in them. app/menu.c stays ARM: fw-state calls its functions)
+THUMB_OBJS += $(B)/console.o $(B)/civ.o
+$(THUMB_OBJS): $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
+	@mkdir -p $(B)
+	@echo CC $< "(thumb)"; $(CROSS)gcc $(CFLAGS) -mthumb -c $< -o $@
 $(B)/start.o: start.S
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
@@ -108,7 +120,7 @@ clean:
 # the built-in images (main/firmware/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
 imgcheck:
 	@python3 images/imgcheck.py
-$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN22AT.RBF images/O705RX27A.LDR images/O705DV13.BIN
+$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN22AT.RBF images/O705RX27C.LDR images/O705DV13.BIN
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
 .PHONY: imgcheck
