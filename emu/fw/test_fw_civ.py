@@ -720,7 +720,7 @@ def t_stock_reads():
     10 tuning step 01 (100 Hz), 14 09 CW pitch 0128 (600 Hz), 14 0C keying speed 0085 (20 WPM), 14 19 backlight 0153 (60 %), 1A 05
     0034 APO 00, 0136 backlight 0153, 0142 meter peak 00, 0046 split offset 0, 0249 side tone 0153 (60 %), 0252 ratio 30, 0254 paddle
     00, 0255 key type 02 (paddle = iambic B), 0038 / 0039 / 0041 / 0042 TX delay 00, 0043 time-out 01 (3 min), 0170 UTC offset +0000,
-    0281 GPS 00, 16 47 BK-IN 00, 7F 00 identify; FA for what open705 does not have (memory 08 / 1A 00, scan 0E, speech 13, power off
+    0281 GPS 00, 16 47 BK-IN 00, 7F 00 identify; 08 FB (20261225: no memory mode, docs/FM_REPEATERS.md); FA for what open705 does not have (1A 00 without a channel, scan 0E, speech 13, power off
     18 00, DV 1F, scope 27, 1A 05 0001, 0363, 7F 09)"""
     s, p, a1 = session(); bad = []
     gold = [
@@ -737,7 +737,7 @@ def t_stock_reads():
         (civ(0x1A, 0x05, 0x00, 0x41), ans(0x1A, 0x05, 0x00, 0x41, 0x00)), (civ(0x1A, 0x05, 0x00, 0x42), ans(0x1A, 0x05, 0x00, 0x42, 0x00)),
         (civ(0x1A, 0x05, 0x00, 0x43), ans(0x1A, 0x05, 0x00, 0x43, 0x01)), (civ(0x1A, 0x05, 0x01, 0x70), ans(0x1A, 0x05, 0x01, 0x70, 0x00, 0x00, 0x00)),
         (civ(0x1A, 0x05, 0x02, 0x81), ans(0x1A, 0x05, 0x02, 0x81, 0x00)), (civ(0x16, 0x47), ans(0x16, 0x47, 0x00)),
-        (civ(0x08), FA), (civ(0x1A, 0x00), FA), (civ(0x0E, 0x00), FA), (civ(0x13, 0x00), FA), (civ(0x18, 0x00), FA), (civ(0x1F, 0x00), FA),
+        (civ(0x08), FB), (civ(0x1A, 0x00), FA), (civ(0x0E, 0x00), FA),   # (20261225, issue #8: 08 = FB, the memory channels are recalled into the VFO; 1A 00 needs group + channel) (civ(0x13, 0x00), FA), (civ(0x18, 0x00), FA), (civ(0x1F, 0x00), FA),
         (civ(0x27, 0x10), FA), (civ(0x1A, 0x05, 0x00, 0x01), FA), (civ(0x1A, 0x05, 0x03, 0x63), FA), (civ(0x7F, 0x09), FA), (civ(0x1A, 0x05, 0x00, 0xAA), FA),
     ]
     for f, want in gold:

@@ -78,6 +78,7 @@ fw-tx|scripts/dk.sh t-fw-tx python3 -u emu/fw/test_fw_tx.py
 fw-usb2|scripts/dk.sh t-fw-usb2 python3 -u emu/fw/test_fw_usb2.py
 fw-civ|scripts/dk.sh t-fw-civ python3 -u emu/fw/test_fw_civ.py
 fw-ext|scripts/dk.sh t-fw-ext python3 -u emu/fw/test_fw_ext.py
+fw-fm|scripts/dk.sh t-fw-fm python3 -u emu/fw/test_fw_fm.py
 fw-wlan|scripts/dk.sh t-fw-wlan python3 -u emu/fw/test_fw_wlan.py
 fw-ota|scripts/dk.sh t-fw-ota python3 -u emu/fw/test_fw_ota.py
 fw-bt|scripts/dk.sh t-fw-bt python3 -u emu/fw/test_fw_bt.py
