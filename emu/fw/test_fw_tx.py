@@ -165,6 +165,9 @@ def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None, cal=None, blh
     s.cl0_model = False; s.cl0_sent = 0; s.board.pa.txmm = 0
     def word(w):
         s.wlog.append((s.m.t(), w))
+        if w >> 24 == 0:                                         # 20261225 (issue 12): the 27E model latches CESSB at the key (word 00 bit 23 after one without)
+            if w & 0x800000 and not getattr(s, "cs_keyed", 0): s.cs_run = getattr(s, "w7e0e", 0) >> 8 & 1
+            s.cs_keyed = 1 if w & 0x800000 else 0
         if w == 0x7E000000: sh.queue_id(0xFE4F81AF)
         elif w == 0xE0000012: s.e0ans = s.txerr << 24 | 3        # (23J / 23K debug word; the model's own E0 handler answers an identity)
         elif w >> 16 == 0x7E02: s.board.pa.txmm = w >> 8 & 0xFF   # v15: the transmit source (tx.inc tc_ext)
@@ -195,6 +198,13 @@ def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None, cal=None, blh
         elif w == 0xE0000068: s.e0ans = getattr(s, "e68", 0x80000000 | 9 << 16)                                                    # v03: 25E PTT-step mute (peak x 1000 << 16 | trips)
         elif 0xE0000069 <= w <= 0xE000006D: s.e0ans = {0xE0000069: 0x80000601, 0xE000006A: 1705, 0xE000006B: 2840, 0xE000006C: 0, 0xE000006D: 4}[w]   # v04: 25G slack watch (gaps 0 - phases 3 / 1, longest refill 1705, pass 2840, 0 / 0 over, ring+buffer empty 0, 4 words left)
         elif w == 0xE0000063: s.e0ans = getattr(s, "w7e07", 0x7E073201) & 0xFFFF                                       # v21: 7E 07 in effect
+        elif w >> 16 == 0x7E0E:                                  # 20261225 (issue 12): 27E CESSB 7E 0E mm dd (cessb.inc cs_set: on / off from the next key)
+            s.w7e0e = w; s.w7e0e_log = getattr(s, "w7e0e_log", []) + [w]
+        elif w == 0xE000007F: s.e0ans = struct.unpack("<I", struct.pack("<f", 0.5 if getattr(s, "cs_run", 0) else 1.0))[0]     # gain now (-6.02 dB)
+        elif w == 0xE0000080: s.e0ans = struct.unpack("<I", struct.pack("<f", 0.25 if getattr(s, "cs_run", 0) else 1.0))[0]    # lowest since the key (-12.04 dB)
+        elif w == 0xE0000081:                                    # 80000000 | running << 9 | on << 8 | level (the 27E answer; 0 = an IF-DSP without CESSB)
+            x = getattr(s, "w7e0e", 0x7E0E0006); lv = x & 0xFF or 6
+            s.e0ans = 0x80000000 | getattr(s, "cs_run", 0) << 9 | (x & 0x100) | min(lv, 12)
     tr.hook_words(fb, word)                         # (after the start: the boot sets up a new word list)
     p0 = sh.poll
     def poll():                                     # (dsp/CONTRACT.md 7: a queued answer is the FIRST word of the next block)
@@ -984,6 +994,83 @@ def t_gate_eq():
     ws = [w for _, w in s.wlog[m:]]
     ok(not any(w >> 16 in (0x7E07, 0x7E08) for w in ws), "CW key-up sends 7E 07 / 7E 08: %s" % hx(ws[:8]), bad)
     s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_cessb():
+    """20261225 (GitHub issue 12, IF-DSP 27E): CESSB. Settings txcessb (0 | 1, default 0 = off) and txcessbl (1..12 dB, default 6), other values
+    refused; console `tx cessb [on|off|<1..12>]`; every voice key-up sends 7E 0E mm dd after 7E 08 and before the key word - USB / LSB with
+    bit 0 = the setting, AM / FM / the test tone with bit 0 clear (voice SSB with the microphone only); a change while keyed goes out at once
+    (the IF-DSP takes the level at once, on / off from the next key); `tx status` has the CESSB line with E81 (running, on, level), E7F (gain
+    now) and E80 (the largest reduction since the key); CW sends no 7E 0E"""
+    import test_fw_console as C, re
+    s, p = session(); bad = []; b = s.board
+    C.connect(s)
+    p.call(F.SET_FREQ, F.freq(HZ)); p.call(F.SET_MODE, F.mode(API_MODE["USB"], 2)); s.run_for(0.3)
+    for k, want in (("txcessb", b"txcessb=0"), ("txcessbl", b"txcessbl=6")):
+        n = len(p.events)
+        st, d, ans = p.call(F.SETTINGS_GET, F.setting(k))
+        ok(st == F.OK and any(want in e[2] for e in p.events[n:] if e[0] == 0x8027), "%s default: %s %r" % (k, st, [e[2][:24] for e in p.events[n:] if e[0] == 0x8027]), bad)
+    for kv in ("txcessb=2", "txcessb=", "txcessbl=0", "txcessbl=13", "txcessbl=a", "txcessbl=6x"):
+        st, d, _ = p.call(F.SETTINGS_PUT, F.setting(kv)); ok(st != F.OK, "%s accepted (%s)" % (kv, st), bad)
+    t = C.cmd(s, "tx cessb"); ok("CESSB off, level 6 dB" in t and "7e0e0006" in t, "tx cessb: %r" % t[-200:], bad)
+    t = C.cmd(s, "tx cessb on"); ok("CESSB ON, level 6 dB" in t and "7e0e0106" in t and "next voice key" in t, "tx cessb on: %r" % t[-200:], bad)
+    t = C.cmd(s, "tx cessb 9"); ok("level 9 dB" in t and "7e0e0109" in t, "tx cessb 9: %r" % t[-200:], bad)
+    t = C.cmd(s, "tx cessb 13"); ok("usage" in t, "tx cessb 13: %r" % t[-120:], bad)
+    t = C.cmd(s, "tx cessb 0"); ok("usage" in t, "tx cessb 0: %r" % t[-120:], bad)
+    t = C.cmd(s, "tx help"); ok("tx cessb on|off|<1..12>   CESSB" in t, "tx help: %r" % t[-400:], bad)
+    t = C.cmd(s, "tx foo"); ok("cessb on|off|<1..12>" in t, "tx usage: %r" % t[-400:], bad)
+    enable(p)
+    b.pa.mic = 0.5
+    def key_seq(mode, tag, secs=2):
+        C.cmd(s, "tx mode %s" % mode); s.run_for(0.3)
+        m = len(s.wlog)
+        t = C.cmd(s, "tx key %d" % secs); ok(sctxs(s), "%s: key %r" % (tag, t[-160:]), bad)
+        ws = [w for _, w in s.wlog[m:]]
+        ik = next((i for i, w in enumerate(ws) if w >> 24 == 0 and w & 0x800000), -1)
+        return ws, ik
+    def unkey():
+        s.m.run(until=lambda: not sctxs(s), chunk=20000, max_seconds=600); s.run_for(0.5)
+    ws, ik = key_seq("usb", "USB", 3)
+    ix = [ws.index(w) if w in ws else -1 for w in (0x7E020000, 0x7E068218, 0x7E072801, 0x7E08294A, 0x7E0E0109)]
+    ok(0 <= ix[0] < ix[1] < ix[2] < ix[3] < ix[4] < ik, "USB key-up order 7E 02 / 06 / 07 / 08 / 0E 01 09 / key word: %s, key at %d: %s" % (ix, ik, hx(ws[:14])), bad)
+    ok(len([w for w in ws[:max(ik, 0)] if w >> 16 == 0x7E0E]) == 1, "one 7E 0E before the key word: %s" % hx([w for w in ws if w >> 16 == 0x7E0E]), bad)
+    m = len(s.wlog)
+    t = C.cmd(s, "tx cessb 3"); s.run_for(0.1)
+    ok("level 3 dB" in t and "level now, on / off from the next key" in t and 0x7E0E0103 in [w for _, w in s.wlog[m:]], "tx cessb 3 keyed: %r %s" % (t[-200:], hx([w for _, w in s.wlog[m:] if w >> 24 == 0x7E])), bad)
+    m = len(s.wlog)
+    st, d, _ = p.call(F.SETTINGS_PUT, F.setting("txcessb=0")); s.run_for(0.1)
+    ok(st == F.OK and 0x7E0E0003 in [w for _, w in s.wlog[m:]], "txcessb=0 keyed: %s %s" % (st, hx([w for _, w in s.wlog[m:] if w >> 24 == 0x7E])), bad)
+    st, d, _ = p.call(F.SETTINGS_PUT, F.setting("txcessb=1")); s.run_for(0.6)
+    t = C.cmd(s, "tx status")
+    ok(re.search(r"CESSB ON, level 3 dB \(txcessb / txcessbl; 7E 0E 01 03, voice USB / LSB only\); IF-DSP RUNNING this key, on, 3 dB \(E81\): gain now -6\.02 dB \(E7F\), max reduction -12\.04 dB since the key \(E80\)", t),
+       "tx status CESSB line: %r" % t[-1600:], bad)
+    unkey()
+    t = C.cmd(s, "tx status"); ok(re.search(r"CESSB ON, level 3 dB .*IF-DSP RUNNING this key, on, 3 dB \(E81\)", t), "tx status after the un-key: %r" % t[-1600:], bad)
+    ws, ik = key_seq("lsb", "LSB")
+    ok(0x7E0E0103 in ws[:max(ik, 0)], "LSB: 7E 0E 01 03 before the key word: %s" % hx([w for w in ws if w >> 16 == 0x7E0E]), bad)
+    unkey()
+    for mode in ("am", "fm"):
+        ws, ik = key_seq(mode, mode.upper())
+        w0e = [w for w in ws[:max(ik, 0)] if w >> 16 == 0x7E0E]
+        ok(w0e == [0x7E0E0003], "%s: 7E 0E %s before the key word (want 7E 0E 00 03: CESSB is voice SSB only)" % (mode.upper(), hx(w0e)), bad)
+        m = len(s.wlog)
+        p.call(F.SETTINGS_PUT, F.setting("txcessbl=4")); s.run_for(0.1)
+        ok([w for _, w in s.wlog[m:] if w >> 16 == 0x7E0E] == [0x7E0E0004], "%s: a level change while keyed sends bit 0 clear: %s" % (mode.upper(), hx([w for _, w in s.wlog[m:] if w >> 16 == 0x7E0E])), bad)
+        p.call(F.SETTINGS_PUT, F.setting("txcessbl=3"))
+        unkey()
+    C.cmd(s, "tx mode usb"); s.run_for(0.3)
+    m = len(s.wlog)
+    t = C.cmd(s, "tx key 2 tone"); ok(sctxs(s), "tone key %r" % t[-160:], bad)
+    ws = [w for _, w in s.wlog[m:]]; ik = next((i for i, w in enumerate(ws) if w >> 24 == 0 and w & 0x800000), -1)
+    ok([w for w in ws[:max(ik, 0)] if w >> 16 == 0x7E0E] == [0x7E0E0003], "USB test tone: 7E 0E %s (want 7E 0E 00 03)" % hx([w for w in ws if w >> 16 == 0x7E0E]), bad)
+    unkey()
+    ws, ik = key_seq("cw", "CW")
+    ok(not any(w >> 16 == 0x7E0E for w in ws), "CW key-up sends 7E 0E: %s" % hx(ws[:10]), bad)
+    unkey()
+    p.call(F.SETTINGS_PUT, F.setting("txcessb=0")); p.call(F.SETTINGS_PUT, F.setting("txcessbl=6"))
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
     return bad
 
@@ -1815,7 +1902,7 @@ def t_data_mode():
         p.call(F.PTT, struct.pack("<BBH", 0, 0, 0)); s.run_for(1.2)
         ok(not sctxs(s) and b.ifdsp.p.get(0x58, 0) == 0x58000000, "un-key: SCTXS %s word 58 %08x" % (sctxs(s), b.ifdsp.p.get(0x58, 0)), bad)
     # 20261218 USB-D: the operator's voice processing on (TX EQ on, gate on = default, 2100 Hz low pass) - none of it in a data mode
-    for kv in ("txeq=1,3,0,-3", "txgate=1", "txbw=2100"): ok(p.call(F.SETTINGS_PUT, F.setting(kv))[0] == F.OK, kv, bad)
+    for kv in ("txeq=1,3,0,-3", "txgate=1", "txbw=2100", "txcessb=1"): ok(p.call(F.SETTINGS_PUT, F.setting(kv))[0] == F.OK, kv, bad)   # (20261225: + CESSB, issue 12)
     def x7e(m0, op): return [w for _, w in s.wlog[m0:] if w >> 16 == op]
     for mode in (USBD, LSBD):
         b.pa.mic = 0.5
@@ -1823,16 +1910,17 @@ def t_data_mode():
         kw = key(mode, 2)
         ok(kw is not None and not kw & 0x02 and kw & 0x04, "mode %d: key word %s (want bit 1 clear, bit 2 set)" % (mode, kw and "%08x" % kw), bad)
         ok(b.ifdsp.p.get(0x58, 0) == 0x58320000, "mode %d: word 58 %08x, want 58320000" % (mode, b.ifdsp.p.get(0x58, 0)), bad)
-        w6, w7, w8 = x7e(m0, 0x7E06), x7e(m0, 0x7E07), x7e(m0, 0x7E08)
+        w6, w7, w8, w0e = x7e(m0, 0x7E06), x7e(m0, 0x7E07), x7e(m0, 0x7E08), x7e(m0, 0x7E0E)
+        ok(len(w0e) == 1 and not w0e[0] & 0x100, "mode %d: 7E 0E %s (want one, CESSB OFF: voice SSB only)" % (mode, hx(w0e)), bad)   # 20261225 (issue 12)
         ok(len(w6) == 1 and w6[0] & 0xFF == 0, "mode %d: 7E 06 %s (want one, bb 00 = no SSB low pass: the 100-2900 Hz band pass only)" % (mode, hx(w6)), bad)
         ok(len(w7) == 1 and not w7[0] & 1, "mode %d: 7E 07 %s (want one, the mic noise gate OFF)" % (mode, hx(w7)), bad)
         ok(len(w8) == 1 and not w8[0] & 0x8000, "mode %d: 7E 08 %s (want one, the TX equalizer OFF)" % (mode, hx(w8)), bad)
         m1 = len(s.wlog)
         ok(p.call(F.SETTINGS_PUT, F.setting("txbw=2400"))[0] == F.OK and p.call(F.SETTINGS_PUT, F.setting("txgate=1"))[0] == F.OK
-           and p.call(F.SETTINGS_PUT, F.setting("txeq=1,3,0,-3"))[0] == F.OK, "settings while keyed in a data mode", bad)
+           and p.call(F.SETTINGS_PUT, F.setting("txeq=1,3,0,-3"))[0] == F.OK and p.call(F.SETTINGS_PUT, F.setting("txcessbl=9"))[0] == F.OK, "settings while keyed in a data mode", bad)
         s.run_for(0.1)
         ws = [w for _, w in s.wlog[m1:] if w >> 24 == 0x7E]
-        ok(all((w >> 16 != 0x7E06 or not w & 0xFF) and (w >> 16 != 0x7E07 or not w & 1) and (w >> 16 != 0x7E08 or not w & 0x8000) for w in ws),
+        ok(all((w >> 16 != 0x7E06 or not w & 0xFF) and (w >> 16 != 0x7E07 or not w & 1) and (w >> 16 != 0x7E08 or not w & 0x8000) and (w >> 16 != 0x7E0E or not w & 0x100) for w in ws),
            "mode %d: a voice setting changed while keyed reached the IF-DSP: %s" % (mode, hx(ws)), bad)
         ok(p.call(F.SETTINGS_PUT, F.setting("txbw=2100"))[0] == F.OK, "txbw=2100 again", bad)
         unkey()
@@ -1844,6 +1932,7 @@ def t_data_mode():
     ok(kw is not None and kw & 0x02 and not kw & 0x04, "USB voice: key word %s (want bit 1 set, bit 2 clear)" % (kw and "%08x" % kw), bad)
     ok(x7e(m0, 0x7E06) == [0x7E068215] and x7e(m0, 0x7E07) == [0x7E072801] and len(x7e(m0, 0x7E08)) == 1 and x7e(m0, 0x7E08)[0] & 0x8000,
        "USB voice after USB-D: 7E 06 %s 7E 07 %s 7E 08 %s (want the operator's 2100 Hz low pass, gate on, EQ on)" % (hx(x7e(m0, 0x7E06)), hx(x7e(m0, 0x7E07)), hx(x7e(m0, 0x7E08))), bad)
+    ok(x7e(m0, 0x7E0E) == [0x7E0E0109], "USB voice after USB-D: 7E 0E %s (want 7E 0E 01 09: the operator's CESSB on, the level set while in USB-D)" % hx(x7e(m0, 0x7E0E)), bad)   # 20261225 (issue 12)
     ok(b.ifdsp.p.get(0x58, 0) == 0x58000040, "USB voice: word 58 %08x, want 58000040" % b.ifdsp.p.get(0x58, 0), bad)
     unkey()
     ok(p.call(F.PTT, struct.pack("<BBH", 1, 5, 500))[0] == F.EINVAL, "PTT rsv 5 not EINVAL", bad)   # (20261216v06: 3 = O705_PTT_SRC_BT is valid; 20261218v29: 4 = O705_PTT_SRC_SEND is valid)
