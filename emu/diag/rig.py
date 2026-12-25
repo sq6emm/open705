@@ -366,7 +366,7 @@ class DMachine(Machine):
         save = [uc.reg_read(r) for r in regs]; pc = self.pc
         ret = 0x209E0000
         uc.mem_write(ret, struct.pack("<I", 0xEAFFFFFE))          # b .  (ARM: the return address is even)
-        addr = fn if isinstance(fn, int) else self.syms[fn]
+        addr = fn if isinstance(fn, int) else self.syms[fn] | (1 if fn in getattr(self, "thumb", ()) else 0)   # (20261225: a Thumb-2 function by name)
         uc.reg_write(UC_ARM_REG_CPSR, (save[15] & ~0x0600FC20) | (0x20 if addr & 1 else 0))     # T and IT bits: the callee's
         for i, a in enumerate(args): uc.reg_write(UC_ARM_REG_R0 + i, a & 0xFFFFFFFF)
         uc.reg_write(UC_ARM_REG_LR, ret)
@@ -430,6 +430,8 @@ class Session:
         msyms = dict(self.syms)
         if ostm_time: msyms.pop("ccnt_ret")         # no time hook: the firmware's own OSTM1 time base is what runs (time moves per chunk)
         m = self.m = DMachine(bytes(flash), self.card, msyms, usb=False, unmapped=unmapped, pwrk=pwrk or (lambda t: 1), ui=False)
+        tp = os.path.join(BUILD, "fw.thumb")                  # 20261225: the product image's Thumb-2 functions (main/firmware/Makefile: readelf, odd st_value)
+        m.thumb = set(open(tp).read().split()) if os.path.exists(tp) else set()   # (nm's fw.sym has their even address: call() sets the T bit for these)
         m.usb = usbmodel.attach(m)
         m.phase = "diag"
         b = self.board = DBoard(sub_dead=sub_dead, frqcr=frqcr)

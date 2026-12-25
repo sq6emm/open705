@@ -90,7 +90,11 @@ $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common
 # 20261224v02: the online update (rtcore/ota.c) in Thumb-2: about 30 % less code than ARM for the same C, so the merged CI-V + OTA image
 # stays under the 90 % IMAGE guard of sizecheck. ota.c runs only in the main loop (no IRQ, no VFP, no asm); calls between ARM and Thumb
 # code interwork (BL/BLX, ARMv7). The rest of the firmware stays -marm.
-$(B)/ota.o: rtcore/ota.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
+# 20261225 (issue #8, FM / repeaters / memories): the same for the CI-V engine, the VFO pair, the FM tones / PMR screen and the new
+# files of the FM features (rtcore/memch.c the memory channels, app/fmrep.c MENU > Receiver > FM / repeater / memories): main-loop
+# code only, plain C, no VFP. THUMB = their objects; menu.c (MENU) too: it frees the room the new features take.
+THUMB := $(B)/ota.o $(B)/civ.o $(B)/vfo.o $(B)/pmr.o $(B)/memch.o $(B)/fmrep.o $(B)/menu.o   # (menu.c: the MENU lists, the largest UI file; no VFP, no asm)
+$(THUMB): $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
 	@mkdir -p $(B)
 	@echo CC $< "(thumb)"; $(CROSS)gcc $(CFLAGS) -mthumb -c $< -o $@
 $(B)/start.o: start.S
@@ -102,6 +106,7 @@ $(B)/fw.bin: $(B)/fw.elf
 	$(CROSS)objcopy -O binary $< $@
 	$(CROSS)size $<
 	$(CROSS)nm -n $< > $(B)/fw.sym
+	$(CROSS)readelf -sW $< | awk '$$4 == "FUNC" && $$2 ~ /[13579bdf]$$/ { print $$8 }' | sort -u > $(B)/fw.thumb   # 20261225: the Thumb-2 functions (odd st_value; the emulator's call() needs the T bit)
 clean:
 	rm -rf $(B)
 .PHONY: all boundary clean
