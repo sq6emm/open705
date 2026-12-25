@@ -20,9 +20,9 @@ import test_m_ifdsp as ti
 
 TONE_DSP = True                                             # 20261219: the IF-DSP of the TX pair has the receive tone module (7E 0B)? 27A: yes
                                                             # (20261220 unified merge; False with 25U, 20261219 v58..v63: the tone tests then checked the refusal)
-TXB = os.environ.get("FW_TX_BUILD", "1") == "1"             # M2: a TX_BUILD=1 image has the transmit pair OWN22AT + 27C (20261225v31, the recorder; 27A 20261219v12; 25W v07..v11; OWN19T + 25U until 20261218v48, OWN18T until 20261218v31) built in (23S until v19, 23Q until v18)
+TXB = os.environ.get("FW_TX_BUILD", "1") == "1"             # M2: a TX_BUILD=1 image has the transmit pair OWN22AT + 27E (20261225v50, CESSB; 27C 20261225v31, the recorder; 27A 20261219v12; 25W v07..v11; OWN19T + 25U until 20261218v48, OWN18T until 20261218v31) built in (23S until v19, 23Q until v18)
 OWN18 = open(os.path.join(ROOT, "main", "firmware", "images", "OWN22AT.RBF" if TXB else "OWN18.RBF"), "rb").read()
-LDR24B = open(os.path.join(ROOT, "main", "firmware", "images", "O705RX27C.LDR" if TXB else "O705RX24D.LDR"), "rb").read()
+LDR24B = open(os.path.join(ROOT, "main", "firmware", "images", "O705RX27E.LDR" if TXB else "O705RX24D.LDR"), "rb").read()
 
 
 def setup_rx(stations=((7075000, -73.0),), sub="open2", after=None):

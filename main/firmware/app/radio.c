@@ -536,6 +536,14 @@ int rad_mic_slot(const char *v)
 }
 int rad_tx_bw = 2400;                       /* v20: SSB TX audio upper edge (owner decision 2026-12-14: 2.1 - 2.4 kHz), MENU > TX bandwidth, stored as "ssbbw" */
 void rad_tx_ssbbw(int hz) { rad_tx_bw = hz == 2100 ? 2100 : 2400; setting_put("txbw=%d", rad_tx_bw); }
+/* 20261225 (issue 12): MENU > Receiver > CESSB / CESSB level (IF-DSP 27E 7E 0E: Controlled Envelope SSB, voice USB / LSB only), stored as "cessb" /
+ * "cessblvl"; the RT-core's RAM settings txcessb / txcessbl. Off by default, can be switched on; level 1..12 dB, default 6 */
+int rad_cessb, rad_cessb_lvl = 6;
+void rad_tx_cessb(int on, int lvl)
+{
+    rad_cessb = on != 0; rad_cessb_lvl = lvl < 1 ? 1 : lvl > 12 ? 12 : lvl;
+    setting_put("txcessbl=%d", rad_cessb_lvl); setting_put("txcessb=%d", rad_cessb);
+}
 /* v21: MENU > Equalizer (IF-DSP 23W): TX EQ (7E 08), RX EQ (7E 09), mic noise gate (7E 07). Stored as eqtx / eqtxl / eqtxm / eqtxh,
  * eqrx / eqrxl / eqrxm / eqrxh, micgate (application keys); the RT-core's RAM settings are txeq / rxeq "on,L,M,H" and txgate */
 int rad_eq_on[2], rad_eq[2][3], rad_gate = 1;

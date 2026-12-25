@@ -1,5 +1,31 @@
 > **2026-12-17 restructure:** the sources moved into one directory per chip; paths in the history below are the old ones. Old -> new: `boot/` -> `main/bootloader/start/`, `svc/` -> `main/bootloader/core/`, `fw/` -> `main/firmware/`, `diag/` -> `main/diag/`, `inst/` -> `main/installer/`, `drv/` -> `main/drivers/`, `digi/` -> `main/digi/`, `probes/` -> `main/probes/`, `fonts/` -> `main/fonts/`, `subcpu/` -> `sub/`, `ifdsp/` -> `dsp/`, root scripts (`build*.sh`, `test_all.sh`, `run_tests.sh`, `run_qemu.sh`, `dk.sh`) -> `scripts/`; `fpga/`, `emu/`, `tools/` stay.
 
+# fw 20261225v50: CESSB, Controlled Envelope SSB - GitHub issue 12 (branch cessb, 2026-12-25, emulator / model only, not on the radio)
+
+- **Request** (BG7JAF, issue 12): more mean talk power at the same PEP for a QRP radio, by shaping the complex envelope after the SSB
+  modulator instead of the -4 dB peak limiter alone. Off by default, can be switched on: MENU > Receiver > CESSB / CESSB level (1..12 dB,
+  default 6), right after TX bandwidth; stored as `cessb` / `cessblvl` (codes Ce / Cd); RT-core keys `txcessb` / `txcessbl`; console
+  `tx cessb on|off|<1..12>`; `tx status` line with the IF-DSP words E7F (gain now), E80 (lowest since the key), E81 (state).
+- **IF-DSP 27E** (dsp_trxconv, the product image; 27F = the dsp_trx twin), `dsp/src/cessb.inc`: 7E 0E mm dd; a 136-frame (2.83 ms)
+  look-ahead gain on the Hilbert modulator's I / Q, blocks of 8 frames, erosion over 16 points + 16 Hann taps (gen_tx_tables.py TXCSH),
+  |z| <= 0.9999 x the SSB ceiling by construction (tx_alc stays as the backstop and never acts: E5F 1.0); the 23S limiter's SSB target is
+  raised by the level while it runs (slewed 10 ms). Voice USB / LSB with the mic mix and the voice word 00 only (never USB-D / LSB-D,
+  7E 02 01 / 02 / 03, CW, AM, FM, RTTY, DV, TUNE). On / off from the next key, the level at once. The call sites replace one
+  instruction each (tz_alc, tr_cta, tc_ext, ap_init, board.inc dm45): every routine of 27C keeps its address. CESSB off: DFX_TXIF of
+  27C bit for bit (txcheck `cessb` against the delivered O705RX27C.LDR). Speaker slack SPK_PRE 3 -> 4 at every key (cosim txpoll 60 %
+  stalls ran SPORT2 B dry once with the longer boot stream; 27C plus 400 words of boot padding does the same).
+- **Model results** (dsp/tools/txcheck.py group `cessb`, check.sh step 12; hts1a speech of codec2 at -20 dBFS RMS, mic gain 25 %): mean
+  power at the same ceiling +2.9 / +5.3 / +6.9 / +8.2 dB at levels 3 / 6 / 9 / 12 dB, peak-to-average 12.2 -> 8.5 dB at 6 dB; max |z|
+  0.26443 against the ceiling 0.26446 (x full drive) under two-tone, speech bursts, a whistle +10 dB, the key-up transient and noise
+  bursts; speech beyond +3 kHz -79.6 dB re in band (default chain -89.2), worst 2048-frame window beyond +-3 kHz -73.2 dBc (-77.4),
+  opposite side band -63.1 dB (-66.8); a steady tone: no gain limit cycle (envelope ripple = the default chain's). Budget: +~80
+  instructions a frame, worst transmit case 2278 of 2500 (LSB over-driven, CESSB 12 dB, 48 kHz TX panorama).
+- **Product**: transmit pair OWN22AT + 27E (DSP_T_CRC 8710a103, 134992 B: MANIFEST, images.S, images.c); the application's command
+  queue 112 -> 120 (the two new keys asked for at start left it one short: the operating state request was dropped - fw-state restore,
+  fw-ui home); the `tx` console buffer 3200 -> 3600 (the CESSB line).
+- **Radio**: NOT installed, NOT measured. The owner's procedure first (50 W 30 dB pad -> Siglent at minimum power: two-tone and recorded
+  speech, peak vs average, the mask against CESSB off at the same PEP; then 5 W battery vs 10 W DC; then on air with a second station).
+
 # fw 20261224v01: the online update from GitHub Releases (branch ota-releases, 2026-12-24, emulator only, not on the radio)
 
 - **Owner 2026-12-24:** "Repo git już jest otwarte, dorób aktualizacje ota na bazie releases żeby dało się wybrać z listy która

@@ -527,7 +527,7 @@ the same line, else as it is):
 2. **Defaults are not stored** (`DEF_TABLE`): a line `key=value` whose value is the built-in default of the application
    (`bl=60`, `theme=day`, `step=100`, `xvtr1=v2,XVTR1,0,0,0,0,0`, ...) is left out; a missing key is the default (menu.c
    `set_load_key`: "key= = not stored: the default stays"). Only keys whose load is a plain application variable are in the table, not the
-   ones that call into the RT-core on load (`cw*`, `eq*`, `ssbbw`, `micgate`, `pmrtx`, `dialdiv`, `widespan`: stored as before, only the key is
+   ones that call into the RT-core on load (`cw*`, `eq*`, `ssbbw`, `cessb` = `Ce`, `cessblvl` = `Cd` (20261225, issue 12), `micgate`, `pmrtx`, `dialdiv`, `widespan`: stored as before, only the key is
    short), and not the module keys (`wlan*`, `bt*`, `mycall`, ...). MENU "Keep settings" still puts every managed key; the store drops the
    defaults again and writes nothing when the stored text would not change.
 3. **Registers**: `rstate` / `rstk<N>` registers `<hz>,<mode>,<fil>` = `<hz><mode letter><fil>` (`7074000,usbd,1` = `7074000D1`; letters

@@ -366,11 +366,11 @@ def t_mem_menu():
 
 @test
 def t_menu_ui():
-    """MENU > Receiver: its last row (38th, page 8) "FM / repeater / memories" opens the group (G_FMR = 19; rows Duplex, Offset now (kHz),
+    """MENU > Receiver: its last row (40th, page 8; 38th until the CESSB rows, 20261225 issue 12) "FM / repeater / memories" opens the group (G_FMR = 19; rows Duplex, Offset now (kHz),
     Reverse ...); EXIT from it = MENU > Receiver (group 2)"""
     import uirig as U
     s = U.session(); bad = []
-    U.open_menu_item(s, 2, 37)
+    U.open_menu_item(s, 2, 39)
     rs = U.rows(s)
     ok(s.u32("set_grp") == 19 and any(r.startswith("Duplex") for r in rs) and any("Offset now" in r for r in rs), "FM group: %d rows %s" % (s.u32("set_grp"), rs), bad)
     U.key(s, U.K_EXIT)

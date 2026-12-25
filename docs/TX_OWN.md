@@ -835,3 +835,50 @@ keyed in that group; 0..255 (ICOM's adjust value 00..FF). `tx idle <1..10 s>`: T
 down), the mean drain current from 300 ms after the key is logged at the un-key ("tx: idle: Id N mA ...", also `tx idle`); Id >= 1.5 A
 in idle un-keys. The bias is DC: the idling current at a given FIDV / DIDV does not depend on the carrier frequency (the same Q945 / Q931
 serve 50 and 70 MHz) - an equal idling current at 70 MHz means the 50M values. Test fw-tx/idle_bias.
+
+## 12. 20261225v50 (GitHub issue 12): IF-DSP 27E - CESSB, Controlled Envelope SSB
+
+Off by default, can be switched on: MENU > Receiver > CESSB (stored as `cessb`) and CESSB level (`cessblvl`, 1..12 dB, default 6),
+right after TX bandwidth; the RT-core's `txcessb` / `txcessbl` (RAM), console `tx cessb on|off|<1..12>`. Voice USB / LSB with the
+microphone only.
+
+### 12.1 Why (BG7JAF's request, issue 12)
+
+The IC-705 is a QRP radio (10 W on DC, 5 W on the battery); on SSB, readability is set by the MEAN talk power, the PA by the PEP. The
+default chain reaches clean SSB by leaving headroom unused: the 23S peak limiter (`tr_cta`) holds the audio peaks 4 dB under the SSB
+ceiling so that the after-modulator limiter `tx_alc` never acts (E5F 1.0); the speech compressor (word 40) is off in every mode. CESSB
+gets the headroom back without clipping: the complex envelope after the Hilbert modulator is shaped by a smooth, look-ahead gain.
+
+### 12.2 IF-DSP 27E (dsp/src/cessb.inc; tx.inc, board.inc, apath.inc one instruction each; gen_tx_tables.py TXCSH; radio file O705RX27E, crc32 8710a103, 134992 B)
+
+- The stage sits between the Hilbert pair and `tx_alc` (dsp/CONTRACT.md 7.3): a 136-frame (2.83 ms) look-ahead delay on I and Q; per
+  block of 8 frames the bound C / max |z| (C = 0.9999 x the SSB ceiling 0.37733); an erosion over 16 block points (2.67 ms) and a 16-tap
+  Hann smoothing of it; the gain ramps linearly between the points. The bound holds at every sample by construction (every term of a gain
+  point is at most the bound of both blocks next to it): no overshoot, no clipping, and no feedback loop (a steady tone gets a constant
+  gain). `tx_alc` stays behind it as the last-resort backstop and never acts with CESSB (E5F 1.0 in every stress case).
+- While CESSB runs, the 23S limiter's SSB target is raised by the level (6 dB: +2 dB over the ceiling instead of -4 dB under it), slewed
+  over 10 ms; the word-22 band pass and the 23U 2.1 / 2.4 kHz low pass stay ahead of the Hilbert pair, so the occupied bandwidth stays the
+  TX bandwidth's.
+- Never in USB-D / LSB-D (the DSP also checks word 00 bit 1 = the voice word), CW, AM, FM, RTTY, DV, TUNE, `7E 02 01 / 02 / 03` (the
+  stream, the IQ source, the test tones). With CESSB off the output is that of 27C bit for bit.
+- `7E 0E mm dd` while transmitting: the level at once (slewed), on / off from the next key (no jump of the delayed signal within an over).
+- Readbacks E000007F (gain now), E0000080 (the lowest gain since the key), E0000081 (80000000 | running << 9 | on << 8 | level).
+- Every key (CESSB or not): 4 zero frames in the speaker ring instead of 3 (25K SPK_PRE): the 60 % stall case of `cosim txpoll` ran
+  SPORT2 B dry once with the longer boot stream (27C with 400 words of padding does the same), and with FS_BOTH that frame of DFX_TXIF
+  went out as 0. +20.8 us of speaker latency while transmitting; DFX_TXIF unchanged.
+- Model results (dsp/tools/txcheck.py group `cessb`, hts1a speech at -20 dBFS RMS, mic gain 25 %): +5.3 dB mean power at the same PEP
+  ceiling at the default level (+2.9 / +6.9 / +8.2 dB at 3 / 9 / 12 dB), the peak-to-average ratio 12.2 -> 8.5 dB; max |z| 0.26443 against
+  the ceiling 0.26446 (x full drive) under every stress stimulus; speech beyond +3 kHz -79.6 dB re in band (default chain -89.2 dB), worst
+  2048-frame window beyond +-3 kHz -73.2 dBc (-77.4 dBc), opposite side band -63.1 dB (-66.8 dB); at 12 dB -74.1 / -67.5 / -55.2 dB.
+
+### 12.3 Product 20261225v50
+
+- Every voice key-up sends `7E 0E mm dd` after `7E 08` (sequence: 7E 02 00 00, 7E 06, 7E 07, 7E 08, 7E 0E, word 22, word 01, the key
+  words, word 58); bit 0 only in USB / LSB with the microphone (AM / FM, the data modes, the test tone and the CPU's transmit stream: bit 0
+  clear). A change while keyed is sent at once. CW / TUNE send no 7E 0E.
+- `tx status`: "CESSB ON, level 6 dB (txcessb / txcessbl; 7E 0E 01 06, voice USB / LSB only); IF-DSP RUNNING this key, on, 6 dB (E81):
+  gain now -x.xx dB (E7F), max reduction -y.yy dB since the key (E80)" (read on demand, not in the keyed monitor batch).
+- The transmit pair is OWN22AT + 27E (rtcore/tx.c DSP_T_CRC 8710a103, rtcore/images.c, images.S, MANIFEST).
+- Radio verification (the owner's procedure, NOT done yet): first into the 50 W 30 dB pad and the Siglent at minimum power with
+  `tx enable` on - two-tone and recorded speech, peak against average, the spectrum mask against CESSB off at the same PEP; then the
+  talk-power gain at 5 W battery and 10 W DC; only then a supervised on-air comparison.

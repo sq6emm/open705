@@ -380,7 +380,7 @@ static void run(char *l)
     else if (streq(l, "dsp")) c_dsp(a);
     else if (streq(l, "panel") && (streq(a, "off") || streq(a, "on"))) { panel_off = streq(a, "off"); say("panel: key / touch / supply polling %s", panel_off ? "OFF (POWER key and knobs only)" : "on"); }
     else if (streq(l, "tx")) {                                    /* v13: the transmit client (tx.c tx_console: through the API path, every check / interlock) */
-        static char d[3200]; char *s0 = d;                        /* (v17: 2400, the mic monitor's split line; v22: 3200, the 23Y blank line) */
+        static char d[3600]; char *s0 = d;                        /* (v17: 2400, the mic monitor's split line; v22: 3200, the 23Y blank line; 20261225 (issue 12): 3600, the CESSB line) */
         tx_console(a, d, sizeof d);
         for (char *q = d; ; q++) if (*q == '\n' || !*q) { char c = *q; *q = 0; if (*s0) say("%s", s0); if (!c) break; s0 = q + 1; }
     }
