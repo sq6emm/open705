@@ -155,6 +155,17 @@ Response opcode = command opcode & 0x7FFF. All values little-endian except socke
 | 082E / 082F, 182C / 182D | AP events | | station added / removed {Mac[6]}, DHCP leased / released {ip, Mac[6]} |
 | 0063, 000C | events | | dummy (TxPoolCnt only); device abort (driver marks the module failed) |
 
+Two transport rules from TI's host driver (CC3100 driver as vendored by MicroPython v1.8, drivers/cc3100/src/driver.c and
+inc/socket.h, read 2026-12-24), both broken before fw 20261224v04 and seen on the radio as `-30003` at the first socket after
+a join, then no command answered until the module was given up (`-30007`):
+- **Alignment tail**: the module sends whole 32-bit words. If the sync word starts `s` bytes after a word boundary
+  (s = 1..3, the module was not ready at once), the host clocks `4 - s` more bytes after the payload
+  (`_SlDrvRxHdrRead` returns them as `*pAlignSize`). Left behind, they come out at the next CNYS, which the module then misses.
+- **Socket byte**: bits 0..3 are the socket index, bits 4..7 may be set (`BSD_SOCKET_ID_MASK 0x0F`, "Index using the
+  LBS 4 bits"). The driver keeps the whole byte as the handle and sends it back in commands; its own table and the events
+  are matched by `sd & 0x0F`.
+The emulator model has both (`sync_noise` of 1..3 bytes now ends with the tail; `sd_hi`); tests `m_wlan/robust`, `fw-time ntp_nwp`.
+
 Sequences:
 - **start**: power-up, wait WI_IRQ (1.5 s), read until InitComplete, version, MAC.
 - **stop**: sl_Stop, wait for 0073 (1 s, optional), nHIB + nRESET low, 200 ms, supply off, pins inputs.
@@ -259,7 +270,8 @@ puts it back. A flash file with stored profiles and connection policy AUTO makes
 |---|---|---|
 | pins, RSPI1 set-up, power sequence | stock FUN_20251824, FUN_2024ee5c, FUN_2024eec8; SM p.85/87 (HW_INVENTORY) | high for values; the driver's 8-byte bursts and SPBFDR polling are new (stock: DMA) |
 | sync words, header, descriptor layouts, opcodes, event layouts | QEMU `cc3120.c`, which was written against the stock firmware's own SimpleLink driver (0x2024e000.., command table 0x2033d954) and runs it; TI's published SimpleLink host-driver interface from memory | high for what QEMU exercises with stock; medium for commands stock does not use the same way (Recv with a pending-forever model, WlanConnect without profiles) |
-| sync-word tolerance (bit mask, sequence number, repeat), TxPoolCnt flow control, InitComplete status values, GetNetworkList "try again" | TI host driver behaviour, from memory, not re-checked against a source in this tree | medium |
+| sync-word tolerance (bit mask, sequence number, repeat), alignment tail, socket byte mask | TI host driver (CC3100 driver.c / socket.h as vendored by MicroPython v1.8), read 2026-12-24; this driver accepts any sequence number where TI requires its own TxSeqNum | high |
+| TxPoolCnt flow control, InitComplete status values, GetNetworkList "try again" | TI host driver behaviour, from memory, not re-checked against a source in this tree | medium |
 | AP parameter ids and order | stock FUN_2024f34c / FUN_2024f0dc | high for ids 0, 3, 4, 6, 7; stock also sets 0x1A, 0x13 (max stations 1), TX power, its own AP address and DHCP pool, which this driver leaves at the module's values |
 | HTTP, console service | own design | tested in emulation only |
 

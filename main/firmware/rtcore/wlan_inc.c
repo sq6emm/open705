@@ -208,7 +208,7 @@ int wli_down_step(void)                                     /* 1 = the module is
     int r = 0, k = 0;
     switch (pw_st) {
     case PW_DSTOP:
-        while (k++ < 8 && wl.up && irq_level()) { in_drv = 1; r = wl_read(); in_drv = 0; if (r) break; }
+        while (k++ < 8 && wl.up && msg_waiting()) { in_drv = 1; r = wl_read(); in_drv = 0; if (r) break; }
         if ((!exp_op && stop_seen) || r || wl.fatal || ms_now() - pw_t >= PD_STOP_MS) {
             log_printf("wlan: sl_Stop: %s, status %d, stopped event %s after %u ms", r ? "transport error" : exp_op ? "no response" : "answered",
                        !exp_op && !r ? (int)st16(pd_rs) : 0, stop_seen ? "seen" : "NOT seen", (unsigned)(ms_now() - pd_t0));
@@ -245,7 +245,7 @@ int wli_pump(int max)
     int n = 0, r;
     if (in_drv || pw_st != PW_UP) return 0;
     if (power_check()) { pw_st = PW_OFF; return WL_E_DEVICE; }
-    while (n < max && wl.up && irq_level()) {
+    while (n < max && wl.up && msg_waiting()) {
         in_drv = 1; r = wl_read(); in_drv = 0;
         if (r) return r;
         n++;
@@ -496,7 +496,7 @@ static int x_connect_poll(int sd)
     struct wsock *k = sk_live(sd, &e);
     if (!k) return e;
     if (!k->conn_done) {
-        if (irq_level() && (e = wl_read()) < 0) return e;  /* (one message at most: the event may be the one waiting) */
+        if (msg_waiting() && (e = wl_read()) < 0) return e;  /* (one message at most: the event may be the one waiting) */
         if (!k->conn_done) return WLI_AGAIN;
     }
     return k->conn_status;                              /* 0 = connected, < 0 = the module's error (-111 refused, ...) */
@@ -546,9 +546,7 @@ static int x_tls_step(struct wli_tls *t)
         r = wl_basic(0x9401, d, 4, rs, 4);                      /* sl_Socket {Domain AF_INET, Type STREAM, Protocol SL_SEC_SOCKET} */
         if (r < 0) return r;
         t->sd = rs[2];
-        if (t->sd >= WL_NSOCK || socks[t->sd].used) return WL_E_SYNC;
-        memset(&socks[t->sd], 0, sizeof socks[t->sd]);
-        socks[t->sd].used = 1; socks[t->sd].type = WL_TCP;
+        if (!sk_new(t->sd, WL_TCP)) { struct wsock *o = &socks[SK_IX(t->sd)]; uint8_t s[4] = { o->used, o->dead, o->sdb, o->type }; tp_log("TLS socket byte not taken: index in use (answer; slot used, dead, byte, type)", t->sd, rs, 4, s, 4); return WL_E_SYNC; }
         t->st = 1; t->no_store = 0; t->opt = 0;
         return WLI_AGAIN;
     }

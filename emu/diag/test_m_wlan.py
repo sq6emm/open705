@@ -384,6 +384,24 @@ def t_robust():
     up(s)
     t = s.cmd("wlan tcp 192.168.1.1 7 abc"); ok("received 5 bytes: abc" in t, "sync variants: %r" % t, bad)
     w.sync_seq = False; w.sync_noise = b""; w.double_sync = False; w.close_event = True
+    # 20261224 (radio: -30003 after the first lookup, then no command answered): the sync word 1..3 bytes off a word boundary - the
+    # rest of the message's last word must be clocked out (TI _SlDrvRxHdrRead *pAlignSize); two exchanges each, so a tail left
+    # behind would break the second one
+    for k in (1, 2, 3):
+        w.sync_noise = b"\xff" * k
+        for i in (1, 2):
+            t = s.cmd("wlan tcp 192.168.1.1 7 abc"); ok("received 5 bytes: abc" in t, "sync %d byte(s) off a word, exchange %d: %r" % (k, i, t), bad)
+    w.sync_noise = b""
+    # 20261225 (radio, fw v05 log): the sync word with its sequence number many times before the header
+    w.sync_seq = True; w.sync_repeat = 12
+    for i in (1, 2):
+        t = s.cmd("wlan tcp 192.168.1.1 7 abc"); ok("received 5 bytes: abc" in t, "sync word 12 times, exchange %d: %r" % (i, t), bad)
+    w.sync_seq = False; w.sync_repeat = 0
+    # bits 4..7 of the socket byte set by the NWP: the socket is bits 0..3 (TI BSD_SOCKET_ID_MASK)
+    w.sd_hi = 0x10
+    for i in (1, 2):
+        t = s.cmd("wlan tcp 192.168.1.1 7 abc"); ok("received 5 bytes: abc" in t, "socket byte with bits 4..7 set, exchange %d: %r" % (i, t), bad)
+    w.sd_hi = 0
     # TxPoolCnt at the limit: the send must not go out; it is refused after the wait
     w.txpool = 1
     s.cmd("wlan status")

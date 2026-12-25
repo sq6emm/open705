@@ -256,13 +256,14 @@ def t_gps_nofix():
     return dict(passed=not bad, bad=bad, timegps=g, base=base(s))
 
 
-def ntp_session(mode="good", offset=0.0):
+def ntp_session(mode="good", offset=0.0, nwp=None):
     import test_fw_wlan as W
     import ntp_srv
     box = {}
     def model(w):
         w.passphrase = W.FIX_PASS
         w.hosts["pool.ntp.org"] = "192.168.1.1"
+        if nwp: nwp(w)                                      # (real-NWP variants of the module model, from power-up on)
         box["w"] = w
     s = W.rx_session(W.profile(), model=model)
     srv = ntp_srv.NtpServer(s.w, s.board, base=1797566400.0, offset=offset)
@@ -313,6 +314,55 @@ def t_ntp_bad():
         res[mode] = dict(requests=len(srv.reqs), timentp=g, log=logl(s, "ntp:")[-1:])
         clean(s, bad)
     return dict(passed=not bad, bad=bad, **res)
+
+
+@test
+def t_ntp_nwp():
+    """20261224, the radio on a real NWP (-30003 "WI_IRQ high but no valid message" after the first lookup, then no lookup sent and
+    the module given up): the sync word 1 or 3 bytes off a word boundary, socket bytes with bits 4..7 set (TI driver.c / socket.h
+    BSD_SOCKET_ID_MASK) - NTP still becomes the source, no transport error, the module never given up"""
+    res = {}; bad = []
+    variants = (("sync 1 byte off", lambda w: setattr(w, "sync_noise", b"\xff")),
+                ("sync 3 bytes off", lambda w: setattr(w, "sync_noise", b"\xff\xff\xff")),
+                ("socket bits 4..7", lambda w: setattr(w, "sd_hi", 0x10)),
+                ("sync word 12 times with sequence numbers (radio 2026-12-25 v05 log)", lambda w: (setattr(w, "sync_seq", True), setattr(w, "sync_repeat", 12))),
+                ("WI_IRQ up 3 ms after each message (radio 2026-12-25 v06 log)", lambda w: setattr(w, "irq_lag", 0.003)))
+    for name, nwp in variants:
+        s, srv, W = ntp_session(offset=4620.0, nwp=nwp)
+        up = W.wait_up(s)
+        ok(up, "%s: WLAN not UP" % name, bad)
+        got = run_until(s, lambda: base(s)["src"] == UTC_NTP, 10.0)
+        s.run_for(20.0)                                     # (a second request: ntpsync, the lookups after it)
+        lg = logl(s, "ntp:", "wlan:")
+        ok(got, "%s: NTP not the source 10 s after UP: %s" % (name, lg[-6:]), bad)
+        ok(not [l for l in lg if "no valid message" in l or "fatal" in l or "not sent" in l], "%s: %s" % (name, [l for l in lg if "ntp:" in l or "fatal" in l][-4:]), bad)
+        ok(not s.w.errors, "%s: module protocol errors %s" % (name, s.w.errors[:3]), bad)
+        res[name] = dict(src_ntp=got, requests=len(srv.reqs), log=lg[-2:])
+        clean(s, bad)
+    return dict(passed=not bad, bad=bad, **res)
+
+
+@test
+def t_ntp_log():
+    """20261224 (owner: the radio's -30003 said nothing of what came from the module): a module error is logged with the check that
+    failed and the bytes received - here sl_Socket answers a socket byte this side still uses (the listening socket): refused, one
+    line with the answer and the slot, NTP fails cleanly and works once the module answers right"""
+    s, srv, W = ntp_session(offset=4620.0)
+    bad = []
+    up = W.wait_up(s)
+    ok(up, "WLAN not UP", bad)
+    s.w.sock_lie = 0                                        # (index 0: the TCP port's listening socket)
+    s.run_for(6.0)
+    lg = logl(s, "wlan: transport error", "ntp:")
+    tl = [l for l in lg if "transport error" in l]
+    ok(tl and "socket byte not taken" in tl[0] and "got [00 00 00 00] [01 00 00 01]" in tl[0], "log %r" % lg[-4:], bad)
+    ok(base(s)["src"] != UTC_NTP, "NTP the source with a refused socket", bad)
+    s.w.sock_lie = None
+    got = run_until(s, lambda: base(s)["src"] == UTC_NTP, 20.0)    # (the next try 15 s after the failure)
+    ok(got, "NTP not the source after the module answered right: %s" % logl(s, "ntp:")[-3:], bad)
+    W.stall_ok(s, bad)
+    clean(s, bad)
+    return dict(passed=not bad, bad=bad, log=tl[:1])
 
 
 def f2u(x): return struct.unpack("<I", struct.pack("<f", x))[0]

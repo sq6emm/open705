@@ -46,6 +46,11 @@ class Cc3120:
         self.b, self.present = board, present
         self.running, self.booted, self.boot_due = False, False, None
         self.nreset_seen = False
+        # 20261225 (radio, fw v06 log: 477 messages read, then "no sync word in 1024 bytes after CNYS ... got [70 69 2e 67 70 69 2e 67 ..]"):
+        # a real NWP keeps HOST_INTR high for a while after a message has been clocked out; a CNYS then finds no message (the NWP
+        # repeats its last word) and confuses it. TI reads on the rising edge only. irq_lag = seconds WI_IRQ stays high after a
+        # message; a CNYS with nothing queued is a protocol error (spurious_cnys) the host must never cause.
+        self.irq_lag, self.irq_gap, self.irq_hold_until, self.spurious_cnys = 0.0, 0.0005, 0.0, 0
         self._flush()
 
     def _flush(self):
@@ -84,6 +89,12 @@ class Cc3120:
         if (port, bit) != (2, 5):
             return None
         self.poll()
+        if self.running and self.irq_lag:  # (a real NWP, 20261225: up while a message is clocked out and irq_lag after it, then down
+            t = self.b.t()                 #  for irq_gap before the next one - an edge per message, as TI's host driver expects)
+            if self.cur is not None or t < self.irq_hold_until:
+                return 1
+            if t < self.irq_hold_until + self.irq_gap:
+                return 0
         return 1 if self.running and self.cur is None and self.outq else 0
 
     def select(self):
@@ -101,6 +112,8 @@ class Cc3120:
             self.pos += 1
             if self.pos >= len(self.cur):
                 self.cur = None
+                if self.irq_lag:
+                    self.irq_hold_until = self.b.t() + self.irq_lag
             return miso
         self.win = self.win[1:] + bytes((mosi,))
         if self.state == 1:             # opcode + length
@@ -122,6 +135,10 @@ class Cc3120:
         elif bytes(self.win[4:]) == CNYS:
             if self.outq:
                 self.cur, self.pos = self.outq.pop(0), 0
+            else:
+                self.spurious_cnys += 1     # (a real NWP: no message, it repeats its last word and is confused afterwards)
+                if hasattr(self, '_err'):
+                    self._err('CNYS with no message queued (WI_IRQ read as a message after the last one)')
             self.win = bytearray(8)
         return 0xFF
 

@@ -129,10 +129,25 @@ struct wsock {
     int16_t conn_status, acc_sd, tx_err; int rx_err;
     uint16_t rx_len, rx_pos, acc_port, from_port;
     uint32_t acc_ip, from_ip;
+    uint8_t sdb;                        /* 20261224: the socket byte the module gave (the handle; it goes back in every command) */
     uint8_t rx[WL_RXMAX];
 };
+/* 20261224 (radio: -30003 at the first socket): the module's socket byte is an index in bits 0..3 and more in bits 4..7 - TI's host
+ * driver keeps the whole byte as the descriptor, sends it back in every command and finds its own state by sd & BSD_SOCKET_ID_MASK
+ * (0x0F; socket.h, driver.c _SlDrvMsgRead / _SlFindAndSetActiveObj). Here the same: socks[] by the index, the byte kept in sdb;
+ * a handle is believed only with the byte it was given as, an event is matched by the index (as TI). */
+#define SK_IX(b) ((b) & (WL_NSOCK - 1))
 static struct wsock socks[WL_NSOCK];
-static struct wsock *sk_get(int sd) { return sd >= 0 && sd < WL_NSOCK && socks[sd].used ? &socks[sd] : 0; }
+static struct wsock *sk_get(int sd) { return sd >= 0 && sd <= 0xFF && socks[SK_IX(sd)].used && socks[SK_IX(sd)].sdb == (uint8_t)sd ? &socks[SK_IX(sd)] : 0; }
+static struct wsock *sk_ev(int b) { return socks[SK_IX(b)].used ? &socks[SK_IX(b)] : 0; }       /* the module's byte in an event */
+static struct wsock *sk_new(int b, int type)    /* a socket the module has just made: 0 = a byte this side cannot take */
+{
+    struct wsock *k = &socks[SK_IX(b)];
+    if (b < 0 || b > 0xFF || k->used) return 0;
+    memset(k, 0, sizeof *k);
+    k->used = 1; k->type = (uint8_t)type; k->sdb = (uint8_t)b;
+    return k;
+}
 int wsock_count(void) { int n = 0; for (int i = 0; i < WL_NSOCK; i++) n += socks[i].used; return n; }
 static void socks_dead(void) { for (int i = 0; i < WL_NSOCK; i++) if (socks[i].used) socks[i].dead = 1; }
 
@@ -205,10 +220,10 @@ static void wl_event(uint16_t op, const uint8_t *p, int n)
         if (n >= 8) { dns_status = st16(p); dns_ip = g32(p + 4); dns_done = 1; }
         return;
     case 0x1006:                        /* connect finished {i16 Status, Sd} */
-        if (n >= 4 && (k = sk_get(p[2]))) { k->conn_status = (int16_t)st16(p); k->conn_done = 1; return; }
+        if (n >= 4 && (k = sk_ev(p[2]))) { k->conn_status = (int16_t)st16(p); k->conn_done = 1; return; }
         break;
     case 0x1003:                        /* accept {i16 new Sd or error, Sd, Family, Port (net), pad, Addr (net)} */
-        if (n >= 12 && (k = sk_get(p[2]))) {
+        if (n >= 12 && (k = sk_ev(p[2]))) {
             k->acc_sd = (int16_t)st16(p); k->acc_port = (uint16_t)(p[4] << 8 | p[5]); k->acc_ip = g32be(p + 8);
             k->acc_pending = 0; k->acc_done = 1;
             return;
@@ -216,7 +231,7 @@ static void wl_event(uint16_t op, const uint8_t *p, int n)
         break;
     case 0x100A: case 0x100B: {         /* recv / recvfrom {i16 StatusOrLen, Sd, Family [, Port, pad, Addr]} + data */
         int hl = op == 0x100A ? 4 : 12, st;
-        if (n < 4 || !(k = sk_get(p[2]))) break;
+        if (n < 4 || !(k = sk_ev(p[2]))) break;
         st = st16(p);
         k->recv_pending = 0; k->rx_ready = 1;
         if (st > 0 || (st == 0 && k->type == WL_UDP)) {
@@ -231,10 +246,10 @@ static void wl_event(uint16_t op, const uint8_t *p, int n)
         return;
     }
     case 0x100E:                        /* transmit failed {i16 Status, Sd} */
-        if (n >= 4 && (k = sk_get(p[2]))) { k->tx_err = (int16_t)st16(p); return; }
+        if (n >= 4 && (k = sk_ev(p[2]))) { k->tx_err = (int16_t)st16(p); return; }
         break;
     case 0x1010:                        /* socket closed {i16 Status, Sd} */
-        if (n >= 4 && p[2] < WL_NSOCK) { socks[p[2]].close_done = 1; return; }
+        if (n >= 4) { socks[SK_IX(p[2])].close_done = 1; return; }
         break;
     }
     wl.n_unknown++;
@@ -247,31 +262,74 @@ static int is_sync(const uint8_t *b)
     uint8_t b0 = b[0] & 0x7F;
     return (b0 == 0x3A || (b0 & 0x7C) == 0x3C) && (b[1] & 0x7F) == 0x5C && b[2] == 0xCD && (b[3] & 0x7F) == 0x2B;
 }
+/* 20261224 (owner): every transport / protocol error of the module is logged with what it is and what came from the module -
+ * WI_IRQ now, the response awaited, the message / command counts and the bytes received - so one log from the radio says which
+ * check failed. The first 20 since power-up, then every 50th (a module that keeps failing does not fill the log). */
+static uint32_t tp_errs;
+static void hexs(char *o, const uint8_t *p, int n)
+{
+    static const char d[] = "0123456789abcdef";
+    int k = 0;
+    for (int i = 0; i < n && i < 16; i++) { o[k++] = d[p[i] >> 4]; o[k++] = d[p[i] & 15]; o[k++] = ' '; }
+    o[k ? k - 1 : 0] = 0;
+}
+static void tp_log(const char *what, int code, const uint8_t *a, int na, const uint8_t *b, int nb)
+{
+    char ha[16 * 3 + 1], hb[16 * 3 + 1];
+    if (++tp_errs > 20u && tp_errs % 50u) return;
+    hexs(ha, a, a ? na : 0); hexs(hb, b, b ? nb : 0);
+    log_printf("wlan: transport error %u: %s (%d); WI_IRQ %d, awaited %04x, msgs %u, cmds %u; got [%s] [%s]", (unsigned)tp_errs, what, code,
+               irq_level(), (unsigned)exp_op, (unsigned)wl.n_msg, (unsigned)wl.n_cmd, ha, hb);
+}
+/* 20261225 (radio, fw v06 log: 477 messages, then "no sync word in 1024 bytes after CNYS ... got [70 69 2e 67 70 69 2e 67 ..]" - the module
+ * repeating the last word it sent, i.e. it had nothing to send, then the next command never answered): WI_IRQ stays high for a while
+ * after a message has been clocked out. TI's host driver reads on the RISING EDGE only (_SlDrvRxIrqHandler), never on the level; a
+ * CNYS while the module has nothing for us confuses it. So a high line counts as a new message only once it has been seen low since
+ * the last read (here or in the middle of that read), or when it has stayed high for IRQ_STALE_MS (a low pulse missed by the polling). */
+#define IRQ_STALE_MS 10u
+static uint8_t irq_armed = 1;
+static uint32_t irq_t_end;
+static int msg_waiting(void)
+{
+    if (!irq_level()) { irq_armed = 1; return 0; }
+    return irq_armed || ms_now() - irq_t_end >= IRQ_STALE_MS;
+}
 /* read one message (WI_IRQ is high) and route it; 0 or an error */
-static int wl_read(void)
+static int wl_read1(void)
 {
     static const uint8_t cnys[4] = { 0x65, 0x87, 0x78, 0x56 };
-    uint8_t w[4] = { 0, 0, 0, 0 }, h[4];
-    int i, len, r;
+    uint8_t w[4] = { 0, 0, 0, 0 }, h[4], tail[4], first[16];
+    int i, len, r, skew, nf = 0;
     uint16_t op;
-    if ((r = spi_x(cnys, 0, 4)) != 0) return r;
-    for (i = 0; i < 1024; i++) {
+    if ((r = spi_x(cnys, 0, 4)) != 0) { tp_log("CNYS not sent", r, 0, 0, 0, 0); return r; }
+    for (i = 0; i < 4096; i++) {
         w[0] = w[1]; w[1] = w[2]; w[2] = w[3];
-        if ((r = spi_x(0, &w[3], 1)) != 0) return r;
+        if ((r = spi_x(0, &w[3], 1)) != 0) { tp_log("transfer stopped looking for the sync word", r, first, nf, 0, 0); return r; }
+        if (nf < 16) first[nf++] = w[3];
         if (i >= 3 && is_sync(w)) break;
     }
-    if (i >= 1024) return WL_E_SYNC;
-    for (i = 0; ; i++) {                                /* the sync word may come twice */
-        if ((r = spi_x(0, h, 4)) != 0) return r;
+    if (i >= 4096) { tp_log("no sync word in 4096 bytes after CNYS (first 16, last 4)", WL_E_SYNC, first, nf, w, 4); return WL_E_SYNC; }
+    /* 20261224 (radio: -30003 after the first name lookup, then no command answered until the module was given up): the module sends
+     * whole 32-bit words. When the sync word starts `skew` bytes after a word boundary (it was not ready at once), the message ends
+     * 4 - skew bytes before the end of its last word and those must be clocked out too (TI driver.c _SlDrvRxHdrRead *pAlignSize,
+     * read by _SlDrvMsgRead after the payload); left behind, they came out at the next CNYS, which the module then did not see. */
+    skew = (i - 3) & 3;
+    /* the sync word may come again and again before the header. 20261225 (radio, fw v05 log: "the sync word more than 5 times ... got
+     * [be dc cd ab]"): a real module repeats it, with its sequence number, until its message is ready - TI's _SlDrvRxHdrRead reads
+     * repeats with no limit ("6. Scan for Double pattern"); here up to 256 words (1 kB, as the scan for the first one) */
+    for (i = 0; ; i++) {
+        if ((r = spi_x(0, h, 4)) != 0) { tp_log("transfer stopped in the header", r, first, nf, 0, 0); return r; }
         if (!is_sync(h)) break;
-        if (i >= 4) return WL_E_SYNC;
+        if (i >= 255) { tp_log("the sync word more than 256 times", WL_E_SYNC, first, nf, h, 4); return WL_E_SYNC; }
     }
     op = g16(h); len = g16(h + 2);
-    if (len < 8 || ((len + 3) & ~3) > (int)sizeof rxm) return WL_E_SYNC;
+    if (!irq_level()) irq_armed = 1;                   /* (down while the message is clocked out: the next high is a new one) */
+    if (len < 8 || ((len + 3) & ~3) > (int)sizeof rxm) { tp_log("bad message length (bytes before + sync, header)", len, first, nf, h, 4); return WL_E_SYNC; }
     /* the length is the real one, the module pads the message to 4 bytes on the wire and waits for the host to clock the
      * pad out (TI _SL_PROTOCOL_ALIGN_SIZE); reading only len bytes left it mid-message and the next command was lost
      * (radio 2026-12-16: the 6-byte MAC answer at power-up, then no answer to any command) */
-    if ((r = spi_x(0, rxm, (len + 3) & ~3)) != 0) return r;
+    if ((r = spi_x(0, rxm, (len + 3) & ~3)) != 0) { tp_log("transfer stopped in the payload (header)", r, h, 4, 0, 0); return r; }
+    if (skew && (r = spi_x(0, tail, 4 - skew)) != 0) return r;     /* (the rest of the last word: see above) */
     wl.txpool = rxm[0];
     wl.n_msg++;
     if (exp_op && op == exp_op) {
@@ -283,13 +341,21 @@ static int wl_read(void)
     } else wl_event(op, rxm + 8, len - 8);
     return 0;
 }
+static int wl_read(void)                                /* one message; afterwards a high WI_IRQ counts only as msg_waiting() says */
+{
+    int r;
+    irq_armed = 0;
+    r = wl_read1();
+    irq_t_end = ms_now();
+    return r;
+}
 /* pump messages until *flag is set; ms = time limit; abortable = Ctrl-C / test time ends the wait */
 static int wl_pump(const uint8_t *flag, uint32_t ms, int abortable)
 {
     uint32_t t0 = ms_now(), k = 0;
     for (;;) {
         if (flag && *flag) return 0;
-        if (irq_level() && ms_now() - t0 < ms + 100u) {         /* a module that never stops talking does not hold the CPU */
+        if (msg_waiting() && ms_now() - t0 < ms + 100u) {         /* a module that never stops talking does not hold the CPU */
             int r = wl_read();
             if (r) return r;
             if ((++k & 7u) == 0) bg_poll();
@@ -318,6 +384,7 @@ static int wl_cmd(uint16_t op, const void *desc, int dlen, const void *pay, int 
     wl.n_cmd++;
     if (!resp) return 0;
     r = wl_pump(&exp_done, ms, 0);
+    if (r) { uint8_t o[2] = { (uint8_t)op, (uint8_t)(op >> 8) }; tp_log(r == WL_E_TIMEOUT ? "no answer to the command (opcode)" : "the answer to the command not read (opcode)", r, o, 2, 0, 0); }
     exp_op = 0;
     if (r == WL_E_TIMEOUT) { wl.fatal = 1; wl.why_off = "the module stopped answering"; }
     return r ? r : exp_len > rmax ? rmax : exp_len;     /* never more than what was copied */
@@ -330,7 +397,8 @@ static int wl_basic(uint16_t op, const void *desc, int dlen, uint8_t *resp, int 
     if (!resp) { resp = loc; rmax = sizeof loc; }
     r = wl_cmd(op, desc, dlen, 0, 0, resp, rmax, 5000);
     if (r < 0) return r;
-    return r >= 2 ? st16(resp) : WL_E_SYNC;
+    if (r < 2) { uint8_t o[2] = { (uint8_t)op, (uint8_t)(op >> 8) }; tp_log("answer shorter than its status (opcode, answer)", r, o, 2, resp, r); return WL_E_SYNC; }
+    return st16(resp);
 }
 /* Get: {u16 Status, u16 Id, u16 Option, u16 Len} -> same header + data; returns the data length, *opt = option returned */
 static int wl_get(uint16_t op, int id, int *opt, uint8_t *data, int len)
@@ -621,9 +689,7 @@ static int x_open(int type)
     int r = wl_basic(0x9401, d, 4, rs, 4), sd;
     if (r < 0) return r;
     sd = rs[2];
-    if (sd >= WL_NSOCK || socks[sd].used) return WL_E_SYNC;
-    memset(&socks[sd], 0, sizeof socks[sd]);
-    socks[sd].used = 1; socks[sd].type = (uint8_t)type;
+    if (!sk_new(sd, type)) { struct wsock *o = &socks[SK_IX(sd)]; uint8_t s[4] = { o->used, o->dead, o->sdb, o->type }; tp_log("socket byte not taken: index in use (answer; slot used, dead, byte, type)", sd, rs, 4, s, 4); return WL_E_SYNC; }
     return sd;
 }
 static int x_close(int sd)
@@ -688,9 +754,7 @@ static int x_accept(int sd, uint32_t *ip, uint16_t *port, uint32_t wait)
     k->acc_done = 0;
     n = k->acc_sd;
     if (n < 0) return n;
-    if (n >= WL_NSOCK || socks[n].used) return WL_E_SYNC;       /* a number this side already uses: not believed */
-    memset(&socks[n], 0, sizeof socks[n]);
-    socks[n].used = 1; socks[n].type = WL_TCP;
+    if (!sk_new(n, WL_TCP)) { struct wsock *o = &socks[SK_IX(n & 0xFF)]; uint8_t s[4] = { o->used, o->dead, o->sdb, o->type }; tp_log("accepted socket not taken: index in use (slot used, dead, byte, type)", n, s, 4, 0, 0); return WL_E_SYNC; }
     if (ip) *ip = k->acc_ip;
     if (port) *port = k->acc_port;
     return n;
@@ -758,7 +822,7 @@ static int x_recvfrom(int sd, void *p, int max, uint32_t *ip, uint16_t *port, ui
             k->recv_pending = 1;
         }
         if (!wait) {
-            if (irq_level() && (e = wl_read()) < 0) return e;
+            if (msg_waiting() && (e = wl_read()) < 0) return e;
             if (!k->rx_ready) return WL_E_AGAIN;
             continue;
         }
@@ -820,7 +884,7 @@ void wlan_bg(void)
     if (!wl.up || in_drv || in_bg) return;
     in_bg = 1; since = ms_now();
     if (!power_check() && !wl.fatal) {
-        if (irq_level()) { in_drv = 1; wl_read(); in_drv = 0; }
+        if (msg_waiting()) { in_drv = 1; wl_read(); in_drv = 0; }
         wlan_con_step();
     }
     in_bg = 0;

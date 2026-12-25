@@ -113,7 +113,7 @@ void ntp_poll(void)
         r = wli_dns_start(utc_cfg.ntp_server, &N.ip);
         if (r == 1) { send_req(); return; }
         if (r == WLI_E_BUSY) return;                /* 20261218: the spot reporter's lookup in flight: again next pass */
-        if (r < 0) { N.dns_fail++; fail("DNS lookup not sent"); return; }
+        if (r < 0) { N.dns_fail++; log_printf("ntp: DNS lookup: %s (%d)", wli_errstr(r), r); fail("DNS lookup not sent"); return; }
         N.st = N_DNS; N.t = now;
         return; }
     case N_DNS: {

@@ -425,7 +425,7 @@ static void h_step(void)
         if (!H.t) {
             r = wli_dns_start(H.host, &H.ip);
             if (r == WLI_E_BUSY) return;
-            if (r < 0) { h_fail("DNS lookup not sent", 1); return; }
+            if (r < 0) { log_printf("ota: DNS lookup: %s (%d)", wli_errstr(r), r); h_fail("DNS lookup not sent", 1); return; }
             H.t = now | 1u;
             if (r == 1) { H.st = H_CONN; H.t = 0; }
             return;

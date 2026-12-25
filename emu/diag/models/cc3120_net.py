@@ -113,8 +113,11 @@ class Cc3120Net(Cc3120):
         # real-NWP options, protocol log
         self.strict, self.errors, self.cmdlog = True, [], []
         self.scan_eagain, self.txpool, self.sync_seq, self.sync_noise, self.double_sync = 0, 12, False, b'', False
+        self.sync_repeat = 0            # (20261225, the radio: the sync word with its sequence number 6+ times before the header) 0 = double_sync rule
         self.close_event = True
+        self.sd_hi = 0                  # (20261224) bits 4..7 of every socket byte the NWP sends; it reads only bits 0..3 (TI BSD_SOCKET_ID_MASK)
         self.scan_lie, self.accept_lie, self.recv_lie = 0, None, False     # a module that sends wrong counts / numbers
+        self.sock_lie = None            # (20261224) sl_Socket answers this socket byte (one already in use: the host must refuse it and log it)
         self._seq = 0
         self.conns, self.udp_sent, self.scan_policy, self._init_msg = [], [], None, None
         self.tls_log = []               # (20261224) every TLS sl_Connect: (peer, CA file name, domain, status)
@@ -156,9 +159,17 @@ class Cc3120Net(Cc3120):
         if self.sync_seq:               # N2H_SYNC_PATTERN_SEQ_NUM_EXISTS | TxSeqNum (TI driver.c)
             sync[0] = (sync[0] & 0xF8) | 4 | (self._seq & 3)
             self._seq += 1
-        head = bytes(self.sync_noise) + bytes(sync) * (2 if self.double_sync else 1) + \
+        head = bytes(self.sync_noise) + bytes(sync) * (self.sync_repeat or (2 if self.double_sync else 1)) + \
             struct.pack('<HHBBHHH', op, len(body) + 8, self.txpool & 0xFF, 0, 0, 0, 0)   # the real length; the pad to 4 only on the wire (TI _SL_PROTOCOL_ALIGN_SIZE: the host clocks it out)
-        return head + bytes(body) + bytes(plen - len(body))
+        msg = head + bytes(body) + bytes(plen - len(body))
+        # 20261224: the NWP sends whole 32-bit words. With sync_noise of 1..3 bytes the sync word starts off a word boundary and the
+        # message ends with the rest of its last word, which the host must clock out (TI driver.c _SlDrvRxHdrRead *pAlignSize, read by
+        # _SlDrvMsgRead after the payload). A host that stops early leaves those bytes queued: they come out when it writes its next
+        # CNYS pattern, which the NWP then does not recognise (radio 2026-12-24: -30003 "WI_IRQ high but no valid message").
+        return msg + bytes(-len(msg) % 4)
+
+    def _sdb(self, sd):                 # the socket byte as the NWP sends it
+        return (sd & 0x0F) | (self.sd_hi & 0xF0)
 
     def _send(self, op, body, delay=0.0, hook=None):
         if delay > 0:
@@ -477,7 +488,7 @@ class Cc3120Net(Cc3120):
         self.socks = {}
 
     def _resp(self, op, status, sd):
-        self._send(op, struct.pack('<hBB', status, sd & 0xFF, 0))
+        self._send(op, struct.pack('<hBB', status, self._sdb(sd), 0))
 
     @staticmethod
     def _addr(p):                       # _SocketAddrIPv4Command_t: port and address in network order
@@ -495,8 +506,10 @@ class Cc3120Net(Cc3120):
                 return self._resp(rop, -460, 0)                     # SL_ERROR_BSD_ESECT00MANYSSLOPENED (the module's 6 TLS sockets)
             self.socks[free[0]] = Sock(1 if p[1] == 1 else 2)
             self.socks[free[0]].secure = p[2] == SL_SEC_SOCKET
-            return self._resp(rop, free[0], free[0])
-        sd = p[2] if op in (0x9404, 0x9406, 0x940A, 0x940B, 0x940C, 0x940D) else p[0]
+            if self.sock_lie is not None:
+                return self._resp(rop, self.sock_lie, self.sock_lie)
+            return self._resp(rop, self._sdb(free[0]), free[0])
+        sd = (p[2] if op in (0x9404, 0x9406, 0x940A, 0x940B, 0x940C, 0x940D) else p[0]) & 0x0F     # (TI BSD_SOCKET_ID_MASK)
         k = self.socks.get(sd)
         if op == 0x9402:
             if k:
@@ -509,7 +522,7 @@ class Cc3120Net(Cc3120):
             return
         if op in (0x940A, 0x940B):
             if not k:
-                return self._send(0x100A if op == 0x940A else 0x100B, struct.pack('<hBB', SL_EBADF, sd, 0) + bytes(0 if op == 0x940A else 8))
+                return self._send(0x100A if op == 0x940A else 0x100B, struct.pack('<hBB', SL_EBADF, self._sdb(sd), 0) + bytes(0 if op == 0x940A else 8))
             if k.recv_pending and self.strict:
                 self._err('recv on socket %d while one is pending' % sd)
             k.recv_pending, k.recv_op, k.recv_max = True, op & 0xFF, struct.unpack_from('<H', p, 0)[0]
@@ -604,7 +617,7 @@ class Cc3120Net(Cc3120):
                 k.sec[p[2]] = bytes(p[4:4 + n])
             return self._resp(rop, 0, sd)
         if op == 0x9409:
-            return self._send(rop, bytes((0, sd, 4, 0)) + struct.pack('<I', int(k.nonblock) if p[2] == 24 else 0))
+            return self._send(rop, bytes((0, self._sdb(sd), 4, 0)) + struct.pack('<I', int(k.nonblock) if p[2] == 24 else 0))
         if op == 0x9407:
             self._resp(rop, 0, 0)
             return
@@ -618,12 +631,12 @@ class Cc3120Net(Cc3120):
                 k.accept_pending = False
                 if not free:
                     c.peer_closed = True
-                    self._send(0x1003, struct.pack('<hBB', SL_ENSOCK, sd, 2) + bytes(8))
+                    self._send(0x1003, struct.pack('<hBB', SL_ENSOCK, self._sdb(sd), 2) + bytes(8))
                 else:
                     n = Sock(1)
                     n.conn, n.connected = c, True
                     self.socks[free[0]] = n
-                    self._send(0x1003, struct.pack('<hBB', free[0] if self.accept_lie is None else self.accept_lie, sd, 2) + struct.pack('>HHI', c.peer[1], 0, ip_u32(c.peer[0])))
+                    self._send(0x1003, struct.pack('<hBB', self._sdb(free[0]) if self.accept_lie is None else self.accept_lie, self._sdb(sd), 2) + struct.pack('>HHI', c.peer[1], 0, ip_u32(c.peer[0])))
             if k.recv_pending:
                 data, st, frm = b'', None, None
                 if k.type == 1:
@@ -645,7 +658,7 @@ class Cc3120Net(Cc3120):
                 if st is None:
                     continue
                 k.recv_pending = False
-                r = struct.pack('<hBB', st, sd, 2)
+                r = struct.pack('<hBB', st, self._sdb(sd), 2)
                 if k.recv_op == 0x0B:
                     r += struct.pack('>HHI', frm[1], 0, ip_u32(frm[0])) if frm else bytes(8)
                 self._send(0x100B if k.recv_op == 0x0B else 0x100A, r + (b'' if self.recv_lie else data))
