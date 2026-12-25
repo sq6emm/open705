@@ -84,15 +84,15 @@ boundary:
 	@bad=$$(grep -nE '^[[:space:]]*#[[:space:]]*include' app/*.c app/*.h | grep -vE '"(app\.h|ui\.h|api\.h|o705api\.h|ui_fonts\.h|ui_builtin\.h|dg\.h|fdv\.h|aprs\.h|dstar\.h|map\.h|splash\.h|civhook\.h)"|<std(int|arg)\.h>'; \
 	        grep -nE '\bREG(8|16|32)\b|0xFC[0-9A-Fa-f]{6}|0xE8[0-9A-Fa-f]{6}' app/*.c app/*.h); \
 	 if [ -n "$$bad" ]; then echo "boundary: app/ reaches past main/firmware/api:"; echo "$$bad"; exit 1; fi
+# Thumb-2 (about 20-30 % less code than ARM for the same C) for main-loop-only code, so the image stays under the 90 % IMAGE guard of
+# sizecheck: 20261224v02 rtcore/ota.c (CI-V + OTA merge); 20261225 the MENU, the console, CI-V, the WLAN / BT services and the spot reporter
+# (#6 RADE V2, #9 and the WLAN fixes merged). None has asm or VFP code; ARM <-> Thumb calls interwork either way (BL/BLX, ARMv7),
+# asm labels carry .type %function (start.S). Real-time code (rx / tx / iq / DSP / drivers) stays -marm. The emulator rig enters
+# Thumb functions in Thumb state (build/fw/fw.thumb, emu/fw/test_fw_boot.py).
+THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c
 $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
 	@mkdir -p $(B)
-	@echo CC $<; $(CROSS)gcc $(CFLAGS) $(if $(findstring fatfs,$<),-Wno-unused-parameter) -c $< -o $@
-# 20261224v02: the online update (rtcore/ota.c) in Thumb-2: about 30 % less code than ARM for the same C, so the merged CI-V + OTA image
-# stays under the 90 % IMAGE guard of sizecheck. ota.c runs only in the main loop (no IRQ, no VFP, no asm); calls between ARM and Thumb
-# code interwork (BL/BLX, ARMv7). The rest of the firmware stays -marm.
-$(B)/ota.o: rtcore/ota.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
-	@mkdir -p $(B)
-	@echo CC $< "(thumb)"; $(CROSS)gcc $(CFLAGS) -mthumb -c $< -o $@
+	@echo CC $< $(if $(filter $(notdir $<),$(THUMB_SRCS)),"(thumb)"); $(CROSS)gcc $(CFLAGS) $(if $(filter $(notdir $<),$(THUMB_SRCS)),-mthumb) $(if $(findstring fatfs,$<),-Wno-unused-parameter) -c $< -o $@
 $(B)/start.o: start.S
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
