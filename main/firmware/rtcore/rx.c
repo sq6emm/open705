@@ -1035,6 +1035,13 @@ int rx_command(uint16_t type, const uint8_t *p, uint16_t n, int *detail)
 
 /* ------------------------------------------------------------------ main loop: meter 8 Hz, squelch, lock watch, EV_STATE */
 static int noise_mode(void) { return S.mode == M_AM || S.mode == M_FM || S.mode == M_WFM; }
+/* 20261225 (issue #8): the FM NOISE squelch, key fmsql=1 (RAM; the application stores MENU > Receiver > FM / repeater > FM squelch). In FM with
+ * the IF-DSP's noise word (dsp/CONTRACT.md: 81 = no signal .. 0 = fully quieted) the SQL level 1..255 sets the noise it may have: open
+ * below 81 - SQL x 80 / 255, closed again 4 counts above that (hysteresis); without a noise word, and in every other mode: the S-meter
+ * squelch as before. fmsql=0 (the default): the S-meter squelch in FM too. */
+static uint8_t fm_nsql;
+uint32_t rx_nsql_opens;                     /* (tests) the noise squelch opened */
+static int nsql_thr(void) { return 81 - (int)R.sql * 80 / 255; }
 /* v05 (radio 20261215v04: the meter at full scale after every transmission): the settle window after the transmitter gives the receiver
  * back (tx.c give_back -> rx_after_tx, right after its word 01 without the hold). Our IF-DSP program (dsp/src/dsp_rx.asm) zeroes the
  * receiver input while held and after the release gives 10 ms of silence + a 10 ms fade-in; its PAVG (the S-meter's power and E0000010)
@@ -1070,7 +1077,10 @@ void rx_poll(void)
                     if (!(ifd.w[1] & 1u)) {                             /* (held: the DSP reports level 0 - the decision stays) */
                         /* (20261217v12 tried an FM noise squelch on the IF-DSP's noise byte: on the radio that byte reads 0 on pure noise
                          * and on a carrier alike - the `status` line shows it now; the S-meter squelch stays until the noise word is found) */
-                        if (R.sql && (!ifd.m.raw || s_scale(S.hz, rx_dbm10) < R.sql)) open = 0;
+                        if (R.sql && fm_nsql && S.mode == M_FM && ifd.m.noise_valid) {   /* 20261225: the FM noise squelch */
+                            open = (int)ifd.m.noise < nsql_thr() + (R.sq_open ? 4 : 0);
+                            if (open && !R.sq_open) rx_nsql_opens++;
+                        } else if (R.sql && (!ifd.m.raw || s_scale(S.hz, rx_dbm10) < R.sql)) open = 0;
                         (void)noise_mode;
                         if (open != R.sq_open) { R.sq_open = open; R.state_dirty = 1; gate(gate_word()); }
                     }
@@ -1438,6 +1448,11 @@ int rx_setting(const char *kv, int put_, char *out, int cap)
     uint8_t on; int8_t g[3];
     { int u = utc_setting(kv, put_, out, cap); if (u) return u; }      /* M3: utc_off (rtcore/utc.c, RAM only) */
     { int u = rx_tone_setting(kv, put_, out, cap); if (u) return u; }  /* 20261218: rxtone */
+    if (!strncmp(kv, "fmsql", 5) && (kv[5] == '=' || !kv[5])) {         /* 20261225: the FM noise squelch (RAM) */
+        if (!put_) { snprintf_(out, cap, "fmsql=%u", fm_nsql); return 1; }
+        if (kv[5] != '=' || (kv[6] != '0' && kv[6] != '1') || kv[7]) return -O705_ERANGE;
+        fm_nsql = (uint8_t)(kv[6] - '0'); return 1;
+    }
     if (strncmp(kv, "rxeq", 4) || (kv[4] != '=' && kv[4])) return 0;
     if (!put_) { snprintf_(out, cap, "rxeq=%u,%d,%d,%d", RQ.on, RQ.g[0], RQ.g[1], RQ.g[2]); return 1; }
     if (kv[4] != '=' || eq_parse(kv + 5, &on, g)) return -O705_ERANGE;

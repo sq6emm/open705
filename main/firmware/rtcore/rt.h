@@ -143,6 +143,7 @@ void vfo_poll(void);                        /* main loop: the receiver follows a
 void vfo_mark(void);
 void vfo_xfc_drop(void);                    /* XFC released (receiver start / stop, a CI-V session ended) */
 int  vfo_describe(char *o, int cap);        /* console `vfo` */
+int  vfo_dup_describe(char *o, int cap);    /* 20261225: console `vfo`, the duplex line */
 
 /* ---- panel.c: POWER key, panel keys, knobs, touch -> EV_KEY / EV_KNOB / EV_TOUCH (M1.5) */
 void input_init(void);

@@ -577,6 +577,18 @@ extern int rad_sq_open, rad_tsql, rad_tone_ok;   /* EV_STATE: squelch open, tone
 extern uint32_t rad_meter_n;                 /* receive EV_METER readings taken (the PMR scan) */
 extern int rad_txpmr;                       /* MENU > Receiver > PMR446 TX (stored as pmrtx; the RT-core's RAM key txpmr) */
 void rad_txpmr_set(int on);
+/* 20261225 (issue #8, fmrep.c): MENU > Receiver > FM / repeater / memories - duplex, FM squelch type, tone scan, memory channels */
+extern int fmr_dup, fmr_rev, fmr_sqltype, fmr_ofs_khz[4], fmr_grp, fmr_scan, fmr_scan_idx, fmr_scan_found;
+extern int32_t fmr_cur_hz;
+void fmr_send(void), fmr_request(void), fmr_poll(uint32_t t), fmr_menu_poll(uint32_t t, int shown);
+int  fmr_load_key(const char *k, const char *v);   /* EV_SETTING: 1 = taken (empty values too) */
+int  fmr_civ_key(const char *k, int put, int *v);  /* CI-V: dupdir / dupofs; -2 = not ours */
+int  fmr_m_n(void), fmr_m_kind(int k), fmr_m_enum_n(int k), fmr_m_get(int k), fmr_m_ok(int k, int v), fmr_m_str_set(int k, const char *v), fmr_m_act_text(int k, char *o, int cap);
+const char *fmr_m_name(int k);
+void fmr_m_range(int k, int *lo, int *hi), fmr_m_put(int k, int v), fmr_m_label(int k, int v, char *o, int cap), fmr_m_ro(int k, char *o, int cap), fmr_m_act(int k);
+void fmr_m_str_info(int k, int *max, const char **cs), fmr_m_str_get(int k, char *o, int cap, int shown);
+int  rad_fmt_ct_of(int dhz), rad_fmt_ct_dhz(int i), rad_fmt_dcs_of(int code), rad_fmt_dcs_code(int i);   /* pmr.c: ICOM's 50 tones / 104 codes */
+void rad_fmt_rx_probe(const char *tok), rad_fmt_resend(void);
 /* ==== 20261222v95: the METER screen (ameter.c, ui/METER.LAY): an analog moving-needle meter (own face design) ==== */
 int  ui_is_home(int s);                     /* lay.c: one of the home screens (MAIN ANALOG DUAL METER) */
 void am_widget(struct uiw *w, int full);    /* W_AMETER: full = the face rendered again (screen, theme, meter changed) */

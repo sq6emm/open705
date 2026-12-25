@@ -40,7 +40,7 @@ struct xvtr ui_xv[4];
 int ui_xv_cur;
 
 enum { K_ENUM, K_INT, K_BOOL, K_ACT, K_RO, K_STR, K_IMG, K_NUM };   /* (20261218v30: K_NUM = a number typed on the keyboard, int_info's range) */
-enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_APRS, G_N, G_QUICK = G_N, G_BTHS, G_OTA, G_HIDE = 250 };   /* (20261224: G_OTA = MENU > System > Firmware update, no tile) */   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
+enum { G_DISPLAY, G_AUDIO, G_RX, G_SCOPE, G_METERS, G_BANDS, G_XVTR, G_CAL, G_SYSTEM, G_DIAG, G_EQ, G_WLAN, G_BT, G_TIME, G_SPOT, G_APRS, G_N, G_QUICK = G_N, G_BTHS, G_OTA, G_FMR, G_HIDE = 250 };   /* (20261225: G_FMR = MENU > Receiver > FM / repeater / memories, no tile; fmrep.c) */   /* (20261224: G_OTA = MENU > System > Firmware update, no tile) */   /* (20261216v05: G_BTHS = MENU > Bluetooth > Headset, no tile: the Headset row of Bluetooth opens it) */   /* (v24: G_QUICK = the QUICK list, no MENU tile; G_HIDE = items of no group) */
 static const char *const grp_name[G_N] = { "Display", "Audio", "Receiver", "Scope", "Meters", "Bands / Stacks", "Transverters", "Calibration",
                                            "System", "CW keyer", "Equalizer", "WLAN", "Bluetooth", "Time", "Spots", "APRS" };   /* (20261218: Time, Spots) */
 #define MENU_CAL_ROWS 64                                            /* 20261220: the S-meter rows MENU > Calibration lists (= rtcore/rx.c SM_ROWS_MAX) */
@@ -61,7 +61,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
-       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_CIVADDR, I_CIVTRV, I_CIVECHO, I_CIVDGPUSH, I_BTECHO, I_CIVXVRF, I_APRS0, I_APRS_END = I_APRS0 + 32, I_OTA, I_OTACHK, I_OTAREL, I_OTAVAR, I_OTAGET, I_OTASTAT, I_NITEMS };   /* (20261224: the online update) */   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_CIVADDR, I_CIVTRV, I_CIVECHO, I_CIVDGPUSH, I_BTECHO, I_CIVXVRF, I_APRS0, I_APRS_END = I_APRS0 + 32, I_OTA, I_OTACHK, I_OTAREL, I_OTAVAR, I_OTAGET, I_OTASTAT, I_FMR, I_FM0, I_FM_END = I_FM0 + 24, I_NITEMS };   /* (20261225: FM / repeater / memories, fmrep.c) */   /* (20261224: the online update) */   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_CIVADDR && (id) <= I_CIVXVRF) || ((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXREG))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
@@ -91,6 +91,7 @@ static void build(void)
     add(G_RX, K_BOOL, I_TXEN, "TX enable", 0);                     /* v12: the RT-core's txenable - RAM only, off at every power-on */
     add(G_RX, K_ENUM, I_FMTM, "FM tone mode", "fmtmode"); add(G_RX, K_ENUM, I_FMTONE, "FM tone", "fmtone");   /* 20261218: FM TONE / TSQL / DTCS (pmr.c); 20261219 (coordinator): in Receiver, no 17th MENU group */
     add(G_RX, K_ENUM, I_FMDCS, "DTCS code", "fmdcs"); add(G_RX, K_ENUM, I_FMDCSP, "DTCS polarity", "fmdcsp");             /* 20261218: the RT-core's txpmr (RAM) - stored here; off = PMR446 blocked (docs/PMR.md) */
+    for (int k = 0; k < fmr_m_n() && k < I_FM_END - I_FM0; k++) add(G_FMR, fmr_m_kind(k), I_FM0 + k, fmr_m_name(k), 0);
     add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, rad_mic_label, 0);   /* (20261219v15: named after the RT-core's current slot, stored there) */ add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */
     add(G_RX, K_ENUM, I_TXTMO, "TX time-out", 0);
     add(G_RX, K_BOOL, I_TXAIR, "Airband TX", 0);                  /* 20261218v29 (owner): the RT-core's stored txair - 108..137 MHz transmit unlocked (default locked) */
@@ -101,6 +102,7 @@ static void build(void)
     add(G_RX, K_ENUM, I_TXD144, "TX delay 144 MHz", 0); add(G_RX, K_ENUM, I_TXD430, "TX delay 430 MHz", 0);
     add(G_RX, K_RO, I_TX, "Transmit", 0);
     add(G_RX, K_ACT, I_DATV, "DATV (digital TV) screen", 0);   /* 20261219: DVB-S RB-TV with pictures (datvview.c, docs/DATV_VIDEO.md) */
+    add(G_RX, K_ACT, I_FMR, "FM / repeater / memories", 0);    /* 20261225 (issue #8): duplex, FM squelch, tone scan, memory channels (fmrep.c); last: the rows above keep their places */
     add(G_SCOPE, K_BOOL, I_SCOPE, "Scope", 0); add(G_SCOPE, K_BOOL, I_SCOPEAUTO, "Start with the receiver", "scopeauto"); add(G_SCOPE, K_ENUM, I_3D, "Waterfall", "scope3d");
     add(G_SCOPE, K_ENUM, I_WFMAP, "Colour map", "wfmap"); add(G_SCOPE, K_ENUM, I_RANGE, "Display range", "range");
     add(G_SCOPE, K_ENUM, I_WFSPEED, "Speed (2D)", "wfspeed"); add(G_SCOPE, K_ENUM, I_3DSPEED, "Speed (3D)", "speed3d");
@@ -479,6 +481,7 @@ static int kbd_ret = -1;                    /* 20261222v94: the screen (SC_GROUP
 void set_poll(uint32_t t)                   /* (app_poll) the Status row of the group shown: SETTINGS_GET every second; the scan list */
 {
     ts_poll(t);                                                     /* 20261218: a running long-wave sync (timesync.c) */
+    fmr_menu_poll(t, set_grp == G_FMR && (ui_cur == SC_GROUP || choosing()));   /* 20261225: the memory status every second */
     if (ui_cur == SC_GROUP && set_grp == G_TIME) {                  /* 20261218: MENU > Time - the five status rows every second */
         if (net_stat_t && t - net_stat_t < 1000u) return;
         net_stat_t = t | 1u;
@@ -543,9 +546,11 @@ static char img_path[2][10][40]; static int img_n[2] = { 1, 1 };
 static void img_scan(int fpga) { img_n[fpga] = 1; }        /* (M1.5: the images are built in; no file system in main/firmware/app) */
 static int img_cur(int fpga) { uint32_t *c; char *cur = rad_cfg_img(fpga, &c); for (int i = 0; i < img_n[fpga]; i++) if (streq(img_path[fpga][i], cur)) return i; return 0; }
 #define APRS_ID(id) ((id) >= I_APRS0 && (id) < I_APRS_END)
+#define FMR_ID(id) ((id) >= I_FM0 && (id) < I_FM_END)                 /* 20261225: MENU > Receiver > FM / repeater / memories (fmrep.c) */
 static void enum_info(int id, int *n)
 {
     if (APRS_ID(id)) { *n = aprs_m_enum_n(id - I_APRS0); return; }   /* 20261218 */
+    if (FMR_ID(id)) { *n = fmr_m_enum_n(id - I_FM0); return; }     /* 20261225 */
     switch (id) {
     case I_BL: *n = N(v_bl); break;
     case I_APO: *n = N(v_apo); break;                               /* 20261222v94 */
@@ -599,6 +604,7 @@ static void enum_info(int id, int *n)
 static void int_info(int id, int *lo, int *hi, int *digits)        /* digits > 0: edited digit by digit (cursor) */
 {
     *digits = 0;
+    if (FMR_ID(id)) { fmr_m_range(id - I_FM0, lo, hi); return; }  /* 20261225: the offsets (kHz) */
     switch (id) {
     case I_AFSTART: *lo = 0; *hi = 255; break;
     case I_CIVADDR: *lo = 1; *hi = 0xDF; break;                     /* 20261223v04: 01h..DFh (stock) */
@@ -632,6 +638,7 @@ static int get(int id)
 {
     int ok;
     if (APRS_ID(id)) return aprs_m_get(id - I_APRS0);             /* 20261218 */
+    if (FMR_ID(id)) return fmr_m_get(id - I_FM0);                 /* 20261225 */
     switch (id) {
     case I_BL: return idx_of(v_bl, N(v_bl), rad_bl);
     case I_APO: return idx_of(v_apo, N(v_apo), idle_apo_min);       /* 20261222v94 */
@@ -765,6 +772,7 @@ static void put(int id, int v)
 {
     int was_night = rad_night;
     if (APRS_ID(id)) { aprs_m_put(id - I_APRS0, v); return; }     /* 20261218 (stored by aprs.c) */
+    if (FMR_ID(id)) { fmr_m_put(id - I_FM0, v); return; }       /* 20261225 (stored by fmrep.c) */
     switch (id) {
     case I_BL: rad_backlight(v_bl[v]); break;
     case I_APO: idle_apo_min = v_apo[(v < 0 ? 0 : v) % N(v_apo)]; break;   /* 20261222v94: stored at the menu's commit (key apo) */
@@ -895,6 +903,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
 {
     char t[24];
     if (APRS_ID(id)) { aprs_m_label(id - I_APRS0, v, o, cap); return; }   /* 20261218 */
+    if (FMR_ID(id)) { fmr_m_label(id - I_FM0, v, o, cap); return; }   /* 20261225 */
     switch (id) {
     case I_BL: snprintf_(o, cap, "%d %%", v_bl[v % N(v_bl)]); return;
     case I_APO: { int m_ = v_apo[(v < 0 ? 0 : v) % N(v_apo)]; if (m_) snprintf_(o, cap, "%d min", m_); else snprintf_(o, cap, "OFF"); } return;   /* 20261222v94 */
@@ -975,6 +984,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
 static void ro_text(int id, char *o, int cap)
 {
     if (APRS_ID(id)) { aprs_m_ro(id - I_APRS0, o, cap); return; }  /* 20261218 */
+    if (FMR_ID(id)) { fmr_m_ro(id - I_FM0, o, cap); return; }     /* 20261225 */
     if (id >= I_STACK && id < I_STACK + RAD_NBAND) {                /* the band's three stack registers */
         int b = id - I_STACK, n = 0;
         for (int r = 0; r < RAD_NSTACK; r++) {
@@ -1065,6 +1075,7 @@ static void str_info(int id, int *max, const char **cs, int *mask)
 {
     *mask = 0;
     if (APRS_ID(id)) { aprs_m_str_info(id - I_APRS0, max, cs); return; }   /* 20261218 */
+    if (FMR_ID(id)) { fmr_m_str_info(id - I_FM0, max, cs); return; }   /* 20261225 */
     switch (id) {
     case I_WLSSID: case I_WLAPSSID: *max = 32; *cs = cs_ascii; return;
     case I_WLAPPASS: *max = 63; *cs = cs_ascii; *mask = 1; return;
@@ -1083,6 +1094,7 @@ static void str_info(int id, int *max, const char **cs, int *mask)
 static void str_shown(int id, char *o, int cap)                     /* the GROUP row: never the password / PIN */
 {
     if (APRS_ID(id)) { aprs_m_str_get(id - I_APRS0, o, cap, 1); return; }   /* 20261218 */
+    if (FMR_ID(id)) { fmr_m_str_get(id - I_FM0, o, cap, 1); return; }   /* 20261225 */
     switch (id) {
     case I_WLSSID: snprintf_(o, cap, "%s", rad_wl_ssid[0] ? rad_wl_ssid : "(none)"); return;
     case I_WLPASS: snprintf_(o, cap, "%s", rad_wl_haspass ? "***" : "(none)"); return;
@@ -1204,6 +1216,7 @@ void rad_menu_val(int i, char *o, int cap)
     case K_RO: ro_text(it[k].id, o, cap); return;
     case K_ACT: if (it[k].id == I_TMDCF || it[k].id == I_TMECZ) { int kd = it[k].id == I_TMDCF ? 1 : 2; snprintf_(o, cap, "%s", ts_active() == kd ? "receiving - tap: stop" : kd == 1 ? "tap: start (2-5 min)" : "tap: start (10 s - 2 min)"); return; }   /* 20261218 */
                 if (it[k].id == I_TMNTPSYNC) { snprintf_(o, cap, "tap: request now"); return; }
+                if (FMR_ID(it[k].id) && fmr_m_act_text(it[k].id - I_FM0, o, cap)) return;   /* 20261225: the tone scan */
                 snprintf_(o, cap, "%s", it[k].id == I_RX ? (rad_on ? "ON - tap: off" : "off - tap: on") : it[k].id == I_HSCONN ? "tap: paired / last headset" : it[k].id == I_HSDISC ? "tap" : it[k].id == I_OTACHK ? "tap: check now" : "open"); return;
     case K_STR: str_shown(it[k].id, o, cap); return;
     case K_INT: case K_NUM: case K_ENUM: case K_BOOL: case K_IMG:
@@ -1221,6 +1234,7 @@ void set_group_text(int g, char *o, int cap)
     if (g == G_QUICK) { snprintf_(o, cap, "QUICK|common settings"); return; }   /* v24 */
     if (g == G_BTHS) { snprintf_(o, cap, "Bluetooth > Headset|HFP / HSP headset"); return; }   /* 20261216v05 */
     if (g == G_OTA) { snprintf_(o, cap, "System > Firmware update|GitHub releases"); return; }   /* 20261224 */
+    if (g == G_FMR) { snprintf_(o, cap, "Receiver > FM / repeater|duplex, tones, memories"); return; }   /* 20261225 */
     snprintf_(o, cap, "%s|%s", g >= 0 && g < G_N ? grp_name[g] : "?", g >= 0 && g < G_N ? sum[g] : "");
 }
 
@@ -1319,12 +1333,13 @@ void rad_menu_do(int i, int dir)
         case I_UIRELOAD: ui_load(); rad_say("layouts reloaded%s", ui_err[0] ? " (errors: see Layout errors)" : ""); break;
         case I_BTHS: set_grp = G_BTHS; rad_sel = 0; rad_menu_page = 0; net_stat_t = 0; break;     /* 20261216v05: MENU > Bluetooth > Headset */
         case I_OTA: set_grp = G_OTA; rad_sel = 0; rad_menu_page = 0; net_stat_t = 0; break;         /* 20261224: MENU > System > Firmware update */
+        case I_FMR: set_grp = G_FMR; rad_sel = 0; rad_menu_page = 0; break;                          /* 20261225: MENU > Receiver > FM / repeater / memories */
         case I_OTACHK: net_put("otacheck", "1"); ota_st = 1; ota_n = 0; ota_pick = -1; ota_var = 0; rad_say("reading the GitHub release list ..."); break;
         case I_HSCONN: net_put("bthsconn", "1"); rad_say("headset: connecting"); break;
         case I_HSDISC: net_put("bthsdisc", "1"); rad_say("headset: disconnecting"); break;
         case I_TMNTPSYNC: net_put("ntpsync", "1"); rad_say("NTP: request sent (MENU > WLAN must be a joined station)"); break;   /* 20261218 */
         case I_TMDCF: case I_TMECZ: { int kd = id == I_TMDCF ? 1 : 2; if (ts_active() == kd) ts_stop(); else ts_start(kd); } break;
-        default: if (APRS_ID(id)) aprs_m_act(id - I_APRS0); break;   /* 20261218: MENU > APRS actions */
+        default: if (APRS_ID(id)) aprs_m_act(id - I_APRS0); else if (FMR_ID(id)) fmr_m_act(id - I_FM0); break;   /* 20261218: MENU > APRS actions; 20261225: FM */
         }
         rad_ui_mark();
         return;
@@ -1336,6 +1351,7 @@ void rad_menu_do(int i, int dir)
     if (it[k].kind == K_STR) {                                      /* (the password / PIN: an empty editor - typed anew) */
         snprintf_(e_str, sizeof e_str, "%s", id == I_WLSSID ? rad_wl_ssid : id == I_WLAPSSID ? (rad_wl_apssid[0] ? rad_wl_apssid : "IC-705") : id == I_BTNAME ? rad_bt_name : id == I_XNAME ? ui_xv[ui_xv_cur].name : id == I_TMNTP ? (rad_tm_ntp[0] ? rad_tm_ntp : "pool.ntp.org") : id == I_SPCALL ? rad_sp_call : id == I_SPGRID ? rad_sp_grid : "");
         if (APRS_ID(id)) aprs_m_str_get(id - I_APRS0, e_str, sizeof e_str, 0);   /* 20261218 */
+        if (FMR_ID(id)) fmr_m_str_get(id - I_FM0, e_str, sizeof e_str, 0);   /* 20261225 */
         snprintf_(e_old_str, sizeof e_old_str, "%s", e_str);
         kbd_open(id);                                               /* v04: the keyboard (KBD.LAY) */
     }
@@ -1407,6 +1423,13 @@ void set_edit_ok(void)
             else rad_say("%s checked (allow-list), used from the next start", p);
         } else if (e_val) rad_say("taken; checked by CRC at the next start");
     }
+    if (e_k >= 0 && FMR_ID(it[e_k].id) && it[e_k].kind == K_ENUM) {     /* 20261225: a memory list: OK recalls / stores / deletes the row picked */
+        int k_ = it[e_k].id - I_FM0, v_ = e_val;
+        e_k = -1;
+        back_to_group();
+        fmr_m_ok(k_, v_);
+        return;
+    }
     if (e_k >= 0 && it[e_k].id == I_OTAGET) {                       /* 20261224: the confirmation - row 1 = install, anything else = nothing */
         int i = e_val;
         e_k = -1;
@@ -1472,6 +1495,7 @@ void set_edit_ok(void)
         if (id == I_WLAPPASS && L && L < 8) { rad_say("AP password: 8..63 chars, not taken"); return; }
         if (id == I_WLPASS && sec == 2 && (pick_on || L) && L < 8) { rad_say("WLAN password: 8..63 chars (WPA2), not taken"); return; }
         if (APRS_ID(id)) { if (aprs_m_str_set(id - I_APRS0, e_str)) return; }   /* 20261218: MENU > APRS (refused: the keyboard stays) */
+        else if (FMR_ID(id)) { if (fmr_m_str_set(id - I_FM0, e_str)) return; }   /* 20261225 */
         else if (id == I_XNAME) {                                   /* the transverter's name: in RADIO.CFG (set_save) */
             if (!streq(e_str, e_old_str)) { snprintf_(ui_xv[ui_xv_cur].name, sizeof ui_xv[0].name, "%s", e_str); set_dirty = 1; }
         } else if (id == I_TMNTP) {                                 /* 20261218: the NTP server (empty = the default pool.ntp.org) */
@@ -1524,7 +1548,7 @@ void set_edit_texts(char *name, char *val, char *help, int cap)
     int lo, hi, dg;
     name[0] = val[0] = help[0] = 0;
     if (e_k < 0) return;
-    snprintf_(name, cap, "%s > %s", it[e_k].g < G_N ? grp_name[it[e_k].g] : it[e_k].g == G_BTHS ? "Headset" : it[e_k].g == G_OTA ? "Firmware update" : "", it[e_k].name);   /* (20261224: the groups without a tile were read past grp_name[]) */
+    snprintf_(name, cap, "%s > %s", it[e_k].g < G_N ? grp_name[it[e_k].g] : it[e_k].g == G_BTHS ? "Headset" : it[e_k].g == G_OTA ? "Firmware update" : it[e_k].g == G_FMR ? "FM / repeater" : "", it[e_k].name);   /* (20261224: the groups without a tile were read past grp_name[]) */
     switch (it[e_k].kind) {
     case K_STR: case K_NUM: kbd_bind(B_KBD_TEXT, 0, val, cap); kbd_bind(B_KBD_COUNT, 0, help, cap); return;   /* (v04: the keyboard's; masked unless SHOW) */
     case K_INT:
@@ -1686,6 +1710,7 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     if (streq(k, "vfo")) { rad_vfo_load(kv + n + 1); return; }      /* 20261218: the RT-core's VFO pair (not a stored key) */
     if (streq(k, "txmicslot")) { rad_mic_slot(kv + n + 1); return; }   /* 20261219v15: the RT-core's current MIC gain slot (radio.c) */
     if (rad_state_key(k, kv + n + 1)) return;                       /* 20261218v25: the operating state (rstate / rstk<band>, radio.c; empty = none stored) */
+    if (fmr_load_key(k, kv + n + 1)) return;                        /* 20261225: dupdir / dupofs* / fmsqltype, mem<NN> / memgo / memstat (fmrep.c; empty values too) */
     if (!kv[n + 1]) return;
     v = kv + n + 1;
     set_loaded++;
@@ -1770,6 +1795,7 @@ void set_put_key(const char *k)                                     /* one manag
 int app_civ_key(const char *k, int put, int *v)
 {
     char kv[O705_SETTING_MAX]; int m = man_idx(k), now;
+    { int r_ = fmr_civ_key(k, put, v); if (r_ != -2) return r_; }   /* 20261225: dupdir / dupofs (fmrep.c) */
     if (m < 0 || k[0] == 'x') return -1;                            /* (the TRV profiles: app_civ_xv_*) */
     if (streq(k, "fmdcsp")) {                                       /* (stored as n / i: 0 / 1 here) */
         if (!put) { *v = rad_fmt_inv; return 0; }
@@ -1792,6 +1818,13 @@ int set_group_back(void)                    /* 20261216v05: BACK / EXIT on MENU 
         set_grp = G_SYSTEM;
         for (int j = 0; j < n_it; j++) if (it[j].g == G_SYSTEM) { if (it[j].id == I_OTA) k = n; n++; }
         rad_sel = k; rad_menu_page = k / 5; net_stat_t = 0;
+        rad_ui_mark();
+        return 1;
+    }
+    if (ui_cur == SC_GROUP && set_grp == G_FMR) {                   /* 20261225: FM / repeater / memories -> MENU > Receiver (its row) */
+        set_grp = G_RX;
+        for (int j = 0; j < n_it; j++) if (it[j].g == G_RX) { if (it[j].id == I_FMR) k = n; n++; }
+        rad_sel = k; rad_menu_page = k / 5;
         rad_ui_mark();
         return 1;
     }

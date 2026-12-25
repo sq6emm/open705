@@ -393,7 +393,7 @@ static void run(char *l)
     else if (streq(l, "span")) { char d[240]; rad_console_span(a, d, sizeof d); say("%s", d); }   /* v24: the scope span as the SPAN key */
     else if ((streq(l, "ref") && *a >= 'a' && *a <= 'z') || streq(l, "refosc")) ref_say(a);  /* 20261220v78: the TCXO trim: ref duty|ppm|off|stock|trim */
     else if (streq(l, "ref")) { char d[120]; rad_console_ref(a, d, sizeof d); say("%s", d); if (!*a) ref_say(""); }   /* v24: the scope REF offset; bare `ref`: + the TCXO trim */
-    else if (streq(l, "vfo")) { char d[300]; vfo_describe(d, sizeof d); say("%s", d); }           /* 0.9: split / RIT / dTX / XFC (vfo.c) */
+    else if (streq(l, "vfo")) { char d[300]; vfo_describe(d, sizeof d); say("%s", d); vfo_dup_describe(d, sizeof d); say("%s", d); }   /* 0.9: split / RIT / dTX / XFC (vfo.c); 20261225: duplex */
     else if (streq(l, "digi") || streq(l, "iq") || streq(l, "iqw") || streq(l, "datv") || streq(l, "utc")) {          /* M3: main/firmware/dg dg_console, rtcore/iq.c, rtcore/utc.c */
         static char d[2048]; char *s0 = d;
         if (streq(l, "digi") && streq(a, "selftest")) dg_selftest(d, sizeof d);      /* (M3-LEAD: NEON FFT check) */

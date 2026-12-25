@@ -14,9 +14,21 @@
  * of tx.c stay as they are: only the frequency changes. The receiver follows a changed offset from vfo_poll() (never while the
  * transmitter holds the IF-DSP: then after the un-key).
  * Nothing here is stored: the application keeps its settings (quick-split offset) in the settings store; the VFOs start as the receiver
- * (7.074 MHz USB) as the dial does. */
+ * (7.074 MHz USB) as the dial does.
+ *
+ * 20261225 (issue #8): the repeater DUPLEX. RAM keys the application sends (MENU > Receiver > FM / repeater / memories, a memory
+ * recall, CI-V 0F 10..12 / 0D through the application's keys):
+ *   duplex=0 | -<hz> | +<hz>   simplex, DUP- or DUP+ with the offset in Hz (1 Hz .. 99.999999 MHz)
+ *   duprev=0 | 1               reverse: the receiver listens on the repeater INPUT (dial -/+ the offset), the transmitter keys on the dial
+ * Duplex is applied in FM and FM-D only and never together with split (split = the other VFO). With duplex: TX = dial -/+ offset (reverse:
+ * the dial), RX = the dial (reverse: dial -/+ offset); XFC held listens on the TX frequency as always (the stock "check the input"). The
+ * transmitter asks vfo_tx_hz() at every key-up, so every guard of tx.c (enable, power, the airband / PMR446 locks, the receive gap,
+ * the out-of-band warning) judges the frequency it really keys on. */
 #include "rt.h"
 #include "tx.h"
+
+#define DUP_MAX_HZ 99999999
+static struct { int8_t dir; uint8_t rev; int32_t ofs; } D;   /* dir 0 simplex, -1 DUP-, +1 DUP+; ofs > 0 (Hz) */
 
 static struct {
     uint8_t sel, split, rit, dtx, xfc, gen, dirty;
@@ -29,15 +41,22 @@ static struct {
 static uint32_t clamp_hz(int64_t v) { return o705_rx_clamp(v); }   /* (20261219: the receivable ranges, o705api.h) */
 static void changed(int data) { if (data) V.gen++; V.dirty = 1; rx_state_mark(); tx_vfo_note(); }
 
+static int dup_on(void)                     /* 20261225: duplex in effect now (FM / FM-D, no split) */
+{
+    int m = rx_dial_mode();
+    return D.dir && D.ofs && !V.split && (m == O705_MODE_FM || m == O705_MODE_FMD);
+}
+static int32_t dup_hz(void) { return D.dir < 0 ? -D.ofs : D.ofs; }
 uint32_t vfo_tx_hz(void)
 {
     int64_t b = V.split ? (int64_t)V.uhz : (int64_t)rx_dial_hz();
+    if (dup_on() && !D.rev) b += dup_hz();                      /* 20261225: the repeater input */
     return clamp_hz(b + (V.dtx ? V.shift : 0));
 }
 int32_t vfo_rx_offset(uint32_t dial)        /* rx.c: the receiver tunes at dial + this */
 {
     if (V.xfc) return (int32_t)((int64_t)vfo_tx_hz() - (int64_t)dial);
-    return V.rit ? V.shift : 0;
+    return (V.rit ? V.shift : 0) + (dup_on() && D.rev ? dup_hz() : 0);   /* (20261225: reverse = listen on the input) */
 }
 uint8_t vfo_state_bits(void)
 {
@@ -149,9 +168,37 @@ int vfo_owns(uint16_t type, const uint8_t *p)
 }
 
 /* SETTINGS_GET "vfo" (a client without EV_VFO, the application): "vfo=<uhz>,<umode>,<ufil>,<shift>,<tx_hz>,<rx_hz>,<bits>" */
+static int dup_setting(const char *kv, int put, char *out, int cap)   /* 20261225: duplex / duprev (RAM; see the top) */
+{
+    const char *v;
+    if (!strncmp(kv, "duprev", 6) && (kv[6] == '=' || !kv[6])) {
+        if (!put) { snprintf_(out, cap, "duprev=%u", D.rev); return 1; }
+        v = kv + 7;
+        if (kv[6] != '=' || (v[0] != '0' && v[0] != '1') || v[1]) return -O705_ERANGE;
+        if (D.rev != (uint8_t)(v[0] - '0')) { D.rev = (uint8_t)(v[0] - '0'); changed(0); log_printf("vfo: duplex reverse %s", D.rev ? "ON (RX on the input)" : "off"); }
+        return 1;
+    }
+    if (strncmp(kv, "duplex", 6) || (kv[6] != '=' && kv[6])) return 0;
+    if (!put) { snprintf_(out, cap, "duplex=%s%d", D.dir < 0 ? "-" : D.dir > 0 ? "+" : "", D.dir ? (int)D.ofs : 0); return 1; }
+    {
+        int8_t dir = 0; int32_t o = 0; int n = 0;
+        v = kv + 7;
+        if (kv[6] != '=') return -O705_ERANGE;
+        if (*v == '-' || *v == '+') dir = *v++ == '-' ? -1 : 1;
+        for (; *v >= '0' && *v <= '9' && n < 9; v++, n++) o = o * 10 + (*v - '0');
+        if (*v || !n || (dir && (o < 1 || o > DUP_MAX_HZ)) || (!dir && o)) return -O705_ERANGE;
+        if (dir != D.dir || (dir && o != D.ofs)) {
+            D.dir = dir; if (dir) D.ofs = o;
+            changed(0);
+            log_printf("vfo: duplex %s %d Hz (TX %u Hz)", dir < 0 ? "DUP-" : dir > 0 ? "DUP+" : "simplex", dir ? (int)D.ofs : 0, vfo_tx_hz());
+        }
+    }
+    return 1;
+}
 int vfo_setting(const char *kv, int put, char *out, int cap)
 {
     struct o705_vfo v;
+    { int d = dup_setting(kv, put, out, cap); if (d) return d; }   /* 20261225 */
     if (kv[0] != 'v' || kv[1] != 'f' || kv[2] != 'o' || (kv[3] && kv[3] != '=')) return 0;
     if (put) return -O705_EDENIED;                                  /* (VFO_OP / SET_FREQ set it, the store never holds it) */
     vfo_get(&v);
@@ -183,4 +230,9 @@ int vfo_describe(char *o, int cap)
     return snprintf_(o, cap, "vfo: %c selected, dial %u Hz; VFO %c %u Hz mode %u FIL%u; split %s, RIT %s, dTX %s, shift %d Hz, XFC %s; RX %u Hz, TX %u Hz (ops %u, refused %u, retunes %u)",
                      V.sel ? 'B' : 'A', rx_dial_hz(), V.sel ? 'A' : 'B', V.uhz, V.umode, V.ufil, V.split ? "ON" : "off", V.rit ? "ON" : "off",
                      V.dtx ? "ON" : "off", V.shift, V.xfc ? "held" : "-", v.rx_hz, v.tx_hz, V.ops, V.refused, V.retunes);
+}
+int vfo_dup_describe(char *o, int cap)      /* 20261225: console `vfo`, its second line */
+{
+    return snprintf_(o, cap, "vfo: duplex %s %d Hz%s%s", D.dir < 0 ? "DUP-" : D.dir > 0 ? "DUP+" : "simplex", D.dir ? (int)D.ofs : 0,
+                     D.rev ? ", reverse (RX on the input)" : "", D.dir && !dup_on() ? " (not applied now: FM / FM-D only, never with split)" : "");
 }
