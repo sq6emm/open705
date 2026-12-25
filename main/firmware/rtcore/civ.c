@@ -22,7 +22,9 @@
  *   04 / 06          read / set the mode (00 LSB 01 USB 02 AM 03 CW 04 RTTY 05 FM 06 WFM 07 CW-R 08 RTTY-R 17 DV; filter 1..3); 06
  *                    clears the data mode as the radio does
  *   07               07 alone (VFO mode) FB; 07 00 / 01 select VFO A / B, 07 B0 exchange A and B, 07 A0 equalize
- *   0F               split: read 00 / 01; set 00 / 01 (rtcore/vfo.c)
+ *   0F               split: read 00 / 01; set 00 / 01 (rtcore/vfo.c); 20261225: 10 / 11 / 12 simplex / DUP- / DUP+, read 11 / 12 with a duplex
+ *   0C / 0D          20261225: read / send the duplex offset (3 bytes, 100 Hz units, kHz steps)
+ *   08 .. 0B, 1A 00  20261225: the memory channels 00..99 (rtcore/memch.c, fm_cmd below)
  *   10               tuning step 00..13 (10 Hz .. 100 kHz; the application's MENU > Receiver > Tuning step)
  *   11               attenuator: read 00 / 20; set 00 / 20; FA above 74.8 MHz (no attenuator there, as stock)
  *   14 01 / 02 / 03  AF level / RF gain / SQL 0000..0255; 14 09 CW pitch (300..900 Hz, 5 Hz steps); 14 0A RF power 0000..0255 (RAM,
@@ -115,7 +117,7 @@ int civ_cfg_get(char *kv, int cap)
 /* ---- helpers */
 static void reply(struct ext_sess *s, uint8_t to, const uint8_t *d, int n)
 {
-    uint8_t f[96]; int k = 0;
+    uint8_t f[144]; int k = 0;                                 /* (20261225: 96 -> 144, the 1A 00 memory contents: 117 bytes) */
     if (n > (int)sizeof f - 5) return;
     f[k++] = 0xFE; f[k++] = 0xFE; f[k++] = to; f[k++] = civ_cfg.addr;
     for (int i = 0; i < n; i++) f[k++] = d[i];
@@ -590,6 +592,116 @@ static void dg_push(struct ext_sess *s)                                         
     }
 }
 
+
+/* ---- 20261225 (issue #8): the repeater duplex and the memory channels (rtcore/memch.c; docs/FM_REPEATERS.md)
+ *   0F 10 / 11 / 12  simplex / DUP- / DUP+ (the application's key dupdir; split goes off, as stock); 0F read 11 / 12 while a duplex is set
+ *   0C / 0D          read / send the duplex offset: 3 bytes, 100 Hz .. 9.9999 MHz, the RG's order (1 kHz | 100 Hz, 100 kHz | 10 kHz,
+ *                    0 | 1 MHz); open705 keeps it in kHz: a 100 Hz digit != 0 is FA
+ *   08               FB (open705 has no memory MODE: a channel is recalled into the VFO); 08 0000..0099 selects the channel and, when it
+ *                    holds one, recalls it; 08 A0 0000 (memory group 00) FB, other groups FA
+ *   09 / 0A / 0B     write the VFO into the selected channel (its name kept) / recall it into the VFO / clear it
+ *   1A 00 gggg cccc  the memory contents (RG p. 17): group 0000 only, channel 0000..0099; read: the RG's 111 data bytes or FF (blank); write:
+                    the same, FF = clear. open705 keeps no split / select memory, call signs or DV squelch (read: 0 / spaces; the
+ *                    transmit block = the receive one); a write with split ON is FA, its transmit block is not kept */
+static void dup_ofs_out(uint8_t *o, unsigned u) { bcdle(o, u, 3); }                  /* u = 100 Hz units, < 100000 */
+static void tone3(uint8_t *o, unsigned dhz) { o[0] = 0; o[1] = bcd(dhz / 100u); o[2] = bcd(dhz % 100u); }
+static int untone3(const uint8_t *p) { long v = p[0] ? -1 : unbcdbe(p + 1, 2); return (int)v; }
+static void dcs3(uint8_t *o, const struct memch *m) { o[0] = (uint8_t)(m->pol << 4 | m->pol); o[1] = (uint8_t)((m->dcs >> 6) & 7); o[2] = (uint8_t)(((m->dcs >> 3) & 7) << 4 | (m->dcs & 7)); }
+static int mem_body(uint8_t *o, const struct memch *m)                                /* bytes 6 .. 52 of the RG (47) */
+{
+    int mo = m->mode < sizeof api2civ ? api2civ[m->mode] : 0x05;
+    bcdle(o, m->hz, 5); o[5] = (uint8_t)mo; o[6] = m->fil; o[7] = (uint8_t)is_data(m->mode); o[8] = (uint8_t)(m->dup << 4 | m->tmode); o[9] = 0;
+    tone3(o + 10, m->rtone); tone3(o + 13, m->ctone); dcs3(o + 16, m); o[19] = 0;
+    dup_ofs_out(o + 20, (unsigned)m->ofs / 100u);
+    for (int i = 23; i < 47; i++) o[i] = ' ';
+    return 47;
+}
+static int mem_parse(const uint8_t *d, struct memch *m)                               /* bytes 6 .. 52 -> m: 0 ok */
+{
+    int64_t hz = unbcdle(d, 5); int api = civ2api(d[5], d[7] == 1), rt = untone3(d + 10), ct = untone3(d + 13); long u = unbcdle(d + 20, 3);
+    memset(m, 0, sizeof *m);
+    if (hz < 0 || hz > 0x7FFFFFFF || !o705_rx_ok((uint32_t)hz) || api < 0 || api == O705_MODE_DV || d[6] < 1 || d[6] > 3 || d[7] > 1 || (d[8] >> 4) > 2 || (d[8] & 15) > 3) return -1;
+    if (rt < 0 || ct < 0 || d[16] > 0x11 || (d[16] >> 4) != (d[16] & 15) || d[17] > 7 || (d[18] >> 4) > 7 || (d[18] & 15) > 7 || u < 0 || u >= 100000) return -1;
+    m->hz = (uint32_t)hz; m->mode = (uint8_t)api; m->fil = d[6]; m->dup = d[8] >> 4; m->tmode = d[8] & 15; m->rtone = (uint16_t)rt; m->ctone = (uint16_t)ct;
+    m->pol = d[16] & 1; m->dcs = (uint16_t)(d[17] << 6 | (d[18] >> 4) << 3 | (d[18] & 15)); m->ofs = (int32_t)(u * 100);
+    m->used = 1;
+    return 0;
+}
+static int dcs_bits(int digits) { return digits < 0 ? 0 : (digits / 100 % 10) << 6 | (digits / 10 % 10) << 3 | (digits % 10); }   /* 23 ("023") -> 9 bits */
+static int vfo_mem(const struct o705_state *st, struct memch *m)                      /* 09: the VFO as a channel (the application's duplex / tones) */
+{
+    int t = akey("fmtmode"), ct = akey("fmtone"), dd = akey("fmdcs"), pl = akey("fmdcsp"), dir = akey("dupdir"), of = akey("dupofs");
+    memset(m, 0, sizeof *m);
+    if (!st || t < 0 || ct < 0 || dir < 0 || of < 0 || st->mode == O705_MODE_DV) return -1;
+    m->hz = st->hz; m->mode = st->mode; m->fil = st->filter >= 1 && st->filter <= 3 ? st->filter : 1; m->dup = (uint8_t)dir; m->ofs = of * 1000;
+    m->tmode = (uint8_t)t; m->rtone = m->ctone = (uint16_t)ct; m->dcs = (uint16_t)dcs_bits(dd); m->pol = pl == 1; m->used = 1;
+    return 0;
+}
+static int bcd2ch(const uint8_t *p) { int a = unbcd(p[0]), b = unbcd(p[1]); return a < 0 || b < 0 ? -1 : a * 100 + b; }
+static int fm_cmd(struct ext_sess *s, uint8_t from, uint8_t c, const uint8_t *d, int dn, const struct o705_state *st)   /* 1 = answered */
+{
+    uint8_t r[128]; int ch; struct memch m;
+    switch (c) {
+    case 0x0F:
+        if (dn == 0) { int dir = akey("dupdir"); r[0] = 0x0F; r[1] = (vfo_state_bits() & O705_SV_SPLIT) ? 0x01 : dir == 1 ? 0x11 : dir == 2 ? 0x12 : 0x00; reply(s, from, r, 2); return 1; }
+        if (dn == 1 && d[0] >= 0x10 && d[0] <= 0x12) {
+            if (akey_put(s, "dupdir", d[0] - 0x10)) break;
+            if ((vfo_state_bits() & O705_SV_SPLIT) && vfo_op(s, O705_VOP_SPLIT, 0, 0) != O705_OK) break;
+            ok_(s, from); return 1;
+        }
+        return 0;
+    case 0x0C: {
+        int k = akey("dupofs");
+        if (dn || k < 0 || k > 9999) break;
+        r[0] = 0x0C; dup_ofs_out(r + 1, (unsigned)k * 10u); reply(s, from, r, 4); return 1; }
+    case 0x0D: {
+        long u = dn == 3 ? unbcdle(d, 3) : -1;
+        if (u < 0 || u >= 100000 || u % 10 || akey_put(s, "dupofs", (int)(u / 10))) break;
+        ok_(s, from); return 1; }
+    case 0x08:
+        if (dn == 0) { ok_(s, from); return 1; }
+        if (dn == 3 && d[0] == 0xA0) { if (bcd2ch(d + 1) != 0 || !ctrl(s)) break; ok_(s, from); return 1; }   /* (memory group 00 only) */
+        if (dn != 2 || (ch = bcd2ch(d)) < 0 || ch >= memch_n() || !ctrl(s)) break;
+        memch_select(ch);
+        if (memch_get(ch)->used && memch_recall(ch)) break;
+        ok_(s, from); return 1;
+    case 0x09:
+        if (dn || !ctrl(s) || vfo_mem(st, &m)) break;
+        memcpy(m.name, memch_get(memch_sel())->name, sizeof m.name);               /* (the channel's name stays) */
+        memch_set(memch_sel(), &m); ok_(s, from); return 1;
+    case 0x0A:
+        if (dn || !ctrl(s) || memch_recall(memch_sel())) break;
+        ok_(s, from); return 1;
+    case 0x0B:
+        if (dn || !ctrl(s)) break;
+        memch_set(memch_sel(), 0); ok_(s, from); return 1;
+    case 0x1A: {
+        const struct memch *p;
+        if (dn < 5 || d[0] != 0x00) return 0;
+        if (bcd2ch(d + 1) != 0 || (ch = bcd2ch(d + 3)) < 0 || ch >= memch_n()) break;
+        p = memch_get(ch);
+        if (dn == 5) {                                                               /* read */
+            int k = 0;
+            r[k++] = 0x1A; r[k++] = 0x00; memcpy(r + k, d + 1, 4); k += 4;
+            if (!p->used) { r[k++] = 0xFF; reply(s, from, r, k); return 1; }
+            r[k++] = 0x00;                                                          /* (split OFF, no select memory) */
+            k += mem_body(r + k, p); k += mem_body(r + k, p);
+            for (int i = 0; i < 16; i++) r[k + i] = p->name[i] ? (uint8_t)p->name[i] : ' ';
+            k += 16;
+            reply(s, from, r, k); return 1;
+        }
+        if (dn == 6 && d[5] == 0xFF) { if (!ctrl(s)) break; memch_set(ch, 0); ok_(s, from); return 1; }   /* clear */
+        if (dn != 5 + 1 + 47 + 47 + 16 || (d[5] & 0x0F) || mem_parse(d + 6, &m) || !ctrl(s)) break;
+        {
+            int L = 16;
+            while (L > 0 && (d[5 + 1 + 94 + L - 1] == ' ' || !d[5 + 1 + 94 + L - 1])) L--;
+            for (int i = 0; i < L; i++) { uint8_t x = d[5 + 1 + 94 + i]; if (x < 0x20 || x > 0x7E || x == ',' || x == '"') { fa(s, from); return 1; } m.name[i] = (char)x; }
+        }
+        memch_set(ch, &m); ok_(s, from); return 1; }
+    }
+    fa(s, from);
+    return 1;
+}
 /* ---- one frame: f = FE FE to from cmd ... (FD stripped), n bytes */
 static void frame(struct ext_sess *s, const uint8_t *f, int n)
 {
@@ -600,6 +712,7 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
     if (to != civ_cfg.addr && to != 0x00) return;
     s->civ.frames++;
     if (s->lease) s->lease_until = ms_now() + s->lease_ttl;
+    if ((c == 0x0F || c == 0x0C || c == 0x0D || (c >= 0x08 && c <= 0x0B) || c == 0x1A) && fm_cmd(s, from, c, d, dn, st)) return;   /* 20261225: duplex, memories */
     switch (c) {
     case 0x00:                                                                       /* 20261223v04: a transceive frame from the controller = set, no reply */
         if (dn >= 4 && dn <= 6 && set_freq(s, in_hz(unbcdle(d, dn))) == O705_OK) quiet(s);

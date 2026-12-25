@@ -41,7 +41,8 @@
     K("rbnfeed", "Rf") K("rbnport", "Rn") K("rstate", "Rs") K("eeporig", "Eo") K("cfgver", "Cf") \
     K("apo", "Ap") K("bltimer", "Bb")                          /* 20261222v94: auto power off (min), backlight timer (s) */ \
     K("meterpeak", "Mk")                                       /* 20261222v96: the METER screen's peak-hold ghost needle */\
-    K("civaddr", "Va") K("civtrv", "Vt") K("civecho", "Ve") K("btecho", "Vb") K("civxvrf", "Vx") K("civdgpush", "Vp")   /* 20261223v04: CI-V address, transceive, USB / BT echo back, the frequency on a TRV band (rtcore/civ.c) */
+    K("civaddr", "Va") K("civtrv", "Vt") K("civecho", "Ve") K("btecho", "Vb") K("civxvrf", "Vx") K("civdgpush", "Vp")   /* 20261223v04: CI-V address, transceive, USB / BT echo back, the frequency on a TRV band (rtcore/civ.c) */ \
+    K("dupdir", "Du") K("dupofshf", "D0") K("dupofs50", "D5") K("dupofs144", "D1") K("dupofs430", "D4") K("fmsqltype", "Fq")   /* 20261225 (issue #8): duplex, the offsets per band group, the FM squelch type (app/fmrep.c; no DEF_TABLE rows: their load sends RT-core keys) */
 
 /* the built-in default of a key whose absence is the same as this value (see 2. above). The rows are the application's own defaults
  * (blank store, menu.c set_commit): test fw-state `compact_defaults`.

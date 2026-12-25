@@ -43,7 +43,7 @@ enum { EXT_P_NONE = 0, EXT_P_CIV, EXT_P_API, EXT_P_REFUSED };
 
 /* ---- the CI-V engine's state of one session (civ.c; here only so that struct ext_sess has a fixed size) */
 struct civ_st {
-    uint8_t  f[64];                             /* the frame being received (FE FE .. FD) */
+    uint8_t  f[144];                            /* the frame being received (FE FE .. FD; 20261225: 64 -> 144, a 1A 00 memory write is 123 bytes) */
     uint8_t  n;                                 /* bytes in f */
     uint8_t  ptt_want;                          /* 1 = 1C 00 01 taken and not yet 1C 00 00 / dropped */
     uint8_t  rfpwr;                             /* 14 0A: 0..255 (RAM, default 26 = 10 %) */

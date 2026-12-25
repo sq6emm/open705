@@ -39,6 +39,8 @@ RT    += rtcore/accel.c
 RT    += rtcore/spot.c rtcore/rbn.c rtcore/tone.c          # (20261219: rbn.c the RBN telnet port of the CW skimmer, docs/RBN.md)
 # 20261224: the online update from GitHub Releases over the WLAN station (TLS by the CC3120, pinned roots ota_ca.inc; docs/OTA.md)
 RT    += rtcore/ota.c
+# 20261225 (issue #8): the memory channels (RAM + \OPEN705\MEMORY.CSV, CHIRP columns; CI-V 08 / 09 / 0A / 0B / 1A 00)
+RT    += rtcore/memch.c
 # 20261218: the pictures of the image decoders (SSTV, WEFAX) to the SD card (O705_MSG_IMG_SAVE)
 RT    += rtcore/imgsave.c
 # 20261219: the module manager (docs/MODULES.md): loadable modules from the module directory in the flash (main/modules)
@@ -53,6 +55,7 @@ APP   += app/motion.c app/gnssview.c
 APP   += app/idle.c                                  # 20261222v94: auto power-off + backlight timer (docs/STATUS.md)
 # 20261222v96: the METER screen (the analog moving-needle meter, ui/METER.LAY)
 APP   += app/ameter.c
+APP   += app/fmrep.c                                 # 20261225 (issue #8): MENU > Receiver > FM / repeater / memories
 # 20261218: APRS / D-PRS / the offline maps (app/aprs*.c, app/map.c; dg/aprs*.c, dg/dstar.c)
 APP   += app/aprs.c app/aprsview.c app/map.c
 DGOBJS := $(B)/dg/dg.o $(B)/dg/dg_time.o $(B)/dg/dg_console.o $(B)/dg/dg_selftest.o $(B)/dg/dg_lf.o
@@ -89,7 +92,8 @@ boundary:
 # (#6 RADE V2, #9 and the WLAN fixes merged). None has asm or VFP code; ARM <-> Thumb calls interwork either way (BL/BLX, ARMv7),
 # asm labels carry .type %function (start.S). Real-time code (rx / tx / iq / DSP / drivers) stays -marm. The emulator rig enters
 # Thumb functions in Thumb state (build/fw/fw.thumb, emu/fw/test_fw_boot.py).
-THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c
+# Issue #8 adds the VFO pair, the PMR screen, the memory channels and MENU > Receiver > FM / repeater / memories (main loop only).
+THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c vfo.c pmr.c memch.c fmrep.c
 $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
 	@mkdir -p $(B)
 	@echo CC $< $(if $(filter $(notdir $<),$(THUMB_SRCS)),"(thumb)"); $(CROSS)gcc $(CFLAGS) $(if $(filter $(notdir $<),$(THUMB_SRCS)),-mthumb) $(if $(findstring fatfs,$<),-Wno-unused-parameter) -c $< -o $@

@@ -133,6 +133,16 @@ uint32_t vfo_tx_hz(void);                   /* where the transmitter keys: the s
 int  tone_parse(const char *s, int *kind, int *val);    /* 0 ok: kind 0 off, 1 CTCSS (val = table index), 2 DCS normal, 3 DCS inverted (val = 9-bit code) */
 int  tone_text(char *o, int cap, int kind, int val);
 int  tone_ctcss_dhz(int idx);               /* the table: Hz x 10 of index idx (0 = none) */
+/* 20261225 (issue #8; memch.c): the memory channels 00..99 - RAM, \OPEN705\MEMORY.CSV (CHIRP columns) on the SD card */
+struct memch { uint32_t hz; int32_t ofs; uint16_t rtone, ctone, dcs; uint8_t used, mode, fil, dup, tmode, pol; char name[17]; };   /* mode = enum o705_mode; dup 0 / 1 - / 2 +; ofs Hz; tmode 0 OFF 1 TONE 2 TSQL 3 DTCS; tones Hz x 10; dcs 9 bits; pol 1 = inverted */
+int  memch_n(void), memch_used(void), memch_sel(void);
+void memch_select(int n);
+const struct memch *memch_get(int n);       /* NULL = no such channel */
+int  memch_set(int n, const struct memch *m);   /* NULL / not used = clear; saved to the card 2 s after the last change */
+int  memch_recall(int n);                   /* EV_SETTING memgo to the application (it tunes): 0 sent */
+int  memch_setting(const char *kv, int put, char *out, int cap);   /* mem<NN> / memsel / memstat / memio */
+int  memch_console(const char *a, char *o, int cap);               /* console `mem` */
+void memch_poll(void);
 int32_t vfo_rx_offset(uint32_t dial);       /* the receiver at dial + this (RIT, XFC) */
 uint8_t vfo_state_bits(void);               /* EV_STATE.vfo (O705_SV_*) */
 void vfo_get(struct o705_vfo *o);           /* EV_VFO payload (civ.c reads it) */
@@ -143,6 +153,7 @@ void vfo_poll(void);                        /* main loop: the receiver follows a
 void vfo_mark(void);
 void vfo_xfc_drop(void);                    /* XFC released (receiver start / stop, a CI-V session ended) */
 int  vfo_describe(char *o, int cap);        /* console `vfo` */
+int  vfo_dup_describe(char *o, int cap);    /* 20261225: console `vfo`, the duplex line */
 
 /* ---- panel.c: POWER key, panel keys, knobs, touch -> EV_KEY / EV_KNOB / EV_TOUCH (M1.5) */
 void input_init(void);
