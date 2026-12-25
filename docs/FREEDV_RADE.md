@@ -1,9 +1,17 @@
-# FreeDV RADE on the IC-705 - feasibility (phase 1)
+# FreeDV RADE on the IC-705 - feasibility (phase 1) and RADE V2 (phase 2)
 
 Question (GitHub issue #6, 2026-12-24): can open705 run FreeDV's current modes, RADE V1 and RADE V2 (github.com/freedv/rade_c),
 instead of or beside the legacy codec2 modes (700D / 700E / 1600, docs/FREEDV.md)?
 
-**Answer so far:** transmit fits the CPU with room to spare; receive does not fit by the project's measuring convention, and the
+**Answer (phase 2, 2026-12-25):** RADE V2 fits with the quarter-width FARGAN that tmiw trained for ezDV (PR #62, section 11): the
+complete V2 receiver in sync takes ~57 % of the CPU by the project's 2-cycles-an-instruction convention (Opus's FARGAN: 152 %), the
+transmitter ~35 %; the speech is somewhat below rade_c's reference decoder on clean signals and close to it once the channel
+dominates (section 11.2). RADE V2 is in the firmware as a fourth FreeDV submode (section 12, fw 20261225v43, emulator only); the
+radio's cycle counter (`fdv bench rade`, section 13) has the last word. RADE V1 stays out (its acquisition search, 664 %). The legacy
+modes stay until RADE has proven itself on the air.
+
+**Phase 1 (2026-12-24, sections 1-10, unchanged below):** transmit fits the CPU with room to spare; receive with Opus's FARGAN does not
+fit by the project's measuring convention, and the
 deciding number - how many cycles the A9 really needs per instruction of this NEON code - can only come from the radio. The
 benchmark for that is in this firmware (`fdv bench rade`, section 7). Memory fits only with the int8 copies of the weights (for RX
 just short even then, section 4); the
@@ -226,7 +234,7 @@ logs `avg / max cycles` (the CPU cycle counter, 384 MHz) and the share of the CP
 |---|---|---|---|
 | **RADE V1 TX** | **GO** (plausible) | 30.5 % at the convention's 2 cycles an instruction (int8, bench); 1.46 MB fits the decoder arena | - (needs the 16 kS/s mic path and a TX module) |
 | **RADE V2 TX** | **GO** (plausible) | ~34 % with its band-pass; 1.33 MB | as V1 |
-| **RADE V2 RX** | **NO-GO by the convention, open on the radio** | ~154 % at 2 cycles / insn, three quarters of it FARGAN; real time only below ~1.3 cycles / insn with nothing else running (~0.9 with the UI); memory only with work (2.88 MB + ~60 KB stack split over both arenas, ~30 KB over) | the radio's `fdv bench` <= ~70 %; or a lighter vocoder (section 10) |
+| **RADE V2 RX** (phase 1, Opus's FARGAN; with the mini-FARGAN: GO, section 11) | **NO-GO by the convention, open on the radio** | ~154 % at 2 cycles / insn, three quarters of it FARGAN; real time only below ~1.3 cycles / insn with nothing else running (~0.9 with the UI); memory only with work (2.88 MB + ~60 KB stack split over both arenas, ~30 KB over) | the radio's `fdv bench` <= ~70 %; or a lighter vocoder (section 10) |
 | **RADE V1 RX** | **NO-GO** | as V2 in sync (178 %) plus a search of ~664 % (every 120 ms frame while no signal is there - the normal state) and 30 KB over the arena | an FFT-based acquisition (the 40 frequency offsets as circular shifts of one 3200-point FFT: ~8 M flops a frame instead of 98 M), the radio's FARGAN number, the grids shrunk |
 
 TX without RX is of limited use on the air (one hears nobody), so the owner's order (RX first) is not met by any RADE mode on the
@@ -241,7 +249,7 @@ ways, the receive chain sliced at FARGAN frames (one 10 ms frame per main-loop p
 V1 acquisition (or V2 only), goldens from rade_c's own loss test through the emulator, a TX -> RX loopback, MENU entries; then
 the legacy modes' removal as its own commit (owner decision 2026-12-24).
 
-## 10. Draft reply to issue #6 (for the owner; not posted)
+## 10. Draft reply to issue #6 (phase 1; superseded by section 14, not posted)
 
 > Thanks for the pointer, and for rade_c - it builds bare-metal for the IC-705's Cortex-A9 with very little glue. We measured
 > before deciding (open705 docs/FREEDV_RADE.md):
@@ -262,3 +270,174 @@ the legacy modes' removal as its own commit (owner decision 2026-12-24).
 >
 > For now open705 keeps the legacy 700D/700E/1600 modes; RADE TX alone isn't useful on the air, and we'll decide RX after the radio
 > benchmark.
+
+## 11. Phase 2 (2026-12-25): the mini-FARGAN of ezDV PR #62
+
+**Source.** The FreeDV maintainer (tmiw, Mooneer Salem) trained a quarter-width FARGAN so that RADE V2 runs on ezDV's ESP32-S3:
+github.com/tmiw/ezDV pull 62 "Add RADE V2 and run the TLV320 at 16 kHz" (branch `rade-v2`, head `4b93260`, open, not merged; clone
+in /data/claude/rade-open705/ext/ezdv). The model is `tools/rade_models/fargan_data.c`, a float export in Opus's generated layout;
+ezDV quantises it to its own format for the S3's PIE unit (`nnet_q8.c`, `pie_gemv.S`). Licence: the ezDV firmware's, GPL-3.0 (README
+"License"), compatible with open705's. Training: "adversarial training of ezDV's quarter-width FARGAN", 19 000 steps in all (commit
+af73aa6: the second run of 15 000 steps raised its high-frequency level from -19.8 to -19.0 dB, the original speech -18.4 dB); the
+training script and its data are not in the PR (Opus's own recipe is dnn/torch/fargan/train_fargan.py + adv_train_fargan.py).
+
+**Architecture.** The same network as Opus's FARGAN - `fargan.c` runs it unchanged, only the sizes in `fargan_data.h` differ: the
+conditioning net is the same size (pembed 224 x 12, fdense1 32 -> 64, fconv1 192 -> 128, fdense2 128 -> 320), the signal net is a
+quarter as wide - fwc0 328 -> 48 (Opus 192), GRUs 40 / 32 / 32 (160 / 128 / 128), GLUs 40 / 32 / 32 / 32, skip dense 232 -> 32
+(688 -> 128), output 32 -> 40, gain 48 -> 4. ezDV's other change to fargan.c sizes `skip_cat` to the layers (Opus: 10000 floats =
+40 KB of stack); open705 makes the same change (`main/rade/mini/fargan_mini_core.c`).
+
+**int8 here.** open705 keeps Opus's own int8 kernels (vec_neon.h cgemv8x4) and so needs Opus's int8 layout, not ezDV's:
+`tools/rade/fargan_q8.py` re-implements Opus 1.6.1's export rules (wexchange `compute_scaling`, `quantize_weight`, the 8x4 block order,
+`subias`, `scale`; the `unquantized` list of dump_fargan_weights.py: pembed, fdense1, cond_gain_dense, gain_dense_out stay float).
+Checked against the exporter itself: re-quantising rade_c's V2 decoder and encoder (whose data files keep the float copies) gives
+their int8 tables, scales and subias **bit for bit** (25 layers, `fargan_q8.py check`). The result (`main/rade/mini`): an Opus weight
+blob of 184 576 bytes (int8 145 536 + float 34 372; Opus's full FARGAN: 872 164), compiled into module RADE (and RADEB).
+
+| | Opus FARGAN | mini-FARGAN (ezDV) |
+|---|---|---|
+| MAC a 10 ms frame (cond net once + signal net 4 x) | 3 052 864 | 388 672 (67 584 + 4 x 80 272) |
+| MMAC/s | 305.3 | **38.9** |
+| weights (int8 build) | 872 164 B | 184 576 B |
+| cycles a frame (fw rig, 2 cycles / insn, 20 calls) | 4 374 442 | **741 128** |
+| CPU at 384 MHz | 113.9 % | **19.3 %** |
+| cycles per MAC | 1.43 | 1.91 (small layers: the activations and the per-layer overhead weigh more) |
+| stack (fargan_synthesize) | 60 KB | 58 KB with upstream's skip_cat, ~18 KB with the fix |
+
+### 11.1 The complete V2 chains in `fdv bench rade` (module RADEB b2, exports v2)
+
+New items: the mini-FARGAN on its real weights; the whole V2 receiver (`rade_rx_v2_process`: band-pass, AGC, CP autocorrelation,
+the wrong-carrier detector, timing / frequency, demodulation, the frame-sync net, and the decoder on every other symbol) in sync, on a
+V2 signal the module makes with the real modulator (smooth periodic latents - with random ones the wrong-carrier detector vetoes the
+acquisition, as it should) - it syncs after 15 symbols; the same receiver searching (noise); the whole V2 transmitter (encoder, OFDM,
+TX band-pass). Emulator, 2 cycles an instruction, 20 calls an item (`emu/fw/test_fw_fdv.py bench_rade` runs 3):
+
+| Item | cycles a call (avg / max) | calls / s | CPU |
+|---|---|---|---|
+| mini-FARGAN, 10 ms | 741 128 / 741 508 | 100 | 19.3 % |
+| V2 receiver in sync, 20 ms symbol | 2 902 230 / 4 562 822 | 50 | 37.7 % |
+| V2 receiver searching, 20 ms symbol | 1 004 828 / 1 005 070 | 50 | 13.0 % |
+| V2 transmitter, 40 ms | 2 601 093 / 2 601 254 | 25 | 16.9 % |
+| LPCNet analysis, 10 ms | 692 095 | 100 | 18.0 % |
+| **= V2 RX in sync, mini-FARGAN** | | | **57.0 %** |
+| = V2 RX in sync, Opus's FARGAN | | | 151.6 % |
+| = V2 RX searching | | | 13.0 % |
+| **= V2 TX** | | | **34.9 %** |
+
+The A9 harness on 50 s of real signal (all.wav through the reference transmitter, `tools/rade/arm.sh decode v2_8m`): V2 RX with the
+int8 decoder + mini-FARGAN 119-121 M instructions a second of signal = 62-63 % (it includes FARGAN's priming and the real decoder
+cadence); TX 82 M = 43 %. **By the project's convention V2 RX now fits** (the phase-1 decision rule: at most ~70 %, leaving the UI,
+the IQ path and the waterfall ~30-40 %); the radio's cycle counter decides (section 13). V1 stays out (its acquisition, 664 %).
+
+### 11.2 Speech quality (offline, Docker)
+
+`tools/rade/quality.sh`: wav/all.wav (radae's verification speech, 49.8 s, 16 kHz) -> LPCNet features -> rade_c's `rade_tx_iq --v2`
+(float: what a FreeDV station sends) -> `tools/rade/channel.py` (AWGN at SNR3k as FreeDV quotes it; the two-path Watterson channel:
+mpg 0.1 Hz / 0.5 ms, mpp 1 Hz / 2 ms, mpd 2 Hz / 4 ms; seeded) -> three receivers:
+**A** rade_c's reference receiver (float decoder + Opus's FARGAN, host), **B** ours (the A9 harness = the firmware's code: int8
+decoder + mini-FARGAN, NEON), **C** the A9 with the int8 decoder + Opus's FARGAN (the vocoder's share). Scores (`tools/rade/qscore.py`,
+image o705-radeq:1 = pesq 0.0.4 + pystoi 0.4.1): PESQ-WB (P.862.2, MOS-LQO) and STOI against the original speech, in 6 s segments
+each aligned on its own (the receivers' output time base moves at a resync), from 3 s on; radae's feature loss (loss.py, upstream's
+procedure). Results: $RADE_DIR/q/quality.txt.
+
+| Channel | PESQ-WB A (reference) | PESQ-WB B (ours) | STOI A | STOI B | loss A | loss B | PESQ-WB B against A |
+|---|---|---|---|---|---|---|---|
+| vocoder alone (clean features) | 2.47 | 2.05 | 0.905 | 0.857 | - | - | - |
+| AWGN clean | 1.92 | 1.80 | 0.856 | 0.799 | 0.079 | 0.081 | 2.39 |
+| AWGN +6 dB | 1.79 | 1.68 | 0.829 | 0.724 | 0.112 | 0.112 | 2.46 |
+| AWGN +3 dB | 1.64 | 1.59 | 0.760 | 0.723 | 0.139 | 0.140 | 2.45 |
+| AWGN 0 dB | 1.54 | 1.48 | 0.795 | 0.751 | 0.186 | 0.187 | 2.45 |
+| AWGN -2 dB | 1.42 | 1.41 | 0.776 | 0.677 | 0.247 | 0.249 | 2.43 |
+| MPG +6 dB | 1.69 | 1.60 | 0.785 | 0.771 | 0.151 | 0.152 | 2.42 |
+| MPP +10 dB | 1.72 | 1.66 | 0.812 | 0.765 | 0.127 | 0.128 | 2.48 |
+| MPP +6 dB | 1.60 | 1.54 | 0.762 | 0.790 | 0.158 | 0.159 | 2.48 |
+| MPP +3 dB | 1.48 | 1.47 | 0.742 | 0.762 | 0.205 | 0.206 | 2.47 |
+| MPD +10 dB | 1.10 | 1.10 | 0.491 | 0.502 | 1.334 | 1.347 | 2.48 |
+
+C (int8 decoder + Opus's FARGAN on the A9) scores as A within 0.03 PESQ everywhere (e.g. clean 1.93, 0 dB 1.52, MPP +6 1.62), and the
+vocoder alone on the A9 gives 2.47 as on the host: the port is faithful and **the int8 decoder costs nothing measurable** (feature
+loss within 0.002 of the float decoder in every condition, acquisition time the same 1.24-1.36 s). What the mini-FARGAN costs: about
+**0.4 PESQ on clean features and 0.05 STOI**; through the channel the gap shrinks with the SNR (0.12 PESQ clean, 0.06 at 0 dB, 0.01 at
+MPP +3 dB, where the channel dominates) - "slightly worse but passable", as tmiw says. STOI differences of +-0.05 between runs of the
+same decoder are the noise of this measure here (C against A); PESQ is more stable. MPD (2 Hz Doppler, 4 ms) defeats the reference
+receiver as much as ours (loss 1.33). These are objective scores only; a listening test on the radio is still to be done.
+
+## 12. RADE V2 in the firmware (fw 20261225v43)
+
+FreeDV gets a fourth submode, **RADE V2** (`fdv.h FDV_RADE2` = 3), beside 700D / 700E / 1600 (which stay: the owner's decision to
+remove them applies once RADE works on the air):
+
+- **Operating:** MODE -> FreeDV tile -> the FDV screen; the header label / SUB cycles 700D -> 700E -> 1600 -> RADE V2. The FDV screen
+  shows SYNC / no sync, the SNR (rade_rx_v2's estimate, 3 kHz), the frequency offset, the symbols (frames) in sync; the text line
+  says "(RADE V2: no text channel)" (V2 has none). Squelch and TEST do not apply (speech only in sync; no test frames).
+  Console: `fdv on RADEV2`, `fdv status`, `fdv off`. TX: the FDV screen's TX key or PTT through the normal gates (TX enable, power,
+  band checks, the RT-core's TX_ARM / lease / time-out - unchanged; RADE only supplies the modem samples).
+- **Module RADE** (main/modules/rade, 360 KB in the module arena): rade_c 9d7a950's V2 receiver / transmitter (unchanged; their
+  weight tables through pointers), the mini-FARGAN, the LPCNet analysis + pitch DNN, Opus's layers; it exports module FDV's engine
+  table, so the glue (main/firmware/fdv/fdv.c) drives it the same way: speech at 16 kS/s both ways (apath), modem audio at 8 kS/s
+  (USB), the data calls only queue, one bounded work call a main-loop pass (at most 2 symbols + 4 vocoder frames, 12 ms guard).
+- **Weights:** the frame-sync net (31 KB), the pitch DNN (75 KB) and the mini-FARGAN (185 KB) are in the module image; the decoder's
+  (1 883 392 B) and the encoder's (1 155 648 B) int8 weights do not fit the module arena and are **data entries** RADEDEC / RADEENC of
+  the module directory (tools/mkmod.py payload `NAME=file`, container "O705DAT1"; module API minor 1: `api->blob(name, &bytes)` = the
+  entry's data in the XIP window). The engine copies them into the decoder arena a 32 KB slice a pass and checks their SHA-256 against
+  the values compiled into it (tools/mkmod.py sha-h; the manifest pins the module, the module pins its data). RX and TX do not fit
+  side by side (2 036 K arena): one weight region holds the decoder (RX; its 1.88 MB load took 612 ms in the emulator) or the encoder +
+  the transmitter's state + the TX stack (TX);
+  the first TX after RX loads the encoder (the speech meanwhile is analysed and queued, sent late, not lost), the first RX after TX the
+  decoder (the audio meanwhile is dropped). Heap use in RX 2 022 856 of 2 038 720 bytes.
+- **Stacks:** RX calls run on a 32 KB stack of their own (heap), TX calls on a 64 KB one inside the weight region (the LPCNet analysis
+  needs 57 KB, more than the SVC stack); fw-fdv rx_radev2 sees 20 KB of the SVC stack used.
+- **Package:** the firmware-main payload grows from 2.74 MB to **6.25 MB** (of 9.31 MB allowed): the two weight files (3.04 MB) are
+  stored, int8 does not deflate. This is the open705 installer / recovery.dat path only (ICOM's package size rule was exceeded
+  already); the OTA download grows the same.
+- **Tests** (emu/fw/test_fw_fdv.py, fixtures from the A9 harness: emu/fw/radegen.sh): `rx_radev2` - module RADE, the decoder weights
+  loaded, the V2 signal of 6 s of speech played through the IQ stream: sync (349 of 370 symbols), SNR 16.8 dB mid-signal, 16 kS/s speech
+  whose 20 ms envelope matches the harness's decode (r 0.990), longest work call 22.9 ms (average 18.3), SVC stack 20 KB; `tx_radev2` -
+  keyed from the FDV screen, 6 s of 16 kS/s speech in the microphone: 48 000 modem samples handed to apath_tx_write, **bit for bit
+  the harness's** (the same code on the same weights); `interface` (`fdv on RADEV2`, mode 4 refused), `ui` (the submode cycle reaches
+  RADE V2). fw-mod `list` knows RADE.
+- **Not done / open:** no EOO frame at un-keying (the RT-core un-keys at once; a V2 receiver then decodes ~1.5 s of noise until its
+  hangover ends - also ours, for other stations' overs without EOO); no V2 data symbol / callsign; the receiver takes the 8 kS/s real
+  USB audio of the DIGI front end (imaginary part 0, as rade_c's own real path) rather than the complex IQ (phase 1 section 5: a 2:3
+  complex resampler would skip the front end); the mini-FARGAN is not FreeDV's reference vocoder - interoperable on the air (the
+  vocoder is receive-side only; the modem and the latents are V2's), but the speech is the mini model's. Nothing measured on the
+  radio yet.
+
+## 13. Radio checks for the main session (exact commands)
+
+1. Install `out/fw/OPEN705_20261225v43.FWM` (6.25 MB) as usual.
+2. Cycles: console `fdv bench rade 200` (about a minute; nothing transmitted, no antenna needed), then `log`. Decisive lines:
+   `fdv bench: FARGAN mini (ezDV PR 62, int8), 10 ms frame: ...`, `fdv bench: RADE V2 receiver in sync, 20 ms symbol: ...`,
+   `fdv bench: = RADE V2 RX in sync, mini-FARGAN: NN.N %`, `fdv bench: = RADE V2 TX: NN.N %`. Rule: V2 RX in sync at most ~70 %.
+   The radio / emulator ratio of the mini-FARGAN line = the real cycles an instruction (emulator: 741 128 cycles at 2).
+3. RX on the air: 14.236 MHz USB (or wherever freedv-gui RADE V2 stations are), FDV screen, SUB until "RADE V2" (or console
+   `fdv on RADEV2`); `log` shows `rade: RADE V2 decoder weights loaded, 1883392 bytes in N ms`; `fdv status` while a station
+   transmits: `sync 1`, `snr`, `speech` growing, `rx us max` (one main-loop pass, must stay < 80 000). Listen.
+4. TX into the Siglent (the 2026-12-09 permission: radio -> 50 W 30 dB pad -> Siglent RF IN, minimum power first): RADE V2, key
+   from the FDV screen, speak; `log`: `rade: RADE V2 encoder weights loaded`, `fdv status` `tx frames` growing; on the Siglent the
+   V2 signal (14 carriers x 62.5 Hz, about 0.9 kHz wide around 1.5 kHz above the dial, inside the 300-2700 Hz TX band-pass). A second receiver
+   (freedv-gui RADE V2) can decode it.
+
+## 14. Reply for issue #6 (phase 2; for the owner, not posted)
+
+> Thank you, tmiw - the quarter-width FARGAN from ezDV PR #62 is exactly what this radio needed. Results on open705 (IC-705,
+> Cortex-A9 at 384 MHz with NEON; docs/FREEDV_RADE.md):
+>
+> - We kept Opus's own int8 NEON kernels, so we re-quantised your float model with Opus 1.6.1's export rules (the same tool reproduces
+>   rade_c's own int8 tables bit for bit). The mini-FARGAN is 38.9 MMAC/s against 305 for Opus's model; in our emulator it takes
+>   19 % of the CPU (Opus's FARGAN 114 %). The complete RADE V2 receiver in sync (rade_c 9d7a950 with int8 weights) plus the
+>   mini-FARGAN comes to about 57 % by our 2-cycles-per-instruction estimate, the transmitter to 35 % - so RADE V2 now fits. RADE V1
+>   still doesn't (its acquisition search).
+> - Quality, offline: all.wav through rade_c's V2 transmitter and AWGN / two-path Watterson channels, our decoder (int8 + mini-FARGAN,
+>   the target code on an emulated A9) against rade_c's float decoder with Opus's FARGAN. The int8 decoder costs nothing measurable
+>   (loss.py within 0.002). The mini-FARGAN costs about 0.4 PESQ-WB on clean features (2.05 vs 2.47) and much less once the channel
+>   dominates (clean 1.80 vs 1.92, 0 dB AWGN 1.48 vs 1.54, MPP +3 dB 1.47 vs 1.48). Slightly worse but passable, as you said.
+> - It is wired in as a fourth FreeDV submode next to 700D/700E/1600 (those stay until RADE has proven itself on the air). The
+>   decoder's and encoder's weights don't fit our module RAM side by side, so they live in flash and are swapped into RAM at
+>   PTT (a fraction of a second; the first TX speech is queued, not lost).
+> - Not yet measured on the radio itself; that comes next, then on-air tests against freedv-gui.
+>
+> Two questions: (1) Would you be OK with us shipping your quarter-width FARGAN weights (GPL-3.0 as in ezDV) in open705, with
+> credit? (2) Is the training recipe (dataset, hyper-parameters, the adversarial stage) something you could publish, so that the
+> model can be re-trained or tuned later? We don't send an EOO frame at un-keying yet; is a receiver expected to rely on it, or is
+> the hangover the normal end of an over?

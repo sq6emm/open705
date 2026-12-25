@@ -13,7 +13,7 @@ modem samples that are not sent.
 - **MODE** chip -> the **FreeDV** tile (12th tile of the MODE sheet): the FDV screen opens, the receiver goes to **USB**, FreeDV
   starts (700D the first time, then the last submode). The mode chip says `FDV` while FreeDV runs.
 - Tune to the FreeDV frequency (the dial, USB, as freedv-gui: 14.236, 7.177, 3.643 MHz ...). The modem is centred 1500 Hz above the dial.
-- Header: the submode (tap = the next one: 700D -> 700E -> 1600), the dial, `SYNC` / `no sync` / `TX n frames`, UTC, the TX key.
+- Header: the submode (tap = the next one: 700D -> 700E -> 1600 -> RADE V2; 20261225, docs/FREEDV_RADE.md section 12), the dial, `SYNC` / `no sync` / `TX n frames`, UTC, the TX key.
 - The big line: the received text (FreeDV's text channel; senders put their call there).
 - Status lines: SNR (3 kHz), squelch, frequency offset, frames (in sync, FEC failed) or with TEST the bit error rate, the text we
   send (`<CALL> open705`: the call from MENU > Spots, else `open705`), the CPU per frame.
@@ -25,7 +25,7 @@ modem samples that are not sent.
   glue encodes the microphone's speech and hands the modem signal to the transmitter (SSB, USB). Transmit power as set; FreeDV
   700D / 700E are sent with the clipper and the TX band-pass filter (as freedv-gui), 1600 without.
 - Squelch defaults: 700D -2 dB, 700E 0 dB, 1600 +2 dB SNR.
-- Service console: `fdv` (status), `fdv on 700D|700E|1600`, `fdv off`, `fdv sql on|off|<dB>`, `fdv text <text>`,
+- Service console: `fdv` (status), `fdv on 700D|700E|1600|RADEV2`, `fdv off`, `fdv sql on|off|<dB>`, `fdv text <text>`,
   `fdv test on|off`, `fdv clip on|off`.
 
 ## Modes
@@ -36,7 +36,8 @@ modem samples that are not sent.
 | 700E | OFDM, 21 carriers, 80 ms frames, for fast fading | Codec 2 700C | LDPC (112,56) | ~1.5 kHz | yes |
 | 1600 | FDMDV, 16 + 1 DQPSK carriers, 20 ms frames | Codec 2 1300 | Golay on part of the bits | ~1.25 kHz | yes |
 | 2020 / 2020B | OFDM + LPCNet | LPCNet (neural vocoder, 16 kS/s) | LDPC | ~1.6 kHz | **no** |
-| RADE V1 / V2 | OFDM + neural encoder / decoder + FARGAN | FARGAN (Opus 1.6.1) | none (the autoencoder) | ~1.5 kHz (V1) | **not yet**: docs/FREEDV_RADE.md (TX fits the CPU; RX needs the radio benchmark `fdv bench rade`) |
+| RADE V2 | OFDM (14 carriers) + neural encoder / decoder | the mini-FARGAN of ezDV PR #62 (RX; 16 kS/s speech both ways) | none (the autoencoder) | ~0.9 kHz | **yes** (20261225, emulator; module RADE, docs/FREEDV_RADE.md sections 11-13: ~57 % CPU RX, ~35 % TX by the estimate; the radio's `fdv bench rade` decides) |
+| RADE V1 | OFDM (30 carriers) + neural encoder / decoder + FARGAN | FARGAN (Opus 1.6.1) | none | ~1.5 kHz | **no**: its acquisition search alone is ~664 % of the CPU (docs/FREEDV_RADE.md) |
 
 2020 is not possible on this CPU: LPCNet's synthesis takes about 3 GFLOPS (Valin and Skoglund, ICASSP 2019, the figure for the
 16 kHz model FreeDV 2020 uses), while the A9's NEON peaks at 4 single-precision FLOPs a cycle, 1.5 GFLOPS at 384 MHz; and codec2 1.1+
