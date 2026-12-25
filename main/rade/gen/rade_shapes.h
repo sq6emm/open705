@@ -6,6 +6,6 @@
 #define RADE_SHAPES_H
 #include "nnet.h"
 struct rade_shape { const char *name; int type; int bytes; int debug_float; };
-extern const struct rade_shape fargan_shapes[], pitchdnn_shapes[], radedec_shapes[], radeenc_shapes[], radedec_v2_shapes[], radeenc_v2_shapes[];
-extern const int fargan_nshapes, pitchdnn_nshapes, radedec_nshapes, radeenc_nshapes, radedec_v2_nshapes, radeenc_v2_nshapes;
+extern const struct rade_shape fargan_shapes[], pitchdnn_shapes[], radedec_shapes[], radeenc_shapes[], radedec_v2_shapes[], radeenc_v2_shapes[], radesync_shapes[];
+extern const int fargan_nshapes, pitchdnn_nshapes, radedec_nshapes, radeenc_nshapes, radedec_v2_nshapes, radeenc_v2_nshapes, radesync_nshapes;
 #endif

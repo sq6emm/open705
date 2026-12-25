@@ -19,3 +19,7 @@ float tanhf(float x)
     return (e - 1.f) / (e + 1.f);
 }
 int fputc(int c, FILE *f) { (void)f; return c; }
+/* 20261225: the weight tables of rade_c's V2 receiver / transmitter (rade.mk RADE_WDEFS: radedecv2_arrays = *o705_radedecv2_w, ...):
+ * the caller points these at its WeightArray lists before rade_rx_v2_init / rade_tx_v2_init. */
+#include "nnet.h"
+const WeightArray (*o705_radedecv2_w)[], (*o705_radesync_w)[], (*o705_radeencv2_w)[];

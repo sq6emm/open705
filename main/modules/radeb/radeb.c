@@ -31,6 +31,11 @@
 #include "rade_acq.h"
 #include "rade_bpf.h"
 #include "rade_dsp.h"
+#include "rade_v2_ofdm.h"
+#include "rade_rx_v2.h"
+#include "rade_tx_v2.h"
+#include "rade_sync_data.h"
+#include "fargan_mini.h"
 
 int init_fargan(FARGAN *model, const WeightArray *arrays);
 int init_pitchdnn(PitchDNN *model, const WeightArray *arrays);
@@ -86,7 +91,8 @@ static const WeightArray *weights(const struct rade_shape *s, int n, int int8)
 
 /* ---- the items */
 static int cur = -1;
-static uint8_t *STK;                                    /* the calls' own stack (RADEB_STACK bytes, start of the arena) */
+static uint8_t *STK;                                    /* the calls' own stack (STKB bytes, start of the arena) */
+static uint32_t STKB = RADEB_STACK;                     /* (the V2 receiver items: RADEB_STACK_RX2 - the decoder arena is just big enough) */
 static uint32_t chk;
 static union {
     struct { FARGANState st; float pcm[FARGAN_FRAME_SIZE]; float feat[NB_FEATURES]; } fg;
@@ -95,7 +101,17 @@ static union {
     struct { RADEEnc m; RADEEncState s; float z[RADE_LATENT_DIM]; float f[RADE_FRAMES_PER_STEP * RADE_NUM_FEATURES_AUX]; } e1;
     struct { RADEEncV2 m; RADEEncV2State s; float z[RADE_V2_LATENT_DIM]; float f[RADE_V2_FRAMES_PER_STEP * RADE_V2_NUM_FEATURES]; } e2;
     struct { LPCNetEncState st; opus_int16 pcm[LPCNET_FRAME_SIZE]; float f[NB_TOTAL_FEATURES]; } lp;
+    struct { float pcm[FARGAN_FRAME_SIZE]; float feat[NB_FEATURES]; } fm;          /* (the mini-FARGAN's state: FM, in the arena) */
+    struct { float feat[RADE_V2_FEATURES_OUT]; int pos, syms, synced; } r2;
+    struct { float f[RADE_V2_FRAMES_PER_STEP * RADE_V2_NB_TOTAL_FEATURES]; RADE_COMP out[RADE_V2_NMF]; } t2;
 } *U;
+/* the V2 items (20261225): the mini-FARGAN's state and blob copy, the V2 receiver / transmitter, the receiver's input signal */
+static void *FM;
+static rade_rx_v2_state *RX2;
+static rade_tx_v2_state *TX2;
+static RADE_COMP *SIG2;
+#define SIG2_FRAMES 10                                  /* 0.4 s of V2 signal, played in a loop: latents periodic over 10 frames */
+#define SIG2_N (SIG2_FRAMES * RADE_V2_NMF)
 /* the modem items (V1): state too big for the union's neighbours, in the arena */
 static rade_ofdm *ofdm;
 static rade_acq *acq;
@@ -109,8 +125,10 @@ static const char *const NAMES[RADEB_NITEMS] = {
     "FARGAN synthesis, 10 ms frame", "RADE V1 decoder, 40 ms latent", "RADE V1 modem RX in sync, 120 ms frame",
     "RADE V1 acquisition, 1/16 of a 120 ms frame", "RADE V2 decoder, 40 ms latent", "LPCNet analysis, 10 ms frame",
     "RADE V1 encoder, 40 ms", "RADE V1 OFDM modulator, 120 ms frame", "RADE V2 encoder, 40 ms",
+    "FARGAN mini (ezDV PR 62, int8), 10 ms frame", "RADE V2 receiver in sync, 20 ms symbol", "RADE V2 receiver searching, 20 ms symbol",
+    "RADE V2 transmitter, 40 ms frame",
 };
-static const uint32_t RATE[RADEB_NITEMS] = { 100000, 25000, 8333, 133333, 25000, 100000, 25000, 8333, 25000 };
+static const uint32_t RATE[RADEB_NITEMS] = { 100000, 25000, 8333, 133333, 25000, 100000, 25000, 8333, 25000, 100000, 50000, 50000, 25000 };
 static const char *name(int i) { return i >= 0 && i < RADEB_NITEMS ? NAMES[i] : "?"; }
 static uint32_t rate_milli(int i) { return i >= 0 && i < RADEB_NITEMS ? RATE[i] : 0u; }
 
@@ -172,20 +190,22 @@ static int open_item(int item, int int8, void *arena, uint32_t bytes, uint32_t *
 {
     cur = -1; chk = 0;
     A0 = AP = (uint8_t *)arena; AE = A0 + bytes;
-    STK = take(RADEB_STACK);                            /* the calls run on their own stack (radeb_mod.h RADEB_STACK) */
-    if (!STK) { *need = RADEB_STACK + 4096u; return -1; }
-    for (uint32_t *p = (uint32_t *)STK; p < (uint32_t *)(STK + RADEB_STACK); p++) *p = 0x5AA55AA5u;
+    STKB = item == RADEB_RX2 || item == RADEB_RX2S ? RADEB_STACK_RX2 : RADEB_STACK;
+    STK = take(STKB);                                   /* the calls run on their own stack (radeb_mod.h RADEB_STACK) */
+    if (!STK) { *need = STKB + 4096u; return -1; }
+    for (uint32_t *p = (uint32_t *)STK; p < (uint32_t *)(STK + STKB); p++) *p = 0x5AA55AA5u;
     O_item = item; O_int8 = int8; O_need = 0;
-    on_stack(STK + RADEB_STACK, open_tramp);            /* (the set-up too: fargan_cont runs the 44 KB-frame subframe) */
-    *need = O_rc ? O_need + RADEB_STACK : O_need;      /* (set up: AP - A0 counts the stack already) */
+    on_stack(STK + STKB, open_tramp);            /* (the set-up too: fargan_cont runs the 44 KB-frame subframe) */
+    *need = O_rc ? O_need + STKB : O_need;      /* (set up: AP - A0 counts the stack already) */
     return O_rc;
 }
 static int open_body(int item, int int8, uint32_t *need)
 {
     const WeightArray *w = 0;
-    U = take(sizeof *U);
+    { uint32_t ub = item == RADEB_RX2 || item == RADEB_RX2S ? (uint32_t)sizeof U->r2 : (uint32_t)sizeof *U;   /* (r2 is at offset 0) */
+      U = take(ub);
+      if (U) memset(U, 0, ub); }
     if (!U) goto small;
-    memset(U, 0, sizeof *U);
     switch (item) {
     case RADEB_FARGAN: {
         float pcm0[FARGAN_CONT_SAMPLES], f0[5 * NB_TOTAL_FEATURES];
@@ -225,6 +245,41 @@ static int open_body(int item, int int8, uint32_t *need)
         if (modem_open()) goto small;
         w = (const WeightArray *)1;
         break;
+    case RADEB_FARGANM: {                               /* the real int8 weights: the blob copied into the arena (64-byte aligned) */
+        float pcm0[FARGAN_CONT_SAMPLES], f0[5 * NB_TOTAL_FEATURES];
+        uint8_t *bl = take((uint32_t)fargan_mini_blob_len);
+        if (!bl || !(FM = take((uint32_t)fargan_mini_state_bytes()))) break;
+        memcpy(bl, fargan_mini_blob, (size_t)fargan_mini_blob_len);
+        if (fargan_mini_open(FM, bl, fargan_mini_blob_len)) return -2;
+        memset(pcm0, 0, sizeof pcm0);
+        for (int i = 0; i < 5 * NB_TOTAL_FEATURES; i++) f0[i] = (i % NB_TOTAL_FEATURES) == NB_BANDS ? 0.0f : frnd(0.5f);
+        fargan_mini_cont(FM, pcm0, f0);
+        w = (const WeightArray *)1;
+        break; }
+    case RADEB_RX2: case RADEB_RX2S: {
+        const WeightArray *ws;
+        if (!(SIG2 = take(sizeof(RADE_COMP) * SIG2_N)) || !(RX2 = take(sizeof *RX2))) break;
+        if (!(w = weights(radedec_v2_shapes, radedec_v2_nshapes, int8)) || !(ws = weights(radesync_shapes, radesync_nshapes, 0))) { w = 0; break; }
+        o705_radedecv2_w = (const WeightArray (*)[])w; o705_radesync_w = (const WeightArray (*)[])ws;
+        if (rade_rx_v2_init(RX2, 1)) return -2;
+        if (item == RADEB_RX2) {                        /* a V2 modem signal: the real modulator (rade_v2_ofdm_mod_frame) on latents that
+                                                           change smoothly from frame to frame, as the encoder's do (the receiver's wrong
+                                                           carrier detector needs that), periodic over SIG2_FRAMES frames */
+            const rade_v2_ofdm *o = &RX2->ofdm;      /* (the receiver's own tables, set up by rade_rx_v2_init: no second copy) */
+            float z[RADE_V2_LATENT_DIM], a[RADE_V2_LATENT_DIM], ph[RADE_V2_LATENT_DIM];
+            for (int d = 0; d < RADE_V2_LATENT_DIM; d++) { a[d] = 0.5f + frnd(0.4f); ph[d] = frnd(3.14159265f); }
+            for (int k = 0; k < SIG2_FRAMES; k++) {
+                for (int d = 0; d < RADE_V2_LATENT_DIM; d++) z[d] = a[d] * cosf(6.2831853f * (float)k / SIG2_FRAMES + ph[d]);
+                rade_v2_ofdm_mod_frame(o, SIG2 + k * RADE_V2_NMF, z);
+            }
+        } else for (int i = 0; i < SIG2_N; i++) { SIG2[i].real = frnd(0.5f); SIG2[i].imag = frnd(0.5f); }
+        U->r2.pos = 0; U->r2.syms = 0; U->r2.synced = item == RADEB_RX2S;
+        break; }
+    case RADEB_TX2:
+        if (!(TX2 = take(sizeof *TX2)) || !(w = weights(radeenc_v2_shapes, radeenc_v2_nshapes, int8))) { w = 0; break; }
+        o705_radeencv2_w = (const WeightArray (*)[])w;
+        if (rade_tx_v2_init(TX2, 1)) return -2;
+        break;
     default: return -2;
     }
     if (!w) goto small;
@@ -242,6 +297,10 @@ small:
         case RADEB_ENC1: s = radeenc_shapes; k = radeenc_nshapes; break;
         case RADEB_ENC2: s = radeenc_v2_shapes; k = radeenc_v2_nshapes; break;
         case RADEB_LPCNET: s = pitchdnn_shapes; k = pitchdnn_nshapes; break;
+        case RADEB_FARGANM: n += (uint32_t)fargan_mini_blob_len + (uint32_t)fargan_mini_state_bytes() + 128u; break;
+        case RADEB_RX2: case RADEB_RX2S: s = radedec_v2_shapes; k = radedec_v2_nshapes;
+            n += sizeof(rade_rx_v2_state) + sizeof(RADE_COMP) * SIG2_N + sizeof(rade_v2_ofdm) + 31492u + 1024u; break;
+        case RADEB_TX2: s = radeenc_v2_shapes; k = radeenc_v2_nshapes; n += sizeof(rade_tx_v2_state) + 64u; break;
         default: n += sizeof(rade_ofdm) + sizeof(rade_acq) + sizeof(rade_bpf) + 64u * 1024u; break;
         }
         for (int i = 0; i < k; i++) if (!(int8 && s[i].debug_float)) n += (uint32_t)s[i].bytes + 64u + sizeof(WeightArray);
@@ -283,6 +342,24 @@ static void step_body(void)
         lpcnet_compute_single_frame_features(&U->lp.st, U->lp.pcm, U->lp.f, 0);
         chk += (uint32_t)(int32_t)(U->lp.f[0] * 1000.0f);
         break;
+    case RADEB_FARGANM:
+        for (int i = 0; i < NB_FEATURES; i++) U->fm.feat[i] = i == NB_BANDS ? frnd(0.3f) : frnd(0.5f);
+        fargan_mini_synthesize(FM, U->fm.pcm, U->fm.feat);
+        chk += (uint32_t)(int32_t)(U->fm.pcm[7] * 32768.0f);
+        break;
+    case RADEB_RX2: case RADEB_RX2S: {                  /* one rade_rx_v2_process call: nin samples of the looped signal */
+        RADE_COMP in[RADE_V2_SYM_LEN + 64];
+        int nin = rade_rx_v2_nin(RX2), r;
+        if (nin > (int)(sizeof in / sizeof in[0])) nin = (int)(sizeof in / sizeof in[0]);
+        for (int i = 0; i < nin; i++) { in[i] = SIG2[U->r2.pos]; if (++U->r2.pos == SIG2_N) U->r2.pos = 0; }
+        r = rade_rx_v2_process(RX2, U->r2.feat, in);
+        U->r2.syms++;
+        chk += (uint32_t)r + (uint32_t)RX2->state + (uint32_t)(int32_t)(U->r2.feat[0] * 1000.0f);
+        break; }
+    case RADEB_TX2:
+        for (int i = 0; i < RADE_V2_FRAMES_PER_STEP * RADE_V2_NB_TOTAL_FEATURES; i++) U->t2.f[i] = frnd(1.0f);
+        chk += (uint32_t)rade_tx_v2_process(TX2, U->t2.out, U->t2.f) + (uint32_t)(int32_t)(U->t2.out[3].real * 1000.0f);
+        break;
     case RADEB_SYNC1: sync1_step(); break;
     case RADEB_ACQ1: acq1_step(); break;
     case RADEB_MOD1:
@@ -300,16 +377,40 @@ __attribute__((naked, noinline)) static void on_stack(void *top, void (*fn)(void
 {
     __asm__ volatile("push {r4, lr}\n mov r4, sp\n mov sp, r0\n blx r1\n mov sp, r4\n pop {r4, pc}\n");
 }
-static void step(void) { if (STK) on_stack(STK + RADEB_STACK, step_body); }
+static void step(void) { if (STK) on_stack(STK + STKB, step_body); }
 static uint32_t stack_used(void)                        /* the deepest the item's calls went so far, bytes */
 {
     const uint32_t *p = (const uint32_t *)STK;
     if (!STK) return 0;
-    while (p < (const uint32_t *)(STK + RADEB_STACK) && *p == 0x5AA55AA5u) p++;
-    return (uint32_t)((STK + RADEB_STACK) - (const uint8_t *)p);
+    while (p < (const uint32_t *)(STK + STKB) && *p == 0x5AA55AA5u) p++;
+    return (uint32_t)((STK + STKB) - (const uint8_t *)p);
 }
 static uint32_t check(void) { return chk; }
 
-static const struct radeb_exports X = { RADEB_EXPORTS_VER, name, rate_milli, open_item, step, check, stack_used };
+static int nitems(void) { return RADEB_NITEMS; }
+static const char *chain(int c, uint8_t it[4])
+{
+    static const struct { const char *name; uint8_t it[4]; } CH[] = {
+        { "RADE V1 RX in sync", { RADEB_FARGAN, RADEB_DEC1, RADEB_SYNC1, 255 } },
+        { "RADE V1 RX searching", { RADEB_ACQ1, 255, 255, 255 } },
+        { "RADE V2 RX in sync, full FARGAN", { RADEB_RX2, RADEB_FARGAN, 255, 255 } },
+        { "RADE V2 RX in sync, mini-FARGAN", { RADEB_RX2, RADEB_FARGANM, 255, 255 } },
+        { "RADE V2 RX searching", { RADEB_RX2S, 255, 255, 255 } },
+        { "RADE V1 TX", { RADEB_LPCNET, RADEB_ENC1, RADEB_MOD1, 255 } },
+        { "RADE V2 TX", { RADEB_LPCNET, RADEB_TX2, 255, 255 } },
+    };
+    if (c < 0 || c >= (int)(sizeof CH / sizeof CH[0])) return 0;
+    memcpy(it, CH[c].it, 4);
+    return CH[c].name;
+}
+static int ready(void)
+{
+    if (cur != RADEB_RX2) return 1;
+    if (RX2->state != RADE_RX_V2_SYNC) return 0;
+    if (!U->r2.synced) { U->r2.synced = 1; o705_api->log("fdv bench: %s: in sync after %d symbols", NAMES[cur], U->r2.syms); }
+    return 1;
+}
+
+static const struct radeb_exports X = { RADEB_EXPORTS_VER, name, rate_milli, open_item, step, check, stack_used, nitems, chain, ready };
 static int init(const struct o705_modapi *api) { o705_api = api; return 0; }
-O705_MODULE("RADEB", "rade_c-9d7a950-b1", init, 0, &X, RADEB_EXPORTS_VER, 0, O705_MOD_F_FPU);
+O705_MODULE("RADEB", "rade_c-9d7a950-b2", init, 0, &X, RADEB_EXPORTS_VER, 0, O705_MOD_F_FPU);

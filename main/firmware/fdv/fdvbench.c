@@ -26,11 +26,12 @@ extern uint8_t __dg_arena_start[], __dg_arena_end[];
 enum { B_OFF, B_LOAD, B_OPEN, B_WARM, B_RUN, B_DONE };
 static const struct radeb_exports *X;
 static struct {
-    uint8_t  state, item, int8;
+    uint8_t  state, item, int8, ni;                    /* ni: the items the module has (exports v2: nitems) */
+    uint16_t warm;                                      /* untimed calls of the current item until it is ready */
     uint32_t n, k;
-    uint64_t sum[RADEB_NITEMS];
-    uint32_t max[RADEB_NITEMS], calls[RADEB_NITEMS], need[RADEB_NITEMS], used[RADEB_NITEMS], chk[RADEB_NITEMS], rate[RADEB_NITEMS], stk[RADEB_NITEMS], setup[RADEB_NITEMS];
-    int8_t   rc[RADEB_NITEMS];                          /* 0 measured, -1 does not fit, -2 failed, 1 not run */
+    uint64_t sum[RADEB_MAXITEMS];
+    uint32_t max[RADEB_MAXITEMS], calls[RADEB_MAXITEMS], need[RADEB_MAXITEMS], used[RADEB_MAXITEMS], chk[RADEB_MAXITEMS], rate[RADEB_MAXITEMS], stk[RADEB_MAXITEMS], setup[RADEB_MAXITEMS];
+    int8_t   rc[RADEB_MAXITEMS];                          /* 0 measured, -1 does not fit, -2 failed, 1 not run */
     char     why[64];
 } B;
 
@@ -48,7 +49,7 @@ void fdvb_fault(void)                                   /* a fault inside the mo
 {
     if (!fdvb_running()) return;
     X = 0;                                              /* (the manager drops a faulted module; no put) */
-    if (B.item < RADEB_NITEMS) B.rc[B.item] = -2;
+    if (B.item < B.ni) B.rc[B.item] = -2;
     B.state = B_DONE;
     snprintf_(B.why, sizeof B.why, "stopped: fault in item %u", B.item);
 }
@@ -66,23 +67,18 @@ int fdvb_start(uint32_t n, int int8)
     fdv_stop(); dg_stop(); dg_lf_stop();                /* (the arena's users) */
     memset(&B, 0, sizeof B);
     B.n = n ? n : N_DEF; B.int8 = (uint8_t)(int8 != 0);
-    for (int i = 0; i < RADEB_NITEMS; i++) B.rc[i] = 1;
+    for (int i = 0; i < (int)RADEB_MAXITEMS; i++) B.rc[i] = 1;
     B.state = B_LOAD;
     log_printf("fdv bench: RADE, %u calls per item, %s weights, arena %u K", B.n, B.int8 ? "int8" : "float",
                (unsigned)((__dg_arena_end - __dg_arena_start) / 1024));
     return 0;
 }
 
-static void report(void)
+static void report(void)                               /* (exports v2: the chains - sums of items - come from the module) */
 {
-    static const struct { const char *name; uint8_t it[3]; } CH[] = {
-        { "RADE V1 RX in sync", { RADEB_FARGAN, RADEB_DEC1, RADEB_SYNC1 } },
-        { "RADE V1 RX searching", { RADEB_ACQ1, 255, 255 } },
-        { "RADE V2 RX in sync (without the V2 modem)", { RADEB_FARGAN, RADEB_DEC2, 255 } },
-        { "RADE V1 TX", { RADEB_LPCNET, RADEB_ENC1, RADEB_MOD1 } },
-        { "RADE V2 TX (without the V2 modulator)", { RADEB_LPCNET, RADEB_ENC2, 255 } },
-    };
-    for (int i = 0; i < RADEB_NITEMS; i++) {
+    const char *cn;
+    uint8_t it[4];
+    for (int i = 0; i < (int)B.ni; i++) {
         if (B.rc[i] == 0)
             log_printf("fdv bench: %s: %u calls, avg %u cyc (%u us), max %u, %u.%03u/s = %u.%u %% CPU, %u K, chk %x, stack %u",
                        X ? X->name(i) : "?", B.calls[i], avg(i), avg(i) / (CPU_HZ / 1000000u), B.max[i], B.rate[i] / 1000u, B.rate[i] % 1000u,
@@ -90,11 +86,12 @@ static void report(void)
         else log_printf("fdv bench: %s: %s (needs %u K)", X ? X->name(i) : "?", B.rc[i] == -1 ? "does not fit the arena" :
                         B.rc[i] == -2 ? "FAILED" : "not run", B.need[i] / 1024u);
     }
-    for (unsigned c = 0; c < sizeof CH / sizeof CH[0]; c++) {
+    for (int c = 0; (cn = X->chain(c, it)) != 0; c++) {
         uint32_t p = 0; int ok = 1;
-        for (int j = 0; j < 3; j++) if (CH[c].it[j] != 255) { if (B.rc[CH[c].it[j]]) ok = 0; else p += pct10(CH[c].it[j]); }
-        log_printf("fdv bench: = %s: %s%u.%u %% of the CPU (100 %% = all of it)", CH[c].name, ok ? "" : "INCOMPLETE ", p / 10u, p % 10u);
+        for (int j = 0; j < 4; j++) if (it[j] < B.ni) { if (B.rc[it[j]]) ok = 0; else p += pct10(it[j]); }
+        log_printf("fdv bench: = %s: %s%u.%u %% of the CPU (100 %% = all of it)", cn, ok ? "" : "INCOMPLETE ", p / 10u, p % 10u);
     }
+    log_printf("fdv bench: end");
 }
 
 void fdvb_poll(void)
@@ -109,7 +106,8 @@ void fdvb_poll(void)
         if (!X) { if (st == MOD_PENDING) return; snprintf_(B.why, sizeof B.why, "module RADEB: %s", mod_why("RADEB")); B.state = B_DONE;
                   log_printf("fdv bench: %s", B.why); return; }
         if (X->ver != RADEB_EXPORTS_VER) { release(); snprintf_(B.why, sizeof B.why, "module RADEB: wrong exports version"); B.state = B_DONE; return; }
-        for (int i = 0; i < RADEB_NITEMS; i++) B.rate[i] = X->rate_milli(i);
+        B.ni = (uint8_t)X->nitems(); if (B.ni > RADEB_MAXITEMS) B.ni = RADEB_MAXITEMS;
+        for (int i = 0; i < (int)B.ni; i++) B.rate[i] = X->rate_milli(i);
         B.item = 0; B.state = B_OPEN;
         return;
     case B_OPEN: {
@@ -119,11 +117,14 @@ void fdvb_poll(void)
         B.setup[B.item] = api_cycles() - t0;              /* (one pass: weights filled, state set up - must stay far below the watchdog's 80 ms) */
         B.rc[B.item] = (int8_t)rc;
         if (rc) { log_printf("fdv bench: %s: %s (needs %u K)", X->name(B.item), rc == -1 ? "does not fit" : "set-up failed", B.need[B.item] / 1024u); goto next; }
-        B.used[B.item] = B.need[B.item]; B.rc[B.item] = 1; B.k = 0; B.state = B_WARM;
+        B.used[B.item] = B.need[B.item]; B.rc[B.item] = 1; B.k = 0; B.warm = 0; B.state = B_WARM;
         return; }
-    case B_WARM:
-        X->step(); B.state = B_RUN;                     /* (first call untimed: caches, branch predictor, lazy state) */
-        return;
+    case B_WARM:                                        /* (untimed: caches, branch predictor, lazy state; the V2 receiver until in sync) */
+        X->step();
+        if (X->ready()) { B.state = B_RUN; return; }
+        if (++B.warm < 1000u) return;
+        B.rc[B.item] = -2; log_printf("fdv bench: %s: not ready after 1000 calls", X->name(B.item));
+        goto next;
     case B_RUN:
         c0 = api_cycles(); X->step(); dt = api_cycles() - c0;
         B.sum[B.item] += dt; B.calls[B.item]++; if (dt > B.max[B.item]) B.max[B.item] = dt;
@@ -131,7 +132,7 @@ void fdvb_poll(void)
         B.rc[B.item] = 0; B.chk[B.item] = X->check(); B.stk[B.item] = X->stack_used();
         log_printf("fdv bench: %s: avg %u cycles, max %u, set-up %u cycles", X->name(B.item), avg(B.item), B.max[B.item], B.setup[B.item]);
     next:
-        if (++B.item < RADEB_NITEMS) { B.state = B_OPEN; return; }
+        if (++B.item < B.ni) { B.state = B_OPEN; return; }
         B.state = B_DONE; snprintf_(B.why, sizeof B.why, "done");
         report();
         release();
@@ -159,8 +160,8 @@ int fdvb_console(const char *a, char *o, int cap)       /* `fdv bench rade [n] [
     }
     if (!strncmp(a, "stop", 4)) { fdvb_stop("by the console"); return snprintf_(o, cap, "fdv bench: %s", B.why[0] ? B.why : "not running"); }
     len += snprintf_(o + len, cap - len, "fdv bench: %s, item %u of %u", B.state == B_OFF ? "never run" : fdvb_running() ? "running" : B.why,
-                     B.item < RADEB_NITEMS ? B.item + 1u : RADEB_NITEMS, RADEB_NITEMS);
-    for (int i = 0; i < RADEB_NITEMS && len < cap - 48; i++)
+                     B.item < B.ni ? B.item + 1u : B.ni, B.ni);
+    for (int i = 0; i < (int)B.ni && len < cap - 48; i++)
         len += snprintf_(o + len, cap - len, B.rc[i] == 0 ? "; %d: %u cyc %u.%u %%" : B.rc[i] == -1 ? "; %d: no room" : B.rc[i] == -2 ? "; %d: FAILED" : "",
                          i, avg(i), pct10(i) / 10u, pct10(i) % 10u);
     return len;

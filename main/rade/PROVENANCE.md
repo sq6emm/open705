@@ -40,3 +40,16 @@ listed in NOTICE (binary distribution: "reproduce the above copyright notice ...
 
 Build: `rade.mk` (the firmware's softfp + NEON flags, the codec2 port's freestanding headers, libm and heap, `-DUSE_WEIGHTS_FILE` so
 that no compiled-in weight table is referenced).
+
+## Phase 2 (20261225, docs/FREEDV_RADE.md section 11)
+
+| What | Where from | Licence |
+|---|---|---|
+| `rade_c/src/rade_rx_v2.c/.h`, `rade_tx_v2.c/.h`, `rade_v2_ofdm.c/.h`, `rade_sync.c/.h`, `rade_sync_data.h` | rade_c commit `9d7a950` (as above), copied 2026-12-25 unchanged | BSD-2-Clause (Copyright (C) 2025 David Rowe, as upstream) |
+| `gen/radesync_shapes.c` | `tools/rade/mkshapes.py` from rade_c `src/rade_sync_data.c` (shapes only) | BSD-2-Clause |
+| `mini/fargan_mini_data.h`, `mini/fargan_mini_init.c`, `mini/fargan_mini.bin` | made by `tools/rade/fargan_q8.py convert` from ezDV `tools/rade_models/fargan_data.c` (github.com/tmiw/ezDV PR #62, branch `rade-v2`, head `4b93260209f438e441b5493d3a7b2229100a1e79`, file sha256 `0b0c14be38aa048e...`): the quarter-width FARGAN Mooneer Salem (tmiw) trained for ezDV, float; quantised here to Opus's own int8 format with Opus 1.6.1's export rules (the tool's `check` reproduces rade_c's own int8 tables bit for bit, 25 layers) | the weights: GPL-3.0 (the ezDV firmware's licence; the PR is open, not merged); the init function is generated from the layer list |
+| `mini/fargan_mini.c`, `mini/fargan_mini.h`, `mini/fargan_mini_blob.S`, `port/rade_rt.c` (weight pointers) | open705 | GPL-3.0-or-later |
+
+The mini-FARGAN is Opus's `dnn/fargan.c` compiled a second time (`mini/fargan_mini.c` includes it unchanged) with the smaller sizes and
+renamed global functions. rade_c's V2 receiver / transmitter read their weight tables through pointers (`rade.mk` RADE_WDEFS: the
+names `radedecv2_arrays`, `radesync_arrays`, `radeencv2_arrays` are defined to `(*o705_*_w)`), so those files stay unchanged too.
