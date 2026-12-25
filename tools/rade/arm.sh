@@ -13,6 +13,11 @@ DK="docker run --rm --label owner=claude --user $(id -u):$(id -g) -e HOME=/tmp -
 case "$1" in
 build) V="${2:-1}"; shift; shift || true
        $DK --name open705-rade-build$V svc705-tools:1 make -s -C tools/rade/arm RADE=/rade OPUS=/opus B=/out/v$V V=$V -j16 "$@" ;;
+build8m) # 20261225: RADE V2 with the int8 decoder / encoder (src-int8: the float copies left out) and the mini-FARGAN ($R/mini)
+       $DK -v $R/src-int8/rade_c:/rade8:ro -v $R/mini:/mini:ro --name open705-rade-build8m svc705-tools:1 \
+           make -s -C tools/rade/arm RADE=/rade8 OPUS=/opus MINI=/mini B=/out/v2_8m V=2 -j16 ;;
+decode) shift; # decode <image tag> <in.iq> <out.s16> <out_feat.f32>, paths inside $R (mounted at /r)
+       $DK -v $R:/r --name open705-rade-dec-$$ svc705-tools:1 python3 -u tools/rade/arm/decode.py /out/$1 /r/$2 /r/$3 /r/$4 ;;
 run)   shift; $DK --name open705-rade-run svc705-tools:1 python3 -u tools/rade/arm/run.py "$@" ;;
-*)     echo "usage: $0 build [1|2] | run [args]"; exit 2 ;;
+*)     echo "usage: $0 build [1|2] | build8m | run [args] | decode <tag> <in.iq> <out.s16> <out.f32>"; exit 2 ;;
 esac

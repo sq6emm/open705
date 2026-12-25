@@ -72,7 +72,7 @@ def run(img, sym, d, inp, n_in, slice_n, fmax):
     for i in range(1, len(marks)):
         per.setdefault(marks[i][1], []).append((marks[i][0] - marks[i - 1][0]) * slice_n)
     feat = f32s(bytes(uc.mem_read(FEAT_ADDR, n_feat * 36 * 4)))
-    out = bytes(uc.mem_read(OUT_ADDR, n_out * (2 if d == 0 else 8)))
+    out = bytes(uc.mem_read(OUT_ADDR, n_out * (8 if d == 1 else 2)))
     return dict(per=per, n_out=n_out, n_feat=n_feat, rx_calls=rx_calls, rx_valid=rx_valid, sync=sync_calls, heap=heap_peak,
                 stack=stack_peak, state=state_bytes, feat=feat, out=out)
 

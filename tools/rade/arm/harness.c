@@ -179,6 +179,18 @@ static void tx_main(void)
     }
 }
 
+/* dir 2 (20261225, docs/FREEDV_RADE.md phase 2): the vocoder alone - features (36 floats a frame, as lpcnet_demo's files) in at
+ * IN_ADDR (n_in = floats) -> FARGAN -> speech, exactly as the RX direction feeds it */
+static void voc_main(void)
+{
+    const float *in = (const float *)IN_ADDR;
+    fg = calloc(1, sizeof *fg);
+    if (!fg) { job.rc = 2; return; }
+    fargan_init(fg);
+    stage(0);
+    for (uint32_t k = 0; (k + 1) * NB_TOTAL_FEATURES <= job.n_in; k++) synth(in + k * NB_TOTAL_FEATURES);
+}
+
 void c_main(void)
 {
     struct c2p_heap_stats hs;
@@ -188,7 +200,7 @@ void c_main(void)
     if (job.runfast) __asm__ volatile("vmrs r0, fpscr\n orr r0, r0, #0x03000000\n vmsr fpscr, r0\n" ::: "r0");   /* FZ + DN, as start.S */
     c2p_set_fail_hook(fail);
     c2p_heap_init((void *)HEAP_ADDR, HEAP_SIZE);
-    if (job.dir) tx_main(); else rx_main();
+    if (job.dir == 2) voc_main(); else if (job.dir) tx_main(); else rx_main();
     job.n_out = n_out;
     c2p_heap_stats(&hs);
     job.heap_peak = hs.peak;
