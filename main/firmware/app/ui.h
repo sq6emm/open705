@@ -307,6 +307,7 @@ void rad_ui_input(uint32_t t);              /* touch, dial, DIAL-B / DIAL-C, pan
 void rad_ui_draw(uint32_t t);
 extern char rad_text[9][41];                /* what the page shows, as text (tests) */
 extern int rad_bar_px, rad_peak_px;
+extern int rad_ml_box[6];                  /* issue #9: the meter value label's box x, y, w, h, its text's width and font (tests) */
 void m_radio_sample(void);
 int32_t rad_needle_q16(int m);              /* the meter's needle position, Q16 of its scale */
 void rad_meter_value_text(char *o, int cap);
