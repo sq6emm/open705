@@ -322,7 +322,9 @@
 #   hardware buffer and SPK_PRE zero frames in the speaker queue (SPK_Q, now a 16-word ring), spk_flush also at tx_run and after the panorama
 #   slice (as tq_flush); tx_drop restarts the queue empty (its L / R pairing ended with the flush). +SPK_PRE frames of
 #   speaker latency while transmitting (62.5 us). E0000067 bit 30 = DERR_B (SPORT2 B ran empty) in this key.
-.equ SPK_PRE, 3                 # (25K) one frame more than TQ_PRE: B is fed after A in every frame pass, so it must never run dry before A
+.equ SPK_PRE, 4                 # (25K: 3, one frame more than TQ_PRE: B is fed after A in every frame pass, so it must never run dry before A;
+                                #   27E: 4 - cosim txpoll at 60 % stalls ran B dry once (DERR_B, stall seed 2) when the boot stream grew: 27C with
+                                #   400 words of padding alone does the same; +20.8 us of speaker latency while transmitting, DFX_TXIF unchanged)
 .equ BZ_80, 4096
 .equ MDLB, 0xB7100              # (25C) the line, MDL_N words (0xB7100..0xB769F; free block-1 words 0xB7100..0xB77FF between conv.inc and wfm.inc)
 .equ MDL_N, 1440                # (25D: 30 ms, the PTT-step detector's time; 25C: 960 = 20 ms) 48 kHz frames
@@ -641,7 +643,7 @@ tc_ext:                         # 7E 02 mm xx: transmit data source (CONTRACT.md
 tce_n8:
     R5 = 2
     COMP(R4, R5)
-    IF NE RTS
+    IF NE JUMP cs_cmd            # (27E) any other sub-function: 7E 0E (CESSB, src/cessb.inc; it returns for the rest)
     R4 = LSHIFT R3 BY -8
     R5 = 0xFF
     R4 = R4 AND R5
@@ -1613,12 +1615,13 @@ tb_z:
     DM(TXSP2B) = R13            # (25K) SPORT2 B (the speaker) gets A's slack: with FS_BOTH an EMPTY B at a frame start suppresses the whole
     DM(TXSP2B) = R13            # SPORT2 frame, DFX_TXIF included (see SPK_PRE). The enable write above flushed B: one zero frame into its
     DM(SPK_H) = R13             # hardware buffer at once, SPK_PRE more in the speaker ring; the old queue (its L / R pairing ended with the
-    DM(SPK_Q) = R13
-    DM(SPK_Q + 1) = R13         # flush) is dropped
-    DM(SPK_Q + 2) = R13
-    DM(SPK_Q + 3) = R13
-    DM(SPK_Q + 4) = R13             # (SPK_PRE = 3 frames = 6 words)
-    DM(SPK_Q + 5) = R13
+    I4 = SPK_Q                  # flush) is dropped. (27E) SPK_PRE = 4: a loop of 8 zero words (25K: 3 frames, six stores) - the same six
+    LCNTR = SPK_PRE, DO tb_sq UNTIL LCE   #   instructions, so every routine after this keeps its address
+    DM(I4, M1) = R13
+tb_sq:
+    DM(I4, M1) = R13
+    NOP
+    NOP
     R0 = 2 * SPK_PRE
     DM(SPK_N) = R0
     R0 = 0x000189F1             # IC301 SDTO: SPORT0 A
@@ -1945,7 +1948,7 @@ lm_g:
     R8 = 1
     COMP(R7, R8)
     F6 = 0.70795
-    F7 = 0.23808                # (23U) 0.63096 x 0.37733: 1 dB more room for the low pass's ringing + the analytic envelope (txcheck txbw: E5F)
+    F7 = DM(CSLT)               # (23U) 0.23808 = 0.63096 x 0.37733: 1 dB more room for the low pass's ringing + the analytic envelope (txcheck txbw: E5F); (27E) + the CESSB level while CESSB runs (src/cessb.inc)
     IF LE F6 = PASS F7
     F7 = 1.0
     COMP(F5, F6)
@@ -2101,7 +2104,7 @@ tm_rtty:                        # FSK: the frequency step follows RTGT through a
     F1 = F12 * F7
     DM(MONS) = F13
 tz_alc:
-    CALL tx_alc                 # limiter, 16 frames late
+    CALL cs_alc                 # (27E) CESSB when it runs (src/cessb.inc), then the limiter tx_alc, 16 frames late
     F5 = DM(RAMPS)              # (23a: the shaped ramp) RF ramp x 0.70795 x 0.99 [I 12e4ac, 12e53c]
     F6 = 0.70087
     F5 = F5 * F6

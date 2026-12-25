@@ -73,7 +73,7 @@ ap_init:                        # every variant, from tx_init (block-1 RAM is no
     DM(I4, M1) = R13
 api_z:
     DM(I4, M1) = R13
-    RTS
+    JUMP cs_init                # (27E) the CESSB block (src/cessb.inc), every variant
 
 ap_cmd:                         # from tc_ext (src/tx.inc, TX_ENABLE = 1 only): R4 = the sub-function 0C / 0D, R3 = the word; keeps R0 R2 R3 R6
     R5 = 0x0C

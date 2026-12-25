@@ -27,6 +27,8 @@
            sections ordered by rising pole Q, the real pole first, each unity at DC (odd order: the pass-band peak is 0 dB exactly, so
            the filter never raises a level the limiter has set). The generator stops unless the float32 coefficients meet the mask:
            pass band 0..edge within 0 / -0.25 dB, <= -40 dB at 3.0 kHz, <= -50 dB from 3.5 kHz to 24 kHz.
+  TXCSH    (27E) the CESSB gain window of src/cessb.inc: CS_K = 16 Hann taps sin^2(pi (s + 0.5) / 16), normalized so that their float32
+           sum is at most 1.0 (the CESSB bound needs it), at 0xB3EA0
 The Hilbert pair is the closed-form elliptic half-band design of the polyphase IIR kind (Valenzuela / Constantinides,
 as used by the HIIR library: nome q from the transition width, coefficient index c: a_c = (1 - x) / (1 + x) with
 x = sqrt((1 - w^2 k)(1 - w^2 / k)) / (1 + w^2), w = q^(1/4) sum (-1)^m q^(m(m+1)) sin((2m+1) c pi / N) /
@@ -43,6 +45,8 @@ FS = 48000.0
 SIN_ADDR, BQ_ADDR, SHAPE_ADDR, APC_ADDR, GMAX_ADDR = 0xB3400, 0xB3A00, 0xB3C00, 0xB3D00, 0xB3D20
 FMHP_ADDR, FMPE_ADDR, CTCSS_ADDR, CWRF_ADDR, STRISE_ADDR, LAW_ADDR = 0xB3E00, 0xB3E14, 0xB3E40, 0xB3E80, 0xB3E90, 0xB3F00
 LPF_ADDR = 0xB3D30                # (23U) 40 words (free between TXGMAX 0xB3D20..2F and TXFMHP 0xB3E00)
+CSH_ADDR = 0xB3EA0                # (27E) CESSB gain window, CS_K words (free between TXSTRISE 0xB3E90..93 and TXLAW 0xB3F00)
+CS_K = 16                         # (27E) = src/cessb.inc CS_K: gain points per window (one point per CS_B = 8 frames)
 LPF_EDGES = [2400, 2100]          # set 0, set 1
 LPF_N, LPF_AP, LPF_AS = 7, 0.2, 60.0
 # (23W) equalizer sections, 21 gains (-10..+10 dB, index = gain + 10) x 5 words (b0 b1 b2 a1 a2) each; free words 0xB3140..0xB32FF
@@ -305,6 +309,17 @@ def main():
     block(CWRF_ADDR, [bits(w) for w in ICOM_CW_RISE + ICOM_CW_FALL])
     block(STRISE_ADDR, [bits(w) for w in ICOM_ST_RISE])
     block(LAW_ADDR, [10 ** (0.02 * v - 2) if v < 100 else 10 ** (0.01 * v - 1) for v in range(256)])
+    # (27E) CESSB: the smoothing window of the gain points (src/cessb.inc), Hann sin^2(pi (s + 0.5) / K), non-negative and summing to AT
+    # MOST 1.0 in float32 (the CESSB bound |z| <= C needs sum <= 1: every point the window adds is already <= the block's own bound)
+    h = [math.sin(math.pi * (s + 0.5) / CS_K) ** 2 for s in range(CS_K)]
+    h = [f32(v / sum(h)) for v in h]
+    while sum(h) > 1.0:
+        h = [f32(v * (1.0 - 2.0 ** -23)) for v in h]
+    if min(h) <= 0.0 or abs(sum(h) - 1.0) > 1e-5:
+        sys.exit("gen_tx_tables: CESSB window sum %.9f" % sum(h))
+    L.append("# (27E) TXCSH: CESSB gain window, %d Hann taps (sum %.9f)" % (CS_K, sum(h)))
+    L[1:1] = [".equ TXCSH, 0x%X" % CSH_ADDR]
+    block(CSH_ADDR, h)
     # (23W) equalizer tables: the generator stops unless every float32 section is stable and meets its design point
     L.append("# (23W) equalizer sections: 21 rows (index = gain dB + 10) of b0 b1 b2 a1 a2; ls / hs RBJ shelf S = 1 (f0 = half gain),"
              " pk RBJ peaking Q = %.1f; row 10 = identity" % EQ_Q)

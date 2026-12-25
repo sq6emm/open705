@@ -125,8 +125,8 @@ for g in link m1 m2 m3 sync switch speaker budget; do
     $PY "$HERE/tools/iqcheck.py" --group $g --run "$OUT/sharc_run_iq" --image "$RX/dsp_rx_ic553.bin"; step iq_$g $?
 done
 
-echo "== 12 dsp_trx transmit path (src/tx.inc; radio images 23A / 23B): transmit only while word 00 bit 23 (not 22) is refreshed; dsp_rx safety (TX_ENABLE = 0): tools/txcheck.py"
-for g in ssb cw am fm data alc keying ctcss vox switch safety stone att mic limiter txbw blank gate eq budget v23 v02 v03; do
+echo "== 12 dsp_trx transmit path (src/tx.inc, (27E) src/cessb.inc; radio images 23A / 23B): transmit only while word 00 bit 23 (not 22) is refreshed; dsp_rx safety (TX_ENABLE = 0): tools/txcheck.py"
+for g in ssb cw am fm data alc keying ctcss vox switch safety stone att mic limiter txbw blank gate eq budget v23 v02 v03 cessb; do
     $PY "$HERE/tools/txcheck.py" --group $g --run "$OUT/sharc_run_iq" --image "$RX/dsp_trx_ic553.bin" --rximage "$RX/dsp_rx_ic553.bin"; step tx_$g $?
 done
 
@@ -135,7 +135,7 @@ for g in boot probe8 probe9 probe10 probe14 scope txscope txclean txpoll txw00 t
     $PY "$HERE/tools/cosim.py" --group $g --run "$OUT/sharc_run_iq" --rx "$RX/dsp_rx_ic553.bin" --variant dsp_trx="$RX/dsp_trx_ic553.bin" \
         --variant dsp_probe="$RX/dsp_probe_ic553.bin" --variant dsp_probe8="$RX/dsp_probe8_ic553.bin" --variant dsp_probe9="$RX/dsp_probe9_ic553.bin" --variant dsp_probe10="$RX/dsp_probe10_ic553.bin" --variant dsp_probe14="$RX/dsp_probe14_ic553.bin" \
         --variant dsp_conv="$RX/dsp_conv_ic553.bin" --variant dsp_trxconv="$RX/dsp_trxconv_ic553.bin" --ldrdir "$RX" \
-        --radio "$OUT/radio/O705RX27D.LDR" --radiob "$OUT/radio/O705RX27C.LDR" --radio-var dsp_trx --radiob-var dsp_trxconv; step cosim_$g $?
+        --radio "$OUT/radio/O705RX27F.LDR" --radiob "$OUT/radio/O705RX27E.LDR" --radio-var dsp_trx --radiob-var dsp_trxconv; step cosim_$g $?
 done
 
 echo "== 14 command-link fuzz (tools/fuzzcheck.py, src/fz_hook.h): random and malformed words / lengths over the CPU link, simulated minutes per variant"

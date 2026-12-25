@@ -260,7 +260,11 @@ done
 # puts the receive audio before the AF law (receiving) / the modulation sum (keyed) on DCX_REC through the class-33 low pass (-3 dB 4.5 kHz, for
 # 12 kS/s); capability E000007C bit 30 (CONTRACT.md 7.2, tools/apathcheck.py group recorder). 27A / 27B stay as delivered (27A =
 # main/firmware/images/O705RX27A.LDR): with bit 1 clear the outputs are those of 27A / 27B.
-for v in 27C:dsp_trxconv 27D:dsp_trx; do
+# 27E (dsp_trxconv, the product image) / 27F (dsp_trx) = 27C / 27D + src/cessb.inc: CESSB (GitHub issue 12) - 7E 0E mm dd, a look-ahead (136 frames)
+# windowed gain on the Hilbert modulator's complex baseband that keeps |z| at the SSB ceiling while the 23S limiter in front is relaxed by the
+# level (voice USB / LSB with the microphone mix only; off by default); readbacks E000007F..81 (CONTRACT.md 7.3, tools/txcheck.py group cessb).
+# 27C / 27D stay as delivered (27C = main/firmware/images/O705RX27C.LDR): with CESSB off the outputs are those of 27C / 27D bit for bit.
+for v in 27E:dsp_trxconv 27F:dsp_trx; do
     n=O705RX${v%%:*}
     # (no pipe: a pipe's status is that of its last command, a failing mkradio.py would leave the old file and exit 0)
     $PY "$HERE/tools/mkradio.py" "$OUT/rx/${v#*:}.ldr" -o "$OUT/radio/$n.LDR.tmp" > "$OUT/radio/$n.txt.tmp" || exit 1
