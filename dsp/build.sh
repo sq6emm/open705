@@ -256,7 +256,11 @@ done
 # microphone term (after the mic gain, low-passed at 3 kHz) on DCX_REC (SPORT7 B) while keyed, 7E 0D 00 vv DCR_PLAY L (SPORT5 B) into the speaker /
 # phones / BT audio in receive with the demodulator muted by bit 1; capability bit 14 of the 7E 00 reply; debug words E000007C..7E. With both words
 # off the outputs are those of 25W / 25X (tools/apathcheck.py, check.sh step 18). 25W / 25X stay as delivered (25W = main/firmware/images/O705RX25W.LDR).
-for v in 27A:dsp_trxconv 27B:dsp_trx; do
+# 27C (dsp_trxconv, the product image) / 27D (dsp_trx) = 27A / 27B + the RECORDER (GitHub issue 7, the main CPU's rtcore/rec.c): 7E 0C 00 0m bit 1
+# puts the receive audio before the AF law (receiving) / the modulation sum (keyed) on DCX_REC through the class-33 low pass (-3 dB 4.5 kHz, for
+# 12 kS/s); capability E000007C bit 30 (CONTRACT.md 7.2, tools/apathcheck.py group recorder). 27A / 27B stay as delivered (27A =
+# main/firmware/images/O705RX27A.LDR): with bit 1 clear the outputs are those of 27A / 27B.
+for v in 27C:dsp_trxconv 27D:dsp_trx; do
     n=O705RX${v%%:*}
     # (no pipe: a pipe's status is that of its last command, a failing mkradio.py would leave the old file and exit 0)
     $PY "$HERE/tools/mkradio.py" "$OUT/rx/${v#*:}.ldr" -o "$OUT/radio/$n.LDR.tmp" > "$OUT/radio/$n.txt.tmp" || exit 1

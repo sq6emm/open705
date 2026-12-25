@@ -128,8 +128,8 @@ def group_rec(img_conv):
         r = T.run(T.settings(T.M_USB) + [(T.T_SET, MIC_ON), (T.T_SET + 1, RXW)] + q, [(PLAY, "l:1000:-20")], 0.7, image=img, dumps=(REC,))
         ans[nm] = [B.answer(r, t) for t, w in q if w >> 24 == 0xE0]
     a, b = ans["dsp_trx"], ans["dsp_rx"]
-    check(a[0] == 0x80000001 and a[1] == 0x80030001 and b[0] in (None, 0) and b[1] in (None, 0), "rec",
-          "debug words: dsp_trx E000007C -> %s, after 7E 0D 00 03 %s (want 80000001 / 80030001: bit 31 = the paths, vv, m); "
+    check(a[0] == 0xC0000001 and a[1] == 0xC0030001 and b[0] in (None, 0) and b[1] in (None, 0), "rec",
+          "debug words: dsp_trx E000007C -> %s, after 7E 0D 00 03 %s (want c0000001 / c0030001: bit 31 = the paths, (27C) bit 30 = the recorder, vv, m); "
           "dsp_rx E000007C -> %s / %s (want 0: a class-0 shaped word, none of bit 31)" % tuple(("%08x" % x if x is not None else "none") for x in (a[0], a[1], b[0], b[1])))
     r0 = T.run([(T.T_SET, 0x7E000000)], [], 0.4)
     cap = [w for c, w in r0.replies if w >> 16 == 0xFE4F]
@@ -246,8 +246,84 @@ def group_budget():
     cases = [("7E 02 01", [SRC_CPU, MIC_OFF]), ("7E 02 01 + 7E 0C 00 01", [SRC_CPU, MIC_ON]), ("7E 02 00", [MIC_OFF]), ("7E 02 00 + 7E 0C 00 01", [MIC_ON])]
     p = T.pmap(lambda c: txper(c[1]), cases)
     for k in (0, 2):
-        check(p[k + 1] - p[k] < 110 and p[k + 1] <= T.BUDGET_MAX, "budget", "keyed, %s: %.0f instructions a transmit frame, %s: %.0f (want < +110, <= %d)" % (
+        check(p[k + 1] - p[k] < 115 and p[k + 1] <= T.BUDGET_MAX, "budget", "keyed, %s: %.0f instructions a transmit frame, %s: %.0f (want < +115 ((27C) +3: the recorder's dispatch ap_tsel; 27A < +110), <= %d)" % (
             cases[k][0], p[k], cases[k + 1][0], p[k + 1], T.BUDGET_MAX))
+    # (27C) the recorder (7E 0C 00 02): receive with the playback beside it (FreeDV's worst case), keyed with either source
+    fr, fq = T.pmap(rxper, [[(250.0, 0x7E0C0002)], [(250.0, 0x7E0D0001), (251.0, 0x7E0C0002)]])
+    check(fr - fa < 110 and fq - fa < 150 and fq <= 1400, "budget", "receive, the recorder: %.0f instructions a frame (want < +110 against %.0f), with the playback %.0f (want < +150, <= 1400 = 27.3 %% of the 5120 cycles)" % (
+        fr, fa, fq))
+    pr = T.pmap(lambda w: txper(w), [[SRC_CPU, 0x7E0C0002], [0x7E0C0002]])
+    for k, base in ((0, 0), (1, 2)):
+        check(pr[k] - p[base] < 110 and pr[k] <= T.BUDGET_MAX, "budget", "keyed, %s + the recorder: %.0f instructions a transmit frame against %.0f (want < +110, <= %d)" % (
+            cases[base][0], pr[k], p[base], T.BUDGET_MAX))
+
+
+REC_ON = 0x7E0C0002                # (27C) 7E 0C bit 1: the recorder
+
+
+def rec_slots_ok(r):
+    w = r.net[REC]
+    return len(w) > 0 and all(v & 0xFF == 0 for v in w) and w[0::2] == w[1::2]
+
+
+def group_recorder():
+    """(27C) the recorder of 7E 0C bit 1 (GitHub issue 7, the CPU's rtcore/rec.c): receiving, the receive audio before the AF law on DCX_REC;
+    keyed, the modulation; the class-33 low pass for 12 kS/s; the capability bit; the transitions; dsp_rx ignores it"""
+    on = 250.0
+    # receive: USB, a 700 Hz receive tone, AF 33 and AF 60, with and without the recorder
+    cases = [([], 0x33), ([(on, REC_ON)], 0x33), ([(on, REC_ON)], 0x60)]
+    res = T.pmap(lambda c: rx_run(c[0], af=c[1], play=None, dumps=(SPK, REC)), cases)
+    r0, r33, r60 = res
+    a33, a60 = amp(slots(r33)[1], 700.0), amp(slots(r60)[1], 700.0)
+    check(len(r0.net[REC]) == 0 and len(r33.net[REC]) > 2 * 0.25 * 48000 and rec_slots_ok(r33), "recorder",
+          "receiving, 7E 0C 00 02: %d DCX_REC words (both slots the same 24-bit word, low byte 0: %s); without it %d" % (len(r33.net[REC]), rec_slots_ok(r33), len(r0.net[REC])))
+    check(a33 > 1e-3 and abs(db(a60) - db(a33)) <= 0.05, "recorder", "the receive tone on DCX_REC: %.5f at AF 33, %.5f at AF 60 (want equal +-0.05 dB: before the AF law)" % (a33, a60))
+    s0, s33 = amp(mono(r0, SPK), 700.0), amp(mono(r33, SPK), 700.0)
+    check(abs(db(s33) - db(s0)) <= 0.01, "recorder", "the speaker with the recorder %.6f, without %.6f (want equal +-0.01 dB; bit for bit: %s)" % (s33, s0, r0.net[SPK] == r33.net[SPK]))
+    check(abs(db(s33) - db(a33 * T.RXA_MIX)) <= 0.2, "recorder", "speaker %.5f = DCX_REC %.5f x the mixer %.4f (want +-0.2 dB: the speaker's own audio before the AF law)" % (s33, a33, T.RXA_MIX))
+    # keyed: the mic mix (7E 02 00) and the CPU's audio (7E 02 01) as the source; DFX_TXIF unchanged by the recorder
+    play = (PLAY, "l:1000:-20")
+    tcs = [("7E 02 00 + 7E 0C 00 00", [MIC_OFF], [(7, "r:1000:-40")]), ("7E 02 00 + 7E 0C 00 02", [REC_ON], [(7, "r:1000:-40")]),
+           ("7E 02 01 + 7E 0C 00 02, DCR_PLAY 1 kHz", [SRC_CPU, REC_ON], [(7, "r:700:-40"), play]),
+           ("7E 02 01 + 7E 0C 00 02, DCR_PLAY 8 kHz", [SRC_CPU, REC_ON], [(PLAY, "l:8000:-20")]),
+           ("7E 02 01 + 7E 0C 00 02, DCR_PLAY 4 kHz", [SRC_CPU, REC_ON], [(PLAY, "l:4000:-20")]),
+           ("7E 02 01 + 7E 0C 00 03 (both bits)", [SRC_CPU, MIC_ON | REC_ON], [(7, "r:700:-40"), play])]
+
+    def trun(c):
+        words = T.settings(T.M_USB, mic=0x80) + [(T.T_SET, 0x7E0A0000), (T.T_SET, W01_STOCK)] + [(T.T_SET, w) for w in c[1]] + [(T.T_TX, T.W_TX)]
+        return T.run(words, c[2], 0.6, dumps=(REC, TXIF))
+    tr = T.pmap(trun, tcs)
+    za = lambda r, f: camp(T.iq(r)[-8192:], f)
+    am, a0 = za(tr[0], 1000.0), za(tr[1], 1000.0)
+    m1 = amp(slots(tr[1])[1], 1000.0)
+    check(rec_slots_ok(tr[1]) and abs(db(m1) - db(0.04)) <= 0.2, "recorder", "%s, mic 1000 Hz -40 dBFS: DCX_REC %.5f (want 0.04 +-0.2 dB: the mic mix's term)" % (tcs[1][0], m1))
+    check(abs(db(a0) - db(am)) <= 0.02, "recorder", "DFX_TXIF |z| at +1000 Hz %.6f with the recorder, %.6f without (want equal +-0.02 dB: the modulator untouched)" % (a0, am))
+    for k in (2, 5):
+        l, rr = slots(tr[k])
+        p1, p7 = amp(rr, 1000.0), amp(rr, 700.0)
+        check(rec_slots_ok(tr[k]) and abs(db(p1) - db(0.1)) <= 0.3 and p7 < 1e-6, "recorder", "%s: DCX_REC 1000 Hz %.5f (want 0.1 +-0.3 dB: DCR_PLAY as the modulation), the mic's 700 Hz %.2e (want none)" % (
+            tcs[k][0], p1, p7))
+    p8, p4 = amp(slots(tr[3])[1], 8000.0), amp(slots(tr[4])[1], 4000.0)
+    check(db(p8) <= db(0.1) - 35 and abs(db(p4) - db(0.1) + 0.6) <= 0.4, "recorder", "the low pass: DCX_REC 8 kHz %.1f dB, 4 kHz %.2f dB re 0.1 (want <= -35 dB: aliases to 4 kHz at 12 kS/s; -0.6 +-0.4 dB)" % (
+        db(p8) - db(0.1), db(p4) - db(0.1)))
+    # receive -> keyed -> receive: the receive tone, then the modulation, then the receive tone again (no stale word)
+    words = [(T.T_SET, T.w22(T.M_USB)), (T.T_SET, T.w50(0, beep=0, af=0x33)), (T.T_SET, 0x51000064), (T.T_SET, 0x52000060), (T.T_SET, W01_STOCK | B11 | B14),
+             (T.T_SET, T.w58(0x80)), (T.T_SET + 1, RXW), (on, REC_ON), (400.0, T.W_TX), (520.0, RXW)]
+    r = T.run(words, [(7, "r:1000:-40")], 0.85, dumps=(REC,), extra=["--iq", "t:700:-40"])
+    rr = slots(r)[1]
+    n = len(rr)
+    tail = rr[-9600:]
+    check(n > 0.5 * 48000 and amp(tail, 700.0, 8192) > 0.5 * a33 and amp(tail, 1000.0, 8192) < 1e-4, "recorder", "receive -> keyed 400..520 ms -> receive: the last 200 ms 700 Hz %.5f (want ~%.5f), 1000 Hz %.2e (want none)" % (
+        amp(tail, 700.0, 8192), a33, amp(tail, 1000.0, 8192)))
+    # the capability bit (E000007C bit 30) and dsp_rx
+    import btcheck as B
+    q = [(400.0, 0xE000007C)]
+    rt = T.run(T.settings(T.M_USB) + [(T.T_SET, REC_ON), (T.T_SET + 1, RXW)] + q, [], 0.6, dumps=(REC,))
+    a = B.answer(rt, 400.0)
+    rx = T.run(T.settings(T.M_USB) + [(T.T_SET, REC_ON), (T.T_SET + 1, RXW)] + q, [], 0.6, image=T.RXIMAGE, dumps=(REC,))
+    b = B.answer(rx, 400.0)
+    check(a == 0xC0000002 and b in (None, 0) and len(rx.net[REC]) == 0, "recorder", "E000007C after 7E 0C 00 02: dsp_trx %s (want c0000002: bit 30 the recorder), dsp_rx %s with %d DCX_REC words (want 0 / none)" % (
+        "%08x" % a if a is not None else "none", "%08x" % b if b is not None else "none", len(rx.net[REC])))
 
 
 def main():
@@ -264,7 +340,7 @@ def main():
         T.RXIMAGE = a.rximage
     if a.run:
         T.RUNNER = a.run
-    {"mic": group_mic, "rec": lambda: group_rec(a.convimage), "play": group_play, "exact": group_exact, "budget": group_budget}[a.group]()
+    {"mic": group_mic, "rec": lambda: group_rec(a.convimage), "play": group_play, "exact": group_exact, "budget": group_budget, "recorder": group_recorder}[a.group]()
     print("apathcheck %s: %d passed, %d failed" % (a.group, COUNT["pass"], COUNT["fail"]))
     sys.exit(1 if COUNT["fail"] else 0)
 

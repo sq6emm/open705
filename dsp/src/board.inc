@@ -2845,11 +2845,11 @@ dm43: R7 = 8                    # (27A) 7C: the CPU audio paths (src/apath.inc):
     R8 = 0xFF
     R7 = R7 AND R8
     R5 = R5 OR R7
-    R7 = TX_ENABLE
-    R7 = LSHIFT R7 BY 31
+    R7 = AP_CAPB                # (27C) bits 31 + 30: the paths + the recorder of 7E 0C bit 1 (src/apath.inc; rtcore/apath.c reads bit 30: 27A
+    R7 = LSHIFT R7 BY 30        #   answers 0 there). The instruction count of 27A kept: code after it keeps its addresses (cosim txpoll)
     R5 = R5 OR R7
     RTS
-dm44: R7 = 9                    # (27A) 7D: DCX_REC frames not written (SPORT7 B buffer full) since power-up (the microphone tap, 7E 0C)
+dm44: R7 = 9                   # (27A) 7D: DCX_REC frames not written (SPORT7 B buffer full) since power-up (the microphone tap, 7E 0C)
     COMP(R5, R7)
     IF NE JUMP dm45
     R5 = DM(AP_DROP)

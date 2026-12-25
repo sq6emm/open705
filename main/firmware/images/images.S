@@ -15,7 +15,7 @@ img_fpga_end:
     .balign 4
 img_dsp:
 #if TX_BUILD
-    .incbin "images/O705RX27A.LDR"              /* 20261219v12: 27A = 25W + src/apath.inc (the CPU audio paths 7E 0C / 7E 0D) */
+    .incbin "images/O705RX27C.LDR"              /* 20261225 (issue 7): 27C = 27A + the recorder (7E 0C bit 1); 20261219v12: 27A = 25W + src/apath.inc (the CPU audio paths 7E 0C / 7E 0D) */
 #else
     .incbin "images/O705RX24D.LDR"
 #endif

@@ -63,7 +63,7 @@ static int32_t days_from_civil(int y, int m, int d)
     int era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     return era * 146097 + doe - 719468;
 }
-static void civil(uint32_t unix_s, int *y, int *mo, int *d, int *h, int *mi, int *s)
+void utc_civil(uint32_t unix_s, int *y, int *mo, int *d, int *h, int *mi, int *s)   /* (also rec.c: the file names) */
 {
     int32_t z = (int32_t)(unix_s / 86400u) + 719468, era = z / 146097, doe = z - era * 146097, yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
     int32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
@@ -372,7 +372,7 @@ int utc_console(const char *args, char *o, int cap)
     else if (*args && strcmp(args, "status")) return snprintf_(o, cap, "utc: usage: utc [status] | utc off <min> | utc rtc (seed again from the RTC) | utc set <unix s> | utc source <mode> | utc ntp (NTP request now)");
     if (!api_utc_get(&u)) n += snprintf_(o + n, cap - n, "utc: unknown");
     else {
-        civil(u.unix_s, &y, &mo, &d, &h, &mi, &s);
+        utc_civil(u.unix_s, &y, &mo, &d, &h, &mi, &s);
         n += snprintf_(o + n, cap - n, "utc: %04d-%02d-%02d %02d:%02d:%02d.%03u UTC (unix %u), source %s quality %u", y, mo, d, h, mi, s, u.ms, u.unix_s,
                        utc_src_name(u.source), u.quality);
     }
@@ -380,7 +380,7 @@ int utc_console(const char *args, char *o, int cap)
                    utc_cfg.gps_on ? "on" : "off", utc_cfg.ntp_server[0] ? utc_cfg.ntp_server : NTP_SERVER_DEFAULT);
     n += snprintf_(o + n, cap - n, "\nutc: RTC (RX8130, RIIC1 0x32, read only): %s", U.seeding ? "seeding (waiting for the seconds edge)" : U.seeded ? "seeded" : U.fail_said ? "not usable" : "not read yet");
     if (U.seeded) {
-        civil(U.rtc_unix, &y, &mo, &d, &h, &mi, &s);
+        utc_civil(U.rtc_unix, &y, &mo, &d, &h, &mi, &s);
         n += snprintf_(o + n, cap - n, ", last edge %04d-%02d-%02d %02d:%02d:%02d RTC time %u ms ago", y, mo, d, h, mi, s, ms_now() - U.t_edge);
     }
     n += snprintf_(o + n, cap - n, ", offset %d min (utc_off), %u reads %u failed%s%s, %u seeds", U.off_min, U.reads, U.fails,

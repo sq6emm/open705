@@ -52,9 +52,9 @@ static struct {
     int16_t mic[MICQ]; uint32_t mic_h, mic_t, mic_rate, mic_ph;
     int16_t rx[RXQ]; uint32_t rx_h, rx_t, rx_rate, rx_last, rx_first, rx_div, rx_sub; int32_t rx_s0, rx_s1;
     uint32_t tx_taken, tx_clip, rx_taken, rx_dropped, rx_under, rx_played, mic_frames, said;
-    uint8_t mute, tap_on, tap_clear;
-    uint32_t w0d_sent;                                          /* the 7E 0D word the IF-DSP has (0xFFFFFFFF = not known: send) */
-} P = { .w0d_sent = W0D };
+    uint8_t mute, tap_on, rec_on, cap_rec;                      /* (issue 7) rec_on: the recorder wants 7E 0C bit 1; cap_rec: E000007C bit 30 */
+    uint32_t w0d_sent, w0c_sent;                                /* the 7E 0D / 7E 0C word the IF-DSP has (0xFFFFFFFF = not known: send) */
+} P = { .w0d_sent = W0D, .w0c_sent = W0C };
 uint32_t apath_tx_taken, apath_rx_dropped;                      /* (tests, console) */
 static struct o705_txaring *ring(void) { return (struct o705_txaring *)O705_TXA_AREA; }
 static int ok_rate(int r) { return r == 8000 || r == 12000 || r == 16000 || r == 24000 || r == 48000; }
@@ -66,13 +66,13 @@ static int caps_ok(void)                                        /* asked once pe
 {
     uint32_t v = 0;
     used = 1;
-    if (cap_crc != img_dsp_crc_seen) { cap_ap = -1; cap_crc = img_dsp_crc_seen; }   /* (asked once per image: not after every receiver restart, whose first replies the S-meter hold owns) */
+    if (cap_crc != img_dsp_crc_seen) { cap_ap = -1; P.cap_rec = 0; cap_crc = img_dsp_crc_seen; }   /* (asked once per image: not after every receiver restart, whose first replies the S-meter hold owns) */
     if (cap_ap >= 0) return cap_ap;
     if (!rx_running() || tx_rx_busy() || rx_caps_bits() < 0) return 0;
     for (int i = 0; i < 3 && cap_ap < 0; i++)                  /* (a class-0 / 7 change may come first: a word not of this shape is asked again) */
-        if (ifd_dbg_raw(AP_DBG, &v) && (v & 0x7F00FF00u) == 0) cap_ap = (int8_t)(v >> 31);
+        if (ifd_dbg_raw(AP_DBG, &v) && (v & 0x3F00FF00u) == 0) { cap_ap = (int8_t)(v >> 31); P.cap_rec = (uint8_t)(v >> 30 & 1u & (v >> 31)); }   /* (27C: bit 30 = the recorder) */
     if (cap_ap < 0) cap_ap = 0;
-    log_printf("apath: IF-DSP %s the CPU audio paths (E000007C -> %08x)", cap_ap ? "has" : "has NOT", v);
+    log_printf("apath: IF-DSP %s the CPU audio paths%s (E000007C -> %08x)", cap_ap ? "has" : "has NOT", P.cap_rec ? " and the recorder" : "", v);
     return cap_ap;
 }
 static void say_once(uint32_t bit, const char *m) { if (!(P.said & bit)) { P.said |= bit; log_printf("apath: %s", m); } }
@@ -86,7 +86,7 @@ static int join(int rate)
         if (!tx_stream_join()) return 0;
     }
     if (!P.tap_on && caps_ok()) {
-        if (tx_ap_word(W0C | 1u) == 0) { P.tap_on = 1; P.tap_clear = 0; P.mic_h = P.mic_t = 0; P.mic_ph = 0; log_printf("apath: microphone -> CPU on (7E 0C 00 01)"); }
+        if (tx_ap_word(W0C | 1u) == 0) { P.tap_on = 1; P.w0c_sent = W0C | 1u; P.mic_h = P.mic_t = 0; P.mic_ph = 0; log_printf("apath: microphone -> CPU on (7E 0C 00 01)"); }
     } else if (!caps_ok()) say_once(1u, "this IF-DSP program has no microphone path (debug word E000007C bit 31, IF-DSP 27A): apath_mic_read gives silence");
     return 1;
 }
@@ -158,6 +158,19 @@ static void sync0d(void)                                        /* the 7E 0D wor
     if (w == P.w0d_sent || tx_rx_busy() || !rx_running() || !caps_ok()) return;
     if (rx_ap_word(w) == O705_OK) { P.w0d_sent = w; log_printf("apath: IF-DSP word %08x (playback %s, receiver %s)", w, (w & 1u) ? "on" : "off", (w & 2u) ? "muted" : "heard"); }
 }
+/* (issue 7) the 7E 0C word the IF-DSP should have: bit 0 the microphone tap of a joined transmission, else bit 1 while the recorder
+ * records (27C: cap_rec), else 0; sent when it differs (only once the IF-DSP was asked: cap_ap known) - keyed through tx.c, else rx.c */
+static void sync0c(void)
+{
+    uint32_t w = W0C | (P.tap_on ? 1u : (P.rec_on && P.cap_rec) ? 2u : 0u);
+    int r;
+    if (w == P.w0c_sent || cap_ap <= 0) return;
+    if (tx_rx_busy()) r = tx_ap_word(w) == 0 ? O705_OK : O705_ESTATE;
+    else r = rx_running() ? rx_ap_word(w) : O705_ESTATE;
+    if (r != O705_OK) return;
+    P.w0c_sent = w;
+    log_printf("apath: IF-DSP word %08x (%s)", w, (w & 1u) ? "microphone -> CPU" : (w & 2u) ? "the recorder: receive audio / modulation -> CPU" : "DCX_REC off");
+}
 static void play_on(void);
 int apath_rx_play(const int16_t *s, int n, int rate)
 {
@@ -201,10 +214,10 @@ void apath_rx_fill(uint32_t *b, uint32_t n)                    /* txa.c: n DCR_P
 }
 void apath_rx_mute(int on) { P.mute = (uint8_t)(on != 0); used = 1; sync0d(); }   /* (FreeDV calls it first: the IF-DSP is asked in receive) */
 void apath_cap_reset(void) { cap_ap = -1; }                     /* (tests, console: ask again) */
-void apath_rx_started(void) { if (P.w0d_sent != W0D || P.mute) P.w0d_sent = 0xFFFFFFFFu; }   /* (a fresh program: its default is 7E 0D 00 00) */
+void apath_rx_started(void) { if (P.w0d_sent != W0D || P.mute) P.w0d_sent = 0xFFFFFFFFu; if (P.w0c_sent != W0C) P.w0c_sent = 0xFFFFFFFFu; }   /* (a fresh program: its default is 7E 0D 00 00 / 7E 0C 00 00) */
 void apath_key_end(void)
 {
-    if (P.tap_on) { P.tap_on = 0; P.tap_clear = 1; }
+    P.tap_on = 0;                                               /* (the 7E 0C word after it: sync0c, in receive) */
     if (P.w0d_sent != 0xFFFFFFFFu) P.w0d_sent &= ~1u;           /* the key-up cleared the IF-DSP's playback bit */
 }
 void apath_poll(void)
@@ -220,9 +233,23 @@ void apath_poll(void)
     if (!txa_play_running() && P.rx_h != P.rx_t && !tx_rx_busy() && rx_running() && ms_now() - P.rx_first > 100u) play_on();   /* (less than 100 ms came: started anyway) */
     if (tx_rx_busy() || !rx_running()) return;
     if (used && cap_ap < 0) (void)caps_ok();                    /* asked in receive once apath is in use (before a transmission needs it) */
-    if (P.tap_clear && caps_ok()) { if (rx_ap_word(W0C) == O705_OK) { P.tap_clear = 0; log_printf("apath: microphone -> CPU off (7E 0C 00 00)"); } }
+    sync0c();
     sync0d();
 }
+/* (issue 7, rtcore/rec.c) the recorder: 7E 0C bit 1 wanted (DCX_REC = the receive audio / the modulation, IF-DSP 27C). Returns 1 = the
+ * IF-DSP has it, 0 = it has not, -1 = not known yet (asked in receive). A transmission with the microphone tap (FreeDV: apath_mic_read)
+ * keeps bit 0 instead - the recorder then gets the microphone (bit 1 would hand FreeDV its own modem output). */
+int apath_rec(int on)
+{
+    P.rec_on = (uint8_t)(on != 0);
+    if (!on) { sync0c(); return 0; }
+    used = 1;
+    if (cap_ap < 0 && rx_running() && !tx_rx_busy()) (void)caps_ok();
+    if (cap_ap < 0) return -1;
+    sync0c();
+    return cap_ap && P.cap_rec;
+}
+int apath_rx_muted(void) { return P.mute; }
 int apath_describe(char *o, int cap)
 {
     int c = rx_caps_bits();

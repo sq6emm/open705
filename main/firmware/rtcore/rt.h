@@ -272,5 +272,14 @@ void apath_rx_fill(uint32_t *frames, uint32_t n);   /* txa.c: n DCR_PLAY frames 
 int  txa_play_start(void);                  /* txa.c: SSIF0 transmit in receive for the playback (0 = running) */
 void txa_play_stop(void);
 int  txa_play_running(void);
+int  txa_rxlink_on(void);                   /* (issue 7) SSIF0 runs in receive: the playback and / or the recorder (iq.c keeps the clock) */
 int  apath_describe(char *o, int cap);
+/* ---- rec.c: the tape recorder (GitHub issue 7, docs/API.md 33) ---- */
+void rec_poll(void);
+void rec_card_gone(void);                   /* sd.c: the card went (no FatFs call) */
+void rec_finish(void);                      /* power.c state_flush: the file closed now */
+int  rec_put(const char *kv);               /* SETTINGS_PUT: 0 not ours, 1 done, 2 stored key, < 0 -error */
+int  rec_get(char *kv, int cap);
+void rec_cfg_load(void);
+int  rec_console(const char *cmd, const char *a, char *o, int cap);
 #endif

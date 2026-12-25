@@ -48,6 +48,9 @@ RT    += rtcore/mod.c
 # 20261219v12: the transmit sample stream (CPU samples -> DCR_PLAY -> the IF-DSP modulator; the APRS branch 15f22c8) + the CPU audio paths of
 # rtcore/apath.h (FreeDV: microphone -> CPU over DCX_REC, CPU -> speaker over DCR_PLAY in receive; IF-DSP 27A words 7E 0C / 7E 0D)
 RT    += rtcore/txa.c rtcore/apath.c
+# 20261225 (GitHub issue 7): the tape recorder - RX / TX audio to \OPEN705\REC\*.WAV, playback (rtcore/rec.c; MENU > Audio > Recorder: app/recui.c)
+RT    += rtcore/rec.c
+APP   += app/recui.c
 # 20261218: FreeDV (docs/FREEDV.md): the screen app/fdview.c, the glue main/firmware/fdv; the engine + codec2 are module FDV
 APP   += app/fdview.c
 # 20261220: the MOTION / LEVEL screen (the accelerometer) and the GPS screen (sky plot, SNR bars, fix)
@@ -93,7 +96,7 @@ boundary:
 # asm labels carry .type %function (start.S). Real-time code (rx / tx / iq / DSP / drivers) stays -marm. The emulator rig enters
 # Thumb functions in Thumb state (build/fw/fw.thumb, emu/fw/test_fw_boot.py).
 # Issue #8 adds the VFO pair, the PMR screen, the memory channels and MENU > Receiver > FM / repeater / memories (main loop only).
-THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c vfo.c pmr.c memch.c fmrep.c
+THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c vfo.c pmr.c memch.c fmrep.c rec.c recui.c
 $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
 	@mkdir -p $(B)
 	@echo CC $< $(if $(filter $(notdir $<),$(THUMB_SRCS)),"(thumb)"); $(CROSS)gcc $(CFLAGS) $(if $(filter $(notdir $<),$(THUMB_SRCS)),-mthumb) $(if $(findstring fatfs,$<),-Wno-unused-parameter) -c $< -o $@
@@ -114,7 +117,7 @@ clean:
 # the built-in images (main/firmware/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
 imgcheck:
 	@python3 images/imgcheck.py
-$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN22AT.RBF images/O705RX27A.LDR images/O705DV13.BIN
+$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN22AT.RBF images/O705RX27C.LDR images/O705DV13.BIN
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
 .PHONY: imgcheck

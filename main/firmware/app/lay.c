@@ -537,7 +537,8 @@ int ui_bind_text(int b, int arg, char *o, int cap)
         return arg + 1 == rad_fil && !rad_width ? 1 : arg == rad_sel ? 2 : 0; }
     case B_VFOIND: {                                                                          /* 20261218: "SPLIT  RIT +0.12  XFC" - only what is on (home screen B) */
         int n = 0; const char *r = rad_rit_text(); o[0] = 0;
-        if (rad_split) n += snprintf_(o + n, cap - n, "SPLIT");
+        if (rec_ui_on) { n = rec_ui_ind(o, cap); if (n < 0) n = 0; }           /* 20261225 (issue 7): "REC 0:01:23" / "PLAY 0:00:12" first */
+        if (rad_split) n += snprintf_(o + n, cap - n, "%sSPLIT", n ? "  " : "");
         if (r && r[0]) n += snprintf_(o + n, cap - n, "%s%s", n ? "  " : "", r);
         if (rad_xfc) n += snprintf_(o + n, cap - n, "%sXFC", n ? "  " : "");
         if (xvtr_act >= 0) n += snprintf_(o + n, cap - n, "%sTRV %s", n ? "  " : "", ui_xv[xvtr_act].name);   /* 20261218v30: the TRV band in use */
