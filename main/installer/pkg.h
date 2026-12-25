@@ -51,7 +51,9 @@
 #define PKG_T_DEFL   0x4000u
 #define PKG_DF_MAGIC "DFL1"
 #define PKG_T_COMP   (PKG_T_LZSS | PKG_T_DEFL)
-#define PKG_PART_MAX 0x400000u
+#define PKG_PART_MAX 0x400000u      /* a part (stored and decoded), except firmware-main: */
+/* firmware-main up to its flash region (since 20261225: 6.2 MB with the RADE V2 weights; the installer streams it, pstream_*) */
+#define PKG_FWM_MAX  0x00F00000u
 
 enum {
     PKG_BOOTLOADER = 1,    /* bootloader region image, trailing FF trimmed; arg0 = full region length (0x100000) */

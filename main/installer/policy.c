@@ -22,9 +22,10 @@ const char *pkg_check(const uint8_t *b, uint32_t blen)
     if (!has_nul(h.version, sizeof h.version) || !has_nul(h.model, sizeof h.model)) return "package header texts";
     for (uint32_t i = 0; i < h.nparts; i++) {
         const struct pkg_part *q = &h.part[i];
-        if (q->off < PKG_HDR_LEN || (q->off & 15u) || q->len == 0 || q->len > 0x400000u || q->off > blen || q->len > blen - q->off)
-            return "part table damaged";
         t = q->type & ~PKG_T_COMP;
+        uint32_t lim = t == PKG_FWMAIN ? PKG_FWM_MAX : PKG_PART_MAX;   /* firmware-main: its flash region (streamed since 20261225) */
+        if (q->off < PKG_HDR_LEN || (q->off & 15u) || q->len == 0 || q->len > lim || q->off > blen || q->len > blen - q->off)
+            return "part table damaged";
         if (q->type & PKG_T_COMP) {                              /* compressed: firmware-main / sub-CPU / bootloader (since 20261217v01:
                                                                   * package B within ICOM's verified aux_len), header inside the part;
                                                                   * LZSS, or deflate since 20261218 */
@@ -33,7 +34,7 @@ const char *pkg_check(const uint8_t *b, uint32_t blen)
             if ((q->type & PKG_T_COMP) == PKG_T_COMP) return "part table: part with two compression flags";
             if (q->len < 9 || memcmp(b + q->off, (q->type & PKG_T_DEFL) ? PKG_DF_MAGIC : PKG_LZ_MAGIC, 4)) return "part table: compressed part damaged";
             memcpy(&osz, b + q->off + 4, 4);
-            if (!osz || osz > PKG_PART_MAX) return "part table: compressed part size";
+            if (!osz || osz > lim) return "part table: compressed part size";
         }
         if (t >= PKG_BOOTLOADER && t <= PKG_NOTICE && seen[t]++) return "part table: a part twice";
     }
@@ -123,12 +124,210 @@ const char *pkg_part_get(const uint8_t *b, const struct pkg_part *q, uint8_t *bu
     if ((q->type & PKG_T_COMP) == PKG_T_COMP) return "part with two compression flags";
     if (q->len < 9 || memcmp(b + q->off, defl ? PKG_DF_MAGIC : PKG_LZ_MAGIC, 4)) return "compressed part damaged";
     memcpy(&osz, b + q->off + 4, 4);
-    if (!osz || osz > PKG_PART_MAX) return "compressed part size";
+    if (!osz || osz > ((q->type & ~PKG_T_COMP) == PKG_FWMAIN ? PKG_FWM_MAX : PKG_PART_MAX)) return "compressed part size";
     if (!buf || osz > cap) return "compressed part larger than the RAM buffer";
     if (defl) { if (inflate_dec(buf, osz, b + q->off + 8, q->len - 8, &used) != (int32_t)osz) return "compressed part does not decompress to its length"; }
     else if (lzss_dec(buf, osz, b + q->off + 8, q->len - 8, &used) != osz) return "compressed part does not decompress to its length";
     if (used != q->len - 8) return "compressed part: stream length differs";
     *data = buf; *len = osz;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ streamed parts (policy.h pstream_*, since 20261225)
+ * The decoders of inflate_dec / lzss_dec, resumable: their state lives in ps between calls, the output goes through a window
+ * (deflate 32 KiB, LZSS 4 KiB) instead of the whole part in RAM. Same streams accepted, same errors. */
+#define PS_WIN 0x8000u
+enum { PS_HDR, PS_STORED, PS_CODES, PS_END, PS_BAD };
+static struct {
+    const uint8_t *src; uint32_t csz, osz, out;           /* the stored stream; decoded length; bytes produced */
+    int comp, mode, last;                                  /* comp: 0 stored as is, 1 deflate, 2 LZSS */
+    uint32_t stored_left, copy_len, copy_dist;             /* deflate: stored block left; back reference left */
+    struct inf_bits b;
+    struct inf_huff lc, dc;
+    uint32_t lz_pos, lz_flags, lz_r, lz_ref, lz_left;      /* LZSS: stream position, flag bits, window index, reference */
+    uint8_t win[PS_WIN], lzwin[4096];
+} ps;
+static const char *ps_fail(const char *why) { ps.mode = PS_BAD; return why; }
+
+const char *pstream_open(const uint8_t *b, const struct pkg_part *q, uint32_t *osz)
+{
+    uint32_t t = q->type & ~PKG_T_COMP;
+    memset(&ps, 0, sizeof ps - sizeof ps.win - sizeof ps.lzwin);
+    ps.mode = PS_BAD; *osz = 0;
+    if (!(q->type & PKG_T_COMP)) { ps.src = b + q->off; ps.csz = ps.osz = q->len; ps.comp = 0; ps.mode = PS_HDR; *osz = ps.osz; return 0; }
+    if ((q->type & PKG_T_COMP) == PKG_T_COMP) return "part with two compression flags";
+    ps.comp = (q->type & PKG_T_DEFL) ? 1 : 2;
+    if (q->len < 9 || memcmp(b + q->off, ps.comp == 1 ? PKG_DF_MAGIC : PKG_LZ_MAGIC, 4)) return "compressed part damaged";
+    memcpy(&ps.osz, b + q->off + 4, 4);
+    if (!ps.osz || ps.osz > (t == PKG_FWMAIN ? PKG_FWM_MAX : PKG_PART_MAX)) return "compressed part size";
+    ps.src = b + q->off + 8; ps.csz = q->len - 8;
+    ps.b.s = ps.src; ps.b.n = ps.csz;
+    ps.lz_r = 0xFEE;
+    memset(ps.lzwin, 0, sizeof ps.lzwin);
+    if (!inf_lbase[0]) inf_tables();
+    ps.mode = PS_HDR;
+    *osz = ps.osz;
+    return 0;
+}
+uint32_t pstream_pos(void) { return ps.out; }
+
+/* deflate: produce exactly n bytes into dst (n = 0 with fin: run to the end of the final block, producing nothing more) */
+static const char *ps_inflate(uint8_t *dst, uint32_t n, int fin)
+{
+    static const uint8_t order[19] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+    struct inf_bits *b = &ps.b;
+    uint32_t k = 0;
+    for (;;) {
+        if (!fin && k == n) return 0;
+        if (ps.copy_len || ps.mode == PS_STORED) {                    /* (a byte to emit) */
+            uint8_t c;
+            if (k == n) return ps_fail("compressed part: more data than its length");
+            if (ps.copy_len) { c = ps.win[(ps.out - ps.copy_dist) & (PS_WIN - 1u)]; ps.copy_len--; }
+            else {
+                if (b->pos >= b->n) return ps_fail("compressed part: stream ends inside a stored block");
+                c = b->s[b->pos++];
+                if (!--ps.stored_left) ps.mode = PS_HDR;
+            }
+            ps.win[ps.out & (PS_WIN - 1u)] = c; ps.out++; dst[k++] = c;
+            continue;
+        }
+        if (ps.mode == PS_END) { if (fin) return 0; return ps_fail("compressed part: stream ends before its length"); }
+        if (ps.mode == PS_HDR) {
+            if (ps.last) { ps.mode = PS_END; continue; }
+            ps.last = (int)inf_get(b, 1);
+            uint32_t type = inf_get(b, 2);
+            if (b->err) return ps_fail("compressed part: stream cut");
+            if (type == 0) {
+                b->pos -= b->cnt >> 3; b->buf = 0; b->cnt = 0;
+                if (b->n - b->pos < 4) return ps_fail("compressed part: stream cut");
+                uint32_t len = b->s[b->pos] | (uint32_t)b->s[b->pos + 1] << 8, nlen = b->s[b->pos + 2] | (uint32_t)b->s[b->pos + 3] << 8;
+                b->pos += 4;
+                if (len != (~nlen & 0xFFFFu)) return ps_fail("compressed part: stored block length");
+                ps.stored_left = len; if (len) ps.mode = PS_STORED;
+            } else if (type == 1) {
+                uint8_t lens[288]; uint32_t i;
+                for (i = 0; i < 144; i++) lens[i] = 8;
+                for (; i < 256; i++) lens[i] = 9;
+                for (; i < 280; i++) lens[i] = 7;
+                for (; i < 288; i++) lens[i] = 8;
+                inf_build(&ps.lc, lens, 288);
+                for (i = 0; i < 30; i++) lens[i] = 5;
+                inf_build(&ps.dc, lens, 30);
+                ps.mode = PS_CODES;
+            } else if (type == 2) {
+                uint8_t lens[320];
+                uint32_t nlen = inf_get(b, 5) + 257, ndist = inf_get(b, 5) + 1, ncode = inf_get(b, 4) + 4, i;
+                if (b->err || nlen > 286 || ndist > 30) return ps_fail("compressed part: block header");
+                for (i = 0; i < 19; i++) lens[order[i]] = i < ncode ? (uint8_t)inf_get(b, 3) : 0;
+                if (b->err || inf_build(&ps.lc, lens, 19)) return ps_fail("compressed part: block header");
+                for (i = 0; i < nlen + ndist; ) {
+                    int s = inf_decode(b, &ps.lc);
+                    uint32_t rep, v = 0;
+                    if (s < 0) return ps_fail("compressed part: block header");
+                    if (s < 16) { lens[i++] = (uint8_t)s; continue; }
+                    if (s == 16) { if (!i) return ps_fail("compressed part: block header"); v = lens[i - 1]; rep = 3 + inf_get(b, 2); }
+                    else if (s == 17) rep = 3 + inf_get(b, 3);
+                    else rep = 11 + inf_get(b, 7);
+                    if (b->err || i + rep > nlen + ndist) return ps_fail("compressed part: block header");
+                    while (rep--) lens[i++] = (uint8_t)v;
+                }
+                if (!lens[256] || inf_build(&ps.lc, lens, nlen) || inf_build(&ps.dc, lens + nlen, ndist)) return ps_fail("compressed part: block header");
+                ps.mode = PS_CODES;
+            } else return ps_fail("compressed part: block type 3");
+            continue;
+        }
+        /* PS_CODES */
+        {
+            int s = inf_decode(b, &ps.lc);
+            if (s < 0) return ps_fail("compressed part: damaged code");
+            if (s < 256) {
+                if (k == n) return ps_fail("compressed part: more data than its length");
+                ps.win[ps.out & (PS_WIN - 1u)] = (uint8_t)s; ps.out++; dst[k++] = (uint8_t)s;
+                continue;
+            }
+            if (s == 256) { ps.mode = PS_HDR; continue; }
+            s -= 257;
+            if (s >= 29) return ps_fail("compressed part: damaged code");
+            uint32_t len = inf_lbase[s] + inf_get(b, inf_lext[s]);
+            int ds = inf_decode(b, &ps.dc);
+            if (ds < 0 || ds >= 30) return ps_fail("compressed part: damaged code");
+            uint32_t dist = inf_dbase[ds] + inf_get(b, inf_dext[ds]);
+            if (b->err || dist > ps.out || dist > PS_WIN || len > ps.osz - ps.out) return ps_fail("compressed part: damaged reference");
+            ps.copy_len = len; ps.copy_dist = dist;
+        }
+    }
+}
+/* LZSS (lzss_dec): exactly n bytes; output bounded by osz, a reference may end beyond it (as lzss_dec) */
+static const char *ps_lzss(uint8_t *dst, uint32_t n)
+{
+    const uint8_t *s = ps.src;
+    uint32_t k = 0;
+    while (k < n) {
+        uint8_t c;
+        if (ps.lz_left) { c = ps.lzwin[ps.lz_ref & 0xFFFu]; ps.lz_ref++; ps.lz_left--; }
+        else {
+            ps.lz_flags >>= 1;
+            if (!(ps.lz_flags & 0x100u)) { if (ps.lz_pos >= ps.csz) return ps_fail("compressed part: stream ends before its length"); ps.lz_flags = s[ps.lz_pos++] | 0xFF00u; }
+            if (ps.lz_flags & 1u) { if (ps.lz_pos >= ps.csz) return ps_fail("compressed part: stream ends before its length"); c = s[ps.lz_pos++]; }
+            else {
+                if (ps.csz - ps.lz_pos < 2) return ps_fail("compressed part: stream ends before its length");
+                ps.lz_ref = s[ps.lz_pos] | ((uint32_t)(s[ps.lz_pos + 1] & 0xF0u) << 4); ps.lz_left = (s[ps.lz_pos + 1] & 0x0Fu) + 3u;
+                ps.lz_pos += 2;
+                continue;
+            }
+        }
+        dst[k++] = c; ps.lzwin[ps.lz_r] = c; ps.lz_r = (ps.lz_r + 1u) & 0xFFFu; ps.out++;
+    }
+    return 0;
+}
+const char *pstream_read(uint8_t *dst, uint32_t n)
+{
+    if (ps.mode == PS_BAD) return "part stream: not open, or failed earlier";
+    if (n > ps.osz - ps.out) return ps_fail("part stream: read beyond the part");
+    if (!n) return 0;
+    if (ps.comp == 0) { memcpy(dst, ps.src + ps.out, n); ps.out += n; return 0; }
+    return ps.comp == 1 ? ps_inflate(dst, n, 0) : ps_lzss(dst, n);
+}
+const char *pstream_end(void)
+{
+    const char *r;
+    if (ps.mode == PS_BAD) return "part stream: not open, or failed earlier";
+    if (ps.out != ps.osz) return ps_fail("part stream: not read to its end");
+    if (ps.comp == 1) {
+        if ((r = ps_inflate(0, 0, 1))) return r;
+        if (ps.b.err || ps.b.pos - (ps.b.cnt >> 3) != ps.csz) return ps_fail("compressed part: stream length differs");
+    } else if (ps.comp == 2 && ps.lz_pos != ps.csz) return ps_fail("compressed part: stream length differs");
+    ps.mode = PS_BAD;                                      /* (used up: the next read needs pstream_open) */
+    return 0;
+}
+
+const char *fwm_stream_check(const uint8_t *b, const struct pkg_part *q, uint8_t hdr[256], uint8_t *scratch, uint32_t scap)
+{
+    struct fwm_hdr h;
+    uint32_t osz, crc = 0;
+    uint8_t d[32]; sha256_t c;
+    const char *r;
+    if (scap < 256) return "scratch buffer too small";
+    if ((r = pstream_open(b, q, &osz))) return r;
+    if (osz < 256) return "no O705FWM1 header";
+    if ((r = pstream_read(hdr, 256))) return r;
+    memcpy(&h, hdr, sizeof h);
+    if (memcmp(h.magic, "O705FWM1", 8)) return "no O705FWM1 header";
+    if (crc32_upd(0, hdr, 252) != h.hcrc || h.hver != 1 || h.flags) return "header CRC / version";
+    if (h.len + 256u != osz || h.len > FWM_REGION_LEN - 256u) return "payload length";
+    if ((h.load & 3) || h.load < FWM_LOAD_LO || h.load >= FWM_LOAD_HI || h.len > FWM_LOAD_HI - h.load) return "load address";
+    if ((h.entry & 3) || h.entry < h.load || h.entry >= h.load + h.len) return "entry address";
+    sha256_init(&c);
+    for (uint32_t o = 0; o < h.len; ) {
+        uint32_t k = h.len - o < scap ? h.len - o : scap;
+        if ((r = pstream_read(scratch, k))) return r;
+        crc = crc32_upd(crc, scratch, k); sha256_update(&c, scratch, k);
+        o += k;
+    }
+    if ((r = pstream_end())) return r;
+    sha256_final(&c, d);
+    if (crc != h.crc) return "payload CRC-32";
+    if (memcmp(d, h.sha, 32)) return "payload SHA-256";
     return 0;
 }
 

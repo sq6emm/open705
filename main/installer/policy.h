@@ -6,8 +6,8 @@
 #include "pkg.h"
 
 /* the bundle: magic, header length + CRC, 3..6 parts (2..6 with PKG_F_STAGE1), version / model NUL-terminated, every part 16-aligned with
- * 512 <= off and off + len <= blen (no 32-bit wrap), len 1..4 MiB, BOOTLDR / FWMAIN / SUBAPP present once each (PKG_F_STAGE1: BOOTLDR),
- * PKG_T_LZSS ("LZS1") or PKG_T_DEFL ("DFL1"), never both, only on BOOTLDR / FWMAIN / SUBAPP, with 1 <= osz <= 4 MiB, CRC-32 + SHA-256 of every part. Reads nothing outside b[0 .. blen). NULL = good, else the reason. */
+ * 512 <= off and off + len <= blen (no 32-bit wrap), len 1..4 MiB (FWMAIN: PKG_FWM_MAX), BOOTLDR / FWMAIN / SUBAPP present once each (PKG_F_STAGE1: BOOTLDR),
+ * PKG_T_LZSS ("LZS1") or PKG_T_DEFL ("DFL1"), never both, only on BOOTLDR / FWMAIN / SUBAPP, with 1 <= osz <= 4 MiB (FWMAIN: PKG_FWM_MAX), CRC-32 + SHA-256 of every part. Reads nothing outside b[0 .. blen). NULL = good, else the reason. */
 const char *pkg_check(const uint8_t *b, uint32_t blen);
 
 /* ---- two-step install (docs/RELEASE_PACKAGES.md "Two-step install"): the step-1 installer (package A, ICOM's SD update) finds the
@@ -17,7 +17,7 @@ const char *pkg_check(const uint8_t *b, uint32_t blen);
  * the given one (the bootloader ICOM's updater has just written; the full installer would refuse any other). flen <= STAGE2_MAX.
  * Reads nothing outside f[0 .. flen). NULL = good (*out filled), else the reason. */
 #define STAGE2_LOAD 0x20100000u
-#define STAGE2_MAX  0x00480000u        /* the step-1 installer's RAM buffer for the file (main.c S2BUF .. 0x20600000) */
+#define STAGE2_MAX  0x00580000u        /* the step-1 installer's RAM buffer for the file (main.c S2BUF 0x20180000 .. BLIMG 0x20700000; 0x480000 until 20261225) */
 struct stage2_info { uint32_t payload_len, bundle_off; char version[32], fwm_version[33]; };
 const char *stage2_check(const uint8_t *f, uint32_t flen, const uint8_t model_key[16], const struct pkg_part *bl, struct stage2_info *out);
 
@@ -34,6 +34,22 @@ int32_t inflate_dec(uint8_t *dst, uint32_t osz, const uint8_t *src, uint32_t csz
  * into buf (cap bytes), which must give exactly osz bytes from exactly the whole stream. NULL = good, else the reason.
  * The caller then checks the content by its own format (fwm header + CRC + SHA-256, sub-CPU CRC word). */
 const char *pkg_part_get(const uint8_t *b, const struct pkg_part *q, uint8_t *buf, uint32_t cap, const uint8_t **data, uint32_t *len);
+
+/* ---- streamed parts (since 20261225: firmware-main grew to 6.2 MB with the RADE V2 weights, more than the installer has free RAM).
+ * One part at a time is read front to back, decoded on the way (stored as is, PKG_T_LZSS or PKG_T_DEFL; a 32 KiB window, no RAM copy
+ * of the part): step 1 checks firmware-main with it (fwm_stream_check), step 6 writes it to flash 64 KiB at a time and compares it.
+ * pstream_open: part q of a bundle that passed pkg_check; *osz = the bytes the part decodes to. pstream_read: exactly the next n bytes
+ * (n <= osz - pstream_pos()). pstream_end: all osz bytes read and the stored stream used exactly (as pkg_part_get requires: deflate's
+ * final block ends at the end of the part, no LZSS item left over). After any error every call fails until the next pstream_open.
+ * NULL = good, else the reason. Single instance (the installer is single-threaded). */
+const char *pstream_open(const uint8_t *b, const struct pkg_part *q, uint32_t *osz);
+const char *pstream_read(uint8_t *dst, uint32_t n);
+const char *pstream_end(void);
+uint32_t pstream_pos(void);
+/* the firmware-main part of a bundle that passed pkg_check, streamed: an O705FWM1 package (header CRC, version 1, flags 0, payload
+ * length = decoded length - 256 <= FWM_REGION_LEN - 256, load / entry inside FWM_LOAD_LO .. FWM_LOAD_HI, payload CRC-32 + SHA-256),
+ * the decoded stream ending exactly. hdr = its 256 header bytes; scratch (scap >= 256 bytes) = the read buffer. NULL = good. */
+const char *fwm_stream_check(const uint8_t *b, const struct pkg_part *q, uint8_t hdr[256], uint8_t *scratch, uint32_t scap);
 
 /* the 32-byte version field of a bootloader header (+0x420): "bootloader X.Y <build id>", NUL inside the field */
 #define BL_ID_MAX 31

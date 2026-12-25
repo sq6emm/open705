@@ -28,7 +28,7 @@ sub-CPU + product firmware). The product firmware outgrew it in December (fw 202
 | File | Content | On the card |
 |---|---|---|
 | `OPEN705_<ver>_EU.dat` (JA: `_JA.dat`) = **package A, step 1** | ICOM SD-update container, body = [bootloader region 1 MiB][**step-1 installer** as a firmware-main package, `OPEN705 <ver> step 1`][FF to 0x210000] - the verified layout, 33 blocks | `IC-705/` |
-| `OPEN705_<ver>_UPD.dat` (JA: `_JA_UPD.dat`) = **package B, step 2** | the full installer (unchanged: bundle with bootloader, product firmware, sub-CPU firmware, notice), at most `STAGE2_MAX` = 0x480000 bytes | card root as `recovery.dat` |
+| `OPEN705_<ver>_UPD.dat` (JA: `_JA_UPD.dat`) = **package B, step 2** | the full installer (unchanged: bundle with bootloader, product firmware, sub-CPU firmware, notice), at most `STAGE2_MAX` = 0x580000 bytes (0x480000 until 20261225) | card root as `recovery.dat` |
 | `sdcard/` (JA: `sdcard_JA/`) | exactly the card: `recovery.dat` (= package B) + `IC-705/OPEN705_<ver>_EU.dat` (= package A) | copy its CONTENT to the card |
 
 The step-1 installer is `main/installer` built with `STAGE1=1` (`-DINST_STAGE1`, `main.c stage1()`); its bundle
@@ -154,7 +154,8 @@ ICOM 1.41's SD update), as for v17.
 ## Size rule (since 20261215v06)
 
 Since v0.5 range 2 holds the step-1 installer instead of package B ("Two-step install" above): the rule below applies to it
-(`size_rule` on the step-1 package); package B itself is bounded only by `STAGE2_MAX` (0x480000, `stage2_rule`).
+(`size_rule` on the step-1 package); package B itself is bounded only by `STAGE2_MAX` (0x580000 since 20261225, before 0x480000; `stage2_rule`) and by the full
+installer's IMG of 6 MiB (`main/installer/link.ld`; the image + the decoded sub-CPU part, `mkrelease.py check`).
 
 ICOM's updater was run (emulator T5b, v14 / v15 / v17) only with main_len 0x210000 / aux_off 0x100000 / aux_len 0x110000:
 range 1 = flash 0x000000-0x0FFFFF (bootloader region), range 2 = 0x100000-0x20FFFF (package B + FF), 33 blocks. So:
@@ -315,9 +316,11 @@ rule" below). From then on ICOM's own updater works again and accepts any offici
 1. **Package check** - `main/installer/policy.c pkg_check()`: bundle header CRC, 3..6 parts, version / model texts
    NUL-terminated, every part 16-aligned and **inside the bundle** (512 <= off, off + len <= bundle length, no 32-bit
    wrap), BOOTLDR / FWMAIN / SUBAPP once each, CRC-32 + SHA-256 of every part; then the firmware-main header (CRC-32 +
-   SHA-256 of its payload; firmware-main / sub-CPU parts stored compressed - `PKG_T_LZSS` since 20261215v06, `PKG_T_DEFL` since 20261218 - are first
-   decoded into the free RAM after the installer image by `policy.c pkg_part_get()`: "LZS1" header, 1 <= osz <= 4 MiB,
-   exactly osz bytes from exactly the whole stream), the bootloader image exactly as `blupdate` checks it (vectors, header, block-0 CRC, body
+   SHA-256 of its payload; firmware-main / sub-CPU parts stored compressed - `PKG_T_LZSS` since 20261215v06, `PKG_T_DEFL` since 20261218. The
+   sub-CPU part is decoded into the free RAM after the installer image by `policy.c pkg_part_get()` (1 <= osz <= 4 MiB). Firmware-main
+   (6.2 MB since the RADE V2 weights, osz up to its 15 MiB flash region) is **streamed** since 20261225: `policy.c fwm_stream_check()`
+   decodes it front to back through a 32 KiB window and checks the `.fwm` header, CRC-32 and SHA-256 on the way, no RAM copy; in
+   both cases exactly osz bytes from exactly the whole stream), the bootloader image exactly as `blupdate` checks it (vectors, header, block-0 CRC, body
    decompressed + CRC, empty state block, nothing at the ICOM tag position), the sub-CPU image as `subprog` checks it
    (boot hand-over marker, version text, CRC word). Nothing is written before all of it passed.
 2. **Radio check** - flash id 9D6018 and status register (QE set, no block protection); the ICOM model key in the
@@ -348,7 +351,9 @@ rule" below). From then on ICOM's own updater works again and accepts any offici
    the installer hands back to the bootloader menu ("previous bootloader was put back"). There is no reset while the
    region is incomplete. `\OPEN705\ALLOW_BL.TXT` is deleted after a successful write.
 6. **Firmware-main** - written over the installer itself (it runs from RAM): header block erased first, all other
-   blocks, header block last; the flash is then compared with the package and its SHA-256 checked.
+   blocks, header block last; the flash is then compared with the package and its SHA-256 checked. Since 20261225 the part is
+   decoded on the way (`policy.c pstream_*`, 64 KiB per flash block, `main.c fw_reader`); the compare decodes it once more and
+   compares every 64 KiB block with the flash (`fl_compare`), then the header block and the payload SHA-256.
 7. **Finish** - `confirm()` of this start (not after a bootloader change), `recovery.dat` retired to `recovery.done`,
    log closed, watchdog reset: the bootloader starts the product.
 

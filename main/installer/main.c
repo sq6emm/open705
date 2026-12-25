@@ -71,9 +71,11 @@ const char inst_notice[] =
 
 extern const uint8_t __bundle_start[], __image_end[];
 #define P ((const struct pkg_hdr *)__bundle_start)
-#define BLOLD  ((uint8_t *)0x20600000u)       /* the bootloader region as it was in flash before step 5 (1 MiB) */
 #define BLIMG  ((uint8_t *)0x20700000u)       /* the bootloader region image (1 MiB) */
-#define BLBODY ((uint8_t *)0x20800000u)       /* its body, decompressed (<= 1 MiB) */
+#define BLBODY ((uint8_t *)0x20800000u)       /* its body, decompressed (<= 1 MiB); the scratch of steps 1, 3 and 4 */
+/* the bootloader region as it was in flash before step 5 (1 MiB). Since 20261225 it shares the 1 MiB of BLBODY (whose content no step
+ * needs after step 4) so that the image may take 6 MiB (link.ld): the bundle carries the 4.9 MB deflated firmware-main. */
+#define BLOLD  BLBODY
 #define XIP ((const uint8_t *)XIP_BASE)
 
 uint32_t boot_r1;
@@ -266,11 +268,13 @@ static int part_find(uint32_t type)
     return -1;
 }
 static const uint8_t *part_data(int i) { return __bundle_start + P->part[i].off; }
-/* the firmware-main and sub-CPU parts as installed: in the bundle, or (PKG_T_LZSS / PKG_T_DEFL) decompressed into the free RAM after
- * the image (__image_end .. 0x20600000 = BLOLD; the bootloader copied only the image there) */
-#define FREE_END ((uint8_t *)0x20600000u)
+/* the sub-CPU part as installed: in the bundle, or (PKG_T_LZSS / PKG_T_DEFL) decompressed into the free RAM after the image
+ * (__image_end .. 0x20700000 = BLIMG; the bootloader copied only the image there). Firmware-main is never decompressed into RAM
+ * since 20261225 (6.2 MB): steps 1 and 6 stream it (policy.c pstream_*), only its 256-byte header is kept (fw_hdr). */
+#define FREE_END ((uint8_t *)0x20700000u)
 static void to_menu(const char *why) __attribute__((noreturn));
-static const uint8_t *fw_data, *sub_data;
+static const uint8_t *sub_data;
+static uint8_t fw_hdr[256] FULL_ONLY;
 static uint32_t fw_len, sub_len FULL_ONLY;
 static FULL_ONLY void part_get(int i, const uint8_t **data, uint32_t *len, uint8_t **free_at, const char *what)
 {
@@ -405,20 +409,6 @@ static void bl_rescue(const char *why)      /* a fault during the write: finish 
 }
 
 /* ------------------------------------------------------------------ step 1: the bundle */
-static FULL_ONLY const char *fwm_bad(const uint8_t *f, uint32_t flen)
-{
-    const struct fwm_hdr *h = (const struct fwm_hdr *)f;
-    uint8_t d[32]; sha256_t c;
-    if (flen < 256 || memcmp(h->magic, "O705FWM1", 8)) return "no O705FWM1 header";
-    if (crc32_upd(0, h, 252) != h->hcrc || h->hver != 1 || h->flags) return "header CRC / version";
-    if (h->len + 256u != flen || h->len > FWM_REGION_LEN - 256u) return "payload length";
-    if ((h->load & 3) || h->load < FWM_LOAD_LO || h->load >= FWM_LOAD_HI || h->len > FWM_LOAD_HI - h->load) return "load address";
-    if ((h->entry & 3) || h->entry < h->load || h->entry >= h->load + h->len) return "entry address";
-    if (crc32_upd(0, f + 256, h->len) != h->crc) return "payload CRC-32";
-    sha256_init(&c); sha256_update(&c, f + 256, h->len); sha256_final(&c, d);
-    if (memcmp(d, h->sha, 32)) return "payload SHA-256";
-    return 0;
-}
 struct blhdr { char magic[8]; uint32_t fmt, body_off, body_len, body_crc, load, body_csz; char version[32]; uint32_t hdr_crc; };
 static const char *bl_bad(const uint8_t *img)       /* main/bootloader/core/blupd.c image_bad(), the model key compared by the caller */
 {
@@ -473,16 +463,22 @@ static void check_bundle(void)
     if (i_bl < 0 || !(p->flags & PKG_F_STAGE1)) to_menu("package incomplete (not a step-1 bundle)");
 #else
     if (i_bl < 0 || i_fw < 0 || i_sub < 0 || (p->flags & PKG_F_STAGE1)) to_menu("package incomplete");
-    /* firmware-main and sub-CPU: decompressed into RAM when stored compressed (PKG_T_LZSS / PKG_T_DEFL) */
+    /* firmware-main: decoded front to back (no RAM copy, since 20261225): .fwm header, payload CRC-32 + SHA-256, the stream ends
+     * exactly (policy.c fwm_stream_check; BLBODY = its 64 KiB read buffer, filled with the bootloader body below) */
+    if ((bad = fwm_stream_check(__bundle_start, &P->part[i_fw], fw_hdr, BLBODY, 0x10000u))) {
+        log_printf("firmware-main part: %s", bad);
+        to_menu("firmware-main part invalid");
+    }
+    fw_len = ((const struct fwm_hdr *)fw_hdr)->len + 256u;
+    log_printf("firmware-main part: %s %u -> %u bytes, checked while decoding (no RAM copy)",
+               (P->part[i_fw].type & PKG_T_DEFL) ? "deflate" : (P->part[i_fw].type & PKG_T_LZSS) ? "LZSS" : "stored", P->part[i_fw].len, fw_len);
+    /* sub-CPU: decompressed into RAM when stored compressed (PKG_T_LZSS / PKG_T_DEFL) */
     {
         uint8_t *free_at = (uint8_t *)(((uint32_t)__image_end + 15u) & ~15u);
-        part_get(i_fw, &fw_data, &fw_len, &free_at, "firmware-main");
         part_get(i_sub, &sub_data, &sub_len, &free_at, "sub-CPU");
     }
-    /* firmware-main */
-    if ((bad = fwm_bad(fw_data, fw_len))) { log_printf("firmware-main part: %s", bad); to_menu("firmware-main part invalid"); }
     {
-        const struct fwm_hdr *fh = (const struct fwm_hdr *)fw_data;
+        const struct fwm_hdr *fh = (const struct fwm_hdr *)fw_hdr;
         char v[33]; memcpy(v, fh->version, 32); v[32] = 0;
         log_printf("firmware-main in the package: '%s', %u bytes", v, fh->len);
         if (!contains(v, p->version)) to_menu("firmware-main version differs from the package version");
@@ -918,11 +914,24 @@ static void do_bootloader(void)
 }
 
 /* ------------------------------------------------------------------ step 6: firmware-main */
+/* the firmware-main part decoded on the way (since 20261225: 6.2 MB, no RAM copy). fl_write / fl_compare read the image front to back,
+ * 64 KiB at a time (main/bootloader/core/flash.c): offset 0 starts the part again (a retry, the compare pass), any other offset must
+ * be where the stream is. */
+static int fw_reader(void *ctx, uint32_t off, uint8_t *buf, uint32_t n)
+{
+    uint32_t osz;
+    const char *bad;
+    (void)ctx;
+    if (off == 0 && (bad = pstream_open(__bundle_start, &P->part[i_fw], &osz))) { log_printf("firmware-main part: %s", bad); return -1; }
+    if (off != pstream_pos()) { log_printf("firmware-main part: read at %u, the stream is at %u", off, pstream_pos()); return -1; }
+    if ((bad = pstream_read(buf, n))) { log_printf("firmware-main part: %s", bad); return -1; }
+    return 0;
+}
 static void do_fwmain(void)
 {
-    const uint8_t *f = fw_data;
-    const struct fwm_hdr *h = (const struct fwm_hdr *)f;
-    uint32_t len = fw_len, nw = 0, ns = 0;
+    const struct fwm_hdr *h = (const struct fwm_hdr *)fw_hdr;
+    uint32_t len = fw_len, nw = 0, ns = 0, nd = 1;
+    const char *bad;
     uint8_t d[32];
     char v[33];
     int r = -1;
@@ -930,12 +939,21 @@ static void do_fwmain(void)
     step = "firmware-main";
     scr(C_WHITE, "6 firmware %s", v);
     scr(C_YELLOW, "  writing - keep power on");
-    log_printf("firmware-main: writing '%s' (%u bytes) over this installer: header block erased first, written last", v, len);
-    for (int t = 0; t < 3 && r; t++) r = fl_write(FWM_OFF, len, ram_reader, (void *)f, FL_HDR_LAST, &nw, &ns);
+    log_printf("firmware-main: writing '%s' (%u bytes, decoded on the way) over this installer: header block erased first, written last", v, len);
+    for (int t = 0; t < 3 && r; t++) {
+        r = fl_write(FWM_OFF, len, fw_reader, 0, FL_HDR_LAST, &nw, &ns);
+        if (!r && (bad = pstream_end())) { log_printf("firmware-main part: %s", bad); r = -1; }
+    }
     if (r) { log_printf("firmware-main: write FAILED: %s", fl_err); to_menu("firmware-main write failed (recovery.dat installs again)"); }
+    /* verify: every 64 KiB block of the flash against the part decoded once more, the header, the payload SHA-256 */
+    r = fl_compare(FWM_OFF, len, fw_reader, 0, &nd);
+    if (!r && (bad = pstream_end())) { log_printf("firmware-main part: %s", bad); r = -1; }
     fl_sha256(FWM_OFF + 256, h->len, d);
-    if (memcmp(XIP + FWM_OFF, f, len) || memcmp(d, h->sha, 32)) to_menu("firmware-main verify failed");
-    log_printf("firmware-main: %u blocks written, %u identical; flash = package, SHA-256 verified", nw, ns);
+    if (r || nd || memcmp(XIP + FWM_OFF, fw_hdr, 256) || memcmp(d, h->sha, 32)) {
+        log_printf("firmware-main: verify: compare %d, %u blocks differ", r, nd);
+        to_menu("firmware-main verify failed");
+    }
+    log_printf("firmware-main: %u blocks written, %u identical; flash = package (every block compared), SHA-256 verified", nw, ns);
     scr(C_GREEN, "  written and verified");
 }
 
@@ -1031,7 +1049,8 @@ static void sd_up(void)
  * \recovery.dat by itself (docs/BOOTLOADER.md "Boot flow") and package B's installer does the rest (sub-CPU, product firmware).
  * Nothing is erased before the file passed every check. Without a usable file this installer stays in flash and hands over to the
  * bootloader menu: "2 Install open705" (or the next power-on, which starts this installer again) continues once the file is there. */
-#define S2BUF ((uint8_t *)0x20180000u)      /* the step-2 file, STAGE2_MAX bytes (up to BLOLD 0x20600000, unused in step 1) */
+#define S2BUF ((uint8_t *)0x20180000u)      /* the step-2 file, STAGE2_MAX bytes, up to BLIMG 0x20700000 (BLIMG / BLBODY hold the checked bootloader part; 0x20600000 until 20261225) */
+_Static_assert(0x20180000u + STAGE2_MAX <= 0x20700000u, "S2BUF + STAGE2_MAX must end at BLIMG");
 static void vsn(char *o, int n, const char *fmt, ...) { va_list ap; va_start(ap, fmt); vsnprintf_(o, n, fmt, ap); va_end(ap); }
 static int s2_load(const char *path, uint32_t *len)    /* 0 = read, -1 = no such file, -2 = too large, -3 = read error */
 {

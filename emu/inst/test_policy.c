@@ -297,7 +297,7 @@ static void t_lzss(void)
       v = lz_bundle(&blen, s7, 5, 6); r = lz_get(v, blen, 64, out, &n); CHECK(r != 0, "trailing byte after the stream accepted"); free(v); }
     v = lz_bundle(&blen, s6, 3, 6); r = lz_get(v, blen, 64, out, &n); CHECK(r != 0, "truncated stream accepted"); free(v);
     v = lz_bundle(&blen, s6, 4, 0); CHECK(pkg_check(v, blen) != 0, "osz 0 passed pkg_check"); free(v);
-    v = lz_bundle(&blen, s6, 4, PKG_PART_MAX + 1); CHECK(pkg_check(v, blen) != 0, "osz > 4 MiB passed pkg_check"); free(v);
+    v = lz_bundle(&blen, s6, 4, PKG_FWM_MAX + 1); CHECK(pkg_check(v, blen) != 0, "FWMAIN osz > PKG_FWM_MAX (the firmware-main region) passed pkg_check"); free(v);
     v = lz_bundle(&blen, s6, 0, 6); CHECK(pkg_check(v, blen) != 0, "compressed part without a stream passed pkg_check"); free(v);
     /* the flag on a part that is never compressed, a wrong magic, and a duplicate through the flag */
     for (int i = 0; i < 4; i++) {
@@ -331,7 +331,7 @@ static void t_lzss_real(const uint8_t *b, uint32_t blen)
 {
     (void)blen;
     const struct pkg_hdr *h = (const struct pkg_hdr *)b;
-    uint32_t cap = PKG_PART_MAX; uint8_t *buf = malloc(cap);
+    uint32_t cap = PKG_FWM_MAX; uint8_t *buf = malloc(cap);              /* (one-shot decode as the reference; the installer streams FWMAIN) */
     int nlz = 0;
     for (uint32_t i = 0; i < h->nparts; i++) {
         const struct pkg_part *q = &h->part[i];
@@ -343,6 +343,13 @@ static void t_lzss_real(const uint8_t *b, uint32_t blen)
         if ((q->type & ~PKG_T_COMP) == PKG_FWMAIN) {                          /* fw/svc fwm header: CRC of 252 bytes, len, payload CRC */
             CHECK(len >= 256 && !memcmp(d, "O705FWM1", 8) && crc32_upd(0, d, 252) == rd32(d + 252), "real FWMAIN: header after decoding");
             CHECK(rd32(d + 56) + 256u == len && crc32_upd(0, d + 256, len - 256) == rd32(d + 60), "real FWMAIN: payload length + CRC-32 after decoding");
+            { uint8_t hdr[256], *sc = malloc(0x10000), *o = malloc(0x10000); const char *s = fwm_stream_check(b, q, hdr, sc, 0x10000); uint32_t osz, bad = 0;
+              CHECK(!s && !memcmp(hdr, d, 256), "real FWMAIN: streamed check (installer step 1): %s", s ? s : "header differs");
+              s = pstream_open(b, q, &osz);
+              for (uint32_t k = 0; !s && k < osz; k += 0x10000) { uint32_t n = osz - k < 0x10000 ? osz - k : 0x10000; if (!(s = pstream_read(o, n)) && memcmp(o, d + k, n)) bad++; }
+              if (!s) s = pstream_end();
+              CHECK(!s && osz == len && !bad, "real FWMAIN: streamed in 64 KiB blocks (installer step 6) = one-shot decode: %s, %u blocks differ", s ? s : "ok", bad);
+              free(sc); free(o); }
             printf("real bundle: FWMAIN %s %u -> %u bytes, header ok\n", q->type & PKG_T_DEFL ? "deflate" : "LZSS", q->len, len);
         } else if ((q->type & ~PKG_T_COMP) == PKG_BOOTLOADER) {             /* since 20261217v01: the region image without its trailing FF */
             CHECK(q->arg0 == 0x100000u && len > 0x500u && len <= 0x100000u && !memcmp(d + 0x400, "OPEN705B", 8) && !memcmp(d + 0x420, "bootloader ", 11),
@@ -760,6 +767,164 @@ static void t_stage1(void)
     free(f); free(full); free(s1);
 }
 
+/* ------------------------------------------------------------------ streamed parts (since 20261225: firmware-main is 6.2 MB with the
+ * RADE V2 weights, more than the installer's free RAM; it is checked and written to flash in 64 KiB pieces, policy.h pstream_*) */
+static const char *ps_all(const uint8_t *v, int part, uint8_t *out, uint32_t cap, uint32_t *n, uint32_t step)
+{
+    uint32_t osz = 0; const char *r = pstream_open(v, &((const struct pkg_hdr *)v)->part[part], &osz);
+    *n = 0;
+    if (r) return r;
+    if (osz > cap) return "test: osz larger than the test buffer";
+    for (uint32_t o = 0; o < osz; ) {
+        uint32_t k = osz - o < step ? osz - o : step;
+        if ((r = pstream_read(out + o, k))) return r;
+        o += k;
+        if (pstream_pos() != o) return "test: pstream_pos";
+    }
+    *n = osz;
+    return pstream_end();
+}
+static uint8_t *mk_fwm(uint32_t plen)                                    /* an O705FWM1 package: header + payload */
+{
+    uint8_t *f = malloc(256 + plen); struct fwm_hdr *h = (struct fwm_hdr *)f; sha256_t c;
+    memset(f, 0, 256);
+    for (uint32_t i = 0; i < plen; i++) f[256 + i] = (i & 0x10000) ? (uint8_t)rnd() : (uint8_t)(i >> 7);
+    memcpy(h->magic, "O705FWM1", 8); h->hver = 1; strcpy(h->version, "fw 20261225v47 0123456789ab");
+    h->load = h->entry = 0x20100000u; h->len = plen; h->crc = crc32_upd(0, f + 256, plen);
+    sha256_init(&c); sha256_update(&c, f + 256, plen); sha256_final(&c, h->sha);
+    h->hcrc = crc32_upd(0, f, 252);
+    return f;
+}
+static const char *fwm_df_check(const uint8_t *f, uint32_t flen, uint8_t hdr[256])    /* f deflated as the FWMAIN part */
+{
+    uint32_t plen, blen; uint8_t *p = df_part(f, flen, flen, &plen), *v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, p, plen);
+    uint8_t *scratch = malloc(0x10000);
+    const char *r = pkg_check(v, blen);
+    if (!r) r = fwm_stream_check(v, &((struct pkg_hdr *)v)->part[1], hdr, scratch, 0x10000);
+    free(scratch); free(v); free(p);
+    return r;
+}
+static void t_stream(void)
+{
+    enum { BIG = 6300000 };
+    uint8_t *d = malloc(BIG), *o = malloc(BIG), *p, *v, *c;
+    uint32_t plen, blen, n, clen;
+    const char *r;
+    /* a 6.3 MB deflated FWMAIN (over the old 4 MiB part limit): accepted, streamed in odd and in flash-block steps */
+    for (uint32_t i = 0; i < BIG; i++) d[i] = (i & 0x2000) ? (uint8_t)rnd() : (uint8_t)((i * 13) >> 5);
+    p = df_part(d, BIG, BIG, &plen); v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, p, plen);
+    r = pkg_check(v, blen); CHECK(!r, "6.3 MB deflated FWMAIN refused by pkg_check: %s", r ? r : "");
+    static const uint32_t steps[] = { 0x10000, 4093, 300000 };
+    for (unsigned s = 0; s < 3; s++) {
+        memset(o, 0, BIG);
+        r = ps_all(v, 1, o, BIG, &n, steps[s]);
+        CHECK(!r && n == BIG && !memcmp(o, d, BIG), "6.3 MB FWMAIN streamed in steps of %u: %s", steps[s], r ? r : "content differs");
+    }
+    { uint8_t *buf = malloc(16); const uint8_t *dd; uint32_t len;
+      CHECK(pkg_part_get(v, &((struct pkg_hdr *)v)->part[1], buf, 16, &dd, &len) != 0, "pkg_part_get decoded 6.3 MB into a 16-byte buffer"); free(buf); }
+    free(v); free(p);
+    /* small parts, every length 1..300, byte by byte and in 3-byte steps, stored (level 0) and Huffman blocks */
+    { int bad = 0;
+      static const int lv[] = { 0, 1, 9 };
+      for (uint32_t len = 1; len <= 300; len++)
+          for (unsigned a = 0; a < 3; a++) {
+              for (uint32_t i = 0; i < len; i++) d[i] = (uint8_t)(i % 5 == 0 ? rnd() : i);
+              c = zdeflate(d, len, lv[a], Z_DEFAULT_STRATEGY, 0, 0, &clen);
+              p = malloc(8 + clen); memcpy(p, PKG_DF_MAGIC, 4); memcpy(p + 4, &len, 4); memcpy(p + 8, c, clen); free(c);
+              v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, p, 8 + clen);
+              for (uint32_t step = 1; step <= 3; step += 2) if (ps_all(v, 1, o, BIG, &n, step) || n != len || memcmp(o, d, len)) bad++;
+              free(v); free(p);
+          }
+      CHECK(bad == 0, "small streamed parts: %d of 1800 wrong", bad); }
+    /* every strategy on 300 kB, streamed */
+    { static const int st[] = { Z_DEFAULT_STRATEGY, Z_FIXED, Z_HUFFMAN_ONLY, Z_RLE, Z_FILTERED };
+      for (uint32_t i = 0; i < 300000; i++) d[i] = (uint8_t)((i & 0x400) ? rnd() & 0x0F : (i * 13) >> 3);
+      for (unsigned s = 0; s < 5; s++) {
+          c = zdeflate(d, 300000, 6, st[s], 0, 0, &clen);
+          uint32_t osz = 300000; p = malloc(8 + clen); memcpy(p, PKG_DF_MAGIC, 4); memcpy(p + 4, &osz, 4); memcpy(p + 8, c, clen); free(c);
+          v = df_bundle(&blen, 2, PKG_SUBAPP | PKG_T_DEFL, p, 8 + clen);
+          r = ps_all(v, 2, o, BIG, &n, 777);
+          CHECK(!r && n == 300000 && !memcmp(o, d, 300000), "strategy %d streamed: %s", st[s], r ? r : "content differs");
+          free(v); free(p);
+      } }
+    /* the stream must end exactly as for inflate_dec: every cut fails, a trailing byte fails, osz + 1 / osz - 1 fail */
+    for (uint32_t i = 0; i < 4000; i++) d[i] = (uint8_t)((i * 31) ^ (i >> 5));
+    c = zdeflate(d, 4000, 9, Z_DEFAULT_STRATEGY, 0, 0, &clen);
+    { int bad = 0;
+      for (uint32_t k = 1; k < clen; k++) {
+          uint32_t osz = 4000; p = malloc(8 + k); memcpy(p, PKG_DF_MAGIC, 4); memcpy(p + 4, &osz, 4); memcpy(p + 8, c, k);
+          v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, p, 8 + k);
+          if (!ps_all(v, 1, o, BIG, &n, 0x10000)) bad++;
+          free(v); free(p);
+      }
+      CHECK(bad == 0, "streamed: %d truncated streams accepted", bad); }
+    { uint32_t osz = 4000; p = malloc(9 + clen); memcpy(p, PKG_DF_MAGIC, 4); memcpy(p + 4, &osz, 4); memcpy(p + 8, c, clen); p[8 + clen] = 0;
+      v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, p, 9 + clen); CHECK(ps_all(v, 1, o, BIG, &n, 0x10000) != 0, "streamed: trailing byte accepted"); free(v);
+      for (int dlt = -1; dlt <= 1; dlt += 2) {
+          osz = 4000 + dlt; memcpy(p + 4, &osz, 4);
+          v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, p, 8 + clen); CHECK(ps_all(v, 1, o, BIG, &n, 0x10000) != 0, "streamed: osz %u for 4000 bytes accepted", osz); free(v);
+      }
+      osz = 4000; memcpy(p + 4, &osz, 4);
+      v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, p, 8 + clen);
+      CHECK(!pstream_open(v, &((struct pkg_hdr *)v)->part[1], &n) && n == 4000 && pstream_read(o, 4001) != 0, "streamed: a read beyond osz accepted");
+      CHECK(pstream_read(o, 1) != 0 && pstream_end() != 0, "streamed: reads after an error must keep failing");
+      CHECK(!pstream_open(v, &((struct pkg_hdr *)v)->part[1], &n) && !pstream_read(o, 100) && pstream_end() != 0, "streamed: pstream_end before osz accepted");
+      CHECK(!pstream_open(v, &((struct pkg_hdr *)v)->part[1], &n) && !pstream_read(o, 4000) && !pstream_end() && !memcmp(o, d, 4000), "streamed: re-open restarts the part");
+      free(v); free(p); }
+    free(c);
+    /* a back reference before the start of the output */
+    { static const uint8_t dict[] = "0123456789abcdefghij0123456789abcdefghij";
+      c = zdeflate(dict, 30, 9, Z_DEFAULT_STRATEGY, dict, sizeof dict - 1, &clen);
+      uint32_t osz = 30; p = malloc(8 + clen); memcpy(p, PKG_DF_MAGIC, 4); memcpy(p + 4, &osz, 4); memcpy(p + 8, c, clen); free(c);
+      v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, p, 8 + clen);
+      CHECK(ps_all(v, 1, o, BIG, &n, 1) != 0, "streamed: distance beyond the output start accepted"); free(v); free(p); }
+    /* fuzz: mutated streams - never a write beyond the asked bytes, never a read beyond the part (ASan) */
+    { for (uint32_t i = 0; i < 20000; i++) d[i] = (uint8_t)((i & 0x100) ? rnd() & 3 : i >> 4);
+      c = zdeflate(d, 20000, 9, Z_DEFAULT_STRATEGY, 0, 0, &clen);
+      for (int it = 0; it < 3000; it++) {
+          uint32_t osz = 1 + rnd() % 22000; p = malloc(8 + clen); memcpy(p, PKG_DF_MAGIC, 4); memcpy(p + 4, &osz, 4); memcpy(p + 8, c, clen);
+          for (int k = 0, f = 1 + rnd() % 4; k < f; k++) p[8 + rnd() % clen] ^= (uint8_t)(1u << (rnd() % 8));
+          v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, p, 8 + clen);
+          uint8_t *ob = malloc(osz); ps_all(v, 1, ob, osz, &n, 1 + rnd() % 5000); free(ob);
+          free(v); free(p);
+      }
+      free(c); CHECK(1, "streamed fuzz ran"); }
+    /* a stored (uncompressed) part and an LZSS part stream too */
+    { uint32_t vl; uint8_t *w = make_bundle(&vl);
+      r = ps_all(w, 1, o, BIG, &n, 5); CHECK(!r && n == 48 && !memcmp(o, w + ((struct pkg_hdr *)w)->part[1].off, 48), "stored part streamed: %s", r ? r : "content differs"); free(w); }
+    { static const uint8_t s6[] = { 0x01, 'A', 0xEE, 0xF2 }, s2[] = { 0x03, 'A', 'B' }, s7[] = { 0x01, 'A', 0xEE, 0xF2, 0x00 };
+      v = lz_bundle(&blen, s6, 4, 6); r = ps_all(v, 1, o, BIG, &n, 1); CHECK(!r && n == 6 && !memcmp(o, "AAAAAA", 6), "LZSS part streamed: %s", r ? r : "content differs"); free(v);
+      v = lz_bundle(&blen, s6, 4, 4); r = ps_all(v, 1, o, BIG, &n, 3); CHECK(!r && n == 4, "LZSS: osz ending inside the last reference (as lzss_dec): %s", r ? r : ""); free(v);
+      v = lz_bundle(&blen, s2, 3, 1); CHECK(ps_all(v, 1, o, BIG, &n, 1) != 0, "LZSS streamed: an item left over accepted"); free(v);
+      v = lz_bundle(&blen, s7, 5, 6); CHECK(ps_all(v, 1, o, BIG, &n, 1) != 0, "LZSS streamed: trailing byte accepted"); free(v);
+      v = lz_bundle(&blen, s6, 3, 6); CHECK(ps_all(v, 1, o, BIG, &n, 1) != 0, "LZSS streamed: truncated stream accepted"); free(v); }
+    /* limits: FWMAIN up to the firmware-main flash region (PKG_FWM_MAX), every other part up to PKG_PART_MAX */
+    { uint32_t osz; uint8_t q[16] = "DFL1"; q[8] = 0x03; q[9] = 0x00;
+      osz = PKG_FWM_MAX; memcpy(q + 4, &osz, 4); v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, q, 10);
+      r = pkg_check(v, blen); CHECK(!r, "FWMAIN osz = PKG_FWM_MAX refused: %s", r ? r : ""); free(v);
+      osz = PKG_FWM_MAX + 1; memcpy(q + 4, &osz, 4); v = df_bundle(&blen, 1, PKG_FWMAIN | PKG_T_DEFL, q, 10); CHECK(pkg_check(v, blen) != 0, "FWMAIN osz > PKG_FWM_MAX accepted"); free(v);
+      osz = PKG_PART_MAX + 1; memcpy(q + 4, &osz, 4);
+      v = df_bundle(&blen, 2, PKG_SUBAPP | PKG_T_DEFL, q, 10); CHECK(pkg_check(v, blen) != 0, "SUBAPP osz > PKG_PART_MAX accepted"); free(v);
+      v = df_bundle(&blen, 0, PKG_BOOTLOADER | PKG_T_DEFL, q, 10); CHECK(pkg_check(v, blen) != 0, "BOOTLDR osz > PKG_PART_MAX accepted"); free(v);
+      osz = PKG_PART_MAX; memcpy(q + 4, &osz, 4);
+      v = df_bundle(&blen, 2, PKG_SUBAPP | PKG_T_DEFL, q, 10); CHECK(!pkg_check(v, blen), "SUBAPP osz = PKG_PART_MAX refused"); free(v); }
+    /* fwm_stream_check: the .fwm checks of the installer's step 1 without a RAM copy of the firmware */
+    { uint8_t hdr[256]; uint8_t *f = mk_fwm(6000000);
+      r = fwm_df_check(f, 6000256, hdr);
+      CHECK(!r && !memcmp(hdr, f, 256), "6 MB firmware-main streamed check: %s", r ? r : "header not returned");
+      f[256 + 5000000] ^= 1;  r = fwm_df_check(f, 6000256, hdr); CHECK(r != 0, "payload byte changed: accepted");
+      f[256 + 5000000] ^= 1;  ((struct fwm_hdr *)f)->hcrc ^= 1; r = fwm_df_check(f, 6000256, hdr); CHECK(r != 0, "header CRC changed: accepted");
+      ((struct fwm_hdr *)f)->hcrc ^= 1; r = fwm_df_check(f, 6000000, hdr); CHECK(r != 0, "payload shorter than the header length: accepted");
+      ((struct fwm_hdr *)f)->entry = 0x20100000u + 6000000u; ((struct fwm_hdr *)f)->hcrc = crc32_upd(0, f, 252);
+      r = fwm_df_check(f, 6000256, hdr); CHECK(r != 0, "entry outside the payload: accepted");
+      free(f);
+      f = mk_fwm(40); r = fwm_df_check(f, 296, hdr); CHECK(!r, "small firmware-main streamed check: %s", r ? r : "");
+      { uint32_t blen2; uint8_t *w = df_bundle(&blen2, 1, PKG_FWMAIN, f, 296), *scratch = malloc(0x10000);  /* stored as is */
+        r = pkg_check(w, blen2); if (!r) r = fwm_stream_check(w, &((struct pkg_hdr *)w)->part[1], hdr, scratch, 0x10000);
+        CHECK(!r, "stored firmware-main streamed check: %s", r ? r : ""); free(scratch); free(w); }
+      free(f); }
+    free(d); free(o);
+}
 int main(int argc, char **argv)
 {
     uint32_t slen; uint8_t *syn = make_bundle(&slen);
@@ -772,6 +937,7 @@ int main(int argc, char **argv)
     t_stage1();
     t_lzss();
     t_inflate();
+    t_stream();
     t_pkg_fuzz(syn, slen, 200000);
     { static const uint8_t s6[] = { 0x01, 'A', 0xEE, 0xF2 }; uint32_t ll; uint8_t *lz = lz_bundle(&ll, s6, 4, 6);
       t_pkg_fuzz(lz, ll, 50000); free(lz); }                              /* seed with a compressed FWMAIN part */

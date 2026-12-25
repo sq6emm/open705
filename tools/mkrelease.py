@@ -49,8 +49,10 @@ PKG_F_STAGE1 = 0x2                                            # main/installer/p
 PKG_FLAGS_KNOWN = PKG_F_BL_UPDATE | PKG_F_STAGE1
 # two-step install (since v0.5, docs/RELEASE_PACKAGES.md "Two-step install"): package A = bootloader + the small step-1 installer
 # (main/installer STAGE1=1); package B (the full installer) comes from the card and is read whole by the step-1 installer into RAM:
-STAGE2_MAX = 0x480000                                         # main/installer/policy.h STAGE2_MAX: the largest package B it reads
+STAGE2_MAX = 0x580000                                         # main/installer/policy.h STAGE2_MAX: the largest package B it reads (0x480000 until 20261225)
 PKG_T_LZSS, PKG_LZ_MAGIC, PKG_PART_MAX = 0x8000, b"LZS1", 0x400000   # main/installer/pkg.h: part stored LZSS-compressed
+PKG_FWM_MAX = 0xF00000                                        # main/installer/pkg.h: firmware-main (streamed by the installer since 20261225)
+INST_IMG_MAX = 0x600000                                       # main/installer/link.ld IMG (5 MiB until 20261225), sub-CPU part decoded after the image
 PKG_T_DEFL, PKG_DF_MAGIC = 0x4000, b"DFL1"                   # main/installer/pkg.h: part stored as raw deflate (since 20261218)
 PKG_T_COMP = PKG_T_LZSS | PKG_T_DEFL
 LZ_TYPES = (T_FWMAIN, T_SUBAPP, T_BOOTLOADER)                # the parts stored compressed (the installer decodes them; BOOTLDR since 20261217v01)
@@ -119,7 +121,7 @@ def lz_decode(s):
     """main/installer/policy.c pkg_part_get(): exactly osz bytes from exactly the whole stream, else ValueError"""
     if len(s) < 9 or s[:4] != PKG_LZ_MAGIC: raise ValueError("compressed part header")
     osz = struct.unpack_from("<I", s, 4)[0]
-    if not 0 < osz <= PKG_PART_MAX: raise ValueError("compressed part size")
+    if not 0 < osz <= PKG_FWM_MAX: raise ValueError("compressed part size")             # (per part type: parse_bundle)
     try: out, used = lzss_decompress(s[8:], osz)
     except IndexError: raise ValueError("compressed part: stream ends inside an item")
     if len(out) != osz or used != len(s) - 8: raise ValueError("compressed part does not decompress to its length")
@@ -139,7 +141,7 @@ def df_decode(s):
     end of the part (no byte left over), else ValueError"""
     if len(s) < 9 or s[:4] != PKG_DF_MAGIC: raise ValueError("compressed part header")
     osz = struct.unpack_from("<I", s, 4)[0]
-    if not 0 < osz <= PKG_PART_MAX: raise ValueError("compressed part size")
+    if not 0 < osz <= PKG_FWM_MAX: raise ValueError("compressed part size")             # (per part type: parse_bundle)
     d = zlib.decompressobj(-15)
     try: out = d.decompress(s[8:], osz + 1)
     except zlib.error as e: raise ValueError("compressed part: %s" % e)
@@ -165,11 +167,12 @@ def parse_bundle(b):
     for i in range(n):
         o = 128 + 64 * i
         name = b[o:o + 8].rstrip(b"\0").decode(errors="replace"); typ, ver, off, ln, c = struct.unpack_from("<HHIII", b, o + 8)
-        if off < PKG_HDR_LEN or off % 16 or not 0 < ln <= 0x400000 or off + ln > len(b): raise ValueError("part table damaged (%s)" % name)
+        lim = PKG_FWM_MAX if typ & ~PKG_T_COMP == T_FWMAIN else PKG_PART_MAX   # = policy.c pkg_check (firmware-main: its flash region)
+        if off < PKG_HDR_LEN or off % 16 or not 0 < ln <= lim or off + ln > len(b): raise ValueError("part table damaged (%s)" % name)
         if typ & PKG_T_COMP == PKG_T_COMP: raise ValueError("part %s with two compression flags" % name)
         comp = "deflate" if typ & PKG_T_DEFL else "lzss" if typ & PKG_T_LZSS else None; typ &= ~PKG_T_COMP
         if comp and (typ not in LZ_TYPES or ln < 9 or b[off:off + 4] != (PKG_DF_MAGIC if comp == "deflate" else PKG_LZ_MAGIC)
-                     or not 0 < struct.unpack_from("<I", b, off + 4)[0] <= PKG_PART_MAX):
+                     or not 0 < struct.unpack_from("<I", b, off + 4)[0] <= lim):
             raise ValueError("compressed part %s damaged" % name)
         if typ in d["parts"] and 1 <= typ <= 4: raise ValueError("part type %d twice" % typ)
         stored = b[off:off + ln]
@@ -423,7 +426,9 @@ def cmd_check(a_path, b_path, ref_path=None, allow_bl_update=False):
     assert b is not None, "B: no bundle in the installer"
     assert not b["stage1"], "B: carries the step-1 bundle"
     bundle_rules(b, allow_bl_update)
-    assert fb["load"] == 0x20100000 and fb["entry"] == 0x20100000 and fb["length"] <= 0x500000, "B: load / size (installer IMG 5 MiB)"
+    assert fb["load"] == 0x20100000 and fb["entry"] == 0x20100000, "B: load / entry"
+    # the image + the sub-CPU part decoded after it (main.c FREE_END = BLIMG); firmware-main is streamed (never in RAM since 20261225)
+    assert fb["length"] + 16 + len(b["parts"][T_SUBAPP]["data"]) <= INST_IMG_MAX, "B: installer image %d bytes + sub-CPU part > the IMG %#x (main/installer/link.ld)" % (fb["length"], INST_IMG_MAX)
     assert len(pb) <= STAGE2_MAX, "B: %d bytes > the step-1 installer's STAGE2_MAX %#x" % (len(pb), STAGE2_MAX)
     assert b["version"] in fb["version"], "B: header version text"
     fw = b["parts"][T_FWMAIN]["data"]; fwmpack.check(fw)
