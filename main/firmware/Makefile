@@ -39,6 +39,8 @@ RT    += rtcore/accel.c
 RT    += rtcore/spot.c rtcore/rbn.c rtcore/tone.c          # (20261219: rbn.c the RBN telnet port of the CW skimmer, docs/RBN.md)
 # 20261224: the online update from GitHub Releases over the WLAN station (TLS by the CC3120, pinned roots ota_ca.inc; docs/OTA.md)
 RT    += rtcore/ota.c
+# 20261225 (issue #8): the memory channels (RAM + \OPEN705\MEMORY.CSV, CHIRP columns; CI-V 08 / 09 / 0A / 0B / 1A 00)
+RT    += rtcore/memch.c
 # 20261218: the pictures of the image decoders (SSTV, WEFAX) to the SD card (O705_MSG_IMG_SAVE)
 RT    += rtcore/imgsave.c
 # 20261219: the module manager (docs/MODULES.md): loadable modules from the module directory in the flash (main/modules)
