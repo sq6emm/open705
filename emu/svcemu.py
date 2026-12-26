@@ -747,7 +747,18 @@ class Machine:
         try: back = self.mem(pc - 20, 20)
         except Exception: return
         hw = lambda a: back[a - (pc - 20)] | back[a - (pc - 20) + 1] << 8
-        for p in range(pc - 2, pc - 19, -2):
+        # 20261226: an IT can only be in the PC's own function: a literal pool word just before the function start can read as one (Thumb functions carry bit 0 in syms: masked)
+        # (v61: spot.c's pool word 2027bfca = "it gt" 4 bytes before p_sock_drop; a chunk stopped after its push, the IT state was set and
+        # the next ldr r4 was skipped as a false condition -> dabt at 2014934c in fw-ui / fw-input / fw-state). Symbols bound the search.
+        syms = getattr(self, "syms", None)
+        if syms and getattr(self, "_fn_starts_n", -1) != len(syms):
+            import bisect as _b
+            self._fn_starts = sorted(set(v & ~1 for v in syms.values())); self._fn_starts_n = len(syms); self._bisect = _b.bisect_right
+        lo = pc - 18
+        if syms:
+            i = self._bisect(self._fn_starts, pc) - 1
+            if i >= 0 and pc - self._fn_starts[i] < 0x10000: lo = max(lo, self._fn_starts[i])
+        for p in range(pc - 2, lo - 1, -2):
             h = hw(p)
             if (h & 0xFF00) != 0xBF00 or not h & 0xF: continue
             if (hw(p - 2) >> 11) in (0x1D, 0x1E, 0x1F): continue     # (the second half of a 32-bit instruction, e.g. b.w ... bfed: not an IT - boot-audio)
