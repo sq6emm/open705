@@ -41,10 +41,10 @@ static const struct { uint16_t lo, hi; } mk_win[MKC_N] = {
     { 0, 0 },
     { 312, 397 },                       /* UP (stock reader) */
     { 509, 597 },                       /* DN (stock reader) */
-    { 0, 0 },                           /* A: to be measured on the owner's HM-243 */
-    { 0, 0 },                           /* B: to be measured */
+    { 159, 249 },                       /* A: 204 on the owner's HM-243 (20261226, `mic`), +-45 as UP / DN */
+    { 48, 138 },                        /* B: 93 on the owner's HM-243 (20261226) */
 };
-uint32_t mk_lvl_a = (0 + 0) / 2, mk_lvl_b = (0 + 0) / 2;      /* the middles of the A / B windows (tests; 0 = not known) */
+uint32_t mk_lvl_a = (159 + 249) / 2, mk_lvl_b = (48 + 138) / 2;     /* the middles of the A / B windows (tests; 0 = not known) */
 uint32_t mk_events, mk_drops, mk_tx_test, mk_steps;   /* (mk_steps: UP / DN steps sent, PRESS + the HOLDs' rsv) */                   /* (mk_tx_test: the tests' stand-in for a keyed transmitter) */
 
 static struct {
