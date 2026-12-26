@@ -763,10 +763,11 @@ class Machine:
             if (h & 0xFF00) != 0xBF00 or not h & 0xF: continue
             if (hw(p - 2) >> 11) in (0x1D, 0x1E, 0x1F): continue     # (the second half of a 32-bit instruction, e.g. b.w ... bfed: not an IT - boot-audio)
             it = h & 0xFF; n = 4 - ((h & 0xF) & -(h & 0xF)).bit_length() + 1      # block length: 4 - trailing zeros of the mask
-            a, k = p + 2, 0
+            a, k, prologue = p + 2, 0, False
             while a < pc and k < n:
+                if (hw(a) & 0xFE00) == 0xB400 or hw(a) == 0xE92D: prologue = True    # push / push.w: a function's entry, never in an IT block
                 a += 4 if (hw(a) >> 11) in (0x1D, 0x1E, 0x1F) else 2; k += 1
-            if a != pc or k >= n or k == 0: continue
+            if a != pc or k >= n or k == 0 or prologue: continue     # (20261226 v03: pool word before rad_ui_start, rigs without fw.sym)
             for _ in range(k): it = 0 if (it & 7) == 0 else (it & 0xE0) | ((it << 1) & 0x1F)
             if it: uc.reg_write(UC_ARM_REG_CPSR, cpsr | (it & 3) << 25 | (it >> 2) << 10)
             return

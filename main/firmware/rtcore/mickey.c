@@ -1,7 +1,8 @@
 /* open705 product firmware - the HM-243 microphone keys [A] [B] [UP] [DN] (20261225, owner: "add the A, B, UP and DOWN keys").
  * The keys are a resistor ladder on MUDL = AN6 (P1_14; SM p18 "Key input signal from HM-243", p77 MUDL; docs/HW_INVENTORY.md): one
  * level per key, the open line near full scale. Sampled by the 1 kHz interrupt every MK_PERIOD ms (cw.c mickey_irq, after the KEY
- * jack); the main loop takes the last sample with its time (mickey_an6) and decides here, by the samples' times.
+ * jack) into a ring of 64 (cw.c); the main loop takes EVERY new sample with its time (mickey_an6_get) and decides here, by the
+ * samples' times (20261226: a slow main-loop pass no longer loses a short press).
  *   - A level held MK_DEB ms in one key's window = PRESS (EV_KEY O705_KEY_MICUP / MICDN / MICA / MICB), any other class held MK_DEB
  *     ms = RELEASE of the key (and PRESS of the next one if it is a key's window).
  *   - UP / DN held: HOLD after MK_REP0 ms, then every 20 ms (micud=1 fast, 50 steps/s, default) or 40 ms (micud=0 slow, 25 steps/s);
@@ -17,7 +18,8 @@
 #include "tx.h"
 
 void mickey_an6_start(void);            /* cw.c: AN6 sampled in the 1 kHz interrupt every 5 ms */
-int mickey_an6(uint32_t *n, uint32_t *t);
+uint32_t mickey_an6_n(void);
+int mickey_an6_get(uint32_t k, uint32_t *t);
 int eepcfg_get(struct o705_setting *s);
 extern uint8_t tx_dbg_mic;              /* tx.c: bit 0 = mic PTT pressed, bit 1 = the line was seen released (the PTT counts) */
 
@@ -102,13 +104,21 @@ static void plateau(uint32_t now, int v)
     }
     if (K.np < MK_NPLAT) { K.plat[K.np].v = K.plat[K.np].lo = K.plat[K.np].hi = (uint16_t)v; K.plat[K.np].n = 1; K.plat[K.np].cls = (uint8_t)classify(v); K.np++; }
 }
-void mickey_poll(void)
+static void step(uint32_t now, int v);
+void mickey_poll(void)                  /* main loop: every sample the interrupt took since the last pass, in order */
 {
-    uint32_t now = ms_now();
-    int v, c;
+    uint32_t n, k, t;
+    int v;
     if (!K.loaded) { load(); mickey_an6_start(); }
-    { uint32_t n; v = mickey_an6(&n, &now); if (n == K.t_s) return; K.t_s = n; }   /* (a new sample of the interrupt, every MK_PERIOD ms; now = its time,
-                                                                                     * so a slow main-loop pass does not shift a press, a release or the repeats) */
+    n = mickey_an6_n();
+    if (n == K.t_s) return;
+    k = n - K.t_s > 64u ? n - 63u : K.t_s + 1u;     /* (more than the ring holds: the oldest are gone) */
+    for (; k != n + 1u; k++) if ((v = mickey_an6_get(k, &t)) != -2) step(t, v);
+    K.t_s = n;
+}
+static void step(uint32_t now, int v)
+{
+    int c;
     if (v < 0) return;
     K.raw = v;
     plateau(now, v);

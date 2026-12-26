@@ -11,6 +11,8 @@
  *   micbtfm); the row is named after the current one (rad_mic_label, the RT-core's txmicslot) and txmicgain sets it.
  * v19: the "630 m TX" item (25 % cap) is gone: TX at any frequency, outside the standard bands only a warning (radio.c).
  * v20: Receiver > TX bandwidth (ssbbw, stored; 2.1 / 2.4 kHz, default 2.4: sent to the RT-core as txbw = the IF-DSP 23U SSB low pass, 7E 06).
+ * 20261225 (GitHub issue 12): Receiver > CESSB (cessb, stored; off by default, can be switched on) and CESSB level (cessblvl, stored; 1..12 dB,
+ *   default 6) right after TX bandwidth: sent to the RT-core as txcessb / txcessbl = the IF-DSP 27E Controlled Envelope SSB, 7E 0E (voice USB / LSB).
  * v21: the Equalizer group (11th tile): TX EQ on/off + low 200 Hz / mid 1 kHz / high 2 kHz, RX EQ on/off + low 200 Hz / mid 1 kHz / high
  * 2.5 kHz (-10..+10 dB, 1 dB steps; default off, 0 dB), Mic noise gate (default on). Stored as eqtx / eqtxl / eqtxm / eqtxh / eqrx /
  * eqrxl / eqrxm / eqrxh / micgate; sent to the RT-core as txeq / rxeq "on,L,M,H" and txgate (IF-DSP 23W 7E 08 / 7E 09 / 7E 07).
@@ -61,7 +63,7 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
-       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_CIVADDR, I_CIVTRV, I_CIVECHO, I_CIVDGPUSH, I_BTECHO, I_CIVXVRF, I_APRS0, I_APRS_END = I_APRS0 + 32, I_OTA, I_OTACHK, I_OTAREL, I_OTAVAR, I_OTAGET, I_OTASTAT, I_FMR, I_FM0, I_FM_END = I_FM0 + 24, I_RECG, I_REC, I_RECSTAT, I_RECTX, I_RECSPLIT, I_RECLIST, I_RECSTOP, I_RECF0, I_RECF_END = I_RECF0 + 12, I_MICUD, I_MICA, I_MICB, I_NITEMS };   /* (20261225: FM / repeater / memories, fmrep.c) */   /* (20261224: the online update) */   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_CIVADDR, I_CIVTRV, I_CIVECHO, I_CIVDGPUSH, I_BTECHO, I_CIVXVRF, I_APRS0, I_APRS_END = I_APRS0 + 32, I_OTA, I_OTACHK, I_OTAREL, I_OTAVAR, I_OTAGET, I_OTASTAT, I_FMR, I_FM0, I_FM_END = I_FM0 + 24, I_RECG, I_REC, I_RECSTAT, I_RECTX, I_RECSPLIT, I_RECLIST, I_RECSTOP, I_RECF0, I_RECF_END = I_RECF0 + 12, I_MICUD, I_MICA, I_MICB, I_CESSB, I_CESSBL, I_NITEMS };   /* (20261225: HM-243 keys; issue 12: CESSB, CESSB level) */   /* (20261225: FM / repeater / memories, fmrep.c) */   /* (20261224: the online update) */   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
 #define NET_ID(id) (((id) >= I_CIVADDR && (id) <= I_CIVXVRF) || ((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXREG))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
@@ -98,7 +100,7 @@ static void build(void)
     add(G_RX, K_ENUM, I_FMTM, "FM tone mode", "fmtmode"); add(G_RX, K_ENUM, I_FMTONE, "FM tone", "fmtone");   /* 20261218: FM TONE / TSQL / DTCS (pmr.c); 20261219 (coordinator): in Receiver, no 17th MENU group */
     add(G_RX, K_ENUM, I_FMDCS, "DTCS code", "fmdcs"); add(G_RX, K_ENUM, I_FMDCSP, "DTCS polarity", "fmdcsp");             /* 20261218: the RT-core's txpmr (RAM) - stored here; off = PMR446 blocked (docs/PMR.md) */
     for (int k = 0; k < fmr_m_n() && k < I_FM_END - I_FM0; k++) add(G_FMR, fmr_m_kind(k), I_FM0 + k, fmr_m_name(k), 0);
-    add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, rad_mic_label, 0);   /* (20261219v15: named after the RT-core's current slot, stored there) */ add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */
+    add(G_RX, K_INT, I_TXPWR, "RF power", "txpower"); add(G_RX, K_INT, I_MICG, rad_mic_label, 0);   /* (20261219v15: named after the RT-core's current slot, stored there) */ add(G_RX, K_ENUM, I_TXBW, "TX bandwidth", "ssbbw");   /* (v15: Mic gain; v20: SSB TX 2.1 / 2.4 kHz) */ add(G_RX, K_BOOL, I_CESSB, "CESSB", "cessb"); add(G_RX, K_INT, I_CESSBL, "CESSB level", "cessblvl");   /* 20261225 (issue 12): CESSB on / off (default off) and its level 1..12 dB (IF-DSP 27E 7E 0E; voice USB / LSB only) */
     add(G_RX, K_ENUM, I_TXTMO, "TX time-out", 0);
     add(G_RX, K_BOOL, I_TXAIR, "Airband TX", 0);                  /* 20261218v29 (owner): the RT-core's stored txair - 108..137 MHz transmit unlocked (default locked) */
     add(G_RX, K_ENUM, I_TXREG, "Band plan", 0);                   /* 20261222v93 (owner): the RT-core's stored region - which amateur bands the out-of-band TX warning uses (IARU R1 default, R2, R3, Japan - the default on a J radio) */
@@ -638,6 +640,7 @@ static void int_info(int id, int *lo, int *hi, int *digits)        /* digits > 0
     case I_CWPITCH: *lo = 300; *hi = 900; break;
     case I_CWLVL: *lo = 0; *hi = 100; break;
     case I_TXPWR: case I_MICG: *lo = 0; *hi = 100; break;
+    case I_CESSBL: *lo = 1; *hi = 12; break;                        /* 20261225 (issue 12): dB */
     case I_SPLITOFS: *lo = -9999; *hi = 9999; break;                /* 20261218: kHz (stock -9.999..+9.999 MHz) */
     case I_RITHZ: *lo = -9999; *hi = 9999; break;                   /* Hz */
     case I_CWBKIN: *lo = 0; *hi = 100; break;
@@ -735,6 +738,8 @@ static int get(int id)
     case I_RITHZ: return rad_rit_hz;
     case I_MICG: return rad_mic_gain;
     case I_TXBW: return rad_tx_bw == 2100 ? 0 : 1;
+    case I_CESSB: return rad_cessb;                                 /* 20261225 (issue 12) */
+    case I_CESSBL: return rad_cessb_lvl;
     case I_TXTMO: return idx_of(v_tmo, N(v_tmo), rad_tx_tmo);
     case I_CWBKIN: return rad_bkin;
     case I_EQTXON: case I_EQRXON: return rad_eq_on[EQ_K(id)];      /* v21 */
@@ -875,6 +880,8 @@ static void put(int id, int v)
     case I_RITHZ: rad_shift_set(v); break;
     case I_MICG: rad_tx_micgain(v); break;
     case I_TXBW: rad_tx_ssbbw(v ? 2400 : 2100); break;
+    case I_CESSB: rad_tx_cessb(v != 0, rad_cessb_lvl); break;      /* 20261225 (issue 12) */
+    case I_CESSBL: rad_tx_cessb(rad_cessb, v); break;
     case I_TXTMO: rad_tx_timeout(v_tmo[v % N(v_tmo)]); break;
     case I_CWBKIN: rad_bkin = v; break;
     case I_EQTXON: case I_EQRXON: rad_eq_on[EQ_K(id)] = v != 0; rad_eq_send(EQ_K(id)); break;     /* v21 */
@@ -975,6 +982,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_SPLIT: snprintf_(o, cap, "%s", v ? "ON (TX on the other VFO)" : "off"); return;
     case I_TXTMO: snprintf_(o, cap, "%d s", v_tmo[v % N(v_tmo)]); return;
     case I_TXBW: snprintf_(o, cap, "%s", v ? "2.4 kHz (SSB)" : "2.1 kHz (SSB)"); return;
+    case I_CESSBL: snprintf_(o, cap, "%d dB", v); return;          /* 20261225 (issue 12) */
     case I_CWBKIN: if (v) snprintf_(o, cap, "%d ms", 10 * v); else snprintf_(o, cap, "off (PTT only)"); return;
     case I_EQTXL: case I_EQTXM: case I_EQTXH: case I_EQRXL: case I_EQRXM: case I_EQRXH: snprintf_(o, cap, "%s%d dB", v > 0 ? "+" : "", v); return;   /* v21 */
     case I_WLSEC: snprintf_(o, cap, "%s", v == 0 ? "open" : v == 1 ? "WEP" : "WPA / WPA2"); return;
@@ -1649,7 +1657,7 @@ int set_xvtr_parse(int n, const char *v)    /* 20261218v30: "v2,name,if,rf,loerr
  * for each with SETTINGS_GET. In this build the store is RAM only (EEP_WRITE_ENABLE=0): the values last until power-off. */
 static const char *const managed[] = { "bl", "theme", "home", "aa", "bootmute", "af", "mute", "aflimit", "agc", "step", "mstep", "dialdiv",
                                        "scope3d", "scopeauto", "wfmap", "range", "wfspeed", "speed3d", "scopeacc", "smooth", "meterstyle", "meterdyn", "pep",
-                                       "smeterdbm", "widespan", "rows3d", "depth3d", "amp3d", "xvtr1", "xvtr2", "xvtr3", "xvtr4", "cwprac", "cwmode", "cwwpm", "cwweight", "cwratio", "cwrev", "cwpitch", "cwlevel", "txpower", "cwbkin", "ssbbw",
+                                       "smeterdbm", "widespan", "rows3d", "depth3d", "amp3d", "xvtr1", "xvtr2", "xvtr3", "xvtr4", "cwprac", "cwmode", "cwwpm", "cwweight", "cwratio", "cwrev", "cwpitch", "cwlevel", "txpower", "cwbkin", "ssbbw", "cessb", "cessblvl",
                                        "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh", "micgate", "splitofs", "pmrtx", "fmtmode", "fmtone", "fmdcs", "fmdcsp", "apo", "bltimer", "meterpeak", "micud", "mica", "micb" };   /* (20261222v96: meterpeak) */   /* (20261218: PMR446 TX, FM tones; 20261222v94: auto power off, backlight timer) */   /* (v21: the Equalizer group; 20261218: splitofs) */
 static const char *const eq_keys[8] = { "eqtx", "eqtxl", "eqtxm", "eqtxh", "eqrx", "eqrxl", "eqrxm", "eqrxh" };   /* v21: k = 4 x rx + 0 on / 1..3 band */
 static int eq_key(const char *k) { for (int i = 0; i < 8; i++) if (streq(k, eq_keys[i])) return i; return -1; }
@@ -1678,7 +1686,7 @@ static int line_of(int m, char *o, int cap)                         /* "key=valu
               : streq(k, "wfspeed") ? rad_wf_speed : streq(k, "speed3d") ? rad_3d_speed : streq(k, "smooth") ? rad_scope_smooth : streq(k, "pep") ? rad_pep
               : streq(k, "smeterdbm") ? rad_dbm : streq(k, "widespan") ? rad_widespan : streq(k, "rows3d") ? rad_3d_rows : streq(k, "depth3d") ? rad_3d_depth : streq(k, "amp3d") ? rad_3d_amp : streq(k, "cwprac") ? app_cwset.practice : streq(k, "cwmode") ? app_cwset.mode : streq(k, "cwwpm") ? app_cwset.wpm
               : streq(k, "cwweight") ? app_cwset.weight : streq(k, "cwratio") ? app_cwset.ratio : streq(k, "cwrev") ? app_cwset.reverse
-              : streq(k, "cwpitch") ? app_cwset.pitch : streq(k, "cwlevel") ? app_cwset.level : streq(k, "txpower") ? rad_tx_pct : streq(k, "cwbkin") ? rad_bkin : streq(k, "ssbbw") ? rad_tx_bw
+              : streq(k, "cwpitch") ? app_cwset.pitch : streq(k, "cwlevel") ? app_cwset.level : streq(k, "txpower") ? rad_tx_pct : streq(k, "cwbkin") ? rad_bkin : streq(k, "ssbbw") ? rad_tx_bw : streq(k, "cessb") ? rad_cessb : streq(k, "cessblvl") ? rad_cessb_lvl
               : streq(k, "splitofs") ? rad_qsplit_khz : streq(k, "pmrtx") ? rad_txpmr : streq(k, "apo") ? idle_apo_min : streq(k, "bltimer") ? idle_bl_s : streq(k, "meterpeak") ? am_peak_on : streq(k, "micud") ? rad_micud : streq(k, "mica") ? rad_mica : streq(k, "micb") ? rad_micb :*rad_cfg_int(k);
         return snprintf_(o, cap, "%s=%d", k, v);
     }
@@ -1795,6 +1803,8 @@ void set_load_key(const char *kv)           /* "key=value" (EV_SETTING); "key=" 
     else if (streq(k, "cwbkin") && num(v, 0, 100, &x)) rad_bkin = x;
     /* (micgain, v15..20261219v14: no longer the application's - the RT-core reads it once as the default of its MIC gain slots) */
     else if (streq(k, "ssbbw") && num(v, 2100, 2400, &x)) rad_tx_ssbbw(x);     /* v20: 2100 | 2400 */
+    else if (streq(k, "cessb") && num(v, 0, 1, &x)) rad_tx_cessb(x, rad_cessb_lvl);        /* 20261225 (issue 12): CESSB 0 | 1 */
+    else if (streq(k, "cessblvl") && num(v, 1, 12, &x)) rad_tx_cessb(rad_cessb, x);      /* its level, dB */
     else if (eq_key(k) >= 0 && num(v, eq_key(k) % 4 ? -10 : 0, eq_key(k) % 4 ? 10 : 1, &x)) {   /* v21: eqtx / eqrx 0|1, the bands -10..+10 */
         int e = eq_key(k);
         if (e % 4) rad_eq[e / 4][e % 4 - 1] = x; else rad_eq_on[e / 4] = x;

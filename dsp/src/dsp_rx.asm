@@ -1538,3 +1538,4 @@ rc_st:
 .include "tone.inc"
 .include "scope.inc"
 .include "apath.inc"            # (27A) the CPU audio paths 7E 0C / 7E 0D
+.include "cessb.inc"            # (27E) CESSB 7E 0E (GitHub issue 12)

@@ -65,6 +65,12 @@
  *    6C goes to the IF-DSP again and its frames (23Y: the transmit output while keyed, frame flag bit 3, the same bin axis: USB right of
  *    the carrier = the dial) are forwarded to the scope ring as in receive (rx_scope_tx); closed again before the un-key words, then the
  *    receiver's scope is opened as before. CW / TUNE and the wide spans (FPGA-fed scope link): closed while transmitting as before.
+ * 20261225 (GitHub issue 12, IF-DSP 27E): CESSB (Controlled Envelope SSB) - every voice key-up sends 7E 0E mm dd after 7E 08 (mm bit 0 =
+ *    on, dd = level 1..12 dB, default off / 6 dB: settings txcessb / txcessbl, console `tx cessb on|off|<1..12>`, MENU > Receiver > CESSB /
+ *    CESSB level, stored by the application as "cessb" / "cessblvl"). Voice USB / LSB only: in AM / FM, the data modes (USB-D / LSB-D),
+ *    with the test tone or the CPU's transmit stream the word goes out with bit 0 clear. A change while keyed is sent at once (the IF-DSP
+ *    applies on / off from the next key, the level at once, slewed). `tx status` reads E7F (gain now), E80 (lowest since the key), E81
+ *    (80000000 | running << 9 | on << 8 | level) on demand (not in the keyed monitor batch).
  */
 #include "rt.h"
 #include "rails.h"
@@ -119,7 +125,7 @@ static const uint16_t thml_level[5] = { 0, 371, 531, 598, 1023 };
 uint8_t tx_mon_keyed;                       /* v05: 0 = no monitor batch while keyed (default; global: the tests turn it on) */
 static uint32_t dsp_ms = DSP_MS;            /* v05: the word-00 refresh period (50 .. 600 ms; < DSP_DEAD) */
 #define FPGA_T_CRC 0x9565D86Du              /* 20261219v07: FPGA OWN22AT (RDS + wide IQ + DV boot buffer); OWN19T de6d816b until 20261218v48; 20261218v33: FPGA OWN19T (OWN18T + RDS in WFM); OWN18T 1b367ea5 until v31 */
-#define DSP_T_CRC  0xC5641862u              /* 20261225 (issue 7): IF-DSP 27C (27A + the recorder, 7E 0C bit 1); 5891b3d8 (27A) until 20261224v02; 20261219v12: IF-DSP 27A (25W + apath.inc); 25W c6861a06 until 20261219v11; 20261219v07: IF-DSP 25W (25U + wide.inc + tone squelch); 25U 1f87abe6 until 20261218v48; 20261218v17: IF-DSP 25U (25S + the 0x18 codec board variant); 20261218v13: IF-DSP 25S (FM atan2 + 300 Hz high-pass; c07758f4 20261217v09) (25Q e6370b05 until 20261217v03, 25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
+#define DSP_T_CRC  0x8710A103u              /* 20261225 (issue 12): IF-DSP 27E (27C + CESSB, 7E 0E); c5641862 (27C) until 20261225v49; 20261225 (issue 7): IF-DSP 27C (27A + the recorder, 7E 0C bit 1); 5891b3d8 (27A) until 20261224v02; 20261219v12: IF-DSP 27A (25W + apath.inc); 25W c6861a06 until 20261219v11; 20261219v07: IF-DSP 25W (25U + wide.inc + tone squelch); 25U 1f87abe6 until 20261218v48; 20261218v17: IF-DSP 25U (25S + the 0x18 codec board variant); 20261218v13: IF-DSP 25S (FM atan2 + 300 Hz high-pass; c07758f4 20261217v09) (25Q e6370b05 until 20261217v03, 25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
 #define W_RX  0x00400902u
 #define W_TX2 0x00800902u
 #define W_TX3 0x00800912u
@@ -171,6 +177,8 @@ static unsigned att_dbg, att_last = 0xFFFFFFFFu;  /* v03: `tx att <0..30>` - deb
                                          * bit 1 mic-release mute (dsp/CONTRACT.md 7) */
 #define W7E_TXEQ  0x7E080000u           /* v21: IF-DSP 23W 7E 08 hh ll: TX EQ, bit 15 on, 14..10 low 200 Hz, 9..5 peak 1 kHz, 4..0 high 2 kHz (index = dB + 10) */
 #define W7E_BTG   0x7E0A0000u           /* 20261216v07: IF-DSP 25Q 7E 0A 00 gg: the BT MOD (headset mic) gain gg dB 0..30 (CONTRACT.md 7.1; rx.c sends it while a headset is on) */
+#define W7E_CESSB 0x7E0E0000u           /* 20261225 (issue 12): IF-DSP 27E 7E 0E mm dd: CESSB, mm bit 0 on, dd level 1..12 dB (dsp/CONTRACT.md 7.3; voice USB / LSB only) */
+#define CESSB_LVL_DEF 6u                /* 20261225 (issue 12): the default CESSB level (dB of drive over the 23U limiter target; the IF-DSP's own default) */
 #define GTHR_DEF  40u                   /* v21: gate threshold after the make-up gain (v02: -40 dBFS, was -50: radio v01 silent mic detector -45.4 dBFS = the gate stood open on hum) */
 #define TXLPF_HZ_MIN 1800000u           /* v19: below 1.8 MHz the radio has no low-pass for transmit (L1 = "1.9M (0.03~2 MHz)", SM p.95): a note */
 enum { KB_PTT = 0, KB_MIC = 1, KB_BKIN = 2, KB_EXT = 3, KB_BT = 4, KB_SEND = 5 };   /* (20261218v29: KB_SEND = the SEND jack input) */   /* (M4: KB_EXT = an external session, USB / WLAN; 20261216v05: KB_BT = the Bluetooth headset PTT) */   /* what keyed the transmission */
@@ -282,8 +290,9 @@ static struct {
     uint8_t bt_key;                         /* 20261216v05: the key being made is the headset PTT's (key_up: word 00 bits 5 + 2, word 01 bit 10 clear) */
     volatile uint8_t bt_keyed;              /* 20261216v05: keyed by the headset PTT (the interrupt: un-keyed at once when the headset link goes) */
     uint8_t btg_sent;                       /* 20261216v07: the 7E 0A gain sent with this headset key (0xFF none): a change while keyed goes at once */
+    uint8_t cessb, cessb_lvl;               /* 20261225 (issue 12): CESSB on (txcessb, default off) and its level in dB (txcessbl 1..12, default 6): 7E 0E with every voice key-up */
 } X = { .btg_sent = 0xFFu, .timeout_s = 180, .rx_hz = 7074000u, .rx_mode = O705_MODE_USB, .scope_rate = 0, .w_rx = W_RX, .w_tx2 = W_TX2, .w_tx3 = W_TX3, .micg = MICGAIN_DEF, .usbmod = 50,
-        .txbw = TXBW_DEF, .blank_ms = TXBLANK_DEF, .gate = 1, .gthr = GTHR_DEF, .blank_auto = 1 };
+        .txbw = TXBW_DEF, .blank_ms = TXBLANK_DEF, .gate = 1, .gthr = GTHR_DEF, .blank_auto = 1, .cessb_lvl = CESSB_LVL_DEF };
 static void tx_con_poll(void);
 /* 20261216v05: the Bluetooth headset PTT. BTPTT = IC1131 HRM1016 pin 6 PIO[6] with R1138 100 k to ground (SM p87), to the CPU ball A9 =
  * P5_6 (SM p85); high = pressed (stock FUN_20010a0c reads PPR5 bit 6 only while a headset is connected). Sampled every millisecond in the
@@ -856,6 +865,10 @@ extern uint32_t rx_refused_n;
 /* 20261218 (API 0.9 + 20261218, rtcore/txa.c): the transmit sample stream - while it is open a voice key-up takes the CPU's samples */
 int  txa_is_open(void); uint32_t txa_src_word(int fm); void txa_key(int on); int txa_done(void); void txa_pump(void); void txa_key_cap(void);
 static uint8_t txa_src;                     /* 1 = this key-up's source is the stream (7E 02 01 / 02): back to 7E 02 00 at the un-key */
+/* 20261225 (issue 12): 7E 0E mm dd, CESSB (IF-DSP 27E src/cessb.inc): mm bit 0 on, dd the level. Voice USB / LSB with the microphone only -
+ * never AM / FM, a data mode, the test tone or the CPU's transmit stream (the IF-DSP checks the same itself: dsp/CONTRACT.md 7.3) */
+static uint32_t w7e0e(void) { return W7E_CESSB | (X.cessb ? 0x100u : 0u) | X.cessb_lvl; }
+static uint32_t k7e0e(void) { return (X.code == 0x00 || X.code == 0x01) && !X.data && !X.tone && !X.tone_arm && !txa_src ? w7e0e() : w7e0e() & ~0x100u; }
 static int guard(uint32_t w)                /* the receive guard + exactly what a transmission needs, while it needs it */
 {
     if (X.hw != HW_IDLE && (w == 0x7E020100u || w == 0x7E020200u)) return txa_src;   /* (20261218) the stream source, only for its key-up */
@@ -869,6 +882,7 @@ static int guard(uint32_t w)                /* the receive guard + exactly what 
     if (X.hw != HW_IDLE && w == W7E_SRC) return 1;                /* v15: the transmit source = ICOM's mix (the DSP's default, sent explicitly) */
     if (X.hw != HW_IDLE && (w & 0xFFFF0000u) == W7E_BW) return 1; /* v20: 23U SSB low pass + mic blank (with every voice key-up, and a change while keyed) */
     if (X.hw != HW_IDLE && ((w & 0xFFFF0000u) == W7E_GATE || (w & 0xFFFF0000u) == W7E_TXEQ)) return 1;   /* v21: 23W mic gate / release mute, TX EQ */
+    if (X.hw != HW_IDLE && (w & 0xFFFF0000u) == W7E_CESSB) return 1;  /* 20261225 (issue 12): 27E CESSB (with every voice key-up, and a change while keyed) */
     if (w == W7E_TONE || w == W7E_TWO) return X.voice && !X.unkeying && (X.hw == HW_KEYED || (X.hw == HW_SETUP && X.tone_arm));   /* v16: the internal 1 kHz test
                                                                     * tone only while keyed in a voice mode; v17: or as the key-up's source (`tx key <s> tone`) */
     return rx_allowed(w);
@@ -1178,7 +1192,7 @@ static int ready(char *why, int cap)        /* the checks before arming and befo
     if (S.capblk) { snprintf_(why, cap, "TX blocked: transverter profile power limit 0"); return O705_TXR_BAND; }   /* 20261219: txcapx=block, every source */
     if (!rx_running() || !ifd_alive()) { snprintf_(why, cap, "the receiver is not running"); return O705_TXR_STATE; }
     { int pg = pmr_gate(vfo_tx_hz(), why, cap); if (pg) return pg; }          /* 20261218: PMR446 blocked unless txpmr=1 (pmr_gate above) */
-    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN22AT + 27C", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
+    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN22AT + 27E", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
     if (!hmi_sub_ok || sub_link_dead() || sub_fw_open != 1 || rx_sub_version() < SUB_OPEN_V2) {     /* 20261218v13: cached (rx.c) */ snprintf_(why, cap, "the sub-CPU is not the open firmware 2.00 or later"); return O705_TXR_SUBCPU; }
     caps = rx_caps_bits();
     if (caps >= 0 && !(caps & 2)) { snprintf_(why, cap, "the IF-DSP reports no transmit (7E 00 caps %04x)", (unsigned)caps); return O705_TXR_DSP; }
@@ -1288,6 +1302,7 @@ static int key_up_a(void)
         X.relmute = 0; X.relmute_said = 0; X.relmute_n = 0; X.relmute_lat = 0; X.relmute_log = 0; X.relmute_irq = 0;              /* (the count is per over: `tx status`, the un-key log) */
         if (X.voice && put(k7e07())) return key_fail(O705_TXR_DSP, "word 7E 07 (mic noise gate) was not taken by the IF-DSP link");          /* v21: 23W */
         if (X.voice && put(k7e08())) return key_fail(O705_TXR_DSP, "word 7E 08 (TX equalizer) was not taken by the IF-DSP link");            /* v21: 23W */
+        if (X.voice && put(k7e0e())) return key_fail(O705_TXR_DSP, "word 7E 0E (CESSB) was not taken by the IF-DSP link");                   /* 20261225 (issue 12): 27E */
         if (X.voice && X.bt_key && !X.data) {                       /* 20261216v07: keyed by the headset: its mic gain (the IF-DSP keeps it, sent again in case it restarted) */
             if (put(W7E_BTG | rx_bt_mic_db())) return key_fail(O705_TXR_DSP, "word 7E 0A (headset mic gain) was not taken by the IF-DSP link");
             X.btg_sent = (uint8_t)rx_bt_mic_db();
@@ -1687,6 +1702,19 @@ static int mon_slack(char *o, int cap)      /* v04: IF-DSP 25G SPORT2 A slack (E
     return snprintf_(o, cap, "SPORT2 A slack: refill gaps > 80 %% of a frame %u (last in %s), longest %u cycles (in %s; 5120 = 1 frame); ring+buffer empty %u, fewest words left %u (4 = intact); longest frame pass %u cycles, > 80 %% %u, > 100 %% %u (E69..E6D)",
                      (unsigned)(s[0] >> 16 & 0x7FFFu), slk_phase(s[0] >> 8 & 0xFFu), (unsigned)s[1], slk_phase(s[0] & 0xFFu), (unsigned)(s[4] >> 16), (unsigned)(s[4] & 0xFFFFu),
                      (unsigned)s[2], (unsigned)(s[3] >> 16), (unsigned)(s[3] & 0xFFFFu));
+}
+static int mon_cessb(char *o, int cap)      /* 20261225 (issue 12): CESSB - the setting and the IF-DSP 27E readbacks E7F / E80 / E81, read here (on `tx status` only) */
+{
+    uint32_t g = 0, gm = 0, st = 0; int ng, nm, ns; char a[16], b[16], c[48];
+    ka_service(); ng = dbg_val(0xE000007Fu, &g);
+    ka_service(); nm = dbg_val(0xE0000080u, &gm);
+    ka_service(); ns = dbg_val(0xE0000081u, &st);
+    if (!ng || g >> 31 || !(g & 0x7F800000u)) snprintf_(a, sizeof a, "none"); else db100_txt(a, sizeof a, 2 * rx_pavg_db100(g));
+    if (!nm || gm >> 31 || !(gm & 0x7F800000u)) snprintf_(b, sizeof b, "none"); else db100_txt(b, sizeof b, 2 * rx_pavg_db100(gm));
+    if (!ns || !(st >> 31)) snprintf_(c, sizeof c, "not in this IF-DSP");
+    else snprintf_(c, sizeof c, "%s, %s, %u dB", st >> 9 & 1u ? "RUNNING this key" : "not running", st >> 8 & 1u ? "on" : "off", (unsigned)(st & 0xFFu));
+    return snprintf_(o, cap, "CESSB %s, level %u dB (txcessb / txcessbl; 7E 0E %02X %02X, voice USB / LSB only); IF-DSP %s (E81): gain now %s dB (E7F), max reduction %s dB since the key (E80)",
+                     X.cessb ? "ON" : "off", X.cessb_lvl, (unsigned)(w7e0e() >> 8 & 0xFFu), (unsigned)(w7e0e() & 0xFFu), c, a, b);
 }
 static int mon_rel(char *o, int cap)        /* v03: the mic-release mute's latency and the IF-DSP 25E PTT-step mute (E68) (one line, < 200) */
 {
@@ -2106,6 +2134,20 @@ int tx_setting(const char *kv, int put_, char *out, int cap)
         if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(k7e08());
         return 1;
     }
+    if ((!strncmp(kv, "txcessbl", 8) && (kv[8] == '=' || !kv[8])) || (!strncmp(kv, "txcessb", 7) && (kv[7] == '=' || !kv[7]))) {
+        /* 20261225 (issue 12): txcessb = CESSB on (1) / off (0, default); txcessbl = its level 1..12 dB (default 6). RAM; the application stores
+         * "cessb" / "cessblvl" (MENU > Receiver > CESSB / CESSB level). 7E 0E with every voice key-up and at once while keyed (the IF-DSP takes
+         * on / off from the next key, the level at once) */
+        int lv = kv[7] == 'l';
+        uint32_t v = 0; const char *s = kv + (lv ? 9 : 8);
+        if (!put_) { if (lv) snprintf_(out, cap, "txcessbl=%u", X.cessb_lvl); else snprintf_(out, cap, "txcessb=%u", X.cessb); return 1; }
+        if (!*s) return -O705_ERANGE;
+        while (*s >= '0' && *s <= '9' && v < 1000u) v = v * 10u + (uint32_t)(*s++ - '0');
+        if (*s || (lv ? (v < 1u || v > 12u) : v > 1u)) return -O705_ERANGE;
+        if (lv) X.cessb_lvl = (uint8_t)v; else X.cessb = (uint8_t)v;
+        if (X.hw == HW_KEYED && X.voice && !X.unkeying) (void)put(k7e0e());
+        return 1;
+    }
     return 0;
 }
 
@@ -2490,6 +2532,7 @@ static int con_status(char *o, int cap)
     for (uint32_t i = w00_n > 16u ? w00_n - 16u : 0u; i < w00_n && n < cap; i++) n += snprintf_(o + n, cap - n, " %u:%08x", w00_t[i & 15u], w00_log[i & 15u]);
     if (n < cap) n += snprintf_(o + n, cap - n, "\n");
     if (n < cap) n += tx_describe(o + n, cap - n);
+    if (n < cap) { n += snprintf_(o + n, cap - n, "\ntx: "); if (n < cap) n += mon_cessb(o + n, cap - n); }   /* 20261225 (issue 12) */
     if (n < cap) { n += snprintf_(o + n, cap - n, "\ntx: %s", X.st == 2 && X.voice ? "" : "(last voice TX) "); if (n < cap) n += mon_text(o + n, cap - n, 1); }   /* v15 */
     return n;
 }
@@ -2652,6 +2695,16 @@ int tx_console(const char *arg, char *o, int cap)
                                     !*p ? "" : X.st == 2 && X.voice ? " (applied now)" : " (sent with the next voice key)");
         return n;
     }
+    if (!strcmp(w, "cessb")) {                                     /* 20261225 (issue 12): the IF-DSP 27E CESSB (7E 0E) */
+        char kv[20], t[16];
+        if (!strcmp(p, "on") || !strcmp(p, "off")) snprintf_(kv, sizeof kv, "txcessb=%u", !strcmp(p, "on"));
+        else if (*p && v >= 1u && v <= 12u) snprintf_(kv, sizeof kv, "txcessbl=%u", v);
+        else if (*p) return snprintf_(o, cap, "tx: usage: tx cessb on|off|<1..12> (level dB; now %s, %u dB)", X.cessb ? "on" : "off", X.cessb_lvl);
+        else kv[0] = 0;
+        if (kv[0] && tx_setting(kv, 1, t, sizeof t) <= 0) return snprintf_(o, cap, "tx: CESSB not set");
+        return snprintf_(o, cap, "tx: CESSB %s, level %u dB (word %08x; voice USB / LSB only)%s", X.cessb ? "ON" : "off", X.cessb_lvl, w7e0e(),
+                         !kv[0] ? "" : X.st == 2 && X.voice ? " (level now, on / off from the next key)" : " (sent with the next voice key)");
+    }
     if (!strcmp(w, "mon")) {                                       /* v05: the monitor batch while keyed (diagnostics; ~16 ms bursts every refresh) */
         if (!strcmp(p, "on")) tx_mon_keyed = 1; else if (!strcmp(p, "off")) tx_mon_keyed = 0;
         else if (*p) return snprintf_(o, cap, "tx: usage: tx mon on|off (now %s)", tx_mon_keyed ? "on" : "off");
@@ -2733,6 +2786,7 @@ int tx_console(const char *arg, char *o, int cap)
                          "tx tune <s>               the TUNE carrier\n"
                          "tx tone on|off            the 1 kHz test tone while keyed\n"
                          "tx micgain <0..100> | bw 2100|2400 | blank auto|<ms> | gate on|off|<thr> | eq L M H|on|off\n"
+                         "tx cessb on|off|<1..12>   CESSB (Controlled Envelope SSB, voice USB / LSB only; off by default) and its level in dB\n"
                          "tx att <0..30>            debug: digital transmit attenuation in dB on top of everything (RAM, from the next key)\n"
                          "tx cal                    the calibration block's transmit bytes per group (EEPROM 0x3FD00, read only)\n"
                          "tx bias4m on|off          60..74.8 MHz: group 1's PA bias while group 2's was never aligned (RAM, on at power-on)\n"
@@ -2744,7 +2798,7 @@ int tx_console(const char *arg, char *o, int cap)
                          "tx send                   the SEND jack: TRAS / SENI levels, sendout / sendin / TX delay, the last key-up (also `send`)\n"
                          "tx class <Hz>             the transmit class of a frequency: 0 amateur band, 1 outside (warning), 2 not possible (airband locked / no TX filter / out of range)\n"
                          "tx off | status | help");
-    return snprintf_(o, cap, "tx: usage: tx enable on|off | power <0..100> | micgain <0..100> | bw 2100|2400 | blank auto|<ms> | gate on|off|<thr> | eq L M H|on|off | tone on|off | tune <s> | mode usb|lsb|cw|am|fm | key <s> [tone|twotone] | scope on|off|nodraw | att <0..30> | bias4m on|off | drv4m <0..100> | cal | off | status | help   (max 10 s; TX enable and every interlock apply)");
+    return snprintf_(o, cap, "tx: usage: tx enable on|off | power <0..100> | micgain <0..100> | bw 2100|2400 | blank auto|<ms> | gate on|off|<thr> | eq L M H|on|off | cessb on|off|<1..12> | tone on|off | tune <s> | mode usb|lsb|cw|am|fm | key <s> [tone|twotone] | scope on|off|nodraw | att <0..30> | bias4m on|off | drv4m <0..100> | cal | off | status | help   (max 10 s; TX enable and every interlock apply)");
 }
 int tx_describe(char *o, int cap)
 {

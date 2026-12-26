@@ -39,16 +39,28 @@ static int adc_read(int ch)                 /* 10-bit value, -1 = the conversion
 /* 20261225: AN6 (MUDL, the HM-243 keys, mickey.c) sampled in the 1 kHz interrupt every 5 ms, after the KEY jack (as cw_irq: a
  * conversion of the interrupt never meets one of the main loop - those mask the interrupts). Not from the main loop: 200 main-loop
  * conversions a second with the interrupts masked held the tick back (fw-input keys_touch: a scope tap's touch samples were lost).
- * mickey_an6_start() opens the converter once (main loop); mickey_an6() = the last value and the count of samples taken. */
-static volatile int an6_on, an6_v = -1;
-static volatile uint32_t an6_n, an6_t;
+ * mickey_an6_start() opens the converter once (main loop); mickey_an6_n() = the count of samples taken, mickey_an6_get(k) = sample k
+ * (1-based) with its time, while it is among the last AN6_RING (20261226: every sample, not the last one only - a main loop slowed to
+ * 40-50 ms passes, e.g. drawing a message, saw a 100 ms press too late and lost it: fw-mic ab_functions on 20261226v03). */
+#define AN6_RING 64u                        /* 320 ms of samples */
+static volatile int an6_on;
+static volatile uint32_t an6_n;
+static volatile int16_t an6_rv[AN6_RING];
+static volatile uint32_t an6_rt[AN6_RING];
 void mickey_an6_start(void) { if (!an6_on) { uint32_t j = irq_save(); adc_open(); irq_restore(j); an6_on = 1; } }
-int mickey_an6(uint32_t *n, uint32_t *t) { uint32_t j = irq_save(); int v = an6_v; *n = an6_n; *t = an6_t; irq_restore(j); return v; }   /* (t: tick_ms of the sample) */
+uint32_t mickey_an6_n(void) { return an6_n; }
+int mickey_an6_get(uint32_t k, uint32_t *t)  /* sample k (an6_n - AN6_RING < k <= an6_n), -2 = no longer kept; *t = its tick_ms */
+{
+    uint32_t j = irq_save(); int v = -2;
+    if (k && an6_n - k < AN6_RING) { v = an6_rv[k % AN6_RING]; *t = an6_rt[k % AN6_RING]; }
+    irq_restore(j); return v;
+}
 static int adc_irq(int ch);
 void mickey_irq(uint32_t now_ms)            /* tick.c, every millisecond */
 {
     if (!an6_on || now_ms % 5u) return;
-    an6_v = adc_irq(6); an6_t = now_ms; an6_n = an6_n + 1u;
+    uint32_t k = an6_n + 1u;
+    an6_rv[k % AN6_RING] = (int16_t)adc_irq(6); an6_rt[k % AN6_RING] = now_ms; an6_n = k;
 }
 
 #define NQ 64                               /* key edges queued for the transmitter (power of two) */

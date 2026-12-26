@@ -114,7 +114,7 @@ def t_key_off_on_splash():
         inner(s_); s_.board.add(0xFCFF1800, 0xFCFF1812, ds)
     extra.__module__ = "dsprig"
     s = tb.session(extra=extra, pwrk=key); s.ds = ds
-    s.m.uc.mem_write(s.syms["rad_ui_start"], tb.BXLR)
+    tb.stub_return(s, "rad_ui_start")
     s.run_for(3.0)
     ok(s.u32("app_home_shown") == 0 and tb.is_splash(tb.splash_sig(s)) and not s.board.pwrs_on, "splash at 3 s: home %d" % s.u32("app_home_shown"), bad)
     U.key(s, U.K_MENU); U.dial(s, 5); U.tap(s, 240, 136)
@@ -639,7 +639,7 @@ def t_idle_bl_splash():
         inner(s_); s_.board.add(0xFCFF1800, 0xFCFF1812, ds)
     extra.__module__ = "dsprig"
     s = tb.session(extra=extra); s.ds = ds
-    s.m.uc.mem_write(s.syms["rad_ui_start"], tb.BXLR)
+    tb.stub_return(s, "rad_ui_start")
     poke(s, "idle_bl_s", 15); poke(s, "idle_apo_min", 30); idle_ago(s, 5 * 3600 * 1000)
     s.run_for(3.0)
     ok(s.u32("app_home_shown") == 0 and tb.is_splash(tb.splash_sig(s)), "splash at 3 s: home %d" % s.u32("app_home_shown"), bad)

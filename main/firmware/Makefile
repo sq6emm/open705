@@ -96,7 +96,9 @@ boundary:
 # asm labels carry .type %function (start.S). Real-time code (rx / tx / iq / DSP / drivers) stays -marm. The emulator rig enters
 # Thumb functions in Thumb state (build/fw/fw.thumb, emu/fw/test_fw_boot.py).
 # Issue #8 adds the VFO pair, the PMR screen, the memory channels and MENU > Receiver > FM / repeater / memories (main loop only).
-THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c vfo.c pmr.c memch.c fmrep.c rec.c recui.c
+# 20261226: + radio.c (the application's radio model) and mickey.c (the HM-243 keys; its 1 kHz part is in cw.c, ARM): the CESSB merge (issue 12) put
+# the image 2 KB over the 90 % guard.
+THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c vfo.c pmr.c memch.c fmrep.c rec.c recui.c radio.c mickey.c
 $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
 	@mkdir -p $(B)
 	@echo CC $< $(if $(filter $(notdir $<),$(THUMB_SRCS)),"(thumb)"); $(CROSS)gcc $(CFLAGS) $(if $(filter $(notdir $<),$(THUMB_SRCS)),-mthumb) $(if $(findstring fatfs,$<),-Wno-unused-parameter) -c $< -o $@
@@ -117,7 +119,7 @@ clean:
 # the built-in images (main/firmware/images/images.S): every file must match its MANIFEST line (bytes, CRC-32, md5) or the build stops
 imgcheck:
 	@python3 images/imgcheck.py
-$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN22AT.RBF images/O705RX27C.LDR images/O705DV13.BIN
+$(B)/imgdata.o: images/images.S images/OWN18.RBF images/O705RX24D.LDR images/OWN22AT.RBF images/O705RX27E.LDR images/O705DV13.BIN
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
 .PHONY: imgcheck

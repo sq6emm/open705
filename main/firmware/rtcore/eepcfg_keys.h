@@ -25,7 +25,7 @@
     K("pep", "Pp") K("smeterdbm", "Sd") K("widespan", "Wd") K("rows3d", "R3") K("depth3d", "D3") K("amp3d", "A3") \
     K("xvtr1", "X1") K("xvtr2", "X2") K("xvtr3", "X3") K("xvtr4", "X4") \
     K("cwprac", "Cp") K("cwmode", "Cm") K("cwwpm", "Cw") K("cwweight", "Cg") K("cwratio", "Cr") K("cwrev", "Cv") K("cwpitch", "Ch") \
-    K("cwlevel", "Cl") K("txpower", "Tp") K("cwbkin", "Cb") K("ssbbw", "Sb") \
+    K("cwlevel", "Cl") K("txpower", "Tp") K("cwbkin", "Cb") K("ssbbw", "Sb") K("cessb", "Ce") K("cessblvl", "Cd")   /* 20261225 (issue 12): CESSB, its level (no DEF_TABLE rows: their load sends RT-core keys) */ \
     K("eqtx", "E0") K("eqtxl", "E1") K("eqtxm", "E2") K("eqtxh", "E3") K("eqrx", "E4") K("eqrxl", "E5") K("eqrxm", "E6") K("eqrxh", "E7") \
     K("micgate", "Mg") K("splitofs", "Sf") K("pmrtx", "Px") K("fmtmode", "Fm") K("fmtone", "Ft") K("fmdcs", "Fd") K("fmdcsp", "Fp") \
     K("wlan", "Wl") K("wlanssid", "Wi") K("wlanpass", "Wk") K("wlansec", "Wc") K("wlanport", "Wo") K("wlanctrl", "Wt") K("wlanptt", "Wa") \

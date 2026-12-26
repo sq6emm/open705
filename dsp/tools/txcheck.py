@@ -36,6 +36,10 @@ Groups (one summary line each in check.sh):
            1 ms / 50 ms), the mic-release mute (7E 07 bit 1), no clipping and no fixed-point overflow at any make-up / mic gain
   eq       (23W) transmit equalizer (7E 08) and receive equalizer (7E 09): flat = bit-exact bypass, response vs the RBJ design at
            +-10 dB, +10 dB on every band still limited (E5F 1.0), SSB mask with the high shelf +10 dB, the USB AF (digi) path untouched
+  cessb    (27E, GitHub issue 12) Controlled Envelope SSB (src/cessb.inc, 7E 0E mm dd): |z| never above the SSB ceiling under stress (two-tone,
+           speech bursts, a whistle +10 dB, the key-up transient after the blank) with tx_alc idle (E5F 1.0); talk power on the real speech
+           fixture (hts1a) >= +3 dB at the same ceiling; splatter / opposite side band; a steady tone without a gain limit cycle; CESSB off and
+           every non-voice path (USB-D, 7E 02 01 / 03, CW, AM, FM) bit for bit; the look-ahead latency; changes while keyed; readbacks E7F..E81
 Mic stimuli on net 7 (SPORT3 B, the codec's SDTO) are given at the level AFTER the 23W make-up (= the 23U codec scale): run() injects
 them MKUP (6.02 dB) lower, as the codec at +12 dB delivers them; run(..., mic_raw=True) injects the raw level.
 Exit 1 when a check fails."""
@@ -1114,6 +1118,9 @@ def group_budget():
            ("USB, over-driven, gate + TX EQ +10/+10/+10, RX EQ on (23W)", settings(M_USB, mic=0xFF, extra=[0x7E08FFFF, 0x7E09FFFF]) + [(T_TX, W_TX)], [(7, tones_r((1000, -3)))]),
            ("USB, MIC, panorama 30 frames/s 48 kHz on the transmit output (23Y)", settings(M_USB, extra=[0x6C030000]) + [(T_TX, W_TX)], [(7, tones_r((1000, -26)))]),
            ("USB, over-driven, gate + TX EQ +10, RX EQ, panorama 30 frames/s 6 kHz averaged (23Y)", settings(M_USB, mic=0xFF, extra=[0x7E08FFFF, 0x7E09FFFF, 0x6C030308]) + [(T_TX, W_TX)], [(7, tones_r((1000, -3)))]),
+           ("USB, MIC, CESSB default level (27E)", settings(M_USB, extra=[w7e0e(1)]) + [(T_TX, W_TX)], [(7, tones_r((1000, -26)))]),
+           ("USB, over-driven, CESSB 12 dB + gate + TX EQ +10, RX EQ, panorama 30 frames/s 6 kHz averaged (27E)", settings(M_USB, mic=0xFF, extra=[0x7E08FFFF, 0x7E09FFFF, 0x6C030308, w7e0e(1, 12)]) + [(T_TX, W_TX)], [(7, tones_r((1000, -3)))]),
+           ("LSB, over-driven, CESSB 12 dB, panorama 30 frames/s 48 kHz (27E)", settings(M_LSB, mic=0xFF, extra=[0x6C030000, w7e0e(1, 12)]) + [(T_TX, W_TX)], [(7, tones_r((1000, -3)))]),
            ("CW keyed, side tone", settings(M_CW, extra=[w43(600), w50(0x40)]) + [(T_TX, 0x00800516), (230.0, W_KEYDN)], []),
            ("AM", settings(M_AM) + [(T_TX, W_TX)], [(7, tones_r((1000, -26)))]),
            ("FM", settings(M_FM) + [(T_TX, W_TX)], [(7, tones_r((1000, -26)))]),
@@ -2205,7 +2212,275 @@ def group_v03():
         p["psn"], p["psm"], max(abs(v) for v in z)))
 
 
-GROUPS = {"v03": group_v03, "v02": group_v02, "v23": group_v23, "gate": group_gate, "eq": group_eq, "txbw": group_txbw, "blank": group_blank, "limiter": group_limiter, "mic": group_mic, "att": group_att, "stone": group_stone, "ssb": group_ssb, "cw": group_cw, "am": group_am, "fm": group_fm, "data": group_data, "alc": group_alc, "keying": group_keying,
+# ---------------------------------------------------------------------------------------------
+# group cessb (27E, GitHub issue 12): Controlled Envelope SSB - src/cessb.inc, 7E 0E mm dd
+# ---------------------------------------------------------------------------------------------
+CS_DW = ["--dw", "b39d0:20,b3111:2"]                 # (27E) the CESSB block CSD (cessb.inc), MICPKB ALCRMIN
+CS_D = 136                                         # (27E) the look-ahead delay in frames = (CS_K + 1) x CS_B (cessb.inc)
+CS_DEF = 6                                         # (27E) the default level (dB of drive over the -4 dB limiter target; 7E 0E 01 00 = 6)
+SPEECH = os.path.join(os.path.dirname(TREE), "emu", "fw", "fixtures", "fdv", "speech.s16.gz")   # hts1a of codec2 (8 kS/s, 3 s, LGPL-2.1)
+_SPEECH = {}
+
+
+def w7e0e(on, lvl=0):
+    """(27E) 7E 0E mm dd: mm bit 0 = CESSB on, dd = level in dB (0 = the default 6, larger than 12 = 12)"""
+    return 0x7E0E0000 | (on & 0xFF) << 8 | (lvl & 0xFF)
+
+
+def speech_file(rms_db=-20.0, lead=0.30, secs=2.4):
+    """(27E) the real speech fixture (hts1a) as a raw codec stimulus for net 7 (file: float32 pairs, I = the R slot = the microphone):
+    8 -> 48 kS/s (windowed-sinc interpolation, 0..3.6 kHz), `lead` s of silence first (the key, the hold-off, the blank), the first `secs`
+    s of speech, scaled to rms_db dBFS RMS over the speech. Returns the path (one file per level, kept for the process)"""
+    key = (rms_db, lead, secs)
+    if key in _SPEECH:
+        return _SPEECH[key]
+    import gzip
+    raw = gzip.open(SPEECH).read()
+    x = list(struct.unpack("<%dh" % (len(raw) // 2), raw))[:int(secs * 8000)]
+    L, N = 6, 144                                  # x 6, a 144-tap Blackman-windowed sinc low pass at 3.6 kHz (24 taps per phase)
+    c, fc = (N - 1) / 2.0, 3600.0 / FS
+    h = [L * 2 * fc * (math.sin(2 * math.pi * fc * (n - c)) / (2 * math.pi * fc * (n - c)) if n != c else 1.0)
+         * (0.42 - 0.5 * math.cos(2 * math.pi * n / (N - 1)) + 0.08 * math.cos(4 * math.pi * n / (N - 1))) for n in range(N)]
+    y = []
+    for m in range(len(x) * L):
+        acc = 0.0
+        for n in range(m % L, N, L):               # y[m] = sum h[n] x[(m - n) / L] over the n with (m - n) a multiple of L
+            k = (m - n) // L
+            if 0 <= k < len(x):
+                acc += h[n] * x[k]
+        y.append(acc)
+    r = math.sqrt(sum(v * v for v in y) / len(y))
+    g = 10 ** (rms_db / 20) / r
+    y = [0.0] * int(lead * FS) + [v * g for v in y]
+    d = tempfile.mkdtemp(prefix="cs_")
+    p = os.path.join(d, "speech_%g.f32" % rms_db)
+    with open(p, "wb") as f:
+        f.write(struct.pack("<%df" % (2 * len(y)), *[c for v in y for c in (v, 0.0)]))
+    _SPEECH[key] = p
+    return p
+
+
+def welch(z, n=2048):
+    """(27E) averaged Hann power spectrum of z (50 % overlap) -> [(f Hz signed, power)]"""
+    w = [0.5 - 0.5 * math.cos(2 * math.pi * k / n) for k in range(n)]
+    acc = [0.0] * n
+    m = 0
+    for j in range(0, len(z) - n + 1, n // 2):
+        X = fft([z[j + k] * w[k] for k in range(n)])
+        for k in range(n):
+            acc[k] += abs(X[k]) ** 2
+        m += 1
+    return [((k if k < n // 2 else k - n) * FS / n, acc[k] / max(m, 1)) for k in range(n)]
+
+
+def band_db(sp, lo, hi, ref):
+    """(27E) power of the spectrum sp between lo <= f < hi (signed Hz) re ref, dB"""
+    p = sum(v for f, v in sp if lo <= f < hi)
+    return 10 * math.log10(max(p, 1e-30) / max(ref, 1e-30))
+
+
+def cs_words(res):
+    """(27E) the CESSB block (cessb.inc CSD) of a --dw dump"""
+    v = res.dw.get(0xb39d0, [0] * 20)
+    f = lambda b: struct.unpack("<f", struct.pack("<I", b & 0xFFFFFFFF))[0]
+    return {"cf": v[0], "lv": v[1], "act": v[2], "lt": f(v[4]), "g": f(v[12]), "gmin": f(v[15]), "rmin": fdw(res.dw, 0xb3111, 1)}
+
+
+def cs_speech(ex, mic=0x40, rms_db=-20.0, secs=2.4, word=W_TX, image=None, dumps=(4,)):
+    """(27E) USB keyed at T_TX with the speech fixture on the microphone, extra set-up words ex -> (z, res)"""
+    p = speech_file(rms_db, secs=secs)
+    res = run(settings(M_USB, mic=mic, extra=ex) + [(T_TX, word)], [(7, "file:" + p)], 0.30 + secs, image=image, dumps=dumps, extra=CS_DW, mic_raw=True)
+    return iq(res), res
+
+
+def steady(z, t0=0.45, t1=None):
+    """(27E) the steady keyed part: from t0 s of model time (after the hold-off, the ramp, the blank) to t1 (or the end - 60 ms)"""
+    a = int(t0 * FS)
+    b = int(t1 * FS) if t1 else len(z) - int(0.06 * FS)
+    return z[a:b]
+
+
+def group_cessb():
+    # 1. PEAK CEILING under stress (CESSB on, the default level and the top level 12 dB): |z| of every emitted word <= the SSB ceiling
+    #    ALCMX x FULL, and the after-modulator limiter tx_alc never acted (E5F ALCRMIN = 1.0: CESSB alone holds the envelope). Stimuli: a hot
+    #    two-tone 700 + 1900 Hz on the microphone, high-crest speech bursts (speech_spec, codec peaks -1 dBFS), a whistle 10 dB over the
+    #    nominal drive (gain 255), the key-up transient right after the adaptive blank (a decaying step at 25 ms), white-noise bursts
+    T_BL = 260.0
+    stress = [("two-tone 700 + 1900 Hz -3 dBFS each, gain 255", 0xFF, "r:700:-3;r:1900:-3", False),
+              ("speech bursts, codec peaks -1 dBFS", 0x80, speech_spec(pk_db=-1.0), True),
+              ("whistle 1460 Hz -0.1 dBFS + 2920 Hz -10 dBFS, gain 255 (+10 dB over nominal)", 0xFF, "r:1460:-0.1;r:2920:-10", False),
+              ("key-up transient: step -1 dBFS tau 25 ms at the blank's end, then speech", 0x80, "e:-1:25@%g;" % T_BL + speech_spec(t0=300, pk_db=-6.0), True),
+              ("white-noise bursts -6 dBFS rms, 40 ms on / 60 ms off, gain 255", 0xFF, ";".join("rn:-6@%d:%d" % (t, t + 40) for t in range(150, 1300, 100)), False)]
+    cases = [(n, g, s, raw, lv) for n, g, s, raw in stress for lv in (0, 12)]
+    def pk(c):
+        name, g, s, raw, lv = c
+        res = run(settings(M_USB, mic=g, extra=[w7e0e(1, lv)]) + [(T_TX, W_TX)], [(7, s)], 1.2, dumps=(4,), extra=CS_DW, mic_raw=raw)
+        z = iq(res)
+        return max(abs(v) for v in z), cs_words(res), sum(abs(v) ** 2 for v in steady(z)) / max(len(steady(z)), 1)
+    for (name, g, s, raw, lv), (mx, w, ms) in zip(cases, pmap(pk, cases)):
+        check(mx <= SSB_LIM and db(mx) - db(SSB_LIM) >= -1.0 and w["rmin"] == 1.0 and w["act"] == 1 and w["gmin"] < 1.0, "cessb",
+              "peak ceiling, %s, level %d dB: max |z| %.5f = %+.3f dB re the SSB ceiling %.5f (want -1.0 .. 0: driven to the ceiling, never over it), E5F %.6f (want 1.0: tx_alc never acted), "
+              "CESSB active %d, lowest gain %.3f = %.2f dB, mean power %.2f dB re the ceiling" % (
+                  name, lv or CS_DEF, mx, db(mx) - db(SSB_LIM), SSB_LIM, w["rmin"], w["act"], w["gmin"], db(w["gmin"]), 10 * math.log10(max(ms, 1e-30)) - db(SSB_LIM)))
+    # 2. TALK POWER at equal PEP (the key metric): the real speech fixture (hts1a, -20 dBFS RMS at the codec, mic gain 25 % = 0x40, the
+    #    product's default) - mean |z|^2 of the steady keyed part with CESSB on against the default chain (no 7E 0E), both under the SAME
+    #    ceiling. Want >= +3 dB at the default level; the levels 3 / 9 / 12 dB reported and rising; the peak-to-average ratio falls as much
+    lv_list = [None, 3, CS_DEF, 9, 12]
+    outs = pmap(lambda lv: cs_speech([] if lv is None else [w7e0e(1, lv)]), lv_list)
+    zs = {lv: steady(z) for lv, (z, r) in zip(lv_list, outs)}
+    pw = {lv: sum(abs(v) ** 2 for v in zz) / len(zz) for lv, zz in zs.items()}
+    pkv = {lv: max(abs(v) for v in zz) for lv, zz in zs.items()}
+    gain = {lv: 10 * math.log10(pw[lv] / pw[None]) for lv in lv_list}
+    papr = {lv: db(pkv[lv]) - 10 * math.log10(pw[lv]) for lv in lv_list}
+    for lv in lv_list[1:]:
+        print("INFO cessb: speech fixture, level %2d dB: mean power %+.2f dB re the default chain, PEP %.5f (%+.2f dB re the ceiling), PAPR %.2f dB (default chain %.2f dB, PEP %+.2f dB)" % (
+            lv, gain[lv], pkv[lv], db(pkv[lv]) - db(SSB_LIM), papr[lv], papr[None], db(pkv[None]) - db(SSB_LIM)))
+    w0 = cs_words(outs[2][1])
+    check(gain[CS_DEF] >= 3.0 and max(pkv.values()) <= SSB_LIM and w0["rmin"] == 1.0, "cessb",
+          "talk power, speech fixture (hts1a, -20 dBFS RMS, mic gain 0x40): CESSB level %d dB %+.2f dB mean power re the default chain (want >= +3.0) at the same "
+          "ceiling (PEP %+.2f / %+.2f dB re it, both <= 0), PAPR %.2f -> %.2f dB, E5F %.6f, lowest CESSB gain %.2f dB" % (
+              CS_DEF, gain[CS_DEF], db(pkv[CS_DEF]) - db(SSB_LIM), db(pkv[None]) - db(SSB_LIM), papr[None], papr[CS_DEF], w0["rmin"], db(w0["gmin"])))
+    check(gain[3] < gain[CS_DEF] < gain[9] < gain[12] and gain[3] > 0.5, "cessb", "talk power rises with the level: %s" % " ".join(
+        "%d:%+.2f" % (lv, gain[lv]) for lv in lv_list[1:]))
+    # 3. SPLATTER: the averaged spectrum (2048-point Hann, Welch) of the speech fixture keyed, CESSB at the default level and at 12 dB against
+    #    the default chain: power beyond +-3 kHz of the carrier and in the opposite side band re the in-band power, and the worst single
+    #    2048-frame window beyond +-3 kHz (far3k: the highest bin re the highest bin, as group v02)
+    sp = {lv: welch(zs[lv]) for lv in (None, CS_DEF, 12)}
+    for lv in (None, CS_DEF, 12):
+        s_ = sp[lv]
+        inb = sum(v for f, v in s_ if 150.0 <= f < 2400.0)
+        o3 = band_db(s_, 3000.0, 24000.0, inb)
+        o3n = band_db(s_, -24000.0, -3000.0, inb)
+        o35 = band_db(s_, 3500.0, 24000.0, inb)
+        opp = band_db(s_, -3000.0, -150.0, inb)
+        e24 = band_db(s_, 2700.0, 3000.0, inb)
+        z = zs[lv]
+        worst = max(far3k(z, j) for j in range(0, len(z) - 2048, 1024))
+        if lv is None:
+            ref = (o3, o3n, opp, worst)
+            print("INFO cessb: default chain, speech: beyond +3 kHz %.1f dB, beyond -3 kHz %.1f dB, opposite side band %.1f dB, 2.7..3.0 kHz %.1f dB re in band; worst window beyond +-3 kHz %.1f dBc" % (
+                o3, o3n, opp, e24, worst))
+            continue
+        check(o3 <= -50.0 and o35 <= -55.0 and o3n <= -50.0 and opp <= -30.0 and worst <= -45.0, "cessb",
+              "splatter, speech fixture, level %d dB: beyond +3 kHz %.1f dB (want <= -50; default chain %.1f), beyond +3.5 kHz %.1f dB (want <= -55), beyond -3 kHz %.1f dB "
+              "(want <= -50; %.1f), opposite side band %.1f dB (want <= -30; %.1f), 2.7..3.0 kHz %.1f dB re in band; worst 2048-frame window beyond +-3 kHz %.1f dBc "
+              "(want <= -45; default chain %.1f)" % (lv, o3, ref[0], o35, o3n, ref[1], opp, ref[2], e24, worst, ref[3]))
+    # two-tone through the microphone, over-driven by 6 dB into CESSB: the intermodulation stays near the tones (3rd order at 300 / 2300 Hz is
+    # in band), nothing beyond +-3 kHz above -50 dB re the tones, nothing in the opposite side band above -35 dB
+    res = run(settings(M_USB, mic=0x40, extra=[w7e0e(1, CS_DEF)]) + [(T_TX, W_TX)], [(7, "r:700:-20;r:1900:-20")], 1.0, dumps=(4,), extra=CS_DW)
+    z = steady(iq(res), 0.45, 0.95)
+    s_ = welch(z)
+    tone = max(v for f, v in s_ if 600 <= f < 2000)
+    o3, opp = band_db(s_, 3000.0, 24000.0, tone), band_db(s_, -24000.0, -150.0, tone)
+    check(o3 <= -50.0 and opp <= -35.0 and max(abs(v) for v in z) <= SSB_LIM, "cessb", "two-tone 700 + 1900 Hz, CESSB level %d dB: beyond +3 kHz %.1f dB (want <= -50), "
+          "below -150 Hz %.1f dB (want <= -35) re one tone; max |z| %.5f" % (CS_DEF, o3, opp, max(abs(v) for v in z)))
+    # 4. a STEADY tone over the ceiling: a constant gain (no limit cycle of the gain, it is feed-forward): over the last 350 ms the envelope as
+    #    flat as the default chain's (whose ripple is the Hilbert pair's -55 dB residual side band: ~0.015 dB) within 0.005 dB, its highest spur
+    #    within 1 dB of the default chain's, the CESSB gain below 1 (a constant gain: the ripple of a varying one would show)
+    def tone_st(ex):
+        res = run(settings(M_USB, mic=0x80, extra=ex) + [(T_TX, W_TX)], [(7, "r:1000:-6")], 1.0, dumps=(4,), extra=CS_DW)
+        z = steady(iq(res), 0.6, 0.95)
+        env = [abs(v) for v in z]
+        s_ = welch(z)
+        t1 = max(v for f, v in s_ if 900 <= f < 1100)
+        return db(max(env)) - db(min(env)), max(10 * math.log10(max(v, 1e-30) / t1) for f, v in s_ if not 850 <= f < 1150), max(env), cs_words(res)
+    (r0, s0, m0, _), (rip, spur, mx, w) = pmap(tone_st, [[w7e0e(0, 12)], [w7e0e(1, 12)]])
+    check(rip <= r0 + 0.005 and spur <= s0 + 1.0 and mx <= SSB_LIM and w["g"] < 0.999, "cessb",
+          "steady 1 kHz tone over the ceiling, level 12 dB: envelope ripple %.4f dB (default chain %.4f), highest spur %.1f dB re the tone (default chain %.1f), "
+          "max |z| %.5f (%+.2f dB re the ceiling; default chain %+.2f), CESSB gain %.4f = %.2f dB (lowest since the key %.4f: the onset)" % (
+              rip, r0, spur, s0, mx, db(mx) - db(SSB_LIM), db(m0) - db(SSB_LIM), w["g"], db(w["g"]), w["gmin"]))
+    # 5. OFF / NOT VOICE = BIT FOR BIT: CESSB off (7E 0E 00 00) = no word at all; CESSB ON in every path it must not touch: USB-D (word 00 bit 1
+    #    clear, USB MOD in the mix), 7E 02 01 (CPU audio), 7E 02 03 (the test tone: sha256 as 23Q), CW, AM, FM - DFX_TXIF bit for bit as without it
+    sp_ = [(7, "file:" + speech_file(-20.0, secs=0.4))]
+    paths = [("USB speech, 7E 0E 00 00", [w7e0e(0)], W_TX, sp_, M_USB, True),
+             ("USB-D (USB MOD, word 00 bit 1 clear), CESSB on", [w7e0e(1, 12)], W_TX_USB, [(0, "r:1500:-6")], M_USB, False),
+             ("7E 02 01 (CPU audio), CESSB on", [w7e02(1), w7e0e(1, 12)], W_TX, [(11, "l:1000:-6")], M_USB, False),
+             ("CW keyed, CESSB on", [w43(600), w7e0e(1, 12)], 0x00a10516, [], M_CW, False),
+             ("AM, CESSB on", [w7e0e(1, 12)], W_TX, [(7, "r:1000:-6")], M_AM, False),
+             ("FM, CESSB on", [w7e0e(1, 12)], W_TX, [(7, "r:1000:-6")], M_FM, False),
+             ("LSB-D-like: LSB, USB MOD, CESSB on", [w7e0e(1, 12)], W_TX_USB, [(0, "r:1500:-6")], M_LSB, False)]
+    def pair(c):
+        name, ex, word, ni, code, raw = c
+        ex0 = [(w7e0e(0, w & 0xFF) if w & 0x100 else 0x7E050000) if w >> 16 == 0x7E0E else w for w in ex]   # a word at the same place (CESSB off / the no-op 7E 05 00 00): the link timing alike
+        a = run(settings(code, mic=0x40, extra=ex) + [(T_TX, word)], ni, 0.7, dumps=(4,), mic_raw=raw)
+        b = run(settings(code, mic=0x40, extra=ex0) + [(T_TX, word)], ni, 0.7, dumps=(4,), mic_raw=raw)
+        return a.net[4], b.net[4]
+    for (name, ex, word, ni, code, raw), (a, b) in zip(paths, pmap(pair, paths)):
+        nz = sum(1 for v in a if v)
+        check(len(a) > 40000 and a == b and nz > 1000, "cessb", "%s: DFX_TXIF bit for bit as without 7E 0E (%d words, %d non-zero)" % (name, len(a), nz))
+    import hashlib
+    res = run(settings(M_USB, extra=[w7e02(3), w7e0e(1, 12)]) + [(T_TX, W_TX)], [(7, "r:1500:-0.5")], 0.45, dumps=(4,))
+    w = res.net[4][TQ_SHIFT:TQ_SHIFT + 26000]
+    h = hashlib.sha256(struct.pack("<%di" % len(w), *w)).hexdigest()[:16]
+    check(h == TONE_REF["USB"], "cessb", "test tone 7E 02 03 00 with CESSB on (level 12): sha256 %s (23Q: %s)" % (h, TONE_REF["USB"]))
+    # 6. LATENCY: the look-ahead delay is CS_D frames (2.83 ms): a 1 kHz burst's onset with CESSB on CS_D frames after the one without
+    def onset(ex):
+        r = run(settings(M_USB, mic=0x40, extra=ex) + [(T_TX, W_TX)], [(7, "r:1000:-30@450:700")], 0.8, dumps=(4,))
+        z = iq(r)
+        pkk = max(abs(v) for v in z)
+        return next(i for i, v in enumerate(z) if abs(v) > 0.5 * pkk), pkk
+    (j0, p0), (j1, p1) = pmap(onset, [[w7e0e(0, CS_DEF)], [w7e0e(1, CS_DEF)]])
+    check(j1 - j0 == CS_D and abs(db(p1) - db(p0)) < 0.01, "cessb", "latency: a 1 kHz burst below the ceiling reaches half its level at frame %d with CESSB, %d without: "
+          "+%d frames = %.2f ms (want %d = %.2f ms), the same level (%+.3f dB: no gain reduction below the ceiling)" % (j1, j0, j1 - j0, (j1 - j0) / 48.0, CS_D, CS_D / 48.0, db(p1) - db(p0)))
+    # 7. CHANGES WHILE KEYED: 7E 0E on sent while transmitting acts from the NEXT key (this over bit for bit as CESSB off); a level change while
+    #    keyed (12 -> 3 dB) moves the drive smoothly (the limiter target slews, ~10 ms): no frame-to-frame step of the envelope above 2 % of the tone
+    a = run(settings(M_USB, mic=0x40) + [(T_TX, W_TX), (500.0, w7e0e(1, 12))], sp_, 0.8, dumps=(4,), mic_raw=True)
+    b = run(settings(M_USB, mic=0x40) + [(T_TX, W_TX), (500.0, w7e0e(0, 12))], sp_, 0.8, dumps=(4,), mic_raw=True)
+    check(a.net[4] == b.net[4], "cessb", "7E 0E 01 0C sent while keyed: the running over bit for bit as CESSB off (%d words; it acts from the next key)" % len(a.net[4]))
+    r = run(settings(M_USB, mic=0x80, extra=[w7e0e(1, 12)]) + [(T_TX, W_TX), (600.0, w7e0e(1, 3))], [(7, "r:1000:-12")], 0.9, dumps=(4,), extra=CS_DW)
+    z = iq(r)
+    env = [abs(v) for v in z[int(0.5 * FS):int(0.85 * FS)]]
+    blk = [max(env[k:k + 48]) for k in range(0, len(env) - 48, 48)]
+    step = max(abs(blk[k + 1] - blk[k]) for k in range(len(blk) - 1)) / max(blk)
+    check(step <= 0.02 and max(env) <= SSB_LIM and cs_words(r)["lv"] == 3, "cessb", "level 12 -> 3 dB while keyed (steady tone): the largest 1 ms envelope step %.2f %% of the tone (want <= 2 %%), level now %d" % (
+        100 * step, cs_words(r)["lv"]))
+    # 8. READBACKS over the link: E000007F CESSB gain now, E0000080 the lowest since the key (float bits), E0000081 = 80000000 | active << 9 | on << 8 |
+    #    level; dsp_rx (TX_ENABLE = 0) ignores 7E 0E and answers 0
+    B_answer = lambda res, t_ms: next((w for cyc, w in res.replies if cyc > t_ms * 245760 and w >> 28 not in (0, 1, 2)), None)   # (btcheck.answer)
+    q = [(900.0, 0xE000007F), (950.0, 0xE0000080), (1000.0, 0xE0000081)]
+    ans = {}
+    for nm, img in (("dsp_trx", IMAGE), ("dsp_rx", RXIMAGE)):
+        r = run(settings(M_USB, mic=0xFF, extra=[w7e0e(1, 9)]) + [(T_TX, W_TX)] + q, [(7, "r:1000:-3")], 1.1, image=img, dumps=(4,))
+        ans[nm] = [B_answer(r, t) for t, w in q]
+    # 9. CESSB OFF = THE DELIVERED 27C BIT FOR BIT: main/firmware/images/O705RX27C.LDR (the product IF-DSP before CESSB, dsp_trxconv) turned
+    #    back into a runner image, against this build's dsp_trxconv without any 7E 0E (the default: off) - DFX_TXIF of every path the same from its
+    #    first non-zero word on (the boot stream is 1648 bytes longer: the end of the run cuts one frame earlier). AM / FM with the MICROPHONE are
+    #    not in the list: the longer boot starts SPORT3 B (the codec) at another phase of the frame clock, so the microphone reaches the chain one
+    #    frame later than the AM / FM carrier ramp (SP3BN: 2 words fewer) - the same samples, shifted against the carrier; their modulation path
+    #    is checked with the test tone here and with CESSB on against off (group cessb 5) within this build
+    d27 = tempfile.mkdtemp(prefix="cs27c_")
+    radio = open(os.path.join(os.path.dirname(TREE), "main", "firmware", "images", "O705RX27C.LDR"), "rb").read()
+    rev = bytes(int("{:08b}".format(i)[::-1], 2) for i in range(256))
+    open(os.path.join(d27, "27c.ldr"), "wb").write(radio.translate(rev))   # (mkradio.py: every byte bit-reversed; its own inverse)
+    subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "mkic553.py"), os.path.join(d27, "27c.ldr"), "--r1", os.path.join(d27, "27c_r1.bin"),
+                    "--image", os.path.join(d27, "27c_ic553.bin")], capture_output=True, check=True)
+    img27, conv = os.path.join(d27, "27c_ic553.bin"), os.path.join(os.path.dirname(IMAGE), "dsp_trxconv_ic553.bin")
+    sp2 = [(7, "file:" + speech_file(-20.0, secs=0.4))]
+    same = [("USB speech", M_USB, W_TX, sp2, True, []), ("LSB speech", M_LSB, W_TX, sp2, True, []), ("USB hot speech bursts", M_USB, W_TX, [(7, speech_spec(pk_db=-1.0))], True, []),
+            ("USB-D (USB MOD)", M_USB, W_TX_USB, [(0, "r:1500:-6")], False, []), ("AM test tone", M_AM, W_TX, [], False, [w7e02(3)]),
+            ("FM test tone", M_FM, W_TX, [], False, [w7e02(3)]), ("CW keyed", M_CW, 0x00a10516, [], False, [w43(600)]),
+            ("7E 02 01 CPU audio", M_USB, W_TX, [(11, "l:1000:-6")], False, [w7e02(1)]), ("7E 02 03 04 two-tone", M_USB, W_TX, [], False, [w7e02(3, 4)])]
+    def vs27(c):
+        name, code, word, ni, raw, ex = c
+        a = run(settings(code, mic=0x40, extra=ex) + [(T_TX, word)], ni, 0.7, image=conv, dumps=(4,), mic_raw=raw)
+        b = run(settings(code, mic=0x40, extra=ex) + [(T_TX, word)], ni, 0.7, image=img27, dumps=(4,), mic_raw=raw)
+        a, b = a.net[4], b.net[4]
+        fa, fb = next((i for i, v in enumerate(a) if v), 0), next((i for i, v in enumerate(b) if v), 0)
+        n = min(len(a) - fa, len(b) - fb)
+        return a[fa:fa + n], b[fb:fb + n], fa, fb
+    for (name, code, word, ni, raw, ex), (a_, b_, fa, fb) in zip(same, pmap(vs27, same)):
+        check(len(a_) > 30000 and a_ == b_ and sum(1 for v in a_ if v) > 1000 and fa == fb, "cessb",
+              "CESSB off (no 7E 0E): %s, dsp_trxconv DFX_TXIF bit for bit as the delivered 27C (%d words from the first non-zero one, word %d / %d; first difference %s)" % (
+                  name, len(a_), fa, fb, next((k for k in range(len(a_)) if a_[k] != b_[k]), "none")))
+    fl = lambda v: struct.unpack("<f", struct.pack("<I", v))[0] if v is not None else float("nan")
+    a, b = ans["dsp_trx"], ans["dsp_rx"]
+    check(a[2] == 0x80000309 and 0.0 < fl(a[0]) < 0.9 and 0.0 < fl(a[1]) <= fl(a[0]) + 1e-6 and b[2] in (None, 0), "cessb",
+          "debug words, dsp_trx keyed with 7E 0E 01 09 over the ceiling: E7F %s (gain now %.3f), E80 %s (lowest %.3f), E81 %s (want 80000309); dsp_rx E81 %s (want 0)" % tuple(
+              [("%08x" % v if v is not None else "none") for v in a[:1]] + [fl(a[0])] + [("%08x" % a[1]) if a[1] is not None else "none", fl(a[1])] +
+              [("%08x" % v if v is not None else "none") for v in (a[2], b[2])]))
+
+
+GROUPS = {"cessb": group_cessb, "v03": group_v03, "v02": group_v02, "v23": group_v23, "gate": group_gate, "eq": group_eq, "txbw": group_txbw, "blank": group_blank, "limiter": group_limiter, "mic": group_mic, "att": group_att, "stone": group_stone, "ssb": group_ssb, "cw": group_cw, "am": group_am, "fm": group_fm, "data": group_data, "alc": group_alc, "keying": group_keying,
           "ctcss": group_ctcss, "vox": group_vox, "switch": group_switch, "safety": group_safety, "budget": group_budget}
 
 

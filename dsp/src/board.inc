@@ -2856,7 +2856,7 @@ dm44: R7 = 9                   # (27A) 7D: DCX_REC frames not written (SPORT7 B 
     RTS
 dm45: R7 = 10                   # (27A) 7E: DCR_PLAY words read in receive since SPORT5 B was last enabled by 7E 0D bit 0
     COMP(R5, R7)
-    IF NE JUMP dm_z
+    IF NE JUMP cs_dbg            # (27E) 7F..81: CESSB (src/cessb.inc; any other kk: 0)
     R5 = DM(AP_N5)
     RTS
 dm_z:

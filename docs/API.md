@@ -837,3 +837,24 @@ receiver muted meanwhile, receive only (a key-up stops it). There is NO transmis
 MENU > Audio > Recorder: Record (tap: start / stop; also the last row of the QUICK list), Status, Record TX, Split files, Recordings (the
 list: Stop playback, then the files - a tap plays one, a tap on the one playing stops it). While recording / playing the home screens'
 indicator row shows `REC 0:01:23` / `PLAY 0:00:12` first. Console: `rec [stat] | start | stop | ls`, `play <name> | stop`.
+
+## 34. Product 20261225v50 (API version unchanged 0.9, additions): CESSB, GitHub issue 12 (main/firmware/rtcore/tx.c, images.c, eepcfg_keys.h; main/firmware/app/radio.c, menu.c, ui.h; IF-DSP 27E, dsp/CONTRACT.md 7.3, docs/TX_OWN.md 12; tests emu/fw/test_fw_tx.py cessb / data_mode, dsp/tools/txcheck.py group cessb)
+
+CESSB (Controlled Envelope SSB): the IF-DSP shapes the complex envelope after its SSB modulator with a smooth look-ahead gain, so the
+speech peaks may be driven over the SSB ceiling without the envelope ever crossing it - several dB more mean talk power at the same PEP.
+Off by default, can be switched on. Voice USB / LSB with the microphone only: in AM / FM, USB-D / LSB-D, with the test tone or the CPU's
+transmit stream (`7E 02 01 / 02`) the RT-core sends it switched off whatever the setting says, and the IF-DSP checks the same itself.
+
+| key | access | values |
+|---|---|---|
+| `txcessb` | PUT / GET, RT-core (RAM) | `0` (default) off, `1` on. Sent to the IF-DSP as `7E 0E mm dd` (mm bit 0) with every voice key-up after `7E 08`, and at once while keyed (the IF-DSP takes on / off from the next key) |
+| `txcessbl` | PUT / GET, RT-core (RAM) | the level in dB, `1`..`12`, default `6`: how far the speech is driven over the ceiling (the 23S limiter's target raised by it). While keyed the IF-DSP takes it at once, slewed over 10 ms |
+| `cessb` | application key, stored (code `Ce`) | `0` / `1`: MENU > Receiver > CESSB (right after TX bandwidth); the application sends `txcessb` at start and on every change |
+| `cessblvl` | application key, stored (code `Cd`) | `1`..`12`: MENU > Receiver > CESSB level (dB); sends `txcessbl` |
+
+Console: `tx cessb` (shows), `tx cessb on|off`, `tx cessb <1..12>` (the level). `tx status` has the line "CESSB ON, level 6 dB (txcessb /
+txcessbl; 7E 0E 01 06, voice USB / LSB only); IF-DSP RUNNING this key, on, 6 dB (E81): gain now -x.xx dB (E7F), max reduction -y.yy dB
+since the key (E80)" - the IF-DSP words E000007F (the gain now), E0000080 (the lowest gain since the key), E0000081 (80000000 | running
+<< 9 | on << 8 | level; 0 = an IF-DSP without CESSB) read on demand. The voice key-up word order is now `7E 02 00 00` (or `7E 02 03 00`),
+`7E 06`, `7E 07`, `7E 08`, `7E 0E`, word 22 / 01, the key words, word 58. The transmit pair is OWN22AT + IF-DSP 27E (crc32 8710a103,
+134992 bytes). Added mic-to-RF latency while CESSB runs: 2.83 ms.

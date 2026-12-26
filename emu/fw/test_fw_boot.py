@@ -457,6 +457,11 @@ def t_late_feed():
 
 
 BXLR = struct.pack("<I", 0xE12FFF1E)
+def stub_return(s, name):
+    """make the image's function `name` return at once: ARM bx lr, or Thumb bx lr for a Thumb-2 function (an odd address in syms,
+    fw.thumb: 20261226 app/radio.c joined THUMB_SRCS - the ARM word written at the odd address broke rad_ui_start)"""
+    a = s.syms[name]
+    s.m.uc.mem_write(a & ~1, struct.pack("<H", 0x4770) if a & 1 else BXLR)
 
 @test
 def t_splash_timeout():
@@ -466,7 +471,7 @@ def t_splash_timeout():
     as usual. The failed start (an answer) is t_handover's case."""
     bad = []; res = {}
     s = session()
-    s.m.uc.mem_write(s.syms["rad_ui_start"], BXLR)
+    stub_return(s, "rad_ui_start")
     s.run_for(19.5)
     sig = splash_sig(s)
     ok(s.w.count() == 1 and s.u32("app_home_shown") == 0 and is_splash(sig), "main loop + 19.5 s: confirm %d, home shown %d, pixels %s" % (s.w.count(), s.u32("app_home_shown"), sig), bad)
