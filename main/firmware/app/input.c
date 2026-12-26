@@ -257,7 +257,7 @@ static void pkey_act(int bit, int is_long)
     else if (bit == 2) { if (!rad_on) rad_say("RIT: the receiver is off"); else if (is_long) rad_dtx_set(!rad_dtx); else rad_rit_set(!rad_rit); }   /* 20261218: RIT / held dTX */
     else if (bit == 10 && rad_mpop) rad_mpop_close();               /* v24: EXIT closes the MULTI pop-up */
     else if (bit == 10 && ui_cur == ui_home) { }                     /* EXIT on the home screen: nothing to leave */
-    else if (bit == 4 && is_long) { if (rad_on) rad_set_mute(!rad_muted); rad_say(rad_muted ? "MUTE" : "MUTE off"); rad_ui_mark(); }   /* owner 2026-12-16: AF/RF/SQL held = MUTE on / off */
+    else if (bit == 4 && is_long) rad_mute_toggle();   /* owner 2026-12-16: AF/RF/SQL held = MUTE on / off */
     else if (bit == 13 && ui_cur == SC_PMR && !is_long) pmr_scan_key();   /* 20261218: SCAN on the PMR screen = the channel scan */
     else if (bit == 8 && is_long) ui_go(ui_cur == SC_DIGI ? ui_home : SC_DIGI);   /* M3: M.SCOPE held = the DIGI screen (FT8 decoder); again = home */
     else if (bit == 8) scope_cycle();                               /* v97: M.SCOPE short = the next view screen */

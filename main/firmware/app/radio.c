@@ -363,6 +363,11 @@ void rad_set_mute(int on)
     u8cmd(O705_MSG_SET_MUTE, on != 0);      /* MUTE = AF 0 and the AF gate closed; the S-meter goes on */
     rad_muted = on != 0;
 }
+void rad_mute_toggle(void)                  /* 20261226 (owner: MIC key B gave no message, AF held did): one MUTE on / off for every key */
+{
+    if (rad_on) rad_set_mute(!rad_muted);
+    rad_say(rad_muted ? "MUTE" : "MUTE off"); rad_ui_mark();
+}
 void rad_pre_toggle(void)
 {
     if (!pre_on && rad_hz < O705_PRE_MIN_HZ) { rad_say("P.AMP off below %u kHz", O705_PRE_MIN_HZ / 1000u); return; }   /* 20261220: the lockout (o705api.h) */
@@ -712,7 +717,7 @@ void rad_mic_fn(int f)
 {
     switch (f) {
     case 1: rad_vfo_swap(); break;
-    case 2: rad_set_mute(!rad_muted); break;
+    case 2: rad_mute_toggle(); break;
     case 3: rad_band_go(1); break;
     case 4: rad_band_go(-1); break;
     case 5: rad_mode_next(); break;

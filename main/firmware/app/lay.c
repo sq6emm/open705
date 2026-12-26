@@ -703,7 +703,7 @@ int ui_action(int a, int arg, int is_long)
     case A_ATT: rad_att_toggle(); break;
     case A_NB: rad_nb_toggle(); break;
     case A_NR: rad_nr_toggle(); break;
-    case A_MUTE: rad_set_mute(!rad_muted); break;
+    case A_MUTE: rad_mute_toggle(); break;
     case A_KNOB_NEXT: rad_kfn = (rad_kfn + 1) % RAD_KF_N; rad_knob_t = ms_stamp_of(ms_now()); rad_pop(rad_kfn == RAD_KF_RF ? 2 : rad_kfn == RAD_KF_SQL ? 3 : 1); break;
     case A_VFO_SWAP: rad_vfo_swap(); break;
     case A_VFO_COPY: rad_vfo_copy(); break;

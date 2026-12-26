@@ -95,9 +95,12 @@ def t_ab_functions():
     if a and b:
         m0 = s.u32("rad_muted")
         press(s, b)
+        msg = lambda: s.m.mem(s.syms["rad_msg"], 40).split(b"\0")[0].decode(errors="replace")
         ok(s.u32("rad_muted") == (0 if m0 else 1), "B (MUTE): muted %d -> %d" % (m0, s.u32("rad_muted")), bad)
+        ok(msg() == ("MUTE off" if m0 else "MUTE"), "B (MUTE): message %r (want the AF-held one, rad_mute_toggle)" % msg(), bad)   # 20261226 (owner)
         press(s, b)
         ok(s.u32("rad_muted") == m0, "B again: muted %d" % s.u32("rad_muted"), bad)
+        ok(msg() == ("MUTE" if m0 else "MUTE off"), "B again: message %r" % msg(), bad)
         n0 = s.u32("rad_vfo"); press(s, a, 0.1, 0.6)
         ok(s.u32("rad_vfo") == n0 ^ 1, "A (VFO A/B): VFO %d -> %d" % (n0, s.u32("rad_vfo")), bad)
         w32(s, "rad_mica", 0)                                     # Off

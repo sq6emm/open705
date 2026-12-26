@@ -264,6 +264,7 @@ void rad_mode_next(void), rad_fil_next(void), rad_step_next(void), rad_agc_next(
 void rad_band_go(int dir);                  /* next / previous band (its stack register in use) */
 void rad_band_pick(int b);                  /* band grid: another band = its register in use; the band in use = its next register */
 void rad_set_af(int af), rad_set_rf(int rf), rad_set_sql(int sql), rad_set_mute(int on);
+void rad_mute_toggle(void);                  /* 20261226 (owner): THE MUTE on / off of every key (AF held, MIC key, the MUTE action): toggle + "MUTE" / "MUTE off" */
 void rad_knob(int counts);                  /* DIAL-B: the knob function's value */
 void rad_pre_toggle(void), rad_att_toggle(void), rad_nb_toggle(void), rad_nr_toggle(void);
 void rad_vfo_swap(void), rad_vfo_copy(void);
