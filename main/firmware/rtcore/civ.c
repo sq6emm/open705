@@ -45,6 +45,7 @@
 #include "ext.h"
 #include "civhook.h"
 #include "dg.h"                                  /* 20261223v04: the decodes extension (7F 10..13) */
+#include "tx.h"
 
 #define CIV_LEASE_MS 15000u
 #define CIV_HB_MS    150u
@@ -54,7 +55,7 @@
 extern uint8_t tx_dbg_state;
 int tx_micgain_civ(int set, unsigned v);      /* 20261219v15 (tx.h): 14 0B */
 static uint32_t civ_seq = 0x40000000u;
-struct civ_cfg civ_cfg = { CIV_ADDR, 1, 0, 0, 0, 0 };
+struct civ_cfg civ_cfg = { CIV_ADDR, 1, 0, 0, 1, 0 };
 
 /* ---- the application's hooks (api/civhook.h): without an application every one says "no" */
 __attribute__((weak)) int app_civ_key(const char *key, int put, int *v) { (void)key; (void)put; (void)v; return -1; }
@@ -64,6 +65,10 @@ __attribute__((weak)) int app_civ_xv_active(void) { return -1; }
 __attribute__((weak)) int app_civ_xv_activate(int p) { (void)p; return -1; }
 __attribute__((weak)) int64_t app_civ_xv_offset(void) { return 0; }
 __attribute__((weak)) int app_civ_xv_rf_to_if(uint64_t rf, uint32_t *if_hz) { (void)rf; (void)if_hz; return -1; }
+__attribute__((weak)) int app_civ_xv_resolve(uint64_t rf, int region, int *profile, uint32_t *if_hz)
+{ (void)region; if (rf > 0x7fffffffu || !o705_rx_ok((uint32_t)rf)) return -1; *profile = -1; *if_hz = (uint32_t)rf; return 0; }
+__attribute__((weak)) int app_civ_xv_ready(void) { return 0; }
+__attribute__((weak)) void app_civ_xv_commit(int profile, uint32_t hz) { (void)profile; (void)hz; }
 
 /* ---- the CI-V keys (settings store) */
 static int keyval(const char *kv, const char *k, const char **v)
@@ -101,7 +106,7 @@ void civ_cfg_load(void)
     civ_cfg.trv = (uint8_t)stored(ck[1], 0, 1, 1);
     civ_cfg.echo = (uint8_t)stored(ck[2], 0, 1, 0);
     civ_cfg.btecho = (uint8_t)stored(ck[3], 0, 1, 0);
-    civ_cfg.xvrf = (uint8_t)stored(ck[4], 0, 1, 0);
+    civ_cfg.xvrf = (uint8_t)stored(ck[4], 0, 1, 1);
     civ_cfg.dgpush = (uint8_t)stored(ck[5], 0, 1, 0);
     log_printf("civ: settings: address %02X, transceive %u, USB echo %u, BT echo %u, TRV frequency %s", civ_cfg.addr, civ_cfg.trv, civ_cfg.echo,
                civ_cfg.btecho, civ_cfg.xvrf ? "RF" : "IF");
@@ -158,7 +163,7 @@ static int set_u8(struct ext_sess *s, uint16_t type, int v)                     
     if (v < 0 || v > 255 || !ctrl(s)) return O705_EDENIED;
     return cmd(s, type, &m, sizeof m, 0);
 }
-/* the frequency CI-V shows: the radio's dial (IF), or with civxvrf = 1 on an active TRV band the transverter RF (dial + offset) */
+/* CI-V shows the radio's dial in IF mode, or the transverter RF on an active TRV band in RF mode. */
 static int trv_rf(void) { return civ_cfg.xvrf && app_civ_xv_active() >= 0; }
 static uint64_t rep_hz(uint32_t hz) { return trv_rf() ? (uint64_t)((int64_t)hz + app_civ_xv_offset()) : hz; }
 static long in_hz(int64_t v)                                                          /* a frequency received -> the radio's (IF), -1 refused */
@@ -316,11 +321,48 @@ static int set_mode(struct ext_sess *s, int api, int fil) { return set_mode_v(s,
 static int set_freq_v(struct ext_sess *s, long hz, int vfo)
 {
     struct o705_set_freq f = { (uint8_t)vfo, { 0, 0, 0 }, 0 };
+    int st;
     if (hz < 0 || !ctrl(s)) return O705_EDENIED;
     f.hz = (uint32_t)hz;
-    return cmd(s, O705_MSG_SET_FREQ, &f, sizeof f, 0);
+    st = cmd(s, O705_MSG_SET_FREQ, &f, sizeof f, 0);
+    if (st == O705_OK && !vfo) ext_note_frequency(f.hz);
+    return st;
 }
 static int set_freq(struct ext_sess *s, long hz) { return set_freq_v(s, hz, 0); }
+static int set_wire_freq(struct ext_sess *s, int64_t hz, int vfo)
+{
+    uint32_t if_hz;
+    int profile, region, st;
+    struct civ_xv x;
+    char cap[32], delay[32], result[8];
+    if (!civ_cfg.xvrf || vfo) return set_freq_v(s, in_hz(hz), vfo);
+    if (hz < 0 || !ctrl(s)) return O705_EDENIED;
+    region = rkey_int("region");
+    if (region < 1 || region > O705_REGION_MAX) return O705_EDENIED;
+    if (app_civ_xv_resolve((uint64_t)hz, region, &profile, &if_hz)) return O705_ERANGE;
+    if (profile == app_civ_xv_active()) return set_freq_v(s, (long)if_hz, 0);
+    if (tx_dbg_state || !app_civ_xv_ready()) return O705_EBUSY;
+    if (profile >= 0) {
+        int pct;
+        if (app_civ_xv_get(profile, &x)) return O705_EDENIED;
+        pct = x.pwr_mw / 100;
+        if (pct < 1) snprintf_(cap, sizeof cap, "txcapx=block");
+        else snprintf_(cap, sizeof cap, "txcapx=%d", pct > 100 ? 100 : pct);
+        snprintf_(delay, sizeof delay, "txdelayx=%u", x.txdelay_ms);
+    } else {
+        snprintf_(cap, sizeof cap, "txcapx=0");
+        snprintf_(delay, sizeof delay, "txdelayx=0");
+    }
+    st = set_freq_v(s, (long)if_hz, 0);
+    if (st != O705_OK) return st;
+    if (tx_setting(cap, 1, result, sizeof result) != 1 || tx_setting(delay, 1, result, sizeof result) != 1) {
+        (void)tx_setting("txcapx=block", 1, result, sizeof result);
+        log_printf("civ: transverter TX settings refused; TX blocked");
+        return O705_EDENIED;
+    }
+    app_civ_xv_commit(profile, if_hz);
+    return O705_OK;
+}
 static int vfo_op(struct ext_sess *s, int op, int v, int32_t val)                      /* 0.9: VFO_OP (rtcore/vfo.c) */
 {
     struct o705_vfo_op o;
@@ -715,7 +757,7 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
     if ((c == 0x0F || c == 0x0C || c == 0x0D || (c >= 0x08 && c <= 0x0B) || c == 0x1A) && fm_cmd(s, from, c, d, dn, st)) return;   /* 20261225: duplex, memories */
     switch (c) {
     case 0x00:                                                                       /* 20261223v04: a transceive frame from the controller = set, no reply */
-        if (dn >= 4 && dn <= 6 && set_freq(s, in_hz(unbcdle(d, dn))) == O705_OK) quiet(s);
+        if (dn >= 4 && dn <= 6 && set_wire_freq(s, unbcdle(d, dn), 0) == O705_OK) quiet(s);
         return;
     case 0x01:
         if ((dn == 1 || dn == 2) && st && set_mode(s, civ2api(d[0], 0), dn == 2 ? d[1] : 1) == O705_OK) quiet(s);
@@ -725,7 +767,7 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
         r[0] = 0x03; reply(s, from, r, 1 + freq_out(r + 1, rep_hz(st->hz))); return;
     case 0x05:                                                                       /* set frequency */
         if (dn < 4 || dn > 6) break;
-        if (set_freq(s, in_hz(unbcdle(d, dn))) != O705_OK) break;
+        if (set_wire_freq(s, unbcdle(d, dn), 0) != O705_OK) break;
         ok_(s, from); return;
     case 0x04:                                                                       /* read mode */
         if (dn || !st || st->mode >= sizeof api2civ) break;
@@ -764,7 +806,7 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
         struct o705_vfo v;
         if (dn < 1 || d[0] > 0x01 || !st) break;
         if (dn == 1) { vfo_get(&v); r[0] = 0x25; r[1] = d[0]; reply(s, from, r, 2 + freq_out(r + 2, rep_hz(d[0] ? v.uhz : st->hz))); return; }
-        if ((dn == 6 || dn == 7) && set_freq_v(s, in_hz(unbcdle(d + 1, dn - 1)), d[0]) == O705_OK) { ok_(s, from); return; }
+        if ((dn == 6 || dn == 7) && set_wire_freq(s, unbcdle(d + 1, dn - 1), d[0]) == O705_OK) { ok_(s, from); return; }
         break; }
     case 0x26: {                                                                     /* selected (00) / unselected (01) VFO mode, data, filter */
         struct o705_vfo v; int m, fl;

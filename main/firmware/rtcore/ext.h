@@ -114,6 +114,7 @@ const struct api_port *ext_tx_owner(void);                      /* NULL = nobody
 /* the latest RT-core state seen in rt_event (the CI-V engine answers from it) */
 struct o705_state; struct o705_meter; struct o705_tx_state;
 const struct o705_state *ext_last_state(void);                  /* NULL = no EV_STATE yet */
+void ext_note_frequency(uint32_t hz);
 const struct o705_meter *ext_last_meter(void);                  /* NULL = no EV_METER yet */
 int  ext_lease(struct ext_sess *s, int ctrl, uint32_t ttl_ms);  /* take (ctrl 1) / give back (0) the control lease: an O705_* status
                                                                  * (EDENIED without EXT_POL_CTRL, EBUSY: another session holds it) */
@@ -126,7 +127,7 @@ int  ext_console(const char *arg, char *o, int cap);            /* `ext ...` */
 #define CIV_ADDR 0xA4u                          /* the default (stock SET > Connectors > CI-V > CI-V Address); the live one: civ_cfg.addr */
 /* 20261223v04: the CI-V keys (settings store, MENU > System / Bluetooth / Transverters): civaddr 1..223 (default 164 = A4h), civtrv 0 / 1
  * (transceive, default 1 = stock ON), civecho 0 / 1 (USB echo back, default 0), btecho 0 / 1 (Bluetooth SPP echo back, default 0), civxvrf
- * 0 / 1 (the frequency CI-V reports on an active TRV band: 0 IF = the radio dial, default; 1 RF = the transverter frequency) */
+ * 0 / 1 (the frequency CI-V reports on an active TRV band: 0 IF = the radio dial; 1 RF = the transverter frequency, default) */
 struct civ_cfg { uint8_t addr, trv, echo, btecho, xvrf, dgpush; };   /* (dgpush: civdgpush 0 / 1, default 0 - new decode lines sent unsolicited) */
 extern struct civ_cfg civ_cfg;
 void civ_start(struct ext_sess *s);                             /* a CI-V session begins (defaults) */

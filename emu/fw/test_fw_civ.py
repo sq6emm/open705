@@ -849,11 +849,13 @@ def t_trv_cmds():
     """20261223v04 open705 transverter extension (command 7F, docs/CIV.md): write profile 1 field by field (7F 04 01 ff: name 10G, IF
     144 MHz, RF 10368 MHz, LO error +150 Hz, TX delay 50 ms, power 300 mW) -> the application's ui_xv[0]; 7F 05 01 = the whole record
     golden; FA: IF 471 MHz, RF = IF, TX delay 5 ms, power 10001 mW, a '*' in the name, Hz not a whole kHz, profile 05, field 06 written;
-    7F 01 01 activates (xvtr_act 0), 03 reports the IF (default), 7F 02 = the RF 10368.000150 MHz (6 bytes); 7F 03 01 = RF reporting:
+    7F 01 01 activates (xvtr_act 0), 03 reports the explicitly selected IF, 7F 02 = the RF 10368.000150 MHz (6 bytes); 7F 03 01 = RF reporting:
     03 / 25 00 / 1C 03 give the RF (6 bytes), 05 takes a 6-byte RF (converted to the IF), an RF outside the radio -> FA; 7F 02 sets the
     RF; key civxvrf follows; 7F 01 00 leaves (xvtr_act -1); 7F 01 02 (no band) / 05 -> FA"""
     s, p, a1 = session(); bad = []
     q(s, a1, civ(0x1A, 0x05, 0x01, 0x31, 0x00))                                  # (transceive off: only the answers here)
+    ok(q(s, a1, civ(0x7F, 0x03)) == ans(0x7F, 0x03, 0x01), "default RF", bad)
+    ok(q(s, a1, civ(0x7F, 0x03, 0x00)) == FB, "select IF", bad)
     for ff, v in TRV_FIELDS: ok(q(s, a1, civ(0x7F, 0x04, 0x01, ff, *v)) == FB, "7F 04 01 %02x" % ff, bad)
     s.run_for(0.3)
     ok(xv_mem(s, 0) == ("10G", 144000, 10368000, 150, 50, 300), "ui_xv[0] %s" % (xv_mem(s, 0),), bad)
@@ -889,6 +891,59 @@ def t_trv_cmds():
     s.run_for(0.5)
     ok(u32s(s, "xvtr_act") == -1 and q(s, a1, civ(0x7F, 0x02)) == FA, "left: xvtr_act %d" % u32s(s, "xvtr_act"), bad)
     r = q(s, a1, civ(0x03)); ok(len(r) == 11 and r != ans(0x03, *bcd5(144200000)), "03 after leaving (the radio's own band): %s" % r.hex(), bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_trv_auto_frequency():
+    """Standard CI-V selects configured regional transverters, translates both directions and leaves for a native frequency."""
+    s, p, a1 = session(); bad = []
+    q(s, a1, civ(0x1A, 0x05, 0x01, 0x31, 0x00))
+    ok(aput(p, "region=2") == F.OK, "region 2", bad)
+    for profile, rf in enumerate((222000000, 902000000, 1296000000), 1):
+        for field, value in ((1, bcd6(144000000)), (2, bcd6(rf)),
+                             (3, bytes([0x50, 0x01, 0x00, 0x00])), (4, bcdbe(50, 2)), (5, bcdbe(300, 3))):
+            ok(q(s, a1, civ(0x7F, 0x04, profile, field, *value)) == FB, "profile %d field %d" % (profile, field), bad)
+    s.run_for(0.5)
+    for profile, rf, cmd in ((1, 222100150, 0x05), (2, 902100150, 0x25), (3, 1296100150, 0x05)):
+        f = civ(cmd, *([0] if cmd == 0x25 else []), *bcd5(rf))
+        got = q(s, a1, f + civ(0x03))
+        s.run_for(0.5)
+        offset = struct.unpack("<q", s.m.mem(s.syms["rad_disp_off"], 8))[0]
+        ok(got == FB + ans(0x03, *bcd5(rf)) and u32s(s, "xvtr_act") == profile - 1 and rxrig.app_state(s)["hz"] == 144100000
+           and u32s(s, "rad_hz") + offset == rf, "auto profile %d: %s IF %d offset %d" % (profile, got.hex(), rxrig.app_state(s)["hz"], offset), bad)
+        ok(q(s, a1, civ(0x03)) == ans(0x03, *bcd5(rf)), "profile %d read RF" % profile, bad)
+        ok(akey(s, p, "txcapx") == "txcapx=3" and akey(s, p, "txdelayx") == "txdelayx=50", "profile TX limits", bad)
+    ok(q(s, a1, civ(0x25, 0x01, *bcd5(1296200150))) == FB, "unselected VFO RF set", bad)
+    ok(q(s, a1, civ(0x25, 0x01)) == ans(0x25, 0x01, *bcd5(1296200150))
+       and u32s(s, "xvtr_act") == 2, "unselected VFO RF read", bad)
+    ok(q(s, a1, civ(0x00, *bcd5(14074000)), 0.4) == b"", "transceive set reply", bad)
+    s.run_for(0.5)
+    ok(u32s(s, "xvtr_act") == -1 and rxrig.app_state(s)["hz"] == 14074000 and akey(s, p, "txcapx") == "txcapx=0", "leave transverter", bad)
+    ok(aput(p, "region=1") == F.OK, "region 1", bad)
+    ok(q(s, a1, civ(0x05, *bcd5(222100150))) == FA and u32s(s, "xvtr_act") == -1, "222 unavailable in region 1", bad)
+    for field, value in ((1, bcd6(144000000)), (2, bcd6(1296000000))):
+        ok(q(s, a1, civ(0x7F, 0x04, 0x04, field, *value)) == FB, "duplicate profile", bad)
+    ok(q(s, a1, civ(0x05, *bcd5(1296100150))) == FA and u32s(s, "xvtr_act") == -1, "ambiguous profiles refused", bad)
+    ok(q(s, a1, civ(0x7F, 0x03, 0x00)) == FB, "select IF mode", bad)
+    ok(q(s, a1, civ(0x05, *bcd5(1296100150))) == FA, "IF mode does not auto select", bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_trv_auto_ptt():
+    """A same-packet PTT cannot bypass the newly selected transverter's TX inhibit."""
+    import test_fw_tx as T
+    s, p, a1 = session(tx=True); bad = []
+    s.m.uc.mem_write(s.syms["ui_xv"], struct.pack("<10s2xIIiHH", b"10G", 144000, 10368000, 0, 0, 0))
+    T.enable(p); s.run_for(0.5)
+    q(s, a1, civ(0x1A, 0x05, 0x01, 0x31, 0x00))
+    got = q(s, a1, civ(0x05, *bcd6(10368100000)) + civ(0x1C, 0x00, 0x01), 3.0)
+    s.run_for(0.5)
+    ok(got == FB + FA and u32s(s, "xvtr_act") == 0 and not T.sctxs(s)
+       and T.sget(p, "txcapx") == "txcapx=block", "auto-select then PTT: %s" % got.hex(), bad)
     clean(s, bad)
     return bad
 

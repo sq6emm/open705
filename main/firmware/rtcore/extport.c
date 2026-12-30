@@ -87,6 +87,7 @@ const struct api_port *ext_tx_owner(void) { owner_check(); return tx_owner; }
 
 /* ---- the cache the CI-V engine answers from */
 const struct o705_state *ext_last_state(void) { return have_st ? &last_st : 0; }
+void ext_note_frequency(uint32_t hz) { if (have_st) last_st.hz = hz; }
 const struct o705_meter *ext_last_meter(void) { return have_mt ? &last_mt : 0; }
 
 void ext_event(uint16_t type, const void *pl, uint16_t n)

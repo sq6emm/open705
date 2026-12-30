@@ -191,6 +191,8 @@ void set_xvtr_open(int field);              /* XVTR screen: edit field 0 name, 1
 struct xvtr { char name[10]; uint32_t if_khz, rf_khz; int32_t lo_err_hz; uint16_t txdelay_ms, pwr_mw; };
 extern struct xvtr ui_xv[4];
 extern int ui_xv_cur;
+void rad_civ_xv_commit(int profile, uint32_t hz);
+int rad_ham_of(uint32_t hz, int region);
 void set_xvtr_reset(void);
 void set_put_key(const char *k);            /* 20261223v04: one managed key to the store (SETTINGS_PUT of its line, menu.c) */
 int  set_xvtr_parse(int n, const char *v);  /* the stored line (either format); 0 ok */

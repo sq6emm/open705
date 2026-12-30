@@ -18,7 +18,7 @@
 #define CIV_X_IDENT     0x00u   /* read: "open705" + fw version (11 ASCII) + protocol version (BCD) + capability bits */
 #define CIV_X_ACTIVE    0x01u   /* read / set: the active TRV band, 1 byte BCD 00 = none (the radio's own bands), 01..04 = profile 1..4 */
 #define CIV_X_RF        0x02u   /* read / set: the TRV RF (displayed) frequency, 6 bytes LE BCD Hz; FA with no TRV band / outside */
-#define CIV_X_FREQMODE  0x03u   /* read / set: "CI-V frequency on TRV" 00 = IF (the radio's dial, default), 01 = RF (key civxvrf) */
+#define CIV_X_FREQMODE  0x03u   /* read / set: "CI-V frequency on TRV" 00 = IF, 01 = RF (default; key civxvrf) */
 #define CIV_X_FIELD     0x04u   /* 04 pp ff [data]: one field of profile pp (BCD 01..04), read without data, write with data */
 #define CIV_X_PROFILE   0x05u   /* 05 pp: the whole profile record (read only) */
 #define CIV_X_DGSTAT    0x10u   /* read: the decoder status (state, mode, sub, newest / oldest line seq, lines held, IQ sets lost, mode name) */
@@ -46,4 +46,8 @@ int     app_civ_xv_active(void);                         /* the active TRV band'
 int     app_civ_xv_activate(int p);                      /* p 0..3: that TRV band, -1: back to the radio's own bands; 0 ok, -1 refused */
 int64_t app_civ_xv_offset(void);                         /* the active band's RF - IF (Hz, xvtr_offset_hz), 0 none */
 int     app_civ_xv_rf_to_if(uint64_t rf, uint32_t *if_hz);   /* xvtr_rf_to_if: 0 ok, -1 no band / outside the radio */
+/* Resolve without changing state; commit only after the RT-core accepts the IF and applies the TX limits. */
+int     app_civ_xv_resolve(uint64_t rf, int region, int *profile, uint32_t *if_hz);
+int     app_civ_xv_ready(void);
+void    app_civ_xv_commit(int profile, uint32_t if_hz);
 #endif

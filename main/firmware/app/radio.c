@@ -106,6 +106,7 @@ char *rad_cfg_img(int fpga, uint32_t **crc) { static char n[2][4]; static uint32
 
 /* ------------------------------------------------------------------ helpers (diag) */
 int rad_band_of(uint32_t hz) { for (int i = 0; i < RAD_NBAND; i++) if (hz >= rad_bands[i].lo && hz <= rad_bands[i].hi) return i; return -1; }
+int rad_ham_of(uint32_t hz, int region) { return o705_ham_of_r(hz, region); }
 const char *rad_step_text(int st)
 {
     return st == 10 ? "10 Hz" : st == 100 ? "100 Hz" : st == 1000 ? "1 kHz" : st == 10000 ? "10 kHz" : st == 100000 ? "100 kHz" : "1 MHz";
@@ -176,6 +177,15 @@ static void note_band(void)
     if (switching) return;
     if (xvtr_act >= 0) { struct rad_vfo *v = xvtr_reg(xvtr_act); v->hz = rad_hz; v->mode = (uint8_t)rad_mode; v->fil = (uint8_t)rad_fil; return; }
     if (b >= 0) { struct rad_vfo *v = &rad_stack[b][rad_stack_pos[b]]; v->hz = rad_hz; v->mode = (uint8_t)rad_mode; v->fil = (uint8_t)rad_fil; }
+}
+void rad_civ_xv_commit(int profile, uint32_t hz)
+{
+    note_band();
+    xvtr_act = profile;
+    rad_disp_off = profile >= 0 ? xvtr_offset_hz(profile) : 0;
+    rad_hz = hz;
+    note_band();
+    rad_ui_mark();
 }
 static void span_check(void);
 int rad_set_freq(uint32_t hz)

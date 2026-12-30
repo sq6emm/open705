@@ -1,6 +1,7 @@
 # Band plans of the out-of-band transmit warning (IARU R1 / R2 / R3, Japan)
 
-Added 2026-12-22 (fw 20261222v93). MENU > Receiver > **Band plan** chooses which table of amateur bands the transmit warning uses:
+Added 2026-12-22 (fw 20261222v93). MENU > Receiver > **Band plan** chooses the amateur-band table used for transmit warnings and
+CI-V transverter profile selection:
 **IARU R1 (Europe, Africa, default)**, **IARU R2 (Americas)**, **IARU R3 (Asia, Pacific)**, **Japan** (added 2026-12-22, the default
 on a radio installed from the JA packages - section "Japan" below). Stored key `region` = `1` | `2` | `3` | `4` (short code `Zg`; any
 other value is refused with ERANGE). A missing key = the default of the radio: `4` (Japan) when the bootloader that started the firmware
@@ -9,12 +10,13 @@ is J-keyed, else `1`. v93 .. v98 left `region=1` out of the stored text as a def
 
 What the setting changes, and what it does not:
 
-| Changes (warning only) | Does NOT change |
+| Changes | Does NOT change |
 |---|---|
 | the colour of the main frequency (amber outside the region's bands) | the airband lock 108-137 MHz (MENU > Receiver > Airband TX) |
 | the TX key-up warning: "TX outside the IARU R2 amateur bands" / "TX outside the Japan amateur bands" (screen), "outside the IARU R2 amateur bands" (log, `tx status`, console) | PMR446 lock (MENU > Receiver > PMR446 TX) |
 | EV_TX_STATE flag `O705_TXF_OUTBAND` (API), the CI-V / API view of it, `tx class <Hz>` | no transmit filter 200-390 MHz and the IF notch 37-49.999 MHz (no TX) |
 | `o705_tx_freq_class_r(hz, air, region)` in `api/o705api.h` (`o705_tx_freq_class` = region 1) | the 60-69.99 MHz power cap, the tuning range 30 kHz-199.999 / 400-470 MHz |
+| automatic CI-V transverter selection by RF band (including higher bands listed in [CIV.md](CIV.md)) | transmit authorization or national licence conditions |
 
 The warning is a warning only: nothing is blocked because of the band plan (owner decision 2026-12-14, "TX unlocked everywhere").
 All messages on the radio are English (owner rule 2026-12-22); v19 .. v92 said "OUTSIDE the standard bands" plus a Polish suffix.

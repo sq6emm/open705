@@ -218,7 +218,7 @@ int rad_sp_psk, rad_sp_wspr;
 char rad_sp_call[13], rad_sp_grid[7], rad_sp_stat[64] = "?", rad_sp_loc[64] = "?";   /* (rad_sp_grid "" = auto: the GPS fix) */
 /* 20261218v29: the SEND jack (defaults of rtcore/tx.c: output on, input on, TX delay OFF in every band group) */
 int rad_send_out = 1, rad_send_in = 1, rad_txd[4];
-int rad_civ_addr = 0xA4, rad_civ_trv = 1, rad_civ_echo, rad_bt_echo, rad_civ_xvrf, rad_civ_dgpush;   /* 20261223v04: the defaults of rtcore/civ.c (civaddr / civtrv / civecho / btecho / civxvrf) */
+int rad_civ_addr = 0xA4, rad_civ_trv = 1, rad_civ_echo, rad_bt_echo, rad_civ_xvrf = 1, rad_civ_dgpush;
 static struct { const char *key; int *v; int sent; } net_int[] = {      /* sent = the value the RT-core has (loaded / last PUT) */
     { "wlan", &rad_wl_on, 0 }, { "wlansec", &rad_wl_sec, 2 }, { "wlanport", &rad_wl_port, 50705 }, { "wlanctrl", &rad_wl_ctrl, 0 },
     { "wlanptt", &rad_wl_ptt, 0 }, { "wlanapsec", &rad_wl_apsec, 1 }, { "wlanapch", &rad_wl_apch, 6 },
@@ -229,7 +229,7 @@ static struct { const char *key; int *v; int sent; } net_int[] = {      /* sent 
     { "pskrep", &rad_sp_psk, 0 }, { "wsprnet", &rad_sp_wspr, 0 },  /* (20261218: MENU > Spots) */
     { "sendout", &rad_send_out, 1 }, { "sendin", &rad_send_in, 1 }, { "txdelayhf", &rad_txd[0], 0 }, { "txdelay50", &rad_txd[1], 0 },
     { "txdelay144", &rad_txd[2], 0 }, { "txdelay430", &rad_txd[3], 0 }, { "txair", &rad_tx_air, 0 }, { "region", &rad_tx_reg, 1 },
-    { "civaddr", &rad_civ_addr, 0xA4 }, { "civtrv", &rad_civ_trv, 1 }, { "civecho", &rad_civ_echo, 0 }, { "btecho", &rad_bt_echo, 0 }, { "civxvrf", &rad_civ_xvrf, 0 }, { "civdgpush", &rad_civ_dgpush, 0 } };   /* (20261223v04: CI-V) */   /* (20261218v29: the SEND jack, the airband unlock) */
+    { "civaddr", &rad_civ_addr, 0xA4 }, { "civtrv", &rad_civ_trv, 1 }, { "civecho", &rad_civ_echo, 0 }, { "btecho", &rad_bt_echo, 0 }, { "civxvrf", &rad_civ_xvrf, 1 }, { "civdgpush", &rad_civ_dgpush, 0 } };   /* (20261223v04: CI-V) */   /* (20261218v29: the SEND jack, the airband unlock) */
 static uint32_t net_stat_t;
 static void net_cmd(int put, const char *k, const char *v)
 {

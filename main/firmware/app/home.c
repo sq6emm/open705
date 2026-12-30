@@ -11,6 +11,7 @@ int app_home_shown;
 #define NQ 128                              /* (20261225: + 3 HM-243 keys micud / mica / micb - 112 dropped 2; issue 12: + the 2 CESSB keys (112 was one short for them alone); M4: + 14 WLAN / Bluetooth keys asked for at start; 20261219 v58: + 8 PMR / FM tone keys - 96 dropped the last 5, the operating state among them) */
 static struct { uint16_t type, n; uint32_t *seq_out; uint8_t p[O705_PAYLOAD_MAX]; } q[NQ];
 static int q_head, q_n;
+int app_civ_xv_ready(void) { return rad_on && !q_n && !o705_ring_used(api_app.cmd); }
 uint32_t app_cmd_drops, app_cmd_sent;
 int app_cmd(uint16_t type, const void *payload, uint16_t n, uint32_t *seq_out)
 {

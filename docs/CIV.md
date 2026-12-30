@@ -53,7 +53,7 @@ SETTINGS_PUT on the console, from the application and from the aux client.
 | `civtrv` | 0 / 1 (1) | System > CI-V transceive | ... > CI-V Transceive (default ON); also `1A 05 0131` |
 | `civecho` | 0 / 1 (0) | System > CI-V USB echo back | ... > CI-V USB Echo Back (default OFF); also `1A 05 0132` |
 | `btecho` | 0 / 1 (0) | Bluetooth > CI-V echo back | Bluetooth Set > Data Device Set > Serialport Function |
-| `civxvrf` | 0 IF / 1 RF (0) | Transverters > CI-V frequency | (open705 only); also `7F 03` |
+| `civxvrf` | 0 IF / 1 RF (1) | Transverters > CI-V frequency | (open705 only); also `7F 03`. A saved IF choice remains in effect. |
 | `civdgpush` | 0 / 1 (0) | System > CI-V decode push | (open705 only): new decode lines sent unsolicited (6.4) |
 
 ## 3. Frame rules
@@ -103,7 +103,7 @@ FA reasons:
 | 02 | - | read the band edge frequencies [3, 16] | FA | NOMAP: open705 has a 15-band table and transmits at any tunable frequency (a warning outside the region's bands). The stock "band edge" answer has no counterpart. |
 | 03 | - | read the operating frequency [3, 16] | R | RT-core dial; RF on a TRV band with `civxvrf` = 1 |
 | 04 | - | read the operating mode [3, 16] | R | mode + filter 01..03 |
-| 05 | - | set the operating frequency [3, 16] | S | SET_FREQ; RF converted to the IF on a TRV band with `civxvrf` = 1 (FA outside the radio); FA in the 200..400 MHz receive gap |
+| 05 | - | set the operating frequency [3, 16] | S | SET_FREQ; RF mode automatically selects a matching transverter and converts RF to IF; FA for an ambiguous profile or unreceivable IF |
 | 06 | - | set the operating mode [3, 16] | S | SET_MODE; the filter optional (the mode's own); clears the data mode |
 | 07 | (none) | select the VFO mode [3] | S | FB (open705 is always in VFO mode) |
 | 07 | 00 / 01 | select VFO A / B [3] | S | VFO_OP SELECT |
@@ -325,9 +325,23 @@ Conventions, chosen to fit Hamlib's `struct cmdparams` and Icom habits:
 | `7F 00` | `7F 00` + `open705` (7 ASCII) + firmware version (11 ASCII, `YYYYMMDDvNN`) + protocol version (1 byte BCD, `01`) + capabilities (1 byte) | identify / probe (read only). Capability bits: 0 = TRV profiles and bands, 1 = IF / RF frequency switch, 2 = 6-byte frequencies from 10 GHz, 3 = CI-V transceive, 4 = the decodes (6.4). This version sends `1F`. |
 | `7F 01` | `bb`: 1 byte BCD, `00` = no TRV band (the radio's own bands), `01..04` = profile 1..4 | the active TRV band. Writing `01..04` activates that band, as the BAND sheet does: the band's own register, first use = the profile's IF in USB. Writing `00` leaves to the radio's own band last used. FA: the profile is not a band (unset, IF = RF, IF outside the radio), a number above 04, or transmitting. The change is sent as a transceive frame to every port, this one included. |
 | `7F 02` | 6 bytes LE BCD Hz | the TRV RF frequency, i.e. the displayed frequency = IF dial + offset (`xvtr_offset_hz`: (RF - IF) x 1000 +/- LO error). Writing converts it with `xvtr_rf_to_if`. FA when no TRV band is active, or when the IF would be outside the radio (or in its receive gap). |
-| `7F 03` | `00` IF / `01` RF | "CI-V frequency on TRV" (key `civxvrf`, MENU > Transverters > CI-V frequency). With `01` on an active TRV band, `00`, `03`, `05`, `25 00 / 01` and `1C 03` use the RF: 6 bytes from 10 GHz, and a written RF is converted to the IF (FA outside the radio). Default `00`: what CI-V shows is the radio's own dial. |
+| `7F 03` | `00` IF / `01` RF | "CI-V frequency on TRV" (key `civxvrf`, MENU > Transverters > CI-V frequency). Default `01`: on an active TRV band, `00`, `03`, `05`, `25 00 / 01` and `1C 03` use RF, with 6 bytes from 10 GHz. `00` uses the radio's IF and disables automatic selection. |
 | `7F 04 pp ff` | the field's data (below) | one field of profile `pp` (`01..04`): read without data, write with data |
 | `7F 05 pp` | `vv` + name + IF + RF + LO error + TX delay + power (31 bytes: the fields 06, 00..05 in this order) | the whole profile (read only) |
+
+In RF mode, selected-VFO writes (`00`, `05`, `25 00`) match a configured profile's RF reference to the requested frequency's amateur band,
+using MENU > Receiver > Band plan. A unique match selects the profile and tunes the corresponding IF, including LO error; a receivable
+native frequency with no profile match leaves the transverter. A matching profile takes precedence over a native band. Multiple matching
+profiles or an unreceivable IF are refused. An unselected-VFO write (`25 01`) uses the active profile and does not change bands. Outside
+the selection ranges, an active transverter still accepts RF values that convert to a receivable IF, as before. Band changes are refused
+while TX is armed or transmitting, or while application commands are pending; the client may retry. The power cap and TX delay are applied before the
+next CI-V command can key the transmitter.
+
+The existing regional warning tables supply the bands through 470 MHz. Additional matching ranges in MHz are 222-225 and 902-928
+(R2 only), 1240-1300, 2300-2450 (R1/R3/Japan; R2: 2300-2310 and 2390-2450), 3300-3500 (R1/R2), 5650-5925, 10000-10500,
+24000-24250, 47000-47200, 75500-81000, 119980-120020, 142000-149000 and 241000-250000. These ranges select profiles only; they
+are not authorization to transmit, and national allocations can differ. The region tables for the higher bands are approximations,
+not a substitute for checking the operator's national allocations.
 
 Profile fields (`ff`). The checks are the ones MENU > Transverters makes:
 

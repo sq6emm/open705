@@ -21,8 +21,8 @@
  * XVTR_MIN_MW (100 mW = 1 %, the lowest step) = refused too: the radio cannot go lower. The TX delay goes to the RT-core as txdelayx
  * (0 or 10..500 ms, live; 0 when no TRV band is active). A transmission keyed by the RT-core itself (CI-V / USB / BT / WLAN PTT of a PC
  * program) is capped too: the RT-core applies txcapx (sent here with the band) at EVERY key-up, limit 0 = txcapx=block = refused
- * (fw-civ ptt_xvtr_cap / trv_ptt). CI-V reports the radio's own (IF) frequency by default, the RF with MENU > Transverters > CI-V
- * frequency = RF (key civxvrf); the CI-V extension 7F reads / writes the profiles and picks the band (app_civ_xv_* below, docs/CIV.md).
+ * (fw-civ ptt_xvtr_cap / trv_ptt). CI-V reports RF by default; MENU > Transverters > CI-V frequency can select IF (key civxvrf).
+ * The CI-V extension 7F reads / writes profiles and picks the band (app_civ_xv_* below, docs/CIV.md).
  *
  * Persistence: xvtr_active() / xvtr_activate() are the hooks for the radio state persistence (rstate, another change): store
  * xvtr_active() with the state, call xvtr_activate(p) after the profiles are loaded at start. */
@@ -209,3 +209,53 @@ int app_civ_xv_activate(int p)
 }
 int64_t app_civ_xv_offset(void) { return xvtr_act >= 0 ? xvtr_offset_hz(xvtr_act) : 0; }
 int app_civ_xv_rf_to_if(uint64_t rf, uint32_t *if_hz) { return xvtr_rf_to_if(rf, if_hz); }
+
+/* Bounds are for profile selection, not transmit authorization. Region bits: R1, R2, R3, Japan. */
+static int xvtr_same_band(uint64_t a, uint64_t b, int region)
+{
+    static const struct { uint64_t lo, hi; unsigned regions; } bands[] = {
+        { 222000000ull, 225000000ull, 2 }, { 902000000ull, 928000000ull, 2 },
+        { 1240000000ull, 1300000000ull, 15 },
+        { 2300000000ull, 2450000000ull, 13 },
+        { 2300000000ull, 2310000000ull, 2 }, { 2390000000ull, 2450000000ull, 2 },
+        { 3300000000ull, 3500000000ull, 3 }, { 5650000000ull, 5925000000ull, 15 },
+        { 10000000000ull, 10500000000ull, 15 }, { 24000000000ull, 24250000000ull, 15 },
+        { 47000000000ull, 47200000000ull, 15 }, { 75500000000ull, 81000000000ull, 15 },
+        { 119980000000ull, 120020000000ull, 15 }, { 142000000000ull, 149000000000ull, 15 },
+        { 241000000000ull, 250000000000ull, 15 }
+    };
+    if (a <= 470000000u && b <= 470000000u) {
+        int band = rad_ham_of((uint32_t)a, region);
+        if (band >= 0 && band == rad_ham_of((uint32_t)b, region)) return 1;
+    }
+    for (unsigned i = 0; i < sizeof bands / sizeof bands[0]; i++)
+        if ((bands[i].regions & (1u << (region - 1))) && a >= bands[i].lo && a <= bands[i].hi && b >= bands[i].lo && b <= bands[i].hi) return 1;
+    return 0;
+}
+int app_civ_xv_resolve(uint64_t rf, int region, int *profile, uint32_t *if_hz)
+{
+    int found = -1;
+    int64_t hz = 0;
+    if (region < 1 || region > O705_REGION_MAX) return -1;
+    for (int p = 0; p < CIV_XV_N; p++) {
+        int64_t v;
+        if (!xvtr_ok(p) || !xvtr_same_band(rf, (uint64_t)ui_xv[p].rf_khz * 1000u, region)) continue;
+        v = (int64_t)rf - xvtr_offset_hz(p);
+        if (v < MIF_F_MIN || v > MIF_F_MAX || !o705_rx_ok((uint32_t)v)) return -1;
+        if (found >= 0) return -1;
+        found = p; hz = v;
+    }
+    if (found < 0) {
+        if (rf <= MIF_F_MAX && o705_rx_ok((uint32_t)rf)) { *profile = -1; *if_hz = (uint32_t)rf; return 0; }
+        if (xvtr_act < 0 || xvtr_rf_to_if(rf, if_hz)) return -1;
+        *profile = xvtr_act; return 0;
+    }
+    *profile = found; *if_hz = (uint32_t)hz;
+    return 0;
+}
+void app_civ_xv_commit(int profile, uint32_t if_hz)
+{
+    rad_civ_xv_commit(profile, if_hz);
+    xvtr_txd_sent = profile >= 0 ? ui_xv[profile].txdelay_ms : 0;
+    xvtr_cap_sent = profile >= 0 ? cap_of(profile) : 0;
+}
