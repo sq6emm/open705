@@ -109,6 +109,7 @@ static struct {
     uint32_t tune_word, ident[6], boot_bytes, t_meter, starts;
     char err[96], tune_why[72];
 } R = { .rx = O705_RX_NOT_STARTED, .muted = 1, .usb_af = 1, .caps = -1 };
+static uint8_t usb_if_mode;
 /* what the operator asked for (kept while RX is off; the night rule: AF 0 + MUTE until changed after power-on) */
 static struct { uint32_t hz; uint8_t mode, api_mode, fil, af, rf, agc, nb, nr, pre, att, sql, muted; int16_t width, shift; uint8_t nb_level, nr_level; } W =
     { 7074000u, M_USB, O705_MODE_USB, 2, 0, 255, AGC_MID, 0, 0, 0, 0, 0, 1, 0, 0, 0x80, 0 };
@@ -267,6 +268,7 @@ int rx_allowed(uint32_t w)
         if (sub == 0x0Bu) return (w & 0x0E00u) == 0u && ((w >> 12) & 0xFu) <= 3u;   /* 20261218: 7E 0B the receive tone squelch (kind 0..3, bits 8..0) */
         if (sub == 0x0Cu) return mm == 0u && (w & 0xFFu) <= 3u;       /* 20261219v12: 7E 0C 00 0m, the microphone to DCX_REC (IF-DSP 27A; rtcore/apath.c); 20261225 bit 1 the recorder (27C, rec.c) */
         if (sub == 0x0Du) return mm == 0u && (w & 0xFFu) <= 3u;       /* 20261219v12: 7E 0D 00 vv, DCR_PLAY to the speaker / the demodulator muted (27A; apath.c) */
+        if (sub == 0x0Fu) return mm == 0u && (w & 0xFFu) <= 1u;
         return sub == 0x00u || sub == 0x03u || sub == 0x09u;
     }
     return 1;
@@ -773,6 +775,9 @@ static int start(void)
      * every amateur FM transmitter pre-emphasises, so voice came out shrill and the hiss loud at any volume (owner: "FM sounds ugly
      * even at AF 1"). The DSP applies it in FM / DV only (rxfeat.inc rxf_fm); the other modes do not read the bit. */
     if (put(RX_OPT_7E03) != IFD_OK) log_printf("rx: 7E 03 (FM de-emphasis) not sent");
+    if (usb_if_mode && (img_dsp_crc_seen != IMG_DSP_USBIF_CRC || put(0x7E0F0001u) != IFD_OK)) {
+        snprintf_(why, sizeof why, "USB IF selection could not be restored"); goto bad;
+    }
     BTR.mic_sent = 0xFF; if (BTR.route) BTR.dirty = 1;                  /* 20261216v07: the program starts at its own BT MOD gain default: ours again */
     iq_rx_started();                                                    /* M3: 7E 01 02 00 again when the IQ stream is open (rx_restart) */
     apath_rx_started();                                                 /* 20261219v12: the CPU audio paths' 7E 0D state again (rtcore/apath.c) */
@@ -1235,6 +1240,21 @@ static void scope_poll(uint32_t t)
 uint32_t rx_cw_last;                         /* the last side-tone word (console `cw`) */
 int rx_cw_stone(void) { return R.on && cw_on() && R.caps >= 0 && (R.caps & 0x80); }   /* our IF-DSP's own side tone (7E 00 bit 7) */
 int rx_caps_bits(void) { return R.on ? R.caps : -1; }
+int rx_usb_if_get(void) { return usb_if_mode; }
+int rx_usb_if_set(unsigned mode)
+{
+    int st;
+    if (mode > 1) return O705_EINVAL;
+    if (tx_rx_busy()) return O705_ESTATE;
+    if ((st = chk()) != O705_OK) return st;
+    if (img_dsp_crc_seen != IMG_DSP_USBIF_CRC) {
+        if (mode) { log_printf("rx: USB IF unsupported by IF-DSP %08x", img_dsp_crc_seen); return O705_EDENIED; }
+    } else if (put(0x7E0F0000u | mode) != IFD_OK) {
+        log_printf("rx: USB AF/IF word not sent"); return O705_EIO;
+    }
+    usb_if_mode = (uint8_t)mode;
+    return O705_OK;
+}
 /* M3 (WP2): the IQ stream's words (rtcore/iq.c) - through the receive guard, never while the transmitter holds the IF-DSP */
 int rx_iq_word(uint32_t w)
 {

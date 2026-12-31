@@ -165,7 +165,7 @@ FA reasons:
 | 1A | 03 | IF filter width [5, 19] | FA | NOMAP: FIL1..3 have fixed widths per mode; there is no per-filter width setting over the API |
 | 1A | 04 | AGC time constant [5, 19] | FA | NOMAP: AGC FAST / MID / SLOW presets, no time constant |
 | 1A | 05 | SET items [5-14] | see section 5 | 21 of 360 items supported, 339 FA |
-| 1A | 06 | data mode with filter [14, 21] | S | USB-D / LSB-D / AM-D / FM-D |
+| 1A | 06 | data mode with filter [14, 21] | S | USB-D / LSB-D / AM-D / FM-D; uses the selected-VFO mode, including immediately after a mode command |
 | 1A | 07 / 08 | NTP access, NTP result [14] | FA | NOMAP: MENU > Time > NTP: sync now is an action without a stock-form status |
 | 1A | 09 | OVF indicator [14] | FA | NOMAP (as 15 07) |
 | 1A | 0A | share pictures [14] | FA | DV |
@@ -239,11 +239,12 @@ The format is `1A 05 <hi> <lo>` (the item number as 2 BCD bytes). A read has no 
 | 0090..0102 | DV set: standby beep, auto reply, DV data TX, fast data, GPS speed, TX delay, digital monitor, repeater set, auto detect, RX record, BK, EMR, EMR AF [7] | FA | DV |
 | 0103..0106 | QSO / RX log, CSV format [7] | FA | NOFN |
 | 0107, 0108 | SP jack function, phones level [7] | FA | NOFN |
-| 0109..0113 | USB AF/IF output select, AF level, AF SQL, beep / speech, IF level [7] | FA | NOMAP: open705's USB audio path has no AF / IF selection and no separate output level setting |
+| 0109 | USB AF/IF output select [7] | S | `00` AF (default), `01` 12 kHz IF; RAM only, restored across RX restart. Writes while RX is stopped or TX owns the DSP, or IF on an unsupported DSP, return FA. WFM falls back to AF; selected IF is silent while transmitting. See `BANDWIDTH.md` section 10 for hardware observations and limitations. |
+| 0110..0113 | USB AF level, AF SQL, beep / speech, IF level [7] | FA | NOMAP: no separate USB output level or squelch settings |
 | 0114, 0115 | WLAN AF/IF output, AF SQL [7] | FA | NOFN (no WLAN audio: RS-BA1 protocol not implemented, section 1) |
 | 0116 | MOD Input > USB MOD level [8] | **S** | key txusbmod (RAM): 0000..0255 = 0..100 % |
 | 0117 | WLAN MOD level [8] | FA | NOFN (as 0114) |
-| 0118, 0119 | DATA OFF MOD, DATA MOD source [8] | FA | NOMAP: the data modes always modulate from USB, the voice modes from the microphone (no source choice) |
+| 0118, 0119 | DATA OFF MOD, DATA MOD source [8] | **S** | `00` MIC, `01` USB; defaults MIC for voice and USB for data. Stored independently and shared with MENU > Receiver. `02` MIC+USB and `03` WLAN are not implemented and return FA. A change applies on the next key-up. |
 | 0120, 0121, 0123, 0124 | SEND output HF / 50 / 144 / 430 [8] | FA | NOMAP: open705 has one SEND output switch for every band (MENU > Receiver > SEND output) |
 | 0125..0127 | USB SEND, USB keying CW / RTTY (DTR / RTS) [8] | FA | NOFN: open705 keys only by CI-V `1C 00` and the API, never by DTR / RTS (Linux raises RTS at open) |
 | 0128..0130 | external keypad voice / keyer / RTTY [8] | FA | NOFN |

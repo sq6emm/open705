@@ -63,9 +63,9 @@ enum { I_BL, I_THEME, I_HOME, I_UISET, I_KEYS, I_AA,
        I_BTHS, I_HSSCAN, I_HSCONN, I_HSDISC, I_HSAUTO, I_HSAF, I_HSLVL, I_HSMIC, I_HSPTT, I_HSTOT, I_HSIDLE, I_HSSTAT,
        I_TMSRC, I_TMGPS, I_TMNTP, I_TMNTPSYNC, I_TMDCF, I_TMECZ, I_TMSTAT, I_TMSGPS, I_TMSNTP, I_TMSDCF, I_TMSECZ,
        I_SPCALL, I_SPGRID, I_SPPSK, I_SPWSPR, I_SPLOC, I_SPSTAT,        /* 20261218: MENU > Spots */
-       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_POCORR, I_CIVADDR, I_CIVTRV, I_CIVECHO, I_CIVDGPUSH, I_BTECHO, I_CIVXVRF, I_APRS0, I_APRS_END = I_APRS0 + 32, I_OTA, I_OTACHK, I_OTAREL, I_OTAVAR, I_OTAGET, I_OTASTAT, I_FMR, I_FM0, I_FM_END = I_FM0 + 24, I_RECG, I_REC, I_RECSTAT, I_RECTX, I_RECSPLIT, I_RECLIST, I_RECSTOP, I_RECF0, I_RECF_END = I_RECF0 + 12, I_MICUD, I_MICA, I_MICB, I_CESSB, I_CESSBL, I_BTPAIR, I_NITEMS };   /* (20261225: HM-243 keys; issue 12: CESSB, CESSB level) */   /* (20261225: FM / repeater / memories, fmrep.c) */   /* (20261224: the online update) */   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
+       I_SPLIT, I_QSPLIT, I_SPLITOFS, I_RIT, I_DTX, I_RITHZ, I_SENDOUT, I_SENDIN, I_TXDHF, I_TXD50, I_TXD144, I_TXD430, I_TXAIR, I_TXREG, I_TXPMR, I_FMTM, I_FMTONE, I_FMDCS, I_FMDCSP, I_DATV, I_MOTION, I_GPSSCR, I_APO, I_BLT, I_MPEAK, I_POCORR, I_CIVADDR, I_CIVTRV, I_CIVECHO, I_CIVDGPUSH, I_BTECHO, I_CIVXVRF, I_APRS0, I_APRS_END = I_APRS0 + 32, I_OTA, I_OTACHK, I_OTAREL, I_OTAVAR, I_OTAGET, I_OTASTAT, I_FMR, I_FM0, I_FM_END = I_FM0 + 24, I_RECG, I_REC, I_RECSTAT, I_RECTX, I_RECSPLIT, I_RECLIST, I_RECSTOP, I_RECF0, I_RECF_END = I_RECF0 + 12, I_MICUD, I_MICA, I_MICB, I_CESSB, I_CESSBL, I_BTPAIR, I_MODVOICE, I_MODDATA, I_NITEMS };   /* (20261225: HM-243 keys; issue 12: CESSB, CESSB level) */   /* (20261225: FM / repeater / memories, fmrep.c) */   /* (20261224: the online update) */   /* (20261218: MENU > APRS, aprs.c)   /* (20261218v29: the SEND jack, TX delay) */   /* (20261218: MENU > Time; split, RIT / dTX) */   /* (20261216v05: the headset) */   /* (M4: WLAN, Bluetooth; v04: WLAN mode, scan, access point) */
 enum { I_CHG = I_NITEMS + 1 };                                 /* 20261216: MENU > System "Charger" (read only; an id past I_NITEMS, it[] has room) */
-#define NET_ID(id) (((id) >= I_CIVADDR && (id) <= I_CIVXVRF) || ((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXREG))   /* (20261218v29: + the SEND jack keys, txair) */   /* (20261218: + MENU > Time and MENU > Spots, the RT-core's keys too) */   /* (v21: the Equalizer group; v24: I_FIL = FIL1..3 for the MULTI pop-up, in no group) */
+#define NET_ID(id) (((id) >= I_CIVADDR && (id) <= I_CIVXVRF) || ((id) >= I_WLON && (id) <= I_HSSTAT) || ((id) >= I_TMSRC && (id) <= I_SPSTAT) || ((id) >= I_SENDOUT && (id) <= I_TXREG) || (id) == I_MODVOICE || (id) == I_MODDATA)
 #define EQ_K(id) ((id) >= I_EQRXON)                                 /* v21: 0 TX, 1 RX */
 #define EQ_B(id) (((id) - I_EQTXL) % 4)                             /* v21: band of I_EQTXL..H / I_EQRXL..H (0 low, 1 mid, 2 high) */   /* (v12: transmit; v15: mic gain; v17 had I_TX630, the 630 m cap: gone in v19; v20: TX bandwidth) */
 struct item { uint8_t g, kind; uint16_t id; const char *name, *key; };
@@ -111,6 +111,7 @@ static void build(void)
     add(G_RX, K_RO, I_TX, "Transmit", 0);
     add(G_RX, K_ACT, I_DATV, "DATV (digital TV) screen", 0);   /* 20261219: DVB-S RB-TV with pictures (datvview.c, docs/DATV_VIDEO.md) */
     add(G_RX, K_ACT, I_FMR, "FM / repeater / memories", 0);    /* 20261225 (issue #8): duplex, FM squelch, tone scan, memory channels (fmrep.c); last: the rows above keep their places */
+    add(G_RX, K_ENUM, I_MODVOICE, "Voice TX source", 0); add(G_RX, K_ENUM, I_MODDATA, "Data TX source", 0);
     add(G_SCOPE, K_BOOL, I_SCOPE, "Scope", 0); add(G_SCOPE, K_BOOL, I_SCOPEAUTO, "Start with the receiver", "scopeauto"); add(G_SCOPE, K_ENUM, I_3D, "Waterfall", "scope3d");
     add(G_SCOPE, K_ENUM, I_WFMAP, "Colour map", "wfmap"); add(G_SCOPE, K_ENUM, I_RANGE, "Display range", "range");
     add(G_SCOPE, K_ENUM, I_WFSPEED, "Speed (2D)", "wfspeed"); add(G_SCOPE, K_ENUM, I_3DSPEED, "Speed (3D)", "speed3d");
@@ -219,6 +220,7 @@ char rad_sp_call[13], rad_sp_grid[7], rad_sp_stat[64] = "?", rad_sp_loc[64] = "?
 /* 20261218v29: the SEND jack (defaults of rtcore/tx.c: output on, input on, TX delay OFF in every band group) */
 int rad_send_out = 1, rad_send_in = 1, rad_txd[4];
 int rad_civ_addr = 0xA4, rad_civ_trv = 1, rad_civ_echo, rad_bt_echo, rad_civ_xvrf, rad_civ_dgpush;   /* 20261223v04: the defaults of rtcore/civ.c (civaddr / civtrv / civecho / btecho / civxvrf) */
+int rad_mod_voice, rad_mod_data = 1;
 static struct { const char *key; int *v; int sent; } net_int[] = {      /* sent = the value the RT-core has (loaded / last PUT) */
     { "wlan", &rad_wl_on, 0 }, { "wlansec", &rad_wl_sec, 2 }, { "wlanport", &rad_wl_port, 50705 }, { "wlanctrl", &rad_wl_ctrl, 0 },
     { "wlanptt", &rad_wl_ptt, 0 }, { "wlanapsec", &rad_wl_apsec, 1 }, { "wlanapch", &rad_wl_apch, 6 },
@@ -229,7 +231,8 @@ static struct { const char *key; int *v; int sent; } net_int[] = {      /* sent 
     { "pskrep", &rad_sp_psk, 0 }, { "wsprnet", &rad_sp_wspr, 0 },  /* (20261218: MENU > Spots) */
     { "sendout", &rad_send_out, 1 }, { "sendin", &rad_send_in, 1 }, { "txdelayhf", &rad_txd[0], 0 }, { "txdelay50", &rad_txd[1], 0 },
     { "txdelay144", &rad_txd[2], 0 }, { "txdelay430", &rad_txd[3], 0 }, { "txair", &rad_tx_air, 0 }, { "region", &rad_tx_reg, 1 },
-    { "civaddr", &rad_civ_addr, 0xA4 }, { "civtrv", &rad_civ_trv, 1 }, { "civecho", &rad_civ_echo, 0 }, { "btecho", &rad_bt_echo, 0 }, { "civxvrf", &rad_civ_xvrf, 0 }, { "civdgpush", &rad_civ_dgpush, 0 } };   /* (20261223v04: CI-V) */   /* (20261218v29: the SEND jack, the airband unlock) */
+    { "civaddr", &rad_civ_addr, 0xA4 }, { "civtrv", &rad_civ_trv, 1 }, { "civecho", &rad_civ_echo, 0 }, { "btecho", &rad_bt_echo, 0 }, { "civxvrf", &rad_civ_xvrf, 0 }, { "civdgpush", &rad_civ_dgpush, 0 },
+    { "modvoice", &rad_mod_voice, 0 }, { "moddata", &rad_mod_data, 1 } };
 static uint32_t net_stat_t;
 static void net_cmd(int put, const char *k, const char *v)
 {
@@ -492,7 +495,7 @@ static const char *const net_keys[] = { "wlan", "wlanssid", "wlanpass", "wlansec
                                         "wlanapch", "bt", "btname", "btpin", "btctrl", "btptt", "wlanstat", "btstat",
                                         "bthsauto", "bthsaf", "bthslvl", "bthsmic", "bthsptt", "bthstot", "bthsidle", "timesrc", "gpson", "ntpsrv",
                                         "mycall", "mygrid", "pskrep", "wsprnet", "sendout", "sendin", "txdelayhf", "txdelay50", "txdelay144", "txdelay430", "txair", "region",
-                                        "civaddr", "civtrv", "civecho", "btecho", "civxvrf", "civdgpush" };   /* (20261223v04: CI-V) */   /* (20261216v05: the headset; 20261218: MENU > Time, MENU > Spots; 20261218v29: the SEND jack) */
+                                        "civaddr", "civtrv", "civecho", "btecho", "civxvrf", "civdgpush", "modvoice", "moddata" };
 static int choosing(void);
 static int e_k = -1;
 static int kbd_ret = -1;                    /* 20261222v94: the screen (SC_GROUP / SC_XVTR) the open keyboard returns to, -1 = the back stack decides */
@@ -597,7 +600,7 @@ static void enum_info(int id, int *n)
     case I_MDYN: *n = MDYN_N; break;
     case I_MRATE: *n = N(v_mrate); break;
     case I_XPROF: *n = 4; break;
-    case I_CIVXVRF: *n = 2; break;                                   /* 20261223v04: IF / RF */
+    case I_CIVXVRF: case I_MODVOICE: case I_MODDATA: *n = 2; break;
     case I_CWMODE: *n = 5; break;
     case I_TXTMO: *n = N(v_tmo); break;
     case I_3DROWS: *n = N(v_rows3d); break;                       /* 20261219v11: up to 192 (owner: density in depth) */
@@ -747,6 +750,7 @@ static int get(int id)
     case I_DTX: return rad_dtx;
     case I_RITHZ: return rad_rit_hz;
     case I_MICG: return rad_mic_gain;
+    case I_MODVOICE: return rad_mod_voice; case I_MODDATA: return rad_mod_data;
     case I_TXBW: return rad_tx_bw == 2100 ? 0 : 1;
     case I_CESSB: return rad_cessb;                                 /* 20261225 (issue 12) */
     case I_CESSBL: return rad_cessb_lvl;
@@ -890,6 +894,7 @@ static void put(int id, int v)
     case I_DTX: if (rad_dtx != (v != 0)) rad_dtx_set(v); break;
     case I_RITHZ: rad_shift_set(v); break;
     case I_MICG: rad_tx_micgain(v); break;
+    case I_MODVOICE: rad_mod_voice = v != 0; break; case I_MODDATA: rad_mod_data = v != 0; break;
     case I_TXBW: rad_tx_ssbbw(v ? 2400 : 2100); break;
     case I_CESSB: rad_tx_cessb(v != 0, rad_cessb_lvl); break;      /* 20261225 (issue 12) */
     case I_CESSBL: rad_tx_cessb(rad_cessb, v); break;
@@ -993,6 +998,7 @@ static void label(int id, int v, char *o, int cap)                /* the text of
     case I_SPLIT: snprintf_(o, cap, "%s", v ? "ON (TX on the other VFO)" : "off"); return;
     case I_TXTMO: snprintf_(o, cap, "%d s", v_tmo[v % N(v_tmo)]); return;
     case I_TXBW: snprintf_(o, cap, "%s", v ? "2.4 kHz (SSB)" : "2.1 kHz (SSB)"); return;
+    case I_MODVOICE: case I_MODDATA: snprintf_(o, cap, "%s", v ? "USB" : "MIC"); return;
     case I_CESSBL: snprintf_(o, cap, "%d dB", v); return;          /* 20261225 (issue 12) */
     case I_CWBKIN: if (v) snprintf_(o, cap, "%d ms", 10 * v); else snprintf_(o, cap, "off (PTT only)"); return;
     case I_EQTXL: case I_EQTXM: case I_EQTXH: case I_EQRXL: case I_EQRXM: case I_EQRXH: snprintf_(o, cap, "%s%d dB", v > 0 ? "+" : "", v); return;   /* v21 */

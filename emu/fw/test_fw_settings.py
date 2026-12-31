@@ -460,6 +460,20 @@ def t_radio_build_writes():
 
 
 @test
+def t_mod_sources():
+    """Voice and data TX source choices persist and reload into the UI."""
+    s = new(); bad = []; pair = s.pair
+    ok(get(s, "modvoice") == "modvoice=0" and get(s, "moddata") == "moddata=1", "defaults", bad)
+    for kv in ("modvoice=1", "moddata=0"):
+        ok(put(s, kv)[0] == F.OK, "PUT %s" % kv, bad)
+    s2 = new(halves=pair.halves_mem, card=s.card, run=1.5)
+    ok(get(s2, "modvoice") == "modvoice=1" and get(s2, "moddata") == "moddata=0", "after reboot", bad)
+    ok(s2.u32("rad_mod_voice") == 1 and s2.u32("rad_mod_data") == 0, "UI after reboot", bad)
+    end(s, bad); end(s2, bad)
+    return dict(passed=not bad, bad=bad)
+
+
+@test
 def t_send_keys():
     """20261218v29: the SEND jack's keys belong to the RT-core and are stored in block S: GET before any PUT = the defaults (sendout=1,
     sendin=1, txdelayhf / txdelay50 / txdelay144 / txdelay430 = 0); bad values ERANGE and nothing written; sendout=0, sendin=0,

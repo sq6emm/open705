@@ -2856,8 +2856,13 @@ dm44: R7 = 9                   # (27A) 7D: DCX_REC frames not written (SPORT7 B 
     RTS
 dm45: R7 = 10                   # (27A) 7E: DCR_PLAY words read in receive since SPORT5 B was last enabled by 7E 0D bit 0
     COMP(R5, R7)
-    IF NE JUMP cs_dbg            # (27E) 7F..81: CESSB (src/cessb.inc; any other kk: 0)
+    IF NE JUMP dm46
     R5 = DM(AP_N5)
+    RTS
+dm46: R7 = 14                   # 82: whole USB output frames dropped by the queue
+    COMP(R5, R7)
+    IF NE JUMP cs_dbg            # (27E) 7F..81: CESSB (src/cessb.inc; any other kk: 0)
+    R5 = DM(USB_DROP)
     RTS
 dm_z:
     R5 = 0
@@ -2868,17 +2873,19 @@ dm_z:
 # 0.2265) [I 12922c, 1292f4..129304, 1292e4; ICOM_FINDINGS 12.1]; the radio showed word 01 bit 14 alone routes AF to USB
 # (out/radio2/usbaf.txt). Ours: receiver audio x (word 01 bit 14) x LAW51[word 51 byte 0], ramp of the gate as 10 ms / 5 ms
 # (ICOM's +1/120, -1/60 per block); slot 0 (word 52 channel, bits 21 / 22) = DM(BTW) from bt_out (25O; 0 while both bits are clear).
-# The write never waits: a full buffer drops
-# the frame (USB_DROP).
+# The output queue preserves both slots when SPORT1 has room for only one word.
 .equ USBG, P17 + 7              # gate ramp of the USB channel (float, -0.5 .. 1)
 .equ USB_DROP, P18_NS + 0x10    # (0xB2496)
-usb_out:                        # F0 in (kept); uses R4..R8, F4..F8
+.equ USB_Q, 0xB6A00             # 32-word ring; one entry stays empty
+.equ USB_RP, 0xB6A20
+.equ USB_WP, 0xB6A21
+.data USB_RP
+.word USB_Q, USB_Q
+usb_out:                        # F0 in (kept); uses R1, R2, R4..R8, F4..F8, I4
     R4 = DM(CMDTAB + 0x01)
-    R5 = 0x4000                 # word 01 bit 14: USB AF on
-    R4 = R4 AND R5
+    BTST R4 BY 14               # word 01 bit 14: USB AF on
     F6 = DM(USBG)
-    COMP(R4, R13)
-    IF EQ JUMP ub_dn
+    IF SZ JUMP ub_dn
     F7 = 0.0020833333
     F6 = F6 + F7
     F7 = 1.0
@@ -2917,23 +2924,72 @@ ub_st:
     R5 = 0xFFFFFF00
     R4 = R4 AND R5
 ub_wr:
+    R5 = DM(BTW)
+    R1 = DM(USB_RP)
+    R2 = DM(USB_WP)
+    COMP(R1, R2)
+    IF NE JUMP ub_queue
     R6 = DM(SPCTL1)
     R7 = 0xC0000000
     R6 = R6 AND R7
     COMP(R6, R7)
-    IF EQ JUMP ub_full
-    R5 = DM(BTW)                # (25O) slot 0 (L): the word-52 channel = Bluetooth AF (bt_out, computed in the previous frame; 0 = silent)
-    DM(TXSP1A) = R5
+    IF EQ JUMP ub_queue
+    DM(TXSP1A) = R5             # slot 0: Bluetooth AF
     R6 = DM(SPCTL1)
     R6 = R6 AND R7
     COMP(R6, R7)
-    IF EQ JUMP ub_full
+    IF EQ JUMP ub_right
     DM(TXSP1A) = R4             # slot 1 (R): USB AF
     RTS
+ub_right:
+    I4 = R2
+    DM(0, I4) = R4
+    R2 = R2 + 1
+    R2 = BCLR R2 BY 5
+    DM(USB_WP) = R2
+    RTS
+ub_queue:                       # enqueue both slots atomically
+    I4 = R2
+    DM(0, I4) = R5
+    R2 = R2 + 1
+    R2 = BCLR R2 BY 5
+    COMP(R2, R1)
+    IF EQ JUMP ub_full
+    I4 = R2
+    DM(0, I4) = R4
+    R2 = R2 + 1
+    R2 = BCLR R2 BY 5
+    COMP(R2, R1)
+    IF EQ JUMP ub_full
+    DM(USB_WP) = R2
+    JUMP usb_flush
 ub_full:
     R6 = DM(USB_DROP)
     R6 = R6 + 1
     DM(USB_DROP) = R6
+    RTS
+
+usb_flush:                      # queued words -> SPORT1, never wait
+    R1 = DM(USB_RP)
+    R2 = DM(USB_WP)
+    COMP(R1, R2)
+    IF EQ RTS
+ub_flush_loop:
+    R6 = DM(SPCTL1)
+    R7 = 0xC0000000
+    R6 = R6 AND R7
+    COMP(R6, R7)
+    IF EQ RTS
+    R1 = DM(USB_RP)
+    I4 = R1
+    R6 = DM(0, I4)
+    DM(TXSP1A) = R6
+    R1 = R1 + 1
+    R1 = BCLR R1 BY 5
+    DM(USB_RP) = R1
+    R2 = DM(USB_WP)
+    COMP(R1, R2)
+    IF NE JUMP ub_flush_loop
     RTS
 
 # ---- (25O) Bluetooth AF: ICOM's word-52 mixer -> DAX_DET2 slot 0 (IC301 LOUT -> BT_AF -> the module's MIC input) ---------------------

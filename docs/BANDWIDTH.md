@@ -340,3 +340,53 @@ program length. (Resolved 2026-12-19, IF-DSP 25W: over 8 stall seeds main's 25U 
 
 FPGA: `fpga/sim/run_all.sh` on the merged sources: every suite passes (test_wide 41, test_rds 6, test_top 46, test_link 57,
 test_duc 7, ...).
+
+## 10. USB 12 kHz IF output
+
+The 27M IF-DSP candidate provides selectable USB output: CI-V `1A 05 01 09` reads or writes `00` (AF,
+the power-on default) or `01` (IF). The setting is kept in RAM and restored across receiver
+restarts. Writes are refused while RX is stopped or TX owns the DSP, and IF is refused unless
+the running DSP is the supported 27M image. IF is silent during transmit; WFM falls back to AF
+because its FPGA input is FM baseband rather than receiver IQ. USB output keeps the existing
+USB gate and level law; speaker and Bluetooth audio remain AF.
+
+The IF is 48 kS/s real PCM centered on 12 kHz, made from the FPGA's 48 kS/s IQ using a
+129-tap FIR with a nominal 11 kHz cutoff and 64-sample delay. A broadband IQ peak detector sets
+a common gain for the IF, independent of the receiver's narrowband AF AGC. It attacks immediately,
+releases with a 300 ms time constant, and is capped at 32768x on weak input or silence. Strong
+off-channel signals can reduce the gain of the wanted signal. The existing USB output level and gate
+remain in effect. The simulator measured gain flat
+within 0.1 dB at tested offsets through +-10 kHz, and strong rejection at +-12 kHz; this is
+not a full +-12 kHz passband guarantee. FIR history is cleared after hold, WFM, transmit,
+or a mode selection. The simulator checks AF compatibility, sideband images and fallback.
+
+On a radio receiving NOAA with the scope disabled, demodulation of the centered USB IF was
+unintelligible, although speaker and USB AF were clear. With the radio tuned 5 kHz below the
+station, an offline decoder recovered clear speech at the offset, but the capture showed
+nearly equal mirror-image energy around 12 kHz. A separate 3 kHz offset test showed coherent
+quadrature in the existing mode-2 IQ stream. These observations did not identify the cause.
+
+A temporary radio diagnostic counted 121244 unsuccessful SPORT1 output attempts in 242488
+input frames in AF mode, and 120548 in 241092 frames in IF mode. An unsuccessful attempt can
+occur after the Bluetooth word was already written; these figures do not count complete lost
+frames. A candidate software queue preserves partially written pairs and counts whole frames
+dropped when the queue is full. Its `E0000082` debug readback is exposed by `dsp report` for
+the matching DSP image. The queue passes simulated partial-write and overflow tests. On the radio,
+with the scope open, its counter increased by 4517 frames over roughly eight seconds. With the
+scope closed it did not increase over an eight-second AF interval or a ten-second IF capture;
+one drop was observed across an additional AF capture and AF-to-IF transition. Sustained
+backpressure can still overflow it.
+
+With the radio tuned 5 kHz below NOAA, a ten-second scope-off IF capture had 24.5 dB less
+integrated energy around 7 kHz than around 17 kHz; the earlier capture had nearly equal
+energy. This is an off-air comparison, not a controlled image-rejection measurement.
+The user reported that both the centered-IF and offset-IF offline demodulations were
+intelligible. The user also reported clear SDRoxide CAT/Audio reception after an I/Q 48 kHz,
+-12000 Hz offset, correction-off setup was suggested; the settings and image behavior were not
+independently verified. The scope was closed for these tests.
+
+The approximately 1896 instructions per frame measured for the queued candidate with IF and IQ
+mode 2 is an average, not proof that all peak workloads meet the 5120-cycle frame deadline.
+The existing transmit-budget suite passes its transmit cases for the candidate, but its two
+receive cases exceed their 1260-instruction limits; they also exceed those limits on the
+preceding 27I simulation image. These failures have not been waived or resolved.

@@ -152,10 +152,11 @@ def setup_tx(s):
     b.ext[(5, 1)] = lambda: 1 if (b.send_sw or b.gpio.driven(5, 0) == 1) else 0
 
 
-def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None, cal=None, blhead=None):
+def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None, cal=None, blhead=None, pa_force=None):
     inner = rxrig.setup_rx(stations=stations)
     def setup(s):
         inner(s); setup_tx(s)
+        if pa_force is not None: s.board.pa.force.update(pa_force)
         if cal: put_cal(s, cal)                     # 20261220v68: a calibration block at EEPROM 0x3FD00 before the start (t_4m_drive)
     setup.__module__ = "dsprig"
     s = tb.session(extra=setup, txboot=txboot, blhead=blhead)
@@ -277,6 +278,23 @@ def t_txboot():
     enable(p, 0); s.run_for(0.1); p.drain()
     st, d, _ = arm(p); ok(st == F.EDENIED and d == TXR["BAN"], "ARM after txenable=0: %s %s" % (st, d), bad)
     ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
+
+
+@test
+def t_image_guard():
+    """Only the currently approved IF-DSP image may be used for transmit."""
+    s, p = session(); bad = []
+    enable(p)
+    crc_addr = s.syms["img_dsp_crc_seen"]
+    approved = s.m.mem(crc_addr, 4)
+    s.m.uc.mem_write(crc_addr, struct.pack("<I", 0xDFE72C14))
+    st, d, _ = arm(p)
+    ok(st == F.EDENIED and d == TXR["DSP"], "ARM with previous DSP image: %s %s" % (st, d), bad)
+    ok(not bit23_words(s) and not sctxs(s), "transmit occurred with previous DSP image", bad)
+    s.m.uc.mem_write(crc_addr, approved)
+    st, d, _ = arm(p)
+    ok(st == F.OK, "ARM with approved DSP image: %s %s" % (st, d), bad)
     return bad
 
 
@@ -712,6 +730,41 @@ def w58_at_key(s, p, mode, lo=14000000, hi=14350000):
     sent58 = [w for _, w in s.wlog[m:] if w >> 24 == 0x58]
     p.call(F.TX_HEARTBEAT); ptt(p, 0); s.run_for(1.0)
     return sent58[0] if sent58 else "no word 58 sent at the key-up"
+
+
+@test
+def t_mod_sources():
+    """Voice and data source choices control the microphone and USB modulation paths."""
+    s, p = session(pa_force={2: 0, 3: 0}); bad = []
+    ok(p.call(F.SET_FREQ, F.freq(HZ))[0] == F.OK and enable(p)[0] == F.OK, "TX setup", bad)
+    def key(mode, usb, label):
+        ok(p.call(F.SET_MODE, F.mode(mode, 1))[0] == F.OK, label + " mode", bad)
+        s.run_for(0.3)
+        mark = len(s.wlog)
+        w58 = w58_at_key(s, p, mode)
+        keyed = [w for _, w in s.wlog[mark:] if w >> 24 == 0 and w & 0x800000]
+        ok(bool(keyed) and keyed[0] & 6 == (4 if usb else 2), "%s mute bits %s" % (label, hx(keyed[:2])), bad)
+        ok(isinstance(w58, int) and ((w58 >> 16) & 0xFF > 0 if usb else w58 & 0xFF > 0)
+           and (w58 & 0xFF == 0 if usb else (w58 >> 16) & 0xFF == 0), "%s gain %s" % (label, w58), bad)
+    key(1, False, "default voice")
+    key(11, True, "USB-D")
+    key(13, True, "FM-D")
+    key(12, True, "AM-D")
+    ok(p.call(F.SETTINGS_PUT, F.setting("modvoice=1"))[0] == F.OK, "voice USB", bad)
+    ok(p.call(F.SETTINGS_PUT, F.setting("moddata=0"))[0] == F.OK, "data mic", bad)
+    key(1, True, "voice USB")
+    key(13, False, "FM-D mic")
+    ok(p.call(F.SET_MODE, F.mode(1, 1))[0] == F.OK, "latch mode", bad)
+    s.run_for(0.3)
+    ok(arm(p, 14000000, 14350000, 20, 1)[0] == F.OK and ptt(p, 1)[0] == F.OK, "latch key", bad)
+    mark = len(s.wlog)
+    ok(p.call(F.SETTINGS_PUT, F.setting("modvoice=0"))[0] == F.OK, "change source while keyed", bad)
+    s.run_for(0.1)
+    ok(not any(w >> 24 in (0x00, 0x58) for _, w in s.wlog[mark:]), "source changed during TX", bad)
+    ptt(p, 0); s.run_for(1.0)
+    key(1, False, "next key uses new source")
+    ok(not s.m.violations, "violations %s" % s.m.violations[:3], bad)
+    return bad
 
 
 @test

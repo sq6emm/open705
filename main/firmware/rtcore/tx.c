@@ -85,6 +85,7 @@
 #include "ota.h"                            /* 20261224: no transmit while a firmware update runs */
 #include "images.h"
 #include "tx.h"
+#include "ext.h"
 #include "../../../sub/subfw/ifplan.h"      /* 20261219v13: the first-LO plan (TRAPV follows the IF) */
 
 #if TX_BUILD
@@ -125,7 +126,7 @@ static const uint16_t thml_level[5] = { 0, 371, 531, 598, 1023 };
 uint8_t tx_mon_keyed;                       /* v05: 0 = no monitor batch while keyed (default; global: the tests turn it on) */
 static uint32_t dsp_ms = DSP_MS;            /* v05: the word-00 refresh period (50 .. 600 ms; < DSP_DEAD) */
 #define FPGA_T_CRC 0x9565D86Du              /* 20261219v07: FPGA OWN22AT (RDS + wide IQ + DV boot buffer); OWN19T de6d816b until 20261218v48; 20261218v33: FPGA OWN19T (OWN18T + RDS in WFM); OWN18T 1b367ea5 until v31 */
-#define DSP_T_CRC  0x8710A103u              /* 20261225 (issue 12): IF-DSP 27E (27C + CESSB, 7E 0E); c5641862 (27C) until 20261225v49; 20261225 (issue 7): IF-DSP 27C (27A + the recorder, 7E 0C bit 1); 5891b3d8 (27A) until 20261224v02; 20261219v12: IF-DSP 27A (25W + apath.inc); 25W c6861a06 until 20261219v11; 20261219v07: IF-DSP 25W (25U + wide.inc + tone squelch); 25U 1f87abe6 until 20261218v48; 20261218v17: IF-DSP 25U (25S + the 0x18 codec board variant); 20261218v13: IF-DSP 25S (FM atan2 + 300 Hz high-pass; c07758f4 20261217v09) (25Q e6370b05 until 20261217v03, 25O efa5ecde until 20261216v06, 25M 8eea9fd0 until 20261216v04, 25K affb6392 until 20261216v01, 25I 44a05e86 until 20261215v06, 25G 329be144 until 20261215v05, 25E 0d75a902 until 20261215v03, 25C a1a8a965 until 20261215v02, 25A 85ee8cc8 until 20261215v01, 23Y 8b79e0eb until v22, 23W c6077d6f until v21, 23U 12936d7e until v20, 23S 7fe538cb until v19, 23Q e695e681 until v18, 23O dab908f7 until v17, 23K 2d8a136f until v15) */
+#define DSP_T_CRC  IMG_DSP_USBIF_CRC         /* IF-DSP 27M */
 #define W_RX  0x00400902u
 #define W_TX2 0x00800902u
 #define W_TX3 0x00800912u
@@ -252,7 +253,7 @@ static struct {
     uint32_t cw_irq_keys;                   /* v21: CW key words sent by the 1 kHz interrupt (the rest: by the main loop's pump) */
     /* v15: mic gain, PTT hold, the microphone monitor (the IF-DSP's class-0 flags / class-2 COMP meter seen by the 200 ms refresh) */
     uint8_t micg, mic_held, mon_vox, mon_ramp, mon_comp, mon_comp_max, tone, mon_dbg;
-    uint8_t data, usbmod;                   /* M4: keyed in USB-D / LSB-D (source USB MOD, MIC muted); USB MOD level 0..100 (txusbmod, RAM) */
+    uint8_t data, usb_src, usbmod;          /* data processing, selected source, USB MOD level 0..100 */
     uint32_t mon_peak, mon_sp3b;            /* v16: 23O debug words E000001C (mic peak since the key, float bits) / E000001E (SPORT3 B words) */
     uint32_t mon_mean, mon_ms;              /* v18: 23Q E0000056 (IN_MIC mean) / E0000057 (mean square, ~0.5 s exponential), float bits */
     uint32_t mon_hpm, mon_mms, mon_agg, mon_aggmin;   /* v19: 23S E0000059 (mean after the DC block), 5A (modulator input mean square re the mode's
@@ -379,7 +380,7 @@ static int mic_grp_code(unsigned code) { return code == 0x0Au ? MS_AM : code == 
 static int mic_grp_mode(unsigned m) { return m == O705_MODE_AM || m == O705_MODE_AMD ? MS_AM : m == O705_MODE_FM || m == O705_MODE_FMD ? MS_FM : MS_SSB; }
 static void mic_cur(int *src, int *m)
 {
-    if (X.hw == HW_KEYED) { *src = X.keyed_by == KB_BT; *m = mic_grp_code(X.code); }
+    if (X.hw == HW_KEYED) { *src = X.keyed_by == KB_BT && !X.data && !X.usb_src; *m = mic_grp_code(X.code); }
     else { *src = tx_bt_link != 0; *m = mic_grp_mode(X.rx_mode); }
 }
 static int mic_val(const char *v)           /* "0".."100" -> the value, -1 = not valid */
@@ -457,7 +458,7 @@ static uint32_t w7e06(void)                 /* v20: 7E 06 mm bb of the settings 
 static uint32_t w7e07(void)                 /* v21: 7E 07 tt ff: gate threshold, gate on (bit 0), mic-release mute (bit 1) */
 { return W7E_GATE | (uint32_t)X.gthr << 8 | (X.gate ? 1u : 0u) | (X.relmute ? 2u : 0u); }
 static uint32_t w7e08(void) { return W7E_TXEQ | eq_word(X.eq_on, X.eq); }
-/* 20261218 USB-D: what a key-up / a change while keyed sends. In a data mode (USB-D / LSB-D: USB MOD only, MIC muted) the operator's voice
+/* Data modes: what a key-up / a change while keyed sends. In a data mode the operator's voice
  * processing stays out whatever MENU says: 7E 06 bb = 00 (no 2100 / 2400 Hz SSB low pass: the modulator's band pass of word 22 alone,
  * 100 - 2900 Hz, so WSJT-X tones up to ~2.9 kHz pass), 7E 07 gate bit clear (mic noise gate off), 7E 08 equalizer off. The settings
  * themselves are kept: the next voice key sends them again. (The gate / EQ act on the microphone term only - dsp/CONTRACT.md 7 - so
@@ -945,8 +946,8 @@ static int mode_code(unsigned m, uint32_t w22)
     case O705_MODE_LSBD: return 0x01;
     case O705_MODE_CW:  return 0x02;
     case O705_MODE_CWR: return 0x03;
-    case O705_MODE_AM:  return 0x0A;
-    case O705_MODE_FM:  { unsigned c = (w22 >> 16) & 0xFFu; return c == 0x0Bu || c == 0x0Cu ? (int)c : 0x0C; }     /* FIL1 0C, FIL2 / 3 0B */
+    case O705_MODE_AM: case O705_MODE_AMD: return 0x0A;
+    case O705_MODE_FM: case O705_MODE_FMD: { unsigned c = (w22 >> 16) & 0xFFu; return c == 0x0Bu || c == 0x0Cu ? (int)c : 0x0C; }     /* FIL1 0C, FIL2 / 3 0B */
     }
     return -1;
 }
@@ -1253,7 +1254,7 @@ static int ready(char *why, int cap)        /* the checks before arming and befo
     if (S.capblk) { snprintf_(why, cap, "TX blocked: transverter profile power limit 0"); return O705_TXR_BAND; }   /* 20261219: txcapx=block, every source */
     if (!rx_running() || !ifd_alive()) { snprintf_(why, cap, "the receiver is not running"); return O705_TXR_STATE; }
     { int pg = pmr_gate(vfo_tx_hz(), why, cap); if (pg) return pg; }          /* 20261218: PMR446 blocked unless txpmr=1 (pmr_gate above) */
-    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN22AT + 27E", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
+    if (img_fpga_crc_seen != FPGA_T_CRC || img_dsp_crc_seen != DSP_T_CRC) { snprintf_(why, cap, "the running FPGA %08x / IF-DSP %08x is not the TX pair OWN22AT + 27M", img_fpga_crc_seen, img_dsp_crc_seen); return O705_TXR_DSP; }
     if (!hmi_sub_ok || sub_link_dead() || sub_fw_open != 1 || rx_sub_version() < SUB_OPEN_V2) {     /* 20261218v13: cached (rx.c) */ snprintf_(why, cap, "the sub-CPU is not the open firmware 2.00 or later"); return O705_TXR_SUBCPU; }
     caps = rx_caps_bits();
     if (caps >= 0 && !(caps & 2)) { snprintf_(why, cap, "the IF-DSP reports no transmit (7E 00 caps %04x)", (unsigned)caps); return O705_TXR_DSP; }
@@ -1327,7 +1328,7 @@ static int key_up_a(void)
         /* IF-DSP set-up: the stock adjust-mode carrier block (DIAG08S) */
         w[0] = X.hz < 25000000u ? 0x020001A6u : 0x020001A2u; w[1] = 0x13000000u | (X.hz / 100u); w[2] = 0x210DD20Au; w[3] = 0x22040413u;
         w[4] = 0x4221C222u; w[5] = 0x58000000u; w[6] = 0x01841650u; w[7] = W_RX;
-        X.w_rx = W_RX; X.w_tx2 = W_TX2; X.w_tx3 = W_TX3; X.w58 = 0x58000000u; X.voice = 0; X.cw = 0; X.data = 0;
+        X.w_rx = W_RX; X.w_tx2 = W_TX2; X.w_tx3 = W_TX3; X.w58 = 0x58000000u; X.voice = 0; X.cw = 0; X.data = 0; X.usb_src = 0;
         for (int k = 0; k < 8; k++) if (put(w[k])) return key_fail(O705_TXR_DSP, "a set-up word was not taken by the IF-DSP link");
     } else {
         /* v12: a mode from receive (main/diag/m_txmod.c, `auto`): the receiver's own block stays; word 22 = the mode's code, word 01 with
@@ -1336,19 +1337,19 @@ static int key_up_a(void)
         X.code = (uint8_t)mode_code(X.mode, X.saved[6]);
         X.voice = (uint8_t)(X.code == 0x00 || X.code == 0x01 || X.code == 0x0A || X.code == 0x0B || X.code == 0x0C);
         X.cw = (uint8_t)(X.code == 0x02 || X.code == 0x03);
-        X.data = (uint8_t)(X.mode == O705_MODE_USBD || X.mode == O705_MODE_LSBD);      /* M4: USB MOD only, MIC muted */
+        X.data = (uint8_t)(X.mode >= O705_MODE_LSBD && X.mode <= O705_MODE_FMD);
+        X.usb_src = (uint8_t)(X.voice && !txa_mix() && (X.data ? civ_cfg.moddata : civ_cfg.modvoice));
         X.w22 = 0x22000013u | (uint32_t)X.code << 16 | (uint32_t)X.code << 8;
         X.w01 = X.saved[1] & ~(0x801u | W01_BTAF);                /* (20261216v05: + bit 21, the receive AF into the headset; bit 22 tones stay) */
-        if (X.bt_key && X.voice && !X.data) X.w01 &= ~W01_BTMUTE;   /* 20261216v05: keyed by the headset: BT MOD not muted */
+        if (X.bt_key && X.voice && !X.data && !X.usb_src) X.w01 &= ~W01_BTMUTE;
         X.w_rx = X.saved[0];
-        X.w_tx2 = 0x00800000u | keep | (X.data ? W00_MUTE_MIC : X.voice ? W00_MUTE_USB : (W00_MUTE_MIC | W00_MUTE_USB));   /* M4: data = USB MOD only */
-        if (X.bt_key && X.voice && !X.data) X.w_tx2 |= W00_BTMOD | W00_MUTE_MIC;   /* 20261216v05: the headset mic (BT MOD) replaces MIC1 (bit 5), MIC1 muted (bit 2) */
+        X.w_tx2 = 0x00800000u | keep | (X.usb_src ? W00_MUTE_MIC : X.voice ? W00_MUTE_USB : (W00_MUTE_MIC | W00_MUTE_USB));
+        if (X.bt_key && X.voice && !X.data && !X.usb_src) X.w_tx2 |= W00_BTMOD | W00_MUTE_MIC;
         if ((X.code == 0x0Bu || X.code == 0x0Cu) && txt_kind) X.w_tx2 |= txt_w00();   /* 20261218: CTCSS (bit 20) / DCS (bit 19) encoder with the FM key (txtone) */
         X.w_tx3 = X.w_tx2 | W00_MOD;
         if ((X.code == 0x0Bu || X.code == 0x0Cu) && txt_kind && put(txt_w61())) return key_fail(O705_TXR_DSP, "word 61 (CTCSS / DCS) was not taken by the IF-DSP link");
-        if (X.voice && !X.data) X.micg = micg_t[X.bt_key ? 1 : 0][mic_grp_code(X.code)];   /* 20261219v15: the slot of this key's mode and audio source */
-        X.w58 = 0x58000000u | (X.data ? (uint32_t)X.usbmod << 16 : X.voice ? mic_byte(X.micg) | (txa_mix() ? 0x8000u : 0u) : 0u);   /* (20261227: byte 1 0x80 = `tx play`) */     /* v15: byte 0 from MENU > Mic gain; byte 2 (USB MOD) 0,
-                                                                     * bit 1 mutes it; M4 data modes: byte 2 = txusbmod (level / 100), byte 0 = 0 */
+        if (X.voice && !X.usb_src) X.micg = micg_t[X.bt_key && !X.data ? 1 : 0][mic_grp_code(X.code)];
+        X.w58 = 0x58000000u | (X.usb_src ? (uint32_t)X.usbmod << 16 : X.voice ? mic_byte(X.micg) | (txa_mix() ? 0x8000u : 0u) : 0u);
         if (X.voice && tone_req) {                           /* v17: `tx key <s> tone`: the test tone is the source from the start */
             X.tone_arm = 1;
             if (put(tone_req == 2 ? W7E_TWO : W7E_TONE)) { X.tone_arm = 0; return key_fail(O705_TXR_DSP, "word 7E 02 03 (test tone source) was not taken by the IF-DSP link"); }
@@ -1364,7 +1365,7 @@ static int key_up_a(void)
         if (X.voice && put(k7e07())) return key_fail(O705_TXR_DSP, "word 7E 07 (mic noise gate) was not taken by the IF-DSP link");          /* v21: 23W */
         if (X.voice && put(k7e08())) return key_fail(O705_TXR_DSP, "word 7E 08 (TX equalizer) was not taken by the IF-DSP link");            /* v21: 23W */
         if (X.voice && put(k7e0e())) return key_fail(O705_TXR_DSP, "word 7E 0E (CESSB) was not taken by the IF-DSP link");                   /* 20261225 (issue 12): 27E */
-        if (X.voice && X.bt_key && !X.data) {                       /* 20261216v07: keyed by the headset: its mic gain (the IF-DSP keeps it, sent again in case it restarted) */
+        if (X.voice && X.bt_key && !X.data && !X.usb_src) {         /* headset mic gain */
             if (put(W7E_BTG | rx_bt_mic_db())) return key_fail(O705_TXR_DSP, "word 7E 0A (headset mic gain) was not taken by the IF-DSP link");
             X.btg_sent = (uint8_t)rx_bt_mic_db();
         }
@@ -1380,7 +1381,7 @@ static int key_up_a(void)
     }
     /* v25 (20261215v01): FPGA DAC level +12.04 dB (P_DAC_SH 21; 630 m drive = ICOM level, docs/STATUS.md 2026-12-15). 7E 05 00 LL keeps
      * every mode under the 12-bit DAC full scale: carrier / SSB PEP / tone / two-tone PEP 4.1 dB below it (LL 2), AM peaks 3.7 dB (LL 10) */
-    att_last = (X.mode == O705_MODE_AM ? TX_ATT_AM_DB : TX_ATT_ALL_DB) + (X.hz >= TX_ATT_HF_HZ ? TX_ATT_HF_DB : 0u) + att_dbg;   /* v03: + `tx att` */
+    att_last = (tx_am() ? TX_ATT_AM_DB : TX_ATT_ALL_DB) + (X.hz >= TX_ATT_HF_HZ ? TX_ATT_HF_DB : 0u) + att_dbg;   /* v03: + `tx att` */
     if (P.idle) att_last = 60u;                                    /* 20261221: `tx idle`: the transmit output 60 dB down as well */
     if (att_last > 60u) att_last = 60u;                            /* (the IF-DSP's LL range 0..60 dB) */
     if (put(W7E_ATT | att_last)) return key_fail(O705_TXR_DSP, "word 7E 05 (DAC headroom attenuation) was not taken by the IF-DSP link");
@@ -2156,7 +2157,7 @@ int tx_setting(const char *kv, int put_, char *out, int cap)
         while (*s >= '0' && *s <= '9' && v < 1000u) v = v * 10u + (uint32_t)(*s++ - '0');
         if (*s || v > 100u) return -O705_ERANGE;
         mic_set_cur(v);
-        if (X.hw == HW_KEYED && X.voice && !X.data && !X.unkeying) {   /* while transmitting in a voice mode: the new word 58 now (M4: never in a data mode) */
+        if (X.hw == HW_KEYED && X.voice && !X.usb_src && !X.unkeying) {
             uint32_t w = 0x58000000u | mic_byte(X.micg) | (txa_mix() ? 0x8000u : 0u);
             if (w != X.w58 && !put(w)) X.w58 = w;
         }

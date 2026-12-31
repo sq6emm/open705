@@ -121,6 +121,8 @@ int  rx_cw_tone(int on, unsigned pitch_hz); /* 0 = sent */
 void rx_cw_level(unsigned pct);
 int  rx_scope_describe(char *o, int cap);     /* the console's `scope` line */
 int  rx_caps_bits(void);                    /* the running program's 7E 00 capability bits, -1 = none / not running */
+int  rx_usb_if_get(void);
+int  rx_usb_if_set(unsigned mode);
 /* 20261218: split / RIT / dTX / XFC (vfo.c, API 0.9): the receiver keeps the selected VFO (the dial), vfo.c the rest */
 uint32_t rx_dial_hz(void);
 int  rx_dial_mode(void);                    /* enum o705_mode of the dial */

@@ -257,6 +257,7 @@ static void c_scope(const char *a)
 /* ---- v06: `dsp words | report` (the IF-DSP's state as the link sees it - compare with diag's `ifdsp words` / `ifdsp peek` on the
  * same radio), `panel off|on` and `app pause|run` (bisect aids: stop the panel / supply polling, stop the application's drawing) */
 #include "ifdsp.h"
+#include "images.h"
 int panel_off, app_paused;
 static void sayv(const char *fmt, ...) { char b[200]; va_list ap; va_start(ap, fmt); vsnprintf_(b, (int)sizeof b, fmt, ap); va_end(ap); say("%s", b); }
 extern int rx_pavg_db100(uint32_t f);       /* rx.c: 10 log10 of a positive float, hundredths of a dB */
@@ -281,6 +282,11 @@ static void c_dsp(const char *a)
     } else if (streq(a, "report")) {
         if (!rx_running()) { say("dsp: the receiver is not running"); return; }
         ifd_report(sayv);
+        if (img_dsp_crc_seen == IMG_DSP_USBIF_CRC) {
+            uint32_t drops;
+            if (ifd_dbg_raw(0xE0000082u, &drops)) say("ifdsp peek: E0000082 -> %08x  USB output frames dropped", drops);
+            else say("ifdsp peek: E0000082 -> no reply  USB output frames dropped");
+        }
     } else if (streq(a, "bt")) {                /* 20261216v06: the headset mic (BT MOD, IC301 LIN1 -> SPORT0 A L) as our IF-DSP sees it:
                                                  * E6E peak since the last read, E6F mean square (~0.5 s), E70 flags + words read (CONTRACT 7.1) */
         uint32_t pk, ms, fl;

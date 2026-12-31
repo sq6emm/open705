@@ -54,7 +54,7 @@
 extern uint8_t tx_dbg_state;
 int tx_micgain_civ(int set, unsigned v);      /* 20261219v15 (tx.h): 14 0B */
 static uint32_t civ_seq = 0x40000000u;
-struct civ_cfg civ_cfg = { CIV_ADDR, 1, 0, 0, 0, 0 };
+struct civ_cfg civ_cfg = { CIV_ADDR, 1, 0, 0, 0, 0, 0, 1 };
 
 /* ---- the application's hooks (api/civhook.h): without an application every one says "no" */
 __attribute__((weak)) int app_civ_key(const char *key, int put, int *v) { (void)key; (void)put; (void)v; return -1; }
@@ -79,12 +79,12 @@ static int dec(const char *v, int lo, int hi)                 /* a decimal lo..h
     for (; *v; v++, n++) { if (*v < '0' || *v > '9' || n > 5) return -1; x = x * 10 + (*v - '0'); }
     return n && x >= lo && x <= hi ? x : -1;
 }
-static const char *const ck[6] = { "civaddr", "civtrv", "civecho", "btecho", "civxvrf", "civdgpush" };
+static const char *const ck[8] = { "civaddr", "civtrv", "civecho", "btecho", "civxvrf", "civdgpush", "modvoice", "moddata" };
 int civ_cfg_check(const char *kv)
 {
     const char *v;
     if (keyval(kv, ck[0], &v)) return dec(v, 1, 0xDF) >= 0 ? 1 : -O705_ERANGE;      /* (stock: 01h..DFh) */
-    for (int i = 1; i < 6; i++) if (keyval(kv, ck[i], &v)) return dec(v, 0, 1) >= 0 ? 1 : -O705_ERANGE;
+    for (int i = 1; i < 8; i++) if (keyval(kv, ck[i], &v)) return dec(v, 0, 1) >= 0 ? 1 : -O705_ERANGE;
     return 0;
 }
 static int stored(const char *k, int lo, int hi, int def)
@@ -103,14 +103,16 @@ void civ_cfg_load(void)
     civ_cfg.btecho = (uint8_t)stored(ck[3], 0, 1, 0);
     civ_cfg.xvrf = (uint8_t)stored(ck[4], 0, 1, 0);
     civ_cfg.dgpush = (uint8_t)stored(ck[5], 0, 1, 0);
+    civ_cfg.modvoice = (uint8_t)stored(ck[6], 0, 1, 0);
+    civ_cfg.moddata = (uint8_t)stored(ck[7], 0, 1, 1);
     log_printf("civ: settings: address %02X, transceive %u, USB echo %u, BT echo %u, TRV frequency %s", civ_cfg.addr, civ_cfg.trv, civ_cfg.echo,
                civ_cfg.btecho, civ_cfg.xvrf ? "RF" : "IF");
     if (civ_cfg.dgpush) log_printf("civ: decode lines pushed (civdgpush=1)");
 }
 int civ_cfg_get(char *kv, int cap)
 {
-    const uint8_t v[6] = { civ_cfg.addr, civ_cfg.trv, civ_cfg.echo, civ_cfg.btecho, civ_cfg.xvrf, civ_cfg.dgpush };
-    for (int i = 0; i < 6; i++) if (streq(kv, ck[i])) { snprintf_(kv, cap, "%s=%u", ck[i], v[i]); return 1; }
+    const uint8_t v[8] = { civ_cfg.addr, civ_cfg.trv, civ_cfg.echo, civ_cfg.btecho, civ_cfg.xvrf, civ_cfg.dgpush, civ_cfg.modvoice, civ_cfg.moddata };
+    for (int i = 0; i < 8; i++) if (streq(kv, ck[i])) { snprintf_(kv, cap, "%s=%u", ck[i], v[i]); return 1; }
     return 0;
 }
 
@@ -208,6 +210,10 @@ static int set05(struct ext_sess *s, unsigned item, const uint8_t *d, int dn, ui
 {
     int v, x;
     switch (item) {
+    case 109:                                                                         /* USB AF/IF output select */
+        if (!dn) { o[0] = (uint8_t)rx_usb_if_get(); return 1; }
+        if (dn != 1 || d[0] > 1 || !ctrl(s)) return -1;
+        return rx_usb_if_set(d[0]) == O705_OK ? 0 : -1;
     case 34:                                                                          /* Auto Power OFF: 00 OFF, 01 30 .. 04 120 min */
         if (!dn) { x = idx(t_apo, 5, akey("apo")); if (x < 0) return -1; o[0] = bcd((unsigned)x); return 1; }
         if (dn != 1 || (v = unbcd(d[0])) < 0 || v > 4) return -1;
@@ -276,6 +282,11 @@ static int set05(struct ext_sess *s, unsigned item, const uint8_t *d, int dn, ui
         if (!dn) { x = lvl_of(rkey_int("txusbmod")); if (x < 0) return -1; bcd4(o, (unsigned)x); return 2; }
         if (dn != 2 || (v = unbcd4(d)) < 0 || v > 255) return -1;
         return rkey_putn(s, "txusbmod", pct_of(v)) ? -1 : 0;
+    case 118: case 119: {
+        const char *k = ck[item == 118 ? 6 : 7];
+        if (!dn) { o[0] = item == 118 ? civ_cfg.modvoice : civ_cfg.moddata; return 1; }
+        if (dn != 1 || d[0] > 1) return -1;
+        return rkey_putn(s, k, d[0]) ? -1 : 0; }
     case 281:                                                                         /* GPS Select 00 OFF, 01 ON (02 Manual: not in open705) */
         if (!dn) { x = rkey_int("gpson"); if (x < 0 || x > 1) return -1; o[0] = (uint8_t)x; return 1; }
         if (dn != 1 || d[0] > 1) return -1;
@@ -309,8 +320,11 @@ static int civ2api(int c, int data)
 static int set_mode_v(struct ext_sess *s, int api, int fil, int vfo)
 {
     struct o705_set_mode m = { (uint8_t)api, (uint8_t)fil, { (uint8_t)vfo, 0 } };
+    int st;
     if (api < 0 || fil < 1 || fil > 3 || !ctrl(s)) return O705_EDENIED;
-    return cmd(s, O705_MSG_SET_MODE, &m, sizeof m, 0);
+    st = cmd(s, O705_MSG_SET_MODE, &m, sizeof m, 0);
+    if (st == O705_OK && !vfo) ext_note_mode(m.mode, m.filter);
+    return st;
 }
 static int set_mode(struct ext_sess *s, int api, int fil) { return set_mode_v(s, api, fil, 0); }
 static int set_freq_v(struct ext_sess *s, long hz, int vfo)

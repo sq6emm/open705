@@ -259,6 +259,7 @@ main:                           # idle pass: 12 instructions; the link and the t
     IF NE JUMP main
     CALL link_pollf
     CALL spk_flush
+    CALL usb_flush
     CALL tq_flush               # (23I) DFX_TXIF words waiting (src/tx.inc; returns at once unless TX_ENABLE and words wait)
     CALL sc_work                # (21) one slice of the panorama frame (src/scope.inc)
     CALL tmr_poll
@@ -268,6 +269,7 @@ main:                           # idle pass: 12 instructions; the link and the t
 m_work:
     CALL sp4_isr                # every SPORT4 word waiting, then link_pollf (isrx), RTS (POLLED)
     CALL spk_flush              # (20) the speaker queue
+    CALL usb_flush
     CALL iq_flush               # (25M) the IQ stream's queue (src/iqout.inc)
     CALL tq_flush               # (23I) the DFX_TXIF queue
     CALL sc_worktx              # (23a) transmitting: the panorama's one slice of this frame right after its DFX_TXIF words (src/scope.inc)
@@ -645,7 +647,17 @@ s_af:
     CALL rxf_af                 # notches, noise reduction (src/rxfeat.inc)
 s_mix:                          # F0 = audio in front of ICOM's speaker mixer: receiver (ICOM level 0.50), or the transmit monitor
     DM(BTRX) = F0               # (25O) the same audio for the Bluetooth output (word-52 mixer, board.inc bt_out)
+    R4 = DM(UIF_MODE)
+    COMP(R4, R13)
+    IF EQ JUMP s_usb_af
+    DM(UIF_AF) = F0
+    CALL uif_sample
     CALL usb_out                # (19) DAX_DET2 slot 1 (USB AF): F0 x word 01 bit 14 x law of word 51; keeps F0
+    F0 = DM(UIF_AF)
+    JUMP s_usb_done
+s_usb_af:
+    CALL usb_out
+s_usb_done:
     R4 = DM(TXF)
     COMP(R4, R13)
     IF NE JUMP s_tone           # monitor: no gate ramp (the ramp stays 0 during the transmission)
@@ -1009,6 +1021,7 @@ app_cmd:                        # R3 = command word, R6 = opcode; keep R0, R2, R
     CALL tx_cmd
     CALL rxf_cmd
     CALL iq_cmd
+    CALL uif_cmd
     CALL conv_cmd
     CALL wfm_cmd
     CALL sc_cmd                 # (21) 6C rr ss aa: panorama (src/scope.inc)
@@ -1539,3 +1552,4 @@ rc_st:
 .include "scope.inc"
 .include "apath.inc"            # (27A) the CPU audio paths 7E 0C / 7E 0D
 .include "cessb.inc"            # (27E) CESSB 7E 0E (GitHub issue 12)
+.include "usbif.inc"

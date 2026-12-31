@@ -102,6 +102,113 @@ def t_reads():
 
 
 @test
+def t_usb_if():
+    """USB AF/IF SET item, invalid values, unsupported DSP and receiver restart."""
+    s, p, a1 = session(); bad = []
+    item = (0x1A, 0x05, 0x01, 0x09)
+    def read(): return q(s, a1, civ(*item))
+    def write(*v): return q(s, a1, civ(*item, *v))
+    ok(read() == ans(*item, 0), "default USB AF", bad)
+    mark = len(s.board.dspfpga.words)
+    ok(write(1) == FB and read() == ans(*item, 1), "select USB IF", bad)
+    ok(0x7E0F0001 in s.board.dspfpga.words[mark:], "IF DSP command missing", bad)
+    mark = len(s.board.dspfpga.words)
+    ok(write(2) == FA and write(1, 0) == FA and read() == ans(*item, 1), "invalid values", bad)
+    ok(not any(w >> 16 == 0x7E0F for w in s.board.dspfpga.words[mark:]), "invalid value reached DSP", bad)
+    ok(p.call(F.RX_STOP, t=0.3)[0] == F.OK, "stop RX", bad)
+    ok(write(0) == FA and read() == ans(*item, 1), "write while RX stopped", bad)
+    mark = len(s.board.dspfpga.words)
+    ok(p.call(F.RX_START, t=0.5, limit=120)[0] == F.OK, "restart RX", bad)
+    ok(0x7E0F0001 in s.board.dspfpga.words[mark:] and read() == ans(*item, 1), "IF not restored", bad)
+    ok(write(0) == FB and read() == ans(*item, 0), "return to AF", bad)
+    s.m.uc.mem_write(s.syms["img_dsp_crc_seen"], struct.pack("<I", 0xC56BCD3C))
+    mark = len(s.board.dspfpga.words)
+    ok(write(1) == FA and read() == ans(*item, 0), "unsupported DSP accepted IF", bad)
+    ok(0x7E0F0001 not in s.board.dspfpga.words[mark:], "unsupported DSP received IF command", bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_mod_input():
+    """CI-V DATA OFF / DATA modulation sources and menu state stay synchronized."""
+    s, p, a1 = session(); bad = []
+    voice = (0x1A, 0x05, 0x01, 0x18)
+    data = (0x1A, 0x05, 0x01, 0x19)
+    ok(q(s, a1, civ(*voice)) == ans(*voice, 0), "default voice source", bad)
+    ok(q(s, a1, civ(*data)) == ans(*data, 1), "default data source", bad)
+    ok(q(s, a1, civ(*voice, 1)) == FB and q(s, a1, civ(*data, 0)) == FB, "set sources", bad)
+    s.run_for(0.3)
+    ok(q(s, a1, civ(*voice)) == ans(*voice, 1) and q(s, a1, civ(*data)) == ans(*data, 0), "read sources", bad)
+    ok("rad_mod_voice" in s.syms and "rad_mod_data" in s.syms
+       and s.u32("rad_mod_voice") == 1 and s.u32("rad_mod_data") == 0, "menu state after CI-V", bad)
+    for item in (voice, data):
+        for value in (2, 3, 4):
+            ok(q(s, a1, civ(*item, value)) == FA, "unsupported source %s %d" % (item, value), bad)
+        ok(q(s, a1, civ(*item, 0, 0)) == FA, "invalid source length", bad)
+    ok(q(s, a1, civ(*voice)) == ans(*voice, 1) and q(s, a1, civ(*data)) == ans(*data, 0), "refusals changed sources", bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_mod_menu():
+    """Menu changes reach CI-V, and CI-V changes appear in the menu."""
+    import uirig as U
+    s, p, a1 = session(); bad = []
+    voice = (0x1A, 0x05, 0x01, 0x18)
+    data = (0x1A, 0x05, 0x01, 0x19)
+    def pick(index, choice):
+        U.open_menu_item(s, 2, index)
+        rows = U.rows(s)
+        ok(U.screen(s) == "CHOICE" and any("MIC" in row for row in rows)
+           and any("USB" in row for row in rows), "source choices %r" % rows, bad)
+        U.tap(s, *U.list_row(choice)); U.tap(s, *U.CHOICE_OK)
+        U.tap(s, *U.KEYS6[0]); U.tap(s, *U.KEYS6[0]); s.run_for(0.5)
+    pick(43, 1)
+    pick(44, 0)
+    ok(q(s, a1, civ(*voice)) == ans(*voice, 1) and q(s, a1, civ(*data)) == ans(*data, 0),
+       "menu changes not reflected by CI-V", bad)
+    ok(q(s, a1, civ(*voice, 0)) == FB, "CI-V voice MIC", bad)
+    s.run_for(0.5)
+    U.open_menu_item(s, 2, 43)
+    ok(s.u32("rad_mod_voice") == 0, "CI-V change not reflected in menu state", bad)
+    clean(s, bad)
+    return bad
+
+
+@test
+def t_mode_data_burst():
+    """A mode and DATA command in one serial burst must use the new mode."""
+    s, p, a1 = session(); bad = []
+    def burst(first, second, want_replies, mode, label):
+        a1.write(first + second)
+        t_end = s.m.t() + 0.3
+        s.h.pump(lambda: (a1.poll_in() or True) and s.m.t() >= t_end, insns=4_000_000_000, chunk=2000)
+        while a1.poll_in(): pass
+        replies = bytes(a1.rxbuf); a1.rxbuf.clear()
+        st = rxrig.app_state(s)
+        ok(replies == want_replies, "%s replies %s" % (label, replies.hex()), bad)
+        ok(st["mode"] == mode, "%s state %s" % (label, st), bad)
+
+    ok(q(s, a1, civ(0x06, 0x05, 0x01)) == FB, "initial FM", bad)
+    s.run_for(0.3)
+    ok(rxrig.app_state(s)["mode"] == 5, "initial mode is FM", bad)
+    burst(civ(0x06, 0x01, 0x01), civ(0x1A, 0x06, 0x00, 0x01), FB + FB, 1, "FM to USB")
+    burst(civ(0x06, 0x02, 0x01), civ(0x1A, 0x06, 0x01, 0x01), FB + FB, 12, "USB to AM-D")
+    burst(civ(0x06, 0x99, 0x01), civ(0x1A, 0x06, 0x00, 0x01), FA + FB, 2, "rejected mode")
+    burst(civ(0x26, 0x01, 0x03, 0x00, 0x01), civ(0x1A, 0x06, 0x01, 0x01), FB + FB, 12, "unselected VFO")
+    ok(q(s, a1, civ(0x26, 0x01)) == ans(0x26, 0x01, 0x03, 0x00, 0x01), "unselected VFO mode", bad)
+    ok(p.call(F.SET_MODE, F.mode(5, 2))[0] == F.OK, "local FM", bad)
+    s.run_for(0.3)
+    ok(q(s, a1, civ(0x1A, 0x06, 0x01, 0x01)) == FB, "DATA after local change", bad)
+    s.run_for(0.3)
+    ok(rxrig.app_state(s)["mode"] == 13, "local FM followed by FM-D", bad)
+    clean(s, bad)
+    return bad
+
+
+@test
 def t_sets():
     """sets: 05 7.1 MHz (RT-core tuned there), 06 03 01 = CW FIL1, 06 01 = USB, 1A 06 01 01 = USB-D (EV_STATE mode 11), 26 00 read
     01 01 01, 25 00 set 7.075 MHz, 14 0A 0128 kept (read back), 0F 00 / 07 00 FB, 0F 01 / 06 99 / 05 bad BCD -> FA; another session
