@@ -105,6 +105,8 @@ $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common
 $(B)/start.o: start.S
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
+# The home UI also uses Thumb to retain image headroom.
+THUMB_SRCS += home.c
 $(B)/fw.elf: $(OBJS) $(DGOBJS) $(FDVOBJS) $(DATV_OBJS) $(VCORO_OBJS) $(B)/libdigi.a link.ld
 	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(FDVOBJS) $(DATV_OBJS) $(VCORO_OBJS) $(B)/libdigi.a -lgcc
 $(B)/fw.bin: $(B)/fw.elf

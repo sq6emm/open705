@@ -152,10 +152,11 @@ def setup_tx(s):
     b.ext[(5, 1)] = lambda: 1 if (b.send_sw or b.gpio.driven(5, 0) == 1) else 0
 
 
-def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None, cal=None, blhead=None):
+def session(stations=((HZ + 1000, -73.0),), mon=True, txboot=None, cal=None, blhead=None, pa_force=None):
     inner = rxrig.setup_rx(stations=stations)
     def setup(s):
         inner(s); setup_tx(s)
+        if pa_force is not None: s.board.pa.force.update(pa_force)
         if cal: put_cal(s, cal)                     # 20261220v68: a calibration block at EEPROM 0x3FD00 before the start (t_4m_drive)
     setup.__module__ = "dsprig"
     s = tb.session(extra=setup, txboot=txboot, blhead=blhead)

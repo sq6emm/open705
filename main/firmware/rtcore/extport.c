@@ -362,7 +362,7 @@ int ext_describe(char *o, int cap)
                        s->policy, s->lease ? "HELD" : "no", s->keyed, s->sessions, s->rx_bytes, s->tx_bytes, s->cmds, s->frames_bad, s->denied, s->nolease, s->ev_drops,
                        s->end_why ? ", last end: " : "", s->end_why ? s->end_why : "");
         if (s->proto == EXT_P_CIV && k < cap - 8)
-            k += snprintf_(o + k, cap - k, "\n  civ: frames %u, FA %u, bad %u, ptt %u, rf power %u", s->civ.frames, s->civ.fa, s->civ.bad, s->civ.ptt_want, s->civ.rfpwr);
+            k += snprintf_(o + k, cap - k, "\n  civ: frames %u, FA %u, bad %u, ptt %u, armed power %d %%", s->civ.frames, s->civ.fa, s->civ.bad, s->civ.ptt_want, s->civ.power_applied == 255 ? -1 : s->civ.power_applied);
     }
     return k;
 }

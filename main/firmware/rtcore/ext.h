@@ -46,7 +46,7 @@ struct civ_st {
     uint8_t  f[144];                            /* the frame being received (FE FE .. FD; 20261225: 64 -> 144, a 1A 00 memory write is 123 bytes) */
     uint8_t  n;                                 /* bytes in f */
     uint8_t  ptt_want;                          /* 1 = 1C 00 01 taken and not yet 1C 00 00 / dropped */
-    uint8_t  rfpwr;                             /* 14 0A: 0..255 (RAM, default 26 = 10 %) */
+    uint8_t  power_applied;                     /* CI-V PTT's last requested UI power %, 255 = not armed */
     uint8_t  data;                              /* 1A 06: data mode wanted (USB-D / LSB-D) */
     uint32_t t_hb;                              /* last TX_HEARTBEAT sent (ms) */
     uint32_t t_abort;                           /* != 0: TX_ABORT due at this time (200 ms after 1C 00 00) */
