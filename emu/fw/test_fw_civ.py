@@ -102,51 +102,6 @@ def t_reads():
 
 
 @test
-def t_power_sync():
-    """UI power, CI-V read/write, reconnect, and CI-V PTT use the same setting."""
-    import test_fw_tx as T, test_fw_console as TC, uirig as U
-    s, p, a1 = session(tx=True, pa_force={1: 18, 2: 0, 3: 0}); bad = []
-    p.call(F.SET_FREQ, F.freq(T.HZ)); p.call(F.SET_MODE, F.mode(1, 2)); T.enable(p); s.run_for(0.5)
-    U.key(s, U.K_MULTI); U.multi(s, 3)
-    ok(s.u32("rad_tx_pct") == 13 and q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x00, 0x33),
-       "UI power not reflected in CI-V", bad)
-    ok(q(s, a1, civ(0x14, 0x0A, 0x02, 0x45)) == FB and s.u32("rad_tx_pct") == 96,
-       "CI-V power not reflected in UI", bad)
-    ok(q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x02, 0x45), "96% readback", bad)
-    ok(T.sget(p, "txpower") == "txpower=96", "CI-V power not stored", bad)
-    a1.close(); s.run_for(0.2); a1.open()
-    ok(q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x02, 0x45), "power lost on reconnect", bad)
-    ok(q(s, a1, civ(0x1C, 0x00, 0x01), 3.0) == FB and T.sctxs(s), "CI-V PTT", bad)
-    on = [line for line in s.ram_log().splitlines() if "tx: ON " in line]
-    ok(on and " power 96 %" in on[-1], "CI-V PTT power: %s" % on[-1:], bad)
-    ok(q(s, a1, civ(0x14, 0x0A, 0x01, 0x28)) == FB and s.u32("rad_tx_pct") == 50,
-       "CI-V live power change", bad)
-    s.h.open(); s._until("fw> ", 400_000_000, 2000)
-    status = TC.cmd(s, "tx status")
-    ok("power 50 %, mode" in status, "CI-V live power not applied: %s" % status[:1000], bad)
-    U.multi(s, -20)
-    status = TC.cmd(s, "tx status")
-    ok("power 30 %, mode" in status and q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x00, 0x77),
-       "UI live power not applied: %s" % status[:1000], bad)
-    ok(q(s, a1, civ(0x1C, 0x00, 0x00)) == FB, "CI-V PTT off", bad)
-    s.run_for(0.5)
-    ok(not T.sctxs(s), "transmitter remained keyed", bad)
-    for frame in (civ(0x14, 0x0A, 0x02, 0x56), civ(0x14, 0x0A, 0x00)):
-        ok(q(s, a1, frame) == FA, "invalid RF power accepted", bad)
-    ok(q(s, a1, civ(0x14, 0x0A, 0x01, 0x27)) == FB
-       and q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x01, 0x28),
-       "RF power rounding", bad)
-    ok(T.arm(p, pct=50, mode=1)[0] == F.OK and T.ptt(p, 1)[0] == F.OK and T.sctxs(s),
-       "local TX setup", bad)
-    ok(q(s, a1, civ(0x14, 0x0A, 0x02, 0x55)) == FA and s.u32("rad_tx_pct") == 50,
-       "CI-V changed power during local TX", bad)
-    T.ptt(p, 0); s.run_for(0.5)
-    clean(s, bad)
-    return bad
-
-
-
-@test
 def t_sets():
     """sets: 05 7.1 MHz (RT-core tuned there), 06 03 01 = CW FIL1, 06 01 = USB, 1A 06 01 01 = USB-D (EV_STATE mode 11), 26 00 read
     01 01 01, 25 00 set 7.075 MHz, 14 0A 0128 kept (read back), 0F 00 / 07 00 FB, 0F 01 / 06 99 / 05 bad BCD -> FA; another session
@@ -1006,6 +961,52 @@ def t_fm_tones():
     ok(fm == (1, 1), "application: mode %d inverted %d" % fm, bad)
     clean(s, bad)
     return bad
+
+
+@test
+def t_power_sync():
+    """UI power, CI-V read/write, reconnect, and CI-V PTT use the same setting."""
+    import test_fw_tx as T, test_fw_console as TC, uirig as U
+    s, p, a1 = session(tx=True, pa_force={1: 18, 2: 0, 3: 0}); bad = []
+    p.call(F.SET_FREQ, F.freq(T.HZ)); p.call(F.SET_MODE, F.mode(1, 2)); T.enable(p); s.run_for(0.5)
+    U.key(s, U.K_MULTI); U.multi(s, 3)
+    ok(s.u32("rad_tx_pct") == 13 and q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x00, 0x33),
+       "UI power not reflected in CI-V", bad)
+    ok(q(s, a1, civ(0x14, 0x0A, 0x02, 0x45)) == FB and s.u32("rad_tx_pct") == 96,
+       "CI-V power not reflected in UI", bad)
+    ok(q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x02, 0x45), "96% readback", bad)
+    ok(T.sget(p, "txpower") == "txpower=96", "CI-V power not stored", bad)
+    a1.close(); s.run_for(0.2); a1.open()
+    ok(q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x02, 0x45), "power lost on reconnect", bad)
+    ok(q(s, a1, civ(0x1C, 0x00, 0x01), 3.0) == FB and T.sctxs(s), "CI-V PTT", bad)
+    on = [line for line in s.ram_log().splitlines() if "tx: ON " in line]
+    ok(on and " power 96 %" in on[-1], "CI-V PTT power: %s" % on[-1:], bad)
+    ok(q(s, a1, civ(0x14, 0x0A, 0x01, 0x28)) == FB and s.u32("rad_tx_pct") == 50,
+       "CI-V live power change", bad)
+    s.h.open(); s._until("fw> ", 400_000_000, 2000)
+    status = TC.cmd(s, "tx status")
+    ok("power 50 %, mode" in status, "CI-V live power not applied: %s" % status[:1000], bad)
+    U.multi(s, -20)
+    status = TC.cmd(s, "tx status")
+    ok("power 30 %, mode" in status and q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x00, 0x77),
+       "UI live power not applied: %s" % status[:1000], bad)
+    ok(q(s, a1, civ(0x1C, 0x00, 0x00)) == FB, "CI-V PTT off", bad)
+    s.run_for(0.5)
+    ok(not T.sctxs(s), "transmitter remained keyed", bad)
+    for frame in (civ(0x14, 0x0A, 0x02, 0x56), civ(0x14, 0x0A, 0x00)):
+        ok(q(s, a1, frame) == FA, "invalid RF power accepted", bad)
+    ok(q(s, a1, civ(0x14, 0x0A, 0x01, 0x27)) == FB
+       and q(s, a1, civ(0x14, 0x0A)) == ans(0x14, 0x0A, 0x01, 0x28),
+       "RF power rounding", bad)
+    ok(T.arm(p, pct=50, mode=1)[0] == F.OK and T.ptt(p, 1)[0] == F.OK and T.sctxs(s),
+       "local TX setup", bad)
+    ok(q(s, a1, civ(0x14, 0x0A, 0x02, 0x55)) == FA and s.u32("rad_tx_pct") == 50,
+       "CI-V changed power during local TX", bad)
+    T.ptt(p, 0); s.run_for(0.5)
+    clean(s, bad)
+    return bad
+
+
 
 
 @test

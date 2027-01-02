@@ -98,13 +98,15 @@ boundary:
 # Issue #8 adds the VFO pair, the PMR screen, the memory channels and MENU > Receiver > FM / repeater / memories (main loop only).
 # 20261226: + radio.c (the application's radio model) and mickey.c (the HM-243 keys; its 1 kHz part is in cw.c, ARM): the CESSB merge (issue 12) put
 # the image 2 KB over the 90 % guard.
-THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c vfo.c pmr.c memch.c fmrep.c rec.c recui.c radio.c mickey.c home.c
+THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c vfo.c pmr.c memch.c fmrep.c rec.c recui.c radio.c mickey.c
 $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
 	@mkdir -p $(B)
 	@echo CC $< $(if $(filter $(notdir $<),$(THUMB_SRCS)),"(thumb)"); $(CROSS)gcc $(CFLAGS) $(if $(filter $(notdir $<),$(THUMB_SRCS)),-mthumb) $(if $(findstring fatfs,$<),-Wno-unused-parameter) -c $< -o $@
 $(B)/start.o: start.S
 	@mkdir -p $(B)
 	@echo AS $<; $(CROSS)gcc $(CFLAGS) -c $< -o $@
+# The home UI also uses Thumb to retain image headroom.
+THUMB_SRCS += home.c
 $(B)/fw.elf: $(OBJS) $(DGOBJS) $(FDVOBJS) $(DATV_OBJS) $(VCORO_OBJS) $(B)/libdigi.a link.ld
 	@echo LD $@; $(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--gc-sections -Wl,-T,link.ld -Wl,-Map,$(B)/fw.map -o $@ $(OBJS) $(DGOBJS) $(FDVOBJS) $(DATV_OBJS) $(VCORO_OBJS) $(B)/libdigi.a -lgcc
 $(B)/fw.bin: $(B)/fw.elf
