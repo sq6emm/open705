@@ -38,6 +38,7 @@
  *                    frequency (read)
  *   21 00 / 01 / 02  the RIT / dTX shift, RIT on, dTX on
  *   25 00 / 01       the selected / unselected VFO's frequency; 26 00 / 01 its mode, data mode, filter
+ *   27 10            scope display off / on (the application's scope control, not CI-V waveform output)
  *   7F ..            the open705 extension (api/civhook.h: identify, transverter bands and profiles, decodes 7F 10..13 + civdgpush)
  *   anything else    FA (docs/CIV.md: why, per command) */
 #include "rt.h"
@@ -58,6 +59,7 @@ struct civ_cfg civ_cfg = { CIV_ADDR, 1, 0, 0, 0, 0 };
 
 /* ---- the application's hooks (api/civhook.h): without an application every one says "no" */
 __attribute__((weak)) int app_civ_key(const char *key, int put, int *v) { (void)key; (void)put; (void)v; return -1; }
+__attribute__((weak)) int app_civ_scope(int put, int *v) { (void)put; (void)v; return -1; }
 __attribute__((weak)) int app_civ_xv_get(int p, struct civ_xv *o) { (void)p; (void)o; return -1; }
 __attribute__((weak)) int app_civ_xv_set(int p, int field, const struct civ_xv *v) { (void)p; (void)field; (void)v; return -1; }
 __attribute__((weak)) int app_civ_xv_active(void) { return -1; }
@@ -776,6 +778,17 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
         if (dn == 1) { r[0] = 0x26; r[1] = d[0]; r[2] = api2civ[m]; r[3] = (uint8_t)is_data(m); r[4] = (uint8_t)fl; reply(s, from, r, 5); return; }
         if (dn >= 2 && dn <= 4 && (dn < 3 || d[2] <= 1)
             && set_mode_v(s, civ2api(d[1], dn >= 3 ? d[2] : 0), dn == 4 && d[3] ? d[3] : fl, d[0]) == O705_OK) { ok_(s, from); return; }
+        break; }
+    case 0x27: {
+        int v;
+        if (dn < 1 || d[0] != 0x10) break;
+        if (dn == 1 && !app_civ_scope(0, &v)) {
+            r[0] = 0x27; r[1] = 0x10; r[2] = (uint8_t)v; reply(s, from, r, 3); return;
+        }
+        if (dn == 2 && d[1] <= 1 && ctrl(s)) {
+            v = d[1];
+            if (!app_civ_scope(1, &v)) { ok_(s, from); return; }
+        }
         break; }
     case 0x21: {                                                                     /* 0.9: RIT / dTX shift (00), RIT on (01), dTX on (02) */
         struct o705_vfo v;

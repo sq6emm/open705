@@ -6,6 +6,7 @@
  * application's (RAM, as diag). v12 (M2 step 2): transmit through TX_ARM / PTT / TX_HEARTBEAT only (the section "transmit" below). */
 #include "ui.h"
 #include "dg.h"                                    /* (20261218v33: dg_rds_want) */
+#include "civhook.h"
 
 /* ---- state (ui.h; read by the UI and the tests) */
 int  rad_on, rad_page_shown = 1, rad_knobs, rad_tx_presses, rad_band = -1, rad_primed;
@@ -933,6 +934,12 @@ int rad_scope_set(int on)
     else if (ui_cur == SC_SCOPE) ui_go(ui_home);
     rad_ui_fresh();
     return 0;
+}
+int app_civ_scope(int put, int *v)
+{
+    if (!put) { *v = rad_scope; return 0; }
+    if (!rad_on || *v < 0 || *v > 1) return -1;
+    return rad_scope == *v ? 0 : rad_scope_set(*v);
 }
 void rad_span_next(void)
 {

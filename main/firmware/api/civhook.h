@@ -39,6 +39,7 @@ struct civ_xv { char name[10]; uint32_t if_khz, rf_khz; int32_t lo_err_hz; uint1
 /* ---- the hooks (application side; weak "no" defaults in rtcore/civ.c) */
 int     app_civ_key(const char *key, int put, int *v);   /* an application setting by its managed key (menu.c): put 0 = read *v,
                                                           * 1 = set *v (applied, stored as a MENU change); 0 ok, -1 no such key / refused */
+int     app_civ_scope(int put, int *v);                  /* scope display: read or apply the same on/off action as MENU */
 int     app_civ_xv_get(int p, struct civ_xv *o);         /* profile p 0..3: 0 ok */
 int     app_civ_xv_set(int p, int field, const struct civ_xv *v);   /* one field (CIV_XF_*) of profile p from v, checked as MENU checks
                                                           * it (range, IF != RF, characters): 0 taken (and stored), -1 refused */

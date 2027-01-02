@@ -92,7 +92,7 @@ FA reasons:
 - **SPEECH**: open705 has no voice synthesizer.
 - **DV**: open705 decodes D-STAR voice headers for display, but it has no D-STAR operation. There is no DV transmit, call-sign memory, repeater list, DR, auto reply, DV data, D-PRS transmit or GPS logger.
 - **NOFN**: the stock function does not exist in open705 (for example VOX, speech compressor, monitor, manual / auto notch, twin peak filter, IF filter shape, voice TX memory, keyer memories, antenna tuner, SD recorder).
-- **SCOPE**: CI-V scope waveform output (`27 00`) and the stock scope settings are not implemented. open705's scope runs on its own stream (framed API STREAM_OPEN scope) with its own settings (MENU > Scope).
+- **SCOPE**: CI-V scope waveform output (`27 00`) and other stock scope settings are not implemented. open705's scope runs on its own stream (framed API STREAM_OPEN scope) with its own settings (MENU > Scope).
 - **NOMAP**: open705 has the function, but not in a form that maps onto the stock value without inventing a scale. The note says what differs.
 - **API**: denied by the external API rules (`rtcore/ext.h`): the application's own actions (power off) are not taken from outside.
 
@@ -189,7 +189,8 @@ FA reasons:
 | 24 | 00 00 / 01 | TX output power output for transceive [15] | FA | NOFN |
 | 25 | 00 / 01 | selected / unselected VFO frequency [15, 26] | S | 5- or 6-byte frequency; RF with `civxvrf` = 1 on a TRV band |
 | 26 | 00 / 01 | selected / unselected VFO mode, data, filter [15, 26] | S | |
-| 27 | 00, 10..1E | scope data and settings [15, 26-27] | FA | SCOPE |
+| 27 | 10 | scope display off / on [15] | S | Read `27 10`; write `27 10 00` / `01`, using the same scope and screen control as MENU. Writes require control and a running receiver. |
+| 27 | 00, 11..1E | scope data and other settings [15, 26-27] | FA | SCOPE |
 | 28 | 00 | voice TX memory [15] | FA | NOFN |
 | 7F | .. | (not an Icom command) | S | the open705 extension, section 6 |
 
