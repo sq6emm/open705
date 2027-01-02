@@ -1863,6 +1863,13 @@ int app_civ_key(const char *k, int put, int *v)
     char kv[O705_SETTING_MAX]; int m = man_idx(k), now;
     { int r_ = fmr_civ_key(k, put, v); if (r_ != -2) return r_; }   /* 20261225: dupdir / dupofs (fmrep.c) */
     if (m < 0 || k[0] == 'x') return -1;                            /* (the TRV profiles: app_civ_xv_*) */
+    if (streq(k, "txpower")) {
+        if (!put) { *v = rad_tx_pct; return 0; }
+        if (*v < 0 || *v > 100) return -1;
+        memset(kv, 0, sizeof kv); snprintf_(kv, sizeof kv, "txpower=%d", *v);
+        if (app_cmd(O705_MSG_SETTINGS_PUT, kv, sizeof kv, 0)) return -1;
+        rad_tx_pct = *v; rad_ui_mark(); return 0;
+    }
     if (streq(k, "fmdcsp")) {                                       /* (stored as n / i: 0 / 1 here) */
         if (!put) { *v = rad_fmt_inv; return 0; }
         if (*v < 0 || *v > 1) return -1;

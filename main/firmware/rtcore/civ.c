@@ -27,8 +27,8 @@
  *   08 .. 0B, 1A 00  20261225: the memory channels 00..99 (rtcore/memch.c, fm_cmd below)
  *   10               tuning step 00..13 (10 Hz .. 100 kHz; the application's MENU > Receiver > Tuning step)
  *   11               attenuator: read 00 / 20; set 00 / 20; FA above 74.8 MHz (no attenuator there, as stock)
- *   14 01 / 02 / 03  AF level / RF gain / SQL 0000..0255; 14 09 CW pitch (300..900 Hz, 5 Hz steps); 14 0A RF power 0000..0255 (RAM,
- *                    default 0026 = 10 %); 14 0B MIC gain of the current slot; 14 0C keying speed (6..48 WPM); 14 19 backlight (1..100 %)
+ *   14 01 / 02 / 03  AF level / RF gain / SQL 0000..0255; 14 09 CW pitch (300..900 Hz, 5 Hz steps); 14 0A RF power 0000..0255
+ *                    (the UI's stored percentage); 14 0B MIC gain of the current slot; 14 0C keying speed (6..48 WPM); 14 19 backlight (1..100 %)
  *   15 01 / 05       squelch status (00 closed, 01 open) / with the tone squelch; 15 02 S-meter 0000..0241 (IARU R1); 15 11 / 12 / 15
  *                    PO / SWR / Vd
  *   16 02 / 12 / 22 / 40 / 47   preamp, AGC (00 = AGC OFF, an open705 extension), NB, NR, BK-IN (00 off, 01 semi)
@@ -361,13 +361,16 @@ static unsigned vd_scale(unsigned mv)
 }
 
 /* ---- PTT */
-static int arm(struct ext_sess *s, const struct o705_state *st)
+static int arm(struct ext_sess *s, const struct o705_state *st, int pct)
 {
-    struct o705_tx_arm a; uint16_t d = 0;
+    struct o705_tx_arm a; uint16_t d = 0; int status;
+    if (!st || pct < 0 || pct > 100) return O705_EDENIED;
     memset(&a, 0, sizeof a);
     a.band_lo_hz = st->hz; a.band_hi_hz = st->hz; a.mode = st->mode;
-    a.power_max_pct = (uint8_t)((s->civ.rfpwr * 100u + 127u) / 255u);              /* (on a TRV band the RT-core caps every key-up at txcapx) */
-    return cmd(s, O705_MSG_TX_ARM, &a, sizeof a, &d);
+    a.power_max_pct = (uint8_t)pct;                                                  /* the RT-core applies txcapx at every key-up */
+    status = cmd(s, O705_MSG_TX_ARM, &a, sizeof a, &d);
+    if (status == O705_OK) s->civ.power_applied = (uint8_t)pct;
+    return status;
 }
 static int ptt_on(struct ext_sess *s)
 {
@@ -376,7 +379,7 @@ static int ptt_on(struct ext_sess *s)
     uint16_t d = 0; int r;
     if (!(s->policy & EXT_POL_CIVPTT) || !st || !ctrl(s)) return O705_EDENIED;
     if (s->civ.ptt_want && tx_dbg_state == 2) return O705_OK;
-    if ((r = arm(s, st)) != O705_OK) { log_printf("civ: %s: PTT on refused: TX_ARM status %d detail %u", s->link->name, r, ext_last_detail()); return r; }
+    if ((r = arm(s, st, akey("txpower"))) != O705_OK) { log_printf("civ: %s: PTT on refused: TX_ARM status %d detail %u", s->link->name, r, ext_last_detail()); return r; }
     r = cmd(s, O705_MSG_PTT, &p, sizeof p, &d);
     if (r != O705_OK) {
         log_printf("civ: %s: PTT on refused: status %d detail %u", s->link->name, r, d);
@@ -384,7 +387,7 @@ static int ptt_on(struct ext_sess *s)
         return r;
     }
     s->civ.ptt_want = 1; s->civ.t_hb = ms_now(); s->civ.t_abort = 0;
-    log_printf("civ: %s: PTT on (power %u/255)", s->link->name, s->civ.rfpwr);
+    log_printf("civ: %s: PTT on (power %u %%)", s->link->name, s->civ.power_applied);
     return O705_OK;
 }
 static void ptt_off(struct ext_sess *s)
@@ -857,12 +860,19 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
             ok_(s, from); return;
         }
         if (dn < 1 || d[0] != 0x0A) break;
-        if (dn == 1) { r[0] = 0x14; r[1] = 0x0A; bcd4(r + 2, s->civ.rfpwr); reply(s, from, r, 4); return; }
+        if (dn == 1) {
+            int pct = akey("txpower");
+            if (pct < 0 || pct > 100) break;
+            r[0] = 0x14; r[1] = 0x0A; bcd4(r + 2, (unsigned)lvl_of(pct)); reply(s, from, r, 4); return;
+        }
         if (dn == 3) {
-            int v = unbcd4(d + 1);
+            int v = unbcd4(d + 1), old = akey("txpower");
             if (v < 0 || v > 255) break;                                             /* (20261223v04: refused, no longer clamped) */
-            s->civ.rfpwr = (uint8_t)v;
-            if (s->civ.ptt_want && tx_dbg_state == 2 && st && arm(s, st) != O705_OK) break;   /* keyed: the new power now (TX_ARM while ON) */
+            if (old < 0 || old > 100 || (tx_dbg_state == 2 && !s->civ.ptt_want) || akey_put(s, "txpower", pct_of(v))) break;
+            if (s->civ.ptt_want && tx_dbg_state == 2 && arm(s, st, pct_of(v)) != O705_OK) {
+                if (akey_put(s, "txpower", old)) log_printf("civ: RF power rollback failed");
+                ptt_off(s); break;
+            }
             ok_(s, from); return;
         }
         break;
@@ -949,7 +959,7 @@ static void frame(struct ext_sess *s, const uint8_t *f, int n)
 void civ_start(struct ext_sess *s)
 {
     memset(&s->civ, 0, sizeof s->civ);
-    s->civ.rfpwr = 26;                                                               /* 10 % */
+    s->civ.power_applied = 255;
     s->civ.tv_act = (int8_t)app_civ_xv_active();
 }
 static int echo_on(const struct ext_sess *s)                                         /* 20261223v04: USB (usb1, the console fallback) / Bluetooth SPP */
@@ -1002,6 +1012,13 @@ void civ_poll(struct ext_sess *s)
     struct civ_st *c = &s->civ;
     uint32_t now = ms_now();
     transceive(s, now);
+    if (c->ptt_want && tx_dbg_state == 2) {
+        int pct = akey("txpower");
+        if (pct != c->power_applied && arm(s, ext_last_state(), pct) != O705_OK) {
+            log_printf("civ: %s: RF power update refused; stopping TX", s->link->name);
+            ptt_off(s);
+        }
+    }
     dg_push(s);
     if (c->ptt_want) {
         if (!s->lease || now - s->last_rx >= CIV_SILENT || tx_dbg_state != 2) {

@@ -124,7 +124,7 @@ FA reasons:
 | 14 | 06 | NR level [3] | FA | NOMAP: open705's NR level (1..15) is set by the application; the RT-core state reports only on / off, so a read is not possible |
 | 14 | 07 / 08 | TWIN PBT 1 / 2 [3] | FA | NOMAP: open705's PBT is width + shift (SET_PBT), not two knob positions |
 | 14 | 09 | CW pitch [4] | S | MENU > CW keyer > Pitch: 0000 = 300 Hz, 0128 = 600 Hz, 0255 = 900 Hz, 5 Hz steps |
-| 14 | 0A | RF power [4] | S | the session's own RF power for CI-V PTT (RAM, default 0026 = 10 %); on a TRV band the profile limit caps it |
+| 14 | 0A | RF power [4] | S | Shared with MENU > Receiver > RF power and stored as `txpower`; CI-V 0000..0255 is rounded to the UI's 0..100% steps. CI-V PTT uses this setting, subject to the transverter and PA limits. |
 | 14 | 0B | MIC gain [4] | S | the current MIC gain slot (mode + source), stored |
 | 14 | 0C | keying speed [4] | S | MENU > CW keyer > Speed: 0000 = 6 WPM .. 0255 = 48 WPM. open705's 5 and 49..50 WPM read as the ends. |
 | 14 | 0D | notch position [4] | FA | NOFN (no manual notch) |
