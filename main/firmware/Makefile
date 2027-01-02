@@ -98,7 +98,7 @@ boundary:
 # Issue #8 adds the VFO pair, the PMR screen, the memory channels and MENU > Receiver > FM / repeater / memories (main loop only).
 # 20261226: + radio.c (the application's radio model) and mickey.c (the HM-243 keys; its 1 kHz part is in cw.c, ARM): the CESSB merge (issue 12) put
 # the image 2 KB over the 90 % guard.
-THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c vfo.c pmr.c memch.c fmrep.c rec.c recui.c radio.c mickey.c
+THUMB_SRCS := ota.c menu.c console.c civ.c wlansvc.c btsvc.c spot.c vfo.c pmr.c memch.c fmrep.c rec.c recui.c radio.c mickey.c home.c
 $(B)/%.o: %.c $(wildcard *.h rtcore/*.h app/*.h api/*.h ../drivers/*.h ../common/*.h)
 	@mkdir -p $(B)
 	@echo CC $< $(if $(filter $(notdir $<),$(THUMB_SRCS)),"(thumb)"); $(CROSS)gcc $(CFLAGS) $(if $(filter $(notdir $<),$(THUMB_SRCS)),-mthumb) $(if $(findstring fatfs,$<),-Wno-unused-parameter) -c $< -o $@

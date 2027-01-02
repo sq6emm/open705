@@ -264,6 +264,8 @@ def t_rxctl():
     ok(q(s, a1, civ(0x16, 0x02)) == ans(0x16, 0x02, 0x01) and q(s, a1, civ(0x11)) == ans(0x11, 0x20) and q(s, a1, civ(0x16, 0x12)) == ans(0x16, 0x12, 0x03),
        "reads while another holds the lease", bad)
     ok(q(s, a1, civ(0x14, 0x02)) == ans(0x14, 0x02, 0x01, 0x28), "14 02 read while another holds the lease", bad)
+    ok(q(s, a1, civ(0x27, 0x10, 0)) == FA, "scope write while another holds the lease", bad)
+    ok(q(s, a1, civ(0x27, 0x10)) == ans(0x27, 0x10, s.u32("rad_scope")), "scope read while another holds the lease", bad)
     clean(s, bad)
     return bad
 
@@ -714,6 +716,50 @@ TRV_REC = bytes([0x01]) + b"".join(v for _, v in TRV_FIELDS)
 
 
 @test
+def t_scope_control():
+    """Scope display control follows the manual action and rejects invalid or unavailable requests."""
+    s, p, a1 = session(); bad = []
+    def read(): return q(s, a1, civ(0x27, 0x10))
+    def write(v): return q(s, a1, civ(0x27, 0x10, v))
+    ok(s.m.call("rad_scope_set", 0) == 0, "manual scope off", bad)
+    s.run_for(0.3)
+    ok(read() == ans(0x27, 0x10, 0), "manual off readback", bad)
+    ok(write(1) == FB and read() == ans(0x27, 0x10, 1), "CI-V scope on", bad)
+    s.run_for(0.4)
+    ok(s.u32("rad_scope") == 1 and s.u32("ui_cur") == 1
+       and rxrig.app_state(s)["flags"] & 0x0400, "scope on in UI and RT-core", bad)
+    ok(write(0) == FB and read() == ans(0x27, 0x10, 0), "CI-V scope off", bad)
+    s.run_for(0.4)
+    ok(s.u32("rad_scope") == 0 and s.u32("ui_cur") != 1
+       and not rxrig.app_state(s)["flags"] & 0x0400, "scope off in UI and RT-core", bad)
+    ok(s.m.call("rad_scope_set", 1) == 0, "manual scope on", bad)
+    ok(read() == ans(0x27, 0x10, 1), "manual on readback", bad)
+    for frame in (civ(0x27), civ(0x27, 0x11), civ(0x27, 0x10, 2), civ(0x27, 0x10, 1, 0)):
+        ok(q(s, a1, frame) == FA, "invalid scope command %s" % frame.hex(), bad)
+    ok(read() == ans(0x27, 0x10, 1), "invalid commands changed scope", bad)
+    a1.write(civ(0x27, 0x10, 0) + civ(0x27, 0x10, 1) + civ(0x27, 0x10, 0))
+    deadline = s.m.t() + 1.0
+    def replies():
+        while a1.poll_in(): pass
+        return len(a1.rxbuf) >= len(FB) * 3 or s.m.t() >= deadline
+    s.h.pump(replies, insns=4_000_000_000, chunk=2000)
+    rapid = bytes(a1.rxbuf); a1.rxbuf.clear()
+    ok(rapid == FB * 3, "rapid scope commands: %s" % rapid.hex(), bad)
+    s.run_for(0.5)
+    ok(read() == ans(0x27, 0x10, 0) and s.u32("rad_scope") == 0
+       and not rxrig.app_state(s)["flags"] & 0x0400,
+       "rapid commands final state: scope %d flags %04x" % (s.u32("rad_scope"), rxrig.app_state(s)["flags"]), bad)
+    s.m.uc.mem_write(s.syms["cap_scope"], struct.pack("<I", 0))
+    ok(write(1) == FA and read() == ans(0x27, 0x10, 0), "unsupported scope refused", bad)
+    s.m.call("rad_ui_stop"); s.run_for(0.3)
+    ok(write(1) == FA and read() == ans(0x27, 0x10, 0), "stopped receiver refused", bad)
+    clean(s, bad)
+    return bad
+
+
+
+
+@test
 def t_stock_reads():
     """20261223v04: the stock commands newly answered (docs/CIV.md), goldens against the defaults of the receiver rig: 1A 05 0131 CI-V
     transceive 01 (stock default ON), 0132 USB echo back 00, 1C 02 XFC 00, 1C 03 TX frequency 7.074 MHz, 15 01 / 15 05 squelch open,
@@ -721,7 +767,7 @@ def t_stock_reads():
     0034 APO 00, 0136 backlight 0153, 0142 meter peak 00, 0046 split offset 0, 0249 side tone 0153 (60 %), 0252 ratio 30, 0254 paddle
     00, 0255 key type 02 (paddle = iambic B), 0038 / 0039 / 0041 / 0042 TX delay 00, 0043 time-out 01 (3 min), 0170 UTC offset +0000,
     0281 GPS 00, 16 47 BK-IN 00, 7F 00 identify; 08 FB (20261225: no memory mode, docs/FM_REPEATERS.md); FA for what open705 does not have (1A 00 without a channel, scan 0E, speech 13, power off
-    18 00, DV 1F, scope 27, 1A 05 0001, 0363, 7F 09)"""
+    18 00, DV 1F, scope output 27 11, 1A 05 0001, 0363, 7F 09)"""
     s, p, a1 = session(); bad = []
     gold = [
         (civ(0x1A, 0x05, 0x01, 0x31), ans(0x1A, 0x05, 0x01, 0x31, 0x01)), (civ(0x1A, 0x05, 0x01, 0x32), ans(0x1A, 0x05, 0x01, 0x32, 0x00)),
@@ -738,7 +784,7 @@ def t_stock_reads():
         (civ(0x1A, 0x05, 0x00, 0x43), ans(0x1A, 0x05, 0x00, 0x43, 0x01)), (civ(0x1A, 0x05, 0x01, 0x70), ans(0x1A, 0x05, 0x01, 0x70, 0x00, 0x00, 0x00)),
         (civ(0x1A, 0x05, 0x02, 0x81), ans(0x1A, 0x05, 0x02, 0x81, 0x00)), (civ(0x16, 0x47), ans(0x16, 0x47, 0x00)),
         (civ(0x08), FB), (civ(0x1A, 0x00), FA), (civ(0x0E, 0x00), FA),   # (20261225, issue #8: 08 = FB, the memory channels are recalled into the VFO; 1A 00 needs group + channel) (civ(0x13, 0x00), FA), (civ(0x18, 0x00), FA), (civ(0x1F, 0x00), FA),
-        (civ(0x27, 0x10), FA), (civ(0x1A, 0x05, 0x00, 0x01), FA), (civ(0x1A, 0x05, 0x03, 0x63), FA), (civ(0x7F, 0x09), FA), (civ(0x1A, 0x05, 0x00, 0xAA), FA),
+        (civ(0x27, 0x11), FA), (civ(0x1A, 0x05, 0x00, 0x01), FA), (civ(0x1A, 0x05, 0x03, 0x63), FA), (civ(0x7F, 0x09), FA), (civ(0x1A, 0x05, 0x00, 0xAA), FA),
     ]
     for f, want in gold:
         got = q(s, a1, f); ok(got == want, "%s -> %s want %s" % (f.hex(), got.hex(), want.hex()), bad)
